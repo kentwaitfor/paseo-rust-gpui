@@ -25,7 +25,7 @@ use paseo_protocol::{
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::updates::{News, Notice, Stream};
 
@@ -118,7 +118,7 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
                     .as_ref()
                     .and_then(Value::as_str)
                     .map(str::to_owned),
-                metadata: Some(session.metadata.clone().into_iter().collect()),
+                metadata: shown(&session.metadata),
             }
         })),
         runtime_info: Some(AgentSnapshotPayloadRuntimeInfo {
@@ -154,6 +154,27 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
         internal: (agent.visibility == Visibility::Internal).then_some(true),
         background: (agent.visibility == Visibility::Background).then_some(true),
     }
+}
+
+/// What is saved with a conversation, without what is only for the daemon.
+fn shown<T: FromIterator<(String, Value)>>(saved: &Map<String, Value>) -> Option<T> {
+    const PRIVATE: [&str; 5] = [
+        "mcpServers",
+        "pluginAppendSystemPrompt",
+        "daemonAppendSystemPrompt",
+        "paseoInstructionReceipt",
+        "claudePromptSnapshot",
+    ];
+    let shown = saved
+        .iter()
+        .filter(|(name, _)| !PRIVATE.contains(&name.as_str()));
+    let mut shown = shown.peekable();
+    shown.peek()?;
+    Some(
+        shown
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect(),
+    )
 }
 
 /// The settings again, with their values, in the form that older clients read.
@@ -416,5 +437,18 @@ pub fn notice(
     AgentAttentionRequiredMessage {
         r#type: Default::default(),
         payload,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_does_not_get_what_the_daemon_notes_for_itself() {
+        let saved = |value: Value| shown::<Map<_, _>>(value.as_object().unwrap());
+        let all = json!({ "cwd": "/w", "claudePromptSnapshot": {}, "mcpServers": { "a": {} } });
+        assert_eq!(saved(all), json!({ "cwd": "/w" }).as_object().cloned());
+        assert_eq!(saved(json!({ "paseoInstructionReceipt": {} })), None);
     }
 }
