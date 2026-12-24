@@ -132,6 +132,7 @@ const answers: Record<string, (params: Fields) => Fields> = {
       turn: null,
     };
     threads.set(thread.id, thread);
+    if (!params.ephemeral) void obeyOwnTurns(thread);
     return { thread: { id: thread.id } };
   },
   "thread/resume": (params) => {
@@ -204,11 +205,33 @@ async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[
   else if (prompt === "SAY_WHAT_THE_TEST_SAYS") return sayWhatTheTestSays(thread, turn);
   else if (command) outcome = await runCommand(thread, turn, command);
   else if (prompt.startsWith("SCREENSHOT ")) showScreenshot(about, Number(prompt.slice("SCREENSHOT ".length)));
-  if (outcome === "done") say(about, replyTo(prompt, earlier));
+  else if (prompt === "Emit a provider child") showChild(about);
+  const warning = /^WARN (.+)$/m.exec(prompt)?.[1];
+  if (warning) notify("warning", { threadId: thread.id, message: warning });
+  if (outcome === "done" && !prompt.endsWith("without replying")) say(about, replyTo(prompt, earlier));
   // The conversation is free before the daemon hears that the turn is over.
   thread.turn = null;
   const status = outcome === "done" ? "completed" : "interrupted";
   notify("turn/completed", { threadId: thread.id, turn: shown(turn, status) });
+}
+
+/** Turns that the program starts itself, as after a background command. See support/codex-stand-in.ts. */
+async function obeyOwnTurns(thread: Thread): Promise<void> {
+  let about: { threadId: string; turnId: string } | null = null;
+  for (let step = 0; ; await new Promise((resolve) => setTimeout(resolve, 20).unref())) {
+    const file = path.join(HOME, "stand-in-own-turns", String(step));
+    if (!existsSync(file)) continue;
+    step += 1;
+    const { kind, text } = JSON.parse(readFileSync(file, "utf8")) as { kind: string; text?: string };
+    about ??= { threadId: thread.id, turnId: randomUUID() };
+    const turn = (status: string) => ({ id: about?.turnId, items: [], status, error: null });
+    if (kind === "start") notify("turn/started", { threadId: thread.id, turn: turn("inProgress") });
+    if (kind === "say") say(about, text ?? "");
+    if (kind === "end") {
+      notify("turn/completed", { threadId: thread.id, turn: turn("completed") });
+      about = null;
+    }
+  }
 }
 
 /** One message that grows whenever the test adds to it, until the turn is stopped. See support/codex-stand-in.ts. */
@@ -299,6 +322,19 @@ function showScreenshot(about: Fields, bytes: number): void {
   notify("item/completed", { ...about, item: { ...item, status: "completed", result, error: null } });
 }
 
+/** An agent that Codex starts itself. */
+function showChild(about: Fields): void {
+  const item = {
+    type: "subAgentActivity",
+    id: `call_${randomUUID()}`,
+    kind: "started",
+    agentThreadId: "fixture-child",
+    agentPath: "/root/fixture_child",
+  };
+  notify("item/started", { ...about, item });
+  notify("item/completed", { ...about, item });
+}
+
 function say(about: Fields, text: string): void {
   const itemId = `msg_${randomUUID()}`;
   const item = { type: "agentMessage", id: itemId, text: "" };
@@ -320,7 +356,7 @@ function say(about: Fields, text: string): void {
 
 async function receive(line: string): Promise<void> {
   const message = JSON.parse(line) as { id?: number; method?: string; params?: Fields; result?: Fields };
-  appendFileSync(LOG, `${JSON.stringify({ pid: process.pid, ...message })}\n`);
+  appendFileSync(LOG, `${JSON.stringify({ pid: process.pid, workspaceId: process.env.PASEO_WORKSPACE_ID, ...message })}\n`);
   const { id, method, params } = message;
   if (id === undefined) return;
   if (method === undefined) {
@@ -339,13 +375,26 @@ async function receive(line: string): Promise<void> {
   }
 }
 
+/** A test can keep the program from ending, until the daemon kills it. */
+async function leave(code: number): Promise<void> {
+  if (leaving) return;
+  leaving = true;
+  appendFileSync(LOG, `${JSON.stringify({ pid: process.pid, method: "exit" })}\n`);
+  while (existsSync(path.join(HOME, "stand-in-hold", "exit"))) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  process.exit(code);
+}
+
+let leaving = false;
 if (process.argv.includes("--version")) {
   console.log(`codex-cli ${VERSION}`);
 } else if (process.argv.includes("app-server")) {
   mkdirSync(HOME, { recursive: true });
   const lines = createInterface({ input: process.stdin });
   lines.on("line", (line) => void receive(line));
-  lines.on("close", () => process.exit(0));
+  lines.on("close", () => void leave(0));
+  process.on("SIGTERM", () => void leave(143));
 } else {
   console.error(`The stand-in does not know codex ${process.argv.slice(2).join(" ")}`);
   process.exit(2);

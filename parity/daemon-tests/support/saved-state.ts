@@ -5,6 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export interface SavedAgent {
+  title?: string | null;
   lastStatus: string;
   resumeOnStartup?: boolean;
   persistence?: { sessionId: string } | null;

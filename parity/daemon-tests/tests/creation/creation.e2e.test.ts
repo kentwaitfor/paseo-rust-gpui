@@ -2,7 +2,7 @@
 // counts what Paseo's fake provider does inside the daemon. These things are left out, because they cannot be seen or
 // caused from outside: the events of an agent's first turn while it is being created, the model that names a workspace,
 // and a provider without support for a launch wrap. All built-in providers have it. The tests with a tool policy use Codex,
-// because there is no stand-in for Pi.
+// because there is no stand-in for Pi. The tests marked (phase 3) need Git worktrees.
 import { execFileSync } from "node:child_process";
 import type { z } from "zod";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
@@ -373,7 +373,7 @@ test.each(["agent", "workspace"] as const)(
   60000,
 );
 
-test("combined worktree and agent creation owns setup on the workspace and replays one identity", async () => {
+test("combined worktree and agent creation owns setup on the workspace and replays one identity (phase 3)", async () => {
   const directory = await mkdtemp(join(tmpdir(), "workspace-owned-setup-"));
   const daemon = await createCreationDaemon();
   const client = new DaemonClient({ url: daemon.url });
@@ -534,12 +534,12 @@ test.each([
 );
 
 test.each([
-  ["workspace.create", "directory"],
-  ["workspace.create", "worktree"],
-  ["agent.create", "worktree"],
+  ["workspace.create", "directory", ""],
+  ["workspace.create", "worktree", " (phase 3)"],
+  ["agent.create", "worktree", " (phase 3)"],
 ] as const)(
-  "automatic workspace naming uses the draft model before any agent has focus (%s, %s)",
-  async (route, kind) => {
+  "automatic workspace naming uses the draft model before any agent has focus (%s, %s)%s",
+  async (route, kind, _later) => {
     const root = await mkdtemp(join(tmpdir(), "creation-auto-name-draft-"));
     const cwd = join(root, "project");
     await mkdir(cwd);
@@ -664,9 +664,14 @@ test("creation clamps image attachments before provider dispatch and later turns
   }
 }, 60000);
 
-test.each(["create_agent_request", "agent.create.request", "directory", "worktree"] as const)(
-  "%s creation rejects oversized image attachments before provisioning resources",
-  async (kind) => {
+test.each([
+  ["create_agent_request", ""],
+  ["agent.create.request", " (phase 3)"],
+  ["directory", ""],
+  ["worktree", " (phase 3)"],
+] as const)(
+  "%s creation rejects oversized image attachments before provisioning resources%s",
+  async (kind, _later) => {
     const directory = await mkdtemp(join(tmpdir(), "creation-image-limit-"));
     const daemon = await createCreationDaemon();
     const client = new DaemonClient({ url: daemon.url });

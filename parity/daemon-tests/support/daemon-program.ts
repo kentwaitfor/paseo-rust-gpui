@@ -35,6 +35,12 @@ export interface TestDaemonOptions {
   agentSettings?: { resumeOnStartup?: boolean; resumePrompt?: string };
   /** The user's settings for providers, as in config.json. */
   providerOverrides?: Record<string, object>;
+  /** Install the plugin in stand-ins/timeline-plugin, which is also a provider. */
+  timelinePlugin?: boolean;
+  /** More settings for config.json. */
+  config?: { daemon?: object; [key: string]: unknown };
+  /** Install the real `codex` in PARITY_CODEX, with this as its config.toml. It has to name a scripted model. */
+  codexSettings?: string;
   /** More variables for the daemon. `undefined` takes one away. */
   env?: Record<string, string | undefined>;
 }
@@ -62,15 +68,23 @@ export class TestDaemon {
     const workDir = options.workDir ?? path.join(root, "work");
     let model: Model | null = null;
     try {
-      const programs = await installStandIns(root, userHome, options.claude === true);
+      const programs = await installStandIns(root, userHome, options);
       if (options.claude) model = await startModel({ paseoReplies: true, requestLog: path.join(root, "model.jsonl") });
       await mkdir(path.join(userHome, ".paseo"), { recursive: true });
       await mkdir(workDir, { recursive: true });
-      if (options.mcpEnabled === false || options.providerOverrides || options.agentSettings) {
+      if (options.codexSettings !== undefined) {
+        await mkdir(path.join(userHome, ".codex"), { recursive: true });
+        await writeFile(path.join(userHome, ".codex", "config.toml"), options.codexSettings);
+      }
+      const { config: more, mcpEnabled, providerOverrides, agentSettings, timelinePlugin } = options;
+      if (mcpEnabled === false || providerOverrides || agentSettings || timelinePlugin || more) {
+        const plugin = { source: "directory", path: path.join(STAND_INS, "timeline-plugin"), enabled: true };
         const config = {
           version: 1,
-          ...(options.mcpEnabled === false && { daemon: { mcp: { enabled: false } } }),
-          agents: { ...options.agentSettings, providers: options.providerOverrides },
+          ...more,
+          ...(timelinePlugin && { pluginsEnabled: true, plugins: { "timeline-items": plugin } }),
+          ...(mcpEnabled === false && { daemon: { ...more?.daemon, mcp: { enabled: false } } }),
+          agents: { ...agentSettings, providers: providerOverrides },
         };
         await writeFile(path.join(userHome, ".paseo", "config.json"), JSON.stringify(config));
       }
@@ -155,7 +169,11 @@ function claudeProgram(): string {
 }
 
 /** A folder for PATH. It hides the real programs, whose sign-ins the tests must never use. */
-async function installStandIns(root: string, userHome: string, claude: boolean): Promise<string> {
+async function installStandIns(
+  root: string,
+  userHome: string,
+  { claude = false, codexSettings }: TestDaemonOptions,
+): Promise<string> {
   const folder = path.join(root, "bin");
   await mkdir(folder);
   await symlink(process.execPath, path.join(folder, "node"));
@@ -164,7 +182,10 @@ async function installStandIns(root: string, userHome: string, claude: boolean):
     await writeFile(file, `#!/bin/sh\n${line}\n`);
     await chmod(file, 0o755);
   };
-  await script("codex", `exec "${process.execPath}" "${path.join(STAND_INS, "codex.ts")}" "$@"`);
+  const codex = `exec "${process.execPath}" "${path.join(STAND_INS, "codex.ts")}" "$@"`;
+  // The settings folder is given to `codex` itself, so that it can never use another one.
+  const realCodex = `CODEX_HOME="${path.join(userHome, ".codex")}" exec "${process.env.PARITY_CODEX}" "$@"`;
+  await script("codex", codexSettings === undefined ? codex : realCodex);
   if (claude) {
     const args = `$(printf '%s ' "$@" | tr '\\n' ' ')`;
     const note = `echo "$$ ${args}" >> "${path.join(userHome, CLAUDE_STARTS)}"`;

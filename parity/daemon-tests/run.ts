@@ -1,7 +1,7 @@
 // Runs the tests on the original daemon and on another one, and lists every test that fails.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { constants, copyFile, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -16,17 +16,31 @@ const USAGE = `Usage: npm test -- [--daemon <program>] [--original] [name...]
   --original           only run the original, as a check of the tests themselves
   name                 run only the test files with this in their path`;
 
+/**
+ * A copy of the user's `codex` program, without its settings and sign-in. The program itself is in the folder that holds
+ * them, and the sandbox lets nobody read that folder.
+ */
+async function copyCodex(folder: string): Promise<void> {
+  for (const place of (process.env.PATH ?? "").split(path.delimiter)) {
+    const program = path.join(place, "codex");
+    if (!place || !existsSync(program)) continue;
+    await copyFile(await realpath(program), path.join(folder, "codex"), constants.COPYFILE_FICLONE);
+    return;
+  }
+}
+
 /** The result of each test, by file and title. */
 async function run(program: string | undefined, folder: string, names: string[]): Promise<Map<string, Outcome>> {
   const file = path.join(folder, `${program ? "daemon" : "original"}.json`);
   const vitest = path.join(HERE, "node_modules", "vitest", "vitest.mjs");
   const { PARITY_DAEMON: _, ...env } = process.env;
+  const codex = path.join(folder, "codex");
   // On a Mac, nothing that the tests start can reach the internet, or the user's own Paseo and provider sign-ins.
   const sandbox = process.platform === "darwin" ? [path.join(HERE, "sandbox.mjs"), process.execPath] : [];
   const args = [...sandbox, vitest, "run", "--configLoader=runner", "--reporter=./report.ts", ...names];
   const child = spawn(process.execPath, args, {
     cwd: HERE,
-    env: { ...env, PARITY_REPORT: file, ...(program && { PARITY_DAEMON: program }) },
+    env: { ...env, PARITY_REPORT: file, ...(existsSync(codex) && { PARITY_CODEX: codex }), ...(program && { PARITY_DAEMON: program }) },
     stdio: ["ignore", "ignore", "pipe"],
   });
   let errors = "";
@@ -70,6 +84,7 @@ async function main(): Promise<void> {
   }
   const folder = await mkdtemp(path.join(os.tmpdir(), "paseo-daemon-tests-results-"));
   try {
+    await copyCodex(folder);
     const [original, other] = await Promise.all([
       run(undefined, folder, positionals),
       program ? run(program, folder, positionals) : undefined,

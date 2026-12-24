@@ -1,0 +1,5 @@
+{
+  "id": "timeline-items",
+  "name": "Timeline items",
+  "requirements": { "paseo": ">=0.8.0" }
+}

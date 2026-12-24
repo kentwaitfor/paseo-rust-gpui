@@ -5,6 +5,8 @@ import { setTimeout as delay } from "node:timers/promises";
 export interface CodexRequest {
   /** The program that got it. A daemon starts one for each open agent, and others for short questions. */
   pid: number;
+  /** The workspace that the daemon told the program about. */
+  workspaceId?: string;
   method: string;
   params: Record<string, unknown>;
 }
@@ -21,7 +23,7 @@ export class CodexStandIn {
     mkdirSync(path.join(this.#folder, "stand-in-fail"), { recursive: true });
   }
 
-  /** From now on, requests with this method get no answer until `release`. */
+  /** From now on, requests with this method get no answer until `release`. With "exit" the program does not end. */
   hold(method: string): void {
     writeFileSync(this.#file("stand-in-hold", method), "");
   }
@@ -42,12 +44,14 @@ export class CodexStandIn {
 
   /** Adds text to the message of a turn that was started with the prompt SAY_WHAT_THE_TEST_SAYS. */
   say(text: string): void {
-    const folder = path.join(this.#folder, "stand-in-say");
-    mkdirSync(folder, { recursive: true });
-    const next = path.join(folder, String(readdirSync(folder).length));
-    // The stand-in must not read half a file.
-    writeFileSync(`${folder}.tmp`, text);
-    renameSync(`${folder}.tmp`, next);
+    this.#append("stand-in-say", text);
+  }
+
+  /** One step of a turn that nobody asked for. It belongs to the only agent of the daemon. */
+  ownTurn(kind: "start" | "end"): void;
+  ownTurn(kind: "say", text: string): void;
+  ownTurn(kind: string, text?: string): void {
+    this.#append("stand-in-own-turns", JSON.stringify({ kind, text }));
   }
 
   requests(...methods: string[]): CodexRequest[] {
@@ -80,6 +84,15 @@ export class CodexStandIn {
   closedSessions(): number {
     const pids = new Set(this.requests("thread/start", "thread/resume").map(({ pid }) => pid));
     return [...pids].filter((pid) => !isRunning(pid)).length;
+  }
+
+  #append(name: string, content: string): void {
+    const folder = path.join(this.#folder, name);
+    mkdirSync(folder, { recursive: true });
+    const next = path.join(folder, String(readdirSync(folder).length));
+    // The stand-in must not read half a file.
+    writeFileSync(`${folder}.tmp`, content);
+    renameSync(`${folder}.tmp`, next);
   }
 
   #file(folder: string, method: string): string {

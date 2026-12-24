@@ -1,6 +1,7 @@
 // After Paseo 0.22.4, packages/server/src/server/daemon-e2e/frame-compression.e2e.test.ts.
 // Large timelines are saved before a daemon starts. The test over a relay is left out: it needs Paseo's relay, which runs
 // in Cloudflare's development tools.
+// The test marked (phase 7) needs connected hosts.
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import type { Socket } from "node:net";
@@ -491,7 +492,7 @@ describe("FrameTransport deflate-raw E2E", () => {
     }
   }, 45_000);
 
-  test("compresses large timeline and file reads across a routed host channel with Web Streams codec", async () => {
+  test("compresses large timeline and file reads across a routed host channel with Web Streams codec (phase 7)", async () => {
     let originDaemon: TestDaemon | undefined;
     let target: SeededContext | undefined;
     const clients: DaemonClient[] = [];
