@@ -187,6 +187,18 @@ pub struct Folder<'a> {
     /// The same folder with every link followed.
     pub real_path: &'a str,
     pub checkout: &'a Checkout,
+    pub managed: Managed,
+}
+
+/// Where a folder is, seen from the one where Paseo makes folders for workspaces. A new workspace
+/// in there gets no project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Managed {
+    Outside,
+    /// Paseo made it for a workspace, and deletes it with the last one.
+    Made,
+    /// Somewhere in a folder that Paseo made.
+    Below,
 }
 
 /// Every project and workspace the daemon knows.
@@ -355,37 +367,50 @@ impl Workspaces {
                 Some(project) if project.archived_at.is_some() => {
                     return Err(ProjectError::Archived(id.clone()));
                 }
-                Some(_) => id.clone(),
+                Some(_) => Some(id.clone()),
             },
             None => self.project_for(folder, around),
         };
         Ok(self.add(folder, project_id, around, wishes))
     }
 
+    /// Makes a workspace without a project, at a folder that was made for it. Returns its id.
+    pub fn create_managed(
+        &mut self,
+        folder: &Folder,
+        around: &Surroundings,
+        wishes: Wishes,
+    ) -> String {
+        self.add(folder, None, around, wishes)
+    }
+
     fn add(
         &mut self,
         folder: &Folder,
-        project_id: String,
+        project_id: Option<String>,
         around: &Surroundings,
         wishes: Wishes,
     ) -> String {
         let placement = Placement::of(folder.path, folder.checkout);
         let new_id = || format!("wks_{}", (around.random_id)());
+        let is_made = project_id.is_none() && folder.managed == Managed::Made;
+        let name = match placement.branch.clone() {
+            Some(branch) => branch,
+            None if is_made && *folder.checkout == Checkout::None => "New workspace".into(),
+            None => last_part(folder.path),
+        };
         let workspace = Workspace {
             workspace_id: wishes.id.unwrap_or_else(new_id),
-            project_id: Some(project_id),
+            project_id,
             cwd: folder.path.into(),
             kind: placement.kind,
-            display_name: placement
-                .branch
-                .clone()
-                .unwrap_or_else(|| last_part(folder.path)),
+            display_name: name,
             title: wishes.title,
             branch: placement.branch,
             worktree_root: placement.worktree_root,
             base_branch: None,
             is_paseo_owned_worktree: false,
-            is_paseo_owned_directory: false,
+            is_paseo_owned_directory: is_made,
             main_repo_root: placement.main_repo_root,
             created_at: around.now.into(),
             updated_at: around.now.into(),
@@ -426,16 +451,15 @@ impl Workspaces {
         usable.then_some(first)
     }
 
-    fn project_for(&mut self, folder: &Folder, around: &Surroundings) -> String {
+    fn project_for(&mut self, folder: &Folder, around: &Surroundings) -> Option<String> {
         // A workspace that is already there keeps its project, which can be a folder above it.
         let at = match self.workspace_at(folder, around) {
-            Some(index) => match self.workspaces[index].project_id.clone() {
-                Some(id) => self
-                    .projects
-                    .iter()
-                    .position(|project| project.project_id == id),
-                None => return String::new(),
-            },
+            Some(index) => {
+                let id = self.workspaces[index].project_id.clone()?;
+                let mut projects = self.projects.iter();
+                projects.position(|project| project.project_id == id)
+            }
+            None if folder.managed != Managed::Outside => return None,
             None => self
                 .projects
                 .iter()
@@ -465,10 +489,10 @@ impl Workspaces {
                 archived_at: None,
                 extra: Map::new(),
             });
-            return id;
+            return Some(id);
         };
         self.follow_project(index, folder, around);
-        self.projects[index].project_id.clone()
+        Some(self.projects[index].project_id.clone())
     }
 
     /// Takes over what Git says about a project, if the project is at this folder.
@@ -523,6 +547,7 @@ mod tests {
                 path,
                 real_path: &path.replace("/link", "/code/repo"),
                 checkout,
+                managed: Managed::Outside,
             },
             &Surroundings {
                 server_id: "srv",
@@ -564,6 +589,7 @@ mod tests {
             path: "/code/repo",
             real_path: "/code/repo",
             checkout: &git("main"),
+            managed: Managed::Outside,
         };
         let around = Surroundings {
             server_id: "srv",
@@ -664,6 +690,7 @@ mod tests {
                 path: "/code/plain",
                 real_path: "/code/plain",
                 checkout: &Checkout::None,
+                managed: Managed::Outside,
             };
             let around = Surroundings {
                 real_path: &|path| path.into(),

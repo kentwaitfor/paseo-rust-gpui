@@ -42,7 +42,8 @@ pub struct Order {
 }
 
 pub struct NewWorkspace {
-    pub path: String,
+    /// `None` to make a folder for it.
+    pub path: Option<String>,
     pub wishes: Wishes,
 }
 
@@ -371,7 +372,11 @@ impl Run<'_, '_> {
         {
             self.begin(Stage::Workspace)?;
             wishes.id = self.record.snapshot.workspace_id.clone();
-            let entry = self.makers.workspaces.create(&path, wishes).await?;
+            let workspaces = self.makers.workspaces;
+            let entry = match &path {
+                Some(path) => workspaces.create(path, wishes).await?,
+                None => workspaces.create_managed(wishes).await?,
+            };
             self.record.in_flight = None;
             self.reach(CreationSnapshotPhase::WorkspaceReady, |at| {
                 at.workspace_id = Some(entry.workspace.workspace_id.clone());
@@ -405,7 +410,11 @@ impl Run<'_, '_> {
         if let Some(workspace) = &at.workspace {
             // Paths without `..`, so this compares whole folders.
             let folder = workspace.workspace_directory.as_deref().unwrap_or_default();
-            plan.cwd = self.makers.workspaces.absolute(&plan.cwd);
+            let in_new_folder = workspace.project_id.is_none() && plan.cwd.trim().is_empty();
+            plan.cwd = match in_new_folder {
+                true => folder.to_owned(),
+                false => self.makers.workspaces.absolute(&plan.cwd),
+            };
             if !Path::new(&plan.cwd).starts_with(folder) {
                 return Err(StepError::Outside);
             }
@@ -833,7 +842,7 @@ mod tests {
         let test = start(TestFolder::new()).await;
         let cwd = test.folder.0.to_string_lossy().into_owned();
         let place = |path: &str| NewWorkspace {
-            path: path.into(),
+            path: Some(path.into()),
             wishes: Wishes::default(),
         };
         let both = |key: &'static str, agent| {

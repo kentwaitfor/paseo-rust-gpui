@@ -16,6 +16,7 @@ mod keeping_requests;
 mod lists;
 mod order;
 mod outbox;
+mod projectless;
 mod provider_requests;
 mod queue_requests;
 mod receiving;
@@ -300,6 +301,7 @@ async fn serve(
         references: says(|able| able.provider_snapshot_references),
         warnings: says(|able| able.workspace_archive_warnings),
         background: says(|able| able.background_agents),
+        projectless: says(|able| able.projectless_workspaces),
     };
     let (outbox, mut inbox) = Outbox::new(&daemon.updates, Arc::clone(&session), form);
     let _screen = daemon.screens.open(&outbox);
@@ -393,11 +395,11 @@ async fn write(
             }
             Some(Outgoing::List(list, text)) => {
                 let answer = requests::list(daemon, *list, &text, outbox).await;
-                tell(out, wire, outbox, &answer).await?;
+                tell(out, wire, outbox, answer).await?;
             }
             Some(Outgoing::Update(update)) => {
                 for frame in outbox.messages(&update, daemon).await {
-                    tell(out, wire, outbox, &frame).await?;
+                    tell(out, wire, outbox, frame).await?;
                 }
             }
             Some(Outgoing::Bytes(bytes, sent)) => {
@@ -509,14 +511,12 @@ async fn tell(
     out: &mut SplitSink<WebSocket, Message>,
     wire: Wire,
     outbox: &Outbox,
-    frame: &DaemonFrame,
+    frame: DaemonFrame,
 ) -> Result<(), axum::Error> {
-    if let DaemonFrame::Session(session) = frame
-        && !outbox.session.rights().allow_answer(&session.message)
-    {
+    let Some(frame) = outbox.fit(frame) else {
         return Ok(());
-    }
-    let text = encode(frame).map_err(axum::Error::new)?;
+    };
+    let text = encode(&frame).map_err(axum::Error::new)?;
     wire.send(out, Message::Text(text.into())).await
 }
 

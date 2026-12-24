@@ -291,13 +291,14 @@ pub async fn answer(
         List::Workspaces(request) => {
             let wanted = request.subscribe.as_ref();
             let id = subscription(wanted.map(|wanted| wanted.subscription_id.as_ref()));
-            let filter = requests::wanted(daemon, &request);
+            let filter = requests::wanted(daemon, &request, outbox);
             let count = request.sync.as_ref();
             let count = count.map(|_| daemon.lists.count(reach(&filter)));
             let (found, held) = match request.sync.clone() {
                 Some(sync) => workspaces(daemon, *request, id.clone(), &filter, &sync).await?,
                 None => {
-                    let found = requests::fetch_workspaces(daemon, *request, id.clone()).await?;
+                    let found =
+                        requests::fetch_workspaces(daemon, *request, id.clone(), outbox).await?;
                     let entries = found.payload.entries.iter();
                     let held = entries.map(|workspace| workspace.id.clone()).collect();
                     (found, held)

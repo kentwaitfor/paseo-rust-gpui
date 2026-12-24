@@ -709,10 +709,8 @@ pub async fn create_workspace(
     let mut asked = serde_json::to_value(&request).unwrap_or_default();
     forget_the_try(&mut asked);
     let source = match request.source {
-        WorkspaceCreateRequestSource::Directory(source) => source,
-        WorkspaceCreateRequestSource::ManagedDirectory(_) => {
-            return Err("make a folder for a workspace");
-        }
+        WorkspaceCreateRequestSource::Directory(source) => Some(source),
+        WorkspaceCreateRequestSource::ManagedDirectory(_) => None,
         WorkspaceCreateRequestSource::Worktree(_) => return Err("make a worktree"),
     };
     let agent = agent.map(new_agent);
@@ -732,11 +730,11 @@ pub async fn create_workspace(
             .unwrap_or_else(|| request.request_id.clone()),
         request: asked,
         workspace: Some(NewWorkspace {
-            path: source.path,
+            path: source.as_ref().map(|source| source.path.clone()),
             wishes: Wishes {
                 id: request.workspace_id,
                 title: title.or_else(|| title_from(prompt.as_deref()?)),
-                project: source.project_id,
+                project: source.and_then(|source| source.project_id),
                 metadata: request.metadata.unwrap_or_default().into_iter().collect(),
                 background: request.background == Some(true),
             },
