@@ -93,6 +93,11 @@ impl Provider for Codex {
         Box::pin(self.converse(opening))
     }
 
+    fn asks_nobody(&self, options: &Map<String, Value>) -> bool {
+        let is = |name: &str, value: &str| options.get(name).is_some_and(|is| is == value);
+        is("approval_policy", "never") || is("sandbox_mode", "danger-full-access")
+    }
+
     fn takes_tool_servers(&self) -> bool {
         true
     }

@@ -4,7 +4,8 @@ These are Paseo 0.22.4's own end-to-end tests of its daemon. There they start th
 Here the daemon is a separate program, so the same test can check the original and the Rust daemon.
 
 The tests are the ones with daemon phase 1 and `adapter` or `rewrite` in [the scope list](../../docs/scope/README.md).
-All of them are here.
+All of them are here. From phase 2, `tests/agent/agent-tools.e2e.test.ts` has the parts about the tools that agents use on
+other agents.
 
 ## Run
 

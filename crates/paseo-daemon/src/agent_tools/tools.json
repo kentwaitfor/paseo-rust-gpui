@@ -1,0 +1,449 @@
+[
+  {
+    "name": "send_agent_prompt",
+    "title": "Send agent prompt",
+    "description": "Send a message to another agent. The response returns at once without changing your subscriptions and reports `subscribed: true | false`. Its guidance says whether the message steers the running turn, waits for it to end, or interrupts it, and whether you will be notified automatically (call subscribe_agent if you are not subscribed and want lifecycle updates). By default activeTurnBehavior is steer (or queue if the provider cannot steer); pass queue to wait for turn end. The recipient reads your messages in the order you sent them. Paseo supplies caller identity.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "description": "Full agent UUID or a unique ID prefix (for example, from list_agents or paseo ls)."
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "sessionMode": {
+          "description": "Optional mode to set before running the prompt.",
+          "type": "string"
+        },
+        "activeTurnBehavior": {
+          "description": "Default \"steer\": the message joins the running turn, or waits until the turn ends if the provider cannot steer. \"queue\": the message waits until the running turn ends. \"interrupt\": the running turn stops and a new turn starts with the message. A steer or interrupt carries earlier agent-queued messages ahead of it (never human-queued items), in order.",
+          "type": "string",
+          "enum": [
+            "interrupt",
+            "steer",
+            "queue"
+          ]
+        },
+        "serverId": {
+          "description": "Destination server ID from list_hosts; omit for this host.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "agentId",
+        "prompt"
+      ]
+    }
+  },
+  {
+    "name": "subscribe_agent",
+    "title": "Subscribe to agent",
+    "description": "Create or keep a durable subscription to another agent so you are notified whenever it settles (idle with no active work or PR watches), errors, needs input, or closes while active. Idempotent. Supports local and remote hosts via serverId.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "description": "Full agent UUID or a unique ID prefix (for example, from list_agents or paseo ls)."
+        },
+        "serverId": {
+          "description": "Destination server ID from list_hosts; omit for this host.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "agentId"
+      ]
+    }
+  },
+  {
+    "name": "unsubscribe_agent",
+    "title": "Unsubscribe from agent",
+    "description": "Remove your durable subscription to another agent. Idempotent; succeeds even if already unsubscribed or if the target host is offline.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "description": "Full agent UUID or a unique ID prefix (for example, from list_agents or paseo ls)."
+        },
+        "serverId": {
+          "description": "Destination server ID from list_hosts; omit for this host.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "agentId"
+      ]
+    }
+  },
+  {
+    "name": "list_agent_subscriptions",
+    "title": "List agent subscriptions",
+    "description": "List all active durable agent subscriptions owned by this agent across all hosts.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {}
+    }
+  },
+  {
+    "name": "get_agent_status",
+    "title": "Get agent status",
+    "description": "Return the latest snapshot for an agent, including lifecycle state, capabilities, and pending permissions.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "description": "Full agent UUID or a unique ID prefix (for example, from list_agents or paseo ls)."
+        },
+        "serverId": {
+          "description": "Destination server ID from list_hosts; omit for this host.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "agentId"
+      ]
+    }
+  },
+  {
+    "name": "list_agents",
+    "title": "List agents",
+    "description": "List recent agents as compact summaries across the host. Supports search query, workspaceId, cwd, statuses, and labels filtering, bounded by limit (default 20, max 100).",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "query": {
+          "description": "Search query ranked across title, ID, directory path, workspace name, branch, project name, and provider/model.",
+          "type": "string"
+        },
+        "workspaceId": {
+          "description": "Filter to an exact workspace ID.",
+          "type": "string",
+          "minLength": 1
+        },
+        "cwd": {
+          "description": "Filter to exact or descendant directory path (expands leading ~).",
+          "type": "string",
+          "minLength": 1
+        },
+        "statuses": {
+          "description": "Filter by agent lifecycle status.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "initializing",
+              "idle",
+              "running",
+              "error",
+              "closed"
+            ]
+          }
+        },
+        "labels": {
+          "description": "Filter by exact label key=value pairs.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "includeArchived": {
+          "default": false,
+          "description": "Include archived agents (defaults to false).",
+          "type": "boolean"
+        },
+        "includeBackground": {
+          "default": false,
+          "description": "Include background agents and agents in background workspaces (defaults to false).",
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 20,
+          "description": "Maximum number of agents to return (default 20, max 100).",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 100
+        },
+        "serverId": {
+          "description": "Destination server ID from list_hosts; omit for this host.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  {
+    "name": "cancel_agent",
+    "title": "Cancel agent run",
+    "description": "Abort the agent's current run but keep the agent alive for future tasks.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "description": "Full agent UUID or a unique ID prefix (for example, from list_agents or paseo ls)."
+        }
+      },
+      "required": [
+        "agentId"
+      ]
+    }
+  },
+  {
+    "name": "archive_agent",
+    "title": "Archive agent",
+    "description": "Archive an agent (soft-delete). The agent is interrupted if running and removed from the active list.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "description": "Full agent UUID or a unique ID prefix (for example, from list_agents or paseo ls)."
+        }
+      },
+      "required": [
+        "agentId"
+      ]
+    }
+  },
+  {
+    "name": "kill_agent",
+    "title": "Kill agent",
+    "description": "Terminate an agent session permanently.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "description": "Full agent UUID or a unique ID prefix (for example, from list_agents or paseo ls)."
+        }
+      },
+      "required": [
+        "agentId"
+      ]
+    }
+  },
+  {
+    "name": "update_agent",
+    "title": "Update agent",
+    "description": "Update an agent name, labels, and/or runtime settings.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "description": "Full agent UUID or a unique ID prefix (for example, from list_agents or paseo ls)."
+        },
+        "name": {
+          "type": "string"
+        },
+        "labels": {
+          "description": "Labels to set on the agent",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "settings": {
+          "description": "Runtime settings to apply to the agent.",
+          "type": "object",
+          "properties": {
+            "modeId": {
+              "description": "Session mode ID.",
+              "type": "string"
+            },
+            "model": {
+              "description": "Model ID. Pass null to clear.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "thinkingOptionId": {
+              "description": "Thinking option ID. Pass null to clear.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "features": {
+              "description": "Provider-specific feature values, for example { fast_mode: true } for Codex.",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "agentId"
+      ]
+    }
+  },
+  {
+    "name": "get_agent_activity",
+    "title": "Get agent activity",
+    "description": "Return recent agent timeline entries as a curated summary.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "description": "Full agent UUID or a unique ID prefix (for example, from list_agents or paseo ls)."
+        },
+        "limit": {
+          "description": "Optional limit for number of activities to include (most recent first).",
+          "type": "number"
+        },
+        "serverId": {
+          "description": "Destination server ID from list_hosts; omit for this host.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "agentId"
+      ]
+    }
+  },
+  {
+    "name": "set_agent_mode",
+    "title": "Set agent session mode",
+    "description": "Switch the agent's session mode (plan, bypassPermissions, read-only, auto, etc.).",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "description": "Full agent UUID or a unique ID prefix (for example, from list_agents or paseo ls)."
+        },
+        "modeId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agentId",
+        "modeId"
+      ]
+    }
+  },
+  {
+    "name": "list_pending_permissions",
+    "title": "List pending permissions",
+    "description": "Return all pending permission requests across all agents with the normalized payloads.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {}
+    }
+  },
+  {
+    "name": "respond_to_permission",
+    "title": "Respond to permission",
+    "description": "Approve or deny a pending permission request with an AgentManager-compatible response payload.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "description": "Full agent UUID or a unique ID prefix (for example, from list_agents or paseo ls)."
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "response": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "behavior": {
+                  "type": "string",
+                  "const": "allow"
+                },
+                "selectedActionId": {
+                  "type": "string"
+                },
+                "updatedInput": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                "updatedPermissions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {}
+                  }
+                }
+              },
+              "required": [
+                "behavior"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "behavior": {
+                  "type": "string",
+                  "const": "deny"
+                },
+                "selectedActionId": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "interrupt": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "behavior"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "agentId",
+        "requestId",
+        "response"
+      ]
+    }
+  }
+]

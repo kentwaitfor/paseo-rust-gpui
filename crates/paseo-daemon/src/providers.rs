@@ -217,6 +217,11 @@ pub trait Provider: Send + Sync {
         Ok(())
     }
 
+    /// Whether the provider asks nobody with these options, whatever the mode is.
+    fn asks_nobody(&self, _options: &Map<String, Value>) -> bool {
+        false
+    }
+
     /// Whether an agent can have tool servers of its own.
     fn takes_tool_servers(&self) -> bool {
         false

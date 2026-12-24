@@ -9,6 +9,7 @@ use axum::Extension;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 
+use crate::adapters::equipped::{self, Door};
 use crate::adapters::lock_file::Endpoints;
 use crate::adapters::owner_socket::{self, OwnerSocket};
 use crate::adapters::storage::Storage;
@@ -16,7 +17,8 @@ use crate::adapters::{configured, identity, machine};
 use crate::agents::Agents;
 use crate::config::{Config, Settings};
 use crate::connections::{
-    self, Creations, Daemon, Lists, Offers, Peer, Screens, ServerIdentity, Sessions, settings,
+    self, Creations, Daemon, Lists, Offers, Peer, Screens, ServerIdentity, Sessions, agent_door,
+    settings,
 };
 use crate::lifecycle::{Notice, Stopping, begun};
 use crate::older_agents;
@@ -49,10 +51,20 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         Arc::clone(&updates),
     )?;
     let development = config.development;
+    let network = TcpListener::bind(&config.listen)
+        .await
+        .with_context(|| format!("cannot listen on {}", config.listen))?;
+    let listen = network.local_addr()?;
+    let (own_door, url) = agent_door::place(listen).await?;
+    let door = Door {
+        url,
+        keys: Arc::default(),
+    };
+    let agent_keys = Arc::clone(&door.keys);
     let make = move |settings: &Settings| {
         let instructions = settings.instructions();
-        let settings = settings.providers()?;
-        Ok(configured::providers(settings, development, &instructions))
+        let providers = configured::providers(settings.providers()?, development, &instructions);
+        Ok(equipped::providers(providers, &settings.chosen(), &door))
     };
     let providers = make(&config.settings).context("config.json: agents.providers")?;
     identity::key_pair(&config.home)?;
@@ -60,10 +72,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let agents = Arc::new(Agents::load(providers, storage, Arc::clone(&updates)).await?);
     older_agents::place(&agents, &workspaces).await?;
 
-    let network = TcpListener::bind(&config.listen)
-        .await
-        .with_context(|| format!("cannot listen on {}", config.listen))?;
-    let listen = network.local_addr()?.to_string();
+    let listen = listen.to_string();
     settings::shown(&config.settings).context("config.json has a wrong setting")?;
     let prompt = config.settings.resume_prompt();
     let active = workspaces.active().await;
@@ -77,6 +86,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let notice = owner_socket::Notice::write(&config.home, &socket, &server_id)?;
     let daemon = Arc::new(Daemon {
         agents,
+        followers,
         creations: Creations::new(config.home.join("creations"), Arc::clone(&updates)),
         lists: Lists::default(),
         sessions: Sessions::new(Arc::clone(&updates)),
@@ -84,6 +94,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         screens: Screens::default(),
         identity,
         passwords,
+        agent_keys,
         settings: config.settings,
         providers: Box::new(make),
         offers: Offers::default(),
@@ -104,6 +115,11 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let owner = axum::serve(local, routes.layer(Extension(Peer::Owner)))
         .with_graceful_shutdown(begun(stopping.follow()));
     let servers = tokio::spawn(async { tokio::try_join!(strangers, owner) });
+    if let Some(own_door) = own_door {
+        let routes = agent_door::alone(Arc::clone(&daemon));
+        let door = axum::serve(own_door, routes).with_graceful_shutdown(begun(stopping.follow()));
+        tokio::spawn(door.into_future());
+    }
     stop_on_signals(stopping.clone())?;
     tracing::info!(listen, home = %config.home.display(), "ready");
     Notice::ready(Endpoints {
@@ -115,7 +131,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 
     begun(stopping.follow()).await;
     tracing::info!("stopping");
-    followers.stop();
+    daemon.followers.stop();
     daemon.agents.refuse_new();
     let end = async {
         // A client that does not listen must not keep the others' agents from being saved.

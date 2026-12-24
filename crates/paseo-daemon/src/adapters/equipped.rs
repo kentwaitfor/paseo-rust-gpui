@@ -1,0 +1,212 @@
+//! A provider whose agents get the daemon's own tools.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use futures_util::future::BoxFuture;
+use paseo_core::agents::{
+    About, Answer, Catalog, Change, Command, Earlier, Prompt, RemoteServer, Session, ToolServer,
+};
+use serde_json::{Map, Value};
+
+use crate::agent_keys::{AgentKey, AgentKeys, Holder};
+use crate::agent_tools::{Rules, are_served};
+use crate::agents::Providers;
+use crate::providers::{
+    Changed, Handle, Levels, Opened, Opening, Past, Provider, ProviderError, Search,
+};
+
+/// The name that agents know the daemon's tools by.
+const NAME: &str = "paseo";
+
+/// Where the tools are, and the secrets for them.
+#[derive(Clone)]
+pub struct Door {
+    pub url: String,
+    pub keys: Arc<AgentKeys>,
+}
+
+/// Gives the tools to the agents of every provider that the user leaves them on for.
+pub fn providers(all: Providers, settings: &Map<String, Value>, door: &Door) -> Providers {
+    let equip = |(id, provider): (String, Arc<dyn Provider>)| {
+        let rules = Rules::read(settings, Some(&id));
+        if !rules.is_on() || !are_served(settings) {
+            return (id, provider);
+        }
+        let equipped = Equipped {
+            id: id.clone(),
+            provider,
+            door: door.clone(),
+        };
+        (id, Arc::new(equipped) as Arc<dyn Provider>)
+    };
+    all.into_iter().map(equip).collect()
+}
+
+struct Equipped {
+    id: String,
+    provider: Arc<dyn Provider>,
+    door: Door,
+}
+
+impl Equipped {
+    /// Adds the tools, unless the user gave the agent a server with the same name. The secret goes
+    /// to the provider only, and never into what is saved.
+    fn equip(&self, opening: &mut Opening) -> Option<AgentKey> {
+        let nobody = opening.passing || opening.agent.is_empty();
+        if nobody || !self.provider.takes_tool_servers() {
+            return None;
+        }
+        let servers = opening.config.tool_servers.get_or_insert_default();
+        if servers.contains_key(NAME) {
+            return None;
+        }
+        let key = self.door.keys.make(Holder {
+            agent: opening.agent.clone(),
+            provider: self.id.clone(),
+        });
+        let secret = format!("Bearer {}", key.secret());
+        let server = ToolServer::Http(RemoteServer {
+            url: self.door.url.clone(),
+            headers: Some([("Authorization".into(), secret)].into()),
+            always_load: None,
+        });
+        servers.insert(NAME.into(), server);
+        Some(key)
+    }
+}
+
+impl Provider for Equipped {
+    fn about(&self) -> About {
+        self.provider.about()
+    }
+
+    fn catalog<'a>(
+        &'a self,
+        cwd: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>> {
+        self.provider.catalog(cwd)
+    }
+
+    fn open(&self, mut opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
+        Box::pin(async move {
+            let key = self.equip(&mut opening);
+            let opened = self.provider.open(opening).await?;
+            let Some(key) = key else {
+                return Ok(opened);
+            };
+            Ok(Opened {
+                handle: Arc::new(Holding {
+                    handle: opened.handle,
+                    key: Mutex::new(Some(key)),
+                }),
+                ..opened
+            })
+        })
+    }
+
+    fn options(&self, own: Map<String, Value>) -> Map<String, Value> {
+        self.provider.options(own)
+    }
+
+    fn check(&self, own: &Map<String, Value>) -> Result<(), ProviderError> {
+        self.provider.check(own)
+    }
+
+    fn asks_nobody(&self, options: &Map<String, Value>) -> bool {
+        self.provider.asks_nobody(options)
+    }
+
+    fn takes_tool_servers(&self) -> bool {
+        self.provider.takes_tool_servers()
+    }
+
+    fn takes_instructions(&self) -> bool {
+        self.provider.takes_instructions()
+    }
+
+    fn thinking(&self, model: &str) -> Option<Levels> {
+        self.provider.thinking(model)
+    }
+
+    fn earlier(
+        &self,
+        search: Search,
+    ) -> BoxFuture<'_, Result<Option<Vec<Earlier>>, ProviderError>> {
+        self.provider.earlier(search)
+    }
+
+    fn past<'a>(
+        &'a self,
+        session: &'a str,
+        cwd: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Past>, ProviderError>> {
+        self.provider.past(session, cwd)
+    }
+
+    fn put_away<'a>(
+        &'a self,
+        session: &'a Session,
+        away: bool,
+    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+        self.provider.put_away(session, away)
+    }
+}
+
+/// An open conversation with its secret, which ends first.
+struct Holding {
+    handle: Arc<dyn Handle>,
+    key: Mutex<Option<AgentKey>>,
+}
+
+impl Handle for Holding {
+    fn prompt<'a>(
+        &'a self,
+        turn: &'a str,
+        prompt: &'a Prompt,
+    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+        self.handle.prompt(turn, prompt)
+    }
+
+    fn can_steer(&self) -> bool {
+        self.handle.can_steer()
+    }
+
+    fn steer<'a>(
+        &'a self,
+        turn: &'a str,
+        prompt: &'a Prompt,
+    ) -> BoxFuture<'a, Result<bool, ProviderError>> {
+        self.handle.steer(turn, prompt)
+    }
+
+    fn interrupt<'a>(&'a self, turn: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
+        self.handle.interrupt(turn)
+    }
+
+    fn answer<'a>(
+        &'a self,
+        request: &'a str,
+        answer: &'a Answer,
+    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+        self.handle.answer(request, answer)
+    }
+
+    fn change<'a>(&'a self, change: &'a Change) -> BoxFuture<'a, Result<Changed, ProviderError>> {
+        self.handle.change(change)
+    }
+
+    fn commands(&self) -> BoxFuture<'_, Result<Option<Vec<Command>>, ProviderError>> {
+        self.handle.commands()
+    }
+
+    fn aside<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Option<String>> {
+        self.handle.aside(text)
+    }
+
+    fn close(&self) -> BoxFuture<'_, ()> {
+        // Taking it out is one step, so it is whole after a panic.
+        let mut key = self.key.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(key.take());
+        self.handle.close()
+    }
+}

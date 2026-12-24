@@ -740,7 +740,9 @@ pub(super) mod tests {
         );
         let home = folder.0.clone();
         let workspaces = Directory::load(&folder.0, "s".into(), home, Arc::clone(&updates));
+        let agents = Arc::new(agents.await.unwrap());
         Daemon {
+            followers: agents.tell_followers("s".into()).await.unwrap(),
             identity: ServerIdentity {
                 server_id: "s".into(),
                 host_name: "h".into(),
@@ -749,12 +751,13 @@ pub(super) mod tests {
                 started_at: String::new(),
             },
             passwords: Passwords::new(Password::None).unwrap(),
+            agent_keys: Arc::default(),
             origins: Vec::new(),
             settings: Settings::default(),
             providers: Box::new(|_| Ok(Providers::new())),
             offers: Offers::default(),
             workspaces: workspaces.unwrap(),
-            agents: Arc::new(agents.await.unwrap()),
+            agents,
             creations: Creations::new(folder.0.join("creations"), Arc::default()),
             lists: Lists::default(),
             updates,

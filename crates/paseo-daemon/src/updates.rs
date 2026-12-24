@@ -86,6 +86,8 @@ pub struct Departure {
     pub agent: String,
     pub title: Option<String>,
     pub end: End,
+    /// The agent that did it, if it was one.
+    pub by: Option<String>,
     /// It was in the middle of something, or messages waited for it.
     pub worked: bool,
     /// The messages that it never got, by their ids.

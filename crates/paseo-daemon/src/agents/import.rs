@@ -81,7 +81,7 @@ impl Agents {
             && let Some((live, agent)) = &owner
             && let Some(since) = &agent.archived_at
         {
-            live.archive(since).await;
+            live.archive(since, None).await;
         }
         made
     }

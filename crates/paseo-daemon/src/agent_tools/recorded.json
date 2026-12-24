@@ -1,0 +1,717 @@
+[
+ {
+  "name": "init 2025-06-18",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "initialize",
+   "params": {
+    "protocolVersion": "2025-06-18",
+    "capabilities": {},
+    "clientInfo": {
+     "name": "x",
+     "version": "1"
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+ },
+ {
+  "name": "init 2025-03-26",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "initialize",
+   "params": {
+    "protocolVersion": "2025-03-26",
+    "capabilities": {},
+    "clientInfo": {
+     "name": "x",
+     "version": "1"
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+ },
+ {
+  "name": "init 2024-11-05",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "initialize",
+   "params": {
+    "protocolVersion": "2024-11-05",
+    "capabilities": {},
+    "clientInfo": {
+     "name": "x",
+     "version": "1"
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+ },
+ {
+  "name": "init 2025-11-25",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "initialize",
+   "params": {
+    "protocolVersion": "2025-11-25",
+    "capabilities": {},
+    "clientInfo": {
+     "name": "x",
+     "version": "1"
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+ },
+ {
+  "name": "init 1999-01-01",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "initialize",
+   "params": {
+    "protocolVersion": "1999-01-01",
+    "capabilities": {},
+    "clientInfo": {
+     "name": "x",
+     "version": "1"
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+ },
+ {
+  "name": "init 2026-07-28",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "initialize",
+   "params": {
+    "protocolVersion": "2026-07-28",
+    "capabilities": {},
+    "clientInfo": {
+     "name": "x",
+     "version": "1"
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+ },
+ {
+  "name": "initialized",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "method": "notifications/initialized"
+  },
+  "status": 202,
+  "body": ""
+ },
+ {
+  "name": "ping",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": "a",
+   "method": "ping"
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{},\"jsonrpc\":\"2.0\",\"id\":\"a\"}\n\n"
+ },
+ {
+  "name": "accept json only",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": "a",
+   "method": "ping"
+  },
+  "status": 406,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Not Acceptable: Client must accept both application/json and text/event-stream\"},\"id\":null}"
+ },
+ {
+  "name": "wrong version header",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "1999-01-01"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": "a",
+   "method": "ping"
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Bad Request: Unsupported protocol version: 1999-01-01 (supported versions: 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, 2024-10-07)\"},\"id\":null}"
+ },
+ {
+  "name": "good version header",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2025-06-18"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": "a",
+   "method": "ping"
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{},\"jsonrpc\":\"2.0\",\"id\":\"a\"}\n\n"
+ },
+ {
+  "name": "unknown method",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 3,
+   "method": "nothing/here"
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\n\n"
+ },
+ {
+  "name": "resources",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 3,
+   "method": "resources/list"
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\n\n"
+ },
+ {
+  "name": "batch",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": [
+   {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "ping"
+   },
+   {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "ping"
+   }
+  ],
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{},\"jsonrpc\":\"2.0\",\"id\":1}\n\nevent: message\ndata: {\"result\":{},\"jsonrpc\":\"2.0\",\"id\":2}\n\n"
+ },
+ {
+  "name": "no jsonrpc",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "id": 1,
+   "method": "ping"
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":1}"
+ },
+ {
+  "name": "unknown tool",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 7,
+   "method": "tools/call",
+   "params": {
+    "name": "nope",
+    "arguments": {}
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32602,\"message\":\"Tool nope not found\"}}\n\n"
+ },
+ {
+  "name": "wrong args",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 7,
+   "method": "tools/call",
+   "params": {
+    "name": "get_agent_status",
+    "arguments": {}
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Input validation error: Invalid arguments for tool get_agent_status: agentId: Invalid input: expected string, received undefined\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":7}\n\n"
+ },
+ {
+  "name": "wrong type",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 7,
+   "method": "tools/call",
+   "params": {
+    "name": "get_agent_status",
+    "arguments": {
+     "agentId": 3
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Input validation error: Invalid arguments for tool get_agent_status: agentId: Invalid input: expected string, received number\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":7}\n\n"
+ },
+ {
+  "name": "no args",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 7,
+   "method": "tools/call",
+   "params": {
+    "name": "get_agent_status"
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Input validation error: Invalid arguments for tool get_agent_status: agentId: Invalid input: expected string, received undefined\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":7}\n\n"
+ },
+ {
+  "name": "two wrong",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 7,
+   "method": "tools/call",
+   "params": {
+    "name": "send_agent_prompt",
+    "arguments": {
+     "activeTurnBehavior": "x"
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Input validation error: Invalid arguments for tool send_agent_prompt: agentId: Invalid input: expected string, received undefined, prompt: Invalid input: expected string, received undefined, activeTurnBehavior: Invalid option: expected one of \\\"interrupt\\\"|\\\"steer\\\"|\\\"queue\\\"\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":7}\n\n"
+ },
+ {
+  "name": "empty batch",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": [],
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: empty JSON-RPC batch\"},\"id\":null}"
+ },
+ {
+  "name": "batch with init",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": [
+   {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+     "protocolVersion": "2025-06-18",
+     "capabilities": {},
+     "clientInfo": {
+      "name": "x",
+      "version": "1"
+     }
+    }
+   },
+   {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "ping"
+   }
+  ],
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request: Only one initialization request is allowed\"},\"id\":null}"
+ },
+ {
+  "name": "batch mixed",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": [
+   {
+    "jsonrpc": "2.0",
+    "method": "notifications/initialized"
+   },
+   {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "ping"
+   }
+  ],
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{},\"jsonrpc\":\"2.0\",\"id\":2}\n\n"
+ },
+ {
+  "name": "response",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 2,
+   "result": {}
+  },
+  "status": 202,
+  "body": ""
+ },
+ {
+  "name": "id null",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": null,
+   "method": "ping"
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":null}"
+ },
+ {
+  "name": "id float",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1.5,
+   "method": "ping"
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":1.5}"
+ },
+ {
+  "name": "params array",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "ping",
+   "params": [
+    1
+   ]
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":1}"
+ },
+ {
+  "name": "string body",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": "x",
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":null}"
+ },
+ {
+  "name": "extra key",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "ping",
+   "more": 1
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":1}"
+ },
+ {
+  "name": "text type",
+  "headers": {
+   "content-type": "text/plain",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "ping"
+  },
+  "status": 415,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Unsupported Media Type: Content-Type must be application/json\"},\"id\":null}"
+ },
+ {
+  "name": "init no params",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "initialize"
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32603,\"message\":\"[\\n  {\\n    \\\"expected\\\": \\\"object\\\",\\n    \\\"code\\\": \\\"invalid_type\\\",\\n    \\\"path\\\": [\\n      \\\"params\\\"\\n    ],\\n    \\\"message\\\": \\\"Invalid input: expected object, received undefined\\\"\\n  }\\n]\"}}\n\n"
+ },
+ {
+  "name": "call no params",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call"
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Invalid tools/call request: [\\n  {\\n    \\\"expected\\\": \\\"object\\\",\\n    \\\"code\\\": \\\"invalid_type\\\",\\n    \\\"path\\\": [\\n      \\\"params\\\"\\n    ],\\n    \\\"message\\\": \\\"Invalid input: expected object, received undefined\\\"\\n  }\\n]\"}}\n\n"
+ },
+ {
+  "name": "call name number",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": 3
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Invalid tools/call request: [\\n  {\\n    \\\"expected\\\": \\\"string\\\",\\n    \\\"code\\\": \\\"invalid_type\\\",\\n    \\\"path\\\": [\\n      \\\"params\\\",\\n      \\\"name\\\"\\n    ],\\n    \\\"message\\\": \\\"Invalid input: expected string, received number\\\"\\n  }\\n]\"}}\n\n"
+ },
+ {
+  "name": "args string",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 7,
+   "method": "tools/call",
+   "params": {
+    "name": "get_agent_status",
+    "arguments": "x"
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32602,\"message\":\"Invalid tools/call request: [\\n  {\\n    \\\"expected\\\": \\\"record\\\",\\n    \\\"code\\\": \\\"invalid_type\\\",\\n    \\\"path\\\": [\\n      \\\"params\\\",\\n      \\\"arguments\\\"\\n    ],\\n    \\\"message\\\": \\\"Invalid input: expected record, received string\\\"\\n  }\\n]\"}}\n\n"
+ },
+ {
+  "name": "unknown extra arg",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 7,
+   "method": "tools/call",
+   "params": {
+    "name": "list_agents",
+    "arguments": {
+     "limit": 0,
+     "statuses": [
+      "x"
+     ],
+     "labels": {
+      "a": 1
+     },
+     "foo": 1
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Input validation error: Invalid arguments for tool list_agents: statuses.0: Invalid option: expected one of \\\"initializing\\\"|\\\"idle\\\"|\\\"running\\\"|\\\"error\\\"|\\\"closed\\\", labels.a: Invalid input: expected string, received number, limit: Too small: expected number to be >0\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":7}\n\n"
+ },
+ {
+  "name": "limit float",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 7,
+   "method": "tools/call",
+   "params": {
+    "name": "list_agents",
+    "arguments": {
+     "limit": 1.5,
+     "includeArchived": "x",
+     "workspaceId": "",
+     "labels": []
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Input validation error: Invalid arguments for tool list_agents: workspaceId: Too small: expected string to have >=1 characters, labels: Invalid input: expected record, received array, includeArchived: Invalid input: expected boolean, received string, limit: Invalid input: expected int, received number\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":7}\n\n"
+ },
+ {
+  "name": "limit big",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 7,
+   "method": "tools/call",
+   "params": {
+    "name": "list_agents",
+    "arguments": {
+     "limit": 101,
+     "statuses": "x",
+     "query": null
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Input validation error: Invalid arguments for tool list_agents: query: Invalid input: expected string, received null, statuses: Invalid input: expected array, received string, limit: Too big: expected number to be <=100\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":7}\n\n"
+ },
+ {
+  "name": "strict settings",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 7,
+   "method": "tools/call",
+   "params": {
+    "name": "update_agent",
+    "arguments": {
+     "agentId": "a",
+     "settings": {
+      "foo": 1,
+      "bar": 2,
+      "modeId": 3,
+      "model": 4
+     }
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Input validation error: Invalid arguments for tool update_agent: settings.modeId: Invalid input: expected string, received number, settings.model: Invalid input: expected string, received number, settings: Unrecognized keys: \\\"foo\\\", \\\"bar\\\"\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":7}\n\n"
+ },
+ {
+  "name": "empty id",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 7,
+   "method": "tools/call",
+   "params": {
+    "name": "subscribe_agent",
+    "arguments": {
+     "agentId": "",
+     "serverId": ""
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Input validation error: Invalid arguments for tool subscribe_agent: serverId: Too small: expected string to have >=1 characters\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":7}\n\n"
+ },
+ {
+  "name": "null args",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 7,
+   "method": "tools/call",
+   "params": {
+    "name": "get_agent_status",
+    "arguments": null
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32602,\"message\":\"Invalid tools/call request: [\\n  {\\n    \\\"expected\\\": \\\"record\\\",\\n    \\\"code\\\": \\\"invalid_type\\\",\\n    \\\"path\\\": [\\n      \\\"params\\\",\\n      \\\"arguments\\\"\\n    ],\\n    \\\"message\\\": \\\"Invalid input: expected record, received null\\\"\\n  }\\n]\"}}\n\n"
+ }
+]

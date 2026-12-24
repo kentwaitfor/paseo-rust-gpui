@@ -88,7 +88,12 @@ impl Agents {
     /// Ends an agent's work and puts it away, with the agents that only work for it. Returns
     /// since when it is away.
     pub async fn archive(&self, id: &str) -> Result<String, AgentError> {
-        self.archive_at(id, &now()).await
+        self.archive_at(id, &now(), None).await
+    }
+
+    /// Like [`Agents::archive`], when another agent does it.
+    pub async fn archive_by(&self, id: &str, by: Option<&str>) -> Result<String, AgentError> {
+        self.archive_at(id, &now(), by).await
     }
 
     /// Archives everything that works in a workspace, internal agents too.
@@ -97,26 +102,26 @@ impl Agents {
         let here = agents.filter(|agent| {
             agent.archived_at.is_none() && agent.workspace_id.as_deref() == Some(workspace)
         });
-        let archived = here.map(|agent| async move { self.archive_at(&agent.id, at).await });
+        let archived = here.map(|agent| async move { self.archive_at(&agent.id, at, None).await });
         for error in join_all(archived).await.into_iter().filter_map(Result::err) {
             tracing::warn!(%error, workspace, "an agent was not archived with its workspace");
         }
     }
 
-    async fn archive_at(&self, id: &str, at: &str) -> Result<String, AgentError> {
+    async fn archive_at(&self, id: &str, at: &str, by: Option<&str>) -> Result<String, AgentError> {
         let found = self.live.read().await.get(id).cloned();
         let live = found.ok_or_else(|| match is_full_id(id) {
             true => AgentError::UnknownAgent(id.into()),
             false => AgentError::NoId,
         })?;
-        let at = live.archive(at).await;
+        let at = live.archive(at, by).await;
         let mut parents = vec![live.state.lock().await.agent.clone()];
         while let Some(parent) = parents.pop() {
             for (helper, live) in self.helpers(&parent).await {
                 if helper.outlives(&parent) {
                     detach(&live).await;
                 } else {
-                    live.archive(&at).await;
+                    live.archive(&at, None).await;
                     parents.push(helper);
                 }
             }
@@ -179,7 +184,7 @@ impl Agents {
         let Some(live) = self.live.read().await.get(id).cloned() else {
             return Ok(());
         };
-        let mut departure = live.state.lock().await.leaves(End::Deleted);
+        let mut departure = live.state.lock().await.leaves(End::Deleted, None);
         live.close().await;
         let agent = {
             let state = live.state.lock().await;
