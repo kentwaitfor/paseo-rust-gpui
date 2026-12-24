@@ -17,6 +17,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-daemon/src/adapters/claude` | Written in Rust after Paseo's Claude adapter, with its lists of models and modes |
 | `crates/paseo-daemon/src/adapters/mock` | Written in Rust after Paseo's test provider, with its texts and its lists of models and modes |
 | `crates/paseo-core/src/agents/letters.rs` | Written in Rust after the marks that Paseo puts on messages between agents |
+| `crates/paseo-core/src/agents/news.rs` | Written in Rust after Paseo, with its texts for agents |
 | `docs/process-contract.md` | A description of the behavior of Paseo's daemon |
 | `parity/daemon-tests/tests`, `parity/daemon-tests/support`, `parity/daemon-tests/stand-ins/replies.ts` | Paseo's own tests of its daemon and their helpers, changed so that the daemon is a separate program |
 
