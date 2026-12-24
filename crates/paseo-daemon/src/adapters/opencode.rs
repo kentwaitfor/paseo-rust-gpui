@@ -4,8 +4,10 @@
 
 mod catalog;
 mod details;
+mod history;
 mod http;
 mod images;
+mod metrics;
 mod options;
 mod prompt;
 mod wire;
