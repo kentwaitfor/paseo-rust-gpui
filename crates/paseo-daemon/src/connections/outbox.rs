@@ -23,6 +23,7 @@ use uuid::Uuid;
 use super::lists::{self, List};
 use super::provider_requests::Form;
 use super::server_info::session;
+use super::sessions::Session;
 use super::{Daemon, agent_requests, describe_agent};
 use crate::updates::{News, Stream, Update, Updates};
 use crate::workspaces::{Directory, Filter};
@@ -44,8 +45,7 @@ pub enum Outgoing {
 pub struct Outbox {
     /// The name of this connection.
     pub id: Uuid,
-    /// The name that the client gave itself.
-    pub client: Arc<str>,
+    pub session: Arc<Session>,
     /// How it wants lists of providers.
     pub form: Form,
     queue: mpsc::Sender<Outgoing>,
@@ -180,7 +180,7 @@ pub struct Inbox {
 }
 
 impl Outbox {
-    pub fn new(updates: &Updates, client: String, form: Form) -> (Self, Inbox) {
+    pub fn new(updates: &Updates, session: Arc<Session>, form: Form) -> (Self, Inbox) {
         let (queue, receiver) = mpsc::channel(LIMIT);
         let behind = Arc::new(Notify::new());
         let (listener, late) = (queue.downgrade(), Arc::clone(&behind));
@@ -201,7 +201,7 @@ impl Outbox {
         });
         let outbox = Self {
             id: Uuid::new_v4(),
-            client: client.into(),
+            session,
             form,
             queue,
             wanted: Arc::default(),
@@ -681,7 +681,7 @@ mod tests {
     #[tokio::test]
     async fn only_clients_that_ask_for_it_get_the_log() {
         let updates = Updates::default();
-        let (outbox, mut inbox) = Outbox::new(&updates, "c".into(), Form::default());
+        let (outbox, mut inbox) = Outbox::new(&updates, Session::of("c"), Form::default());
         outbox.follow_events("other".into(), vec![Event::AgentPermissionRequest], false);
         outbox.log("unheard").await;
         assert!(inbox.queue.try_recv().is_err());

@@ -119,6 +119,23 @@ pub fn is_secret(path: &str) -> bool {
     first == "terminal-worker" || name.starts_with("hosts-") || NAMES.iter().any(|n| copy_of(n))
 }
 
+/// Folders in the daemon's own folder that hold what users made.
+const OF_USERS: [&str; 6] = [
+    "worktrees",
+    "uploads",
+    "paseo-attachments",
+    "desktop-attachments",
+    "plans",
+    "workspaces",
+];
+
+/// Files in the daemon's own folder that only its owner may read, such as its settings and logs.
+/// `path` starts below that folder.
+pub fn is_for_owner(path: &str) -> bool {
+    let first = path.split('/').next().unwrap_or_default();
+    !OF_USERS.contains(&first)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

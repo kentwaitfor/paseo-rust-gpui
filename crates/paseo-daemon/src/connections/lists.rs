@@ -682,11 +682,12 @@ pub(super) mod tests {
     use paseo_protocol::SessionInboundMessage as Request;
     use serde_json::{Value, json};
 
-    use super::super::Screens;
     use super::super::outbox::{Inbox, Outgoing};
     use super::super::provider_requests::Form;
+    use super::super::sessions::Session;
     use super::super::workspace_requests::remove_project;
     use super::super::{Creations, ServerIdentity, settings};
+    use super::super::{Screens, Sessions};
     use super::*;
     use crate::adapters::files::TestFolder;
     use crate::adapters::mock::Mock;
@@ -730,6 +731,7 @@ pub(super) mod tests {
             lists: Lists::default(),
             updates,
             screens: Screens::default(),
+            sessions: Sessions::default(),
             listen: String::new(),
             stopping: Stopping::new(),
         }
@@ -742,7 +744,7 @@ pub(super) mod tests {
 
     impl Client {
         fn new(daemon: &Daemon) -> Self {
-            let (outbox, inbox) = Outbox::new(&daemon.updates, "c".into(), Form::default());
+            let (outbox, inbox) = Outbox::new(&daemon.updates, Session::of("c"), Form::default());
             Self { outbox, inbox }
         }
 

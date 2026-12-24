@@ -83,7 +83,7 @@ pub async fn explore(
         payload.cwd = request.cwd.clone();
         Err(Refusal::NoFolder)
     } else {
-        let places = Places::new(daemon, &folder, &payload.path);
+        let places = Places::new(daemon, &folder, &payload.path, outbox);
         read(places, request, outbox).await
     };
     match answer {
@@ -126,7 +126,7 @@ pub async fn follow(daemon: &Daemon, request: FileSubscribeRequest, outbox: &Out
     let id = id.filter(|id| !id.is_empty());
     let id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let mut ended = outbox.follow_file(id.clone());
-    let places = Arc::new(Places::new(daemon, &request.cwd, &request.path));
+    let places = Arc::new(Places::new(daemon, &request.cwd, &request.path, outbox));
     let asked = request.path;
     let look = async || {
         let (places, asked) = (Arc::clone(&places), asked.clone());
@@ -222,6 +222,7 @@ pub fn unfollowed(request: FileUnsubscribeRequest) -> SessionOutboundMessage {
 pub async fn suggest(
     daemon: &Daemon,
     request: DirectorySuggestionsRequest,
+    outbox: &Outbox,
 ) -> SessionOutboundMessage {
     let folder = request.cwd.as_deref().map(str::trim);
     let folder = folder.filter(|folder| !folder.is_empty());
@@ -241,7 +242,11 @@ pub async fn suggest(
     };
     let base = PathBuf::from(&asked.folder);
     let mut found = suggest::search(asked).await;
-    found.retain(|one| !folder::is_secret(daemon.workspaces.home(), &base.join(&one.path)));
+    let (home, owner) = (
+        daemon.workspaces.home(),
+        outbox.session.rights().reach_daemon_files(),
+    );
+    found.retain(|one| !folder::is_secret(home, &base.join(&one.path), owner));
     let folders = found.iter().filter(|one| one.is_folder);
     let payload = DirectorySuggestionsResponsePayload {
         directories: folders.map(|one| one.path.clone()).collect(),
@@ -278,20 +283,23 @@ struct Places {
     home: PathBuf,
     folder: PathBuf,
     asked: PathBuf,
+    /// Whether the client may see the daemon's own files.
+    owner: bool,
 }
 
 impl Places {
-    fn new(daemon: &Daemon, folder: &str, asked: &str) -> Self {
+    fn new(daemon: &Daemon, folder: &str, asked: &str, outbox: &Outbox) -> Self {
         let folder = daemon.workspaces.absolute(folder);
         Self {
             home: daemon.workspaces.home().to_owned(),
             asked: daemon.workspaces.within(Path::new(&folder), asked).into(),
             folder: folder.into(),
+            owner: outbox.session.rights().reach_daemon_files(),
         }
     }
 
     fn find(&self) -> Result<Place, Refusal> {
-        if folder::is_secret(&self.home, &self.asked) {
+        if folder::is_secret(&self.home, &self.asked, self.owner) {
             return Err(Refusal::Secret);
         }
         Ok(folder::find(&self.folder, &self.asked)?)
@@ -335,8 +343,9 @@ impl Places {
     fn list(&self) -> Result<Listed, Refusal> {
         let place = self.find()?;
         let entries = folder::list(&self.folder, &place)?;
-        let open =
-            |one: &folder::Entry| !folder::is_secret(&self.home, &self.folder.join(&one.path));
+        let open = |one: &folder::Entry| {
+            !folder::is_secret(&self.home, &self.folder.join(&one.path), self.owner)
+        };
         let item = |one: folder::Entry| Item {
             name: one.name,
             path: one.path,
@@ -468,6 +477,7 @@ mod tests {
     use super::super::provider_requests::Form;
     use super::*;
     use crate::adapters::files::TestFolder;
+    use crate::connections::sessions::Session;
 
     async fn next(inbox: &mut Inbox) -> Value {
         let next = tokio::time::timeout(Duration::from_secs(10), inbox.queue.recv());
@@ -485,7 +495,7 @@ mod tests {
         fs::create_dir(&place).unwrap();
         let file = place.join("a.txt");
         fs::write(&file, "one").unwrap();
-        let (outbox, mut inbox) = Outbox::new(&daemon.updates, "c".into(), Form::default());
+        let (outbox, mut inbox) = Outbox::new(&daemon.updates, Session::of("c"), Form::default());
         let ask = json!({ "type": "fs.file.subscribe.request", "requestId": "r",
             "cwd": place, "path": "a.txt", "subscriptionId": "s" });
         let ask = serde_json::from_value(ask).unwrap();

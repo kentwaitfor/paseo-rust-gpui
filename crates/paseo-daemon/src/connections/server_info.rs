@@ -12,6 +12,7 @@ use paseo_protocol::{
 use serde_json::{Map, Value, json};
 
 use super::Daemon;
+use super::sessions::Session;
 
 /// The version of Paseo whose behavior this daemon copies. Clients decide by it what to offer.
 pub const PASEO_VERSION: &str = "0.22.4";
@@ -19,18 +20,6 @@ pub const PASEO_VERSION: &str = "0.22.4";
 /// The abilities Paseo 0.22.4 lists. The daemon does not have all of them yet, and answers a
 /// request it does not know with an error. The list must be right before anyone uses it daily.
 const FEATURES: &str = include_str!("features.json");
-
-const OWNER_PERMISSIONS: [&str; 9] = [
-    "daemon.read",
-    "daemon.manage",
-    "tunnel.manage",
-    "access.manage",
-    "workspace.read",
-    "workspace.write",
-    "workspace.manage",
-    "automation.manage",
-    "hub.execute",
-];
 
 #[derive(Debug)]
 pub struct ServerIdentity {
@@ -42,18 +31,18 @@ pub struct ServerIdentity {
     pub started_at: String,
 }
 
-pub fn message(daemon: &Daemon) -> DaemonFrame {
+pub fn message(daemon: &Daemon, session: &Session) -> DaemonFrame {
     let mut info = json!({
         "protocolVersion": paseo_core::access::PROTOCOL_VERSION,
         "serverId": daemon.identity.server_id,
         "hostname": daemon.identity.host_name,
         "version": PASEO_VERSION,
         "sourceId": "owner",
-        "permissions": OWNER_PERMISSIONS,
+        "permissions": session.rights().list(),
         "desktopManaged": daemon.identity.desktop,
         "passwordConfigured": daemon.passwords.is_set(),
         "passwordManagedByEnv": daemon.passwords.set_by_environment(),
-        "localCredentialAuth": false,
+        "localCredentialAuth": session.is_local(),
         "capabilities": { "voice": {
             "dictation": {
                 "enabled": false,

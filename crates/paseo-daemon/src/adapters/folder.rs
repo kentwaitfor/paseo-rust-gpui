@@ -274,10 +274,13 @@ fn revision(stat: &Metadata) -> String {
 }
 
 /// Whether `asked` leads to a file in the daemon's own folder that no client may see.
-pub fn is_secret(home: &Path, asked: &Path) -> bool {
+pub fn is_secret(home: &Path, asked: &Path, owner: bool) -> bool {
     let (home, asked) = (settled(home), settled(asked));
     let below = asked.strip_prefix(home);
-    below.is_ok_and(|below| files::is_secret(&below.to_string_lossy()))
+    below.is_ok_and(|below| {
+        let below = below.to_string_lossy();
+        files::is_secret(&below) || (!owner && files::is_for_owner(&below))
+    })
 }
 
 /// Follows links as far as the path exists.
@@ -355,14 +358,18 @@ mod tests {
         fs::write(base.0.join("config.json"), "{}").unwrap();
         fs::create_dir(base.0.join("work")).unwrap();
         symlink("../daemon-keypair.json", base.0.join("work/key")).unwrap();
-        for (name, secret) in [
-            ("daemon-keypair.json", true),
-            ("work/key", true),
-            ("local-credential.1.tmp", true),
-            ("config.json", false),
-            ("work", false),
+        for (name, secret, for_owner) in [
+            ("daemon-keypair.json", true, true),
+            ("work/key", true, true),
+            ("local-credential.1.tmp", true, true),
+            ("config.json", false, true),
+            ("work", false, true),
+            ("", false, true),
+            ("plans/a.md", false, false),
+            ("../elsewhere", false, false),
         ] {
-            assert_eq!(is_secret(&base.0, &base.0.join(name)), secret, "{name}");
+            let hidden = |owner| is_secret(&base.0, &base.0.join(name), owner);
+            assert_eq!((hidden(true), hidden(false)), (secret, for_owner), "{name}");
         }
     }
 }
