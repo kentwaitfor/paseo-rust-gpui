@@ -270,9 +270,8 @@ impl Conversation {
         let mut events = self.withdraw_all();
         if self.turn.is_some() {
             let why = error.unwrap_or("Claude stream ended before terminal result");
-            let error = self.explain(why, words);
-            let code = exit_code(&error);
-            self.give_up(Outcome::Failed { error, code }, &mut events);
+            let failed = self.broken(why, words);
+            self.give_up(failed, &mut events);
         } else if let Some(error) = error {
             // Nobody else would notice that work in the background is over.
             let why = error
@@ -284,10 +283,23 @@ impl Conversation {
                  it had running were terminated with it.",
                 why.as_deref().unwrap_or(error)
             );
-            events.push(self.event(What::Ended(Outcome::Failed { error, code: None })));
+            events.push(self.event(What::Ended(self.broken(&error, words))));
         }
         self.tools.cancel();
         events
+    }
+
+    /// The failure if the program is gone. What it wrote for people helps to find the reason.
+    fn broken(&self, why: &str, words: &str) -> Outcome {
+        let sign = self.missing_sign(why).or_else(|| self.missing_sign(words));
+        let other = |line: &&str| sign.as_deref() != Some(line.trim());
+        let details = words.lines().filter(other).collect::<Vec<_>>().join("\n");
+        let details = Some(details.trim().to_owned());
+        Outcome::Failed {
+            error: self.explain(why, words),
+            code: exit_code(why),
+            details: details.filter(|details| !details.is_empty()),
+        }
     }
 
     /// Makes an error out of what Claude Code and the SDK said.
@@ -298,7 +310,7 @@ impl Conversation {
         if let Some(sign) = self.missing_sign(why).or_else(|| self.missing_sign(words)) {
             return format!("{sign} (Claude config dir: {})", self.folder.display());
         }
-        [why, words.trim()].join("\n").trim_end().into()
+        why.into()
     }
 
     /// What Claude Code says if it does not have the conversation.
@@ -920,6 +932,7 @@ impl Conversation {
         Outcome::Failed {
             code: exit_code(&error).or(code),
             error,
+            details: None,
         }
     }
 

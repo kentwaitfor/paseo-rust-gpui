@@ -100,8 +100,12 @@ pub async fn play(out: Out, script: Script, pace: Pace, pause: Duration) {
     match script {
         Script::Fail => {
             let error = "Requested mock provider failure".into();
-            out.send(What::Ended(Outcome::Failed { error, code: None }))
-                .await;
+            out.send(What::Ended(Outcome::Failed {
+                error,
+                code: None,
+                details: None,
+            }))
+            .await;
         }
         Script::Think => {
             out.think("Diagnostic first paragraph.").await;

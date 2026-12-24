@@ -371,16 +371,18 @@ pub fn stream(
                     next_turn_pending: next_turn.then_some(true),
                 }),
             ),
-            Outcome::Failed { error, code } => {
-                AgentStreamEventPayload::TurnFailed(Box::new(AgentStreamEventPayloadTurnFailed {
-                    r#type: Default::default(),
-                    provider,
-                    turn_id,
-                    error: error.clone(),
-                    code: code.clone(),
-                    diagnostic: None,
-                }))
-            }
+            Outcome::Failed {
+                error,
+                code,
+                details,
+            } => AgentStreamEventPayload::TurnFailed(Box::new(AgentStreamEventPayloadTurnFailed {
+                r#type: Default::default(),
+                provider,
+                turn_id,
+                error: error.clone(),
+                code: code.clone(),
+                diagnostic: details.clone(),
+            })),
             Outcome::Canceled { reason } => AgentStreamEventPayload::TurnCanceled(Box::new(
                 AgentStreamEventPayloadTurnCanceled {
                     r#type: Default::default(),
