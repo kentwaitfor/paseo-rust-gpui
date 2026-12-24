@@ -700,7 +700,7 @@ pub fn project(project: &paseo_core::workspaces::Project) -> Project {
 pub(super) mod tests {
     use std::sync::Arc;
 
-    use paseo_core::agents::Plan;
+    use paseo_core::agents::{Plan, Reason};
     use paseo_core::workspaces::{Wishes, Workspace};
     use paseo_protocol::SessionInboundMessage as Request;
     use serde_json::{Value, json};
@@ -717,9 +717,11 @@ pub(super) mod tests {
     use crate::adapters::storage::Storage;
     use crate::agents::{Agents, When};
     use crate::config::{Password, Settings};
+    use crate::connections::provider_requests::Old;
     use crate::lifecycle::Stopping;
     use crate::passwords::Passwords;
     use crate::providers::Provider;
+    use crate::updates::Notice;
     use crate::updates::Updates;
     use crate::workspaces::Directory;
 
@@ -1015,6 +1017,51 @@ pub(super) mod tests {
         let answer = Client::new(&daemon).ask(&daemon, ask).await;
         assert_eq!(answer["timelines"]["a"], "behind");
         assert_eq!(answer["agents"], json!({}));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_old_client_hears_when_an_agent_in_its_list_needs_the_user() {
+        let folder = TestFolder::new();
+        let daemon = daemon(&folder).await;
+        agent(&daemon, &folder, "a").await;
+        let notice = Notice {
+            agent: "a".into(),
+            workspace: "w".into(),
+            reason: Reason::Finished,
+            text: "done".into(),
+            at: "t".into(),
+            notifies: Default::default(),
+        };
+        let update = crate::updates::Update::Notice(Box::new(notice));
+        for asks_for_conversations in [true, false] {
+            let mut client = Client::new(&daemon);
+            client.outbox.form.old = Some(Old {
+                asks_for_conversations,
+                asks_for_events: true,
+                ..Old::default()
+            });
+            assert!(client.outbox.messages(&update, &daemon).await.is_empty());
+
+            let list = json!({ "type": "fetch_agents_request", "requestId": "r", "subscribe": {} });
+            client.ask(&daemon, list).await;
+            let heard = client.outbox.messages(&update, &daemon).await;
+            let heard = serde_json::to_value(&heard).unwrap()[0]["message"].clone();
+            let payload = &heard["payload"];
+            assert_eq!(payload["agentId"], "a");
+            let notice = match asks_for_conversations {
+                true => {
+                    assert_eq!(heard["type"], "agent_attention_required");
+                    payload
+                }
+                false => {
+                    assert_eq!(heard["type"], "agent_stream");
+                    assert_eq!(payload["event"]["type"], "attention_required");
+                    &payload["event"]
+                }
+            };
+            assert_eq!(notice["reason"], "finished");
+            assert_eq!(notice["notification"]["body"], "done");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

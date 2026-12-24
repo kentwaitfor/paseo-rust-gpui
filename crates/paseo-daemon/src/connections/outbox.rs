@@ -522,7 +522,10 @@ impl Outbox {
                 };
                 followers.map(message).collect()
             }
-            Update::Notice(notice) => self.notice(notice, daemon),
+            Update::Notice(notice) => match self.form.old {
+                Some(old) => self.old_notice(old, notice, daemon).await,
+                None => self.notice(notice, daemon),
+            },
             Update::Background { agent, items } => {
                 let message = |subscription_id| {
                     let payload = AgentBackgroundWorkUpdateMessagePayload {
@@ -761,6 +764,46 @@ impl Outbox {
         messages
     }
 
+    /// Old clients hear this about the agents in their list, also without asking for it. Those that
+    /// get every conversation hear it as a part of the conversation.
+    async fn old_notice(&self, old: Old, notice: &Notice, daemon: &Daemon) -> Vec<DaemonFrame> {
+        // The connection that notifies the user is decided for every client.
+        let notifies = daemon.screens.notifies(notice) == Some(self.id);
+        let Ok(agent) = daemon.agents.get(&notice.agent).await else {
+            return vec![];
+        };
+        if !self.lists(&agent, daemon).await {
+            return vec![];
+        }
+        let server = &daemon.identity.server_id;
+        let message = if old.asks_for_conversations {
+            let message = describe_agent::notice(notice, None, notifies, server);
+            SessionOutboundMessage::AgentAttentionRequired(Box::new(message))
+        } else {
+            let message = describe_agent::old_notice(notice, &agent.provider, notifies, server);
+            SessionOutboundMessage::AgentStream(Box::new(message))
+        };
+        vec![session(message)]
+    }
+
+    /// Whether the client follows a list with this agent in it.
+    async fn lists(&self, agent: &Agent, daemon: &Daemon) -> bool {
+        let place = agent.workspace_id.as_deref();
+        let Some(workspace) = place else {
+            return false;
+        };
+        let hidden = daemon.workspaces.hidden().await.contains(workspace);
+        let placed = daemon.workspaces.has(place).await;
+        let workspace = daemon.workspaces.find(workspace).await;
+        placed
+            && self.wanted().agents.iter().any(|one| {
+                let filter = one.filter.as_ref();
+                one.reach.has(agent.visibility, hidden)
+                    && agent_requests::fits(daemon, filter, agent)
+                    && agent_requests::closeness(filter, agent, workspace.as_ref()).is_some()
+            })
+    }
+
     /// What news about a conversation means for clients that only wait for certain events.
     fn events(&self, news: &Stream) -> Vec<DaemonFrame> {
         let kind = match news.news {
@@ -829,9 +872,7 @@ impl Old {
     fn gets(self, event: Event) -> bool {
         match event {
             Event::ProjectUpdate => self.knows_projects && !self.asks_for_events,
-            Event::AgentAttentionRequired
-            | Event::AgentPermissionRequest
-            | Event::AgentPermissionResolved => !self.asks_for_events,
+            Event::AgentPermissionRequest | Event::AgentPermissionResolved => !self.asks_for_events,
             Event::ActivityLog | Event::StatusDaemonConfigChanged => true,
             // The daemon has no other events yet that such clients get unasked.
             _ => false,
