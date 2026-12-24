@@ -4,8 +4,10 @@
 
 mod conversation;
 mod setup;
+mod subagents;
 mod talk;
 mod tools;
+mod transcript;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -16,6 +18,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
 use self::conversation::Conversation;
+use self::subagents::Subagents;
 use self::talk::{Start, Talk};
 use super::acp::server::{Errors, Incoming, Refused, Server};
 use super::acp::{Can, servers};
@@ -23,7 +26,7 @@ use super::child::Refusal;
 use super::installed::Report;
 use super::program::{End, How, Launch};
 use crate::providers::{
-    Installation, Opened, Opening, Pages, Past, Provider, ProviderError, Row, Search,
+    Installation, Opened, Opening, Pages, Past, Provider, ProviderError, Row, Search, What,
 };
 
 pub const ID: &str = "antigravity";
@@ -163,7 +166,19 @@ impl Antigravity {
         let launch = self.needed()?;
         let native = native(session).ok_or_else(|| unknown(session))?;
         let mut asked = Asked::start(&launch, cwd).await?;
-        let read = asked.read(&native, cwd).await;
+        let read = asked.read(&native, cwd).await.map(|mut past| {
+            let tools = asked.conversation.tools();
+            let subagents = transcript::folder(&launch)
+                .and_then(|folder| Subagents::new(folder, &native, cwd, tools, Instant::now()));
+            for what in subagents.into_iter().flat_map(|mut found| found.take()) {
+                match what {
+                    What::Item(item) => past.rows.push(Row { item, at: None }),
+                    What::Subagent(change) => past.subagents.push(change),
+                    _ => {}
+                }
+            }
+            past
+        });
         asked.server.close().await;
         read.map(Some)
     }
@@ -202,6 +217,9 @@ impl Antigravity {
         let (talk, events) = Talk::new(start, incoming);
         let opened = async {
             talk.open(params, earlier.as_deref()).await?;
+            if let Some(folder) = transcript::folder(&launch) {
+                talk.follow(folder, cwd.clone()).await;
+            }
             let modes = talk.look(Conversation::state).modes;
             if let Some(mode) = config.mode.as_deref().filter(|_| resume.is_none())
                 && !modes.iter().any(|known| known.id == mode)

@@ -12,6 +12,7 @@ use paseo_core::timeline::{Item, Task, ToolStatus};
 use serde_json::{Map, Value, json};
 
 use super::setup::{ASKS, FULL_ACCESS, decorated};
+use super::subagents::Subagents;
 use super::tools::Tool;
 use super::{ID, failure};
 use crate::adapters::acp::form::{self, Form};
@@ -144,6 +145,8 @@ pub struct Conversation {
     messages: u64,
     usage: Usage,
     settle_at: Option<Instant>,
+    /// `None` as long as nobody follows the helpers.
+    subagents: Option<Subagents>,
     happened: Happened,
 }
 
@@ -171,6 +174,44 @@ impl Conversation {
     /// When [`Self::settle`] wants to be called.
     pub fn settle_at(&self) -> Option<Instant> {
         self.settle_at
+    }
+
+    /// The tools that clients see so far.
+    pub fn tools(&self) -> Vec<Tool> {
+        let visible = self.tools.values().filter(|one| one.visible);
+        visible.map(|one| one.tool.clone()).collect()
+    }
+
+    /// Follows the helpers of the agent from now on.
+    pub fn follow(&mut self, subagents: Option<Subagents>) {
+        self.subagents = subagents;
+    }
+
+    /// When [`Self::work`] wants to be called.
+    pub fn work_at(&self) -> Option<Instant> {
+        self.subagents.as_ref()?.work_at()
+    }
+
+    /// Looks what the helpers do.
+    pub fn work(&mut self, now: Instant) {
+        if self.work_at().is_some_and(|at| at <= now) {
+            self.with_subagents(|subagents| subagents.work(now));
+        }
+    }
+
+    /// Nobody needs the helpers any more.
+    pub fn leave_subagents(&mut self) {
+        self.with_subagents(Subagents::close);
+    }
+
+    fn with_subagents(&mut self, act: impl FnOnce(&mut Subagents)) {
+        let Some(subagents) = &mut self.subagents else {
+            return;
+        };
+        act(subagents);
+        for what in subagents.take() {
+            self.say(what);
+        }
     }
 
     fn say(&mut self, what: What) {
@@ -496,6 +537,7 @@ impl Conversation {
             self.tools.insert(id.into(), shown);
             return;
         }
+        let observed = shown.tool.clone();
         let row = |shown: &Shown, servers| Item::ToolCall(Box::new(shown.tool.shown(servers)));
         match shown.tool.instead() {
             Some(instead) => {
@@ -522,6 +564,7 @@ impl Conversation {
                 self.show(item);
             }
         }
+        self.with_subagents(|subagents| subagents.tool(&observed, now));
         let after = self.tools.get(id).filter(|one| one.tool.is_awaited());
         let waits = after.is_some_and(|one| one.live && one.visible && one.tool.is_open());
         if waited != waits
@@ -913,6 +956,7 @@ impl Conversation {
         if self.turn.is_some() {
             self.fail(why.into(), None, None);
         }
+        self.leave_subagents();
     }
 
     fn complete(&mut self, tools_go_on: bool) {
@@ -944,6 +988,13 @@ impl Conversation {
         self.settle_at = None;
         let turn = self.turn().unwrap_or_default().to_owned();
         self.cancel_requests(Some(&turn));
+        let status = match outcome {
+            Outcome::Completed { .. } => ToolStatus::Completed,
+            Outcome::Canceled { .. } => ToolStatus::Canceled,
+            Outcome::Failed { .. } => ToolStatus::Failed,
+        };
+        let now = Instant::now();
+        self.with_subagents(|subagents| subagents.turn_ended(status, now));
         self.say(What::Ended(outcome));
         self.turn = None;
     }

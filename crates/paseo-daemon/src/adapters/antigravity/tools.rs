@@ -10,17 +10,17 @@ use crate::adapters::acp::tools::{
 /// Paseo's own tool server. It can also appear in a conversation that no longer has it.
 const PASEO: &str = "paseo";
 /// The tool that tells the agent's plan.
-const STEPS: &str = "update_steps";
+pub(super) const STEPS: &str = "update_steps";
 
 /// A tool call, as far as Antigravity told.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tool {
     pub id: String,
-    name: Option<String>,
+    pub(super) name: Option<String>,
     title: String,
     kind: Option<String>,
-    status: String,
-    input: Value,
+    pub(super) status: String,
+    pub(super) input: Value,
     output: Value,
     locations: Value,
     content: Value,
@@ -96,24 +96,32 @@ impl Tool {
         steps(&self.input).map(|items| Some(Item::Todo { items }))
     }
 
-    pub fn shown(&self, servers: &[String]) -> ToolCall {
-        let look = self.look(servers);
-        let status = match &*self.status {
+    pub fn shown_status(&self) -> ToolStatus {
+        match &*self.status {
             "completed" => ToolStatus::Completed,
             "failed" => ToolStatus::Failed,
             _ => ToolStatus::Running,
-        };
-        let error = match &self.output {
+        }
+    }
+
+    /// What the tool said, if it failed.
+    pub fn error(&self) -> Value {
+        match &self.output {
             Value::Null => json!({ "message": "Tool failed" }),
             output => output.clone(),
-        };
+        }
+    }
+
+    pub fn shown(&self, servers: &[String]) -> ToolCall {
+        let look = self.look(servers);
+        let status = self.shown_status();
         ToolCall {
             agent_message: None,
             call_id: self.id.clone(),
             name: look.name,
             mcp: look.mcp,
             status,
-            error: (status == ToolStatus::Failed).then_some(error),
+            error: (status == ToolStatus::Failed).then(|| self.error()),
             detail: look.detail,
             metadata: None,
         }
@@ -143,15 +151,10 @@ impl Tool {
             let mcp = mcp_tool(name, &servers);
             let shown = mcp.as_ref();
             let shown = shown.map(|mcp| format!("{}.{}", mcp.server, mcp.tool));
-            let mut input = input.clone();
-            if let Some(input) = input.as_object_mut() {
-                // Antigravity's own note on the call.
-                input.remove("toolSummary");
-            }
             return Look {
                 name: shown.unwrap_or_else(|| name.into()),
                 mcp,
-                detail: unknown(&input),
+                detail: unknown(&without_note(input)),
             };
         }
         Look {
@@ -360,7 +363,7 @@ impl Tool {
 }
 
 /// The steps of a plan. `None` if they are not as they should be.
-fn steps(input: &Value) -> Option<Vec<Task>> {
+pub(super) fn steps(input: &Value) -> Option<Vec<Task>> {
     let mut seen: Vec<&str> = vec![];
     let mut tasks = vec![];
     for step in input["steps"].as_array()? {
@@ -387,6 +390,166 @@ fn steps(input: &Value) -> Option<Vec<Task>> {
         });
     }
     Some(tasks)
+}
+
+/// Antigravity notes for itself why it calls a tool of a server.
+fn without_note(input: &Value) -> Value {
+    let mut input = input.clone();
+    if let Some(input) = input.as_object_mut() {
+        input.remove("toolSummary");
+    }
+    input
+}
+
+/// The role, the kind and the task of the helper that `invoke_subagent` starts.
+pub(super) fn invoked(input: &Value) -> [Option<String>; 3] {
+    // One that is not a text makes the others doubtful, too.
+    let names = ["Role", "TypeName", "Prompt", "Model", "Workspace"];
+    let [role, kind, prompt, ..] = filled(texts(input, names).unwrap_or_default());
+    [role, kind, prompt].map(|text| text.map(Into::into))
+}
+
+/// Who gets the message of `send_message`.
+pub(super) fn recipient(input: &Value) -> Option<&str> {
+    let [to, _] = filled(texts(input, ["Recipient", "Message"])?);
+    to
+}
+
+/// What `manage_subagents` does, and with which helpers. `None` if it does not say.
+pub(super) fn managed(input: &Value) -> Option<(Option<&str>, Vec<&str>)> {
+    let [action] = filled(texts(input, ["Action"])?);
+    let helpers = match input.get("ConversationIds") {
+        None => vec![],
+        Some(ids) => {
+            let ids = ids.as_array()?.iter().map(Value::as_str);
+            ids.collect::<Option<Vec<_>>>()?
+        }
+    };
+    let helpers = helpers.into_iter().map(str::trim);
+    let helpers: Vec<_> = helpers.filter(|id| !id.is_empty()).collect();
+    (action.is_some() || !helpers.is_empty()).then_some((action, helpers))
+}
+
+/// How a tool looks that a helper called, by what Antigravity wrote down about it. `output` is
+/// `None` while the tool runs, or if it gave nothing.
+pub(super) fn written_down(name: &str, input: &Value, output: Option<&str>) -> Value {
+    let detail = match name {
+        "invoke_subagent" | "send_message" | "manage_subagents" | "define_subagent" => {
+            let update = json!({ "name": name, "rawInput": input, "rawOutput": output });
+            Tool::new("", &update, None).own_detail(name)
+        }
+        "run_command" => input["CommandLine"].as_str().map(|command| {
+            let (code, output) = command_output(output);
+            fields([
+                ("type", Some("shell".into())),
+                ("command", Some(command.into())),
+                ("output", some(output)),
+                ("exitCode", code.map(Into::into)),
+            ])
+        }),
+        "read_file" => read_file(input, output),
+        "edit_file" => edit_file(input),
+        "write_file" => texts(input, ["Path", "Content"]).and_then(|[path, content]| {
+            Some(fields([
+                ("type", Some("write".into())),
+                ("filePath", Some(path?.into())),
+                ("content", some(content)),
+            ]))
+        }),
+        "search_web" => input["query"].as_str().map(|query| {
+            fields([
+                ("type", Some("search".into())),
+                ("toolName", Some("web_search".into())),
+                ("query", Some(query.into())),
+                ("content", some(output)),
+            ])
+        }),
+        _ => None,
+    };
+    detail.unwrap_or_else(|| {
+        let input = match name.starts_with("mcp_") {
+            true => without_note(input),
+            false => input.clone(),
+        };
+        json!({ "type": "unknown", "input": input, "output": output })
+    })
+}
+
+/// How a command ended and what it printed.
+fn command_output(text: Option<&str>) -> (Option<i64>, Option<&str>) {
+    let Some(text) = text.filter(|text| !text.is_empty()) else {
+        return (None, None);
+    };
+    let ended = || {
+        let (code, rest) = text
+            .strip_prefix("Command exited with code ")?
+            .split_once('.')?;
+        let rest = match rest
+            .strip_prefix("\r\n")
+            .or_else(|| rest.strip_prefix('\n'))
+        {
+            Some(rest) => rest,
+            None => Some(rest).filter(|rest| rest.is_empty())?,
+        };
+        Some((code.parse().ok()?, rest))
+    };
+    let ended = ended();
+    let code = ended.map(|(code, _)| code);
+    let after_title = text
+        .match_indices("\nCommand output:")
+        .find_map(|(at, title)| {
+            let rest = &text[at + title.len()..];
+            rest.strip_prefix("\r\n")
+                .or_else(|| rest.strip_prefix('\n'))
+        });
+    let output = after_title.or_else(|| match ended {
+        Some((_, rest)) => {
+            Some(rest.trim()).filter(|rest| !matches!(*rest, "" | "No output from the command."))
+        }
+        None => Some(text),
+    });
+    (code, output)
+}
+
+fn read_file(input: &Value, output: Option<&str>) -> Option<Value> {
+    let [path] = texts(input, ["Path"])?;
+    let path = path.filter(|path| !path.is_empty())?;
+    let line = |name: &str| match input.get(name) {
+        None => Some(None),
+        Some(line) => line.as_u64().filter(|line| *line > 0).map(Some),
+    };
+    let (first, last) = (line("StartLine")?, line("EndLine")?);
+    let count = first.zip(last).filter(|(first, last)| last >= first);
+    Some(fields([
+        ("type", Some("read".into())),
+        ("filePath", Some(path.into())),
+        ("offset", first.map(Into::into)),
+        (
+            "limit",
+            count.map(|(first, last)| (last - first + 1).into()),
+        ),
+        ("content", some(output)),
+    ]))
+}
+
+fn edit_file(input: &Value) -> Option<Value> {
+    let [path, old, new] = texts(input, ["Path", "Target", "Replacement"])?;
+    let path = path.filter(|path| !path.is_empty())?;
+    let changes = match input.get("Edits") {
+        None => vec![],
+        Some(changes) => {
+            let changes = changes.as_array()?.iter();
+            let changes = changes.map(|change| texts(change, ["Target", "Replacement"]));
+            changes.collect::<Option<Vec<_>>>()?
+        }
+    };
+    let [first_old, first_new] = changes.first().copied().unwrap_or_default();
+    Some(fields([
+        ("type", Some("edit".into())),
+        ("filePath", Some(path.into())),
+        ("oldString", some(old.or(first_old))),
+        ("newString", some(new.or(first_new))),
+    ]))
 }
 
 /// These fields, if every one that is there is a text.
@@ -497,5 +660,52 @@ mod tests {
         assert_eq!(failed.shown(&[]).error, Some(json!({ "error": "nope" })));
         let want = json!({ "type": "shell", "command": "x" });
         assert_eq!(failed.shown(&[]).detail, want);
+    }
+
+    #[test]
+    fn what_was_written_down_looks_like_the_tool_itself() {
+        let detail = |name, input, output| written_down(name, &input, output);
+        let ls = json!({ "CommandLine": "ls" });
+        let shell = |output| {
+            let mut shell = detail("run_command", ls.clone(), Some(output));
+            (shell["output"].take(), shell["exitCode"].as_i64())
+        };
+        let whole = "Command exited with code -2.\n\nCommand output:\na\nb";
+        assert_eq!(shell(whole), ("a\nb".into(), Some(-2)));
+        let silent = "Command exited with code 0.\nNo output from the command.";
+        assert_eq!(shell(silent), (Value::Null, Some(0)));
+        let other = "Command exited with code 0. Well";
+        assert_eq!(shell(other), (other.into(), None));
+        let file = json!({ "Path": "/f", "StartLine": 3, "EndLine": 5 });
+        let read =
+            json!({ "type": "read", "filePath": "/f", "offset": 3, "limit": 3, "content": "x" });
+        assert_eq!(detail("read_file", file, Some("x")), read);
+        let changes = json!({ "Path": "/f", "Edits": [{ "Target": "a", "Replacement": "b" }] });
+        let edit = json!({ "type": "edit", "filePath": "/f", "oldString": "a", "newString": "b" });
+        assert_eq!(detail("edit_file", changes, None), edit);
+        let odd = json!({ "Path": "/f", "StartLine": 0 });
+        let unknown = json!({ "type": "unknown", "input": odd, "output": null });
+        assert_eq!(detail("read_file", odd, None), unknown);
+        let noted = json!({ "a": 1, "toolSummary": "why" });
+        let plain = json!({ "type": "unknown", "input": { "a": 1 }, "output": "x" });
+        assert_eq!(detail("mcp_s_t", noted, Some("x")), plain);
+    }
+
+    #[test]
+    fn calls_about_helpers_need_the_right_types() {
+        let all = json!({ "Role": " R ", "TypeName": "", "Prompt": "P" });
+        let [role, kind, prompt] = invoked(&all);
+        assert_eq!(
+            (role, kind, prompt),
+            (Some("R".into()), None, Some("P".into()))
+        );
+        assert_eq!(
+            invoked(&json!({ "Role": "R", "Model": 1 })),
+            [None, None, None]
+        );
+        assert_eq!(managed(&json!({ "ConversationIds": [1] })), None);
+        assert_eq!(managed(&json!({ "ConversationIds": [" "] })), None);
+        let kill = json!({ "Action": "kill", "ConversationIds": [" a "] });
+        assert_eq!(managed(&kill), Some((Some("kill"), vec!["a"])));
     }
 }

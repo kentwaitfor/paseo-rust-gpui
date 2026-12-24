@@ -1,5 +1,6 @@
 //! An open conversation with Antigravity: passes messages between its program and the daemon.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,7 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 use super::conversation::{Conversation, Happened, State};
 use super::setup::{ASKS, FULL_ACCESS};
+use super::subagents::Subagents;
 use super::{CLOSE_LIMIT, ended, refused};
 use crate::adapters::acp::offer::{MODE, MODEL, THINKING};
 use crate::adapters::acp::server::{Incoming, Refused, Server};
@@ -285,6 +287,29 @@ impl Talk {
         Ok(())
     }
 
+    /// Follows the helpers of the agent from now on. `folder` is where the program writes down what
+    /// they do.
+    pub async fn follow(&self, folder: PathBuf, cwd: String) {
+        let known = |conversation: &Conversation| {
+            let session = conversation.session().to_owned();
+            (session, conversation.tools())
+        };
+        let (session, tools) = self.look(known);
+        let known = move || {
+            // It reads the files of all earlier helpers, which the daemon knows already.
+            let mut subagents = Subagents::new(folder, &session, &cwd, tools, Instant::now())?;
+            subagents.take();
+            Some(subagents)
+        };
+        match tokio::task::spawn_blocking(known).await {
+            Ok(subagents) => {
+                let follow = |conversation: &mut Conversation| conversation.follow(subagents);
+                self.with(follow).await;
+            }
+            Err(error) => tracing::error!(%error, "the helpers of Antigravity are not followed"),
+        }
+    }
+
     pub async fn tell_state(&self) {
         self.with(Conversation::tell_state).await;
     }
@@ -427,11 +452,14 @@ async fn listen(
     _events: mpsc::Sender<Event>,
 ) {
     loop {
-        let settle_at = talk
-            .upgrade()
-            .and_then(|talk| talk.look(Conversation::settle_at));
-        let settled = async {
-            match settle_at {
+        let next = talk.upgrade().and_then(|talk| {
+            talk.look(|conversation| {
+                let times = [conversation.settle_at(), conversation.work_at()];
+                times.into_iter().flatten().min()
+            })
+        });
+        let in_time = async {
+            match next {
                 Some(at) => tokio::time::sleep_until(at.into()).await,
                 None => std::future::pending().await,
             }
@@ -443,7 +471,7 @@ async fn listen(
                 Some(message) => Some(message),
                 None => return,
             },
-            () = settled => None,
+            () = in_time => None,
             () = wake.notified() => continue,
         };
         let Some(talk) = talk.upgrade() else {
@@ -452,7 +480,11 @@ async fn listen(
         let is_over = matches!(message, Some(Incoming::Ended(_)));
         match message {
             Some(message) => talk.take_in(message),
-            None => lock(&talk.conversation).settle(Instant::now()),
+            None => {
+                let mut conversation = lock(&talk.conversation);
+                conversation.work(Instant::now());
+                conversation.settle(Instant::now());
+            }
         }
         let happened = lock(&talk.conversation).take();
         talk.pass_on(happened).await;
@@ -605,8 +637,11 @@ impl Handle for Talk {
             let was_over = lock(&self.over)
                 .replace("ACP session is closed".into())
                 .is_some();
-            self.with(|conversation| conversation.cancel_requests(None))
-                .await;
+            let leave = |conversation: &mut Conversation| {
+                conversation.cancel_requests(None);
+                conversation.leave_subagents();
+            };
+            self.with(leave).await;
             let session = self.look(|conversation| conversation.session().to_owned());
             if !was_over && !session.is_empty() {
                 let about = json!({ "sessionId": session });
