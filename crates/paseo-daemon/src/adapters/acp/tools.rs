@@ -286,7 +286,7 @@ impl Tool {
 
 /// Reads the server and the tool out of a name that has both. Only a server that the agent has
 /// counts, because nothing else says where its name ends.
-fn mcp_tool(name: &str, servers: &[String]) -> Option<McpTool> {
+pub fn mcp_tool(name: &str, servers: &[String]) -> Option<McpTool> {
     let mut servers: Vec<_> = servers.iter().collect();
     servers.sort();
     servers.dedup();
@@ -344,7 +344,7 @@ pub fn written(content: &Value) -> Option<String> {
     (!texts.is_empty()).then(|| texts.join("\n"))
 }
 
-fn parts(list: &Value) -> impl Iterator<Item = &Value> {
+pub fn parts(list: &Value) -> impl Iterator<Item = &Value> {
     list.as_array().into_iter().flatten()
 }
 
@@ -357,7 +357,7 @@ fn is_web(url: &str) -> bool {
 }
 
 /// The first of these that says something.
-fn text<'a>(record: &'a Value, names: &[&str]) -> Option<&'a str> {
+pub fn text<'a>(record: &'a Value, names: &[&str]) -> Option<&'a str> {
     let mut texts = names.iter().filter_map(|name| record.get(*name)?.as_str());
     texts.find(|text| !text.trim().is_empty())
 }
@@ -374,11 +374,11 @@ fn shell_command(input: &Value) -> Option<String> {
     Some(words.join(" "))
 }
 
-fn some(text: Option<&str>) -> Option<Value> {
+pub fn some(text: Option<&str>) -> Option<Value> {
     text.map(Value::from)
 }
 
-fn fields<const N: usize>(fields: [(&str, Option<Value>); N]) -> Value {
+pub fn fields<const N: usize>(fields: [(&str, Option<Value>); N]) -> Value {
     let known = fields.into_iter();
     let known = known.filter_map(|(name, value)| Some((name.to_owned(), value?)));
     Value::Object(known.collect())

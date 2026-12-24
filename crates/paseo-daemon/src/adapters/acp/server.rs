@@ -53,18 +53,31 @@ pub struct Server {
     in_order: AtomicU64,
 }
 
+/// How the user reads the program's errors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Errors {
+    /// With their details. Many programs say what is wrong only there.
+    Explained,
+    AsTold,
+}
+
 impl Server {
-    /// Starts the program and introduces the port to it. Gives what the program can do, too.
+    /// Starts the program and introduces the port to it. Gives how the program introduces itself,
+    /// too.
     pub async fn start(
         launch: &Launch,
         cwd: &str,
         capabilities: Value,
+        errors: Errors,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Incoming>, Value), ProviderError> {
         let mut command = launch.command();
         command.current_dir(cwd);
         let language = Language {
             name: "ACP agent",
-            read,
+            read: match errors {
+                Errors::Explained => |message| read(message, explained),
+                Errors::AsTold => |message| read(message, as_told),
+            },
             ended: Incoming::Ended,
         };
         // The folder is there, so what is missing is the program.
@@ -85,7 +98,7 @@ impl Server {
             },
         });
         match server.ask("initialize", introduction).await {
-            Ok(mut answer) => Ok((server, incoming, answer["agentCapabilities"].take())),
+            Ok(about) => Ok((server, incoming, about)),
             Err(Refusal::Ended) => loop {
                 match incoming.recv().await {
                     Some(Incoming::Ended(end)) => return Err(ended_early(&end)),
@@ -227,7 +240,7 @@ fn describe(how: &How) -> Option<String> {
     }
 }
 
-fn read(mut message: Value) -> Line<Incoming> {
+fn read(mut message: Value, told: fn(&Value) -> String) -> Line<Incoming> {
     if !message.is_object() {
         return Line::Unknown;
     }
@@ -241,7 +254,7 @@ fn read(mut message: Value) -> Line<Incoming> {
             let answer = match message.get("error") {
                 Some(error) => Err(Refusal::Refused {
                     code: error["code"].as_i64().unwrap_or_default(),
-                    message: explained(error),
+                    message: told(error),
                 }),
                 None => Ok(message["result"].take()),
             };
@@ -249,7 +262,7 @@ fn read(mut message: Value) -> Line<Incoming> {
             let number = id.as_u64().or_else(|| id.as_str()?.parse().ok());
             match number {
                 Some(number) if number >= IN_ORDER => {
-                    let details = message.get("error").map(details);
+                    let details = message.get("error").map(|error| details(error, told));
                     Line::News(Incoming::Finished {
                         number,
                         answer,
@@ -265,12 +278,16 @@ fn read(mut message: Value) -> Line<Incoming> {
 }
 
 /// Everything that the program said about an error.
-fn details(error: &Value) -> String {
-    let mut details = format!("{} | code={}", explained(error), error["code"]);
+fn details(error: &Value, told: fn(&Value) -> String) -> String {
+    let mut details = format!("{} | code={}", told(error), error["code"]);
     if let Some(data) = error.get("data") {
         details.push_str(&format!(" | data={data}"));
     }
     details
+}
+
+fn as_told(error: &Value) -> String {
+    error["message"].as_str().unwrap_or_default().into()
 }
 
 /// The error with its details. Programs often say what is wrong only there.
@@ -320,21 +337,24 @@ mod tests {
 
     #[test]
     fn a_number_can_come_back_as_text() {
-        let Line::Reply(7, Ok(answer)) = read(json!({ "id": "7", "result": 1 })) else {
+        let Line::Reply(7, Ok(answer)) = read(json!({ "id": "7", "result": 1 }), explained) else {
             panic!("no reply")
         };
         assert_eq!(answer, 1);
         let late = json!({ "id": IN_ORDER, "error": { "code": 5, "message": "x" } });
         assert!(matches!(
-            read(late),
+            read(late, explained),
             Line::News(Incoming::Finished {
                 number: IN_ORDER,
                 answer: Err(_),
                 ..
             })
         ));
-        assert!(matches!(read(json!([1])), Line::Unknown));
-        assert!(matches!(read(json!({ "id": "x" })), Line::Unknown));
+        assert!(matches!(read(json!([1]), explained), Line::Unknown));
+        assert!(matches!(
+            read(json!({ "id": "x" }), explained),
+            Line::Unknown
+        ));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! What the daemon needs from the machine it runs on.
 
 pub mod acp;
+pub mod antigravity;
 mod child;
 pub mod claude;
 pub mod codex;

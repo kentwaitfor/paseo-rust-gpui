@@ -80,6 +80,7 @@ fn short(events: &[Event]) -> Vec<String> {
             What::Modes(modes) => format!("modes {}", modes.len()),
             What::Thinking(level) => format!("thinking {level:?}"),
             What::Model { id, settings } => format!("model {id} {}", settings.len()),
+            What::Options(options) => format!("options {}", options.len()),
             What::Fact { name, .. } => format!("fact {name}"),
             What::Background(Some(all)) => format!("background {}", all.len()),
             What::Background(None) => "no background".into(),

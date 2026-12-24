@@ -3,11 +3,11 @@
 
 mod commands;
 mod conversation;
-mod offer;
-mod requests;
-mod server;
-mod talk;
-mod tools;
+pub mod offer;
+pub mod requests;
+pub mod server;
+pub mod talk;
+pub mod tools;
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use self::commands::Runner;
 use self::conversation::{Conversation, Current};
 use self::offer::Offer;
-use self::server::{Incoming, Refused, Server, failed};
+use self::server::{Errors, Incoming, Refused, Server, failed};
 use self::talk::{Start, Talk, read_file, write_file};
 use super::program::Launch;
 use super::shapes::Shape::{self, Fields, Flag};
@@ -49,6 +49,9 @@ const OPTIONS: [(&str, Shape); 3] = [
         ]),
     ),
 ];
+
+/// Where the agent says what it can do.
+const CAN: &str = "agentCapabilities";
 
 const CAPABILITIES: Capabilities = Capabilities {
     streaming: true,
@@ -123,8 +126,9 @@ impl Provider for Acp {
             launch
                 .environment
                 .insert("NO_BROWSER".into(), "true".into());
-            let (server, mut incoming, can) =
-                Server::start(&launch, cwd, abilities(&Map::new())).await?;
+            let abilities = abilities(&Map::new());
+            let started = Server::start(&launch, cwd, abilities, Errors::Explained);
+            let (server, mut incoming, about) = started.await?;
             let number = server.next_number();
             let params = json!({ "cwd": cwd, "mcpServers": [] });
             let sent = server.ask_in_order(number, "session/new", &params);
@@ -133,7 +137,7 @@ impl Provider for Acp {
                 Err(error) => Err(failed(error)),
             };
             if let Ok(opened) = &opened
-                && Can::new(&can).close
+                && Can::new(&about[CAN]).close
             {
                 let about = json!({ "sessionId": opened["sessionId"] });
                 let limit = std::time::Duration::from_secs(2);
@@ -213,9 +217,9 @@ impl Acp {
         let tool_servers = config.tool_servers.unwrap_or_default();
         let takes_servers = options.get(TOOL_SERVERS) != Some(&false.into());
 
-        let started = Server::start(&launch, &cwd, abilities(&options)).await?;
-        let (server, incoming, can) = started;
-        let can = Can::new(&can);
+        let started = Server::start(&launch, &cwd, abilities(&options), Errors::Explained);
+        let (server, incoming, about) = started.await?;
+        let can = Can::new(&about[CAN]);
         let given = match takes_servers {
             true => servers(&tool_servers, can),
             false => vec![],
@@ -342,7 +346,7 @@ fn abilities(options: &Map<String, Value>) -> Value {
 }
 
 /// The agent's tool servers in the protocol's form.
-fn servers(servers: &ToolServers, can: Can) -> Vec<Value> {
+pub fn servers(servers: &ToolServers, can: Can) -> Vec<Value> {
     let pairs = |values: &Option<std::collections::BTreeMap<String, String>>| {
         let values = values.iter().flatten();
         let values = values.map(|(name, value)| json!({ "name": name, "value": value }));
@@ -404,4 +408,4 @@ async fn first_answer(
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;
