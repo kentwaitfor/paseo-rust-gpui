@@ -330,8 +330,17 @@ impl Outbox {
         let _ = self.queue.send(Outgoing::List(Box::new(list), text)).await;
     }
 
+    /// Old clients have one subscription of a kind, and change it by asking for another one.
+    fn make_room<T>(&self, subscriptions: &mut Vec<T>) {
+        if self.form.old.is_some() {
+            subscriptions.clear();
+        }
+    }
+
     pub fn follow_agents(&self, wanted: WantedAgents) {
-        self.wanted().agents.push(wanted);
+        let mut all = self.wanted();
+        self.make_room(&mut all.agents);
+        all.agents.push(wanted);
     }
 
     pub fn follow_queue(&self, subscription: String, agent: String, told: u64) {
@@ -344,10 +353,7 @@ impl Outbox {
 
     pub fn follow_events(&self, subscription: String, events: Vec<Event>, notifies: bool) {
         let mut wanted = self.wanted();
-        if self.form.old.is_some() {
-            // Old clients have one such subscription, and change it.
-            wanted.events.clear();
-        }
+        self.make_room(&mut wanted.events);
         if notifies && events.contains(&Event::AgentAttentionRequired) {
             wanted.notifying.push(subscription.clone());
         }
@@ -417,7 +423,9 @@ impl Outbox {
     }
 
     pub fn follow_timelines(&self, subscription: String, agents: HashSet<String>) {
-        self.wanted().timelines.push((subscription, agents));
+        let mut wanted = self.wanted();
+        self.make_room(&mut wanted.timelines);
+        wanted.timelines.push((subscription, agents));
     }
 
     pub fn follow_workspaces(
@@ -427,7 +435,9 @@ impl Outbox {
         count: Option<String>,
         held: HashSet<String>,
     ) {
-        self.wanted().workspaces.push(WantedWorkspaces {
+        let mut wanted = self.wanted();
+        self.make_room(&mut wanted.workspaces);
+        wanted.workspaces.push(WantedWorkspaces {
             subscription,
             filter,
             count,
@@ -859,6 +869,24 @@ mod tests {
         assert_eq!(payload["subscriptionId"], "mine");
         assert_eq!(payload["content"], "no such agent");
         assert!(inbox.queue.try_recv().is_err());
+    }
+
+    #[test]
+    fn an_old_client_has_one_subscription_of_a_kind() {
+        for (old, expected) in [(Some(Old::default()), 2), (None, 4)] {
+            let form = Form {
+                old,
+                ..Form::default()
+            };
+            let (outbox, _inbox) = Outbox::new(&Updates::default(), Session::of("c"), form);
+            for name in ["first", "second"] {
+                outbox.follow_timelines(name.into(), HashSet::new());
+                outbox.follow_events(name.into(), vec![Event::ActivityLog], false);
+            }
+            assert_eq!(outbox.followed(), (expected, 2));
+            let last = outbox.wanted().timelines.pop();
+            assert_eq!(last.map(|(name, _)| name).as_deref(), Some("second"));
+        }
     }
 
     #[test]
