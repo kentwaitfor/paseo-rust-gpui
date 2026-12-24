@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use paseo_core::agents::Agent;
+use paseo_core::agents::{Agent, Reach};
 use paseo_protocol::{
     ActivityLogMessage, ActivityLogPayload, ActivityLogPayloadType,
     AgentBackgroundWorkUpdateMessage, AgentBackgroundWorkUpdateMessagePayload, AgentUpdateMessage,
@@ -63,8 +63,7 @@ struct Wanted {
 
 pub struct WantedAgents {
     pub subscription: String,
-    /// Agents in background workspaces are wanted too.
-    pub background: bool,
+    pub reach: Reach,
     /// The name of the count, if the client keeps a numbered copy.
     pub count: Option<String>,
     pub filter: Option<FetchAgentsRequestMessageFilter>,
@@ -401,7 +400,7 @@ impl Outbox {
         };
         let mut messages = vec![];
         for one in &mut self.wanted().agents {
-            let seen = one.background || !hidden;
+            let seen = one.reach.has(agent.visibility, hidden);
             messages.extend(if one.count.is_some() {
                 match numbered.clone().filter(|_| seen) {
                     Some(entry) => Some(one.upsert(entry, Some(seq))),
@@ -543,7 +542,7 @@ impl Outbox {
             return vec![];
         }
         let (project, seq) = daemon.lists.project(daemon, id).await;
-        let generation = Some(daemon.lists.count(false));
+        let generation = Some(daemon.lists.count(Reach::Nothing));
         let message = |subscription| {
             let payload = match &project {
                 Some(project) => ProjectUpdateMessagePayload::Upsert(Box::new(

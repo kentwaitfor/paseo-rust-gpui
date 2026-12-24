@@ -32,6 +32,8 @@ pub struct Form {
     pub references: bool,
     /// Hears first what archiving a workspace would stop, and then asks again.
     pub warnings: bool,
+    /// Knows agents in the background, and does not open a tab for each of them.
+    pub background: bool,
 }
 
 pub async fn list(

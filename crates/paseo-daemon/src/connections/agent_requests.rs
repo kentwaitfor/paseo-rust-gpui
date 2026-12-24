@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use indexmap::IndexMap;
-use paseo_core::agents::{Agent, Config, NoAgent, Plan, title_from};
+use paseo_core::agents::{Agent, Config, NoAgent, Plan, Reach, Visibility, title_from};
 use paseo_core::search::Search;
 use paseo_core::timeline::{Finder, Item, Part};
 use paseo_core::workspaces::{Project, Wishes};
@@ -48,6 +48,7 @@ use super::creations::{FirstMessage, NewAgent, NewWorkspace, Order};
 use super::describe_agent;
 use super::order::{CursorError, Sorting};
 use super::outbox::{Outbox, placement};
+use super::provider_requests::Form;
 use super::{Daemon, describe_agent as describe};
 use crate::agents::{AgentError, When, failure};
 
@@ -84,14 +85,16 @@ pub async fn list(
     daemon: &Daemon,
     request: FetchAgentsRequestMessage,
     subscription: Option<String>,
+    form: Form,
 ) -> Result<FetchAgentsResponseMessagePayload, ListError> {
-    find(daemon, request, None, subscription).await
+    find(daemon, request, None, subscription, form).await
 }
 
 /// Agents in an order, also the archived ones unless the client does not want them.
 pub async fn history(
     daemon: &Daemon,
     request: FetchAgentHistoryRequestMessage,
+    form: Form,
 ) -> Result<FetchAgentHistoryResponseMessage, ListError> {
     let search = request.search.as_deref().and_then(Search::new);
     // Both requests have the same fields, except for a few that only one of them has.
@@ -106,7 +109,7 @@ pub async fn history(
     let asked = serde_json::from_value(asked);
     let asked =
         asked.map_err(|_| ListError::Invalid("Invalid request for the history of agents"))?;
-    let found = find(daemon, asked, search, None).await?;
+    let found = find(daemon, asked, search, None, form).await?;
     let mut page_info = found.page_info;
     page_info.total_count = None;
     Ok(FetchAgentHistoryResponseMessage {
@@ -146,6 +149,7 @@ async fn find(
     request: FetchAgentsRequestMessage,
     search: Option<Search>,
     subscription: Option<String>,
+    form: Form,
 ) -> Result<FetchAgentsResponseMessagePayload, ListError> {
     let filter = request.filter.as_ref();
     let sort = request.sort.clone().unwrap_or_default();
@@ -182,9 +186,13 @@ async fn find(
     if request.scope.is_some() {
         agents = active(daemon, agents).await;
     }
-    if !background(&request) {
-        agents = shown(daemon, agents).await;
-    }
+    let reach = reach(&request, form);
+    let hidden = daemon.workspaces.hidden().await;
+    agents.retain(|agent| {
+        let workspace = agent.workspace_id.as_ref();
+        let hidden = workspace.is_some_and(|id| hidden.contains(id));
+        reach.has(agent.visibility, hidden)
+    });
     if let Some(search) = search {
         let one_workspace = filter.is_some_and(|filter| filter.workspace_id.is_some());
         let mut found = vec![];
@@ -241,21 +249,16 @@ pub async fn entry(daemon: &Daemon, agent: &Agent) -> FetchAgentsResponseMessage
     }
 }
 
-/// Whether the client also wants to see agents in background workspaces.
-pub fn background(request: &FetchAgentsRequestMessage) -> bool {
+/// What the client wants to see of the background.
+pub fn reach(request: &FetchAgentsRequestMessage, form: Form) -> Reach {
     let filter = request.filter.as_ref();
-    request.include_background == Some(true)
-        || filter.is_some_and(|filter| filter.include_background == Some(true))
-}
-
-/// The agents that are not in a background workspace.
-pub async fn shown(daemon: &Daemon, mut agents: Vec<Agent>) -> Vec<Agent> {
-    let hidden = daemon.workspaces.hidden().await;
-    agents.retain(|agent| {
-        let workspace = agent.workspace_id.as_ref();
-        !workspace.is_some_and(|id| hidden.contains(id))
-    });
-    agents
+    let asked = request.include_background == Some(true)
+        || filter.is_some_and(|filter| filter.include_background == Some(true));
+    match (asked, form.background) {
+        (false, _) => Reach::Nothing,
+        (true, false) => Reach::Workspaces,
+        (true, true) => Reach::Everything,
+    }
 }
 
 /// The agents whose workspace is not archived.
@@ -275,14 +278,15 @@ pub fn fits(
     agent: &Agent,
 ) -> bool {
     let archived = agent.archived_at.is_some();
+    let internal = agent.visibility == Visibility::Internal;
     let Some(filter) = filter else {
-        return !agent.hidden && !archived;
+        return !internal && !archived;
     };
     let kept = match filter.archived_only {
         Some(true) => archived,
         _ => !archived || filter.include_archived == Some(true),
     };
-    !agent.hidden && kept && wanted(daemon, filter, agent)
+    !internal && kept && wanted(daemon, filter, agent)
 }
 
 fn wanted(daemon: &Daemon, filter: &FetchAgentsRequestMessageFilter, agent: &Agent) -> bool {
@@ -330,10 +334,7 @@ fn check_agent(request: &AgentCreateRequest) -> Result<(), Missing> {
             "let an agent start another",
         ),
         (request.auto_archive == Some(true), "archive agents"),
-        (
-            request.internal == Some(true) || request.background == Some(true),
-            "hide agents",
-        ),
+        (request.internal == Some(true), "hide agents"),
         (
             config.system_prompt.is_some(),
             "set an agent's instructions",
@@ -430,6 +431,10 @@ fn new_agent(request: AgentCreateRequest) -> NewAgent {
                 mode: config.mode_id,
                 thinking: config.thinking_option_id,
                 provider_options: options(config.feature_values, config.provider_options),
+            },
+            visibility: match request.background {
+                Some(true) => Visibility::Background,
+                _ => Visibility::Shown,
             },
         },
         message: (!words.is_empty()).then(|| FirstMessage {

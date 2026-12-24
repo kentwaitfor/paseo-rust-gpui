@@ -151,7 +151,7 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
         }
         Request::FetchAgentRequest(request) => Ok(agent_requests::fetch(daemon, *request).await),
         Request::FetchAgentHistoryRequest(request) => {
-            match agent_requests::history(daemon, *request).await {
+            match agent_requests::history(daemon, *request, outbox.form).await {
                 Ok(answer) => Ok(SessionOutboundMessage::FetchAgentHistoryResponse(Box::new(
                     answer,
                 ))),

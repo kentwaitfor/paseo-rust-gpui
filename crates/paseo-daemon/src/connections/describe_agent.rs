@@ -1,7 +1,7 @@
 //! Agents and their conversations in the form that clients read.
 
 use paseo_core::agents::{
-    Agent, Capabilities, Going, Mode, Outcome, Reason, Setting, Status, Usage,
+    Agent, Capabilities, Going, Mode, Outcome, Reason, Setting, Status, Usage, Visibility,
 };
 use paseo_core::timeline::{Entry, Metric};
 use paseo_protocol::{
@@ -146,8 +146,8 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
         attention_timestamp: Some(attention.map(|attention| attention.since.clone())),
         archived_at: Some(agent.archived_at.clone()),
         provider_unavailable: agent.provider_missing.then_some(true),
-        internal: None,
-        background: None,
+        internal: (agent.visibility == Visibility::Internal).then_some(true),
+        background: (agent.visibility == Visibility::Background).then_some(true),
     }
 }
 

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use paseo_core::agents::{Reach, Visibility};
 use paseo_core::copies::{Tracked, Update, Whole};
 use paseo_core::workspaces::ProjectKind;
 use paseo_protocol::{
@@ -90,29 +91,29 @@ impl Default for Lists {
 }
 
 impl Lists {
-    /// A client that sees background workspaces has a longer list, so its numbers mean nothing for
-    /// the shorter one.
-    pub fn count(&self, background: bool) -> String {
-        if background {
-            format!("{}:background", self.count)
-        } else {
-            self.count.clone()
+    /// A client that sees more has a longer list, so its numbers mean nothing for the shorter one.
+    pub fn count(&self, reach: Reach) -> String {
+        let count = &self.count;
+        match reach {
+            Reach::Nothing => count.clone(),
+            Reach::Workspaces => format!("{count}:background-workspaces"),
+            Reach::Everything => format!("{count}:background"),
         }
     }
 
-    fn after(&self, sync: &FetchAgentsRequestMessageSync, background: bool) -> Result<u64, Whole> {
+    fn after(&self, sync: &FetchAgentsRequestMessageSync, reach: Reach) -> Result<u64, Whole> {
         let count = sync.generation.as_ref().ok_or(Whole::New)?;
-        if *count != self.count(background) {
+        if *count != self.count(reach) {
             return Err(Whole::OtherCount);
         }
         let after = sync.after_seq.ok_or(Whole::New)?;
         u64::try_from(after).map_err(|_| Whole::TooOld)
     }
 
-    fn meta<T>(&self, update: &Update<T>, background: bool) -> Meta {
+    fn meta<T>(&self, update: &Update<T>, reach: Reach) -> Meta {
         type Reason = ProjectListResponseMessagePayloadSyncReason;
         Meta {
-            generation: self.count(background),
+            generation: self.count(reach),
             head_seq: number(update.last),
             mode: match update.whole {
                 Some(_) => ProjectListResponseMessagePayloadSyncMode::Snapshot,
@@ -246,19 +247,21 @@ pub async fn answer(
         List::Agents(request) => {
             let wanted = request.subscribe.as_ref();
             let id = subscription(wanted.map(|wanted| wanted.subscription_id.as_ref()));
-            let background = agent_requests::background(&request);
+            let reach = agent_requests::reach(&request, outbox.form);
             let count = request.sync.as_ref();
-            let count = count.map(|_| daemon.lists.count(background));
+            let count = count.map(|_| daemon.lists.count(reach));
             let filter = request.filter.clone();
             let (answered, held) = match request.sync.clone() {
                 Some(sync) => {
-                    let (payload, held) = agents(daemon, *request, id.clone(), &sync).await?;
+                    let (payload, held) =
+                        agents(daemon, *request, id.clone(), reach, &sync).await?;
                     (payload, Some(held))
                 }
                 None => {
                     let page = request.page.as_ref();
                     let later = page.is_some_and(|page| page.cursor.is_some());
-                    let payload = agent_requests::list(daemon, *request, id.clone()).await?;
+                    let payload =
+                        agent_requests::list(daemon, *request, id.clone(), outbox.form).await?;
                     let whole = !later && !payload.page_info.has_more;
                     let entries = payload.entries.iter();
                     let held = whole.then(|| entries.map(|one| one.agent.id.clone()).collect());
@@ -268,7 +271,7 @@ pub async fn answer(
             if let Some(subscription) = id {
                 outbox.follow_agents(WantedAgents {
                     subscription,
-                    background,
+                    reach,
                     count,
                     filter,
                     held,
@@ -287,7 +290,7 @@ pub async fn answer(
             let id = subscription(wanted.map(|wanted| wanted.subscription_id.as_ref()));
             let filter = requests::wanted(&request);
             let count = request.sync.as_ref();
-            let count = count.map(|_| daemon.lists.count(filter.background));
+            let count = count.map(|_| daemon.lists.count(reach(&filter)));
             let (found, held) = match request.sync.clone() {
                 Some(sync) => workspaces(daemon, *request, id.clone(), &filter, &sync).await?,
                 None => {
@@ -327,19 +330,23 @@ async fn agents(
     daemon: &Daemon,
     request: FetchAgentsRequestMessage,
     subscription: Option<String>,
+    reach: Reach,
     sync: &FetchAgentsRequestMessageSync,
 ) -> Result<(FetchAgentsResponseMessagePayload, HashSet<String>), ListError> {
     if request.scope != Some(FetchAgentsRequestMessageScope::Active) || request.filter.is_some() {
         let need = "Sequenced agent directory reads require scope=active and no filter.";
         return Err(ListError::Invalid(need));
     }
-    let background = agent_requests::background(&request);
     let lists = &daemon.lists;
     let mut tracked = lists.agents.lock().await;
     let hidden = daemon.workspaces.hidden().await;
     let seen = |entry: &Agent| {
         let workspace = entry.agent.workspace_id.as_ref();
-        background || !workspace.is_some_and(|id| hidden.contains(id))
+        let visibility = match entry.agent.background {
+            Some(true) => Visibility::Background,
+            _ => Visibility::Shown,
+        };
+        reach.has(visibility, workspace.is_some_and(|id| hidden.contains(id)))
     };
     let mut held = HashSet::new();
     let mut entries = vec![];
@@ -351,9 +358,9 @@ async fn agents(
         entries.push((agent.id, entry));
     }
     tracked.set_all(entries);
-    let update = tracked.read(lists.after(sync, background));
+    let update = tracked.read(lists.after(sync, reach));
     drop(tracked);
-    let meta = lists.meta(&update, background);
+    let meta = lists.meta(&update, reach);
     let entries = update.entries.into_iter();
     let entries = entries.filter(|(_, entry)| seen(entry));
     let entries = entries.map(|(seq, mut entry)| {
@@ -373,6 +380,14 @@ async fn agents(
         sync: Some(meta),
     };
     Ok((payload, held))
+}
+
+/// How far a list of workspaces goes. Every client knows background workspaces.
+fn reach(filter: &Filter) -> Reach {
+    match filter.background {
+        true => Reach::Everything,
+        false => Reach::Nothing,
+    }
 }
 
 /// Returns the ids of all workspaces that the client has then, too.
@@ -405,9 +420,9 @@ async fn workspaces(
         (workspace.id.clone(), workspace)
     });
     tracked.set_all(found);
-    let update = tracked.read(lists.after(sync, filter.background));
+    let update = tracked.read(lists.after(sync, reach(filter)));
     drop(tracked);
-    let meta = lists.meta(&update, filter.background);
+    let meta = lists.meta(&update, reach(filter));
     let entries = update.entries.into_iter().map(|(seq, mut workspace)| {
         workspace.sync_seq = Some(number(seq));
         workspace
@@ -445,8 +460,8 @@ async fn projects(daemon: &Daemon, request: ProjectListRequestMessage) -> Sessio
                     .into_iter()
                     .map(|project| (project.project_id.clone(), project)),
             );
-            let update = tracked.read(lists.after(&sync, false));
-            let meta = lists.meta(&update, false);
+            let update = tracked.read(lists.after(&sync, Reach::Nothing));
+            let meta = lists.meta(&update, Reach::Nothing);
             let projects = update.entries.into_iter().map(|(seq, mut project)| {
                 project.sync_seq = Some(number(seq));
                 project
@@ -828,6 +843,51 @@ pub(super) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_background_agent_shows_only_to_clients_that_know_it_and_ask() {
+        let folder = TestFolder::new();
+        let daemon = daemon(&folder).await;
+        let entry = daemon.workspaces.open(&folder.0.to_string_lossy()).await;
+        let workspace = entry.unwrap().workspace;
+        let asks = [
+            (true, true, true),
+            (true, true, false),
+            (true, false, true),
+            (false, true, true),
+            (false, true, false),
+            (false, false, true),
+        ];
+        for (sync, known, asked) in asks {
+            let all = known && asked;
+            let mut client = Client::new(&daemon);
+            client.outbox.form.background = known;
+            let mut ask = json!({ "type": "fetch_agents_request", "requestId": "r",
+                "scope": "active", "subscribe": {}, "includeBackground": asked });
+            if sync {
+                ask["sync"] = json!({});
+            }
+            client.ask(&daemon, ask.clone()).await;
+            let id = format!("agent-{sync}-{known}-{asked}");
+            let plan = Plan {
+                id: id.clone(),
+                provider: "mock".into(),
+                cwd: workspace.cwd.clone(),
+                workspace_id: Some(workspace.workspace_id.clone()),
+                visibility: Visibility::Background,
+                ..Plan::default()
+            };
+            daemon.agents.create(plan).await.unwrap();
+            daemon.agents.announce(&id).await.unwrap();
+            let told = client.hear(&daemon).await;
+            let told = told.iter().any(|message| message["type"] == "agent_update");
+            assert_eq!(told, all, "{id}");
+            let listed = client.ask(&daemon, ask).await;
+            let listed = listed["entries"].as_array().unwrap();
+            assert_eq!(!listed.is_empty(), all, "{id}");
+            assert!(listed.iter().all(|one| one["agent"]["background"] == true));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_refused_list_is_not_followed() {
         let folder = TestFolder::new();
         let daemon = daemon(&folder).await;
@@ -1050,7 +1110,9 @@ pub(super) mod tests {
             request["requestId"] = "1".into();
             request["sort"] = json!([{ "key": "title", "direction": "asc" }]);
             let request = serde_json::from_value(request).unwrap();
-            let answer = agent_requests::history(&daemon, request).await.unwrap();
+            let answer = agent_requests::history(&daemon, request, Form::default())
+                .await
+                .unwrap();
             let answer = serde_json::to_value(answer).unwrap()["payload"].take();
             let entries = answer["entries"].as_array().unwrap().iter();
             let ids: Vec<_> = entries.map(|one| one["agent"]["id"].to_string()).collect();

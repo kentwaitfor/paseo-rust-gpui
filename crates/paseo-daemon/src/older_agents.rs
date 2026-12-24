@@ -14,7 +14,7 @@ pub enum PlacingError {
 }
 
 pub async fn place(agents: &Agents, workspaces: &Directory) -> Result<(), PlacingError> {
-    let agents_here = agents.also_hidden().await;
+    let agents_here = agents.also_internal().await;
     let residents: Vec<_> = agents_here
         .iter()
         .map(|agent| Resident {

@@ -206,6 +206,7 @@ async fn serve(
         compact: able.is_some_and(|able| able.compact_provider_snapshots == Some(true)),
         references: able.is_some_and(|able| able.provider_snapshot_references == Some(true)),
         warnings: able.is_some_and(|able| able.workspace_archive_warnings == Some(true)),
+        background: able.is_some_and(|able| able.background_agents == Some(true)),
     };
     let (outbox, mut inbox) = Outbox::new(&daemon.updates, hello.client_id, form);
     let mut receiving = Receiving::default();

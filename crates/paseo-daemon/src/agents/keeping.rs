@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use futures_util::future::join_all;
-use paseo_core::agents::{Agent, is_full_id, named, patch};
+use paseo_core::agents::{Agent, Visibility, is_full_id, named, patch};
 use serde_json::{Map, Value};
 
 use super::live::Live;
@@ -19,7 +19,7 @@ impl Agents {
         if self.exists(text).await {
             return Ok(text.into());
         }
-        // Hidden agents are only found by their whole id.
+        // Internal agents are only found by their whole id.
         let mut agents: Vec<_> = self.all(true).await.into_iter().collect();
         agents.sort_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)));
         let agents: Vec<_> = agents.into_iter().map(|one| (one.id, one.title)).collect();
@@ -88,9 +88,9 @@ impl Agents {
         self.archive_at(id, &now()).await
     }
 
-    /// Archives everything that works in a workspace, hidden agents too.
+    /// Archives everything that works in a workspace, internal agents too.
     pub async fn archive_all(&self, workspace: &str, at: &str) {
-        let agents = self.all(true).await.into_iter();
+        let agents = self.also_internal().await.into_iter();
         let here = agents.filter(|agent| {
             agent.archived_at.is_none() && agent.workspace_id.as_deref() == Some(workspace)
         });
@@ -169,7 +169,7 @@ impl Agents {
             return Err(error.into());
         }
         let known = self.live.write().await.remove(id).is_some();
-        if known && !agent.hidden {
+        if known && agent.visibility != Visibility::Internal {
             self.updates.publish(Update::Removed {
                 agent: agent.id,
                 workspace: agent.workspace_id,
