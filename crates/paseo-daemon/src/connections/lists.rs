@@ -754,7 +754,7 @@ pub(super) mod tests {
             providers: Box::new(|_| Ok(Providers::new())),
             offers: Offers::default(),
             workspaces: workspaces.unwrap(),
-            agents: agents.await.unwrap(),
+            agents: Arc::new(agents.await.unwrap()),
             creations: Creations::new(folder.0.join("creations"), Arc::default()),
             lists: Lists::default(),
             updates,

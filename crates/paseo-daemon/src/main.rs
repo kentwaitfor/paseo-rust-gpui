@@ -6,6 +6,7 @@ mod adapters;
 mod agents;
 mod config;
 mod connections;
+mod followers;
 mod lifecycle;
 mod older_agents;
 mod passwords;

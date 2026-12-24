@@ -494,7 +494,11 @@ impl Outbox {
                 project,
                 workspaces,
             } => self.removed_project(project, workspaces, daemon).await,
-            Update::Queue(agent) => self.queue(agent, daemon).await,
+            Update::Queue { agent, .. } => self.queue(agent, daemon).await,
+            // These are for agents that follow other agents.
+            Update::Message { .. } | Update::Leaves(_) | Update::Stays(_) | Update::Left(_) => {
+                vec![]
+            }
             Update::Settings => {
                 let wanted = self.followers(Event::StatusDaemonConfigChanged);
                 let told = wanted.into_iter();

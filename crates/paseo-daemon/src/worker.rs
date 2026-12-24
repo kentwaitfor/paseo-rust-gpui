@@ -57,7 +57,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let providers = make(&config.settings).context("config.json: agents.providers")?;
     identity::key_pair(&config.home)?;
     let storage = Storage::open(&config.home)?;
-    let agents = Agents::load(providers, storage, Arc::clone(&updates)).await?;
+    let agents = Arc::new(Agents::load(providers, storage, Arc::clone(&updates)).await?);
     older_agents::place(&agents, &workspaces).await?;
 
     let network = TcpListener::bind(&config.listen)
@@ -67,6 +67,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     settings::shown(&config.settings).context("config.json has a wrong setting")?;
     let prompt = config.settings.resume_prompt();
     let active = workspaces.active().await;
+    // Before anything happens to the agents, so that their followers miss nothing.
+    let followers = agents.tell_followers(server_id.clone()).await?;
     agents.go_on(prompt.as_deref(), &active).await;
     let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
     let (socket, local) =
@@ -113,6 +115,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 
     begun(stopping.follow()).await;
     tracing::info!("stopping");
+    followers.stop();
     daemon.agents.refuse_new();
     let end = async {
         // A client that does not listen must not keep the others' agents from being saved.
