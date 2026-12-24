@@ -31,7 +31,10 @@ async function run(program: string | undefined, folder: string, names: string[])
   const file = path.join(folder, `${program ? "daemon" : "original"}.json`);
   const vitest = path.join(HERE, "node_modules", "vitest", "vitest.mjs");
   const { PARITY_DAEMON: _, ...env } = process.env;
-  const child = spawn(process.execPath, [vitest, "run", "--reporter=json", `--outputFile=${file}`, ...names], {
+  // On a Mac, nothing that the tests start can reach the internet, or the user's own Paseo and provider sign-ins.
+  const sandbox = process.platform === "darwin" ? [path.join(HERE, "sandbox.mjs"), process.execPath] : [];
+  const args = [...sandbox, vitest, "run", "--configLoader=runner", "--reporter=json", `--outputFile=${file}`, ...names];
+  const child = spawn(process.execPath, args, {
     cwd: HERE,
     env: program ? { ...env, PARITY_DAEMON: program } : env,
     stdio: ["ignore", "ignore", "pipe"],

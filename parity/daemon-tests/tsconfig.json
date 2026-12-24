@@ -1,5 +1,5 @@
 {
   "extends": "../tsconfig.json",
-  "compilerOptions": { "noUncheckedIndexedAccess": false },
+  "compilerOptions": { "noUncheckedIndexedAccess": false, "allowJs": true },
   "include": ["."]
 }

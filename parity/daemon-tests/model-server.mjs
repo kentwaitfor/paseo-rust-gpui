@@ -18,12 +18,20 @@
 // Two prompts of Paseo's own tests are understood too: "exactly this shell command ... `<command>`",
 // and those that begin with "Count from".
 //
-// Usage: node model-server.mjs [request-log]. Prints its port, and ends when its input ends.
+// With --paseo it answers any other prompt as Paseo's own fake provider does, see stand-ins/replies.ts.
+//
+// Usage: node model-server.mjs [--paseo] [request-log]. Prints its port, and ends when its input ends.
 import { appendFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { commandIn, replyTo } from "./stand-ins/replies.ts";
 
-const log = process.argv[2];
+const { values: options, positionals } = parseArgs({
+  allowPositionals: true,
+  options: { paseo: { type: "boolean", default: false } },
+});
+const log = positionals[0];
 const SCAFFOLDING = /^\s*<(system-reminder|environment_context|user_instructions|permissions|INSTRUCTIONS)/;
 const textOf = (content) =>
   typeof content === "string" ? content : (content ?? []).map((block) => block.text ?? "").join("");
@@ -160,6 +168,11 @@ function script(protocol, body) {
   if (prompt === "PLAN") return { tool: { name: "update_plan", input: { explanation: "Two steps", plan: [{ step: "First", status: "completed" }, { step: "Second", status: "in_progress" }] } } };
   if (prompt === "BROKEN") return { broken: true };
   if (prompt === "HALF") return { texts: ["before \ud83d after"] };
+  if (options.paseo) {
+    if (/emit a turn failure/i.test(prompt)) return { broken: true };
+    const wanted = commandIn(prompt);
+    return wanted ? { tool: protocol.shell(wanted) } : { texts: [replyTo(prompt, heard.slice(0, -1))] };
+  }
   return { texts: [`HEARD: ${heard.join(" | ")}`] };
 }
 
