@@ -10,6 +10,8 @@ pub struct About {
     pub label: String,
     pub description: String,
     pub docs: Option<String>,
+    /// An SVG picture, for providers that the apps have none of.
+    pub icon: Option<String>,
     /// The mode for agents that ask for none.
     pub default_mode: Option<String>,
     /// The user added it in the settings.

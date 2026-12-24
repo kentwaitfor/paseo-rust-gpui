@@ -437,7 +437,7 @@ fn entry(entry: Entry) -> ProviderSnapshotEntry {
         fetched_at,
         label: Some(about.label),
         description: Some(about.description),
-        icon_svg: None,
+        icon_svg: about.icon,
         docs_url: about.docs,
         default_mode_id: Some(about.default_mode),
         launch_wrap: None,
