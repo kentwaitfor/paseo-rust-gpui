@@ -106,6 +106,8 @@ pub struct Capabilities {
     pub rewind_conversation: bool,
     pub rewind_files: bool,
     pub rewind_both: bool,
+    /// Whether it takes tool servers on the web, if the provider says so itself.
+    pub web_servers: Option<bool>,
     /// Whether instructions can be added to the provider's own.
     pub added_instructions: Option<bool>,
 }

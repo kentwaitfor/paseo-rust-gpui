@@ -2,16 +2,20 @@
 // agent-mcp.e2e.test.ts.
 // The daemon is a program here, so a test sees an agent's secret where its provider gets it: in the first request to the
 // stand-in for Codex. Agents come from a client, because the Rust daemon has no `create_agent` tool yet.
-import { readdir, readFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { createDaemonTestContext, type DaemonTestContext } from "../../support/daemon-test-context.ts";
 import { TestDaemon, type TestDaemonOptions } from "../../support/daemon-program.ts";
+import { createMessageCollector } from "../../support/message-collector.ts";
 import { ownerRequest, readOwnerEndpointFromHome } from "../../support/owner-request.ts";
 
 // Of "shared-secret".
 const PASSWORD_HASH = "$2b$12$GMhF7pN4QnMlHOQXOqjd1OitKWPSmAO3FwB0PHzKtcZR/sAMryz76";
 const PATH = "/_internal/mcp/agents";
+const SECRET = /Bearer [\w-]{43}/;
+const ACP_ECHO = path.join(import.meta.dirname, "../../stand-ins/acp-echo-fixture.cjs");
 const INITIALIZE = {
   protocolVersion: "2025-03-26",
   capabilities: {},
@@ -175,16 +179,33 @@ describe("tools for agents", () => {
     expect(alone.isError).toBe(true);
   });
 
-  test.each(["codex", "claude"])("the secret of a %s agent is never saved", async (provider) => {
-    const { client, daemon } = await start({ claude: provider === "claude" });
+  test.each(["codex", "claude", "acp-echo"])("the secret of a %s agent is never saved, and clients never see it", async (provider) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agent-tools-"));
+    cleanups.push(() => rm(root, { recursive: true, force: true }));
+    const [asked, pids] = [path.join(root, "asked"), path.join(root, "pids")];
+    const command = [process.execPath, ACP_ECHO, pids, "load", asked];
+    const { client, daemon } = await start({
+      claude: provider === "claude",
+      providerOverrides: { "acp-echo": { extends: "acp", label: "ACP Echo", command } },
+    });
+    const { messages } = createMessageCollector(client);
     const { id } = await client.createAgent({ provider, cwd: daemon.workDir });
     await client.sendMessage(id, "Say hello");
     await client.waitForFinish(id, 20_000);
+    await client.fetchAgent(id);
+    await client.fetchAgentTimeline(id, { limit: 0 });
+    await client.refreshAgent(id);
+    await client.fetchAgents();
+    if (provider === "acp-echo") expect(await readFile(asked, "utf8")).toMatch(SECRET);
+    const seen = JSON.stringify(messages);
+    expect(seen).toContain(id);
+    expect(seen).not.toMatch(SECRET);
+    expect(seen).not.toContain(PATH);
     const files = await readdir(daemon.paseoHome, { recursive: true, withFileTypes: true });
     for (const file of files.filter((file) => file.isFile())) {
       // A file that is being written has another name for a moment.
       const content = await readFile(path.join(file.parentPath, file.name), "latin1").catch(() => "");
-      expect(content, file.name).not.toMatch(/Bearer [\w-]{43}/);
+      expect(content, file.name).not.toMatch(SECRET);
       if (file.name.endsWith(".json")) expect(content, file.name).not.toContain(PATH);
     }
   });

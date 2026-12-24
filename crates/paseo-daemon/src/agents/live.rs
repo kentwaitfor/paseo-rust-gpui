@@ -231,6 +231,7 @@ impl Live {
             cwd: agent.cwd,
             config: agent.config,
             resume: Some(agent.session).filter(|session| !session.id.is_empty()),
+            title: agent.title,
             passing: false,
         };
         let Opened {
@@ -1245,6 +1246,16 @@ impl Live {
                 What::Mode(mode) => {
                     let mut state = self.state.lock().await;
                     state.agent.changed_mode(mode);
+                    state.publish_agent();
+                }
+                What::Modes(modes) => {
+                    let mut state = self.state.lock().await;
+                    state.agent.session.modes = modes;
+                    state.publish_agent();
+                }
+                What::Thinking(level) => {
+                    let mut state = self.state.lock().await;
+                    state.agent.change(&Change::Thinking(level));
                     state.publish_agent();
                 }
                 What::Model { id, settings } => {

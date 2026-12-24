@@ -84,7 +84,7 @@ impl Helper {
         let language = Language {
             name: "Claude's helper",
             read,
-            ended: Incoming::Ended,
+            ended: |end| Incoming::Ended(end.to_string()),
         };
         let started = Program::start(command, language)?;
         let (program, incoming) = started

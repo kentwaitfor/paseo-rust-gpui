@@ -4,8 +4,8 @@ These are Paseo 0.22.4's own end-to-end tests of its daemon. There they start th
 Here the daemon is a separate program, so the same test can check the original and the Rust daemon.
 
 The tests are the ones with daemon phase 1 and `adapter` or `rewrite` in [the scope list](../../docs/scope/README.md).
-All of them are here, with the first ones of phase 2. `tests/agent/agent-tools.e2e.test.ts` has the parts about the tools
-that agents use on other agents.
+All of them are here. Those of later phases are added with what they check. `tests/agent/agent-tools.e2e.test.ts` has
+the parts about the tools that agents use on other agents.
 
 ## Run
 
@@ -40,6 +40,7 @@ stand-ins were asked. Set `PARITY_DAEMON` to a program to do that with another d
 | Codex | `stand-ins/codex.ts`, which speaks `codex app-server` messages | Those of Paseo's own fake provider, in `stand-ins/replies.ts` |
 | Codex, if a test sets `codexSettings` | A copy of your own `codex`, without your settings and sign-in | Those of the test, through `support/own-model.ts` |
 | Claude, if a test asks for it | The real `claude` from the Agent SDK, with the scripted model below | The same |
+| An ACP program, if a test names it in `providerOverrides` | `stand-ins/acp-echo-fixture.cjs`, from Paseo's own tests | The prompt again |
 
 `stand-ins/claude-with-helpers.cjs` takes the place of `claude` in a test that sets it as the command. It starts helpers of its own and
 ends one of them, so that a test does not depend on when a real one is done.

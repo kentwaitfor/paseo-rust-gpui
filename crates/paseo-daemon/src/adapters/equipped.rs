@@ -92,6 +92,10 @@ impl Provider for Equipped {
         self.provider.offers_same_everywhere()
     }
 
+    fn is_slow_to_ask(&self) -> bool {
+        self.provider.is_slow_to_ask()
+    }
+
     fn open(&self, mut opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(async move {
             let key = self.equip(&mut opening);

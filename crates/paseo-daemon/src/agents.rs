@@ -458,6 +458,7 @@ impl Agents {
             workspace: plan.workspace_id.clone(),
             cwd: plan.cwd.clone(),
             config: plan.config.clone(),
+            title: plan.title.clone(),
             resume,
             passing: false,
         };

@@ -116,6 +116,7 @@ const CLOSED: Capabilities = Capabilities {
     rewind_conversation: false,
     rewind_files: false,
     rewind_both: false,
+    web_servers: None,
     added_instructions: None,
 };
 

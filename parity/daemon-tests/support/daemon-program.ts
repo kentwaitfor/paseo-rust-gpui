@@ -133,6 +133,11 @@ export class TestDaemon {
     return path.join(this.userHome, ".paseo");
   }
 
+  /** What the daemon wrote about its work so far. */
+  log(): string {
+    return readFileSync(path.join(this.#root, "daemon-output.log"), "utf8");
+  }
+
   /** Ends the daemon and its helpers at once, as a crash does. */
   async kill(): Promise<void> {
     const { pid } = this.#daemon;
