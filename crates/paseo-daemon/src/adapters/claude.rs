@@ -217,7 +217,11 @@ impl Installed {
         let printed = program::installed(NAME, printed.await)?;
         Ok(printed.map(|printed| Self {
             program,
-            version: Version::parse(&String::from_utf8_lossy(&printed.stdout)),
+            version: Version::of_claude_itself(&format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&printed.stdout),
+                String::from_utf8_lossy(&printed.stderr)
+            )),
         }))
     }
 }
