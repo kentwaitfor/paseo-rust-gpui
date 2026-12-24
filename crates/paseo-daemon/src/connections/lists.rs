@@ -16,7 +16,8 @@ use paseo_protocol::{
     AgentQueueSyncResponseMessagePayloadSnapshotMeta, AgentQueueUpdateMessage,
     AgentQueueUpdateMessagePayload, CreationSnapshotKind, CreationSnapshotWorkspace,
     CreationSubscribeRequest, CreationSubscribeRequestKind, CreationSubscribeResponse,
-    CreationSubscribeResponsePayload, FetchAgentsRequestMessage, FetchAgentsRequestMessageScope,
+    CreationSubscribeResponsePayload, DaemonClientsListRequest, DaemonClientsListResponse,
+    DaemonClientsListResponsePayload, FetchAgentsRequestMessage, FetchAgentsRequestMessageScope,
     FetchAgentsRequestMessageSync, FetchAgentsResponseMessage, FetchAgentsResponseMessagePayload,
     FetchAgentsResponseMessagePayloadEntriesItem, FetchAgentsResponseMessagePayloadPageInfo,
     FetchWorkspacesRequestMessage, FetchWorkspacesResponseMessage,
@@ -49,6 +50,7 @@ pub enum List {
     Queue(Box<AgentQueueSyncRequestMessage>),
     Timelines(Box<SetAgentTimelineSubscriptionRequestMessage>),
     Creation(Box<CreationSubscribeRequest>),
+    Clients(Box<DaemonClientsListRequest>),
     /// Waits its turn too, so that it never comes before the subscription it ends.
     Release(Box<SubscriptionReleaseRequest>),
 }
@@ -312,6 +314,24 @@ pub async fn answer(
         List::Queue(request) => Ok(queue(daemon, *request, outbox).await),
         List::Timelines(request) => Ok(timelines(daemon, *request, outbox).await),
         List::Creation(request) => Ok(creation(daemon, *request, outbox).await),
+        List::Clients(request) => {
+            let programs = request.include_internal == Some(true);
+            let follows = request.observe == Some(true);
+            let id = follows.then(|| Uuid::new_v4().to_string());
+            if let Some(id) = &id {
+                outbox.follow_clients(id.clone(), programs);
+            }
+            let response = DaemonClientsListResponse {
+                r#type: Default::default(),
+                payload: DaemonClientsListResponsePayload {
+                    request_id: request.request_id,
+                    subscription_id: id,
+                    sessions: outbox.clients(daemon, programs),
+                },
+            };
+            let response = Box::new(response);
+            Ok(SessionOutboundMessage::DaemonClientsListResponse(response))
+        }
         List::Release(request) => {
             outbox.release(&request.subscription_id);
             Ok(SessionOutboundMessage::SubscriptionReleaseResponse(
@@ -731,7 +751,7 @@ pub(super) mod tests {
             lists: Lists::default(),
             updates,
             screens: Screens::default(),
-            sessions: Sessions::default(),
+            sessions: Sessions::new(Arc::default()),
             listen: String::new(),
             stopping: Stopping::new(),
         }
