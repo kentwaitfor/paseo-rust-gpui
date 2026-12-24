@@ -126,6 +126,13 @@ pub struct Task {
 pub struct ToolCall {
     #[serde(rename = "callId")]
     pub call_id: String,
+    /// Another agent's message, if that is what this row shows and no provider called a tool.
+    #[serde(
+        rename = "agentMessage",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub agent_message: Option<Map<String, Value>>,
     pub name: String,
     /// The tool of an MCP server that was called, if it was one.
     #[serde(default, skip_serializing_if = "Option::is_none")]

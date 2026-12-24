@@ -78,6 +78,7 @@ impl Call<'_> {
         }
         ToolCall {
             call_id: self.id.into(),
+            agent_message: None,
             name: tool.into(),
             mcp: mcp_tool(tool),
             status,
@@ -98,6 +99,7 @@ impl Call<'_> {
         let approved = approved.map(|approved| ("approved".to_owned(), approved.into()));
         ToolCall {
             call_id: self.id.into(),
+            agent_message: None,
             // Older apps hide the running call by this name while they show the approval.
             name: if running {
                 self.tool.trim()
