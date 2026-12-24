@@ -8,6 +8,7 @@ mod commands;
 mod conversation;
 mod details;
 mod helper;
+mod instructions;
 mod models;
 mod partial_json;
 mod replay;
@@ -34,6 +35,7 @@ use uuid::Uuid;
 use self::changes::Effect;
 use self::conversation::{Conversation, Start};
 use self::helper::{Helper, Incoming};
+use self::instructions::Instructions;
 use self::requests::Ask;
 use self::setup::Version;
 use super::program::{self, Launch};
@@ -64,6 +66,8 @@ pub struct Claude {
     pub launch: Launch,
     /// Tools that Claude must not use.
     pub disallowed_tools: Vec<String>,
+    /// The user's own instructions for every agent. Empty if there are none.
+    pub instructions: String,
 }
 
 impl Provider for Claude {
@@ -225,6 +229,8 @@ impl Claude {
             model: config.model.clone(),
             ..Session::default()
         };
+        let saved = resume.as_ref().map(|resume| resume.metadata.clone());
+        let instructions = Instructions::new(&self.instructions, &saved.unwrap_or_default());
         let earlier = resume.map(|resume| {
             session.id.clone_from(&resume.id);
             session.native_handle = resume.native_handle;
@@ -238,6 +244,7 @@ impl Claude {
             model: model_name.clone(),
             version,
             folder: setup::folder(&self.launch).unwrap_or_default(),
+            instructions,
             session: earlier,
         });
         let (events, received) = mpsc::channel(256);
@@ -414,11 +421,14 @@ impl Talk {
     async fn helper(&self) -> Result<Arc<Helper>, ProviderError> {
         let (mut options, flags);
         {
-            let state = self.state.lock().await;
+            let mut state = self.state.lock().await;
             if let Some(helper) = &state.helper {
                 return Ok(Arc::clone(helper));
             }
             options = setup::options(&self.cwd, &state.config, self.version)?;
+            let (prompt, events) = state.conversation.system_prompt();
+            options["systemPrompt"] = prompt;
+            self.publish(events).await;
             flags = setup::flags(&state.config, self.version);
             options["pathToClaudeCodeExecutable"] = json!(self.program);
             if !self.disallowed_tools.is_empty() {

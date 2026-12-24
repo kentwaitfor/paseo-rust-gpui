@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::background::Notice;
 use super::details::{Call, Progress};
+use super::instructions::Instructions;
 use super::requests::{self, Ask};
 use super::setup::Version;
 use super::tasks::Tasks;
@@ -40,6 +41,7 @@ pub struct Start {
     pub folder: PathBuf,
     /// See [`Conversation::metadata`].
     pub metadata: Map<String, Value>,
+    pub instructions: Instructions,
     /// The earlier conversation, if it goes on.
     pub session: Option<String>,
 }
@@ -47,6 +49,7 @@ pub struct Start {
 pub struct Conversation {
     session: Option<String>,
     metadata: Map<String, Value>,
+    instructions: Instructions,
     mode: String,
     /// The mode before Claude began to plan.
     before_plan: Option<String>,
@@ -103,6 +106,7 @@ impl Conversation {
             begun: start.session.is_some(),
             session: start.session,
             metadata: start.metadata,
+            instructions: start.instructions,
             before_plan: Some(start.mode.clone()).filter(|mode| mode != PLAN),
             mode: start.mode,
             model: start.model,
@@ -607,20 +611,37 @@ impl Conversation {
         if id.is_empty() || self.session.as_deref() == Some(id) {
             return;
         }
-        if let Some(before) = self.session.replace(id.into()) {
+        let before = self.session.replace(id.into());
+        if before.is_none() {
+            self.instructions.recorded(id);
+        }
+        if let Some(before) = before {
             // One of the user's own hooks can do this.
             let text = format!("Claude switched to a new session: {before} -> {id}");
             let message_id = None;
             events.push(self.event(What::Item(Item::AssistantMessage { text, message_id })));
         }
+        events.push(self.saved(id));
+    }
+
+    fn saved(&self, id: &str) -> Event {
         let mut metadata = self.metadata.clone();
         metadata.insert("modeId".into(), self.mode.as_str().into());
-        let saved = Saved {
+        self.instructions.note(id, &mut metadata);
+        self.event(What::Saved(Saved {
             id: id.into(),
             native_handle: Some(id.into()),
             metadata,
-        };
-        events.push(self.event(What::Saved(saved)));
+        }))
+    }
+
+    /// What Claude Code starts with, and what to save about it.
+    pub fn system_prompt(&mut self) -> (Value, Vec<Event>) {
+        let session = self.session.as_deref();
+        let prompt = self.instructions.system_prompt(session);
+        let replaced = !prompt["snapshot"].is_null();
+        let saved = session.filter(|_| replaced).map(|id| self.saved(id));
+        (prompt, saved.into_iter().collect())
     }
 
     fn system(&mut self, part: &str, message: &Value, events: &mut Vec<Event>) {

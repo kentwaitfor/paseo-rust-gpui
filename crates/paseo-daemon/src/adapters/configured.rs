@@ -87,6 +87,7 @@ impl Configured {
             claude::ID => Box::new(claude::Claude {
                 launch,
                 disallowed_tools: std::mem::take(&mut settings.disallowed_tools),
+                instructions: instructions.into(),
             }),
             codex::ID => Box::new(codex::Codex {
                 launch,
