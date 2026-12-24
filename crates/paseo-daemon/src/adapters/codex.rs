@@ -650,11 +650,17 @@ impl Handle for Talk {
         Box::pin(async move {
             let native = {
                 let mut conversation = lock(&self.conversation);
-                conversation.stopping(turn);
+                conversation.stopping(turn, true);
                 conversation.native_turn(turn)
             };
             match native {
-                Some(native) => self.halt(turn, &native).await,
+                Some(native) => {
+                    let halted = self.halt(turn, &native).await;
+                    if halted.is_err() {
+                        lock(&self.conversation).stopping(turn, false);
+                    }
+                    halted
+                }
                 // It is over, or it only starts and stops as soon as it has a name.
                 None => Ok(()),
             }
