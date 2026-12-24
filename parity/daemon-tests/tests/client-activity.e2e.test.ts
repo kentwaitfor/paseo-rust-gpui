@@ -1,6 +1,7 @@
 // From Paseo 0.22.4, packages/server/src/server/client-activity.e2e.test.ts. Only the setup was changed. The real
 // `claude` with a scripted model takes the place of Paseo's fake provider. A push is counted where it leaves the
-// daemon, so each test registers a phone first.
+// daemon, so each test registers a phone first. The tests that expect a push belong to phase 3 of the port, as their titles
+// say.
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { DEFAULT_NOTIFICATION_PREFERENCES } from "@getpaseo/protocol/notification-preferences";
 import type { AgentSnapshotPayload, AgentStreamEventPayload } from "@getpaseo/protocol/messages";
@@ -213,7 +214,7 @@ describe("client activity tracking", () => {
       expect(attention.shouldNotify).toBe(true);
     }, 120000);
 
-    test("push fallback when activity is stale beyond the presence threshold", async () => {
+    test("push fallback when activity is stale beyond the presence threshold (phase 3)", async () => {
       client1 = await createClient();
       registerPhone(client1);
 
@@ -243,7 +244,7 @@ describe("client activity tracking", () => {
       expect(await pushNotifications.sent()).toHaveLength(1);
     }, 120000);
 
-    test("notification when no heartbeat received (legacy/new client)", async () => {
+    test("notification when no heartbeat received (legacy/new client) (phase 3)", async () => {
       client1 = await createClient();
       registerPhone(client1);
 
@@ -309,7 +310,7 @@ describe("client activity tracking", () => {
       expect(attention2.shouldNotify).toBe(false);
     }, 120000);
 
-    test("pushes when both web clients are inactive", async () => {
+    test("pushes when both web clients are inactive (phase 3)", async () => {
       client1 = await createClient();
       registerPhone(client1);
       client2 = await createClient();
@@ -575,7 +576,7 @@ describe("client activity tracking", () => {
       expect(attention2.shouldNotify).toBe(false);
     }, 120000);
 
-    test("pushes when both devices are inactive and no one is watching agent", async () => {
+    test("pushes when both devices are inactive and no one is watching agent (phase 3)", async () => {
       client1 = await createClient(); // web
       registerPhone(client1);
       client2 = await createClient(); // mobile
@@ -622,7 +623,7 @@ describe("client activity tracking", () => {
   // ===========================================================================
 
   describe("edge cases", () => {
-    test("pushes when web is stale and mobile has no heartbeat", async () => {
+    test("pushes when web is stale and mobile has no heartbeat (phase 3)", async () => {
       client1 = await createClient(); // web
       registerPhone(client1);
       client2 = await createClient(); // mobile - no heartbeat
@@ -723,7 +724,7 @@ describe("client activity tracking", () => {
       expect(await pushNotifications.sent()).toEqual([]);
     }, 120000);
 
-    test("pushes error attention when clients are stale and filters per registered token preferences while preserving sidebar attention state", async () => {
+    test("pushes error attention when clients are stale and filters per registered token preferences while preserving sidebar attention state (phase 3)", async () => {
       client1 = await createClient(); // Phone A
       client2 = await createClient(); // Phone B
 

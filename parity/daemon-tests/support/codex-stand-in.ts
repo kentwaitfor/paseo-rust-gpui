@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -33,6 +33,16 @@ export class CodexStandIn {
   /** The next request with this method fails. */
   failOnce(method: string, message: string): void {
     writeFileSync(this.#file("stand-in-fail", method), message);
+  }
+
+  /** Adds text to the message of a turn that was started with the prompt SAY_WHAT_THE_TEST_SAYS. */
+  say(text: string): void {
+    const folder = path.join(this.#folder, "stand-in-say");
+    mkdirSync(folder, { recursive: true });
+    const next = path.join(folder, String(readdirSync(folder).length));
+    // The stand-in must not read half a file.
+    writeFileSync(`${folder}.tmp`, text);
+    renameSync(`${folder}.tmp`, next);
   }
 
   requests(...methods: string[]): CodexRequest[] {
