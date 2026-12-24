@@ -1,7 +1,6 @@
 //! Creations on disk, so that a client that asks again after a crash or a lost connection gets
 //! the same workspace or agent instead of a second one.
 
-use crate::adapters::uploads::Words;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -20,6 +19,7 @@ use uuid::Uuid;
 use super::{describe, describe_agent};
 use crate::adapters::files;
 use crate::adapters::storage::digest;
+use crate::adapters::uploads::{Content, Words};
 use crate::agents::{AgentError, Agents, When};
 use crate::updates::{Update, Updates};
 use crate::workspaces::{Directory, OpenError};
@@ -57,7 +57,29 @@ pub struct NewAgent {
 
 pub struct FirstMessage {
     pub id: String,
-    pub words: Words,
+    pub words: Said,
+}
+
+pub enum Said {
+    Sent(Words),
+    /// With its pictures read.
+    Read(Content),
+}
+
+impl Said {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Sent(words) => &words.text,
+            Self::Read(content) => &content.text,
+        }
+    }
+
+    async fn read(self, agents: &Agents) -> Result<Content, AgentError> {
+        match self {
+            Self::Sent(words) => agents.read_words(words).await,
+            Self::Read(content) => Ok(content),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -85,6 +107,8 @@ pub enum CreationError {
     TakenId(&'static str),
     #[error("Previously created {0} no longer exists")]
     Gone(&'static str),
+    #[error("{0}")]
+    Message(AgentError),
     #[error("The creation cannot be saved: {0}")]
     Storage(#[from] io::Error),
 }
@@ -173,10 +197,19 @@ impl Creations {
     pub async fn create(
         &self,
         makers: Makers<'_>,
-        order: Order,
+        mut order: Order,
         tell: &Tell<'_>,
     ) -> Result<CreationSnapshot, CreationError> {
         let identity = digest(&json!([order.kind(), order.key]));
+        // A picture that cannot be used is found before there is a workspace.
+        if order.workspace.is_some()
+            && let Some(new) = &mut order.agent
+            && let Some(FirstMessage { id, words }) = new.message.take()
+        {
+            let read = words.read(makers.agents).await;
+            let words = Said::Read(read.map_err(CreationError::Message)?);
+            new.message = Some(FirstMessage { id, words });
+        }
         let lock = {
             let mut running = self.running.lock().await;
             Arc::clone(running.entry(identity.clone()).or_default())
@@ -389,7 +422,7 @@ impl Run<'_, '_> {
         let id = plan.id.clone();
         // A picture that cannot be used is found before there is an agent.
         let message = match message {
-            Some(FirstMessage { id, words }) => Some((id, agents.read_words(words).await?)),
+            Some(FirstMessage { id, words }) => Some((id, words.read(agents).await?)),
             None => None,
         };
         if plan.workspace_id.is_none() {
@@ -475,10 +508,10 @@ impl Run<'_, '_> {
         if !unknown {
             self.record.in_flight = None;
         }
-        let code = if no_folder {
-            "directory_not_found"
-        } else {
-            "unknown"
+        let code = match error {
+            _ if no_folder => "directory_not_found",
+            StepError::Agent(AgentError::BadOptions(_)) => "provider_options_invalid",
+            _ => "unknown",
         };
         self.failed(error.to_string(), Some(code), stage, unknown)
             .await
@@ -632,6 +665,7 @@ mod tests {
     use crate::adapters::mock::Mock;
     use crate::adapters::storage::Storage;
     use crate::providers::Provider;
+    use crate::workspaces::Filter;
 
     fn agent(id: &str, cwd: &str, text: Option<&str>) -> NewAgent {
         NewAgent {
@@ -644,7 +678,7 @@ mod tests {
             },
             message: text.map(|text| FirstMessage {
                 id: "m".into(),
-                words: text.into(),
+                words: Said::Sent(text.into()),
             }),
         }
     }
@@ -823,6 +857,20 @@ mod tests {
         let nowhere = nowhere.await.unwrap();
         assert_eq!(nowhere.error_code.as_deref(), Some("directory_not_found"));
         assert_eq!(nowhere.outcome_unknown, Some(false));
+
+        let mut unreadable = agent("c", &cwd, None);
+        let words = Words {
+            pictures: vec![("image/png".into(), "?".into())],
+            ..Words::default()
+        };
+        unreadable.message = Some(FirstMessage {
+            id: "m".into(),
+            words: Said::Sent(words),
+        });
+        let before = test.workspaces.list(&Filter::default()).await.len();
+        let refused = both("k4", unreadable).await;
+        assert!(matches!(refused, Err(CreationError::Message(_))));
+        assert_eq!(test.workspaces.list(&Filter::default()).await.len(), before);
         test.agents.close().await;
     }
 }
