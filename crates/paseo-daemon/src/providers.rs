@@ -55,8 +55,8 @@ pub enum What {
         name: String,
         value: Value,
     },
-    /// Everything that goes on in the background now.
-    Background(Vec<Work>),
+    /// Everything that goes on in the background now. `None` if nobody knows any more.
+    Background(Option<Vec<Work>>),
     /// Something about a helper that the provider started by itself.
     Subagent(subagents::Change),
     /// The provider waits for the user.

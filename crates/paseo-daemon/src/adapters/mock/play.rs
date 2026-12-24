@@ -124,17 +124,17 @@ pub async fn play(out: Out, script: Script, pace: Pace, pause: Duration) {
         }
         Script::Background(time) => {
             let command = sleep_command(time);
-            out.send(What::Background(vec![Work {
+            out.send(What::Background(Some(vec![Work {
                 id: format!("{}:background-shell", out.turn),
                 kind: "shell".into(),
                 description: Some(command.clone()),
                 command: Some(command),
-            }]))
+            }])))
             .await;
             out.say("Started a background shell command.").await;
             out.end(None).await;
             sleep(time).await;
-            out.send(What::Background(vec![])).await;
+            out.send(What::Background(Some(vec![]))).await;
         }
         Script::Replay { speaks_first } => {
             if speaks_first {

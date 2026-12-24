@@ -79,7 +79,8 @@ fn short(events: &[Event]) -> Vec<String> {
             What::Mode(mode) => format!("mode {mode}"),
             What::Model { id, settings } => format!("model {id} {}", settings.len()),
             What::Fact { name, .. } => format!("fact {name}"),
-            What::Background(all) => format!("background {}", all.len()),
+            What::Background(Some(all)) => format!("background {}", all.len()),
+            What::Background(None) => "no background".into(),
             What::Subagent(change) => format!("subagent {}", change.id()),
             What::Asked(request) => format!("asked {}", request.name),
             What::Answered { answer, .. } => match answer {
