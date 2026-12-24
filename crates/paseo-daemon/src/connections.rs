@@ -23,6 +23,7 @@ mod queue_requests;
 mod receiving;
 mod requests;
 mod rights;
+mod rows;
 mod screens;
 mod server_info;
 mod sessions;
@@ -53,7 +54,7 @@ use paseo_protocol::{
 use tokio::sync::{mpsc, watch};
 
 use self::outbox::{Outbox, Outgoing};
-use self::provider_requests::{Form, Old};
+use self::provider_requests::{Form, Old, Rows};
 use self::receiving::Receiving;
 use self::rights::Rights;
 use self::wire::{Incoming, Malformed, Wire};
@@ -305,6 +306,11 @@ async fn serve(
         warnings: says(|able| able.workspace_archive_warnings),
         background: says(|able| able.background_agents),
         projectless: says(|able| able.projectless_workspaces),
+        rows: Rows {
+            notifications: says(|able| able.timeline_notifications),
+            plugins: says(|able| able.plugin_timeline_items),
+            provider_switches: says(|able| able.timeline_provider_switches),
+        },
     };
     let (outbox, mut inbox) = Outbox::new(&daemon.updates, Arc::clone(&session), form);
     let _screen = daemon.screens.open(&outbox);
