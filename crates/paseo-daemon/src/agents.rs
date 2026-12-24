@@ -17,6 +17,7 @@ use std::time::Duration;
 use futures_util::future::join_all;
 use indexmap::IndexMap;
 use paseo_core::agents::letters::{Sender, enveloped, sealed, shown};
+use paseo_core::agents::mailbox::Mail;
 use paseo_core::agents::{
     Agent, Answer, Busy, Change, Command, Config, NoAgent, Plan, Prompt, Session, Status,
     ToolPolicy, Visibility, parent_in,
@@ -203,6 +204,27 @@ struct Message {
     fingerprint: Option<String>,
     /// `None` for the user.
     sender: Option<Sender>,
+}
+
+impl Mail for Message {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn sender(&self) -> Option<&Sender> {
+        self.sender.as_ref()
+    }
+
+    fn is_command(&self) -> bool {
+        is_command(&self.content.prompt.typed())
+    }
+}
+
+/// Whether a message begins with a slash and a name. `/tmp/build.log` is only a path.
+fn is_command(text: &str) -> bool {
+    let name = text.trim_start().strip_prefix('/');
+    let name = name.and_then(|rest| rest.split(char::is_whitespace).next());
+    name.is_some_and(|name| !name.is_empty() && !name.contains('/'))
 }
 
 /// Messages in the form that the provider gets them in, and the rows that show them. Several at
@@ -969,7 +991,7 @@ mod tests {
             _: &'a str,
             prompt: &'a Prompt,
         ) -> BoxFuture<'a, Result<bool, ProviderError>> {
-            Box::pin(async move { Ok(prompt.text() != "not now") })
+            Box::pin(async move { Ok(!prompt.text().contains("not now")) })
         }
 
         fn interrupt<'a>(&'a self, turn: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
@@ -1502,6 +1524,7 @@ mod tests {
             attached: vec![],
             sender,
             fingerprint: None,
+            haste: None,
             held: false,
             interrupted: false,
         };
@@ -1565,12 +1588,14 @@ mod tests {
         let gone = agents.hurry(&id, "b", When::Now).await.unwrap();
         assert_eq!(gone, Err(NotWaiting::Unknown));
 
-        // The first one joins the running turn, and the second one replaces it.
+        // Both go together. The turn does not take them, so they replace it.
         let given = agents.hurry(&id, "not now", When::Now).await.unwrap();
         assert_eq!(given.unwrap(), ["a", "not now"]);
         agents.finish(&id, None).await.unwrap();
-        let want = ["> work", "> a", "> not now", "not now", "> d", "d"];
-        assert_eq!(texts(&agents, &id).await, want);
+        let mut rows = texts(&agents, &id).await;
+        let both = rows.remove(3);
+        assert!(both.starts_with("a\n\n<") && both.contains("\n\nnot now\n\n<"));
+        assert_eq!(rows, ["> work", "> a", "> not now", "> d", "d"]);
     }
 
     #[tokio::test]

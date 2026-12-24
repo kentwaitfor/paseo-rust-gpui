@@ -7,6 +7,7 @@ mod family;
 pub mod following;
 mod helpers;
 pub mod letters;
+pub mod mailbox;
 mod names;
 pub mod news;
 pub mod notices;

@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::Request;
 use super::letters::Event;
+use super::mailbox::{Haste, Now};
 use crate::timeline::plain_text::is_space;
 
 /// The longest answer and the longest error that are told in full, in UTF-16 units.
@@ -145,51 +146,30 @@ fn cut(text: &str, limit: usize, advice: &str) -> String {
     format!("{start}\n[truncated {rest} chars{advice}]")
 }
 
-/// What the sender wants if the other agent is in the middle of a turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Haste {
-    /// Wait until the turn ends.
-    Queue,
-    /// Enter the turn.
-    Steer,
-    /// Replace the turn.
-    Interrupt,
-}
-
-/// The other agent, when it gets a message.
-#[derive(Debug, Clone, Copy)]
-pub struct Receiver {
-    /// A turn runs or starts.
-    pub working: bool,
-    /// Its provider can take a message into a running turn.
-    pub steerable: bool,
-    /// The message does not wait for others that may follow it.
-    pub at_once: bool,
-}
-
 /// For a prompt that no agent sent.
 pub const QUEUED: &str = "Accepted into the queue. Ordinary prompts wait for an active turn to end. Some provider commands can run alongside an active turn. A separate steer or interrupt sends its own prompt and leaves this prompt queued.";
 
-/// Tells the sender what happens to its message, and how to change that.
-pub fn about_message(haste: Haste, to: Receiver) -> &'static str {
-    match (haste, to.working) {
-        (Haste::Queue, false) if !to.at_once => {
+/// Tells the sender what happens to its message, and how to change that. A message that is not
+/// `alone` waits a moment for others that may follow it.
+pub fn about_message(haste: Option<Haste>, to: Now, alone: bool) -> &'static str {
+    match (haste, to) {
+        (None, Now::Idle) if !alone => {
             "Queued. The agent is idle, so your message starts a turn in about 2 seconds."
         }
-        (_, false) => "The agent is idle, so your message starts a turn now.",
-        (Haste::Queue, true) if to.steerable => {
+        (_, Now::Idle) => "The agent is idle, so your message starts a turn now.",
+        (None, Now::Runs { takes_more: true }) => {
             "Queued, not delivered yet. The agent is working and reads your message when its current turn ends. If the message cannot wait, send a short follow-up with activeTurnBehavior \"steer\" (it joins the running turn) or \"interrupt\" (it stops the turn and starts a new one). The follow-up carries this message ahead of it, so do not send this message again."
         }
-        (Haste::Queue, true) => {
+        (None, Now::Runs { takes_more: false }) => {
             "Queued, not delivered yet. The agent is working and reads your message when its current turn ends. If the message cannot wait, send a short follow-up with activeTurnBehavior \"interrupt\" (it stops the turn and starts a new one). This agent's provider cannot steer, so \"steer\" also waits until the current turn ends. The follow-up carries this message ahead of it, so do not send this message again."
         }
-        (Haste::Interrupt, true) => {
+        (Some(Haste::Replace), Now::Runs { .. }) => {
             "Interrupting the running turn. A new turn starts with your message."
         }
-        (Haste::Steer, true) if to.steerable => {
+        (Some(Haste::Join), Now::Runs { takes_more: true }) => {
             "Steering the running turn. The agent reads your message at its next step and keeps working."
         }
-        (Haste::Steer, true) => {
+        (Some(Haste::Join), Now::Runs { takes_more: false }) => {
             "This agent's provider cannot steer, so your message is queued until the running turn ends."
         }
     }
