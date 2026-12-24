@@ -44,8 +44,26 @@ pub struct Question {
     question: String,
     #[serde(default, deserialize_with = "or_none")]
     options: Vec<Choice>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(
+        default,
+        deserialize_with = "is_true",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
     multi_select: bool,
+    /// Whether the user may write an answer of their own.
+    #[serde(
+        default,
+        deserialize_with = "is_true",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    is_other: bool,
+    /// Whether the answer must not be shown.
+    #[serde(
+        default,
+        deserialize_with = "is_true",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    is_secret: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -57,6 +75,11 @@ struct Choice {
 
 fn or_none<'de, D: serde::Deserializer<'de>>(options: D) -> Result<Vec<Choice>, D::Error> {
     Option::deserialize(options).map(Option::unwrap_or_default)
+}
+
+/// Anything else than `true` counts as no.
+fn is_true<'de, D: serde::Deserializer<'de>>(flag: D) -> Result<bool, D::Error> {
+    Value::deserialize(flag).map(|flag| flag == true)
 }
 
 impl Pending {
@@ -411,6 +434,23 @@ mod tests {
         let (reply, line) = pending.reply(&Answer::too_late("no"));
         assert_eq!(reply, json!({ "answers": {} }));
         assert_eq!(line.unwrap().status, ToolStatus::Failed);
+    }
+
+    #[test]
+    fn a_question_tells_how_it_may_be_answered() {
+        let params = json!({ "itemId": "c", "questions": [
+            { "id": "q1", "header": "Key", "question": "Which?", "options": [],
+              "isOther": true, "isSecret": true },
+            { "id": "q2", "header": "Name", "question": "Whose?", "options": [],
+              "isOther": false, "isSecret": null },
+        ] });
+        let pending = Pending::question(json!(6), &params).unwrap();
+        let expected = json!([
+            { "id": "q1", "header": "Key", "question": "Which?", "options": [],
+              "isOther": true, "isSecret": true },
+            { "id": "q2", "header": "Name", "question": "Whose?", "options": [] },
+        ]);
+        assert_eq!(pending.request.input.unwrap()["questions"], expected);
     }
 
     #[test]
