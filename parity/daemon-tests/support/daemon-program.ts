@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -14,30 +15,51 @@ export function daemonUnderTest(): DaemonProgram {
   return { name: path.basename(program), command: program, args: [], cwd: path.dirname(program) };
 }
 
+export interface TestDaemonOptions {
+  /** Whether agents get the daemon's own tools. They do by default. */
+  mcpEnabled?: boolean;
+  /** A home folder and a folder for the agents that the test keeps and removes itself. */
+  paseoHomeRoot?: string;
+  workDir?: string;
+}
+
 /** A daemon with a home folder, a port and provider programs of its own. */
 export class TestDaemon {
   readonly userHome: string;
+  /** An empty folder for the agents. */
+  readonly workDir: string;
   readonly #root: string;
   readonly #daemon: Daemon;
 
-  private constructor(root: string, userHome: string, daemon: Daemon) {
+  private constructor(root: string, userHome: string, workDir: string, daemon: Daemon) {
     this.#root = root;
     this.userHome = userHome;
+    this.workDir = workDir;
     this.#daemon = daemon;
   }
 
-  static async start(): Promise<TestDaemon> {
+  static async start(options: TestDaemonOptions = {}): Promise<TestDaemon> {
     const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "paseo-daemon-tests-")));
-    const userHome = path.join(root, "home");
+    const userHome = options.paseoHomeRoot ?? path.join(root, "home");
+    const workDir = options.workDir ?? path.join(root, "work");
     try {
       const programs = await installStandIns(root);
-      await mkdir(userHome);
+      await mkdir(path.join(userHome, ".paseo"), { recursive: true });
+      await mkdir(workDir, { recursive: true });
+      if (options.mcpEnabled === false) {
+        const config = { version: 1, daemon: { mcp: { enabled: false } } };
+        await writeFile(path.join(userHome, ".paseo", "config.json"), JSON.stringify(config));
+      }
       const daemon = await Daemon.start(daemonUnderTest(), {
         userHome,
         logFile: path.join(root, "daemon-output.log"),
-        env: { PATH: [programs, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(path.delimiter) },
+        env: {
+          PATH: [programs, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(path.delimiter),
+          // Daemons that connect to each other need different names.
+          PASEO_SERVER_ID: `srv_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+        },
       });
-      return new TestDaemon(root, userHome, daemon);
+      return new TestDaemon(root, userHome, workDir, daemon);
     } catch (error) {
       if (!process.env.PARITY_KEEP) await rm(root, { recursive: true, force: true });
       throw error;

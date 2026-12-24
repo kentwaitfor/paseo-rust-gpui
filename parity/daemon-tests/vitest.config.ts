@@ -1,12 +1,13 @@
 import { defineConfig } from "vitest/config";
 
-// The limits are those of Paseo's own configuration. One file at a time, as there.
+// The time limits are those of Paseo's own configuration. Each test has a daemon of its own, so files can run
+// side by side.
 export default defineConfig({
   test: {
     include: ["tests/**/*.e2e.test.ts"],
     testTimeout: 30_000,
     hookTimeout: 60_000,
     pool: "forks",
-    fileParallelism: false,
+    maxWorkers: 3,
   },
 });
