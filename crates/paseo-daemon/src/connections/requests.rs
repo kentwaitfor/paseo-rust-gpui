@@ -179,7 +179,9 @@ pub async fn answer(daemon: &Arc<Daemon>, request: Request, text: &str, outbox: 
             }
         }
         Request::ClientHeartbeat(presence) => return outbox.see(*presence),
-        Request::SendAgentMessageRequest(request) => agent_requests::send(daemon, *request).await,
+        Request::SendAgentMessageRequest(request) => {
+            agent_requests::send(daemon, *request, outbox.form.steers).await
+        }
         Request::AgentQueueWithdrawRequest(request) => {
             Ok(queue_requests::withdraw(daemon, *request).await)
         }

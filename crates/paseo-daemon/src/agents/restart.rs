@@ -32,6 +32,7 @@ impl Agents {
                 content,
                 fingerprint: None,
                 sender: None,
+                answer: None,
             };
             let live = Arc::clone(live);
             tokio::spawn(async move {

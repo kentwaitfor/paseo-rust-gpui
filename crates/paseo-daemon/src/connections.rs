@@ -298,8 +298,11 @@ async fn serve(
     let able = hello.capabilities.as_ref();
     let says =
         |known: fn(&WSHelloMessageCapabilities) -> Option<bool>| able.and_then(known) == Some(true);
-    let names = able.and_then(|able| able.extra.get("owned_subscriptions"));
-    let is_old = names != Some(&serde_json::Value::Bool(true));
+    let names_it = |name: &str| {
+        let value = able.and_then(|able| able.extra.get(name));
+        value == Some(&serde_json::Value::Bool(true))
+    };
+    let is_old = !names_it("owned_subscriptions");
     let old = is_old.then(|| Old {
         asks_for_events: says(|able| able.explicit_event_subscriptions),
         asks_for_conversations: says(|able| able.selective_agent_timeline),
@@ -314,6 +317,7 @@ async fn serve(
         projectless: says(|able| able.projectless_workspaces),
         rewinds: says(|able| able.timeline_rewind_operations),
         replacements: says(|able| able.timeline_replacement_invalidation),
+        steers: names_it("agent_active_turn_behaviors"),
         rows: Rows {
             notifications: says(|able| able.timeline_notifications),
             plugins: says(|able| able.plugin_timeline_items),
