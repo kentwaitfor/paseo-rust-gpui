@@ -97,13 +97,19 @@ impl State {
                 if !store.remove(agent, &id)? {
                     return Ok(());
                 }
-                self.subagents.working.remove(&id);
-                self.subagents.histories.remove(&id);
-                SubagentNews::Removed
+                self.drop_subagent(id);
+                return Ok(());
             }
         };
         self.publish_subagent(id, news);
         Ok(())
+    }
+
+    /// Forgets a helper that is gone from the disk, and tells clients.
+    pub fn drop_subagent(&mut self, id: String) {
+        self.subagents.working.remove(&id);
+        self.subagents.histories.remove(&id);
+        self.publish_subagent(id, SubagentNews::Removed);
     }
 
     /// The provider's conversation closed, and its helpers with it. The others keep what was last

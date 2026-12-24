@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use paseo_core::agents::Capabilities;
+use paseo_core::agents::subagents::started_by;
 use paseo_core::timeline::{Cut, Intent, Item, Verdict};
 use thiserror::Error;
 use uuid::Uuid;
@@ -227,11 +228,22 @@ impl Live {
         let from = from.ok_or(RewindError::OtherConversation)?;
         let (retirement, left) = history.retire(from);
         let (epoch, count) = (history.epoch.clone(), history.retirements());
-        let conversations = &self.storage.conversations;
-        if let Err(error) = conversations.retire(&agent, retirement, &left) {
+        let kept = self
+            .storage
+            .subagents
+            .children(&agent)
+            .and_then(|children| {
+                let helpers = started_by(&left, children);
+                let conversations = &self.storage.conversations;
+                conversations.retire(&agent, retirement, &left, &helpers)?;
+                Ok(helpers)
+            });
+        let helpers = kept.inspect_err(|_| {
             // It is read again, as it is on the disk.
             state.history = None;
-            return Err(error.into());
+        })?;
+        for helper in helpers {
+            state.drop_subagent(helper);
         }
         state.publish_agent();
         state.updates.publish(Update::Retired(Retired {
