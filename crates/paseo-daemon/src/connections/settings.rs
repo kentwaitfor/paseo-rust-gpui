@@ -36,8 +36,9 @@ pub fn for_clients(
         "autoArchiveAfterMerge": false,
         "enableTerminalAgentHooks": false,
         "idleRuntimeCleanup": false,
-        "resumeOnStartup": false,
-        "appendSystemPrompt": "",
+        "resumeOnStartup": chosen.resume_on_startup,
+        "resumePrompt": chosen.resume_prompt,
+        "appendSystemPrompt": chosen.instructions,
         "pluginsEnabled": false,
         "plugins": {},
         "skills": {},
@@ -81,13 +82,17 @@ mod tests {
         let chosen = ForClients {
             app: "https://app.example".into(),
             providers: providers.as_object().cloned().unwrap(),
-            agent_profiles: None,
+            resume_on_startup: true,
+            instructions: "Be brief.".into(),
+            ..ForClients::default()
         };
         let seen = for_clients(chosen, &["https://a.example".into()]).unwrap();
         let seen: Value = serde_json::to_value(seen).unwrap();
         assert_eq!(seen["providers"], providers);
         assert_eq!(seen["cors"]["allowedOrigins"], json!(["https://a.example"]));
         assert_eq!(seen["usage"]["enabled"], false);
+        assert_eq!(seen["resumeOnStartup"], true);
+        assert_eq!(seen["appendSystemPrompt"], "Be brief.");
         assert_eq!(seen["pluginsEnabled"], false);
     }
 }

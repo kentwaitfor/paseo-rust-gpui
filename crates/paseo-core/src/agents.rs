@@ -190,6 +190,8 @@ pub struct Agent {
     pub visibility: Visibility,
     /// Its provider is not there, so it can be read but not used.
     pub provider_missing: bool,
+    /// The end of the daemon cut its turn short, so it goes on after the next start.
+    pub interrupted: bool,
     status: Status,
     turn: Option<Turn>,
     attention: Option<Attention>,
@@ -258,6 +260,7 @@ impl Agent {
             archived_at: None,
             visibility: plan.visibility,
             provider_missing: false,
+            interrupted: false,
             status: Status::Initializing,
             turn: None,
             attention: None,

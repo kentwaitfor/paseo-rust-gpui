@@ -59,6 +59,10 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         .await
         .with_context(|| format!("cannot listen on {}", config.listen))?;
     let listen = network.local_addr()?.to_string();
+    let resume = config.for_clients.resume_on_startup;
+    let prompt = config.for_clients.resume_prompt.clone();
+    let active = workspaces.active().await;
+    agents.go_on(resume.then_some(&prompt), &active).await;
     let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
     let (socket, local) =
         tokio::task::block_in_place(|| OwnerSocket::bind(&config.home, runtime.as_deref()))
@@ -110,6 +114,9 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         {
             tracing::warn!("some clients did not take their last messages");
             servers.abort();
+        }
+        if resume {
+            daemon.agents.note_interrupted().await;
         }
         daemon.agents.close().await;
     };

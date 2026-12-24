@@ -6,6 +6,7 @@
 mod import;
 mod keeping;
 mod live;
+mod restart;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -224,7 +225,7 @@ pub struct Finish {
 
 impl Agents {
     /// Brings back the saved agents. Messages that waited are delivered now, unless the user had
-    /// stopped their agent.
+    /// stopped their agent. Those for an interrupted agent wait for [`Agents::go_on`].
     pub async fn load(
         providers: IndexMap<String, Arc<dyn Provider>>,
         storage: Storage,
@@ -1512,5 +1513,57 @@ mod tests {
         assert_eq!((&*agent.id, rows), ("k", 2));
         assert_eq!(agent.workspace_id.as_deref(), Some("v"));
         assert_eq!((agent.parent(), &agent.archived_at), (None, &None));
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_agent_goes_on_once_and_before_what_waits() {
+        for (chosen, workspace, expected) in [
+            (Some("go on\n"), "w", vec!["go on\n", "next"]),
+            (Some("go on\n"), "archived", vec!["next"]),
+            (None, "w", vec!["next"]),
+        ] {
+            let agents = agents().await;
+            let plan = Plan {
+                id: "k".into(),
+                provider: "fake".into(),
+                cwd: "/".into(),
+                workspace_id: Some(workspace.into()),
+                ..Plan::default()
+            };
+            agents.create(plan).await.unwrap();
+            create(&agents, "idle", "fake").await.unwrap();
+            agents.send("k", "work", None, When::Now).await.unwrap();
+            agents.send("k", "next", None, When::Next).await.unwrap();
+            agents.note_interrupted().await;
+
+            let agents = agents.restart().await;
+            assert!(agents.get("k").await.unwrap().interrupted);
+            let workspaces = ["w".to_owned()].into();
+            agents.go_on(chosen, &workspaces).await;
+            let written = async || {
+                let read = agents.read("k", Part::Latest, None, 0, false).await;
+                let rows = read.unwrap().entries.into_iter();
+                let users = rows.filter_map(|entry| match entry.item {
+                    Item::UserMessage { text, .. } => Some(text),
+                    _ => None,
+                });
+                users.skip(1).collect::<Vec<_>>()
+            };
+            let done = async {
+                while written().await.len() < expected.len() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(5), done)
+                .await
+                .unwrap();
+            assert_eq!(written().await, expected);
+            agents.finish("k", None).await.unwrap();
+            assert_eq!(agents.get("idle").await.unwrap().status(), Status::Closed);
+
+            // It goes on once, not after every start.
+            let agents = agents.restart().await;
+            assert!(!agents.get("k").await.unwrap().interrupted);
+        }
     }
 }

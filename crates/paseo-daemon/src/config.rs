@@ -13,6 +13,8 @@ use crate::adapters::files;
 
 /// Paseo's web app. A new `config.json` lists it, so that the user can take it out.
 const WEB_APP: &str = "https://app.paseo.sh";
+/// What agents are told to go on with after a restart, unless the user chose other words.
+const RESUME: &str = "Resume working.";
 const DEFAULT_LISTEN: &str = "127.0.0.1:6869";
 /// Where an installed Paseo listens. Two daemons never share an address or a data folder.
 const PASEO_PORT: &str = "6767";
@@ -47,6 +49,12 @@ pub struct ForClients {
     pub app: String,
     pub providers: Map<String, Value>,
     pub agent_profiles: Option<Value>,
+    /// Whether agents go on by themselves with what the last end of the daemon cut short.
+    pub resume_on_startup: bool,
+    /// What they are told then.
+    pub resume_prompt: String,
+    /// The user's own instructions for every agent.
+    pub instructions: String,
 }
 
 #[derive(Debug)]
@@ -109,6 +117,9 @@ impl Config {
                 .unwrap_or_else(|| WEB_APP.into()),
             providers: providers::modern_all(saved.pointer("/agents/providers")),
             agent_profiles: saved.pointer("/daemon/agentProfiles").cloned(),
+            resume_on_startup: saved.pointer("/agents/resumeOnStartup") == Some(&json!(true)),
+            resume_prompt: text_at(&saved, "/agents/resumePrompt").unwrap_or_else(|| RESUME.into()),
+            instructions: text_at(&saved, "/daemon/appendSystemPrompt").unwrap_or_default(),
         };
         Ok(Self {
             for_clients,

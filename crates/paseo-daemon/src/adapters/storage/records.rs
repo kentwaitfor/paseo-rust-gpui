@@ -47,6 +47,11 @@ struct Record {
     #[serde(default)]
     metadata: Map<String, Value>,
     last_mode_id: Option<String>,
+    last_status: Option<String>,
+    #[serde(default)]
+    resume_on_startup: bool,
+    /// Who else than the user started it, which only Paseo knows.
+    owner: Option<Value>,
     config: Option<SavedConfig>,
     runtime_info: Option<Runtime>,
     persistence: Option<Persistence>,
@@ -272,6 +277,9 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
     agent.last_user_message_at = record.last_user_message_at;
     agent.last_error = record.last_error;
     agent.archived_at = record.archived_at;
+    // After a crash there is only the status to go by.
+    let cut_short = record.resume_on_startup || record.last_status.as_deref() == Some("running");
+    agent.interrupted = cut_short && record.owner.is_none();
     agent.metrics = record.session_metrics;
     Ok((
         agent.restore(attention, record.last_settled_turn_id),
@@ -369,8 +377,8 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
     }
     if new {
         set("internal", json!(false));
-        set("resumeOnStartup", json!(false));
     }
+    set("resumeOnStartup", json!(agent.interrupted));
     // An agent that never reached its provider has no session to go back to.
     if !session.id.is_empty() {
         let mut persistence = json!({ "provider": agent.provider, "sessionId": session.id });
@@ -537,5 +545,22 @@ mod tests {
         assert_eq!(records.load().unwrap().len(), 1);
         records.delete("a").unwrap();
         assert!(!new.exists() && !old.exists());
+    }
+
+    #[test]
+    fn a_turn_that_a_crash_cut_short_is_noticed() {
+        let folder = TestFolder::new();
+        let mut agent = agent();
+        agent.ready("2026-01-01T00:00:01.000Z");
+        agent.start("t".into(), "2026-01-01T00:00:02.000Z").unwrap();
+        Records::new(folder.0.clone()).save(&agent).unwrap();
+        let records = Records::new(folder.0.clone());
+        let mut loaded = records.load().unwrap().remove(0);
+        assert!(loaded.interrupted);
+        records.save(&loaded).unwrap();
+        assert!(Records::new(folder.0.clone()).load().unwrap()[0].interrupted);
+        loaded.interrupted = false;
+        records.save(&loaded).unwrap();
+        assert!(!Records::new(folder.0.clone()).load().unwrap()[0].interrupted);
     }
 }
