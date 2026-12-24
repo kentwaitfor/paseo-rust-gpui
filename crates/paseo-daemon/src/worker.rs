@@ -63,6 +63,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         keys: Arc::default(),
     };
     let agent_keys = Arc::clone(&door.keys);
+    let home = config.home.clone();
     let limit = std::env::var("PASEO_PROVIDER_REFRESH_TIMEOUT_MS").ok();
     let limit = limit.and_then(|limit| catalog_limit(limit.trim().parse().ok()?));
     let make = move |settings: &Settings| {
@@ -70,7 +71,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         let limit = settings.catalog_limit().or(limit);
         let tools = settings.chosen();
         let (settings, chosen) = settings.providers()?;
-        let providers = configured::providers(settings, development, &instructions);
+        let providers = configured::providers(settings, development, &instructions, &home);
         Ok(Known {
             settings: chosen,
             limit: limit.unwrap_or(catalogs::LIMIT),

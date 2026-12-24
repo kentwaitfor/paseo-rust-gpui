@@ -65,7 +65,7 @@ pub async fn catalog(api: &Api, cwd: &str) -> Result<Catalog, ProviderError> {
     let models = models?.into_iter().filter(|model| model.enabled);
     Ok(Catalog {
         models: models.map(describe).collect(),
-        modes: choosable(agents?),
+        modes: choosable(agents?).into_iter().map(with_looks).collect(),
     })
 }
 
@@ -94,6 +94,20 @@ fn choosable(agents: Vec<wire::Agent>) -> Vec<Mode> {
         unattended: false,
     });
     modes.collect()
+}
+
+/// Paseo has looks for OpenCode's own two modes.
+fn with_looks(mode: Mode) -> Mode {
+    let looks = match mode.id.as_str() {
+        "build" => ("Shield", "moderate"),
+        "plan" => ("ShieldEllipsis", "planning"),
+        _ => return mode,
+    };
+    Mode {
+        icon: Some(looks.0.into()),
+        color_tier: Some(looks.1.into()),
+        ..mode
+    }
 }
 
 fn describe(model: wire::Model) -> Model {

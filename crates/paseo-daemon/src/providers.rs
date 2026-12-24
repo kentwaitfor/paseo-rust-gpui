@@ -148,6 +148,7 @@ pub struct Past {
     pub metadata: Map<String, Value>,
     /// What it was used with, if the provider says so.
     pub model: Option<String>,
+    pub mode: Option<String>,
     pub thinking: Option<String>,
     pub options: Map<String, Value>,
     pub rows: Vec<Row>,

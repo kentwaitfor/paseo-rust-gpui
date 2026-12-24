@@ -14,6 +14,8 @@ mod options;
 mod prompt;
 mod requests;
 mod server;
+#[cfg(test)]
+mod stand_in;
 mod talk;
 mod timeline;
 mod wire;
@@ -28,6 +30,7 @@ use paseo_core::agents::{
     About, Answer, Capabilities, Catalog, Change, Command, Config, Earlier, Mode, Prompt, Saved,
     Session,
 };
+use paseo_core::timeline::Item;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tokio::task::JoinHandle;
@@ -142,6 +145,7 @@ impl OpenCode {
     ) -> Result<Opened, ProviderError> {
         let environment = environment(&self.launch.for_agent(&opening));
         let Opening {
+            title,
             cwd,
             config,
             resume,
@@ -153,7 +157,7 @@ impl OpenCode {
         options::check(&options)?;
         let native = match &resume {
             Some(earlier) => go_on(api, &earlier.id, &config).await?,
-            None => new_session(api, &cwd, &config, &options).await?,
+            None => new_session(api, &cwd, title.as_deref(), &config, &options).await?,
         };
         // A conversation that cannot be used should not stay in OpenCode's list.
         let mut unused = Unused {
@@ -163,7 +167,7 @@ impl OpenCode {
         let own = config.instructions.clone().unwrap_or_default();
         self.instruct(api, &native.id, &cwd, &own).await?;
         let modes = catalog::modes(api, &cwd).await?;
-        let session = describe(&native, &cwd, &config, &own, modes);
+        let saved = saved(&native.id, &cwd, title.as_deref(), &config, &own);
 
         let (sender, events) = mpsc::channel(256);
         let (out, mut happened) = mpsc::unbounded_channel::<Event>();
@@ -171,11 +175,13 @@ impl OpenCode {
             .model
             .as_ref()
             .and_then(|model| model.variant.clone());
-        let state = State::new(out, native, thinking, options);
+        let state = State::new(out, native, thinking, options, saved);
         let talk = Talk::new(api.clone(), cwd, self.home.clone(), environment, state);
         let talk = Arc::new(talk);
         let mut follower = Follower::new(Arc::clone(&talk)).await?;
         let connection = follower.begin().await?;
+        // OpenCode can say more about the model by now.
+        let session = describe(&lock(&talk.state), modes);
         let following = tokio::spawn(follower.follow(connection, server.watch()));
         tokio::spawn(async move {
             while let Some(event) = happened.recv().await {
@@ -257,6 +263,18 @@ impl OpenCode {
             let at = jiff::Timestamp::from_millisecond(at).unwrap_or_default();
             for step in timeline.read(std::slice::from_ref(&message)) {
                 let item = match step {
+                    // The daemon that sent it may not be this one.
+                    Step::Row(Item::UserMessage {
+                        text,
+                        message_id,
+                        images,
+                        ..
+                    }) => Item::UserMessage {
+                        text,
+                        message_id,
+                        client_message_id: None,
+                        images,
+                    },
                     Step::Row(item) => item,
                     Step::Picture(picture) => {
                         let (uri, mime) = (&picture.uri, &picture.mime);
@@ -271,6 +289,8 @@ impl OpenCode {
         }
         Ok(Past {
             title: native.title.filter(|title| !title.is_empty()),
+            model,
+            mode: native.agent,
             metadata: metadata.as_object().cloned().unwrap_or_default(),
             rows,
         })
@@ -341,6 +361,7 @@ async fn read_session(api: &Api, id: &str) -> Result<wire::Session, Failure> {
 async fn new_session(
     api: &Api,
     cwd: &str,
+    title: Option<&str>,
     config: &Config,
     options: &Map<String, Value>,
 ) -> Result<wire::Session, ProviderError> {
@@ -349,6 +370,10 @@ async fn new_session(
         "agent": config.mode.as_deref().unwrap_or(USUAL_MODE),
         "permissions": options::permissions(options, config.tool_policy.as_ref()),
     });
+    // Without one OpenCode asks the model for a title.
+    if let Some(title) = title {
+        body["title"] = title.into();
+    }
     if let Some(model) = &config.model {
         body["model"] = json!(catalog::model_ref(model, config.thinking.as_deref())?);
     }
@@ -380,38 +405,40 @@ async fn go_on(api: &Api, id: &str, config: &Config) -> Result<wire::Session, Pr
     Ok(session)
 }
 
-fn describe(
-    native: &wire::Session,
-    cwd: &str,
-    config: &Config,
-    own: &str,
-    modes: Vec<Mode>,
-) -> Session {
-    let model = native.model.as_ref().map(wire::ModelRef::name);
-    let thinking = native
-        .model
-        .as_ref()
-        .and_then(|model| model.variant.clone());
-    let mut metadata = json!({
-        "provider": ID,
-        "cwd": cwd,
-        "title": null,
-        "model": config.model,
-        "thinkingOptionId": config.thinking,
-        "modeId": config.mode,
-    });
+/// How to go back to the conversation.
+fn saved(id: &str, cwd: &str, title: Option<&str>, config: &Config, own: &str) -> Saved {
+    let mut metadata = json!({ "provider": ID, "cwd": cwd, "title": title });
+    let chosen = [
+        ("model", &config.model),
+        ("thinkingOptionId", &config.thinking),
+        ("modeId", &config.mode),
+    ];
+    for (name, value) in chosen {
+        if let Some(value) = value {
+            metadata[name] = value.as_str().into();
+        }
+    }
+    if let Some(options) = config.provider_options.as_ref().filter(|o| !o.is_empty()) {
+        metadata["providerOptions"] = json!(options);
+    }
     if let Some(policy) = &config.tool_policy {
         metadata["toolPolicy"] = json!(policy);
     }
     if !own.is_empty() {
         metadata["systemPrompt"] = own.into();
     }
-    let scope = model.as_deref().unwrap_or_default();
-    let saved = Saved {
-        id: native.id.clone(),
-        native_handle: Some(native.id.as_str().into()),
+    Saved {
+        id: id.into(),
+        native_handle: Some(id.into()),
         metadata: metadata.as_object().cloned().unwrap_or_default(),
-    };
+    }
+}
+
+fn describe(state: &State, modes: Vec<Mode>) -> Session {
+    let native = &state.session;
+    let model = native.model.as_ref().map(wire::ModelRef::name);
+    let scope = model.as_deref().unwrap_or_default();
+    let saved = state.saved.clone();
     Session {
         id: saved.id,
         native_handle: saved.native_handle,
@@ -421,8 +448,11 @@ fn describe(
         capabilities: CAPABILITIES,
         settings: options::settings(),
         usage_scope: Some(format!("{}:{scope}", Uuid::new_v4())),
+        thinking: native
+            .model
+            .as_ref()
+            .and_then(|model| model.variant.clone()),
         model,
-        thinking,
         ..Session::default()
     }
 }
@@ -497,6 +527,7 @@ struct Conversation {
 impl Drop for Conversation {
     fn drop(&mut self) {
         self.following.abort();
+        self.talk.end();
     }
 }
 
@@ -616,6 +647,7 @@ impl Handle for Conversation {
     fn close(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {
             self.following.abort();
+            self.talk.end();
             let Some(server) = lock(&self.server).take() else {
                 return;
             };
@@ -629,7 +661,290 @@ impl Handle for Conversation {
 
 #[cfg(test)]
 mod tests {
+    use super::stand_in::StandIn;
     use super::*;
+    use crate::adapters::files::TestFolder;
+    use crate::providers::What;
+    use paseo_core::agents::Outcome;
+
+    /// OpenCode's stand-in with an open conversation.
+    struct Scene {
+        opencode: OpenCode,
+        server: StandIn,
+        opened: Opened,
+        folder: TestFolder,
+    }
+
+    impl Scene {
+        async fn open(options: Value) -> Self {
+            let folder = TestFolder::new();
+            let server = StandIn::start().await;
+            let opencode = OpenCode {
+                launch: server.launch(),
+                instructions: "Be kind.".into(),
+                home: folder.0.clone(),
+                server: AsyncMutex::default(),
+            };
+            let opening = Opening {
+                title: Some("Named".into()),
+                cwd: folder.0.to_string_lossy().into_owned(),
+                config: Config {
+                    provider_options: options.as_object().cloned(),
+                    ..Config::default()
+                },
+                ..Opening::default()
+            };
+            let opened = opencode.open(opening).await.unwrap();
+            Self {
+                opencode,
+                server,
+                opened,
+                folder,
+            }
+        }
+
+        async fn say(&self, turn: &str, text: &str) {
+            let mut prompt = Prompt::from(text);
+            prompt.ids = vec![format!("own {turn}")];
+            self.opened.handle.prompt(turn, &prompt).await.unwrap();
+        }
+
+        /// What happens up to the event that `is_last` knows.
+        async fn until(&mut self, is_last: impl Fn(&What) -> bool) -> Vec<Event> {
+            let mut all = vec![];
+            loop {
+                let next = tokio::time::timeout(Duration::from_secs(10), self.opened.events.recv());
+                let event = next.await.unwrap().unwrap();
+                let last = is_last(&event.what);
+                all.push(event);
+                if last {
+                    return all;
+                }
+            }
+        }
+
+        async fn end(&mut self) -> Outcome {
+            match self.until(is_end).await.pop().unwrap().what {
+                What::Ended(outcome) => outcome,
+                _ => unreachable!(),
+            }
+        }
+
+        async fn asked(&mut self) -> String {
+            let asked = self.until(|what| matches!(what, What::Asked(_))).await;
+            match &asked.last().unwrap().what {
+                What::Asked(request) => request.id.clone(),
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    fn is_end(what: &What) -> bool {
+        matches!(what, What::Ended(_))
+    }
+
+    fn said(events: &[Event]) -> String {
+        let texts = events.iter().filter_map(|event| match &event.what {
+            What::Item(Item::AssistantMessage { text, .. }) => Some(text.as_str()),
+            _ => None,
+        });
+        texts.collect()
+    }
+
+    fn is_canceled(outcome: &Outcome) -> bool {
+        matches!(outcome, Outcome::Canceled { .. })
+    }
+
+    #[tokio::test]
+    async fn a_turn_says_every_word_once_and_names_the_message() {
+        let mut scene = Scene::open(json!({})).await;
+        let body = scene.server.asked_for("POST /api/session")[0].clone();
+        assert_eq!(
+            (&body["title"], &body["agent"]),
+            (&"Named".into(), &"build".into())
+        );
+        let path = "PUT /api/experimental/session/ses_1/instructions/entries/paseo";
+        assert_eq!(scene.server.asked_for(path)[0]["value"], "Be kind.");
+        scene.say("1", "hello").await;
+        let events = scene.until(is_end).await;
+        assert_eq!(said(&events), "HEARD: hello");
+        let named = What::Named {
+            messages: vec!["own 1".into()],
+            name: "msg_1".into(),
+        };
+        assert!(events.iter().any(|event| event.what == named));
+        let end = &events.last().unwrap().what;
+        assert!(matches!(end, What::Ended(Outcome::Completed { .. })));
+        assert_eq!(scene.opened.handle.messages().await.unwrap(), ["msg_1"]);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_lost_or_said_twice_when_the_connection_breaks() {
+        let mut scene = Scene::open(json!({})).await;
+        scene.say("1", "LONG").await;
+        let mut events = scene.until(|what| matches!(what, What::Item(_))).await;
+        scene.server.break_connections();
+        scene.server.finish_answer();
+        events.extend(scene.until(is_end).await);
+        assert_eq!(said(&events), "One two three");
+        // The new connection needs the agent's variables again.
+        let path = "PUT /api/session/ses_1/environment";
+        assert_eq!(scene.server.asked_for(path).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_failure_and_a_stop_end_the_turn() {
+        let mut scene = Scene::open(json!({})).await;
+        scene.say("1", "BROKEN").await;
+        let failed = Outcome::Failed {
+            error: "No more".into(),
+            code: Some("429".into()),
+            details: None,
+        };
+        assert_eq!(scene.end().await, failed);
+        scene.say("2", "SLOW").await;
+        let second = scene.opened.handle.prompt("3", &"hello".into()).await;
+        let second = second.unwrap_err().0;
+        assert_eq!(second, "OpenCode session already has an active turn");
+        scene.opened.handle.interrupt("2").await.unwrap();
+        assert!(is_canceled(&scene.end().await));
+        // It is over already.
+        scene.opened.handle.interrupt("2").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_user_is_asked_and_the_answer_counts_once() {
+        let mut scene = Scene::open(json!({})).await;
+        scene.say("1", "RUN").await;
+        let id = scene.asked().await;
+        let handle = Arc::clone(&scene.opened.handle);
+        handle.answer(&id, &talk::yes()).await.unwrap();
+        let again = handle.answer(&id, &talk::yes()).await.unwrap_err();
+        assert_eq!(again.0, format!("No pending request {id}"));
+        assert!(matches!(scene.end().await, Outcome::Completed { .. }));
+        let path = format!("POST /api/session/ses_1/permission/{id}/reply");
+        assert_eq!(scene.server.asked_for(&path)[0]["decision"], "once");
+
+        scene.say("2", "RUN").await;
+        let id = scene.asked().await;
+        let no = Answer::Deny {
+            selected_action_id: None,
+            message: None,
+            interrupt: None,
+        };
+        handle.answer(&id, &no).await.unwrap();
+        // OpenCode calls this a shutdown, after which a turn would go on.
+        assert!(is_canceled(&scene.end().await));
+    }
+
+    #[tokio::test]
+    async fn a_request_that_somebody_else_answered_goes_away() {
+        let mut scene = Scene::open(json!({})).await;
+        scene.say("1", "RUN").await;
+        let id = scene.asked().await;
+        scene.server.answer_permission("once");
+        let events = scene.until(is_end).await;
+        let answered = |event: &Event| {
+            matches!(&event.what, What::Answered { request, answer: Answer::Allow { .. } }
+                if *request == id)
+        };
+        assert_eq!(events.iter().filter(|event| answered(event)).count(), 1);
+    }
+
+    #[tokio::test]
+    async fn nobody_is_asked_while_everything_is_accepted() {
+        let mut scene = Scene::open(json!({ "auto_accept": true })).await;
+        scene.say("1", "RUN").await;
+        let events = scene.until(is_end).await;
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event.what, What::Asked(_)))
+        );
+
+        let options = |on: bool| {
+            let options = json!({ "auto_accept": on });
+            Change::Options(options.as_object().cloned().unwrap())
+        };
+        let handle = Arc::clone(&scene.opened.handle);
+        handle.change(&options(false)).await.unwrap();
+        scene.say("2", "RUN").await;
+        scene.asked().await;
+        // Whatever waits is accepted, too.
+        handle.change(&options(true)).await.unwrap();
+        assert!(matches!(scene.end().await, Outcome::Completed { .. }));
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_nobody_asked_for_is_shown() {
+        let mut scene = Scene::open(json!({})).await;
+        scene.server.work_alone();
+        let events = scene.until(is_end).await;
+        let began = events.iter().find(|event| event.what == What::Began);
+        assert!(!began.unwrap().turn.is_empty());
+        assert_eq!(said(&events), "Done");
+    }
+
+    #[tokio::test]
+    async fn the_end_of_the_server_ends_the_conversation() {
+        let mut scene = Scene::open(json!({})).await;
+        scene.say("1", "SLOW").await;
+        scene.server.end_program();
+        let Outcome::Failed { error, .. } = scene.end().await else {
+            panic!("the turn did not fail");
+        };
+        assert!(
+            error.starts_with("OpenCode helper server exited"),
+            "{error}"
+        );
+        while scene.opened.events.recv().await.is_some() {}
+        let after = scene.opened.handle.prompt("2", &"hello".into()).await;
+        assert!(after.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_earlier_conversation_goes_on_and_its_old_rows_are_not_told_again() {
+        let mut scene = Scene::open(json!({})).await;
+        scene.say("1", "hello").await;
+        scene.end().await;
+        let session = scene.opened.session.clone();
+        scene.opened.handle.close().await;
+        let past = scene.opencode.past(&session.id, "").await.unwrap().unwrap();
+        assert_eq!(past.rows.len(), 2);
+        assert_eq!(past.title.as_deref(), Some("Named"));
+        let opening = Opening {
+            cwd: scene.folder.0.to_string_lossy().into_owned(),
+            resume: Some(session),
+            ..Opening::default()
+        };
+        scene.opened = scene.opencode.open(opening).await.unwrap();
+        scene.say("2", "again").await;
+        assert_eq!(said(&scene.until(is_end).await), "HEARD: again");
+        assert_eq!(scene.server.asked_for("POST /api/session").len(), 1);
+        // The conversation stays in OpenCode's list.
+        scene.opened.handle.close().await;
+        assert!(
+            scene
+                .server
+                .asked_for("DELETE /api/session/ses_1")
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn going_back_stops_the_turn_first() {
+        let mut scene = Scene::open(json!({})).await;
+        scene.say("1", "SLOW").await;
+        let handle = Arc::clone(&scene.opened.handle);
+        let rewound = handle.rewind("msg_1", Extent::Both).await.unwrap();
+        assert_eq!(rewound.cut, Some(paseo_core::timeline::Cut::AtTarget));
+        let asked = scene
+            .server
+            .asked_for("POST /api/session/ses_1/revert/stage");
+        assert_eq!(asked[0], json!({ "messageID": "msg_1", "files": true }));
+        assert!(is_canceled(&scene.end().await));
+        assert!(handle.rewind("msg_1", Extent::Files).await.is_err());
+    }
 
     #[test]
     fn only_versions_that_work_in_the_known_way_are_accepted() {

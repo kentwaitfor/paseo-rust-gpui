@@ -763,6 +763,7 @@ impl Agents {
         let opening = Opening {
             cwd,
             config,
+            passing: true,
             ..Opening::default()
         };
         // Nobody listens to what this conversation says.

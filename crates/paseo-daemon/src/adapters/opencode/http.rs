@@ -31,12 +31,7 @@ const EVENT_LIMIT: usize = 16 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Failure {
     #[error("OpenCode {path} failed (HTTP {status})")]
-    Refused {
-        path: String,
-        status: u16,
-        /// OpenCode's name for the reason.
-        tag: Option<String>,
-    },
+    Refused { path: String, status: u16 },
     #[error(
         "OpenCode {path} returned HTML instead of JSON; incompatible OpenCode API (HTTP {status})"
     )]
@@ -56,22 +51,6 @@ impl Failure {
     /// What was asked for does not exist, or not any more.
     pub fn is_missing(&self) -> bool {
         matches!(self, Self::Refused { status: 404, .. })
-    }
-
-    /// The server has not opened the folder yet.
-    pub fn is_missing_folder(&self) -> bool {
-        self.is_missing() && self.tag() == Some("LocationNotFoundError")
-    }
-
-    pub fn is_missing_session(&self) -> bool {
-        self.is_missing() && self.tag() == Some("SessionNotFoundError")
-    }
-
-    fn tag(&self) -> Option<&str> {
-        match self {
-            Self::Refused { tag, .. } => tag.as_deref(),
-            _ => None,
-        }
     }
 }
 
@@ -245,10 +224,8 @@ fn accept(path: &str, status: StatusCode, page: bool, answer: Vec<u8>) -> Result
     if status.is_success() {
         return Ok(answer);
     }
-    let reason: Option<Value> = serde_json::from_slice(&answer).ok();
-    let tag = reason.and_then(|reason| reason["_tag"].as_str().map(str::to_owned));
     let status = status.as_u16();
-    Err(Failure::Refused { path, status, tag })
+    Err(Failure::Refused { path, status })
 }
 
 async fn next_piece(body: &mut Incoming) -> Option<hyper::Result<Bytes>> {
@@ -508,7 +485,7 @@ mod tests {
             .route("/api/event", get(|| async { StatusCode::UNAUTHORIZED }));
         let api = serve(router).await;
         let gone = api.get::<Value>("/gone", &[]).await.unwrap_err();
-        assert!(gone.is_missing_session() && !gone.is_missing_folder());
+        assert!(gone.is_missing());
         assert_eq!(gone.to_string(), "OpenCode /gone failed (HTTP 404)");
         let page = api.get::<Value>("/page", &[]).await.unwrap_err();
         let expected = "OpenCode /page returned HTML instead of JSON; incompatible OpenCode API \

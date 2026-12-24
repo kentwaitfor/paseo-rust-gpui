@@ -81,6 +81,7 @@ impl Agents {
         let provider = provider.map_err(|error| ProviderError(error.to_string()))?;
         let opening = Opening {
             agent: Uuid::new_v4().to_string(),
+            title: Some("Branch name generator".into()),
             cwd: cwd.into(),
             config: Config {
                 model: helper.model.clone(),

@@ -4,11 +4,13 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hyper::Method;
 use indexmap::IndexMap;
-use paseo_core::agents::{Answer, Change, Outcome, Prompt, Request, RequestKind, Usage, patch};
+use paseo_core::agents::{
+    Answer, Change, Outcome, Prompt, Request, RequestKind, Saved, Usage, patch,
+};
 use paseo_core::timeline::Item;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc, watch};
@@ -24,6 +26,8 @@ use super::timeline::CLIENT_ID;
 use super::wire::{Answer as Data, End, Kind, ModelRef, Problem, Session};
 use crate::providers::{Changed, Event, ProviderError, Rewound, What, refuse_fixed_options};
 
+/// How long a stopped turn may go on.
+const REST_LIMIT: Duration = Duration::from_secs(30);
 /// How many tool calls and answers are remembered with their turns.
 const REMEMBERED: usize = 1000;
 
@@ -47,6 +51,8 @@ pub struct State {
     /// arrives in the order in which it happened.
     out: Option<mpsc::UnboundedSender<Event>>,
     pub session: Session,
+    /// How to go back to the conversation.
+    pub saved: Saved,
     /// How often the mode and the model were changed here. What was read before that is old.
     pub choices: u64,
     /// The way of thinking that the user chose. It stays when the next model has it, too.
@@ -91,10 +97,12 @@ impl State {
         session: Session,
         thinking: Option<String>,
         options: Map<String, Value>,
+        saved: Saved,
     ) -> Self {
         Self {
             out: Some(out),
             session,
+            saved,
             choices: 0,
             thinking,
             options,
@@ -281,6 +289,11 @@ impl Talk {
         drop(state);
         self.turned.send_replace(());
         true
+    }
+
+    /// Nothing more is told.
+    pub fn end(&self) {
+        lock(&self.state).out = None;
     }
 
     /// The server is gone. The daemon opens the conversation again with the next message.
@@ -567,10 +580,19 @@ impl Talk {
         let mut next = before.clone();
         patch(&mut next, new);
         options::check(&next)?;
-        lock(&self.state).options = next;
-        if !lock(&self.state).accepts_all() {
-            return Ok(());
+        lock(&self.state).options = next.clone();
+        if options::accepts_all(&next) {
+            self.accept_all(before).await?;
         }
+        let mut state = lock(&self.state);
+        let metadata = &mut state.saved.metadata;
+        metadata.insert("providerOptions".into(), next.into());
+        state.tell(What::Saved(state.saved.clone()));
+        Ok(())
+    }
+
+    /// Answers everything that waits, except for questions. The options were `before`.
+    async fn accept_all(&self, before: Map<String, Value>) -> Result<(), ProviderError> {
         for request in self.waiting(|request| request.kind != RequestKind::Question) {
             if let Err(error) = self.answer(&request, &yes()).await {
                 // The agent goes on asking as before.
@@ -581,17 +603,35 @@ impl Talk {
         Ok(())
     }
 
+    /// Stops whatever goes on. OpenCode refuses to go back while it works.
+    async fn rest(&self) -> Result<(), ProviderError> {
+        let mut turned = self.turned.subscribe();
+        let turn = lock(&self.state).turn.as_ref().map(|turn| turn.id.clone());
+        let Some(turn) = turn else {
+            return Ok(self.ask("/interrupt", &json!({})).await?);
+        };
+        self.interrupt(&turn).await?;
+        let over = || {
+            let state = lock(&self.state);
+            state.turn.as_ref().is_none_or(|now| now.id != turn)
+        };
+        let ended = async { while !over() && turned.changed().await.is_ok() {} };
+        let ended = tokio::time::timeout(REST_LIMIT, ended).await;
+        ended.map_err(|_| ProviderError("OpenCode did not stop in time".into()))
+    }
+
     /// Goes back to before a message.
     pub async fn rewind(&self, message: &str, files: bool) -> Result<Rewound, ProviderError> {
-        self.ask("/interrupt", &json!({})).await?;
+        self.rest().await?;
         let body = json!({ "messageID": message, "files": files });
-        match self.ask("/revert/stage", &body).await {
-            Ok(()) => {}
-            Err(refused @ Failure::Refused { .. }) => return Err(refused.into()),
-            Err(failure) => return Ok(unsure(&failure)),
-        }
-        if let Err(failure) = self.ask("/revert/commit", &json!({})).await {
-            return Ok(unsure(&failure));
+        let staged = async {
+            self.ask("/revert/stage", &body).await?;
+            self.ask("/revert/commit", &json!({})).await
+        };
+        // Something can have changed even if OpenCode refused.
+        if let Err(failure) = staged.await {
+            tracing::warn!(%failure, "it is not clear whether OpenCode went back");
+            return Ok(Rewound::default());
         }
         Ok(Rewound {
             cut: Some(paseo_core::timeline::Cut::AtTarget),
@@ -625,12 +665,6 @@ pub fn yes() -> Answer {
 
 pub fn no_model() -> ProviderError {
     ProviderError("Select an OpenCode model before changing its variant".into())
-}
-
-/// Only the conversation itself can tell now.
-fn unsure(failure: &Failure) -> Rewound {
-    tracing::warn!(%failure, "it is not clear whether OpenCode went back");
-    Rewound::default()
 }
 
 /// Forgets a turn that OpenCode did not take.

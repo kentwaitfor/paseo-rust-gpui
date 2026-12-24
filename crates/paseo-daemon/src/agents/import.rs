@@ -285,6 +285,7 @@ impl Agents {
         }
         let config = &mut plan.config;
         config.model = config.model.take().or(past.model.take());
+        config.mode = config.mode.take().or(past.mode.take());
         config.thinking = config.thinking.take().or(past.thinking.take());
         if !past.options.is_empty() {
             let options = config.provider_options.get_or_insert_default();

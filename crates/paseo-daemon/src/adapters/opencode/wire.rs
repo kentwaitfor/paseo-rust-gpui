@@ -200,7 +200,7 @@ pub enum Part {
     Reasoning {
         text: String,
     },
-    Tool(ToolUse),
+    Tool(Box<ToolUse>),
     #[serde(other)]
     Other,
 }
