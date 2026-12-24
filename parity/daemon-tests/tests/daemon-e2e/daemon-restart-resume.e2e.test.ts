@@ -5,12 +5,13 @@
 // - The marker is checked in the agent's answer, because the real Codex provider does not save it.
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { AgentPersistenceHandle } from "@getpaseo/protocol/agent-types";
+import { CodexStandIn } from "../../support/codex-stand-in.ts";
 import { DaemonClient } from "../../support/daemon-client.ts";
 import { TestDaemon } from "../../support/daemon-program.ts";
 import { createDaemonTestContext, type DaemonTestContext } from "../../support/daemon-test-context.ts";
@@ -101,7 +102,7 @@ async function restartFixture(
   settings: { resumeOnStartup?: boolean; resumePrompt?: string } = {},
   fixture: { holdResume?: boolean } = {},
 ): Promise<Fixture> {
-  if (fixture.holdResume) await writeFile(holdResumeFile(root), "");
+  if (fixture.holdResume) new CodexStandIn(root).hold("thread/resume");
   const child = await TestDaemon.start({
     paseoHomeRoot: root,
     workDir: path.join(root, "static"),
@@ -120,9 +121,6 @@ async function stopFixture(child: TestDaemon, abrupt: boolean) {
   stopped.add(child);
   await (abrupt ? child.kill() : child.close());
 }
-function holdResumeFile(root: string): string {
-  return path.join(root, ".codex", "stand-in-hold-resume");
-}
 interface StartedTurn {
   prompt: string;
   /** Everything that the provider got, with its images. */
@@ -131,18 +129,8 @@ interface StartedTurn {
 }
 /** The turns that the daemons started, from what the stand-in for Codex was asked. */
 async function readTurns(root: string): Promise<StartedTurn[]> {
-  let log: string;
-  try {
-    log = await readFile(path.join(root, ".codex", "stand-in.jsonl"), "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
-  return log
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as { method?: string; params: Record<string, unknown> })
-    .filter(({ method }) => method === "turn/start")
+  return new CodexStandIn(root)
+    .requests("turn/start")
     .map(({ params: { input, threadId: _, ...config } }) => ({
       prompt: (input as { text?: string }[]).map(({ text }) => text ?? "").join(""),
       input,
@@ -351,7 +339,7 @@ test("a provider that is slow to reopen does not hold daemon startup", async () 
     client = new DaemonClient({ url: `ws://127.0.0.1:${second.port}/ws`, appVersion: "0.13.0" });
     await client.connect();
     expect((await client.fetchAgent(working.id))?.agent.id).toBe(working.id);
-    await rm(holdResumeFile(root));
+    second.child.codex.release("thread/resume");
     await expect
       .poll(async () =>
         (await readTurns(root)).filter(({ prompt }) => prompt === "Resume working."),

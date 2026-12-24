@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import type { Outcome } from "./report.ts";
 
 const HERE = import.meta.dirname;
 /** The end of a test's title, if a later phase of the port builds what it needs. The maintainer decides that. */
@@ -15,19 +16,6 @@ const USAGE = `Usage: npm test -- [--daemon <program>] [--original] [name...]
   --original           only run the original, as a check of the tests themselves
   name                 run only the test files with this in their path`;
 
-interface Outcome {
-  status: string;
-  why: string;
-}
-
-interface Report {
-  testResults: {
-    name: string;
-    message: string;
-    assertionResults: { fullName: string; status: string; failureMessages: string[] }[];
-  }[];
-}
-
 /** The result of each test, by file and title. */
 async function run(program: string | undefined, folder: string, names: string[]): Promise<Map<string, Outcome>> {
   const file = path.join(folder, `${program ? "daemon" : "original"}.json`);
@@ -35,10 +23,10 @@ async function run(program: string | undefined, folder: string, names: string[])
   const { PARITY_DAEMON: _, ...env } = process.env;
   // On a Mac, nothing that the tests start can reach the internet, or the user's own Paseo and provider sign-ins.
   const sandbox = process.platform === "darwin" ? [path.join(HERE, "sandbox.mjs"), process.execPath] : [];
-  const args = [...sandbox, vitest, "run", "--configLoader=runner", "--reporter=json", `--outputFile=${file}`, ...names];
+  const args = [...sandbox, vitest, "run", "--configLoader=runner", "--reporter=./report.ts", ...names];
   const child = spawn(process.execPath, args, {
     cwd: HERE,
-    env: program ? { ...env, PARITY_DAEMON: program } : env,
+    env: { ...env, PARITY_REPORT: file, ...(program && { PARITY_DAEMON: program }) },
     stdio: ["ignore", "ignore", "pipe"],
   });
   let errors = "";
@@ -46,18 +34,14 @@ async function run(program: string | undefined, folder: string, names: string[])
   await new Promise((resolve, reject) => child.on("error", reject).on("close", resolve));
   if (!existsSync(file)) throw new Error(`Vitest did not run:\n${errors}`);
 
-  const results = new Map<string, Outcome>();
-  const report = JSON.parse(await readFile(file, "utf8")) as Report;
-  for (const { name, message, assertionResults } of report.testResults) {
-    const shown = path.relative(path.join(HERE, "tests"), name);
-    // A file that cannot be loaded has no tests, but it must not pass for that.
-    if (assertionResults.length === 0) results.set(shown, { status: "failed", why: message });
-    for (const { fullName, status, failureMessages } of assertionResults) {
-      results.set(`${shown} > ${fullName}`, { status, why: failureMessages[0] ?? "" });
-    }
-  }
+  const report = JSON.parse(await readFile(file, "utf8")) as Outcome[];
+  const results = new Map(report.map((outcome) => [outcome.test, outcome]));
   if (results.size === 0) throw new Error(`No test ran:\n${errors}`);
   return results;
+}
+
+function print(label: string, test: string, why: string[]): void {
+  console.log([`  ${label} ${test}`, ...why.map((line) => `       ${line}`)].join("\n"));
 }
 
 function report(name: string, results: Map<string, Outcome>, original: boolean): boolean {
@@ -68,8 +52,8 @@ function report(name: string, results: Map<string, Outcome>, original: boolean):
   const passed = [...results.values()].filter(({ status }) => status === "passed").length;
   const skipped = results.size - passed - allFailed.length;
   console.log(`\n${name}: ${passed} passed, ${failed.length} failed, ${skipped} skipped`);
-  for (const [test, { why }] of failed) console.log(`  FAIL ${test}\n       ${why.split("\n")[0]}`);
-  for (const [test, { why }] of later) console.log(`  FAILS UNTIL A LATER PHASE ${test}\n       ${why.split("\n")[0]}`);
+  for (const [test, { why }] of failed) print("FAIL", test, why);
+  for (const [test, { why }] of later) print("FAILS UNTIL A LATER PHASE", test, why);
   return failed.length === 0;
 }
 

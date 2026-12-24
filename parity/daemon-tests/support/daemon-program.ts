@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -6,10 +7,14 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Daemon, type DaemonProgram, originalDaemon } from "../../src/daemon.ts";
 import { claudeEnv, startModel } from "../stand-ins.mjs";
+import { CodexStandIn, isRunning } from "./codex-stand-in.ts";
 
 const STAND_INS = path.join(import.meta.dirname, "..", "stand-ins");
 /** Programs that Paseo looks for. Without a stand-in they must not be found, not even the user's own. */
 const NOT_INSTALLED = ["opencode", "copilot", "cursor-agent", "pi", "omp", "agy", "gemini"];
+
+/** Each start of `claude`, with its process id and arguments. */
+const CLAUDE_STARTS = "claude-starts.log";
 
 /** The daemon under test: the program in PARITY_DAEMON, or the original. */
 export function daemonUnderTest(): DaemonProgram {
@@ -57,7 +62,7 @@ export class TestDaemon {
     const workDir = options.workDir ?? path.join(root, "work");
     let model: Model | null = null;
     try {
-      const programs = await installStandIns(root, options.claude === true);
+      const programs = await installStandIns(root, userHome, options.claude === true);
       if (options.claude) model = await startModel({ paseoReplies: true, requestLog: path.join(root, "model.jsonl") });
       await mkdir(path.join(userHome, ".paseo"), { recursive: true });
       await mkdir(workDir, { recursive: true });
@@ -96,6 +101,20 @@ export class TestDaemon {
     return this.#daemon.url;
   }
 
+  get codex(): CodexStandIn {
+    return new CodexStandIn(this.userHome);
+  }
+
+  /** The `claude` programs that were started for agents. Those for short questions of the daemon save no session. */
+  claudeSessions(): { pid: number; resumed: boolean }[] {
+    const log = path.join(this.userHome, CLAUDE_STARTS);
+    if (!existsSync(log)) return [];
+    return readFileSync(log, "utf8")
+      .split("\n")
+      .filter((line) => line.includes("--input-format stream-json") && !line.includes("--no-session-persistence"))
+      .map((line) => ({ pid: Number.parseInt(line, 10), resumed: line.includes("--resume=") }));
+  }
+
   get paseoHome(): string {
     return path.join(this.userHome, ".paseo");
   }
@@ -120,15 +139,6 @@ export class TestDaemon {
   }
 }
 
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 type Model = Awaited<ReturnType<typeof startModel>>;
 
 function defined(env: Record<string, string | undefined>): Record<string, string> {
@@ -145,7 +155,7 @@ function claudeProgram(): string {
 }
 
 /** A folder for PATH. It hides the real programs, whose sign-ins the tests must never use. */
-async function installStandIns(root: string, claude: boolean): Promise<string> {
+async function installStandIns(root: string, userHome: string, claude: boolean): Promise<string> {
   const folder = path.join(root, "bin");
   await mkdir(folder);
   await symlink(process.execPath, path.join(folder, "node"));
@@ -155,7 +165,11 @@ async function installStandIns(root: string, claude: boolean): Promise<string> {
     await chmod(file, 0o755);
   };
   await script("codex", `exec "${process.execPath}" "${path.join(STAND_INS, "codex.ts")}" "$@"`);
-  if (claude) await symlink(claudeProgram(), path.join(folder, "claude"));
+  if (claude) {
+    const args = `$(printf '%s ' "$@" | tr '\\n' ' ')`;
+    const note = `echo "$$ ${args}" >> "${path.join(userHome, CLAUDE_STARTS)}"`;
+    await script("claude", `${note}\nexec "${claudeProgram()}" "$@"`);
+  }
   for (const name of claude ? NOT_INSTALLED : ["claude", ...NOT_INSTALLED]) {
     await script(name, `echo "The tests have no stand-in for ${name}" >&2; exit 127`);
   }

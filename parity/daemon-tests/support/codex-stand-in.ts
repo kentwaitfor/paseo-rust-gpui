@@ -1,0 +1,82 @@
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+export interface CodexRequest {
+  /** The program that got it. A daemon starts one for each open agent, and others for short questions. */
+  pid: number;
+  method: string;
+  params: Record<string, unknown>;
+}
+
+const WAIT_MS = 10_000;
+
+/** Steers the stand-in for `codex` of one user from the outside, and tells what the daemons asked it. */
+export class CodexStandIn {
+  readonly #folder: string;
+
+  constructor(userHome: string) {
+    this.#folder = path.join(userHome, ".codex");
+    mkdirSync(path.join(this.#folder, "stand-in-hold"), { recursive: true });
+    mkdirSync(path.join(this.#folder, "stand-in-fail"), { recursive: true });
+  }
+
+  /** From now on, requests with this method get no answer until `release`. */
+  hold(method: string): void {
+    writeFileSync(this.#file("stand-in-hold", method), "");
+  }
+
+  release(method: string): void {
+    rmSync(this.#file("stand-in-hold", method), { force: true });
+  }
+
+  /** The next request with this method fails. */
+  failOnce(method: string, message: string): void {
+    writeFileSync(this.#file("stand-in-fail", method), message);
+  }
+
+  requests(...methods: string[]): CodexRequest[] {
+    const log = path.join(this.#folder, "stand-in.jsonl");
+    if (!existsSync(log)) return [];
+    return readFileSync(log, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as CodexRequest)
+      .filter(({ method }) => methods.includes(method));
+  }
+
+  /** Waits until this many requests with this method have come. */
+  async arrived(method: string, count = 1): Promise<void> {
+    const deadline = Date.now() + WAIT_MS;
+    while (this.requests(method).length < count) {
+      if (Date.now() > deadline) throw new Error(`Codex was not asked ${method} within ${WAIT_MS} ms`);
+      await delay(20);
+    }
+  }
+
+  /** The prompts of all turns. */
+  prompts(): string[] {
+    return this.requests("turn/start").map(({ params }) =>
+      (params.input as { text?: string }[]).map(({ text }) => text ?? "").join(""),
+    );
+  }
+
+  /** How many programs that had an agent's conversation open have ended. */
+  closedSessions(): number {
+    const pids = new Set(this.requests("thread/start", "thread/resume").map(({ pid }) => pid));
+    return [...pids].filter((pid) => !isRunning(pid)).length;
+  }
+
+  #file(folder: string, method: string): string {
+    return path.join(this.#folder, folder, method.replaceAll("/", "_"));
+  }
+}
+
+export function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}

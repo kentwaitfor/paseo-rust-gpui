@@ -46,6 +46,9 @@ The stand-in for Codex asks for approval, runs the command that a prompt names, 
 folder, so that a daemon can resume them after a restart. It has no sandbox of its own: a test may only name commands
 that stay in its own folders.
 
+A test steers that stand-in with `daemon.codex`, from `support/codex-stand-in.ts`: it can hold a request, let one fail, and see
+what the daemon asked. `daemon.claudeSessions()` lists the `claude` programs that were started for agents.
+
 ## Rules for moving a test
 
 - Keep the scenario and every assertion. Change only the setup, and say at the top of the file what changed.
@@ -61,6 +64,7 @@ These let a test run the real `claude` and `codex` programs through a daemon, wi
 | File | What it does |
 |---|---|
 | `model-server.mjs` | A scripted model. The text of the prompt picks the reply; the list is at the top of the file |
+| `report.ts` | Writes the results for `run.ts`, with the expected and received values |
 | `stand-ins.mjs` | Starts that model, and gives the environment in which `claude` or `codex` talks to it |
 | `sandbox.mjs` | On macOS, runs a command that can reach localhost only, and not the user's own Paseo, Claude or Codex |
 | `try.mjs` | A short conversation through a daemon. It shows how the parts fit together |
