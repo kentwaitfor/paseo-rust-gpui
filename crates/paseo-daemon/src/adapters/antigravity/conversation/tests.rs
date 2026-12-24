@@ -402,3 +402,52 @@ fn the_user_sees_what_the_agent_changes_by_itself() {
     assert_eq!(all[4], What::Options(quiet.unwrap()));
     assert_eq!(all.len(), 5);
 }
+
+#[test]
+fn full_access_allows_a_tool_once_or_asks() {
+    let answer = |mode: &str, session: &str, options: Value| {
+        let mut told = Told::new();
+        let modes = json!({
+            "currentModeId": mode, "availableModes": [{ "id": mode, "name": mode }],
+        });
+        told.conversation.opened(&json!({ "modes": modes }), true);
+        told.conversation.allow_all(true);
+        let params = json!({
+            "sessionId": session, "toolCall": { "toolCallId": "a" }, "options": options,
+        });
+        told.conversation.ask(json!("r"), &params, told.now);
+        let answers = told.conversation.take().answers;
+        let answer = answers.first();
+        answer.map(|(_, answer)| answer["outcome"]["optionId"].clone())
+    };
+    let one = |id: &str, kind: &str| json!({ "optionId": id, "name": id, "kind": kind });
+    let both = json!([one("always", "allow_always"), one("once", "allow_once")]);
+    assert_eq!(answer("default", "s", both.clone()), Some(json!("once")));
+    assert_eq!(answer("auto", "s", both.clone()), None);
+    assert_eq!(answer("default", "other", both), None);
+    // Two ways to allow it once differ in something that only the user can decide.
+    let unclear = json!([one("a", "allow_once"), one("b", "allow_once")]);
+    assert_eq!(answer("default", "s", unclear), None);
+    assert_eq!(
+        answer("default", "s", json!([one("a", "allow_always")])),
+        None
+    );
+}
+
+#[test]
+fn full_access_ends_when_the_agent_changes_the_mode() {
+    let mut told = Told::new();
+    let modes = json!({
+        "currentModeId": "default",
+        "availableModes": [{ "id": "default", "name": "D" }, { "id": "plan", "name": "P" }],
+    });
+    told.conversation.opened(&json!({ "modes": modes }), true);
+    told.conversation.allow_all(true);
+    let mut mode = |mode: &str| {
+        told.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": mode }));
+        told.conversation.state().mode.unwrap()
+    };
+    assert_eq!(mode("default"), "full-access");
+    assert_eq!(mode("plan"), "plan");
+    assert_eq!(mode("default"), "default");
+}

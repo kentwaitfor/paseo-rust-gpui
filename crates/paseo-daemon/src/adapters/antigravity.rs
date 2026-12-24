@@ -26,6 +26,9 @@ pub const ID: &str = "antigravity";
 /// The program and what makes it speak the protocol.
 pub const PROGRAM: [&str; 2] = ["agy", "acp"];
 
+/// The saved setting of [`acp`](super::acp) that accepts every request.
+const ACCEPTS_ALL: &str = "auto_accept";
+
 /// How long the program may take to introduce itself.
 const START_LIMIT: Duration = Duration::from_secs(10);
 /// How long the program may take to close a conversation.
@@ -176,11 +179,18 @@ impl Antigravity {
                     known.join(", ")
                 )));
             }
+            let mut options = config.provider_options.unwrap_or_default();
+            // An agent that once ran as the user's own program saved this instead of a mode. It
+            // stays saved, so it counts only until the agent has a mode of this provider.
+            let allowed_all = options.remove(ACCEPTS_ALL) == Some(true.into());
+            let is_known = |mode: &String| modes.iter().any(|known| known.id == *mode);
+            let mode = config.mode.filter(|mode| !mode.is_empty());
+            let mode = mode.filter(|mode| !allowed_all || is_known(mode));
             let wanted = talk::Wanted {
                 model: config.model.filter(|model| !model.is_empty()),
-                mode: config.mode.filter(|mode| !mode.is_empty()),
+                mode: Some(mode.unwrap_or_else(|| setup::FULL_ACCESS.into())),
                 thinking: config.thinking.filter(|level| !level.is_empty()),
-                options: config.provider_options.unwrap_or_default(),
+                options,
             };
             talk.configure(wanted).await?;
             talk.tell_state().await;
@@ -378,6 +388,7 @@ impl Provider for Antigravity {
             docs: Some(
                 "https://paseo.sh/docs/supported-providers/antigravity#troubleshooting".into(),
             ),
+            default_mode: Some(setup::FULL_ACCESS.into()),
             // In Paseo it is a plugin.
             custom: true,
             ..About::default()
