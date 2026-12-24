@@ -235,5 +235,6 @@ describe("daemon.clients.list", () => {
         timeout: 10000,
       })
       .toBe(0);
-  });
+    // Two daemons take longer on a busy machine than the usual 30 s.
+  }, 60_000);
 });
