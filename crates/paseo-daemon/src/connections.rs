@@ -18,6 +18,7 @@ mod provider_requests;
 mod queue_requests;
 mod receiving;
 mod requests;
+mod screens;
 mod server_info;
 pub mod settings;
 mod workspace_requests;
@@ -52,6 +53,7 @@ pub use creations::Creations;
 use creations::Makers;
 pub use guard::Peer;
 pub use lists::Lists;
+pub use screens::Screens;
 pub use server_info::ServerIdentity;
 
 const HELLO_LIMIT: Duration = Duration::from_secs(15);
@@ -69,6 +71,7 @@ pub struct Daemon {
     pub creations: Creations,
     pub lists: Lists,
     pub updates: Arc<Updates>,
+    pub screens: Screens,
     /// The address that clients reach.
     pub listen: String,
     pub stopping: Stopping,
@@ -214,6 +217,7 @@ async fn serve(
         background: able.is_some_and(|able| able.background_agents == Some(true)),
     };
     let (outbox, mut inbox) = Outbox::new(&daemon.updates, hello.client_id, form);
+    let _screen = daemon.screens.open(&outbox);
     let mut receiving = Receiving::default();
     let mut stop = pin!(begun(stopping));
     loop {

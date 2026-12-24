@@ -204,6 +204,17 @@ impl History {
             })
     }
 
+    /// The text of the agent's last message in this turn.
+    pub fn last_message_of(&self, turn: &str) -> Option<&str> {
+        let mut entries = self.entries.iter().rev();
+        entries.find_map(|entry| match &entry.item {
+            Item::AssistantMessage { text, .. } if entry.turn_id.as_deref() == Some(turn) => {
+                Some(text.as_str())
+            }
+            _ => None,
+        })
+    }
+
     /// The user's messages with their numbers and times, for a list to jump from.
     pub fn prompts(&self) -> Vec<(u64, &str, String)> {
         let prompt = |entry: &'_ Entry| match &entry.item {

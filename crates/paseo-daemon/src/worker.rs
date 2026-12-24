@@ -14,7 +14,7 @@ use crate::adapters::storage::Storage;
 use crate::adapters::{configured, identity, machine};
 use crate::agents::Agents;
 use crate::config::Config;
-use crate::connections::{self, Creations, Daemon, Lists, Peer, ServerIdentity, settings};
+use crate::connections::{self, Creations, Daemon, Lists, Peer, Screens, ServerIdentity, settings};
 use crate::lifecycle::{Notice, Stopping, begun};
 use crate::older_agents;
 use crate::passwords::Passwords;
@@ -65,6 +65,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         creations: Creations::new(config.home.join("creations"), Arc::clone(&updates)),
         lists: Lists::default(),
         updates,
+        screens: Screens::default(),
         identity,
         passwords,
         settings: settings::for_clients(config.for_clients, &config.origins)?,

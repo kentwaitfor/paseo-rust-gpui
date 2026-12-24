@@ -3,6 +3,7 @@
 mod finding;
 mod grouping;
 mod history;
+pub mod plain_text;
 mod retelling;
 
 use serde::{Deserialize, Serialize};

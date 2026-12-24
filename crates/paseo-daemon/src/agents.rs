@@ -920,6 +920,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_finished_agent_calls_the_user_unless_another_agent_waits_for_it() {
+        let agents = agents().await;
+        let (sender, notices) = std::sync::mpsc::channel();
+        agents.updates.listen(move |update| {
+            if let Update::Notice(notice) = &**update {
+                sender.send(notice.clone()).unwrap();
+            }
+            true
+        });
+        let parent = json!({ "paseo.parent-agent-id": "p" });
+        for (id, labels) in [("helper", parent), ("own", json!({}))] {
+            let plan = Plan {
+                id: id.into(),
+                provider: "fake".into(),
+                cwd: "/".into(),
+                workspace_id: Some("w".into()),
+                labels: serde_json::from_value(labels).unwrap(),
+                ..Plan::default()
+            };
+            agents.create(plan).await.unwrap();
+            agents.send(id, "**hi**", None, When::Now).await.unwrap();
+            agents.finish(id, None).await.unwrap();
+        }
+        let notice = notices.try_recv().unwrap();
+        assert_eq!((&*notice.agent, &*notice.workspace), ("own", "w"));
+        assert_eq!(
+            (notice.reason, &*notice.text),
+            (paseo_core::agents::Reason::Finished, "hi")
+        );
+        assert!(notices.try_recv().is_err());
+    }
+
+    #[tokio::test]
     async fn after_a_restart_the_same_conversation_goes_on() {
         let agents = agents().await;
         let first = create(&agents, "k", "fake").await.unwrap();

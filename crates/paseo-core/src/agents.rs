@@ -5,6 +5,7 @@ mod catalog;
 mod change;
 mod family;
 mod names;
+pub mod notices;
 mod permissions;
 mod prompt;
 mod settings;
