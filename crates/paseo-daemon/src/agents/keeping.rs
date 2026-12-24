@@ -1,0 +1,166 @@
+//! What a user does with an agent besides giving it work: finding, naming, archiving and
+//! deleting it.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use paseo_core::agents::{Agent, is_full_id, named, patch};
+use serde_json::{Map, Value};
+
+use super::live::Live;
+use super::{AgentError, Agents, in_background, now, now_after};
+use crate::updates::Update;
+
+impl Agents {
+    /// The id of the agent that somebody means by an id, the start of one, or a title.
+    pub async fn named(&self, text: &str) -> Result<String, AgentError> {
+        let text = text.trim();
+        if self.exists(text).await {
+            return Ok(text.into());
+        }
+        // Hidden agents are only found by their whole id.
+        let mut agents: Vec<_> = self.all(true).await.into_iter().collect();
+        agents.sort_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)));
+        let agents: Vec<_> = agents.into_iter().map(|one| (one.id, one.title)).collect();
+        Ok(named(text, &agents)?)
+    }
+
+    /// Gives an agent a new title, or changes some of its labels. A label that is `null` goes.
+    pub async fn describe(
+        &self,
+        id: &str,
+        title: Option<&str>,
+        labels: &Map<String, Value>,
+    ) -> Result<(), AgentError> {
+        let live = self.find(id).await?;
+        let mut state = live.state.lock().await;
+        let agent = &mut state.agent;
+        if let Some(title) = title {
+            agent.title = Some(title.into());
+        }
+        patch(&mut agent.labels, labels);
+        agent.updated_at = now_after(&agent.updated_at);
+        state.publish_agent();
+        Ok(())
+    }
+
+    /// Makes an agent independent of the one that it works for.
+    pub async fn detach(&self, id: &str) -> Result<(), AgentError> {
+        let live = self.find(id).await?;
+        let parent = detach(&live).await;
+        // Its helpers count for the workspace of the agent at the top.
+        if let Some(parent) = parent
+            && let Some(workspace) = self.workspace_of_top(parent).await
+        {
+            self.updates.publish(Update::Workspace(workspace));
+        }
+        Ok(())
+    }
+
+    async fn workspace_of_top(&self, mut id: String) -> Option<String> {
+        let mut seen = HashSet::new();
+        while seen.insert(id.clone()) {
+            let agent = self.get(&id).await.ok()?;
+            if agent.archived_at.is_some() {
+                return None;
+            }
+            match agent.parent() {
+                Some(parent) => id = parent.into(),
+                None => return agent.workspace_id,
+            }
+        }
+        None
+    }
+
+    /// Ends an agent's work and puts it away, with the agents that only work for it. Returns
+    /// since when it is away.
+    pub async fn archive(&self, id: &str) -> Result<String, AgentError> {
+        let found = self.live.read().await.get(id).cloned();
+        let live = found.ok_or_else(|| match is_full_id(id) {
+            true => AgentError::UnknownAgent(id.into()),
+            false => AgentError::NoId,
+        })?;
+        let at = live.archive(&now()).await;
+        let mut parents = vec![live.state.lock().await.agent.clone()];
+        while let Some(parent) = parents.pop() {
+            for (helper, live) in self.helpers(&parent).await {
+                if helper.outlives(&parent) {
+                    detach(&live).await;
+                } else {
+                    live.archive(&at).await;
+                    parents.push(helper);
+                }
+            }
+        }
+        Ok(at)
+    }
+
+    /// The agents that work for this one and are not archived.
+    async fn helpers(&self, parent: &Agent) -> Vec<(Agent, Arc<Live>)> {
+        let live: Vec<_> = self.live.read().await.values().cloned().collect();
+        let mut helpers = vec![];
+        for live in live {
+            let agent = live.state.lock().await.agent.clone();
+            if agent.archived_at.is_none() && agent.parent() == Some(&parent.id) {
+                helpers.push((agent, live));
+            }
+        }
+        helpers
+    }
+
+    /// Brings an archived agent back. Its provider starts with the next message.
+    pub async fn unarchive(&self, id: &str) -> Result<(), AgentError> {
+        let found = self.live.read().await.get(id).cloned();
+        let live = found.ok_or_else(|| AgentError::UnknownAgent(id.into()))?;
+        live.unarchive().await
+    }
+
+    /// Opens an agent's conversation anew. Returns the number of its rows.
+    pub async fn refresh(&self, id: &str) -> Result<usize, AgentError> {
+        self.find(id).await?.refresh().await
+    }
+
+    /// Deletes an agent and all that it said. An agent that is not there is no error.
+    pub async fn delete(&self, id: &str) -> Result<(), AgentError> {
+        let Some(live) = self.live.read().await.get(id).cloned() else {
+            return Ok(());
+        };
+        live.close().await;
+        let agent = live.state.lock().await.agent.clone();
+        let (storage, gone) = (Arc::clone(&self.storage), id.to_owned());
+        // The record goes last, so that after an error the agent is still there to try again.
+        let deleted = in_background(move || {
+            let conversation = storage.conversations.delete(&gone);
+            conversation.map_err(std::io::Error::other)?;
+            let waiting = storage.waiting.clear(&gone);
+            waiting.map_err(std::io::Error::other)?;
+            storage.records.delete(&gone)
+        });
+        if let Err(error) = deleted.await {
+            let provider = self.providers.get(agent.provider.as_str()).cloned();
+            let again = self.watch(agent, None, provider);
+            self.live.write().await.insert(id.into(), again);
+            return Err(error.into());
+        }
+        let known = self.live.write().await.remove(id).is_some();
+        if known && !agent.hidden {
+            self.updates.publish(Update::Removed {
+                agent: agent.id,
+                workspace: agent.workspace_id,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Returns the agent that this one worked for.
+async fn detach(live: &Live) -> Option<String> {
+    let mut state = live.state.lock().await;
+    let agent = &mut state.agent;
+    let parent = agent.parent().map(str::to_owned);
+    if agent.detach() {
+        agent.updated_at = now_after(&agent.updated_at);
+        state.publish_agent();
+    }
+    parent
+}

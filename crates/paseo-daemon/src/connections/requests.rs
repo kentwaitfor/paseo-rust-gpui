@@ -15,8 +15,10 @@ use super::lists::{self, List};
 use super::outbox::Outbox;
 use super::server_info::{self, PASEO_VERSION, session, status};
 use super::{
-    Daemon, agent_requests, change_requests, describe, import_requests, provider_requests,
+    Daemon, agent_requests, change_requests, describe, import_requests, keeping_requests,
+    provider_requests,
 };
+use crate::agents::AgentError;
 use crate::lifecycle::Notice;
 use crate::workspaces::{Filter, OpenError};
 
@@ -52,6 +54,35 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
         }
         Request::ImportAgentRequest(request) => {
             return import_requests::import(daemon, *request, outbox).await;
+        }
+        Request::ArchiveAgentRequest(request) => {
+            match keeping_requests::archive(daemon, *request).await {
+                Ok(answer) => Ok(answer),
+                Err(error) => return outbox.frame(broken(text, &error)).await,
+            }
+        }
+        Request::DeleteAgentRequest(request) => {
+            match keeping_requests::delete(daemon, *request).await {
+                Ok(answer) => Ok(answer),
+                Err(error) => return outbox.frame(broken(text, &error)).await,
+            }
+        }
+        Request::RefreshAgentRequest(request) => {
+            let refreshed = keeping_requests::refresh(daemon, *request, outbox).await;
+            let frame = refreshed.unwrap_or_else(|e| failed(text, "agent_refresh_failed", e));
+            return outbox.frame(frame).await;
+        }
+        Request::AgentUnarchiveRequest(request) => {
+            Ok(keeping_requests::unarchive(daemon, *request).await)
+        }
+        Request::CloseItemsRequest(request) => {
+            Ok(keeping_requests::close_all(daemon, *request).await)
+        }
+        Request::UpdateAgentRequest(request) => {
+            Ok(keeping_requests::update(daemon, *request, outbox).await)
+        }
+        Request::AgentDetachRequest(request) => {
+            Ok(keeping_requests::detach(daemon, *request).await)
         }
         Request::SetAgentModeRequest(request) => {
             Ok(change_requests::mode(daemon, *request, outbox).await)
@@ -320,6 +351,11 @@ pub fn refuse(text: &str, error: &DecodeError) -> DaemonFrame {
 fn unknown(text: &str) -> DaemonFrame {
     let error = format!("Unknown request, try upgrading the daemon (currently v{PASEO_VERSION})");
     failed(text, "unknown_schema", error)
+}
+
+/// The answer to a request that went wrong, if it has no other way to say so.
+fn broken(text: &str, error: &AgentError) -> DaemonFrame {
+    failed(text, "handler_error", format!("Request failed: {error}"))
 }
 
 fn failed(text: &str, code: &str, error: String) -> DaemonFrame {

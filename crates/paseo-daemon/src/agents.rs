@@ -4,6 +4,7 @@
 //! are there again, but their providers only start with the next message.
 
 mod import;
+mod keeping;
 mod live;
 
 use std::collections::HashMap;
@@ -12,7 +13,9 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 use indexmap::IndexMap;
-use paseo_core::agents::{Agent, Answer, Busy, Change, Command, Config, Plan, Session, Status};
+use paseo_core::agents::{
+    Agent, Answer, Busy, Change, Command, Config, NoAgent, Plan, Session, Status,
+};
 use paseo_core::timeline::{Entry, History, Item, Part};
 use serde_json::json;
 use tokio::sync::{Mutex, RwLock};
@@ -27,6 +30,16 @@ use crate::updates::{Update, Updates};
 pub enum AgentError {
     #[error("Agent not found: {0}")]
     NotFound(String),
+    #[error("{0}")]
+    Unnamed(#[from] NoAgent),
+    #[error("archiveAgent: agentId must be a UUID")]
+    NoId,
+    #[error("Unknown agent '{0}'")]
+    UnknownAgent(String),
+    #[error("Agent {agent} references unavailable provider '{provider}'")]
+    ProviderGone { agent: String, provider: String },
+    #[error("Agent {0} cannot be refreshed because it lacks persistence")]
+    NoSession(String),
     #[error("Unknown provider: {0}")]
     NoProvider(String),
     #[error("Provider '{0}' is disabled")]
@@ -37,8 +50,8 @@ pub enum AgentError {
     NoImport(String),
     #[error("Provider session is already imported: {0}")]
     AlreadyImported(String),
-    #[error("This daemon cannot bring back an archived agent yet: {0}")]
-    Archived(String),
+    #[error("Provider session cwd does not match import cwd: {0}")]
+    OtherFolder(String),
     #[error("agent_id_conflict")]
     TakenId,
     /// The same key came with another request.
@@ -1144,5 +1157,143 @@ mod tests {
         agents.send(&id, "deaf", None, When::Instead).await.unwrap();
         agents.cancel(&id).await.unwrap();
         assert!(agents.get(&id).await.unwrap().turn().is_none());
+    }
+
+    async fn helper(agents: &Agents, id: &str, workspace: &str, parent: &str) {
+        let labels = json!({ "paseo.parent-agent-id": parent });
+        let plan = Plan {
+            id: id.into(),
+            provider: "fake".into(),
+            cwd: "/".into(),
+            workspace_id: Some(workspace.into()),
+            labels: labels.as_object().cloned().unwrap(),
+            ..Plan::default()
+        };
+        agents.create(plan).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_archived_agent_stops_and_takes_its_helpers_along() {
+        let agents = agents().await;
+        helper(&agents, "top", "w", "").await;
+        helper(&agents, "helper", "w", "top").await;
+        helper(&agents, "its-helper", "w", "helper").await;
+        helper(&agents, "elsewhere", "v", "top").await;
+        agents
+            .send("top", "work", None, When::Instead)
+            .await
+            .unwrap();
+        agents.send("top", "later", None, When::Next).await.unwrap();
+
+        let at = agents.archive("top").await.unwrap();
+        assert_eq!(agents.archive("top").await.unwrap(), at);
+        let agents = agents.restart().await;
+        for id in ["top", "helper", "its-helper"] {
+            let agent = agents.get(id).await.unwrap();
+            assert_eq!(agent.archived_at.as_ref(), Some(&at), "{id}");
+            assert_eq!((agent.status(), agent.turn()), (Status::Closed, None));
+        }
+        assert!(agents.waiting("top").await.unwrap().is_empty());
+        let left = agents.all(false).await;
+        assert_eq!((left.len(), &*left[0].id), (1, "elsewhere"));
+        assert_eq!(left[0].parent(), None);
+
+        let nobody = agents.archive("nobody").await.unwrap_err();
+        assert_eq!(nobody.to_string(), "archiveAgent: agentId must be a UUID");
+    }
+
+    #[tokio::test]
+    async fn a_message_brings_an_archived_agent_back_if_its_provider_can_open_it() {
+        let agents = agents().await;
+        let first = create(&agents, "k", "fake").await.unwrap();
+        agents.archive("k").await.unwrap();
+        agents.send("k", "hi", None, When::Next).await.unwrap();
+        while texts(&agents, "k").await.len() < 2 {
+            tokio::task::yield_now().await;
+        }
+        let agent = agents.get("k").await.unwrap();
+        assert_eq!(agent.archived_at, None);
+        assert_eq!(agent.session.id, first.session.id);
+
+        let at = agents.archive("k").await.unwrap();
+        let live = agents.find("k").await.unwrap();
+        live.state.lock().await.agent.cwd = "/missing".into();
+        assert!(agents.send("k", "hi", None, When::Now).await.is_err());
+        let agent = agents.get("k").await.unwrap();
+        assert_eq!(agent.archived_at, Some(at));
+
+        agents.unarchive("k").await.unwrap();
+        assert_eq!(agents.restart().await.all(false).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_is_opened_anew_keeps_its_conversation() {
+        let agents = agents().await;
+        create(&agents, "k", "fake").await.unwrap();
+        agents.send("k", "hi", None, When::Instead).await.unwrap();
+        agents.finish("k", None).await.unwrap();
+        agents.archive("k").await.unwrap();
+        for _ in 0..2 {
+            assert_eq!(agents.refresh("k").await.unwrap(), 2);
+        }
+        agents.send("k", "more", None, When::Now).await.unwrap();
+        agents.finish("k", None).await.unwrap();
+        assert_eq!(texts(&agents, "k").await, ["> hi", "hi", "> more", "more"]);
+        assert_eq!(agents.get("k").await.unwrap().archived_at, None);
+    }
+
+    #[tokio::test]
+    async fn a_deleted_agent_leaves_nothing() {
+        let agents = agents().await;
+        create(&agents, "k", "fake").await.unwrap();
+        agents.send("k", "work", None, When::Now).await.unwrap();
+        agents.send("k", "later", None, When::Next).await.unwrap();
+        for _ in 0..2 {
+            agents.delete("k").await.unwrap();
+        }
+        assert!(agents.get("k").await.is_err());
+        let agents = agents.restart().await;
+        assert_eq!(agents.all(true).await.len(), 0);
+        assert!(agents.storage.waiting.all().unwrap().is_empty());
+        // The same id begins with nothing.
+        create(&agents, "k", "fake").await.unwrap();
+        assert!(texts(&agents, "k").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_agent_is_renamed_and_labelled() {
+        let agents = agents().await;
+        let before = create(&agents, "k", "fake").await.unwrap();
+        let labels = json!({ "area": "docs" });
+        let labels = labels.as_object().unwrap();
+        agents.describe("k", Some("New"), labels).await.unwrap();
+        let agents = agents.restart().await;
+        let after = agents.get("k").await.unwrap();
+        assert_eq!(after.title.as_deref(), Some("New"));
+        assert_eq!(&after.labels, labels);
+        assert!(after.updated_at > before.updated_at);
+        assert_eq!(agents.named("New").await.unwrap(), "k");
+    }
+
+    #[tokio::test]
+    async fn importing_the_conversation_of_an_archived_agent_brings_it_back() {
+        let agents = agents().await;
+        helper(&agents, "k", "w", "gone").await;
+        agents.send("k", "hi", None, When::Now).await.unwrap();
+        agents.finish("k", None).await.unwrap();
+        let session = agents.get("k").await.unwrap().session.id;
+        agents.archive("k").await.unwrap();
+        let other = agents.read_past("fake", &session, "/tmp").await.err();
+        assert!(matches!(other, Some(AgentError::OtherFolder(_))));
+
+        let import = agents.read_past("fake", &session, "/").await.unwrap();
+        let plan = Plan {
+            workspace_id: Some("v".into()),
+            ..Plan::default()
+        };
+        let (agent, rows) = agents.import(import, plan).await.unwrap();
+        assert_eq!((&*agent.id, rows), ("k", 2));
+        assert_eq!(agent.workspace_id.as_deref(), Some("v"));
+        assert_eq!((agent.parent(), &agent.archived_at), (None, &None));
     }
 }

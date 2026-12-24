@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use paseo_core::agents::{Agent, Answer, Change, Command, Outcome, Request, patch};
+use paseo_core::agents::{
+    Agent, Answer, Change, Command, Outcome, Request, Session, Status, patch,
+};
 use paseo_core::timeline::{Grouping, History, Item, Metric};
 use serde_json::{Map, Value};
 use tokio::sync::{Mutex, mpsc, watch};
@@ -34,6 +36,8 @@ pub struct Live {
     provider: Option<Arc<dyn Provider>>,
     /// The provider's conversation, while it is open.
     handle: StdMutex<Option<Arc<dyn Handle>>>,
+    /// Takes over what the open conversation says, until it closes.
+    follower: StdMutex<Option<JoinHandle<()>>>,
     storage: Arc<Storage>,
     saver: StdMutex<Option<JoinHandle<()>>>,
 }
@@ -84,6 +88,7 @@ impl Live {
             lane: Mutex::default(),
             provider,
             handle: StdMutex::default(),
+            follower: StdMutex::default(),
             storage,
             saver: StdMutex::new(Some(saver)),
         }
@@ -92,7 +97,8 @@ impl Live {
     /// Uses an open conversation until it closes.
     pub fn connect(self: &Arc<Self>, handle: Arc<dyn Handle>, events: mpsc::Receiver<Event>) {
         *lock(&self.handle) = Some(handle);
-        tokio::spawn(Arc::clone(self).follow(events));
+        let follower = tokio::spawn(Arc::clone(self).follow(events));
+        *lock(&self.follower) = Some(follower);
     }
 
     fn handle(&self) -> Option<Arc<dyn Handle>> {
@@ -141,7 +147,7 @@ impl Live {
         } = provider.open(opening).await?;
         let mut state = self.state.lock().await;
         if state.saves.is_none() {
-            return Err(AgentError::Storage("the daemon is stopping".into()));
+            return Err(AgentError::Storage("it is closed for good".into()));
         }
         state.agent.reopen(session, &now());
         state.publish_agent();
@@ -204,15 +210,160 @@ impl Live {
         Ok(notice)
     }
 
+    /// The provider's conversation for a message. An archived agent comes back for it, unless its
+    /// conversation cannot be opened. Only called with the lane held.
+    async fn open_for_message(self: &Arc<Self>) -> Result<Arc<dyn Handle>, AgentError> {
+        let archived = self.state.lock().await.agent.archived_at.clone();
+        self.bring_back(|_| {}).await?;
+        let opened = self.open().await;
+        if let (Err(_), Some(at)) = (&opened, archived) {
+            let mut state = self.state.lock().await;
+            state.agent.archive(&at);
+            state.publish_agent();
+        }
+        opened
+    }
+
+    /// Brings the agent back if it is archived. Only called with the lane held.
+    /// `adapt` changes it at the same moment.
+    async fn bring_back(&self, adapt: impl FnOnce(&mut Agent)) -> Result<(), AgentError> {
+        if self.state.lock().await.agent.archived_at.is_none() {
+            return Ok(());
+        }
+        self.shut().await;
+        if let Some((provider, session)) = self.keeper().await {
+            provider.put_away(&session, false).await?;
+        }
+        let mut state = self.state.lock().await;
+        let now = now_after(&state.agent.updated_at);
+        state.agent.bring_back(&now);
+        adapt(&mut state.agent);
+        state.publish_agent();
+        Ok(())
+    }
+
+    /// The provider, if the agent has a conversation there.
+    async fn keeper(&self) -> Option<(Arc<dyn Provider>, Session)> {
+        let session = self.state.lock().await.agent.session.clone();
+        let provider = self.provider.clone()?;
+        (!session.id.is_empty()).then_some((provider, session))
+    }
+
+    pub async fn unarchive(&self) -> Result<(), AgentError> {
+        let _lane = self.lane.lock().await;
+        self.bring_back(|_| {}).await
+    }
+
+    /// Brings an archived agent back and opens its conversation. Returns the number of its rows.
+    /// After an error the agent is as before.
+    pub async fn bring_back_open(
+        self: &Arc<Self>,
+        adapt: impl FnOnce(&mut Agent),
+    ) -> Result<(Agent, usize), AgentError> {
+        let _lane = self.lane.lock().await;
+        let before = self.state.lock().await.agent.clone();
+        self.bring_back(adapt).await?;
+        let opened = self.open().await;
+        let mut state = self.state.lock().await;
+        if let Err(error) = opened {
+            state.agent = before;
+            state.publish_agent();
+            return Err(error);
+        }
+        let rows = state.history()?.entries().len();
+        Ok((state.agent.clone(), rows))
+    }
+
+    /// Ends the agent's work and puts it away. Returns since when it is away, which is earlier
+    /// than `at` if it was already.
+    pub async fn archive(&self, at: &str) -> String {
+        if let Some(at) = &self.state.lock().await.agent.archived_at {
+            return at.clone();
+        }
+        // The provider ends with its conversation, so this only makes the end a better one.
+        if let Err(error) = self.cancel().await {
+            tracing::warn!(%error, "an agent was archived in the middle of a turn");
+        }
+        let _lane = self.lane.lock().await;
+        {
+            let mut state = self.state.lock().await;
+            if let Some(at) = &state.agent.archived_at {
+                return at.clone();
+            }
+            state.flush();
+            if state.agent.seen() {
+                state.publish_agent();
+            }
+            state.agent.archive(at);
+            state.publish_agent();
+            state.drop_queue();
+        }
+        self.shut().await;
+        if let Some((provider, session)) = self.keeper().await
+            && let Err(error) = provider.put_away(&session, true).await
+        {
+            tracing::warn!(%error, "the provider did not archive a conversation");
+        }
+        at.into()
+    }
+
+    /// Opens the conversation anew, and brings the agent back if it is archived. Returns the
+    /// number of its rows.
+    pub async fn refresh(self: &Arc<Self>) -> Result<usize, AgentError> {
+        self.cancel().await?;
+        let _lane = self.lane.lock().await;
+        self.bring_back(|_| {}).await?;
+        let agent = self.state.lock().await.agent.clone();
+        if self.provider.is_none() {
+            let (agent, provider) = (agent.id, agent.provider);
+            return Err(AgentError::ProviderGone { agent, provider });
+        }
+        if agent.session.id.is_empty() && self.handle().is_none() {
+            return Err(AgentError::NoSession(agent.id));
+        }
+        self.shut().await;
+        self.open().await?;
+        let mut state = self.state.lock().await;
+        state.publish_agent();
+        Ok(state.history()?.entries().len())
+    }
+
+    /// Closes the provider's conversation. The next message opens it again. Only called with the
+    /// lane held.
+    async fn shut(&self) {
+        let Some(handle) = lock(&self.handle).take() else {
+            return;
+        };
+        handle.close().await;
+        drop(handle);
+        let follower = lock(&self.follower).take();
+        if let Some(mut follower) = follower
+            && tokio::time::timeout(STOP_LIMIT, &mut follower)
+                .await
+                .is_err()
+        {
+            // What it would still say must not reach the next conversation.
+            follower.abort();
+        }
+        let mut state = self.state.lock().await;
+        state.flush();
+        state.agent.close();
+        state.publish_agent();
+        self.changed.send_replace(());
+    }
+
     /// Ends the provider's conversation and saves the agent for the last time.
     pub async fn close(&self) {
         {
             let mut state = self.state.lock().await;
             state.flush();
-            state.agent.close();
-            state.publish_agent();
+            if state.agent.status() != Status::Closed {
+                state.agent.close();
+                state.publish_agent();
+            }
             state.saves = None;
         }
+        self.changed.send_replace(());
         let handle = lock(&self.handle).take();
         if let Some(handle) = handle {
             handle.close().await;
@@ -402,7 +553,7 @@ impl Live {
                 return;
             }
         }
-        if let Err(error) = self.open().await {
+        if let Err(error) = self.open_for_message().await {
             tracing::warn!(%error, "waiting messages stay until the user's next message");
             let mut state = self.state.lock().await;
             state.hold(true);
@@ -439,7 +590,7 @@ impl Live {
 
     /// Starts a turn. Only called with the lane held and no turn running.
     async fn start(self: &Arc<Self>, messages: Vec<Message>) -> Result<(), AgentError> {
-        let handle = self.open().await?;
+        let handle = self.open_for_message().await?;
         let turn = Uuid::new_v4().to_string();
         {
             let mut state = self.state.lock().await;
@@ -861,11 +1012,23 @@ impl State {
         }
     }
 
+    /// Forgets the messages that wait.
+    fn drop_queue(&mut self) {
+        if self.queue.is_empty() {
+            return;
+        }
+        self.queue.clear();
+        if let Err(error) = self.storage.waiting.clear(&self.agent.id) {
+            tracing::error!(%error, "messages for an archived agent are still in the queue");
+        }
+        self.publish_queue();
+    }
+
     /// Tells clients about the agent and saves it. Changes that come fast are saved together.
     pub fn publish_agent(&self) {
-        if let Some(saves) = &self.saves {
-            saves.send_replace(self.agent.clone());
-        }
+        // Nothing that an agent does after its end counts.
+        let Some(saves) = &self.saves else { return };
+        saves.send_replace(self.agent.clone());
         self.updates
             .publish(Update::Agent(Box::new(self.agent.clone())));
     }

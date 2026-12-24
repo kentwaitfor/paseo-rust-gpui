@@ -149,6 +149,20 @@ impl Records {
         files::write_private(path, &serde_json::to_string_pretty(fields)?)
     }
 
+    /// Forgets an agent.
+    pub fn delete(&self, id: &str) -> io::Result<()> {
+        let mut known = self.known();
+        let Some((path, _)) = known.get(id) else {
+            return Ok(());
+        };
+        match std::fs::remove_file(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        known.remove(id);
+        Ok(())
+    }
+
     fn known(&self) -> std::sync::MutexGuard<'_, Known> {
         // Fields are only a copy of what the agent has, and the next save writes them all again.
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
@@ -241,6 +255,7 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
     let session = &agent.session;
     let attention = agent.attention();
     let new = fields.is_empty();
+    let was_archived = fields.contains_key("archivedAt");
     let mut set = |name: &str, value: Value| {
         fields.insert(name.into(), value);
     };
@@ -336,6 +351,9 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
         "attentionTimestamp",
         json!(attention.map(|attention| &attention.since)),
     );
+    if agent.archived_at.is_some() || was_archived {
+        set("archivedAt", json!(agent.archived_at));
+    }
     match &agent.last_error {
         Some(error) => set("lastError", json!(error)),
         None => {

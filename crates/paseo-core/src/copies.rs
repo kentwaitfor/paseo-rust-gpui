@@ -63,6 +63,19 @@ impl<T: Clone + PartialEq> Tracked<T> {
         self.last
     }
 
+    /// Notes that one entry is gone, and returns the number of that.
+    pub fn remove(&mut self, id: &str) -> u64 {
+        if self.entries.remove(id).is_some() {
+            self.last += 1;
+            self.removed.insert(self.last, id.into());
+            self.forget();
+            return self.last;
+        }
+        let mut removed = self.removed.iter();
+        let known = removed.find(|(_, removed)| *removed == id);
+        known.map_or(self.last, |(seq, _)| *seq)
+    }
+
     /// Notes the state of the whole list. Entries that are not in it are gone.
     pub fn set_all(&mut self, values: impl IntoIterator<Item = (String, T)>) {
         let mut there = HashSet::new();
@@ -74,10 +87,11 @@ impl<T: Clone + PartialEq> Tracked<T> {
         let mut gone: Vec<_> = gone.cloned().collect();
         gone.sort_unstable();
         for id in gone {
-            self.entries.remove(&id);
-            self.last += 1;
-            self.removed.insert(self.last, id);
+            self.remove(&id);
         }
+    }
+
+    fn forget(&mut self) {
         while self.removed.len() > REMOVALS {
             if let Some((seq, _)) = self.removed.pop_first() {
                 self.forgotten = seq;
@@ -136,6 +150,16 @@ mod tests {
         assert_eq!(next.removed, [(5, "c".into())]);
         assert_eq!(list.set("b", "b2".into()), 4, "nothing changed");
         assert_eq!(list.read(Ok(5)).entries, []);
+    }
+
+    #[test]
+    fn a_removal_has_one_number() {
+        let mut list = Tracked::default();
+        list.set_all(all(&["a1", "b1"]));
+        assert_eq!((list.remove("a"), list.remove("a")), (3, 3));
+        assert_eq!(list.set("b", "b2".into()), 4);
+        assert_eq!(list.remove("a"), 3);
+        assert_eq!(list.read(Ok(2)).removed, [(3, "a".into())]);
     }
 
     #[test]

@@ -1,7 +1,5 @@
 //! Answers to requests about conversations that a provider has from before.
 
-use std::path::Path;
-
 use paseo_core::agents::{Agent, Earlier, Plan};
 use paseo_core::workspaces::Wishes;
 use paseo_protocol::{
@@ -16,6 +14,7 @@ use uuid::Uuid;
 use super::outbox::Outbox;
 use super::server_info::status;
 use super::{Daemon, describe_agent};
+use crate::adapters::files::same_folder;
 use crate::agents::AgentError;
 use crate::workspaces::OpenError;
 
@@ -82,11 +81,6 @@ pub async fn earlier(
             },
         }),
     ))
-}
-
-fn same_folder(a: &str, b: &str) -> bool {
-    let real = |path: &str| std::fs::canonicalize(path).unwrap_or_else(|_| Path::new(path).into());
-    a == b || real(a) == real(b)
 }
 
 #[derive(Debug, thiserror::Error)]

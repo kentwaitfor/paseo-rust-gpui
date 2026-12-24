@@ -50,6 +50,12 @@ pub fn write_private(path: &Path, text: &str) -> io::Result<()> {
     written
 }
 
+/// Whether two paths lead to the same folder.
+pub fn same_folder(a: &str, b: &str) -> bool {
+    let real = |path: &str| fs::canonicalize(path).unwrap_or_else(|_| path.into());
+    a == b || real(a) == real(b)
+}
+
 /// A folder that is deleted at the end of a test.
 #[cfg(test)]
 pub struct TestFolder(pub std::path::PathBuf);

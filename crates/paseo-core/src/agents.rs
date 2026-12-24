@@ -2,6 +2,8 @@
 
 mod catalog;
 mod change;
+mod family;
+mod names;
 mod permissions;
 mod settings;
 mod standing;
@@ -13,6 +15,7 @@ use crate::timeline::Metric;
 
 pub use catalog::{About, Catalog, Command, CommandKind, Earlier, Model, OwnModel, Thinking};
 pub use change::{Change, patch};
+pub use names::{NoAgent, is_full_id, named};
 pub use permissions::{Action, Answer, Request, RequestKind};
 pub use settings::{Choice, Setting};
 pub use standing::Standing;

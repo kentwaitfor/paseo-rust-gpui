@@ -8,6 +8,7 @@ use paseo_core::timeline::Item;
 use tokio::sync::MutexGuard;
 
 use super::{Agent, AgentError, Agents, Plan, check_folder, now};
+use crate::adapters::files::same_folder;
 use crate::providers::{Past, Search};
 
 /// How many conversations to look at for a search.
@@ -31,6 +32,8 @@ pub struct Import<'a> {
     session: String,
     past: Past,
     pub title: Option<String>,
+    /// The archived agent that has the conversation.
+    archived: Option<String>,
     _importing: MutexGuard<'a, ()>,
 }
 
@@ -114,14 +117,29 @@ impl Agents {
         check_folder(cwd).await?;
         let importing = self.importing.lock().await;
         let live: Vec<_> = self.live.read().await.values().cloned().collect();
+        let mut archived = None;
         for live in live {
             let agent = &live.state.lock().await.agent;
-            let same = agent.provider == provider && agent.session.id == session;
-            if same && agent.archived_at.is_some() {
-                return Err(AgentError::Archived(agent.id.clone()));
-            } else if same {
+            if agent.provider != provider || agent.session.id != session {
+                continue;
+            }
+            if agent.archived_at.is_none() {
                 return Err(AgentError::AlreadyImported(session.into()));
             }
+            archived = Some(agent.clone());
+        }
+        if let Some(agent) = archived {
+            if !same_folder(&agent.cwd, cwd) {
+                return Err(AgentError::OtherFolder(session.into()));
+            }
+            return Ok(Import {
+                provider: provider.into(),
+                session: session.into(),
+                past: Past::default(),
+                title: agent.title,
+                archived: Some(agent.id),
+                _importing: importing,
+            });
         }
         let past = known.past(session, cwd).await?;
         let past = past.ok_or_else(|| AgentError::NoImport(provider.into()))?;
@@ -135,16 +153,23 @@ impl Agents {
             session: session.into(),
             past,
             title,
+            archived: None,
             _importing: importing,
         })
     }
 
-    /// Makes an agent that goes on with a conversation. Returns it with the number of its rows.
+    /// Makes an agent that goes on with a conversation, or brings back the archived agent that
+    /// has it. Returns it with the number of its rows.
     pub async fn import(
         &self,
         import: Import<'_>,
         mut plan: Plan,
     ) -> Result<(Agent, usize), AgentError> {
+        if let Some(id) = &import.archived {
+            let live = self.find(id).await?;
+            let adapt = |agent: &mut Agent| agent.move_to(plan.workspace_id, plan.labels);
+            return live.bring_back_open(adapt).await;
+        }
         let now = now();
         plan.title = import.title;
         plan.provider.clone_from(&import.provider);

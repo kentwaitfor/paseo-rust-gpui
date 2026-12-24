@@ -85,6 +85,42 @@ impl Provider for Codex {
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(self.converse(opening))
     }
+
+    fn put_away<'a>(
+        &'a self,
+        session: &'a Session,
+        away: bool,
+    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+        Box::pin(async move {
+            let Some((server, _)) = Server::start(&self.launch, &[]).await? else {
+                return Ok(());
+            };
+            let done = archive(&server, &session.id, away).await;
+            server.close().await;
+            Ok(done?)
+        })
+    }
+}
+
+async fn archive(server: &Server, thread: &str, away: bool) -> Result<(), Refusal> {
+    let method = if away {
+        "thread/archive"
+    } else {
+        "thread/unarchive"
+    };
+    let about = json!({ "threadId": thread });
+    match server.ask(method, about.clone()).await {
+        // A thread that is not archived is fine, if Codex still has it.
+        Err(Refusal::Refused { message, code })
+            if !away && message.contains("no archived rollout found") =>
+        {
+            let there = server.ask("thread/read", about).await;
+            there
+                .map(drop)
+                .map_err(|_| Refusal::Refused { message, code })
+        }
+        asked => asked.map(drop),
+    }
 }
 
 /// An installed Codex. Its version is not known if it prints something new.

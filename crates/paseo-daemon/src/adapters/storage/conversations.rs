@@ -93,6 +93,15 @@ impl Conversations {
         })
     }
 
+    /// Deletes all that an agent said, and what its helpers said.
+    pub fn delete(&self, agent: &str) -> rusqlite::Result<()> {
+        self.database.write(|sql| {
+            // The tables of rows follow by themselves.
+            sql.execute("DELETE FROM timeline_scopes WHERE agent_id = ?", [agent])
+                .map(drop)
+        })
+    }
+
     /// Saves an entry that changed without a new row.
     pub fn update(&self, agent: &str, entry: &Entry) -> rusqlite::Result<()> {
         self.database.write(|sql| {

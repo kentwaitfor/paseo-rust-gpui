@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use paseo_core::agents::Agent;
 use paseo_protocol::{
     ActivityLogMessage, ActivityLogPayload, ActivityLogPayloadType, AgentUpdateMessage,
-    AgentUpdateMessagePayload, AgentUpdateMessagePayloadUpsert, CreationSnapshotWorkspace,
-    DaemonFrame, FetchAgentsResponseMessagePayloadEntriesItem as AgentEntry,
-    SessionEventSubscription as Event, SessionOutboundMessage, WorkspaceUpdateMessage,
-    WorkspaceUpdateMessagePayload, WorkspaceUpdateMessagePayloadUpsert,
+    AgentUpdateMessagePayload, AgentUpdateMessagePayloadRemove, AgentUpdateMessagePayloadUpsert,
+    CreationSnapshotWorkspace, DaemonFrame, FetchAgentsRequestMessageFilter,
+    FetchAgentsResponseMessagePayloadEntriesItem as AgentEntry, SessionEventSubscription as Event,
+    SessionOutboundMessage, WorkspaceUpdateMessage, WorkspaceUpdateMessagePayload,
+    WorkspaceUpdateMessagePayloadUpsert,
 };
 use tokio::sync::{Notify, mpsc};
 use uuid::Uuid;
@@ -53,12 +54,57 @@ struct Wanted {
     events: Vec<(String, Vec<Event>)>,
 }
 
-struct WantedAgents {
-    subscription: String,
+pub struct WantedAgents {
+    pub subscription: String,
     /// Agents in background workspaces are wanted too.
-    background: bool,
+    pub background: bool,
     /// The name of the count, if the client keeps a numbered copy.
-    count: Option<String>,
+    pub count: Option<String>,
+    pub filter: Option<FetchAgentsRequestMessageFilter>,
+    /// The agents that the client has, so that it only hears of the end of those. `None` if it
+    /// got only a part of the list.
+    pub held: Option<HashSet<String>>,
+}
+
+impl WantedAgents {
+    /// `None` if the client does not have the agent, so that its end is no news.
+    fn remove(&mut self, agent: &str, seq: Option<i64>) -> Option<DaemonFrame> {
+        if self.held.as_mut().is_some_and(|held| !held.remove(agent)) {
+            return None;
+        }
+        let remove = AgentUpdateMessagePayloadRemove {
+            subscription_id: Some(self.subscription.clone()),
+            kind: Default::default(),
+            agent_id: agent.into(),
+            generation: self.count.clone(),
+            seq: seq.filter(|_| self.count.is_some()),
+        };
+        let payload = AgentUpdateMessagePayload::Remove(Box::new(remove));
+        Some(agent_update(payload))
+    }
+
+    fn upsert(&mut self, entry: AgentEntry, seq: Option<i64>) -> DaemonFrame {
+        if let Some(held) = &mut self.held {
+            held.insert(entry.agent.id.clone());
+        }
+        let upsert = AgentUpdateMessagePayloadUpsert {
+            subscription_id: Some(self.subscription.clone()),
+            kind: Default::default(),
+            agent: entry.agent,
+            project: Some(entry.project),
+            generation: self.count.clone(),
+            seq,
+        };
+        agent_update(AgentUpdateMessagePayload::Upsert(Box::new(upsert)))
+    }
+}
+
+fn agent_update(payload: AgentUpdateMessagePayload) -> DaemonFrame {
+    let message = AgentUpdateMessage {
+        r#type: Default::default(),
+        payload,
+    };
+    session(SessionOutboundMessage::AgentUpdate(Box::new(message)))
 }
 
 struct WantedQueue {
@@ -161,12 +207,8 @@ impl Outbox {
         let _ = self.queue.send(Outgoing::List(Box::new(list), text)).await;
     }
 
-    pub fn follow_agents(&self, subscription: String, background: bool, count: Option<String>) {
-        self.wanted().agents.push(WantedAgents {
-            subscription,
-            background,
-            count,
-        });
+    pub fn follow_agents(&self, wanted: WantedAgents) {
+        self.wanted().agents.push(wanted);
     }
 
     pub fn follow_queue(&self, subscription: String, agent: String, told: u64) {
@@ -216,6 +258,13 @@ impl Outbox {
                 }
                 messages
             }
+            Update::Removed { agent, workspace } => {
+                let mut messages = self.removed(agent, daemon).await;
+                if let Some(workspace) = workspace {
+                    messages.extend(self.workspace(workspace, daemon).await);
+                }
+                messages
+            }
             Update::Workspace(id) => self.workspace(id, daemon).await,
             Update::Queue(agent) => self.queue(agent, daemon).await,
             Update::Stream(news) => {
@@ -240,46 +289,54 @@ impl Outbox {
     }
 
     async fn agent(&self, agent: &Agent, daemon: &Daemon) -> Vec<DaemonFrame> {
+        let (counted, plain) = {
+            let wanted = self.wanted();
+            let mut agents = wanted.agents.iter();
+            let counted = agents.clone().any(|one| one.count.is_some());
+            (counted, agents.any(|one| one.count.is_none()))
+        };
+        if !counted && !plain {
+            return vec![];
+        }
+        let place = agent.workspace_id.as_deref();
         let hidden = match &agent.workspace_id {
             Some(id) => daemon.workspaces.hidden().await.contains(id),
             None => false,
         };
-        let (counted, plain): (Vec<_>, Vec<_>) = {
-            let wanted = self.wanted();
-            let both = wanted.agents.iter();
-            let both = both.filter(|one| one.background || !hidden);
-            both.map(|one| (one.subscription.clone(), one.count.clone()))
-                .partition(|(_, count)| count.is_some())
-        };
-        let message = |id, entry: &AgentEntry, seq: Option<i64>, count| {
-            let upsert = AgentUpdateMessagePayloadUpsert {
-                subscription_id: Some(id),
-                kind: Default::default(),
-                agent: entry.agent.clone(),
-                project: Some(entry.project.clone()),
-                generation: count,
-                seq,
-            };
-            session(SessionOutboundMessage::AgentUpdate(Box::new(
-                AgentUpdateMessage {
-                    r#type: Default::default(),
-                    payload: AgentUpdateMessagePayload::Upsert(Box::new(upsert)),
-                },
-            )))
+        let placed = daemon.workspaces.has(place).await;
+        let entry = agent_requests::entry(daemon, agent).await;
+        // The numbered list has the agent as it is now, which can be newer than this update.
+        let (numbered, seq) = match counted {
+            true => daemon.lists.agent(daemon, &agent.id).await,
+            false => (None, 0),
         };
         let mut messages = vec![];
-        if !plain.is_empty() {
-            let entry = agent_requests::entry(daemon, agent).await;
-            let plain = plain.into_iter();
-            messages.extend(plain.map(|(id, count)| message(id, &entry, None, count)));
-        }
-        if !counted.is_empty()
-            && let Some((entry, seq)) = daemon.lists.agent(daemon, &agent.id).await
-        {
-            let counted = counted.into_iter();
-            messages.extend(counted.map(|(id, count)| message(id, &entry, Some(seq), count)));
+        for one in &mut self.wanted().agents {
+            let seen = one.background || !hidden;
+            messages.extend(if one.count.is_some() {
+                match numbered.clone().filter(|_| seen) {
+                    Some(entry) => Some(one.upsert(entry, Some(seq))),
+                    None => one.remove(&agent.id, Some(seq)),
+                }
+            } else {
+                let filter = one.filter.as_ref();
+                if seen && placed && agent_requests::fits(daemon, filter, agent) {
+                    Some(one.upsert(entry.clone(), None))
+                } else {
+                    one.remove(&agent.id, None)
+                }
+            });
         }
         messages
+    }
+
+    async fn removed(&self, agent: &str, daemon: &Daemon) -> Vec<DaemonFrame> {
+        let (_, seq) = daemon.lists.agent(daemon, agent).await;
+        let mut wanted = self.wanted();
+        let agents = wanted.agents.iter_mut();
+        agents
+            .filter_map(|one| one.remove(agent, Some(seq)))
+            .collect()
     }
 
     async fn queue(&self, agent: &str, daemon: &Daemon) -> Vec<DaemonFrame> {

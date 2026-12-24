@@ -1,9 +1,10 @@
 //! Answers to requests about agents.
 
+use std::path::Path;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use paseo_core::agents::{Agent, Config, Plan, title_from};
+use paseo_core::agents::{Agent, Config, NoAgent, Plan, title_from};
 use paseo_core::timeline::Part;
 use paseo_core::workspaces::Wishes;
 use paseo_protocol::{
@@ -22,7 +23,7 @@ use paseo_protocol::{
     FetchAgentTimelineResponseMessagePayloadDirection as Direction,
     FetchAgentTimelineResponseMessagePayloadProjection,
     FetchAgentTimelineResponseMessagePayloadWindow, FetchAgentsRequestMessage,
-    FetchAgentsRequestMessageFilter, FetchAgentsRequestMessageOrder, FetchAgentsResponseMessage,
+    FetchAgentsRequestMessageFilter, FetchAgentsRequestMessageOrder,
     FetchAgentsResponseMessagePayload, FetchAgentsResponseMessagePayloadEntriesItem,
     FetchAgentsResponseMessagePayloadPageInfo, SendAgentMessageRequest,
     SendAgentMessageResponseMessage, SendAgentMessageResponseMessagePayload,
@@ -38,7 +39,7 @@ use super::describe_agent;
 use super::order::{CursorError, Sorting};
 use super::outbox::{Outbox, placement};
 use super::{Daemon, describe_agent as describe};
-use crate::agents::{When, failure};
+use crate::agents::{AgentError, When, failure};
 
 /// Entries in a page when the client does not say.
 const PAGE: usize = 200;
@@ -73,7 +74,7 @@ pub async fn list(
     daemon: &Daemon,
     request: FetchAgentsRequestMessage,
     subscription: Option<String>,
-) -> Result<SessionOutboundMessage, ListError> {
+) -> Result<FetchAgentsResponseMessagePayload, ListError> {
     let filter = request.filter.as_ref();
     let sort = request.sort.clone().unwrap_or_default();
     let sorted = !sort.is_empty();
@@ -99,18 +100,13 @@ pub async fn list(
             filter.is_some_and(|f| f.thinking_option_id.is_some()),
             "list agents by how they think",
         ),
-        (
-            filter.is_some_and(|f| f.archived_only == Some(true)),
-            "archive agents",
-        ),
     ])?;
-    let mut agents = {
-        let archived = filter.and_then(|filter| filter.include_archived);
-        daemon.agents.all(archived == Some(true)).await
-    };
-    if let Some(filter) = filter {
-        agents.retain(|agent| wanted(filter, agent));
-    }
+    let places = daemon.workspaces.all().await;
+    let mut agents = daemon.agents.all(true).await;
+    agents.retain(|agent| {
+        let workspace = agent.workspace_id.as_ref();
+        workspace.is_some_and(|id| places.contains(id)) && fits(daemon, filter, agent)
+    });
     if request.scope.is_some() {
         agents = active(daemon, agents).await;
     }
@@ -138,23 +134,18 @@ pub async fn list(
     for agent in agents.iter().take(limit) {
         entries.push(entry(daemon, agent).await);
     }
-    Ok(SessionOutboundMessage::FetchAgentsResponse(Box::new(
-        FetchAgentsResponseMessage {
-            r#type: Default::default(),
-            payload: FetchAgentsResponseMessagePayload {
-                request_id: request.request_id,
-                subscription_id: subscription.map(Some),
-                page_info: FetchAgentsResponseMessagePayloadPageInfo {
-                    next_cursor,
-                    prev_cursor: None,
-                    has_more,
-                    total_count: i64::try_from(total).ok(),
-                },
-                entries,
-                sync: None,
-            },
+    Ok(FetchAgentsResponseMessagePayload {
+        request_id: request.request_id,
+        subscription_id: subscription.map(Some),
+        page_info: FetchAgentsResponseMessagePayloadPageInfo {
+            next_cursor,
+            prev_cursor: None,
+            has_more,
+            total_count: i64::try_from(total).ok(),
         },
-    )))
+        entries,
+        sync: None,
+    })
 }
 
 /// An agent in a list.
@@ -195,7 +186,28 @@ pub async fn active(daemon: &Daemon, mut agents: Vec<Agent>) -> Vec<Agent> {
     agents
 }
 
-fn wanted(filter: &FetchAgentsRequestMessageFilter, agent: &Agent) -> bool {
+/// Whether a client with this filter wants the agent, wherever that is.
+pub fn fits(
+    daemon: &Daemon,
+    filter: Option<&FetchAgentsRequestMessageFilter>,
+    agent: &Agent,
+) -> bool {
+    let archived = agent.archived_at.is_some();
+    let Some(filter) = filter else {
+        return !agent.hidden && !archived;
+    };
+    let kept = match filter.archived_only {
+        Some(true) => archived,
+        _ => !archived || filter.include_archived == Some(true),
+    };
+    !agent.hidden && kept && wanted(daemon, filter, agent)
+}
+
+fn wanted(daemon: &Daemon, filter: &FetchAgentsRequestMessageFilter, agent: &Agent) -> bool {
+    let within = |folder: &String| {
+        let folder = folder.trim();
+        folder.is_empty() || Path::new(&agent.cwd).starts_with(daemon.workspaces.absolute(folder))
+    };
     let labels = filter.labels.iter().flatten();
     let mut labels = labels.map(|(name, value)| (agent.labels.get(name), value));
     let status = describe::agent(agent).status;
@@ -204,7 +216,8 @@ fn wanted(filter: &FetchAgentsRequestMessageFilter, agent: &Agent) -> bool {
             .workspace_id
             .as_ref()
             .is_none_or(|id| agent.workspace_id.as_ref() == Some(id))
-        && filter.cwd.as_ref().is_none_or(|cwd| &agent.cwd == cwd)
+        && filter.cwd.as_ref().is_none_or(within)
+        && !(filter.exclude_subagents == Some(true) && agent.parent().is_some())
         && filter
             .statuses
             .as_ref()
@@ -525,10 +538,14 @@ pub async fn send(
         Some(AgentActiveTurnBehavior::Interrupt) | None => When::Instead,
     };
     let message = request.message_id.as_deref();
-    let sent = daemon
-        .agents
-        .send(&request.agent_id, &request.text, message, when)
-        .await;
+    let agents = &daemon.agents;
+    let (agent_id, sent) = match agents.named(&request.agent_id).await {
+        Ok(id) => {
+            let sent = agents.send(&id, &request.text, message, when).await;
+            (id, sent)
+        }
+        Err(error) => (request.agent_id, Err(error)),
+    };
     let (queued, error) = match sent {
         Ok(queued) => (queued, None),
         Err(error) => (None, Some(error.to_string())),
@@ -539,7 +556,7 @@ pub async fn send(
             r#type: Default::default(),
             payload: SendAgentMessageResponseMessagePayload {
                 request_id: request.request_id,
-                agent_id: request.agent_id,
+                agent_id,
                 accepted: error.is_none(),
                 delivery_status: queued.map(|_| Default::default()),
                 message_id: queued.map(|queued| queued.message_id.clone()),
@@ -605,26 +622,30 @@ pub async fn finish(daemon: &Daemon, request: WaitForFinishRequest) -> SessionOu
         .and_then(|limit| u64::try_from(limit).ok())
         .filter(|limit| *limit > 0)
         .map(Duration::from_millis);
-    let (status, last, error, last_message) =
-        match daemon.agents.finish(&request.agent_id, limit).await {
-            Err(error) => (Status::Error, None, Some(error.to_string()), None),
-            Ok(finish) => {
-                let failed = failure(&finish.agent).filter(|_| !finish.timed_out);
-                let status = match &failed {
-                    _ if finish.timed_out => Status::Timeout,
-                    _ if !finish.agent.requests().is_empty() => Status::Permission,
-                    Some(_) => Status::Error,
-                    None => Status::Idle,
-                };
-                let message = finish.last_message.filter(|_| !finish.timed_out);
-                (
-                    status,
-                    Some(describe::agent(&finish.agent)),
-                    failed,
-                    message,
-                )
-            }
-        };
+    let agents = &daemon.agents;
+    let finished = match agents.named(&request.agent_id).await {
+        Ok(id) => agents.finish(&id, limit).await,
+        Err(error) => Err(error),
+    };
+    let (status, last, error, last_message) = match finished {
+        Err(error) => (Status::Error, None, Some(error.to_string()), None),
+        Ok(finish) => {
+            let failed = failure(&finish.agent).filter(|_| !finish.timed_out);
+            let status = match &failed {
+                _ if finish.timed_out => Status::Timeout,
+                _ if !finish.agent.requests().is_empty() => Status::Permission,
+                Some(_) => Status::Error,
+                None => Status::Idle,
+            };
+            let message = finish.last_message.filter(|_| !finish.timed_out);
+            (
+                status,
+                Some(describe::agent(&finish.agent)),
+                failed,
+                message,
+            )
+        }
+    };
     SessionOutboundMessage::WaitForFinishResponse(Box::new(WaitForFinishResponseMessage {
         r#type: Default::default(),
         payload: WaitForFinishResponseMessagePayload {
@@ -638,12 +659,21 @@ pub async fn finish(daemon: &Daemon, request: WaitForFinishRequest) -> SessionOu
 }
 
 pub async fn fetch(daemon: &Daemon, request: FetchAgentRequestMessage) -> SessionOutboundMessage {
-    let (agent, project, error) = match daemon.agents.get(&request.agent_id).await {
+    let agents = &daemon.agents;
+    let found = match agents.named(&request.agent_id).await {
+        Ok(id) => agents.get(&id).await,
+        Err(error) => Err(error),
+    };
+    let (agent, project, error) = match found {
         Ok(agent) => {
             let place = placement(&daemon.workspaces, agent.workspace_id.as_deref()).await;
             (Some(describe::agent(&agent)), Some(place), None)
         }
-        Err(error) => (None, None, Some(error.to_string())),
+        // An unknown agent is no error here. Clients say in their own words that there is none.
+        Err(AgentError::NotFound(_) | AgentError::Unnamed(NoAgent::Unknown(_))) => {
+            (None, Some(None), None)
+        }
+        Err(error) => (None, Some(None), Some(error.to_string())),
     };
     SessionOutboundMessage::FetchAgentResponse(Box::new(FetchAgentResponseMessage {
         r#type: Default::default(),

@@ -195,6 +195,15 @@ pub trait Provider: Send + Sync {
     ) -> BoxFuture<'a, Result<Option<Past>, ProviderError>> {
         Box::pin(async { Ok(None) })
     }
+
+    /// Puts a closed conversation away in the provider's own lists, or brings it back.
+    fn put_away<'a>(
+        &'a self,
+        _session: &'a Session,
+        _away: bool,
+    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// Controls an open conversation. Dropping it ends the provider's process or task at once.

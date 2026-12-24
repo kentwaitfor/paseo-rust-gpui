@@ -3,7 +3,7 @@
 //! These are answered by the connection itself, between two updates. So the answer has everything
 //! that was told before it, and what comes after it is news to the client.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use paseo_core::copies::{Tracked, Update, Whole};
 use paseo_core::workspaces::ProjectKind;
@@ -34,7 +34,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use super::agent_requests::ListError;
-use super::outbox::Outbox;
+use super::outbox::{Outbox, WantedAgents};
 use super::{Daemon, agent_requests, describe, describe_agent, requests};
 use crate::adapters::storage::Listed;
 use crate::agents::AgentError;
@@ -136,16 +136,22 @@ impl Lists {
         }
     }
 
-    /// An agent as it is now, and the number of its last change.
+    /// An agent as it is now, and the number of its last change. `None` if the list does not have
+    /// it any more.
     ///
     /// The list is locked while the agent is read, so that an older state never gets a newer
     /// number.
-    pub async fn agent(&self, daemon: &Daemon, id: &str) -> Option<(Agent, i64)> {
+    pub async fn agent(&self, daemon: &Daemon, id: &str) -> (Option<Agent>, i64) {
         let mut agents = self.agents.lock().await;
-        let agent = daemon.agents.get(id).await.ok()?;
-        let entry = agent_requests::entry(daemon, &agent).await;
-        let seq = agents.set(id, entry.clone());
-        Some((entry, number(seq)))
+        if let Ok(agent) = daemon.agents.get(id).await
+            && agent_requests::fits(daemon, None, &agent)
+            && daemon.workspaces.has(agent.workspace_id.as_deref()).await
+        {
+            let entry = agent_requests::entry(daemon, &agent).await;
+            let seq = agents.set(id, entry.clone());
+            return (Some(entry), number(seq));
+        }
+        (None, number(agents.remove(id)))
     }
 
     pub async fn workspace(&self, daemon: &Daemon, id: &str) -> Option<(Workspace, i64)> {
@@ -228,14 +234,38 @@ pub async fn answer(
             let background = agent_requests::background(&request);
             let count = request.sync.as_ref();
             let count = count.map(|_| daemon.lists.count(background));
-            let answered = match request.sync.clone() {
-                Some(sync) => agents(daemon, *request, id.clone(), &sync).await,
-                None => agent_requests::list(daemon, *request, id.clone()).await,
-            }?;
-            if let Some(id) = id {
-                outbox.follow_agents(id, background, count);
+            let filter = request.filter.clone();
+            let (answered, held) = match request.sync.clone() {
+                Some(sync) => {
+                    let (payload, held) = agents(daemon, *request, id.clone(), &sync).await?;
+                    (payload, Some(held))
+                }
+                None => {
+                    let page = request.page.as_ref();
+                    let later = page.is_some_and(|page| page.cursor.is_some());
+                    let payload = agent_requests::list(daemon, *request, id.clone()).await?;
+                    let whole = !later && !payload.page_info.has_more;
+                    let entries = payload.entries.iter();
+                    let held = whole.then(|| entries.map(|one| one.agent.id.clone()).collect());
+                    (payload, held)
+                }
+            };
+            if let Some(subscription) = id {
+                outbox.follow_agents(WantedAgents {
+                    subscription,
+                    background,
+                    count,
+                    filter,
+                    held,
+                });
             }
-            Ok(answered)
+            let message = FetchAgentsResponseMessage {
+                r#type: Default::default(),
+                payload: answered,
+            };
+            Ok(SessionOutboundMessage::FetchAgentsResponse(Box::new(
+                message,
+            )))
         }
         List::Workspaces(request) => {
             let wanted = request.subscribe.as_ref();
@@ -272,12 +302,13 @@ pub async fn answer(
     }
 }
 
+/// Returns the ids of all agents that the client has then, too.
 async fn agents(
     daemon: &Daemon,
     request: FetchAgentsRequestMessage,
     subscription: Option<String>,
     sync: &FetchAgentsRequestMessageSync,
-) -> Result<SessionOutboundMessage, ListError> {
+) -> Result<(FetchAgentsResponseMessagePayload, HashSet<String>), ListError> {
     if request.scope != Some(FetchAgentsRequestMessageScope::Active) || request.filter.is_some() {
         let need = "Sequenced agent directory reads require scope=active and no filter.";
         return Err(ListError::Invalid(need));
@@ -285,23 +316,29 @@ async fn agents(
     let background = agent_requests::background(&request);
     let lists = &daemon.lists;
     let mut tracked = lists.agents.lock().await;
+    let hidden = daemon.workspaces.hidden().await;
+    let seen = |entry: &Agent| {
+        let workspace = entry.agent.workspace_id.as_ref();
+        background || !workspace.is_some_and(|id| hidden.contains(id))
+    };
+    let mut held = HashSet::new();
     let mut entries = vec![];
     for agent in agent_requests::active(daemon, daemon.agents.all(false).await).await {
         let entry = agent_requests::entry(daemon, &agent).await;
+        if seen(&entry) {
+            held.insert(agent.id.clone());
+        }
         entries.push((agent.id, entry));
     }
     tracked.set_all(entries);
     let update = tracked.read(lists.after(sync, background));
     drop(tracked);
     let meta = lists.meta(&update, background);
-    let hidden = daemon.workspaces.hidden().await;
-    let entries = update.entries.into_iter().filter_map(|(seq, mut entry)| {
-        let workspace = entry.agent.workspace_id.as_ref();
-        if !background && workspace.is_some_and(|id| hidden.contains(id)) {
-            return None;
-        }
+    let entries = update.entries.into_iter();
+    let entries = entries.filter(|(_, entry)| seen(entry));
+    let entries = entries.map(|(seq, mut entry)| {
         entry.sync_seq = Some(number(seq));
-        Some(entry)
+        entry
     });
     let payload = FetchAgentsResponseMessagePayload {
         request_id: request.request_id,
@@ -315,13 +352,7 @@ async fn agents(
         },
         sync: Some(meta),
     };
-    let message = FetchAgentsResponseMessage {
-        r#type: Default::default(),
-        payload,
-    };
-    Ok(SessionOutboundMessage::FetchAgentsResponse(Box::new(
-        message,
-    )))
+    Ok((payload, held))
 }
 
 async fn workspaces(
@@ -842,5 +873,75 @@ mod tests {
             json!({ "a": "current", "b": "behind" })
         );
         assert!(answer["agents"].get("a").is_some() && answer["agents"].get("b").is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_hears_once_that_an_agent_it_has_is_gone() {
+        let folder = TestFolder::new();
+        let daemon = daemon(&folder).await;
+        for id in ["a", "b"] {
+            agent(&daemon, &folder, id).await;
+        }
+        let mut client = Client::new(&daemon);
+        let list = |name: &str, mut extra: Value| {
+            extra["type"] = "fetch_agents_request".into();
+            extra["requestId"] = "1".into();
+            extra["subscribe"] = json!({ "subscriptionId": name });
+            extra
+        };
+        client.ask(&daemon, list("plain", json!({}))).await;
+        client
+            .ask(
+                &daemon,
+                list("all", json!({ "filter": { "includeArchived": true } })),
+            )
+            .await;
+        client
+            .ask(&daemon, list("part", json!({ "page": { "limit": 1 } })))
+            .await;
+        let numbered = json!({ "scope": "active", "sync": {} });
+        let found = client.ask(&daemon, list("numbered", numbered)).await;
+        let head = found["sync"]["headSeq"].as_i64().unwrap();
+        let named = json!({ "filter": { "labels": { "area": "docs" } } });
+        assert_eq!(
+            client.ask(&daemon, list("labelled", named)).await["entries"],
+            json!([])
+        );
+
+        daemon.agents.archive("a").await.unwrap();
+        daemon.agents.announce("a").await.unwrap();
+        daemon.agents.delete("b").await.unwrap();
+        let mut gone: HashMap<String, Vec<String>> = HashMap::new();
+        let mut last = head;
+        for message in client.hear(&daemon).await {
+            let news = &message["payload"];
+            if news["kind"] != "remove" {
+                continue;
+            }
+            let subscription = news["subscriptionId"].as_str().unwrap().to_owned();
+            let agent = news["agentId"].as_str().unwrap().to_owned();
+            if subscription == "numbered" {
+                last += 1;
+                assert_eq!(news["seq"], last);
+            }
+            gone.entry(subscription).or_default().push(agent);
+        }
+        let part = gone.remove("part").unwrap();
+        assert!(part.contains(&"a".into()) && part.contains(&"b".into()));
+        let want = [
+            ("all", vec!["b"]),
+            ("numbered", vec!["a", "b"]),
+            ("plain", vec!["a", "b"]),
+        ];
+        let want = want.map(|(name, ids)| {
+            let ids = ids.into_iter().map(str::to_owned).collect();
+            (name.to_owned(), ids)
+        });
+        assert_eq!(gone, HashMap::from(want));
+
+        let archived = json!({ "filter": { "archivedOnly": true } });
+        let found = client.ask(&daemon, list("archived", archived)).await;
+        assert_eq!(found["entries"][0]["agent"]["id"], "a");
+        assert_eq!(found["entries"].as_array().unwrap().len(), 1);
     }
 }

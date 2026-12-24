@@ -8,6 +8,11 @@ use paseo_core::timeline::{Item, Metric};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Update {
     Agent(Box<Agent>),
+    /// The agent with this id was deleted.
+    Removed {
+        agent: String,
+        workspace: Option<String>,
+    },
     Stream(Box<Stream>),
     /// The workspace with this id was opened, or its repository changed.
     Workspace(String),

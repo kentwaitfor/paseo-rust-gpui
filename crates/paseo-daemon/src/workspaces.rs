@@ -208,6 +208,20 @@ impl Directory {
             .collect()
     }
 
+    /// Whether an agent in this workspace has a place in lists. It has none after its workspace or
+    /// the project of that was deleted.
+    pub async fn has(&self, workspace: Option<&str>) -> bool {
+        let Some(id) = workspace else { return false };
+        placed(&*self.known.lock().await).any(|known| known == id)
+    }
+
+    /// The ids of all workspaces that [`Directory::has`].
+    pub async fn all(&self) -> HashSet<String> {
+        placed(&*self.known.lock().await)
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// The ids of the workspaces that only show when a client asks for them.
     pub async fn hidden(&self) -> HashSet<String> {
         let known = self.known.lock().await;
@@ -280,6 +294,14 @@ impl Directory {
         }
         plain.to_string_lossy().into_owned()
     }
+}
+
+fn placed(known: &Workspaces) -> impl Iterator<Item = &str> {
+    let whole = known.workspaces.iter().filter(|workspace| {
+        let project = workspace.project_id.as_deref();
+        project.is_none_or(|id| known.project(id).is_some())
+    });
+    whole.map(|workspace| &*workspace.workspace_id)
 }
 
 fn real_path(path: &str) -> String {

@@ -171,6 +171,13 @@ impl Waiting {
         )
     }
 
+    /// Drops every message for an agent.
+    pub fn clear(&self, agent: &str) -> rusqlite::Result<()> {
+        let all = "DELETE FROM agent_message_queue_items WHERE recipient_id = ?";
+        self.database
+            .write(|sql| sql.execute(all, [agent]).map(drop))
+    }
+
     fn each(
         &self,
         agent: &str,
@@ -220,5 +227,8 @@ mod tests {
         assert_eq!(waiting.all().unwrap()["x"], want);
         waiting.add("x", &message("d"), "now").unwrap();
         assert_eq!(waiting.all().unwrap()["x"].len(), 3);
+        waiting.add("y", &message("a"), "now").unwrap();
+        waiting.clear("x").unwrap();
+        assert_eq!(waiting.all().unwrap().keys().collect::<Vec<_>>(), ["y"]);
     }
 }
