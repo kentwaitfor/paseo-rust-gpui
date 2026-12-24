@@ -28,7 +28,7 @@ pub fn providers(
         changes.insert(id, change);
     }
     if development {
-        providers.insert(mock::ID.into(), Arc::new(mock::Mock));
+        providers.insert(mock::ID.into(), Arc::new(mock::Mock::default()));
     }
     for (id, own) in settings {
         let Some(base) = own.extends.clone() else {

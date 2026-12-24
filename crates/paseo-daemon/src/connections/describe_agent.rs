@@ -3,7 +3,7 @@
 use paseo_core::agents::{
     Agent, Capabilities, Going, Mode, Outcome, Reason, Setting, Status, Usage, Visibility, notices,
 };
-use paseo_core::timeline::{Entry, Metric};
+use paseo_core::timeline::{Entry, Metric, epoch_for};
 use paseo_protocol::{
     AgentAttentionRequiredMessage, AgentAttentionRequiredMessagePayload,
     AgentAttentionRequiredMessagePayloadNotification,
@@ -312,6 +312,7 @@ pub fn event(
 pub fn stream(
     news: &Stream,
     subscription: Option<String>,
+    rewinds: bool,
 ) -> serde_json::Result<AgentStreamMessage> {
     let provider = news.provider.clone();
     let turn_id = news.turn.clone();
@@ -331,8 +332,14 @@ pub fn stream(
                 provider,
             }))
         }
-        News::Row { item, seq, epoch } => {
-            place = (i64::try_from(*seq).ok(), Some(epoch.clone()));
+        News::Row {
+            item,
+            seq,
+            epoch,
+            retirements,
+        } => {
+            let epoch = epoch_for(epoch, *retirements, rewinds);
+            place = (i64::try_from(*seq).ok(), Some(epoch));
             AgentStreamEventPayload::Timeline(Box::new(AgentStreamEventPayloadTimeline {
                 r#type: Default::default(),
                 provider,

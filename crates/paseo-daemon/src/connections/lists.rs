@@ -655,7 +655,8 @@ async fn timelines(
             };
             let current = daemon.agents.look(&id, |agent, history| {
                 let last = number(history.next_seq() - 1);
-                let current = (&cursor.epoch, cursor.seq) == (&history.epoch, last);
+                let current =
+                    (&cursor.epoch, cursor.seq) == (&history.epoch_for(outbox.form.rewinds), last);
                 // As in Paseo, a closed agent is not compared, so the client reads it again.
                 let open = agent.status() != Status::Closed;
                 (open && current).then(|| describe_agent::agent(agent))
@@ -730,7 +731,7 @@ pub(super) mod tests {
 
     pub async fn daemon(folder: &TestFolder) -> Daemon {
         let updates = Arc::new(Updates::default());
-        let mock: Arc<dyn Provider> = Arc::new(Mock);
+        let mock: Arc<dyn Provider> = Arc::new(Mock::default());
         let storage = Storage::open(&folder.0).unwrap();
         let agents = Agents::load(
             indexmap::IndexMap::from([("mock".to_owned(), mock)]),

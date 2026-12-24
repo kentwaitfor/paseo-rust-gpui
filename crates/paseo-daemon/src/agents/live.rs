@@ -1,6 +1,8 @@
 //! One agent with an open conversation: its turns, the messages that wait for them, and what the
 //! provider sends.
 
+mod rewind;
+
 use crate::adapters::uploads::Words;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError};
@@ -28,6 +30,8 @@ use super::{
 use crate::adapters::storage::{Listed, ReceiptState, Storage, WAITING_LIMIT, WaitingMessage};
 use crate::providers::{Changed, Event, Handle, Opened, Opening, Provider, ProviderError, What};
 use crate::updates::{News, Notice, Stream, Update, Updates};
+
+pub use rewind::RewindError;
 
 /// How long a provider may take to answer that a turn has to stop.
 const STOP_ANSWER_LIMIT: Duration = Duration::from_secs(30);
@@ -187,6 +191,13 @@ impl Live {
         if let Some(handle) = self.handle() {
             return Ok(handle);
         }
+        let handle = self.connect_again().await?;
+        self.judge_open_rewind(&*handle).await;
+        Ok(handle)
+    }
+
+    /// Opens the provider's conversation again. Only called with the lane held.
+    async fn connect_again(self: &Arc<Self>) -> Result<Arc<dyn Handle>, AgentError> {
         let mut agent = self.state.lock().await.agent.clone();
         let provider = self
             .providers
@@ -969,6 +980,7 @@ impl Live {
     /// Starts a turn. Only called with the lane held and no turn running.
     async fn start(self: &Arc<Self>, messages: &[Message]) -> Result<(), AgentError> {
         let handle = self.open_for_message().await?;
+        let settled = self.settle_rewind(None).await;
         let turn = Uuid::new_v4().to_string();
         let (prompt, rows) = together(messages);
         {
@@ -983,6 +995,7 @@ impl Live {
             state.publish_agent();
         }
         let given = async {
+            settled?;
             for message in messages {
                 self.note(message, ReceiptState::Pending).await?;
             }
@@ -1119,6 +1132,9 @@ impl Live {
             };
             match what {
                 What::Item(item) => self.state.lock().await.group(item, turn),
+                What::Named { messages, name } => {
+                    self.state.lock().await.name_messages(&messages, &name);
+                }
                 What::Began => {
                     let mut state = self.state.lock().await;
                     let at = now();
@@ -1455,14 +1471,43 @@ impl State {
                 return;
             }
         };
+        if history.is_retired(&item, turn) {
+            return;
+        }
         let added = history.append(&provider, item.clone(), turn, &at);
         if let Err(error) = storage.conversations.add(&agent, &added, &item) {
             // Clients still get the row, so the user sees it until the daemon stops.
             tracing::error!(%error, agent, "a row was not saved");
         }
         let seq = added.seq;
-        let epoch = history.epoch.clone();
-        self.publish_news(turn, at, News::Row { item, seq, epoch });
+        let news = News::Row {
+            item,
+            seq,
+            epoch: history.epoch.clone(),
+            retirements: history.retirements(),
+        };
+        self.publish_news(turn, at, news);
+    }
+
+    /// Notes what the provider calls messages that it got as one.
+    fn name_messages(&mut self, messages: &[String], name: &str) {
+        let agent = self.agent.id.clone();
+        let storage = Arc::clone(&self.storage);
+        let history = match self.history() {
+            Ok(history) => history,
+            Err(error) => {
+                tracing::error!(%error, agent, "a message was not named");
+                return;
+            }
+        };
+        for message in messages {
+            let Some(entry) = history.name_message(message, name) else {
+                continue;
+            };
+            if let Err(error) = storage.conversations.update(&agent, entry) {
+                tracing::error!(%error, agent, "the name of a message was not saved");
+            }
+        }
     }
 
     fn end(&mut self, turn: &str, outcome: Outcome) {

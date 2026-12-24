@@ -43,6 +43,10 @@ pub struct Form {
     pub projectless: bool,
     /// Knows these kinds of rows in a conversation.
     pub rows: Rows,
+    /// Knows that a conversation can lose its end.
+    pub rewinds: bool,
+    /// Reads a conversation again when its numbering is a new one.
+    pub replacements: bool,
     /// Is from before version 0.8, when subscriptions had no names yet.
     pub old: Option<Old>,
 }
@@ -524,7 +528,8 @@ mod tests {
 
     #[tokio::test]
     async fn each_set_of_levels_is_named_once() {
-        let entries = vec![entry("mock", Mock.about(), Mock.catalog("/").await)];
+        let mock = Mock::default();
+        let entries = vec![entry("mock", mock.about(), mock.catalog("/").await)];
         let form = Form {
             compact: true,
             references: true,
