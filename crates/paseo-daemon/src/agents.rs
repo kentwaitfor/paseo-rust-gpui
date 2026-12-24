@@ -8,6 +8,7 @@ mod keeping;
 mod live;
 mod restart;
 
+pub use import::Resumption;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
