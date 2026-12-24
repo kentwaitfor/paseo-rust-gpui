@@ -10,5 +10,6 @@ pub mod log_file;
 pub mod machine;
 pub mod mock;
 pub mod owner_socket;
+pub mod program;
 pub mod registry;
 pub mod storage;

@@ -1,0 +1,227 @@
+//! A provider's program that is talked to over stdin and stdout, one JSON message a line.
+
+use std::collections::VecDeque;
+use std::io::ErrorKind;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rustix::process::Pid;
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::sync::mpsc;
+
+use super::child::{ProcessGroup, Refusal, Replies, lock};
+use crate::providers::ProviderError;
+
+/// About the daemon and the program that started it. An agent must not take them for its own.
+const FOREIGN: [&str; 8] = [
+    "PASEO_NODE_ENV",
+    "PASEO_DESKTOP_MANAGED",
+    "PASEO_SUPERVISED",
+    "ELECTRON_RUN_AS_NODE",
+    "ELECTRON_NO_ATTACH_CONSOLE",
+    "ESBUILD_BINARY_PATH",
+    "CLAUDECODE",
+    "CLAUDE_CODE_SSE_PORT",
+];
+
+/// A program without the daemon's own variables.
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut command = Command::new(program);
+    for name in FOREIGN {
+        command.env_remove(name);
+    }
+    command
+}
+
+/// `None` if the program is not installed. `name` is what people call it.
+pub fn installed<T>(name: &str, started: std::io::Result<T>) -> Result<Option<T>, ProviderError> {
+    match started {
+        Ok(started) => Ok(Some(started)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(ProviderError(format!("{name} cannot start: {error}"))),
+    }
+}
+
+/// What one line of the program means.
+pub enum Line<T> {
+    /// The answer to the request with this number.
+    Reply(u64, Result<Value, Refusal>),
+    News(T),
+    Unknown,
+}
+
+/// How a program's messages are read.
+pub struct Language<T> {
+    /// What people call the program.
+    pub name: &'static str,
+    pub read: fn(Value) -> Line<T>,
+    /// The last message, with the reason why the program ended.
+    pub ended: fn(String) -> T,
+}
+
+/// A running program. Dropping it ends the program and everything it started.
+pub struct Program {
+    outgoing: Mutex<Option<mpsc::UnboundedSender<String>>>,
+    replies: Arc<Replies>,
+    group: Arc<ProcessGroup>,
+}
+
+impl Program {
+    /// `None` if the program is not installed.
+    pub fn start<T: Send + 'static>(
+        mut command: Command,
+        language: Language<T>,
+    ) -> Result<Option<(Self, mpsc::UnboundedReceiver<T>)>, ProviderError> {
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command.kill_on_drop(true).process_group(0);
+        let name = language.name;
+        let Some(mut child) = installed(name, command.spawn())? else {
+            return Ok(None);
+        };
+        let id = child.id().and_then(|id| Pid::from_raw(id.cast_signed()));
+        let parts = (
+            id,
+            child.stdin.take(),
+            child.stdout.take(),
+            child.stderr.take(),
+        );
+        let (Some(id), Some(stdin), Some(stdout), Some(stderr)) = parts else {
+            return Err(ProviderError(format!("{name} ended at once")));
+        };
+        let (outgoing, lines) = mpsc::unbounded_channel();
+        let (sender, incoming) = mpsc::unbounded_channel();
+        let program = Self {
+            outgoing: Mutex::new(Some(outgoing)),
+            replies: Arc::default(),
+            group: Arc::new(ProcessGroup::new(id)),
+        };
+        tokio::spawn(write_lines(stdin, lines));
+        let errors = tokio::spawn(last_words(name, stderr));
+        let (replies, group) = (Arc::clone(&program.replies), Arc::clone(&program.group));
+        tokio::spawn(async move {
+            read_lines(stdout, &language, &replies, &sender).await;
+            // Its commands are found through it, so they are looked up while it can still be there.
+            group.note_descendants();
+            let why = reason(name, child, errors.await.unwrap_or_default()).await;
+            replies.close();
+            group.wait_until_gone(Duration::ZERO).await;
+            // Nobody listens any more if the agent closed.
+            drop(sender.send((language.ended)(why)));
+        });
+        Ok(Some((program, incoming)))
+    }
+
+    pub fn send(&self, message: &Value) -> Result<(), Refusal> {
+        let outgoing = lock(&self.outgoing);
+        let sent = outgoing
+            .as_ref()
+            .map(|lines| lines.send(format!("{message}\n")));
+        match sent {
+            Some(Ok(())) => Ok(()),
+            Some(Err(_)) | None => Err(Refusal::Ended),
+        }
+    }
+
+    /// Sends what `message` makes of the request's number, and waits for the answer.
+    pub async fn ask(
+        &self,
+        limit: Duration,
+        message: impl FnOnce(u64) -> Value,
+    ) -> Result<Value, Refusal> {
+        let (id, reply) = self.replies.expect()?;
+        self.send(&message(id))?;
+        reply.wait(limit).await
+    }
+
+    /// Ends the program's input, which makes it save and end. After `limit` it is ended by force.
+    pub async fn close(&self, limit: Duration) {
+        let group = Arc::clone(&self.group);
+        // `ps` takes a moment.
+        let noted = tokio::task::spawn_blocking(move || group.note_descendants()).await;
+        if let Err(error) = noted {
+            tracing::error!(%error, "a provider's commands were not looked up");
+        }
+        lock(&self.outgoing).take();
+        self.group.wait_until_gone(limit).await;
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        self.group.kill();
+    }
+}
+
+/// Ends the program's input when the last sender is gone. If the program is gone instead, reading
+/// from it reports that.
+async fn write_lines(mut stdin: ChildStdin, mut lines: mpsc::UnboundedReceiver<String>) {
+    while let Some(line) = lines.recv().await {
+        if stdin.write_all(line.as_bytes()).await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn read_lines<T>(
+    stdout: ChildStdout,
+    language: &Language<T>,
+    replies: &Replies,
+    incoming: &mpsc::UnboundedSender<T>,
+) {
+    let name = language.name;
+    let mut lines = BufReader::new(stdout).lines();
+    loop {
+        let line = match lines.next_line().await {
+            Ok(Some(line)) => line,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(%error, name, "a provider cannot be read");
+                return;
+            }
+        };
+        let message = match serde_json::from_str(&line) {
+            Ok(message) => message,
+            Err(error) => {
+                tracing::warn!(%error, name, "a provider sent an unreadable line");
+                continue;
+            }
+        };
+        match (language.read)(message) {
+            Line::Reply(id, answer) => replies.deliver(id, answer),
+            // Nobody listens to a program that is only asked for its models.
+            Line::News(news) => drop(incoming.send(news)),
+            Line::Unknown => tracing::debug!(name, "a provider sent an unknown message"),
+        }
+    }
+}
+
+/// Keeps the end of what the program writes for people, for when it fails.
+async fn last_words(name: &'static str, stderr: ChildStderr) -> String {
+    const KEPT: usize = 20;
+    let mut kept = VecDeque::new();
+    let mut lines = BufReader::new(stderr).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        tracing::debug!(line, name, "a provider wrote");
+        if kept.len() == KEPT {
+            kept.pop_front();
+        }
+        kept.push_back(line);
+    }
+    Vec::from(kept).join("\n")
+}
+
+async fn reason(name: &str, mut child: Child, words: String) -> String {
+    let how = match child.wait().await {
+        Ok(status) => status.to_string(),
+        Err(error) => error.to_string(),
+    };
+    format!("{name} ended ({how})\n{words}")
+        .trim_end()
+        .to_owned()
+}
