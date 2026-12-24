@@ -143,19 +143,28 @@ pub fn refuse_fixed_options<'a>(
 
 /// Says in Paseo's words what is wrong with some options.
 pub fn invalid_options(provider: &str, issues: &[(&str, &str)]) -> ProviderError {
-    let plain = |name: &str| {
-        let mut letters = name.chars();
-        let first = |c: char| c.is_ascii_alphabetic() || c == '_' || c == '$';
-        letters.next().is_some_and(first) && letters.all(|c| first(c) || c.is_ascii_digit())
-    };
-    let issue = |(name, why): &(&str, &str)| {
-        let name = match plain(name) {
-            true => format!(".{name}"),
-            false => format!("[{}]", Value::from(*name)),
-        };
-        format!("providerOptions{name}: {why}")
-    };
-    let issues: Vec<_> = issues.iter().map(issue).collect();
+    let issues = issues.iter();
+    let issues = issues.map(|(name, why)| (option_in("", name), (*why).to_owned()));
+    invalid_at(provider, &issues.collect::<Vec<_>>())
+}
+
+/// Where an option is, inside of the one at `path`. The path of all options is empty.
+pub fn option_in(path: &str, name: &str) -> String {
+    let mut letters = name.chars();
+    let first = |c: char| c.is_ascii_alphabetic() || c == '_' || c == '$';
+    let plain =
+        letters.next().is_some_and(first) && letters.all(|c| first(c) || c.is_ascii_digit());
+    match plain {
+        true => format!("{path}.{name}"),
+        false => format!("{path}[{}]", Value::from(name)),
+    }
+}
+
+/// Like [`invalid_options`], with paths of [`option_in`] instead of names.
+pub fn invalid_at(provider: &str, issues: &[(String, String)]) -> ProviderError {
+    let issues = issues.iter();
+    let issues = issues.map(|(path, why)| format!("providerOptions{path}: {why}"));
+    let issues: Vec<_> = issues.collect();
     let issues = issues.join("; ");
     ProviderError(format!(
         "Invalid providerOptions for '{provider}': {issues}"
@@ -174,6 +183,11 @@ pub trait Provider: Send + Sync {
     /// The options that an agent runs with: the user's usual ones, with its own over them.
     fn options(&self, own: Map<String, Value>) -> Map<String, Value> {
         own
+    }
+
+    /// Refuses options that no conversation could be opened with. The user's usual ones count too.
+    fn check(&self, _own: &Map<String, Value>) -> Result<(), ProviderError> {
+        Ok(())
     }
 
     /// How hard a model can think that the user named in the settings. `None` if this is unknown.

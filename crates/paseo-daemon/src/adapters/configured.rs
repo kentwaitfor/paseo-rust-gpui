@@ -184,6 +184,10 @@ impl Provider for Configured {
         options
     }
 
+    fn check(&self, own: &Map<String, Value>) -> Result<(), ProviderError> {
+        self.provider.check(&self.options(own.clone()))
+    }
+
     fn thinking(&self, model: &str) -> Option<Levels> {
         self.provider.thinking(model)
     }

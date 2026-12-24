@@ -5,9 +5,10 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::ID;
+use super::options::{self, OLD_SPEED};
 use super::server::Server;
 use crate::adapters::child::Refusal;
-use crate::providers::{ProviderError, invalid_options, refuse_fixed_options};
+use crate::providers::{ProviderError, refuse_fixed_options};
 
 /// The mode of an agent for which nobody chose one. Codex's own settings apply then.
 pub const DEFAULT_MODE: &str = "auto";
@@ -16,11 +17,9 @@ const REVIEWS_SINCE: Version = Version(0, 115, 0);
 /// The version that takes the Flex speed without naming it among a model's speeds.
 const FLEX_SINCE: Version = Version(0, 156, 0);
 
-const SPEED: &str = "service_tier";
-const PLAN: &str = "plan_mode";
-const NORMAL: &str = "default";
-/// The speed's name before there were more than two.
-const OLD_SPEED: &str = "fast_mode";
+pub const SPEED: &str = "service_tier";
+pub const PLAN: &str = "plan_mode";
+pub const NORMAL: &str = "default";
 const PLANNING: &str = "plan";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -377,35 +376,15 @@ impl Offer {
         new: &Map<String, Value>,
     ) -> Result<Option<Change>, ProviderError> {
         let mut own = new.clone();
-        // Older clients only know one other speed.
-        if let Some(fast) = own.shift_remove(OLD_SPEED) {
-            let speed = match &fast {
-                Value::Null => Value::Null,
-                Value::Bool(fast) => if *fast { "fast" } else { NORMAL }.into(),
-                _ => {
-                    let why = "Codex fast_mode must be true, false or null";
-                    return Err(ProviderError(why.into()));
-                }
-            };
-            own.entry(SPEED).or_insert(speed);
-        }
+        options::rename_speed(&mut own)?;
         let differs = |name: &&String| {
             let before = options.get(name.as_str()).unwrap_or(&Value::Null);
             ![SPEED, PLAN].contains(&name.as_str()) && *before != own[name.as_str()]
         };
         refuse_fixed_options(ID, own.keys().filter(differs))?;
-        let wrong = |name: &str, right: fn(&Value) -> bool| {
-            own.get(name)
-                .is_some_and(|value| !value.is_null() && !right(value))
-        };
-        if wrong(SPEED, Value::is_string) {
-            let why = "Invalid input: expected string";
-            return Err(invalid_options(ID, &[(SPEED, why)]));
-        }
-        if wrong(PLAN, Value::is_boolean) {
-            let why = "Invalid input: expected boolean";
-            return Err(invalid_options(ID, &[(PLAN, why)]));
-        }
+        let mut changed = options.clone();
+        patch(&mut changed, &own);
+        options::check(&changed)?;
         if let Some(wanted) = own.get(SPEED).and_then(Value::as_str) {
             let named = self.named_speed(model, wanted);
             let same = options.get(SPEED).is_some_and(|before| *before == wanted);
