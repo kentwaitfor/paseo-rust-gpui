@@ -314,6 +314,34 @@ impl Workspaces {
         self.add(folder, project_id, around, Wishes::default())
     }
 
+    /// Brings an archived workspace back, and its project. Returns since when it was away, or
+    /// `None` if it is not archived or its project is gone.
+    pub fn bring_back(
+        &mut self,
+        id: &str,
+        folder: &Folder,
+        around: &Surroundings,
+    ) -> Option<String> {
+        let mut workspaces = self.workspaces.iter_mut();
+        let workspace = workspaces.find(|one| one.workspace_id == id)?;
+        let mut projects = self.projects.iter();
+        let project = match &workspace.project_id {
+            Some(id) => Some(projects.position(|one| one.project_id == *id)?),
+            None => None,
+        };
+        let since = workspace.archived_at.take()?;
+        workspace.follow(folder.checkout, around.now);
+        workspace.updated_at = around.now.into();
+        if let Some(index) = project {
+            self.follow_project(index, folder, around);
+            let project = &mut self.projects[index];
+            if project.archived_at.take().is_some() {
+                project.updated_at = around.now.into();
+            }
+        }
+        Some(since)
+    }
+
     /// Makes a new workspace, also if the folder has one already. Returns its id.
     pub fn create(
         &mut self,
@@ -439,6 +467,17 @@ impl Workspaces {
             });
             return id;
         };
+        self.follow_project(index, folder, around);
+        self.projects[index].project_id.clone()
+    }
+
+    /// Takes over what Git says about a project, if the project is at this folder.
+    fn follow_project(&mut self, index: usize, folder: &Folder, around: &Surroundings) {
+        let kind = match folder.checkout {
+            Checkout::None => ProjectKind::NonGit,
+            Checkout::Git { .. } => ProjectKind::Git,
+        };
+        let key = project_key(folder.real_path, folder.checkout, around.server_id);
         let here = same_place(&self.projects[index].root_path, folder, around);
         let project = &mut self.projects[index];
         // What Git says here is only about the project if the project is here.
@@ -447,7 +486,6 @@ impl Workspaces {
             project.project_key = Some(key);
             project.updated_at = around.now.into();
         }
-        project.project_id.clone()
     }
 }
 
@@ -612,6 +650,34 @@ mod tests {
         let new = open(&mut known, "/code/plain", &Checkout::None, 5);
         assert_ne!(new.workspace_id, first.workspace_id);
         assert_eq!(known.projects.len(), 2);
+    }
+
+    #[test]
+    fn a_workspace_can_come_back_with_its_project() {
+        let mut known = Workspaces::default();
+        let id = open(&mut known, "/code/plain", &Checkout::None, 1).workspace_id;
+        let since = "2026-01-01T00:02:00.000Z";
+        known.workspaces[0].archived_at = Some(since.into());
+        known.projects[0].archived_at = Some(since.into());
+        let mut bring_back = |id: &str| {
+            let folder = Folder {
+                path: "/code/plain",
+                real_path: "/code/plain",
+                checkout: &Checkout::None,
+            };
+            let around = Surroundings {
+                real_path: &|path| path.into(),
+                server_id: "srv",
+                now: "2026-01-01T00:03:00.000Z",
+                random_id: &|| "x".into(),
+            };
+            known.bring_back(id, &folder, &around)
+        };
+        assert_eq!(bring_back("wks_other"), None);
+        assert_eq!(bring_back(&id).as_deref(), Some(since));
+        assert_eq!(bring_back(&id), None);
+        assert_eq!(known.listed(false).len(), 1);
+        assert_eq!(known.projects[0].archived_at, None);
     }
 
     #[test]
