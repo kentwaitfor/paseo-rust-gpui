@@ -19,6 +19,7 @@ use super::super::child::lock;
 use super::catalog::{self, USUAL};
 use super::history;
 use super::http::{Api, Failure};
+use super::link::Binding;
 use super::options::{self, AUTO_ACCEPT};
 use super::prompt::{Prepared, prepare};
 use super::requests::{Reply, Requests, dropped};
@@ -37,8 +38,8 @@ pub struct Talk {
     pub cwd: String,
     /// The daemon's own folder.
     pub home: PathBuf,
-    /// All variables for the commands that the agent runs.
-    pub environment: Map<String, Value>,
+    /// The conversation as Paseo's plugin knows it.
+    pub binding: Binding,
     pub state: Mutex<State>,
     /// The turn has to be looked at.
     pub nudge: Notify,
@@ -220,19 +221,13 @@ fn milliseconds() -> u64 {
 }
 
 impl Talk {
-    pub fn new(
-        api: Api,
-        cwd: String,
-        home: PathBuf,
-        environment: Map<String, Value>,
-        state: State,
-    ) -> Self {
+    pub fn new(api: Api, cwd: String, home: PathBuf, binding: Binding, state: State) -> Self {
         Self {
             api,
             id: state.session.id.clone(),
             cwd,
             home,
-            environment,
+            binding,
             state: Mutex::new(state),
             nudge: Notify::new(),
             turned: watch::Sender::new(()),
@@ -308,7 +303,7 @@ impl Talk {
             self.end_turn(&turn, failed);
         }
         let mut state = lock(&self.state);
-        state.tell(What::Background(vec![]));
+        state.tell(What::Background(None));
         state.out = None;
     }
 
@@ -335,6 +330,7 @@ impl Talk {
         }
         // Whoever asked may give up in the middle.
         let undo = Undo { talk: self, turn };
+        self.binding.renew().await?;
         // Somebody may have worked in this conversation outside of the daemon since the last look.
         let choices = lock(&self.state).choices;
         if let Ok(session) = self.read_session().await {

@@ -3,6 +3,7 @@
 use paseo_core::timeline::{ToolCall, ToolStatus};
 use serde_json::{Map, Value, json};
 
+use super::bridge::Tools;
 use super::wire::{Output, Progress, ToolUse};
 
 /// Longer changes are cut in the conversation.
@@ -37,7 +38,7 @@ impl<'a> Result<'a> {
 }
 
 /// `None` if the call has no id to show it under.
-pub fn shown(tool: &ToolUse, result: &Result<'_>) -> Option<ToolCall> {
+pub fn shown(tool: &ToolUse, result: &Result<'_>, tools: Option<&Tools>) -> Option<ToolCall> {
     let id = tool.id.trim();
     let name = tool.name.trim();
     if id.is_empty() || tool.name.is_empty() {
@@ -57,7 +58,7 @@ pub fn shown(tool: &ToolUse, result: &Result<'_>) -> Option<ToolCall> {
         call_id: id.into(),
         agent_message: None,
         name: name.into(),
-        mcp: None,
+        mcp: tools.and_then(|tools| tools.identify(name)),
         status,
         error,
         detail: detail(
@@ -596,7 +597,7 @@ mod tests {
             result.pictures,
             [("data:image/png;base64,AA==", "image/png")]
         );
-        let call = shown(&tool, &result).unwrap();
+        let call = shown(&tool, &result, None).unwrap();
         assert_eq!(
             (call.call_id.as_str(), call.status),
             ("c", ToolStatus::Failed)

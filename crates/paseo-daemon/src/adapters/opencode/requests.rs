@@ -7,6 +7,7 @@ use paseo_core::agents::{Action, Answer, Request, RequestKind};
 use serde_json::{Map, Value, json};
 
 use super::ID;
+use super::bridge::Tools;
 use super::wire::{Form, Permission, Question};
 use crate::providers::ProviderError;
 
@@ -54,6 +55,7 @@ impl Requests {
         &mut self,
         permissions: Vec<Permission>,
         forms: Vec<Form>,
+        tools: &Tools,
     ) -> (Vec<Request>, Vec<String>) {
         let ids = permissions.iter().map(|permission| &permission.id);
         let ids = ids.chain(forms.iter().map(|form| &form.id));
@@ -64,7 +66,7 @@ impl Requests {
         for id in &gone {
             self.settle(id);
         }
-        let permissions = permissions.into_iter().map(|one| (about(one), None));
+        let permissions = permissions.into_iter().map(|one| (about(one, tools), None));
         let forms = forms.into_iter().map(|form| (question(&form), Some(form)));
         let mut new = vec![];
         for (request, form) in permissions.chain(forms) {
@@ -137,7 +139,7 @@ impl Requests {
     }
 }
 
-fn about(permission: Permission) -> Request {
+fn about(permission: Permission, tools: &Tools) -> Request {
     let action = |id: &str, label: &str, behavior: &str| Action {
         id: id.into(),
         label: label.into(),
@@ -147,6 +149,7 @@ fn about(permission: Permission) -> Request {
     };
     let message = permission.message;
     Request {
+        mcp: tools.identify(&permission.action),
         name: permission.action,
         kind: RequestKind::Tool,
         description: Some(message.unwrap_or_else(|| permission.resources.join("\n"))),
@@ -333,7 +336,7 @@ mod tests {
     #[test]
     fn a_permission_has_three_answers() {
         let mut requests = Requests::default();
-        let (new, gone) = requests.compare(vec![permission("p")], vec![]);
+        let (new, gone) = requests.compare(vec![permission("p")], vec![], &Tools::default());
         assert_eq!((new.len(), gone.len()), (1, 0));
         assert_eq!(new[0].description.as_deref(), Some("ls\npwd"));
         let yes = |action: Option<&str>| Answer::Allow {
@@ -354,15 +357,19 @@ mod tests {
     #[test]
     fn a_request_that_opencode_dropped_is_gone_unless_its_answer_is_on_its_way() {
         let mut requests = Requests::default();
-        requests.compare(vec![permission("a"), permission("b")], vec![form()]);
+        requests.compare(
+            vec![permission("a"), permission("b")],
+            vec![form()],
+            &Tools::default(),
+        );
         requests.answer("a", &allow(json!({}))).unwrap();
         assert!(!requests.settle_unasked("a"));
-        let (new, gone) = requests.compare(vec![], vec![form()]);
+        let (new, gone) = requests.compare(vec![], vec![form()], &Tools::default());
         assert!(new.is_empty());
         assert_eq!(gone, ["b"]);
         assert!(requests.settle("a") && !requests.settle("a"));
         // An old list still has it.
-        let (new, _) = requests.compare(vec![permission("a")], vec![form()]);
+        let (new, _) = requests.compare(vec![permission("a")], vec![form()], &Tools::default());
         assert!(new.is_empty());
         assert!(requests.settle_unasked("f"));
         assert_eq!(requests.all().count(), 0);
@@ -371,7 +378,7 @@ mod tests {
     #[test]
     fn a_question_shows_its_choices() {
         let mut requests = Requests::default();
-        let (new, _) = requests.compare(vec![], vec![form()]);
+        let (new, _) = requests.compare(vec![], vec![form()], &Tools::default());
         let questions = &new[0].input.as_ref().unwrap()["questions"];
         let first = json!({
             "header": "Color", "question": "Color", "multiSelect": false, "allowOther": true,

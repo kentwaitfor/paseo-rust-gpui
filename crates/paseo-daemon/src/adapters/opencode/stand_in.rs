@@ -10,6 +10,7 @@ use axum::http::{Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
+use tokio::task::JoinHandle;
 
 use super::super::child::lock;
 use super::super::program::Launch;
@@ -19,6 +20,7 @@ pub struct StandIn {
     fake: Arc<Fake>,
     port: u16,
     folder: TestFolder,
+    serving: JoinHandle<()>,
 }
 
 struct Fake {
@@ -33,6 +35,8 @@ struct Conversation {
     /// The method and path of each request, with its body.
     asked: Vec<(String, Value)>,
     title: Value,
+    /// The folder with the user's settings.
+    settings: String,
     messages: Vec<Value>,
     works: bool,
     outcome: Option<&'static str>,
@@ -52,9 +56,14 @@ impl StandIn {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let app = Router::new().fallback(serve).with_state(Arc::clone(&fake));
-        tokio::spawn(async move { axum::serve(listener, app).await });
+        let serving = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let folder = TestFolder::new();
-        Self { fake, port, folder }
+        Self {
+            fake,
+            port,
+            folder,
+            serving,
+        }
     }
 
     /// A program that says that it is the server, until its file is taken away.
@@ -71,6 +80,38 @@ impl StandIn {
         );
         let program = vec!["/bin/sh".into(), "-c".into(), script];
         Launch::new("opencode", Some(program), Default::default())
+    }
+
+    /// Lets others find the server as one that runs already, and returns the settings for that.
+    pub fn as_service(&self) -> Launch {
+        let settings = self.folder.0.join("settings");
+        let note = json!({
+            "url": format!("http://127.0.0.1:{}", self.port),
+            "password": "word",
+            "pid": 7,
+            "version": "2.6.7",
+        });
+        std::fs::create_dir(self.folder.0.join("opencode")).unwrap();
+        let file = self.folder.0.join("opencode/service.json");
+        std::fs::write(file, note.to_string()).unwrap();
+        lock(&self.fake.state).settings = settings.to_str().unwrap().into();
+        let around = [
+            ("XDG_STATE_HOME", self.folder.0.to_str().unwrap().to_owned()),
+            ("OPENCODE_CONFIG_DIR", settings.to_str().unwrap().to_owned()),
+        ];
+        let around = around.map(|(name, value)| (name.to_owned(), value));
+        Launch::new("opencode", Some(vec!["/top/none".into()]), around.into())
+    }
+
+    pub fn settings(&self) -> std::path::PathBuf {
+        self.folder.0.join("settings")
+    }
+
+    /// Nobody listens any more.
+    pub async fn stop(&mut self) {
+        self.serving.abort();
+        assert!((&mut self.serving).await.is_err());
+        self.break_connections();
     }
 
     pub fn end_program(&self) {
@@ -274,8 +315,14 @@ async fn serve(State(fake): State<Arc<Fake>>, method: Method, uri: Uri, body: By
     let own = path.strip_prefix("/api/session/ses_1").unwrap_or_default();
     let answer = match (method.as_str(), path, own) {
         ("GET", "/api/event", _) => return fake.listen(),
-        ("GET", "/api/info", _) => json!({ "version": "2.6.7" }),
-        ("GET", "/api/plugin", _) => json!({ "data": [{ "id": "any" }] }),
+        ("GET", "/api/info", _) => json!({ "version": "2.6.7", "pid": 7 }),
+        ("GET", "/api/config", _) => {
+            let settings = &lock(&fake.state).settings;
+            json!([{ "type": "document" }, { "type": "directory", "path": settings }])
+        }
+        ("GET", "/api/plugin", _) => {
+            json!({ "data": [{ "id": "paseo", "state": { "status": "active" } }] })
+        }
         ("GET", "/api/session/active", _) => match lock(&fake.state).works {
             true => json!({ "data": { "ses_1": { "type": "running" } } }),
             false => json!({ "data": {} }),
@@ -322,6 +369,12 @@ async fn serve(State(fake): State<Arc<Fake>>, method: Method, uri: Uri, body: By
                 return (StatusCode::NOT_FOUND, gone).into_response();
             }
             return StatusCode::NO_CONTENT.into_response();
+        }
+        ("POST", "/api/rpc/paseo.bridge/bind", _) => {
+            json!({ "output": { "features": { "mcpTools": true } } })
+        }
+        ("POST", "/api/rpc/paseo.bridge/unbind" | "/api/rpc/paseo.bridge/refresh", _) => {
+            json!({ "output": {} })
         }
         ("GET", ..) => json!({ "data": [] }),
         _ => return StatusCode::NO_CONTENT.into_response(),

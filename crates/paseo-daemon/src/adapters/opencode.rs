@@ -3,17 +3,22 @@
 //! reads the sign-ins.
 
 mod background;
+mod bridge;
 mod catalog;
 mod details;
 mod follower;
 mod history;
 mod http;
 mod images;
+mod link;
+mod mcp;
 mod metrics;
 mod options;
+mod plugin;
 mod prompt;
 mod requests;
 mod server;
+mod service;
 #[cfg(test)]
 mod stand_in;
 mod talk;
@@ -32,13 +37,16 @@ use paseo_core::agents::{
 };
 use paseo_core::timeline::Item;
 use serde_json::{Map, Value, json};
-use tokio::sync::{Mutex as AsyncMutex, mpsc};
+use tokio::sync::{Mutex as AsyncMutex, OnceCell, mpsc};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+use self::bridge::Tools;
 use self::follower::Follower;
 use self::http::{Api, Failure};
+use self::link::Binding;
 use self::server::Server;
+use self::service::{Choice, Surroundings};
 use self::talk::{State, Talk};
 use self::timeline::{Step, Timeline};
 use super::child::lock;
@@ -61,20 +69,19 @@ const INSTRUCTIONS: &str = "/instructions/entries/paseo";
 const PAGE: usize = 50;
 const SCAN_LIMIT: usize = 500;
 
-/// The agent's own tool servers are left out, because OpenCode shares its servers between all
-/// conversations in a folder.
 const CAPABILITIES: Capabilities = Capabilities {
     streaming: true,
     saved_sessions: true,
     session_list: true,
     changing_modes: true,
-    mcp_servers: false,
+    mcp_servers: true,
     reasoning: true,
     tools: true,
     rewind_conversation: true,
     rewind_files: false,
     rewind_both: true,
     added_instructions: Some(true),
+    web_servers: None,
 };
 
 pub struct OpenCode {
@@ -84,8 +91,38 @@ pub struct OpenCode {
     pub instructions: String,
     /// The daemon's own folder.
     pub home: PathBuf,
-    /// The server that new conversations share. It ends with the last of them.
-    pub server: AsyncMutex<Weak<Server>>,
+    pub server: Shared,
+}
+
+/// The server that new conversations share.
+pub struct Shared {
+    /// The daemon's own variables.
+    inherited: fn(&str) -> Option<String>,
+    /// It stays until the settings change.
+    choice: OnceCell<Choice>,
+    current: AsyncMutex<Current>,
+}
+
+#[derive(Default)]
+struct Current {
+    server: Weak<Server>,
+    /// Our own server ends with its last conversation, but the connection to another one stays.
+    joined: Option<Arc<Server>>,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            // No test may find the OpenCode of whoever runs it.
+            inherited: if cfg!(test) {
+                |_| None
+            } else {
+                |name| std::env::var(name).ok()
+            },
+            choice: OnceCell::new(),
+            current: AsyncMutex::default(),
+        }
+    }
 }
 
 impl OpenCode {
@@ -103,19 +140,38 @@ impl OpenCode {
     /// The shared server. `None` if OpenCode is not installed. A `fresh` one knows the sign-ins
     /// that the user made since the last one started.
     async fn server(&self, fresh: bool) -> Result<Option<Arc<Server>>, ProviderError> {
-        let mut shared = self.server.lock().await;
-        let running = shared.upgrade().filter(|server| server.runs());
-        if let Some(server) = running.filter(|_| !fresh) {
+        let around = Surroundings {
+            settings: self.launch.environment.clone(),
+            inherited: self.server.inherited,
+        };
+        let choice = service::choose(&around);
+        let choice = self.server.choice.get_or_try_init(|| choice).await?;
+        let mut shared = self.server.current.lock().await;
+        let running = shared.server.upgrade().filter(|server| server.runs());
+        if let Some(server) = running.filter(|server| !fresh || server.is_joined()) {
+            return Ok(Some(server));
+        }
+        shared.joined = None;
+        let place = match choice {
+            Choice::Own => None,
+            Choice::Named(place) => Some((place, true)),
+            Choice::Found(place) => Some((place, false)),
+        };
+        if let Some((place, is_named)) = place {
+            let server = Server::join(place, is_named, &self.home, &around).await?;
+            let server = Arc::new(server);
+            shared.server = Arc::downgrade(&server);
+            shared.joined = Some(Arc::clone(&server));
             return Ok(Some(server));
         }
         if self.version().await?.is_none() {
             return Ok(None);
         }
-        let Some(server) = Server::start(&self.launch, &self.home).await? else {
+        let Some(server) = Server::start(&self.launch, &self.home, &around).await? else {
             return Ok(None);
         };
         let server = Arc::new(server);
-        *shared = Arc::downgrade(&server);
+        shared.server = Arc::downgrade(&server);
         Ok(Some(server))
     }
 
@@ -123,15 +179,39 @@ impl OpenCode {
         let Some(server) = self.server(true).await? else {
             return Ok(None);
         };
-        let catalog = catalog::catalog(&server.api, cwd).await;
+        let catalog = async {
+            if server.is_joined() {
+                catalog::ready(&server.api, cwd).await?;
+                server.link.refresh(cwd).await?;
+            }
+            catalog::catalog(&server.api, cwd).await
+        };
+        let catalog = catalog.await;
         release(server).await;
         catalog.map(Some)
     }
 
-    async fn converse(&self, opening: Opening) -> Result<Opened, ProviderError> {
+    async fn converse(&self, mut opening: Opening) -> Result<Opened, ProviderError> {
+        let environment = environment(&self.launch.for_agent(&opening));
+        let servers = opening.config.tool_servers.take().unwrap_or_default();
+        let tools = Tools::connect(servers, &opening.cwd, &environment).await?;
+        let tools = Arc::new(tools);
+        let opened = self.converse_with(&tools, environment, opening).await;
+        if opened.is_err() {
+            tools.close().await;
+        }
+        opened
+    }
+
+    async fn converse_with(
+        &self,
+        tools: &Arc<Tools>,
+        environment: Map<String, Value>,
+        opening: Opening,
+    ) -> Result<Opened, ProviderError> {
         let server = self.server(false).await?;
         let server = server.ok_or_else(|| ProviderError("OpenCode is not installed".into()))?;
-        let opened = self.converse_on(&server, opening).await;
+        let opened = self.converse_on(&server, tools, environment, opening).await;
         if opened.is_err() {
             release(server).await;
         }
@@ -141,9 +221,10 @@ impl OpenCode {
     async fn converse_on(
         &self,
         server: &Arc<Server>,
+        tools: &Arc<Tools>,
+        environment: Map<String, Value>,
         opening: Opening,
     ) -> Result<Opened, ProviderError> {
-        let environment = environment(&self.launch.for_agent(&opening));
         let Opening {
             title,
             cwd,
@@ -164,6 +245,10 @@ impl OpenCode {
             api,
             session: resume.is_none().then(|| native.id.clone()),
         };
+        let (link, tools) = (Arc::clone(&server.link), Arc::clone(tools));
+        let binding = Binding::new(link, &native.id, &cwd, tools, environment)?;
+        // The plugin looks for the tools of a conversation when its first turn begins.
+        binding.renew().await?;
         let own = config.instructions.clone().unwrap_or_default();
         self.instruct(api, &native.id, &cwd, &own).await?;
         let modes = catalog::modes(api, &cwd).await?;
@@ -176,7 +261,7 @@ impl OpenCode {
             .as_ref()
             .and_then(|model| model.variant.clone());
         let state = State::new(out, native, thinking, options, saved);
-        let talk = Talk::new(api.clone(), cwd, self.home.clone(), environment, state);
+        let talk = Talk::new(api.clone(), cwd, self.home.clone(), binding, state);
         let talk = Arc::new(talk);
         let mut follower = Follower::new(Arc::clone(&talk)).await?;
         let connection = follower.begin().await?;
@@ -293,6 +378,7 @@ impl OpenCode {
             mode: native.agent,
             metadata: metadata.as_object().cloned().unwrap_or_default(),
             rows,
+            ..Past::default()
         })
     }
 }
@@ -560,6 +646,10 @@ impl Provider for OpenCode {
         options::accepts_all(options)
     }
 
+    fn takes_tool_servers(&self) -> bool {
+        true
+    }
+
     fn takes_instructions(&self) -> bool {
         true
     }
@@ -651,6 +741,7 @@ impl Handle for Conversation {
             let Some(server) = lock(&self.server).take() else {
                 return;
             };
+            self.talk.binding.end().await;
             if self.passing {
                 remove(&self.talk.api, &self.talk.id).await;
             }
@@ -677,13 +768,18 @@ mod tests {
 
     impl Scene {
         async fn open(options: Value) -> Self {
-            let folder = TestFolder::new();
             let server = StandIn::start().await;
+            let launch = server.launch();
+            Self::with(server, launch, options).await
+        }
+
+        async fn with(server: StandIn, launch: Launch, options: Value) -> Self {
+            let folder = TestFolder::new();
             let opencode = OpenCode {
-                launch: server.launch(),
+                launch,
                 instructions: "Be kind.".into(),
                 home: folder.0.clone(),
-                server: AsyncMutex::default(),
+                server: Shared::default(),
             };
             let opening = Opening {
                 title: Some("Named".into()),
@@ -753,6 +849,42 @@ mod tests {
 
     fn is_canceled(outcome: &Outcome) -> bool {
         matches!(outcome, Outcome::Canceled { .. })
+    }
+
+    #[tokio::test]
+    async fn a_service_that_runs_already_is_used_and_goes_on_without_us() {
+        let server = StandIn::start().await;
+        let launch = server.as_service();
+        let mut scene = Scene::with(server, launch, json!({})).await;
+        assert!(plugin::is_installed(&scene.server.settings()));
+        scene.say("1", "Hello").await;
+        assert_eq!(said(&scene.until(is_end).await), "HEARD: Hello");
+        let bind = "POST /api/rpc/paseo.bridge/bind";
+        let bound = scene.server.asked_for(bind);
+        assert!(bound.len() > 1 && bound.iter().all(|body| *body == bound[0]));
+        assert_eq!(bound[0]["input"]["sessionID"], "ses_1");
+
+        // A new list comes from the same server.
+        let list = scene.opencode.list("/top/work").await;
+        assert!(list.unwrap_err().0.contains("no connected providers"));
+        let refresh = "POST /api/rpc/paseo.bridge/refresh";
+        assert_eq!(scene.server.asked_for(refresh).len(), 1);
+
+        scene.say("2", "SLOW").await;
+        scene.server.stop().await;
+        let Outcome::Failed { error, .. } = scene.end().await else {
+            panic!("the turn went on");
+        };
+        assert!(error.ends_with("stopped accepting connections"), "{error}");
+        scene.opened.handle.close().await;
+    }
+
+    #[tokio::test]
+    async fn the_plugin_forgets_a_conversation_that_is_closed() {
+        let scene = Scene::open(json!({})).await;
+        scene.opened.handle.close().await;
+        let forget = "POST /api/rpc/paseo.bridge/unbind";
+        assert_eq!(scene.server.asked_for(forget).len(), 1);
     }
 
     #[tokio::test]

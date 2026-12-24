@@ -2,10 +2,12 @@
 //! Both say the same, and either can be ahead of the other, so this remembers what was shown.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use paseo_core::timeline::Item;
 use serde_json::json;
 
+use super::bridge::Tools;
 use super::details;
 use super::history::is_settled;
 use super::wire::{Assistant, Kind, Message, Part, ToolUse};
@@ -43,7 +45,7 @@ pub struct Picture {
     pub index: usize,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Timeline {
     /// Answers that can still change.
     answers: HashMap<String, Shown>,
@@ -51,6 +53,8 @@ pub struct Timeline {
     users: HashSet<String>,
     /// Whether it is over.
     compactions: HashMap<String, bool>,
+    /// The tools that the daemon brought.
+    tools: Option<Arc<Tools>>,
 }
 
 /// What was shown of an answer.
@@ -64,6 +68,13 @@ struct Shown {
 }
 
 impl Timeline {
+    pub fn with(tools: Arc<Tools>) -> Self {
+        Self {
+            tools: Some(tools),
+            ..Self::default()
+        }
+    }
+
     /// The connection is a new one. The rest of what was being said only comes with the messages.
     pub fn stop_hearing(&mut self) {
         for answer in self.answers.values_mut() {
@@ -111,7 +122,7 @@ impl Timeline {
             }
             Kind::Assistant(answer) if !self.settled.contains(&message.id) => {
                 let shown = self.answers.entry(message.id.clone()).or_default();
-                shown.read(&message.id, answer, steps);
+                shown.read(&message.id, answer, self.tools.as_deref(), steps);
                 if is_settled(message) {
                     self.answers.remove(&message.id);
                     self.settled.insert(message.id.clone());
@@ -132,14 +143,20 @@ impl Timeline {
 }
 
 impl Shown {
-    fn read(&mut self, message: &str, answer: &Assistant, steps: &mut Vec<Step>) {
+    fn read(
+        &mut self,
+        message: &str,
+        answer: &Assistant,
+        tools: Option<&Tools>,
+        steps: &mut Vec<Step>,
+    ) {
         let (mut texts, mut thoughts) = (0, 0);
         for (at, part) in answer.content.iter().enumerate() {
             let (voice, count, text) = match part {
                 Part::Text { text } => (Voice::Text, &mut texts, text),
                 Part::Reasoning { text } => (Voice::Reasoning, &mut thoughts, text),
                 Part::Tool(tool) => {
-                    self.read_tool(at, tool, steps);
+                    self.read_tool(at, tool, tools, steps);
                     continue;
                 }
                 Part::Other => continue,
@@ -188,13 +205,19 @@ impl Shown {
         Some(item)
     }
 
-    fn read_tool(&mut self, at: usize, tool: &ToolUse, steps: &mut Vec<Step>) {
+    fn read_tool(
+        &mut self,
+        at: usize,
+        tool: &ToolUse,
+        tools: Option<&Tools>,
+        steps: &mut Vec<Step>,
+    ) {
         if self.tools.get(&at) == Some(tool) {
             return;
         }
         self.tools.insert(at, tool.clone());
         let result = details::Result::of(tool);
-        let call = details::shown(tool, &result);
+        let call = details::shown(tool, &result, tools);
         steps.extend(call.map(|call| Step::Row(call.into())));
         for (index, (uri, mime)) in result.pictures.iter().enumerate() {
             if self.pictures.insert((at, index)) {

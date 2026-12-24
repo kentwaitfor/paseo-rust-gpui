@@ -107,7 +107,7 @@ pub fn permissions(options: &Map<String, Value>, policy: Option<&ToolPolicy>) ->
 }
 
 /// OpenCode's name for a tool of a tool server.
-fn server_tool(server: &str, tool: &str) -> String {
+pub fn server_tool(server: &str, tool: &str) -> String {
     let plain = |name: &str| {
         let allowed = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
         // JavaScript counts letters beyond the usual ones twice.

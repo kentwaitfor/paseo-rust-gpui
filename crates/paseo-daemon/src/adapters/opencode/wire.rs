@@ -33,6 +33,14 @@ fn some_whole<'de, D: Deserializer<'de>>(from: D) -> Result<Option<u64>, D::Erro
     Ok(number.map(|number| number as u64))
 }
 
+/// One source of the user's settings.
+#[derive(Debug, Deserialize)]
+pub struct ConfigEntry {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub path: Option<std::path::PathBuf>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelRef {
     pub id: String,

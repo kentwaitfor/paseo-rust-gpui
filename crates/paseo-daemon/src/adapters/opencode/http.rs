@@ -1,6 +1,7 @@
-//! Talking to OpenCode's own web server, which only this machine can reach.
+//! Talking to a web server: OpenCode's own one, or a tool server.
 
 use std::convert::Infallible;
+use std::io::ErrorKind;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
@@ -9,14 +10,18 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::client::conn::http1;
-use hyper::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HOST};
+use hyper::header::{
+    ACCEPT, AUTHORIZATION, CONTENT_TYPE, HOST, HeaderMap, HeaderName, HeaderValue,
+};
 use hyper::rt::{Read, ReadBufCursor, Write};
 use hyper::{Method, Request, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
+use tokio::sync::watch;
 use tokio::task::AbortHandle;
+use url::Url;
 
 use crate::providers::ProviderError;
 
@@ -63,17 +68,68 @@ impl From<Failure> for ProviderError {
 /// Where the server is, and what it lets us in with.
 #[derive(Clone)]
 pub struct Api {
+    host: String,
     port: u16,
-    authorization: String,
+    /// What all paths begin with. Empty for most servers.
+    base: String,
+    headers: HeaderMap,
+    /// Is told when nobody listens at the address any more.
+    refused: Option<watch::Sender<bool>>,
 }
 
 impl Api {
+    /// OpenCode on this machine.
     pub fn new(port: u16, password: &str) -> Self {
-        let name = BASE64_STANDARD.encode(format!("opencode:{password}"));
-        Self {
+        let mut api = Self {
+            host: "127.0.0.1".into(),
             port,
-            authorization: format!("Basic {name}"),
+            base: String::new(),
+            headers: HeaderMap::new(),
+            refused: None,
+        };
+        api.sign_in(password);
+        api
+    }
+
+    /// The server at an address without letters for a password.
+    pub fn at(url: &Url) -> Result<Self, ProviderError> {
+        if url.scheme() != "http" {
+            // This needs a library for encryption.
+            let why = format!("This daemon cannot reach {} addresses yet", url.scheme());
+            return Err(ProviderError(why));
         }
+        let host = url.host_str().unwrap_or_default();
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        Ok(Self {
+            host: host.into(),
+            port: url.port_or_known_default().unwrap_or(80),
+            base: url.path().trim_end_matches('/').into(),
+            headers: HeaderMap::new(),
+            refused: None,
+        })
+    }
+
+    pub fn sign_in(&mut self, password: &str) {
+        let name = BASE64_STANDARD.encode(format!("opencode:{password}"));
+        // Base64 has only letters that a header can have.
+        if let Ok(name) = HeaderValue::try_from(format!("Basic {name}")) {
+            self.headers.insert(AUTHORIZATION, name);
+        }
+    }
+
+    /// Sends this with every request.
+    pub fn add_header(&mut self, name: &str, value: &str) -> Result<(), ProviderError> {
+        let named = HeaderName::try_from(name).ok();
+        let (Some(named), Ok(value)) = (named, HeaderValue::try_from(value)) else {
+            return Err(ProviderError(format!("The header {name} is not valid")));
+        };
+        self.headers.insert(named, value);
+        Ok(())
+    }
+
+    /// Tells when nobody listens at the address any more.
+    pub fn report_refusal(&mut self, refused: watch::Sender<bool>) {
+        self.refused = Some(refused);
     }
 
     pub async fn get<T: DeserializeOwned>(
@@ -87,6 +143,16 @@ impl Api {
     /// For an answer that says something.
     pub async fn post<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T, Failure> {
         self.read(Method::POST, path, &[], Some(body)).await
+    }
+
+    /// Like [`Api::post`], about one folder.
+    pub async fn post_about<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        body: &Value,
+    ) -> Result<T, Failure> {
+        self.read(Method::POST, path, query, Some(body)).await
     }
 
     /// For an answer that only says that it is done.
@@ -117,7 +183,7 @@ impl Api {
         body: Option<&Value>,
     ) -> Result<Vec<u8>, Failure> {
         let answered = async {
-            let (response, connection) = self.send(method, path, query, body).await?;
+            let (response, connection) = self.send(method, path, query, body, None).await?;
             let status = response.status();
             let page = is_kind(&response, "text/html");
             let answer = collect(response.into_body())
@@ -133,7 +199,8 @@ impl Api {
     /// Everything that happens on the server from now on.
     pub async fn events(&self) -> Result<Events, Failure> {
         let path = "/api/event";
-        let sent = tokio::time::timeout(SILENCE_LIMIT, self.send(Method::GET, path, &[], None));
+        let sent = self.send(Method::GET, path, &[], None, None);
+        let sent = tokio::time::timeout(SILENCE_LIMIT, sent);
         let sent = sent
             .await
             .map_err(|_| Failure::broken(path, "no answer in time"))?;
@@ -147,40 +214,51 @@ impl Api {
         if !is_kind(&response, "text/event-stream") {
             return Err(odd_answer(path));
         }
-        Ok(Events {
-            body: response.into_body(),
-            blocks: Blocks::default(),
-            _connection: connection,
-        })
+        Ok(Events::of(path, response, connection))
     }
 
-    async fn send(
+    /// Sends a request and does not judge the answer. `own` headers come before the usual ones.
+    pub async fn send(
         &self,
         method: Method,
         path: &str,
         query: &[(&str, &str)],
         body: Option<&Value>,
+        own: Option<HeaderMap>,
     ) -> Result<(Response<Incoming>, Connection), Failure> {
         let broken = |error: &dyn std::error::Error| Failure::broken(path, error);
-        let mut target = path.to_owned();
+        let path = format!("{}{path}", self.base);
+        let mut target = path.clone();
         if !query.is_empty() {
             let mut letters = url::form_urlencoded::Serializer::new(String::new());
             letters.extend_pairs(query);
             target = format!("{path}?{}", letters.finish());
         }
+        let host = match self.host.contains(':') {
+            true => format!("[{}]:{}", self.host, self.port),
+            false => format!("{}:{}", self.host, self.port),
+        };
         let mut request = Request::builder()
             .method(method)
             .uri(target)
-            .header(HOST, format!("127.0.0.1:{}", self.port))
-            .header(ACCEPT, "*/*")
-            .header(AUTHORIZATION, &self.authorization);
+            .header(HOST, host)
+            .header(ACCEPT, "*/*");
         if body.is_some() {
             request = request.header(CONTENT_TYPE, "application/json");
+        }
+        if let Some(headers) = request.headers_mut() {
+            headers.extend(self.headers.clone());
+            headers.extend(own.unwrap_or_default());
         }
         let body = Letter(body.map(|body| Bytes::from(body.to_string())));
         let request = request.body(body).map_err(|error| broken(&error))?;
 
-        let stream = TcpStream::connect(("127.0.0.1", self.port)).await;
+        let stream = TcpStream::connect((self.host.as_str(), self.port)).await;
+        if let (Err(error), Some(refused)) = (&stream, &self.refused)
+            && error.kind() == ErrorKind::ConnectionRefused
+        {
+            refused.send_replace(true);
+        }
         let stream = Stream(stream.map_err(|error| broken(&error))?);
         let (mut sender, connection) = http1::handshake(stream)
             .await
@@ -197,7 +275,7 @@ impl Api {
 }
 
 /// Makes sure that a connection ends with its use.
-struct Connection(AbortHandle);
+pub struct Connection(AbortHandle);
 
 impl Drop for Connection {
     fn drop(&mut self) {
@@ -209,7 +287,7 @@ fn odd_answer(path: &str) -> Failure {
     Failure::broken(path, "unexpected kind of answer")
 }
 
-fn is_kind(response: &Response<Incoming>, kind: &str) -> bool {
+pub fn is_kind(response: &Response<Incoming>, kind: &str) -> bool {
     let named = response.headers().get(CONTENT_TYPE);
     let named = named.and_then(|named| named.to_str().ok());
     named.is_some_and(|named| named.contains(kind))
@@ -243,7 +321,7 @@ async fn next_piece(body: &mut Incoming) -> Option<hyper::Result<Bytes>> {
     }
 }
 
-async fn collect(mut body: Incoming) -> hyper::Result<Vec<u8>> {
+pub async fn collect(mut body: Incoming) -> hyper::Result<Vec<u8>> {
     let mut all = vec![];
     while let Some(piece) = next_piece(&mut body).await {
         all.extend_from_slice(&piece?);
@@ -253,26 +331,49 @@ async fn collect(mut body: Incoming) -> hyper::Result<Vec<u8>> {
 
 /// The server's events, until the connection breaks.
 pub struct Events {
+    /// Where they come from, for errors.
+    path: String,
     body: Incoming,
     blocks: Blocks,
     _connection: Connection,
 }
 
 impl Events {
-    /// The next event. Nothing is lost if this is dropped early.
+    pub fn of(path: &str, response: Response<Incoming>, connection: Connection) -> Self {
+        Self {
+            path: path.into(),
+            body: response.into_body(),
+            blocks: Blocks::default(),
+            _connection: connection,
+        }
+    }
+
+    /// The next event of a server that is never silent for long. Nothing is lost if this is
+    /// dropped early.
     pub async fn next(&mut self) -> Result<Value, Failure> {
-        let broken = |why: String| Failure::broken("/api/event", why);
+        let path = self.path.clone();
+        let text = tokio::time::timeout(SILENCE_LIMIT, self.next_text()).await;
+        let silent = |_| Failure::broken(&path, "the server fell silent");
+        let text = text.map_err(silent)??;
+        serde_json::from_str(&text).map_err(|error| Failure::broken(&path, error))
+    }
+
+    /// The text of the next event, whenever it comes.
+    pub async fn next_text(&mut self) -> Result<String, Failure> {
         loop {
-            if let Some(event) = self.blocks.next().map_err(broken)? {
-                return Ok(event);
+            let found = self.blocks.next();
+            if let Some(text) = found.map_err(|why| Failure::broken(&self.path, why))? {
+                return Ok(text);
             }
-            let piece = tokio::time::timeout(SILENCE_LIMIT, next_piece(&mut self.body)).await;
-            match piece {
-                Ok(Some(Ok(piece))) => self.blocks.add(&piece),
-                Ok(Some(Err(error))) => return Err(broken(error.to_string())),
-                Ok(None) => return Err(broken("the events ended".into())),
-                Err(_) => return Err(broken("the server fell silent".into())),
-            }
+            let why = match next_piece(&mut self.body).await {
+                Some(Ok(piece)) => {
+                    self.blocks.add(&piece);
+                    continue;
+                }
+                Some(Err(error)) => error.to_string(),
+                None => "the events ended".into(),
+            };
+            return Err(Failure::broken(&self.path, why));
         }
     }
 }
@@ -295,7 +396,7 @@ impl Blocks {
         self.ahead.extend_from_slice(piece);
     }
 
-    fn next(&mut self) -> Result<Option<Value>, String> {
+    fn next(&mut self) -> Result<Option<String>, String> {
         let mut read = 0;
         let mut found = None;
         for &letter in &self.ahead {
@@ -330,8 +431,7 @@ impl Blocks {
         if self.line.len() + self.data.as_ref().map_or(0, String::len) > EVENT_LIMIT {
             return Err("an event is too large".into());
         }
-        let found = found.map(|data| serde_json::from_str(&data));
-        found.transpose().map_err(|error| error.to_string())
+        Ok(found)
     }
 }
 
@@ -426,7 +526,7 @@ mod tests {
         for piece in pieces {
             blocks.add(piece.as_bytes());
             while let Some(event) = blocks.next().unwrap() {
-                found.push(event);
+                found.push(serde_json::from_str(&event).unwrap());
             }
         }
         found
@@ -441,11 +541,33 @@ mod tests {
         assert_eq!(all(&letters), whole);
     }
 
-    #[test]
-    fn an_event_that_makes_no_sense_is_an_error() {
-        let mut blocks = Blocks::default();
-        blocks.add(b"data: {\n\n");
-        assert!(blocks.next().is_err());
+    #[tokio::test]
+    async fn an_event_that_makes_no_sense_is_an_error() {
+        let answer = || async { ([("content-type", "text/event-stream")], "data: {\n\n") };
+        let api = serve(Router::new().route("/api/event", get(answer))).await;
+        assert!(api.events().await.unwrap().next().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_server_can_be_at_any_address_and_says_when_it_is_gone() {
+        let router = Router::new().route("/under/say", get(|| async { "1" }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let at = |address: String| {
+            let mut api = Api::at(&Url::parse(&address).unwrap()).unwrap();
+            let (sender, refused) = watch::channel(false);
+            api.report_refusal(sender);
+            (api, refused)
+        };
+        let (api, refused) = at(format!("http://localhost:{port}/under/"));
+        assert_eq!(api.get::<u8>("/say", &[]).await.unwrap(), 1);
+        assert!(!*refused.borrow());
+        // No program of a user listens at this port.
+        let (api, refused) = at("http://127.0.0.1:1".into());
+        assert!(api.get::<u8>("/say", &[]).await.is_err());
+        assert!(*refused.borrow());
+        assert!(Api::at(&Url::parse("https://localhost").unwrap()).is_err());
     }
 
     #[tokio::test]

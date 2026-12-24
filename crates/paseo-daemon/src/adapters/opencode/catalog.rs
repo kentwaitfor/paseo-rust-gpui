@@ -20,7 +20,7 @@ const LOOK_LIMIT: Duration = Duration::from_secs(5);
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
 
 /// The query that names a folder.
-const FOLDER: &str = "location[directory]";
+pub const FOLDER: &str = "location[directory]";
 
 async fn list<T: serde::de::DeserializeOwned>(
     api: &Api,
@@ -33,12 +33,37 @@ async fn list<T: serde::de::DeserializeOwned>(
 
 /// Waits until OpenCode knows the folder. Before that its lists are empty.
 pub async fn ready(api: &Api, cwd: &str) -> Result<(), ProviderError> {
+    wait(api, cwd, |plugins| Ok(!plugins.is_empty())).await
+}
+
+/// Waits until Paseo's plugin works in the folder.
+pub async fn plugin_ready(api: &Api, cwd: &str) -> Result<(), ProviderError> {
+    wait(api, cwd, |plugins| {
+        let Some(ours) = plugins.iter().find(|plugin| plugin["id"] == "paseo") else {
+            return Ok(false);
+        };
+        let state = &ours["state"];
+        if state["status"] == "failed" {
+            let why = state["error"].as_str().unwrap_or_default();
+            let why = format!("OpenCode Paseo tool bridge plugin failed: {why}");
+            return Err(ProviderError(why));
+        }
+        Ok(state["status"] == "active")
+    })
+    .await
+}
+
+async fn wait(
+    api: &Api,
+    cwd: &str,
+    is_ready: impl Fn(&[Value]) -> Result<bool, ProviderError>,
+) -> Result<(), ProviderError> {
     let end = Instant::now() + OPEN_LIMIT;
     loop {
         let limit = end.min(Instant::now() + LOOK_LIMIT);
         let look = timeout_at(limit, list::<Vec<Value>>(api, "/api/plugin", cwd)).await;
         if let Ok(plugins) = look
-            && !plugins?.is_empty()
+            && is_ready(&plugins?)?
         {
             return Ok(());
         }

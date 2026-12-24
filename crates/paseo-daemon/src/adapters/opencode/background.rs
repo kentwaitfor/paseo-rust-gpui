@@ -63,6 +63,7 @@ impl Background {
                 kind: "shell".into(),
                 description,
                 command: Some(shell.command).filter(|command| !command.is_empty()),
+                can_stop: true,
             })
         });
         let work: Vec<_> = work.collect();

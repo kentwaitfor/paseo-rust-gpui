@@ -26,7 +26,9 @@ pub fn providers(
     let mut providers = IndexMap::new();
     let mut changes = IndexMap::new();
     let test = development.then_some(mock::ID);
-    let own = [claude::ID, codex::ID, opencode::ID].into_iter().chain(test);
+    let own = [claude::ID, codex::ID, opencode::ID]
+        .into_iter()
+        .chain(test);
     for id in own.chain([antigravity::ID]) {
         let change = settings.shift_remove(id).unwrap_or_default();
         let made = Configured::make(id, id, change.clone(), instructions, home);
@@ -409,6 +411,7 @@ mod tests {
                 serde_json::from_value(settings.clone()).unwrap(),
                 development,
                 "",
+                Path::new("/top/home"),
             )
         };
         assert!(!made(false).contains_key("mock"));

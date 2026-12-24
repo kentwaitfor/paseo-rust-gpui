@@ -8,10 +8,9 @@ use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hyper::Method;
 use paseo_core::agents::{Answer, Outcome, RequestKind, Usage};
 use paseo_core::timeline::Metric;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 use super::super::child::lock;
@@ -70,7 +69,7 @@ impl Follower {
     /// Reads the conversation so far. Its rows are not told, because the daemon knows them.
     pub async fn new(talk: Arc<Talk>) -> Result<Self, ProviderError> {
         let messages = history::all(&talk.api, &talk.id).await?;
-        let mut timeline = Timeline::default();
+        let mut timeline = Timeline::with(Arc::clone(&talk.binding.tools));
         timeline.read(&messages);
         let mut background = Background::default();
         background.read(&messages);
@@ -144,10 +143,8 @@ impl Follower {
     /// Finds out what happened before the connection.
     async fn catch_up(&mut self) -> Result<(), ProviderError> {
         let talk = Arc::clone(&self.talk);
-        // The server forgets these when it ends.
-        let variables = json!({ "variables": talk.environment });
-        let path = talk.path("/environment");
-        talk.api.tell(Method::PUT, &path, &variables).await?;
+        talk.binding.renew().await?;
+        talk.binding.equip().await?;
         self.look(None).await?;
         self.look_at_turn().await?;
         self.look_at_shells().await;
@@ -429,7 +426,9 @@ impl Follower {
         let mut agreed = vec![];
         {
             let mut state = lock(&self.talk.state);
-            let (new, gone) = state.requests.compare(permissions, forms);
+            let (new, gone) = state
+                .requests
+                .compare(permissions, forms, &self.talk.binding.tools);
             for request in gone {
                 let answer = super::requests::dropped();
                 state.tell(What::Answered { request, answer });
@@ -458,7 +457,7 @@ impl Follower {
         match shells.await {
             Ok(shells) => {
                 if let Some(work) = self.background.compare(shells.data, id) {
-                    lock(&self.talk.state).tell(What::Background(work));
+                    lock(&self.talk.state).tell(What::Background(Some(work)));
                 }
                 if !self.background.goes_on() {
                     return;

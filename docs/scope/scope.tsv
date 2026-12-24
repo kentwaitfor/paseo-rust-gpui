@@ -592,10 +592,10 @@ packages/server/src/server/agent/providers/opencode-agent-custom-command.real.e2
 packages/server/src/server/agent/providers/opencode-agent.error-handling.real.e2e.test.ts	2	-	live	
 packages/server/src/server/agent/providers/opencode-agent.real.e2e.test.ts	2	-	live	
 packages/server/src/server/agent/providers/opencode-assistant-message.real.e2e.test.ts	2	-	live	
-packages/server/src/server/agent/providers/opencode-bridge.local.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/agent/providers/opencode-bridge.local.e2e.test.ts	2	-	rewrite	Only its tests with OpenCode 2. OpenCode 1 is left out for now
 packages/server/src/server/agent/providers/opencode-compact-event-dump.real.e2e.test.ts	2	-	live	
 packages/server/src/server/agent/providers/opencode-reasoning-dedup.real.e2e.test.ts	2	-	live	
-packages/server/src/server/agent/providers/opencode-retry-timeout.local.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/agent/providers/opencode-retry-timeout.local.e2e.test.ts	2	-	rewrite	With OpenCode 2 instead of 1, which is left out for now
 packages/server/src/server/agent/providers/opencode-v2-pending-approval.local.e2e.test.ts	2	-	rewrite	
 packages/server/src/server/agent/providers/opencode-v2-shared-service.local.e2e.test.ts	2	-	rewrite	
 packages/server/src/server/agent/providers/opencode-v2.local.e2e.test.ts	2	-	rewrite	
