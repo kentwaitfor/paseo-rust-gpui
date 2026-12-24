@@ -1,0 +1,188 @@
+//! Finds the commands that Codex keeps running after a turn. Codex does not tell when one of them
+//! ends, so it is asked.
+
+use std::collections::HashSet;
+use std::sync::{Mutex, Weak};
+use std::time::Duration;
+
+use paseo_core::agents::Work;
+use serde_json::{Value, json};
+use tokio::sync::watch;
+
+use super::Talk;
+use super::conversation::text;
+use crate::adapters::child::{Refusal, lock};
+use crate::providers::{Event, What};
+
+/// How soon Codex is asked again while something runs, or after it could not say.
+const AGAIN: Duration = Duration::from_secs(5);
+const ANSWER_LIMIT: Duration = Duration::from_secs(10);
+/// An older Codex does not know the question.
+const METHOD_NOT_FOUND: i64 = -32601;
+
+/// The commands of a turn that still runs. These are no background work.
+#[derive(Default)]
+struct Own {
+    items: HashSet<String>,
+    processes: HashSet<String>,
+}
+
+/// As in Paseo, what helpers leave running is not in it.
+pub struct Background {
+    thread: String,
+    own: Mutex<Own>,
+    /// Says that the list can be different now.
+    changed: watch::Sender<()>,
+}
+
+impl Background {
+    pub fn new(thread: String) -> Self {
+        Self {
+            thread,
+            own: Mutex::default(),
+            changed: watch::Sender::new(()),
+        }
+    }
+
+    pub fn changes(&self) -> watch::Receiver<()> {
+        self.changed.subscribe()
+    }
+
+    /// The list can be different now.
+    pub fn change(&self) {
+        self.changed.send_replace(());
+    }
+
+    pub fn notice(&self, method: &str, params: &Value) {
+        let thread = params["threadId"].as_str();
+        let thread = thread.or(params["thread"]["id"].as_str());
+        if thread.is_some_and(|thread| thread != self.thread) {
+            return;
+        }
+        let item = &params["item"];
+        let is_command = item["type"] == "commandExecution";
+        match method {
+            "thread/started" => {}
+            "turn/completed" => *lock(&self.own) = Own::default(),
+            "item/started" if is_command => {
+                let mut own = lock(&self.own);
+                own.items.extend(text(&item["id"]));
+                own.processes.extend(text(&item["processId"]));
+            }
+            "item/completed" if is_command => {}
+            _ => return,
+        }
+        self.change();
+    }
+
+    fn is_own(&self, terminal: &Value) -> bool {
+        let own = lock(&self.own);
+        let is_in = |all: &HashSet<String>, name: &str| {
+            let id = terminal[name].as_str();
+            id.is_some_and(|id| all.contains(id))
+        };
+        is_in(&own.items, "itemId") || is_in(&own.processes, "processId")
+    }
+
+    /// Asks for everything that goes on without a turn.
+    async fn read(&self, talk: &Talk) -> Result<Vec<Work>, Refusal> {
+        let mut all = vec![];
+        let mut cursor = Value::Null;
+        loop {
+            let mut params = json!({ "threadId": self.thread });
+            if !cursor.is_null() {
+                params["cursor"] = cursor;
+            }
+            let method = "thread/backgroundTerminals/list";
+            let page = talk.server.ask_within(ANSWER_LIMIT, method, params);
+            let mut page = page.await?;
+            let terminals = page["data"].as_array().into_iter().flatten();
+            let terminals = terminals.filter(|terminal| !self.is_own(terminal));
+            all.extend(terminals.map(|terminal| Work {
+                id: json!([self.thread, terminal["processId"]]).to_string(),
+                kind: "shell".into(),
+                description: None,
+                command: text(&terminal["command"]),
+            }));
+            cursor = page["nextCursor"].take();
+            if !cursor.is_string() {
+                return Ok(all);
+            }
+        }
+    }
+}
+
+/// Tells what runs until the conversation is over.
+pub async fn watch(talk: Weak<Talk>, mut changed: watch::Receiver<()>) {
+    // Whether to ask again without a change, and whether changes wait for that.
+    let (mut again, mut failed) = (false, false);
+    loop {
+        if failed {
+            tokio::time::sleep(AGAIN).await;
+        } else {
+            let sleep = async {
+                match again {
+                    true => tokio::time::sleep(AGAIN).await,
+                    false => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                change = changed.changed() => if change.is_err() { return },
+                () = sleep => {}
+            }
+        }
+        loop {
+            let Some(talk) = talk.upgrade() else { return };
+            changed.mark_unchanged();
+            let read = talk.background.read(&talk).await;
+            failed = match read {
+                // An answer from before a change says nothing.
+                Ok(_) if changed.has_changed().unwrap_or(false) => continue,
+                Ok(work) => {
+                    again = !work.is_empty();
+                    let what = What::Background(work);
+                    let turn = String::new();
+                    talk.publish(vec![Event { turn, what }]).await;
+                    false
+                }
+                Err(
+                    Refusal::Ended
+                    | Refusal::Refused {
+                        code: METHOD_NOT_FOUND,
+                        ..
+                    },
+                ) => return,
+                Err(error) => {
+                    tracing::debug!(%error, "Codex cannot say what runs in the background");
+                    true
+                }
+            };
+            break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_of_the_turn_counts_only_after_it() {
+        let background = Background::new("thread".into());
+        let changes = background.changes();
+        let command = json!({ "type": "commandExecution", "id": "c", "processId": "1" });
+        let of = |thread: &str| json!({ "threadId": thread, "item": command });
+        background.notice("item/started", &of("helper"));
+        assert!(!changes.has_changed().unwrap());
+
+        background.notice("item/started", &of("thread"));
+        assert!(changes.has_changed().unwrap());
+        // Older versions of Codex do not name the item.
+        assert!(background.is_own(&json!({ "processId": "1" })));
+        assert!(background.is_own(&json!({ "processId": "7", "itemId": "c" })));
+        assert!(!background.is_own(&json!({ "processId": "7" })));
+
+        background.notice("turn/completed", &json!({ "threadId": "thread" }));
+        assert!(!background.is_own(&json!({ "processId": "1", "itemId": "c" })));
+    }
+}
