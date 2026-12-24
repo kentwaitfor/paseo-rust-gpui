@@ -4,7 +4,7 @@ These are Paseo 0.22.4's own end-to-end tests of its daemon. There they start th
 Here the daemon is a separate program, so the same test can check the original and the Rust daemon.
 
 The tests are the ones with daemon phase 1 and `adapter` or `rewrite` in [the scope list](../../docs/scope/README.md).
-They are moved here step by step.
+All of them are here.
 
 ## Run
 
@@ -37,6 +37,7 @@ stand-ins were asked. Set `PARITY_DAEMON` to a program to do that with another d
 | Provider | Program | Replies |
 | --- | --- | --- |
 | Codex | `stand-ins/codex.ts`, which speaks `codex app-server` messages | Those of Paseo's own fake provider, in `stand-ins/replies.ts` |
+| Codex, if a test sets `codexSettings` | A copy of your own `codex`, without your settings and sign-in | Those of the test, through `support/own-model.ts` |
 | Claude, if a test asks for it | The real `claude` from the Agent SDK, with the scripted model below | The same |
 
 `stand-ins/push-service.mjs` records the push messages of a daemon that runs in Node. The Rust daemon sends none yet. When
@@ -47,8 +48,14 @@ folder, so that a daemon can resume them after a restart. It has no sandbox of i
 that stay in its own folders.
 
 A test steers that stand-in with `daemon.codex`, from `support/codex-stand-in.ts`: it can hold a request, let one fail,
-write a message bit by bit, and see what the daemon asked. `daemon.claudeSessions()` lists the `claude` programs that were
+write a message bit by bit, start a turn of its own, stay open when it should end, and see what the daemon asked. `daemon.claudeSessions()` lists the `claude` programs that were
 started for agents.
+
+`npm test` copies the `codex` program into the folder of the run. If you have none, the tests in
+`tests/agent/providers/codex-app-server-agent.local.e2e.test.ts` are skipped on both daemons.
+
+With `timelinePlugin`, the daemon gets the plugin in `stand-ins/timeline-plugin`. It is a provider that puts any entry in
+a timeline.
 
 ## Rules for moving a test
 
@@ -65,6 +72,7 @@ These let a test run the real `claude` and `codex` programs through a daemon, wi
 | File | What it does |
 |---|---|
 | `model-server.mjs` | A scripted model. The text of the prompt picks the reply; the list is at the top of the file |
+| `support/own-model.ts` | A model whose test decides each answer |
 | `support/saved-timeline.ts` | Starts a daemon with timelines that are already filled |
 | `report.ts` | Writes the results for `run.ts`, with the expected and received values |
 | `stand-ins.mjs` | Starts that model, and gives the environment in which `claude` or `codex` talks to it |
