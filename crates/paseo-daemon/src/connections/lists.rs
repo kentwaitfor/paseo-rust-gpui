@@ -658,6 +658,7 @@ mod tests {
                 started_at: String::new(),
             },
             passwords: Passwords::new(Password::None).unwrap(),
+            origins: Vec::new(),
             workspaces: workspaces.unwrap(),
             agents: agents.await.unwrap(),
             creations: Creations::new(folder.0.join("creations")),
