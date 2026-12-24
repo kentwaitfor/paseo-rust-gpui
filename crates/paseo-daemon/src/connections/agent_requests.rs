@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
+use indexmap::IndexMap;
 use paseo_core::agents::{Agent, Config, NoAgent, Plan, title_from};
 use paseo_core::search::Search;
 use paseo_core::timeline::Part;
@@ -34,7 +35,7 @@ use paseo_protocol::{
     WorkspaceCreateRequest, WorkspaceCreateRequestSource, WorkspaceCreateResponse,
     WorkspaceCreateResponsePayload, WorkspaceCreationUpdate, WorkspaceCreationUpdatePayload,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::creations::{FirstMessage, NewAgent, NewWorkspace, Order};
 use super::describe_agent;
@@ -352,13 +353,6 @@ fn check_agent(request: &AgentCreateRequest) -> Result<(), Missing> {
             "give an agent tool servers",
         ),
         (config.tool_policy.is_some(), "approve tools in advance"),
-        (
-            config
-                .feature_values
-                .as_ref()
-                .is_some_and(|values| !values.is_empty()),
-            "set provider features",
-        ),
     ])
 }
 
@@ -440,9 +434,7 @@ fn new_agent(request: AgentCreateRequest) -> NewAgent {
                 model: config.model,
                 mode: config.mode_id,
                 thinking: config.thinking_option_id,
-                provider_options: config
-                    .provider_options
-                    .map(|options| options.into_iter().collect()),
+                provider_options: options(config.feature_values, config.provider_options),
             },
         },
         message: (!text.is_empty()).then(|| FirstMessage {
@@ -453,6 +445,20 @@ fn new_agent(request: AgentCreateRequest) -> NewAgent {
             text,
         }),
     }
+}
+
+/// Older clients name some of the options in another field. What `own` says about the same option
+/// wins.
+fn options(
+    older: Option<IndexMap<String, Value>>,
+    own: Option<IndexMap<String, Value>>,
+) -> Option<Map<String, Value>> {
+    let older = older.filter(|options| !options.is_empty());
+    if older.is_none() && own.is_none() {
+        return None;
+    }
+    let both = older.into_iter().chain(own).flatten();
+    Some(both.collect())
 }
 
 /// Makes a workspace, and an agent in it if the client wants one.
