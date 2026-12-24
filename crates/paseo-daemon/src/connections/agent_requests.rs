@@ -386,10 +386,6 @@ fn wanted(daemon: &Daemon, filter: &FetchAgentsRequestMessageFilter, agent: &Age
 /// Names what a new agent needs and the daemon does not have yet.
 fn check_agent(request: &AgentCreateRequest) -> Result<(), Missing> {
     first_missing(&[
-        (
-            request.output_schema.is_some(),
-            "check the form of an answer",
-        ),
         (request.worktree.is_some(), "make a worktree for an agent"),
         (
             request.env.as_ref().is_some_and(|env| !env.is_empty()),
@@ -617,6 +613,9 @@ fn new_agent(request: AgentCreateRequest) -> NewAgent {
                 .filter(|id| !id.trim().is_empty())
                 .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
             words: Said::Sent(words),
+            form: request
+                .output_schema
+                .and_then(|form| serde_json::to_value(form).ok()),
         }),
     }
 }

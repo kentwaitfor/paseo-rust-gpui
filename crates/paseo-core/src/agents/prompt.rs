@@ -27,12 +27,15 @@ pub enum Block {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Prompt {
     pub blocks: Vec<Block>,
+    /// The JSON Schema that the answer must fit, if the provider can see to that.
+    pub form: Option<Value>,
 }
 
 impl From<&str> for Prompt {
     fn from(text: &str) -> Self {
         Self {
             blocks: vec![Block::Typed(text.into())],
+            form: None,
         }
     }
 }
@@ -50,7 +53,7 @@ impl Prompt {
         blocks.extend(typed.map(|text| Block::Typed(text.into())));
         blocks.extend(pictures.into_iter().map(Block::Picture));
         blocks.extend(others.into_iter().map(Block::Attached));
-        Self { blocks }
+        Self { blocks, form: None }
     }
 
     /// One prompt for messages that waited together.
@@ -60,15 +63,18 @@ impl Prompt {
             [Block::Typed(text)] => Some(&**text),
             _ => None,
         });
-        match texts.collect::<Option<Vec<_>>>() {
+        let form = prompts.iter().rev().find_map(|prompt| prompt.form.clone());
+        let joined = match texts.collect::<Option<Vec<_>>>() {
             Some(texts) => (&*texts.join("\n\n")).into(),
             None => Self {
                 blocks: prompts
                     .iter()
                     .flat_map(|prompt| prompt.blocks.clone())
                     .collect(),
+                form: None,
             },
-        }
+        };
+        Self { form, ..joined }
     }
 
     /// What the user typed, which is what the conversation shows.

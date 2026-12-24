@@ -360,11 +360,12 @@ pub fn enveloped(prompt: Prompt, sender: Option<Sender>, id: &str) -> Prompt {
         sender,
         text: prompt.text(),
     };
+    let form = prompt.form;
     let pictures = prompt.blocks.into_iter();
     let pictures = pictures.filter(|block| matches!(block, Block::Picture(_)));
     let mut blocks = vec![Block::Typed(letter.marked())];
     blocks.extend(pictures);
-    Prompt { blocks }
+    Prompt { blocks, form }
 }
 
 fn has_mark(text: &str) -> bool {
@@ -638,6 +639,7 @@ mod tests {
                 picture.clone(),
                 Block::Attached(attached),
             ],
+            form: None,
         };
         let sender = Some(Sender::Agent(from("b", None)));
         let text = letter("a", sender.clone(), "First\n\nnote").marked();
