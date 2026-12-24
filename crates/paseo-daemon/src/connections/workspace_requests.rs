@@ -1,4 +1,4 @@
-//! Answers to requests that put workspaces away, remove projects, and mark what happened in a
+//! Answers to requests that show one workspace, put workspaces away, remove projects, and mark what happened in a
 //! workspace as seen.
 
 use indexmap::IndexMap;
@@ -6,11 +6,13 @@ use paseo_core::agents::Reason;
 use paseo_core::workspaces::Workspace;
 use paseo_protocol::{
     ArchiveWorkspaceRequest, ArchiveWorkspaceResponseMessage,
-    ArchiveWorkspaceResponseMessagePayload, ProjectRemoveBlockedWorkspace, ProjectRemoveRequest,
-    ProjectRemoveResponse, ProjectRemoveResponsePayload, SessionOutboundMessage as Answer,
-    WorkspaceArchiveInspectRequest, WorkspaceArchiveInspectResponse,
-    WorkspaceArchiveInspectResponsePayload, WorkspaceArchiveInspectResponsePayloadResultsItem,
-    WorkspaceArchiveWarning, WorkspaceArchiveWarningParamsValue, WorkspaceClearAttentionRequest,
+    ArchiveWorkspaceResponseMessagePayload, FetchWorkspaceRequestMessage,
+    FetchWorkspaceResponseMessage, FetchWorkspaceResponseMessagePayload,
+    ProjectRemoveBlockedWorkspace, ProjectRemoveRequest, ProjectRemoveResponse,
+    ProjectRemoveResponsePayload, SessionOutboundMessage as Answer, WorkspaceArchiveInspectRequest,
+    WorkspaceArchiveInspectResponse, WorkspaceArchiveInspectResponsePayload,
+    WorkspaceArchiveInspectResponsePayloadResultsItem, WorkspaceArchiveWarning,
+    WorkspaceArchiveWarningParamsValue, WorkspaceClearAttentionRequest,
     WorkspaceClearAttentionRequestWorkspaceId as Asked, WorkspaceClearAttentionResponse,
     WorkspaceClearAttentionResponsePayload, WorkspaceClearAttentionResponsePayloadResultsItem,
     WorkspaceClearAttentionResponsePayloadWorkspaceId as Answered,
@@ -31,6 +33,24 @@ enum ArchiveError {
     MadeByPaseo(String),
     #[error("{0}")]
     Save(#[from] std::io::Error),
+}
+
+/// One workspace, as in the list. `null` if it is unknown or archived.
+pub async fn fetch(daemon: &Daemon, request: FetchWorkspaceRequestMessage) -> Answer {
+    let id = request.workspace_id.trim();
+    let (workspace, error) = match id {
+        "" => (None, Some("workspaceId is required".into())),
+        id => (daemon.lists.workspace(daemon, id).await.0, None),
+    };
+    let payload = FetchWorkspaceResponseMessagePayload {
+        request_id: request.request_id,
+        workspace,
+        error,
+    };
+    Answer::FetchWorkspaceResponse(Box::new(FetchWorkspaceResponseMessage {
+        r#type: Default::default(),
+        payload,
+    }))
 }
 
 pub async fn archive(daemon: &Daemon, request: ArchiveWorkspaceRequest, outbox: &Outbox) -> Answer {
