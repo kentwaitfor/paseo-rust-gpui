@@ -1132,7 +1132,8 @@ impl State {
         };
         let mut waiting = self.queue.iter().chain(&self.leaving);
         if let Some(known) = waiting.find(|known| known.id == message.id) {
-            return if known == message {
+            // The pictures are saved again with each request, so they have other names now.
+            return if known.fingerprint == message.fingerprint {
                 Ok(Some(Some(self.queued(message, can_steer))))
             } else {
                 Err(AgentError::KeyConflict)

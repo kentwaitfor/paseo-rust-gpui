@@ -1176,6 +1176,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_waiting_message_with_a_picture_can_be_sent_again() {
+        let agents = agents().await;
+        create(&agents, "k", "fake").await.unwrap();
+        agents.send("k", "work", None, When::Instead).await.unwrap();
+        let waiting = async || {
+            let words = Words {
+                text: "look".into(),
+                pictures: vec![("image/png".into(), "aW1hZ2U=".into())],
+                attached: vec![],
+            };
+            agents.send("k", words, Some("m"), When::Next).await
+        };
+        let first = waiting().await.unwrap();
+        assert!(first.is_some());
+        assert_eq!(waiting().await.unwrap(), first);
+        assert_eq!(agents.storage.waiting.all().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
     async fn a_provider_that_refuses_or_stops_leaves_the_agent_failed_and_not_busy() {
         let agents = agents().await;
         let id = create(&agents, "k", "fake").await.unwrap().id;
