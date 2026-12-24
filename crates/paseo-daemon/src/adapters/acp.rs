@@ -15,6 +15,7 @@ use paseo_core::agents::{
     About, Capabilities, Catalog, Saved, Session, Setting, ToolServer, ToolServers,
 };
 use serde_json::{Map, Value, json};
+use std::path::PathBuf;
 
 use self::commands::Runner;
 use self::conversation::{Conversation, Current};
@@ -162,6 +163,10 @@ impl Provider for Acp {
 
     fn is_slow_to_ask(&self) -> bool {
         true
+    }
+
+    fn program(&self) -> Option<PathBuf> {
+        self.launch.find()
     }
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {

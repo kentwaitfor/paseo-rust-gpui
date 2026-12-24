@@ -81,7 +81,7 @@ pub struct Attention {
 }
 
 /// A way of working that the provider offers, such as asking before each change.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mode {
     pub id: String,
     pub label: String,

@@ -1,5 +1,6 @@
 //! The providers as the user's settings make them.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -198,6 +199,10 @@ impl Provider for Configured {
 
     fn is_slow_to_ask(&self) -> bool {
         self.provider.is_slow_to_ask()
+    }
+
+    fn program(&self) -> Option<PathBuf> {
+        self.provider.program()
     }
 
     fn open(&self, mut opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {

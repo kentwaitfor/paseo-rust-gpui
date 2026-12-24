@@ -7,6 +7,7 @@ mod setup;
 mod talk;
 mod tools;
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
@@ -409,6 +410,10 @@ impl Provider for Antigravity {
 
     fn is_slow_to_ask(&self) -> bool {
         true
+    }
+
+    fn program(&self) -> Option<PathBuf> {
+        self.launch.find()
     }
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
