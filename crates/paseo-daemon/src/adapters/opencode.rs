@@ -1,0 +1,11 @@
+//! OpenCode. The daemon starts the user's own `opencode` program as a web server that only this
+//! machine can reach. The program keeps the sign-ins and the conversations, and this module never
+//! reads the sign-ins.
+
+mod catalog;
+mod http;
+mod options;
+mod prompt;
+mod wire;
+
+pub const ID: &str = "opencode";
