@@ -32,6 +32,11 @@ packages/server/src/server/client-activity.e2e.test.ts	pushes when both devices 
 packages/server/src/server/client-activity.e2e.test.ts	pushes when web is stale and mobile has no heartbeat	3	Push messages to phones
 packages/server/src/server/client-activity.e2e.test.ts	pushes error attention when clients are stale and filters per registered token preferences while preserving sidebar attention state	3	Push messages to phones
 packages/server/src/server/connected-clients.e2e.test.ts	reports outbound host scopes/version on A and flat servesHostLink + via sessions on B	7	Connected hosts
+packages/server/src/server/creation/creation.e2e.test.ts	combined worktree and agent creation owns setup on the workspace and replays one identity	3	Worktrees
+packages/server/src/server/creation/creation.e2e.test.ts	automatic workspace naming uses the draft model before any agent has focus (workspace.create, worktree)	3	Worktrees
+packages/server/src/server/creation/creation.e2e.test.ts	automatic workspace naming uses the draft model before any agent has focus (agent.create, worktree)	3	Worktrees
+packages/server/src/server/creation/creation.e2e.test.ts	worktree creation rejects oversized image attachments before provisioning resources	3	Worktrees
+packages/server/src/server/creation/creation.e2e.test.ts	agent.create.request creation rejects oversized image attachments before provisioning resources	3	Worktrees
 packages/server/src/server/daemon-e2e/agent-rpc-durability.e2e.test.ts	MCP discovery enforces compact output, cross-workspace search, inspect_workspace, and >200 remote parity	7	Connected hosts and the daemon's tools for agents
 packages/server/src/server/daemon-e2e/daemon-restart-resume.e2e.test.ts	durable finish subscriptions recover a running child after restart (abrupt=false)	2	The daemon's tools for agents
 packages/server/src/server/daemon-e2e/daemon-restart-resume.e2e.test.ts	durable finish subscriptions recover a running child after restart (abrupt=true)	2	The daemon's tools for agents
