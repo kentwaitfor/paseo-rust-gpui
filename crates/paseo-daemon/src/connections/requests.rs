@@ -1,5 +1,7 @@
 //! Answers to requests.
 
+use std::collections::HashMap;
+
 use paseo_protocol::{
     DaemonFrame, DecodeError, FetchWorkspacesRequestMessage, FetchWorkspacesResponseMessage,
     FetchWorkspacesResponseMessagePayload, FetchWorkspacesResponseMessagePayloadPageInfo,
@@ -12,6 +14,7 @@ use serde_json::{Map, Value};
 
 use super::agent_requests::ListError;
 use super::lists::{self, List};
+use super::order::{self, Basis, By, CursorError, Rank, Sorting};
 use super::outbox::Outbox;
 use super::server_info::{self, PASEO_VERSION, session, status};
 use super::{
@@ -20,7 +23,7 @@ use super::{
 };
 use crate::agents::AgentError;
 use crate::lifecycle::Notice;
-use crate::workspaces::{Filter, OpenError};
+use crate::workspaces::{Filter, OpenError, Query};
 
 /// Answers one request into `outbox`. `text` is the request as it came, for the answer to one
 /// that the daemon cannot do.
@@ -268,9 +271,12 @@ fn noted(
 
 /// Answers a list, or says why not.
 pub async fn list(daemon: &Daemon, list: List, text: &str, outbox: &Outbox) -> DaemonFrame {
+    // Paseo says more only if the client chose the order.
+    let sorted = matches!(&list, List::Agents(request)
+        if request.sort.as_ref().is_some_and(|sort| !sort.is_empty()));
     match lists::answer(daemon, list, outbox).await {
         Ok(answer) => session(answer),
-        Err(ListError::Cursor(error)) => {
+        Err(ListError::Cursor(error)) if sorted => {
             let error = format!("Failed to fetch agents: {error}");
             failed(text, "invalid_cursor", error)
         }
@@ -345,13 +351,20 @@ async fn open_project(daemon: &Daemon, request: OpenProjectRequest) -> OpenProje
     }
 }
 
-pub fn wanted(request: &FetchWorkspacesRequestMessage) -> Filter {
+pub fn wanted(daemon: &Daemon, request: &FetchWorkspacesRequestMessage) -> Filter {
     let filter = request.filter.as_ref();
+    let named = |text: Option<&String>| {
+        let text = text.map(|text| text.trim().to_owned());
+        text.filter(|text| !text.is_empty())
+    };
     let background = request
         .include_background
         .or(filter.and_then(|filter| filter.include_background));
     Filter {
-        project: filter.and_then(|filter| filter.project_id.clone()),
+        project: named(filter.and_then(|filter| filter.project_id.as_ref())),
+        within: named(filter.and_then(|filter| filter.cwd.as_ref()))
+            .map(|folder| daemon.workspaces.absolute(&folder)),
+        query: filter.and_then(|filter| Query::new(filter.query.as_deref()?)),
         prefix: filter
             .and_then(|filter| filter.id_prefix.clone())
             .unwrap_or_default(),
@@ -359,54 +372,56 @@ pub fn wanted(request: &FetchWorkspacesRequestMessage) -> Filter {
     }
 }
 
-/// `Err` names a part of the request that the daemon does not have yet.
 pub async fn fetch_workspaces(
     daemon: &Daemon,
     request: FetchWorkspacesRequestMessage,
     subscription: Option<String>,
-) -> Result<FetchWorkspacesResponseMessage, &'static str> {
-    let filter = request.filter.as_ref();
-    let missing = [
-        (
-            request.sort.as_ref().is_some_and(|sort| !sort.is_empty()),
-            "sort workspaces",
-        ),
-        (
-            request
-                .page
-                .as_ref()
-                .is_some_and(|page| page.cursor.is_some()),
-            "continue a list",
-        ),
-        (
-            filter.is_some_and(|f| f.query.is_some() || f.cwd.is_some()),
-            "search workspaces",
-        ),
-    ];
-    if let Some((_, name)) = missing.iter().find(|(asked, _)| *asked) {
-        return Err(name);
+) -> Result<FetchWorkspacesResponseMessage, CursorError> {
+    let wanted = wanted(daemon, &request);
+    let window = agent_requests::window(request.page.map(|page| (page.limit, page.cursor)));
+    let agents = daemon.agents.all(true).await;
+    let mut places = HashMap::new();
+    let mut rows = vec![];
+    for entry in daemon.workspaces.list(&wanted).await {
+        let Some(closeness) = wanted.closeness(&entry) else {
+            continue;
+        };
+        let id = entry.workspace.workspace_id.clone();
+        places.insert(id, entry.workspace.clone());
+        let row = describe::listed(entry, &agents);
+        rows.push((Rank::of_workspace(&row, closeness), row));
     }
-    let limit = request.page.as_ref().map_or(200, |page| page.limit);
-    let limit = usize::try_from(limit).unwrap_or(0);
-    let wanted = wanted(&request);
-    let (entries, total) = daemon.workspaces.list(&wanted, limit).await;
-    let empty = daemon.workspaces.empty_projects(&wanted).await;
-    let agents = daemon.agents.all(false).await;
+    let sort = request.sort.unwrap_or_default();
+    let page = if sort.is_empty() {
+        let reading = match &wanted.query {
+            // Another search may go on from here, as long as it is one.
+            Some(_) => Basis::Search(String::new()),
+            None => Basis::Newest,
+        };
+        order::page(&reading, rows, &window)?
+    } else {
+        let sorting = Sorting::new(sort.iter().map(By::from));
+        sorting.page(rows.into_iter().map(|(_, row)| row).collect(), &window)?
+    };
+    let shown = page.rows.iter();
+    let shown = shown.filter_map(|row| places.remove(&row.id));
+    daemon.workspaces.look_at(shown.collect());
+    let empty = match window.cursor {
+        None => daemon.workspaces.empty_projects(&wanted).await,
+        Some(_) => vec![],
+    };
     Ok(FetchWorkspacesResponseMessage {
         r#type: Default::default(),
         payload: FetchWorkspacesResponseMessagePayload {
             request_id: request.request_id,
             subscription_id: subscription.map(Some),
             page_info: FetchWorkspacesResponseMessagePayloadPageInfo {
-                next_cursor: None,
-                prev_cursor: None,
-                has_more: total > entries.len(),
-                total_count: i64::try_from(total).ok(),
+                next_cursor: page.next,
+                prev_cursor: window.cursor,
+                has_more: page.has_more,
+                total_count: i64::try_from(page.total).ok(),
             },
-            entries: entries
-                .into_iter()
-                .map(|entry| describe::listed(entry, &agents))
-                .collect(),
+            entries: page.rows,
             empty_projects: Some(empty.iter().map(lists::project).collect()),
             sync: None,
         },
