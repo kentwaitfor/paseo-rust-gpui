@@ -10,7 +10,8 @@ use paseo_protocol::{
     ActivityLogMessage, ActivityLogPayload, ActivityLogPayloadType,
     AgentBackgroundWorkUpdateMessage, AgentBackgroundWorkUpdateMessagePayload, AgentUpdateMessage,
     AgentUpdateMessagePayload, AgentUpdateMessagePayloadRemove, AgentUpdateMessagePayloadUpsert,
-    ClientHeartbeatMessage, CreationSnapshotKind, CreationSnapshotWorkspace, DaemonFrame,
+    ClientHeartbeatMessage, CreationSnapshotKind, CreationSnapshotWorkspace, DaemonClientsChanged,
+    DaemonClientsChangedPayload, DaemonFrame, DaemonSessionSummary,
     FetchAgentsRequestMessageFilter, FetchAgentsResponseMessagePayloadEntriesItem as AgentEntry,
     ProjectUpdateMessage, ProjectUpdateMessagePayload, ProjectUpdateMessagePayloadRemove,
     ProjectUpdateMessagePayloadUpsert, SessionEventSubscription as Event, SessionOutboundMessage,
@@ -24,7 +25,7 @@ use super::lists::{self, List};
 use super::provider_requests::Form;
 use super::server_info::session;
 use super::sessions::Session;
-use super::{Daemon, agent_requests, describe_agent};
+use super::{Daemon, agent_requests, describe_agent, describe_client};
 use crate::updates::{News, Stream, Update, Updates};
 use crate::workspaces::{Directory, Filter};
 
@@ -66,6 +67,8 @@ struct Wanted {
     presence: Option<Presence>,
     /// Creations, by kind and by the key that the client gave them.
     creations: Vec<(String, CreationSnapshotKind, String)>,
+    /// Lists of clients, and whether they have programs too.
+    clients: Vec<(String, bool)>,
     /// Dropped when the client wants no more news of a file.
     files: Vec<(String, oneshot::Sender<()>)>,
 }
@@ -307,6 +310,17 @@ impl Outbox {
         self.wanted().creations.push((subscription, kind, key));
     }
 
+    pub fn follow_clients(&self, subscription: String, programs: bool) {
+        self.wanted().clients.push((subscription, programs));
+    }
+
+    /// The clients of the daemon, as this one sees them.
+    pub fn clients(&self, daemon: &Daemon, programs: bool) -> Vec<DaemonSessionSummary> {
+        let all = daemon.sessions.all();
+        let all = all.iter().map(|session| &**session);
+        describe_client::clients(all, &self.session.id, programs)
+    }
+
     /// What it returns ends when the client wants no more news under this name.
     pub fn follow_file(&self, subscription: String) -> oneshot::Receiver<()> {
         let (wanted, ended) = oneshot::channel();
@@ -343,6 +357,7 @@ impl Outbox {
         wanted.events.retain(|(id, _)| id != subscription);
         wanted.notifying.retain(|id| id != subscription);
         wanted.creations.retain(|(id, ..)| id != subscription);
+        wanted.clients.retain(|(id, _)| id != subscription);
         wanted.timelines.retain(|(id, _)| id != subscription);
         wanted.files.retain(|(id, _)| id != subscription);
         wanted
@@ -375,6 +390,23 @@ impl Outbox {
                 workspaces,
             } => self.removed_project(project, workspaces, daemon).await,
             Update::Queue(agent) => self.queue(agent, daemon).await,
+            Update::Clients => {
+                let wanted = self.wanted().clients.clone();
+                let message = |(subscription_id, programs)| {
+                    let payload = DaemonClientsChangedPayload {
+                        subscription_id,
+                        sessions: self.clients(daemon, programs),
+                    };
+                    let changed = DaemonClientsChanged {
+                        r#type: Default::default(),
+                        payload,
+                    };
+                    session(SessionOutboundMessage::DaemonClientsChanged(Box::new(
+                        changed,
+                    )))
+                };
+                wanted.into_iter().map(message).collect()
+            }
             Update::Creation(at) => {
                 let wanted = self.wanted();
                 let creations = wanted.creations.iter();

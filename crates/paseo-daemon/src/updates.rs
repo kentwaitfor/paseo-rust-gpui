@@ -34,6 +34,8 @@ pub enum Update {
     Queue(String),
     /// The user should look at an agent.
     Notice(Box<Notice>),
+    /// A client came or went.
+    Clients,
     /// The creation of a workspace or an agent came further.
     Creation(Box<CreationSnapshot>),
 }

@@ -1,5 +1,6 @@
 //! The process that does the work: it opens the data folder, listens, and ends in good order.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -66,9 +67,9 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         agents,
         creations: Creations::new(config.home.join("creations"), Arc::clone(&updates)),
         lists: Lists::default(),
+        sessions: Sessions::new(Arc::clone(&updates)),
         updates,
         screens: Screens::default(),
-        sessions: Sessions::default(),
         identity,
         passwords,
         settings: settings::for_clients(config.for_clients, &config.origins)?,
@@ -78,8 +79,14 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         stopping: stopping.clone(),
     });
     let routes = connections::routes(Arc::clone(&daemon));
-    let strangers = axum::serve(network, routes.clone().layer(Extension(Peer::Network)))
-        .with_graceful_shutdown(begun(stopping.follow()));
+    let strangers = axum::serve(
+        network,
+        routes
+            .clone()
+            .layer(Extension(Peer::Network))
+            .into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(begun(stopping.follow()));
     let owner = axum::serve(local, routes.layer(Extension(Peer::Owner)))
         .with_graceful_shutdown(begun(stopping.follow()));
     let servers = tokio::spawn(async { tokio::try_join!(strangers, owner) });

@@ -5,6 +5,7 @@ mod change_requests;
 mod creations;
 mod describe;
 mod describe_agent;
+mod describe_client;
 mod file_requests;
 mod frames;
 mod guard;
@@ -26,13 +27,14 @@ pub mod settings;
 mod workspace_requests;
 
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{ConnectInfo, Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::{Extension, Router};
@@ -59,6 +61,7 @@ pub use lists::Lists;
 pub use screens::Screens;
 pub use server_info::ServerIdentity;
 pub use sessions::Sessions;
+use sessions::{Proof, Visit};
 
 const HELLO_LIMIT: Duration = Duration::from_secs(15);
 
@@ -121,6 +124,7 @@ async fn download(Query(query): Query<HashMap<String, String>>) -> Response {
 async fn open(
     State(daemon): State<Arc<Daemon>>,
     Extension(peer): Extension<Peer>,
+    address: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
@@ -133,32 +137,46 @@ async fn open(
         let protocol = protocol.as_ref()?.strip_prefix(guard::BEARER_PROTOCOL)?;
         Some(protocol.to_owned())
     });
+    let agent = headers.get(header::USER_AGENT);
+    let origin = Origin {
+        peer,
+        address: address.map(|address| address.0.0.ip()),
+        user_agent: agent.and_then(|agent| Some(agent.to_str().ok()?.to_owned())),
+    };
     upgrade
         .protocols(protocol)
         .on_upgrade(move |socket| async move {
             // An error here means the client is gone, which is an ordinary end.
-            if let Err(error) = welcome(&daemon, socket, peer, password, stopping).await {
+            if let Err(error) = welcome(&daemon, socket, origin, password, stopping).await {
                 tracing::debug!(%error, "connection lost");
             }
         })
+}
+
+/// Where a connection comes from.
+struct Origin {
+    peer: Peer,
+    /// `None` if it did not come over a network.
+    address: Option<IpAddr>,
+    user_agent: Option<String>,
 }
 
 /// Checks a password that came before the first message.
 async fn welcome(
     daemon: &Arc<Daemon>,
     socket: WebSocket,
-    peer: Peer,
+    origin: Origin,
     password: Option<String>,
     stopping: watch::Receiver<bool>,
 ) -> Result<(), axum::Error> {
-    let mut trusted = peer == Peer::Owner;
-    if let Some(password) = password.filter(|_| !trusted && daemon.passwords.is_set()) {
+    let mut proof = (origin.peer == Peer::Owner).then_some(Proof::OwnerSocket);
+    if let Some(password) = password.filter(|_| proof.is_none() && daemon.passwords.is_set()) {
         if let Err(refusal) = daemon.passwords.check(password).await {
             return close(socket, handshake::goodbye(refusal)).await;
         }
-        trusted = true;
+        proof = Some(Proof::Header);
     }
-    serve(daemon, socket, peer, trusted, stopping).await
+    serve(daemon, socket, origin, proof, stopping).await
 }
 
 /// Why the daemon ends a connection.
@@ -211,8 +229,8 @@ impl Default for Silence {
 async fn serve(
     daemon: &Arc<Daemon>,
     mut socket: WebSocket,
-    peer: Peer,
-    trusted: bool,
+    origin: Origin,
+    proof: Option<Proof>,
     stopping: watch::Receiver<bool>,
 ) -> Result<(), axum::Error> {
     let welcome = tokio::time::timeout(HELLO_LIMIT, first_message(&mut socket)).await;
@@ -222,7 +240,7 @@ async fn serve(
         Ok(Ok(None)) => return Ok(()),
         Ok(Ok(Some(hello))) => hello,
     };
-    if let Err(refusal) = handshake::check(&hello, &daemon.passwords, trusted).await {
+    if let Err(refusal) = handshake::check(&hello, &daemon.passwords, proof.is_some()).await {
         if let Some(notice) = handshake::notice(&hello, refusal) {
             send(&mut socket, &DaemonFrame::HelloRejected(Box::new(notice))).await?;
         }
@@ -235,7 +253,21 @@ async fn serve(
     if let Some(asked) = &hello.session_permissions {
         rights = rights.limited_to(asked);
     }
-    let session = daemon.sessions.join(hello.client_id, peer, rights);
+    let visit = Visit {
+        rights,
+        kind: hello.client_type,
+        info: hello.client_info,
+        app_version: hello.app_version,
+        proof: proof.unwrap_or(match daemon.passwords.is_set() {
+            true => Proof::Hello,
+            false => Proof::None,
+        }),
+        user_agent: origin.user_agent,
+        address: origin.address,
+    };
+    let session = daemon
+        .sessions
+        .join(hello.client_id.trim().into(), origin.peer, visit);
     // Everybody hears who the daemon is.
     send(&mut socket, &server_info::message(daemon, &session)).await?;
 
@@ -246,7 +278,7 @@ async fn serve(
         warnings: able.is_some_and(|able| able.workspace_archive_warnings == Some(true)),
         background: able.is_some_and(|able| able.background_agents == Some(true)),
     };
-    let (outbox, mut inbox) = Outbox::new(&daemon.updates, session, form);
+    let (outbox, mut inbox) = Outbox::new(&daemon.updates, Arc::clone(&session), form);
     let _screen = daemon.screens.open(&outbox);
     let mut receiving = Receiving::default();
     let mut stop = pin!(begun(stopping));
