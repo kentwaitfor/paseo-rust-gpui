@@ -10,6 +10,7 @@ mod details;
 mod helper;
 mod instructions;
 mod models;
+mod options;
 mod partial_json;
 mod replay;
 mod requests;
@@ -105,6 +106,10 @@ impl Provider for Claude {
                 modes: setup::modes(),
             }))
         })
+    }
+
+    fn check(&self, options: &Map<String, Value>) -> Result<(), ProviderError> {
+        options::check(options)
     }
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {

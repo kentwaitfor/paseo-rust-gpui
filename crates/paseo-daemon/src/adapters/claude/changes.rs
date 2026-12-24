@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use super::setup::{self, FAST, Version};
 use super::{ID, models};
-use crate::providers::{ProviderError, invalid_options, refuse_fixed_options};
+use crate::providers::{ProviderError, refuse_fixed_options};
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Effect {
@@ -123,17 +123,9 @@ pub fn provider_options(
         };
         refuse_fixed_options(ID, new.iter().filter(fixed).map(|(name, _)| name))?;
     }
-    for name in [FAST, models::ULTRACODE] {
-        if new
-            .get(name)
-            .is_some_and(|value| !value.is_null() && !value.is_boolean())
-        {
-            let why = "Invalid input: expected boolean";
-            return Err(invalid_options(ID, &[(name, why)]));
-        }
-    }
     let mut after = before.clone();
     patch(&mut after, new);
+    super::options::check(&after)?;
     let on = |options: &Map<_, _>, name: &str| options.get(name).and_then(Value::as_bool);
     let model = config.model.as_deref().unwrap_or_default();
     let name = if model.is_empty() { "default" } else { model };
@@ -270,17 +262,23 @@ mod tests {
 
     #[test]
     fn a_running_claude_takes_only_some_options() {
-        let mut config = config(None, json!({ "maxTurns": 2 }));
+        let mut config = config(None, json!({ "additionalDirectories": ["/2"] }));
         let mut change = |new, running| {
             let effect = provider_options(&mut config, &map(new), None, running);
             effect.map(|effect| effect.flags).map_err(|error| error.0)
         };
-        let fast = change(json!({ "fast_mode": true, "maxTurns": 2 }), true);
+        let fast = change(
+            json!({ "fast_mode": true, "additionalDirectories": ["/2"] }),
+            true,
+        );
         assert_eq!(fast, Ok(map(json!({ "fastMode": true }))));
-        assert_eq!(change(json!({ "maxTurns": 3 }), false), Ok(Map::new()));
         assert_eq!(
-            change(json!({ "maxTurns": 4 }), true).unwrap_err(),
-            "Invalid providerOptions for 'claude': providerOptions.maxTurns: cannot change on a \
+            change(json!({ "additionalDirectories": ["/3"] }), false),
+            Ok(Map::new())
+        );
+        assert_eq!(
+            change(json!({ "additionalDirectories": ["/4"] }), true).unwrap_err(),
+            "Invalid providerOptions for 'claude': providerOptions.additionalDirectories: cannot change on a \
              running session; it applies when the agent is opened"
         );
         assert!(change(json!({ "ultracode": true }), true).is_ok());
