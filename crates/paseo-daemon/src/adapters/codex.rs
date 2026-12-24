@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
-    About, Answer, Block, Capabilities, Catalog, Change, Mode, Prompt, Saved, Session, patch,
-    written,
+    About, Answer, Block, Capabilities, Catalog, Change, Mode, Outcome, Prompt, Saved, Session,
+    patch, written,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
@@ -25,7 +25,7 @@ use self::setup::{Offer, Preset, Version, some_choice};
 use super::child::{Refusal, lock};
 use super::program::Launch;
 use crate::providers::{
-    Changed, Event, Handle, Opened, Opening, Provider, ProviderError, THINKING_LATER,
+    Changed, Event, Handle, Opened, Opening, Provider, ProviderError, THINKING_LATER, What,
 };
 
 pub const ID: &str = "codex";
@@ -334,7 +334,23 @@ async fn listen(
         };
         let happened = match message {
             Incoming::Notice { method, params } => {
-                lock(&talk.conversation).notice(&method, &params)
+                let (happened, late, stopped) = {
+                    let mut conversation = lock(&talk.conversation);
+                    let happened = conversation.notice(&method, &params);
+                    let late = conversation.late_processes();
+                    let is_end =
+                        |event: &Event| matches!(event.what, What::Ended(Outcome::Canceled { .. }));
+                    let stopped = happened.iter().any(is_end);
+                    (happened, late, stopped)
+                };
+                if !late.is_empty() {
+                    let _ending = talk.ending.lock().await;
+                    talk.end_processes(late).await;
+                } else if stopped {
+                    // Whoever hears that the turn is over may count on its commands being over.
+                    drop(talk.ending.lock().await);
+                }
+                happened
             }
             Incoming::Request { id, method, params } => {
                 let asked = lock(&talk.conversation).request(id.clone(), &method, &params);
@@ -478,6 +494,12 @@ impl Talk {
             Err(Refusal::Refused { message, .. }) if message == "no active turn to interrupt" => {}
             Err(error) => return Err(error.into()),
         }
+        self.end_processes(processes).await;
+        Ok(())
+    }
+
+    /// Ends commands that Codex left running. Only called with `ending` held.
+    async fn end_processes(&self, processes: Vec<String>) {
         for process in processes {
             let params = json!({ "threadId": self.thread, "processId": process });
             let method = "thread/backgroundTerminals/terminate";
@@ -486,7 +508,6 @@ impl Talk {
                 tracing::warn!(%error, process, "a stopped turn's command may still run");
             }
         }
-        Ok(())
     }
 
     /// Everything here counts from the next turn.
