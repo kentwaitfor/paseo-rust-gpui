@@ -77,6 +77,8 @@ pub struct Opening {
     pub config: Config,
     /// An earlier conversation to go on with.
     pub resume: Option<Session>,
+    /// Nobody goes back to this conversation, so the provider does not have to save it.
+    pub passing: bool,
 }
 
 /// Which earlier conversations a list is for.

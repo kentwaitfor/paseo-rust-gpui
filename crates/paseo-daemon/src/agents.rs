@@ -3,6 +3,7 @@
 //! Every row of a conversation is saved before clients hear about it. After a restart the agents
 //! are there again, but their providers only start with the next message.
 
+mod asking;
 mod import;
 mod keeping;
 mod live;
@@ -28,6 +29,7 @@ use crate::adapters::storage::{Listed, Storage, digest};
 use crate::adapters::uploads::{Content, UploadError, Uploads, Words};
 use crate::providers::{Opened, Opening, Provider, ProviderError};
 use crate::updates::{Update, Updates};
+pub use asking::Question;
 pub use import::Resumption;
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -338,6 +340,7 @@ impl Agents {
             cwd: plan.cwd.clone(),
             config: plan.config.clone(),
             resume,
+            passing: false,
         };
         let Opened {
             session,

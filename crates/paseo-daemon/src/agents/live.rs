@@ -200,6 +200,7 @@ impl Live {
             cwd: agent.cwd,
             config: agent.config,
             resume: Some(agent.session).filter(|session| !session.id.is_empty()),
+            passing: false,
         };
         let Opened {
             session,

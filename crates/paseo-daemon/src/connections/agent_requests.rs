@@ -2,6 +2,7 @@
 
 use crate::adapters::uploads::Words;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -53,6 +54,7 @@ use serde_json::{Map, Value, json};
 
 use super::creations::{FirstMessage, NewAgent, NewWorkspace, Order, Said};
 use super::describe_agent;
+use super::naming::{self, Namer};
 use super::order::{self, Basis, By, CursorError, Rank, Sorting, Way, Window};
 use super::outbox::{Outbox, placement};
 use super::provider_requests::Form;
@@ -402,7 +404,7 @@ fn check_agent(request: &AgentCreateRequest) -> Result<(), Missing> {
 }
 
 pub async fn create(
-    daemon: &Daemon,
+    daemon: &Arc<Daemon>,
     request: AgentCreateRequest,
     outbox: &Outbox,
 ) -> Result<SessionOutboundMessage, Missing> {
@@ -412,11 +414,13 @@ pub async fn create(
     let key = request.idempotency_key.clone();
     let mut asked = serde_json::to_value(&request).unwrap_or_default();
     forget_the_try(&mut asked);
+    let agent = new_agent(request);
     let order = Order {
         key: key.unwrap_or_else(|| request_id.clone()),
         request: asked,
         workspace: None,
-        agent: Some(new_agent(request)),
+        namer: namer(daemon, outbox, &agent),
+        agent: Some(agent),
     };
     let tell = |snapshot: CreationSnapshot| -> BoxFuture<'_, ()> {
         Box::pin(async move {
@@ -450,12 +454,12 @@ pub async fn create(
 /// Makes an agent for an older client, which gets the answer as a status. Only a request with a key can be repeated without making a
 /// second agent.
 pub async fn create_as_before(
-    daemon: &Daemon,
+    daemon: &Arc<Daemon>,
     request: CreateAgentRequestMessage,
     outbox: &Outbox,
 ) -> Result<(), Missing> {
     let request_id = Value::from(&*request.request_id);
-    let made = match create_and_describe(daemon, request).await {
+    let made = match create_and_describe(daemon, request, outbox).await {
         Ok(agent) => Ok((agent.id.clone(), serde_json::to_value(agent))),
         Err(NotMade::Missing(missing)) => return Err(missing),
         Err(NotMade::Failed { error, code }) => Err((error, code)),
@@ -505,8 +509,9 @@ impl NotMade {
 }
 
 async fn create_and_describe(
-    daemon: &Daemon,
+    daemon: &Arc<Daemon>,
     request: CreateAgentRequestMessage,
+    outbox: &Outbox,
 ) -> Result<AgentSnapshotPayload, NotMade> {
     let key = request.idempotency_key.clone();
     if key.is_some() && request.initial_prompt.is_some() {
@@ -522,11 +527,13 @@ async fn create_and_describe(
     let mut asked = serde_json::to_value(&request).unwrap_or_default();
     forget_the_try(&mut asked);
     let again = key.is_some();
+    let agent = new_agent(request);
     let order = Order {
         key: key.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
         request: asked,
         workspace: None,
-        agent: Some(new_agent(request)),
+        namer: namer(daemon, outbox, &agent),
+        agent: Some(agent),
     };
     let nobody = |_: CreationSnapshot| -> BoxFuture<'_, ()> { Box::pin(async {}) };
     let made = daemon.creations.create(daemon.makers(), order, &nobody);
@@ -639,6 +646,20 @@ pub fn tool_policy(policy: impl Serialize) -> Option<ToolPolicy> {
     Some(policy)
 }
 
+/// Names the workspace that is made for an agent, unless it has no first message.
+fn namer(daemon: &Arc<Daemon>, outbox: &Outbox, agent: &NewAgent) -> Option<Namer> {
+    let Some(FirstMessage {
+        words: Said::Sent(words),
+        ..
+    }) = &agent.message
+    else {
+        return None;
+    };
+    let plan = &agent.plan;
+    let agent = Some((&*plan.provider, &plan.config));
+    Some(naming::after(daemon, outbox, words, agent))
+}
+
 fn words(
     text: String,
     images: Option<Vec<SendAgentMessageRequestImagesItem>>,
@@ -678,7 +699,7 @@ pub fn options(
 
 /// Makes a workspace, and an agent in it if the client wants one.
 pub async fn create_workspace(
-    daemon: &Daemon,
+    daemon: &Arc<Daemon>,
     request: WorkspaceCreateRequest,
     outbox: &Outbox,
 ) -> Result<SessionOutboundMessage, Missing> {
@@ -714,15 +735,25 @@ pub async fn create_workspace(
         WorkspaceCreateRequestSource::Worktree(_) => return Err("make a worktree"),
     };
     let agent = agent.map(new_agent);
+    let first = request.first_agent_context.map(|first| {
+        let text = first.prompt.unwrap_or_default().trim().to_owned();
+        words(text, None, first.attachments)
+    });
     let prompt = match &agent {
         Some(agent) => agent
             .message
             .as_ref()
             .map(|message| message.words.text().to_owned()),
-        None => request.first_agent_context.and_then(|first| first.prompt),
+        None => first.as_ref().map(|first| first.text.clone()),
     };
     let named = request.title.map(|title| title.trim().to_owned());
     let title = named.filter(|title| !title.is_empty());
+    let namer = match (&title, &agent, &first) {
+        // The user's own title stays.
+        (Some(_), ..) | (_, None, None) => None,
+        (_, Some(agent), _) => namer(daemon, outbox, agent),
+        (_, None, Some(first)) => Some(naming::after(daemon, outbox, first, None)),
+    };
     let follow = request.subscribe == Some(true);
     let order = Order {
         key: request
@@ -740,6 +771,7 @@ pub async fn create_workspace(
             },
         }),
         agent,
+        namer,
     };
     let tell = |snapshot: CreationSnapshot| -> BoxFuture<'_, ()> {
         Box::pin(async move {

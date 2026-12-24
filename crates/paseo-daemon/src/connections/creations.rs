@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
+use super::naming::Namer;
 use super::{describe, describe_agent};
 use crate::adapters::files;
 use crate::adapters::storage::digest;
@@ -39,6 +40,8 @@ pub struct Order {
     pub request: Value,
     pub workspace: Option<NewWorkspace>,
     pub agent: Option<NewAgent>,
+    /// Finds a better title for a workspace that is made for this.
+    pub namer: Option<Namer>,
 }
 
 pub struct NewWorkspace {
@@ -366,7 +369,7 @@ struct Run<'a, 't> {
 }
 
 impl Run<'_, '_> {
-    async fn steps(&mut self, order: Order) -> Result<(), StepError> {
+    async fn steps(&mut self, mut order: Order) -> Result<(), StepError> {
         if let Some(NewWorkspace { path, mut wishes }) = order.workspace
             && self.record.snapshot.workspace.is_none()
         {
@@ -377,6 +380,9 @@ impl Run<'_, '_> {
                 Some(path) => workspaces.create(path, wishes).await?,
                 None => workspaces.create_managed(wishes).await?,
             };
+            if let Some(namer) = order.namer.take() {
+                namer(&entry.workspace);
+            }
             self.record.in_flight = None;
             self.reach(CreationSnapshotPhase::WorkspaceReady, |at| {
                 at.workspace_id = Some(entry.workspace.workspace_id.clone());
@@ -388,14 +394,14 @@ impl Run<'_, '_> {
             && self.record.snapshot.agent.is_none()
         {
             self.begin(Stage::Agent)?;
-            self.agent(new).await?;
+            self.agent(new, order.namer).await?;
         }
         self.record.in_flight = None;
         self.reach(CreationSnapshotPhase::Completed, |_| ()).await?;
         Ok(())
     }
 
-    async fn agent(&mut self, new: NewAgent) -> Result<(), StepError> {
+    async fn agent(&mut self, new: NewAgent, namer: Option<Namer>) -> Result<(), StepError> {
         let NewAgent {
             mut plan,
             refused,
@@ -434,6 +440,7 @@ impl Run<'_, '_> {
             Some(FirstMessage { id, words }) => Some((id, words.read(agents).await?)),
             None => None,
         };
+        let mut unnamed = None;
         if plan.workspace_id.is_none() {
             let wishes = Wishes {
                 title: message
@@ -444,8 +451,9 @@ impl Run<'_, '_> {
             };
             let made = self.makers.workspaces.create(&plan.cwd, wishes).await;
             let workspace = made.map_err(StepError::of_an_agent)?.workspace;
-            plan.cwd = workspace.cwd;
-            plan.workspace_id = Some(workspace.workspace_id);
+            plan.cwd.clone_from(&workspace.cwd);
+            plan.workspace_id = Some(workspace.workspace_id.clone());
+            unnamed = Some(workspace);
         }
         let agent = agents.create(plan).await?;
         self.record.in_flight = message.as_ref().map(|_| Stage::Prompt);
@@ -462,6 +470,9 @@ impl Run<'_, '_> {
             .give(&id, content, Some(&message), When::Instead)
             .await;
         let agent = describe_agent::agent(&agents.announce(&id).await?);
+        if let (Some(namer), Some(workspace)) = (namer, unnamed) {
+            namer(&workspace);
+        }
         self.record.in_flight = None;
         match started {
             Ok(_) => {
@@ -742,6 +753,7 @@ mod tests {
                 request,
                 workspace,
                 agent,
+                namer: None,
             };
             let makers = Makers {
                 agents: &self.agents,
