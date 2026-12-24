@@ -6,13 +6,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use paseo_core::agents::Agent;
 use paseo_protocol::{
-    AgentUpdateMessage, AgentUpdateMessagePayload, AgentUpdateMessagePayloadUpsert,
-    CreationSnapshotWorkspace, DaemonFrame,
-    FetchAgentsResponseMessagePayloadEntriesItem as AgentEntry, SessionEventSubscription as Event,
-    SessionOutboundMessage, WorkspaceUpdateMessage, WorkspaceUpdateMessagePayload,
-    WorkspaceUpdateMessagePayloadUpsert,
+    ActivityLogMessage, ActivityLogPayload, ActivityLogPayloadType, AgentUpdateMessage,
+    AgentUpdateMessagePayload, AgentUpdateMessagePayloadUpsert, CreationSnapshotWorkspace,
+    DaemonFrame, FetchAgentsResponseMessagePayloadEntriesItem as AgentEntry,
+    SessionEventSubscription as Event, SessionOutboundMessage, WorkspaceUpdateMessage,
+    WorkspaceUpdateMessagePayload, WorkspaceUpdateMessagePayloadUpsert,
 };
 use tokio::sync::{Notify, mpsc};
+use uuid::Uuid;
 
 use super::lists::List;
 use super::provider_requests::Form;
@@ -123,6 +124,32 @@ impl Outbox {
 
     pub async fn frame(&self, frame: DaemonFrame) {
         let _ = self.queue.send(Outgoing::Frame(Box::new(frame))).await;
+    }
+
+    /// Tells a client that asked for it about an error, beside the answer to its request.
+    pub async fn log(&self, content: &str) {
+        let subscriptions: Vec<_> = {
+            let wanted = self.wanted();
+            let logs = |(_, events): &&(_, Vec<Event>)| events.contains(&Event::ActivityLog);
+            let logs = wanted.events.iter().filter(logs);
+            logs.map(|(id, _)| id.clone()).collect()
+        };
+        for subscription in subscriptions {
+            let payload = ActivityLogPayload {
+                subscription_id: Some(subscription),
+                id: Uuid::new_v4().to_string(),
+                timestamp: format!("{:.3}", jiff::Timestamp::now()),
+                r#type: ActivityLogPayloadType::Error,
+                content: content.into(),
+                metadata: None,
+            };
+            let message = ActivityLogMessage {
+                r#type: Default::default(),
+                payload,
+            };
+            self.send(SessionOutboundMessage::ActivityLog(Box::new(message)))
+                .await;
+        }
     }
 
     /// Waits until the client is gone.
@@ -342,4 +369,29 @@ pub async fn placement(
 ) -> Option<paseo_protocol::ProjectPlacementPayload> {
     let entry = workspaces.find(workspace?).await?;
     super::describe::placement(&entry)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_clients_that_ask_for_it_get_the_log() {
+        let updates = Updates::default();
+        let (outbox, mut inbox) = Outbox::new(&updates, "c".into(), Form::default());
+        outbox.follow_events("other".into(), vec![Event::AgentPermissionRequest]);
+        outbox.log("unheard").await;
+        assert!(inbox.queue.try_recv().is_err());
+
+        outbox.follow_events("mine".into(), vec![Event::ActivityLog]);
+        outbox.log("no such agent").await;
+        let Ok(Outgoing::Frame(frame)) = inbox.queue.try_recv() else {
+            panic!("nothing was logged");
+        };
+        let log = serde_json::to_value(frame).unwrap();
+        let payload = &log["message"]["payload"];
+        assert_eq!(payload["subscriptionId"], "mine");
+        assert_eq!(payload["content"], "no such agent");
+        assert!(inbox.queue.try_recv().is_err());
+    }
 }

@@ -3,6 +3,7 @@
 //! `claude` saved are only read to continue them here.
 
 mod background;
+mod changes;
 mod commands;
 mod conversation;
 mod details;
@@ -22,18 +23,22 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
 use futures_util::future::BoxFuture;
-use paseo_core::agents::{About, Answer, Capabilities, Catalog, Command, Earlier, Mode, Session};
-use serde_json::{Value, json};
+use paseo_core::agents::{
+    About, Answer, Capabilities, Catalog, Change, Command, Config, Earlier, Mode, Session,
+};
+use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, MutexGuard, OwnedMutexGuard, mpsc};
 use uuid::Uuid;
 
+use self::changes::Effect;
 use self::conversation::{Conversation, Start};
 use self::helper::{Helper, Incoming};
 use self::requests::Ask;
 use self::setup::Version;
 use super::program::{self, Launch};
 use crate::providers::{
-    Event, Handle, Levels, Opened, Opening, Past, Provider, ProviderError, Search,
+    Changed, Event, Handle, Levels, Opened, Opening, Past, Provider, ProviderError, Search,
+    THINKING_LATER,
 };
 
 pub const ID: &str = "claude";
@@ -199,18 +204,15 @@ impl Claude {
                 .filter(|choice| !choice.is_empty())
                 .map(str::to_owned)
         };
-        let model = some(&config.model);
-        let thinking = some(&config.thinking);
-        let mut options = setup::options(&cwd, model.as_deref(), &config, version)?;
-        options["pathToClaudeCodeExecutable"] = json!(installed.program);
-        if !self.disallowed_tools.is_empty() {
-            let mut tools = options["disallowedTools"].as_array().cloned();
-            let more = self.disallowed_tools.iter().map(|tool| json!(tool));
-            tools.get_or_insert_default().extend(more);
-            options["disallowedTools"] = json!(tools);
-        }
+        let config = Config {
+            model: some(&config.model),
+            thinking: some(&config.thinking),
+            ..config
+        };
+        // Finds out early whether they fit.
+        setup::options(&cwd, &config, version)?;
 
-        let model_name = model.clone().unwrap_or_default();
+        let model_name = config.model.clone().unwrap_or_default();
         let scope = format!("{}:{model_name}", Uuid::new_v4());
         let mut session = Session {
             mode: Some(mode.clone()),
@@ -218,7 +220,7 @@ impl Claude {
             capabilities: CAPABILITIES,
             settings: setup::settings(&model_name, version),
             usage_scope: Some(scope),
-            model,
+            model: config.model.clone(),
             ..Session::default()
         };
         let earlier = resume.map(|resume| {
@@ -228,7 +230,7 @@ impl Claude {
             resume.id
         });
         let conversation = Conversation::new(Start {
-            metadata: Conversation::metadata(&cwd, &model_name, thinking.as_deref()),
+            metadata: Conversation::metadata(&cwd, &model_name, config.thinking.as_deref()),
             cwd: cwd.clone(),
             mode,
             model: model_name.clone(),
@@ -241,10 +243,13 @@ impl Claude {
             own: own.clone(),
             agent,
             cwd,
-            flags: setup::flags(&model_name, &config, version),
-            options,
             launch: self.launch.clone(),
+            program: installed.program,
+            version,
+            disallowed_tools: self.disallowed_tools.clone(),
             state: Mutex::new(State {
+                config,
+                outdated: false,
                 conversation,
                 helper: None,
                 helpers: 0,
@@ -268,10 +273,11 @@ struct Talk {
     agent: String,
     cwd: String,
     launch: Launch,
-    /// For the SDK, apart from the mode and the conversation.
-    options: Value,
-    /// Settings that Claude Code takes for this conversation only.
-    flags: Value,
+    /// The whole path of `claude`.
+    program: PathBuf,
+    version: Option<Version>,
+    /// See [`Claude`].
+    disallowed_tools: Vec<String>,
     /// Events are sent while this is locked, so that they keep their order.
     state: Mutex<State>,
     /// Held while a message goes to Claude or a turn is stopped, so that neither overtakes the
@@ -282,6 +288,10 @@ struct Talk {
 
 struct State {
     conversation: Conversation,
+    /// What Claude Code starts with. The conversation knows the mode.
+    config: Config,
+    /// The helper started with settings that no longer fit, so the next message needs a new one.
+    outdated: bool,
     helper: Option<Arc<Helper>>,
     /// How many there were, so that the last words of an earlier one are not taken for new.
     helpers: u64,
@@ -377,20 +387,52 @@ impl Talk {
         state.helper.take()
     }
 
+    /// Ends a helper whose settings no longer fit.
+    async fn renew(&self) {
+        let ended = {
+            let mut state = self.state.lock().await;
+            if std::mem::take(&mut state.outdated) {
+                self.drop_helper(&mut state)
+            } else {
+                None
+            }
+        };
+        if let Some(helper) = ended {
+            helper.close().await;
+        }
+    }
+
+    /// The helper for something other than a message. A running turn keeps its own.
+    async fn helper_between_turns(&self) -> Result<Arc<Helper>, ProviderError> {
+        if !self.state.lock().await.conversation.has_turn() {
+            self.renew().await;
+        }
+        self.helper().await
+    }
+
+    /// Only called with the lane held.
     async fn helper(&self) -> Result<Arc<Helper>, ProviderError> {
-        let mut options = self.options.clone();
+        let (mut options, flags);
         {
             let state = self.state.lock().await;
             if let Some(helper) = &state.helper {
                 return Ok(Arc::clone(helper));
+            }
+            options = setup::options(&self.cwd, &state.config, self.version)?;
+            flags = setup::flags(&state.config, self.version);
+            options["pathToClaudeCodeExecutable"] = json!(self.program);
+            if !self.disallowed_tools.is_empty() {
+                let mut tools = options["disallowedTools"].as_array().cloned();
+                let more = self.disallowed_tools.iter().map(|tool| json!(tool));
+                tools.get_or_insert_default().extend(more);
+                options["disallowedTools"] = json!(tools);
             }
             options["permissionMode"] = state.conversation.mode().into();
             if let Some(session) = state.conversation.session() {
                 options["resume"] = session.into();
             }
         }
-        let opened =
-            Helper::open(&self.agent, &self.cwd, &self.launch, &options, &self.flags).await;
+        let opened = Helper::open(&self.agent, &self.cwd, &self.launch, &options, &flags).await;
         let (helper, incoming) = match opened {
             Ok(opened) => opened,
             Err(ProviderError(why)) => {
@@ -415,6 +457,7 @@ impl Talk {
             self.publish(events).await;
         }
         let given = async {
+            self.renew().await;
             let helper = self.helper().await?;
             if !self.runs(turn).await {
                 // It was stopped while Claude was starting.
@@ -518,9 +561,75 @@ impl Talk {
 
     async fn list_commands(&self) -> Result<Option<Vec<Command>>, ProviderError> {
         let lane = Arc::clone(&self.lane).lock_owned().await;
-        let listed = async { self.helper().await?.commands().await }.await;
+        let listed = async { self.helper_between_turns().await?.commands().await }.await;
         self.sent(self.state.lock().await, lane).await;
         Ok(Some(commands::commands(&listed?)))
+    }
+
+    async fn change_settings(&self, change: &Change) -> Result<Changed, ProviderError> {
+        let lane = Arc::clone(&self.lane).lock_owned().await;
+        let changed = self.pass_change_on(change).await;
+        self.sent(self.state.lock().await, lane).await;
+        changed
+    }
+
+    /// Only called with the lane held, so nothing else changes the settings meanwhile.
+    async fn pass_change_on(&self, change: &Change) -> Result<Changed, ProviderError> {
+        // Claude Code itself says whether it can have a mode or a model, so it has to run.
+        match change {
+            Change::Mode(mode) => {
+                setup::check_mode(mode)?;
+                let helper = self.helper_between_turns().await?;
+                helper.set_mode(mode).await?;
+            }
+            Change::Model(model) => {
+                let helper = self.helper_between_turns().await?;
+                helper.set_model(model.as_deref()).await?;
+            }
+            Change::Thinking(_) | Change::Options(_) => {}
+        }
+        let (helper, mut config, outdated) = {
+            let state = self.state.lock().await;
+            let config = state.config.clone();
+            (state.helper.clone(), config, state.outdated)
+        };
+        let Effect {
+            flags,
+            mut restart,
+            besides,
+        } = match change {
+            Change::Mode(_) => Effect::default(),
+            Change::Model(model) => changes::model(&mut config, model.as_deref(), self.version),
+            Change::Thinking(level) => {
+                changes::thinking(&mut config, level.as_deref(), self.version)?
+            }
+            Change::Options(new) => {
+                changes::provider_options(&mut config, new, self.version, helper.is_some())?
+            }
+        };
+        if let Some(helper) = helper.filter(|_| !flags.is_empty() && !outdated)
+            && let Err(error) = helper.set_flags(flags).await
+        {
+            if matches!(change, Change::Options(_)) {
+                return Err(error);
+            }
+            tracing::warn!(%error, "Claude has to start again for a new setting");
+            restart = true;
+        }
+        let mut state = self.state.lock().await;
+        state.outdated |= restart && state.helper.is_some();
+        let settings = setup::settings(config.model.as_deref().unwrap_or_default(), self.version);
+        state.config = config;
+        for change in [change].into_iter().chain(&besides) {
+            state.conversation.change(change);
+        }
+        let late = matches!(change, Change::Thinking(_)) && state.conversation.has_turn();
+        Ok(Changed {
+            besides,
+            settings,
+            facts: Map::new(),
+            notice: late.then_some(THINKING_LATER),
+        })
     }
 
     async fn pass_on(&self, request: &str, answer: &Answer) -> Result<(), ProviderError> {
@@ -582,6 +691,10 @@ impl Handle for Talk {
         answer: &'a Answer,
     ) -> BoxFuture<'a, Result<(), ProviderError>> {
         Box::pin(self.pass_on(request, answer))
+    }
+
+    fn change<'a>(&'a self, change: &'a Change) -> BoxFuture<'a, Result<Changed, ProviderError>> {
+        Box::pin(self.change_settings(change))
     }
 
     fn commands(&self) -> BoxFuture<'_, Result<Option<Vec<Command>>, ProviderError>> {

@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
 use crate::adapters::child::Refusal;
@@ -136,6 +136,21 @@ impl Helper {
     pub async fn set_mode(&self, mode: &str) -> Result<(), ProviderError> {
         let mode = json!({ "mode": mode });
         self.ask(ANSWER_LIMIT, "set_mode", mode).await?;
+        Ok(())
+    }
+
+    /// `None` goes back to the model that Claude Code would choose. Claude Code asks for a word
+    /// from the model first, so this fails if the user cannot use it.
+    pub async fn set_model(&self, model: Option<&str>) -> Result<(), ProviderError> {
+        let model = json!({ "model": model });
+        self.ask(ANSWER_LIMIT, "set_model", model).await?;
+        Ok(())
+    }
+
+    /// Changes settings of Claude Code for this conversation only.
+    pub async fn set_flags(&self, flags: Map<String, Value>) -> Result<(), ProviderError> {
+        let flags = json!({ "flags": flags });
+        self.ask(ANSWER_LIMIT, "set_flags", flags).await?;
         Ok(())
     }
 

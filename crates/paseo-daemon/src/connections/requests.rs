@@ -14,7 +14,9 @@ use super::agent_requests::ListError;
 use super::lists::{self, List};
 use super::outbox::Outbox;
 use super::server_info::{self, PASEO_VERSION, session, status};
-use super::{Daemon, agent_requests, describe, import_requests, provider_requests};
+use super::{
+    Daemon, agent_requests, change_requests, describe, import_requests, provider_requests,
+};
 use crate::lifecycle::Notice;
 use crate::workspaces::{Filter, OpenError};
 
@@ -49,10 +51,22 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
             }
         }
         Request::ImportAgentRequest(request) => {
-            for frame in import_requests::import(daemon, *request).await {
-                outbox.frame(frame).await;
-            }
-            return;
+            return import_requests::import(daemon, *request, outbox).await;
+        }
+        Request::SetAgentModeRequest(request) => {
+            Ok(change_requests::mode(daemon, *request, outbox).await)
+        }
+        Request::SetAgentModelRequest(request) => {
+            Ok(change_requests::model(daemon, *request, outbox).await)
+        }
+        Request::SetAgentThinkingRequest(request) => {
+            Ok(change_requests::thinking(daemon, *request, outbox).await)
+        }
+        Request::SetAgentFeatureRequest(request) => {
+            Ok(change_requests::feature(daemon, *request, outbox).await)
+        }
+        Request::AgentConfigApplyRequest(request) => {
+            Ok(change_requests::all(daemon, *request, outbox).await)
         }
         Request::GetProvidersSnapshotRequest(request) => {
             Ok(provider_requests::list(daemon, *request, outbox.form).await)

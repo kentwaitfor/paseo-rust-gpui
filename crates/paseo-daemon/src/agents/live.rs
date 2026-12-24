@@ -5,18 +5,19 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use paseo_core::agents::{Agent, Answer, Command, Outcome, Request};
+use paseo_core::agents::{Agent, Answer, Change, Command, Outcome, Request, patch};
 use paseo_core::timeline::{Grouping, History, Item, Metric};
+use serde_json::{Map, Value};
 use tokio::sync::{Mutex, mpsc, watch};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use super::{
     AgentError, Message, Queued, When, check_enabled, check_folder, default_model, in_background,
-    now,
+    now, now_after,
 };
 use crate::adapters::storage::{ReceiptState, Storage, WAITING_LIMIT, WaitingMessage};
-use crate::providers::{Event, Handle, Opened, Opening, Provider, ProviderError, What};
+use crate::providers::{Changed, Event, Handle, Opened, Opening, Provider, ProviderError, What};
 use crate::updates::{News, Stream, Update, Updates};
 
 /// How long a provider may take to stop a turn. After that the turn counts as over.
@@ -157,6 +158,50 @@ impl Live {
             self.open().await?
         };
         Ok(handle.commands().await?)
+    }
+
+    /// Changes how the agent works. Opens the conversation if it is closed.
+    pub async fn change(
+        self: &Arc<Self>,
+        change: Change,
+    ) -> Result<Option<&'static str>, AgentError> {
+        let _lane = self.lane.lock().await;
+        let handle = self.open().await?;
+        let given = match (&change, &self.provider) {
+            // A value that is taken away leaves the user's usual one, if there is one.
+            (Change::Options(new), Some(provider)) => {
+                let mut set = Map::new();
+                patch(&mut set, new);
+                let mut full = provider.options(set);
+                let given = new.keys().map(|name| {
+                    let value = full.get_mut(name).map(Value::take);
+                    (name.clone(), value.unwrap_or_default())
+                });
+                Change::Options(given.collect())
+            }
+            _ => change.clone(),
+        };
+        let Changed {
+            besides,
+            settings,
+            facts,
+            notice,
+        } = handle.change(&given).await?;
+        let mut state = self.state.lock().await;
+        let agent = &mut state.agent;
+        for change in [change].iter().chain(&besides) {
+            agent.change(change);
+        }
+        let own = agent.config.provider_options.clone().unwrap_or_default();
+        agent.options = match &self.provider {
+            Some(provider) => provider.options(own),
+            None => own,
+        };
+        agent.session.settings = settings;
+        agent.session.facts.extend(facts);
+        agent.updated_at = now_after(&agent.updated_at);
+        state.publish_agent();
+        Ok(notice)
     }
 
     /// Ends the provider's conversation and saves the agent for the last time.

@@ -1,7 +1,7 @@
 // Runs Anthropic's Claude Agent SDK for the daemon. One helper has one conversation.
 //
 // It only passes things on, one JSON message a line, and knows none of Paseo's rules:
-//   in:  {id, command: "open" | "prompt" | "permission" | "interrupt" | "set_mode" | "commands", ...}
+//   in:  {id, command, ...}, with a command from `commands` below
 //   out: {reply: id, ok: true, result} | {reply: id, ok: false, error}
 //        {event: "message" | "asked" | "withdrawn" | "finished", ...}
 // The end of stdin ends the conversation.
@@ -138,6 +138,8 @@ const commands = {
   },
   commands: () => conversation.supportedCommands(),
   set_mode: ({ mode }) => conversation.setPermissionMode(mode),
+  set_model: ({ model }) => conversation.setModel(model ?? undefined),
+  set_flags: ({ flags }) => conversation.applyFlagSettings(flags),
 };
 
 async function obey(line) {

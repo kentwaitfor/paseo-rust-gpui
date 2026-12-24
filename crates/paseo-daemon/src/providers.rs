@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
-    About, Answer, Catalog, Command, Config, Earlier, Outcome, Request, Saved, Session, Setting,
-    Thinking, Usage,
+    About, Answer, Catalog, Change, Command, Config, Earlier, Outcome, Request, Saved, Session,
+    Setting, Thinking, Usage,
 };
 use paseo_core::timeline::{Item, Metric};
 use serde_json::{Map, Value};
@@ -110,6 +110,56 @@ pub struct Levels {
     pub usual: Option<String>,
 }
 
+/// How a conversation is after a change.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Changed {
+    /// What else changed, because the provider says it in another way or cannot have both.
+    pub besides: Vec<Change>,
+    /// See [`Session::settings`].
+    pub settings: Vec<Setting>,
+    /// New values for some of [`Session::facts`].
+    pub facts: Map<String, Value>,
+    /// Something that the user should know.
+    pub notice: Option<&'static str>,
+}
+
+/// What a thinking level that comes too late for the running turn is answered with.
+pub const THINKING_LATER: &str = "Thinking level applies next turn";
+
+/// Refuses options that a provider only takes when it opens a conversation.
+pub fn refuse_fixed_options<'a>(
+    provider: &str,
+    names: impl IntoIterator<Item = &'a String>,
+) -> Result<(), ProviderError> {
+    let why = "cannot change on a running session; it applies when the agent is opened";
+    let issues: Vec<_> = names.into_iter().map(|name| (&**name, why)).collect();
+    match issues.is_empty() {
+        true => Ok(()),
+        false => Err(invalid_options(provider, &issues)),
+    }
+}
+
+/// Says in Paseo's words what is wrong with some options.
+pub fn invalid_options(provider: &str, issues: &[(&str, &str)]) -> ProviderError {
+    let plain = |name: &str| {
+        let mut letters = name.chars();
+        let first = |c: char| c.is_ascii_alphabetic() || c == '_' || c == '$';
+        letters.next().is_some_and(first) && letters.all(|c| first(c) || c.is_ascii_digit())
+    };
+    let issue = |(name, why): &(&str, &str)| {
+        let name = match plain(name) {
+            true => format!(".{name}"),
+            false => format!("[{}]", Value::from(*name)),
+        };
+        format!("providerOptions{name}: {why}")
+    };
+    let issues: Vec<_> = issues.iter().map(issue).collect();
+    let issues = issues.join("; ");
+    ProviderError(format!(
+        "Invalid providerOptions for '{provider}': {issues}"
+    ))
+}
+
 pub trait Provider: Send + Sync {
     fn about(&self) -> About;
 
@@ -118,6 +168,11 @@ pub trait Provider: Send + Sync {
     -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>>;
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>>;
+
+    /// The options that an agent runs with: the user's usual ones, with its own over them.
+    fn options(&self, own: Map<String, Value>) -> Map<String, Value> {
+        own
+    }
 
     /// How hard a model can think that the user named in the settings. `None` if this is unknown.
     fn thinking(&self, _model: &str) -> Option<Levels> {
@@ -172,6 +227,10 @@ pub trait Handle: Send + Sync {
         request: &'a str,
         answer: &'a Answer,
     ) -> BoxFuture<'a, Result<(), ProviderError>>;
+
+    /// Changes the conversation. Options have their final values, and `null` takes one away. After
+    /// an error everything is as before.
+    fn change<'a>(&'a self, change: &'a Change) -> BoxFuture<'a, Result<Changed, ProviderError>>;
 
     /// What a message can begin with. `None` if the provider has no such list.
     fn commands(&self) -> BoxFuture<'_, Result<Option<Vec<Command>>, ProviderError>> {

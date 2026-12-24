@@ -5,7 +5,6 @@ use std::path::Path;
 use paseo_core::agents::{Agent, Earlier, Plan};
 use paseo_core::workspaces::Wishes;
 use paseo_protocol::{
-    ActivityLogMessage, ActivityLogPayload, ActivityLogPayloadType, DaemonFrame,
     FetchRecentProviderSessionsRequestMessage, FetchRecentProviderSessionsResponseMessage,
     FetchRecentProviderSessionsResponseMessagePayload,
     FetchRecentProviderSessionsResponseMessagePayloadProviderErrorsItem, ImportAgentRequestMessage,
@@ -14,7 +13,8 @@ use paseo_protocol::{
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::server_info::{session, status};
+use super::outbox::Outbox;
+use super::server_info::status;
 use super::{Daemon, describe_agent};
 use crate::agents::AgentError;
 use crate::workspaces::OpenError;
@@ -108,7 +108,7 @@ enum ImportError {
 }
 
 /// Makes an agent of a conversation, and says how that went.
-pub async fn import(daemon: &Daemon, request: ImportAgentRequestMessage) -> Vec<DaemonFrame> {
+pub async fn import(daemon: &Daemon, request: ImportAgentRequestMessage, outbox: &Outbox) {
     let request_id = Value::from(request.request_id.as_str());
     let answer = |what: &str, fields: Vec<(&str, Value)>| {
         let id = [("requestId", request_id.clone())];
@@ -124,32 +124,21 @@ pub async fn import(daemon: &Daemon, request: ImportAgentRequestMessage) -> Vec<
                 ("timelineSize", rows.into()),
                 ("agent", shown.unwrap_or_default()),
             ];
-            vec![answer("agent_resumed", fields)]
+            outbox.frame(answer("agent_resumed", fields)).await;
         }
         Err(error) => {
             let words = error.to_string();
             let unclear = matches!(error, ImportError::NoSession | ImportError::TwoPlaces);
             let mut fields = vec![("error", words.as_str().into())];
-            if unclear {
-                return vec![answer("agent_create_failed", fields)];
+            if !unclear {
+                fields.push(("errorCode", "unknown".into()));
             }
-            fields.push(("errorCode", "unknown".into()));
-            vec![
-                answer("agent_create_failed", fields),
-                session(SessionOutboundMessage::ActivityLog(Box::new(
-                    ActivityLogMessage {
-                        r#type: Default::default(),
-                        payload: ActivityLogPayload {
-                            id: Uuid::new_v4().to_string(),
-                            timestamp: format!("{:.3}", jiff::Timestamp::now()),
-                            r#type: ActivityLogPayloadType::Error,
-                            content: format!("Failed to import agent: {words}"),
-                            metadata: None,
-                            subscription_id: None,
-                        },
-                    },
-                ))),
-            ]
+            outbox.frame(answer("agent_create_failed", fields)).await;
+            if !unclear {
+                outbox
+                    .log(&format!("Failed to import agent: {words}"))
+                    .await;
+            }
         }
     }
 }

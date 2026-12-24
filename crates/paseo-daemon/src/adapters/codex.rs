@@ -11,17 +11,21 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use paseo_core::agents::{About, Answer, Capabilities, Catalog, Mode, Saved, Session};
+use paseo_core::agents::{
+    About, Answer, Capabilities, Catalog, Change, Mode, Saved, Session, patch,
+};
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use uuid::Uuid;
 
 use self::conversation::{Conversation, Response};
 use self::server::{Incoming, Server};
-use self::setup::{Preset, Version, some_choice};
+use self::setup::{Offer, Preset, Version, some_choice};
 use super::child::{Refusal, lock};
 use super::program::Launch;
-use crate::providers::{Event, Handle, Opened, Opening, Provider, ProviderError};
+use crate::providers::{
+    Changed, Event, Handle, Opened, Opening, Provider, ProviderError, THINKING_LATER,
+};
 
 pub const ID: &str = "codex";
 
@@ -138,9 +142,12 @@ impl Codex {
             model = model.or(defaults.model);
             effort = effort.or(defaults.effort);
         }
-        let named = |id: &str| models.iter().find(|model| model.id == id);
-        let offered = model.as_deref().and_then(named);
-        let offered = offered.or_else(|| setup::default_model(&models));
+        let offer = Offer {
+            version,
+            models,
+            styles,
+        };
+        let offered = offer.model(model.as_deref()).or_else(|| offer.model(None));
         let model = model.or_else(|| offered.map(|model| model.id.clone()));
         let model = model.ok_or_else(|| ProviderError("Codex offers no models".into()))?;
         let effort = effort
@@ -148,17 +155,8 @@ impl Codex {
 
         let options = config.provider_options.unwrap_or_default();
         let plans = setup::plans(&options);
-        let wanted = if plans { "plan" } else { "default" };
-        let style = styles.iter().find(|style| style["mode"] == wanted);
-        let settings = json!({
-            "developer_instructions": null,
-            "model": model,
-            "reasoning_effort": effort,
-        });
         let turn = TurnSettings {
-            collaboration: style.map(|_| json!({ "mode": wanted, "settings": settings })),
-            speed: setup::speed(&options, named(&model), version),
-            model: model.clone(),
+            model: Some(model.clone()),
             effort: effort.clone(),
             preset,
             options,
@@ -189,16 +187,8 @@ impl Codex {
             mode: Some(mode.unwrap_or_else(|| setup::DEFAULT_MODE.into())),
             modes: setup::modes(version).into_iter().map(plain).collect(),
             capabilities: CAPABILITIES,
-            settings: setup::settings(
-                named(&model).or(offered),
-                version,
-                styles.iter().any(|style| style["mode"] == "plan"),
-            ),
-            facts: style
-                .and_then(|style| style["name"].as_str())
-                .map(|name| ("collaborationMode".to_owned(), name.into()))
-                .into_iter()
-                .collect(),
+            settings: offer.settings(Some(&model)),
+            facts: offer.facts(&turn.options),
             usage_scope: Some(format!("{}:{model}", Uuid::new_v4())),
             model: Some(model),
             thinking: effort,
@@ -227,7 +217,8 @@ impl Codex {
             server,
             thread,
             cwd,
-            turn,
+            offer,
+            turn: Mutex::new(turn),
             events: sender.downgrade(),
             ending: AsyncMutex::default(),
         });
@@ -243,13 +234,12 @@ impl Codex {
     }
 }
 
-/// What every turn of a conversation is started with.
+/// What the next turn of a conversation is started with.
+#[derive(Clone)]
 struct TurnSettings {
-    model: String,
+    /// `None` leaves these two to the user's own Codex settings.
+    model: Option<String>,
     effort: Option<String>,
-    speed: String,
-    /// Whether Codex works or only plans. `None` if this Codex cannot plan.
-    collaboration: Option<Value>,
     /// `None` leaves the permissions to the user's own Codex settings.
     preset: Option<Preset>,
     options: Map<String, Value>,
@@ -287,7 +277,8 @@ struct Talk {
     conversation: Mutex<Conversation>,
     thread: String,
     cwd: String,
-    turn: TurnSettings,
+    offer: Offer,
+    turn: Mutex<TurnSettings>,
     /// Weak, so that the events end when the server does.
     events: mpsc::WeakSender<Event>,
     /// Held while a stopped turn's commands end. The next turn waits for it.
@@ -355,7 +346,7 @@ impl Talk {
         }
         let thread = &self.thread;
         let mut params = json!({ "threadId": thread, "cwd": self.cwd, "excludeTurns": true });
-        self.turn.configure(&mut params);
+        lock(&self.turn).configure(&mut params);
         let resumed = self.server.ask("thread/resume", params.clone()).await;
         let archived = format!("session {thread} is archived.");
         let resumed = match resumed {
@@ -380,23 +371,40 @@ impl Talk {
         // An interrupted turn's commands must be over first.
         drop(self.ending.lock().await);
         self.load().await?;
+        let settings = lock(&self.turn).clone();
+        let model = settings.model.as_deref();
         let mut params = json!({
             "threadId": self.thread,
             "input": input(text),
-            "model": self.turn.model,
-            "serviceTier": self.turn.speed,
+            "serviceTier": self.offer.speed(model, &settings.options),
             "cwd": self.cwd,
         });
-        if let Some(effort) = &self.turn.effort {
+        if let Some(model) = model {
+            params["model"] = model.into();
+        }
+        if let Some(effort) = &settings.effort {
             params["effort"] = effort.as_str().into();
         }
-        if let Some(preset) = self.turn.preset {
-            preset.for_turn(&mut params, &self.turn.options);
+        if let Some(preset) = settings.preset {
+            preset.for_turn(&mut params, &settings.options);
         }
-        if let Some(collaboration) = &self.turn.collaboration {
-            params["collaborationMode"] = collaboration.clone();
+        if let Some(style) = self.offer.style(&settings.options) {
+            // This needs a model even when the user left it to Codex.
+            let model = match &settings.model {
+                Some(model) => Some(model.clone()),
+                None => setup::defaults(&self.server).await.model,
+            };
+            let usual = || self.offer.model(None).map(|model| model.id.clone());
+            params["collaborationMode"] = json!({
+                "mode": style["mode"],
+                "settings": {
+                    "developer_instructions": null,
+                    "model": model.or_else(usual),
+                    "reasoning_effort": settings.effort,
+                },
+            });
         }
-        self.turn.configure(&mut params);
+        settings.configure(&mut params);
         lock(&self.conversation).begin(turn);
         let started = match self.server.ask("turn/start", params).await {
             Ok(started) => started,
@@ -442,6 +450,51 @@ impl Talk {
             }
         }
         Ok(())
+    }
+
+    /// Everything here counts from the next turn.
+    fn change_settings(&self, change: &Change) -> Result<Changed, ProviderError> {
+        let mut current = lock(&self.turn);
+        let mut settings = current.clone();
+        let mut conversation = lock(&self.conversation);
+        let running = conversation.has_turn();
+        let mut notice = None;
+        let mut besides = None;
+        match change {
+            Change::Mode(mode) => {
+                settings.preset = Some(Preset::of(mode)?);
+                notice = running.then_some("Permission mode applies next turn");
+            }
+            Change::Model(model) => {
+                settings.model.clone_from(model);
+                besides = self.offer.lost_speed(model.as_deref(), &settings.options);
+                if let Some(Change::Options(new)) = &besides {
+                    patch(&mut settings.options, new);
+                }
+            }
+            Change::Thinking(effort) => {
+                settings.effort = some_choice(effort.as_deref());
+                besides = Some(Change::Thinking(settings.effort.clone()));
+                notice = running.then_some(THINKING_LATER);
+            }
+            Change::Options(new) => {
+                let options = &mut settings.options;
+                let model = settings.model.as_deref();
+                besides = self.offer.change_options(model, options, new)?;
+            }
+        }
+        let plans = setup::plans(&settings.options);
+        for change in [change].into_iter().chain(&besides) {
+            conversation.change(change, plans);
+        }
+        let changed = Changed {
+            besides: besides.into_iter().collect(),
+            settings: self.offer.settings(settings.model.as_deref()),
+            facts: self.offer.facts(&settings.options),
+            notice,
+        };
+        *current = settings;
+        Ok(changed)
     }
 
     async fn pass_on(&self, request: &str, answer: &Answer) -> Result<(), ProviderError> {
@@ -518,6 +571,10 @@ impl Handle for Talk {
         answer: &'a Answer,
     ) -> BoxFuture<'a, Result<(), ProviderError>> {
         Box::pin(self.pass_on(request, answer))
+    }
+
+    fn change<'a>(&'a self, change: &'a Change) -> BoxFuture<'a, Result<Changed, ProviderError>> {
+        Box::pin(async move { self.change_settings(change) })
     }
 
     fn close(&self) -> BoxFuture<'_, ()> {

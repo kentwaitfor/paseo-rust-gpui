@@ -12,6 +12,8 @@ Early. There is nothing to install or use yet. So far the repository holds:
 
 | Folder | What it is |
 | --- | --- |
+| `crates/paseo-core` | The rules for agents, timelines, projects and workspaces, without any provider or storage |
+| `crates/paseo-daemon` | The daemon, so far with agents on Claude and Codex |
 | `crates/paseo-protocol` | The messages between Paseo's clients and daemon, as Rust types |
 | `tools/protocol-gen` | Generates those types from Paseo's published package, and compares the two |
 | `parity` | Recorded sessions of the original Paseo 0.22.4 daemon, and the tool that compares another daemon with them |

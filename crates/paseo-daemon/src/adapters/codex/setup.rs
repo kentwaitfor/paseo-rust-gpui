@@ -1,12 +1,13 @@
 //! What Codex offers to choose from, and what each choice means in its own words.
 
-use paseo_core::agents::{Catalog, Choice, Mode, Model, Setting, Thinking};
+use paseo_core::agents::{Catalog, Change, Choice, Mode, Model, Setting, Thinking, patch};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use super::ID;
 use super::server::Server;
 use crate::adapters::child::Refusal;
-use crate::providers::ProviderError;
+use crate::providers::{ProviderError, invalid_options, refuse_fixed_options};
 
 /// The mode of an agent for which nobody chose one. Codex's own settings apply then.
 pub const DEFAULT_MODE: &str = "auto";
@@ -18,6 +19,9 @@ const FLEX_SINCE: Version = Version(0, 156, 0);
 const SPEED: &str = "service_tier";
 const PLAN: &str = "plan_mode";
 const NORMAL: &str = "default";
+/// The speed's name before there were more than two.
+const OLD_SPEED: &str = "fast_mode";
+const PLANNING: &str = "plan";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version(u32, u32, u32);
@@ -296,11 +300,138 @@ fn label(name: &str) -> String {
     words.collect()
 }
 
-pub fn settings(model: Option<&Offered>, version: Option<Version>, can_plan: bool) -> Vec<Setting> {
+/// What one installed Codex can do.
+pub struct Offer {
+    pub version: Option<Version>,
+    pub models: Vec<Offered>,
+    /// How Codex works: at once, or with a plan first. Codex calls it the collaboration mode.
+    pub styles: Vec<Value>,
+}
+
+impl Offer {
+    /// The model that the user chose, or Codex's usual one. `None` if Codex does not list it.
+    pub fn model(&self, chosen: Option<&str>) -> Option<&Offered> {
+        match chosen {
+            Some(chosen) => self.models.iter().find(|model| model.id == chosen),
+            None => default_model(&self.models),
+        }
+    }
+
+    pub fn settings(&self, model: Option<&str>) -> Vec<Setting> {
+        let can_plan = self.styles.iter().any(|style| style["mode"] == PLANNING);
+        settings(self.model(model), self.version, can_plan)
+    }
+
+    /// The speed that a turn runs with. One that the model does not have counts as normal.
+    pub fn speed(&self, model: Option<&str>, options: &Map<String, Value>) -> String {
+        let wanted = options.get(SPEED).and_then(Value::as_str);
+        let speed = wanted.and_then(|wanted| self.named_speed(model, wanted));
+        speed.unwrap_or_else(|| NORMAL.into())
+    }
+
+    /// Codex's own name for a speed. `None` if the model does not have it.
+    fn named_speed(&self, model: Option<&str>, wanted: &str) -> Option<String> {
+        if wanted == NORMAL {
+            return Some(NORMAL.into());
+        }
+        let speeds = speeds(self.model(model), self.version);
+        let mut speeds = speeds.into_iter();
+        let speed = speeds.find(|speed| {
+            speed.id == wanted || (wanted == "fast" && speed.name.eq_ignore_ascii_case(wanted))
+        });
+        speed.map(|speed| speed.id)
+    }
+
+    /// The way of working that fits the options. `None` if this Codex cannot choose.
+    pub fn style(&self, options: &Map<String, Value>) -> Option<&Value> {
+        let wanted = if plans(options) { PLANNING } else { "default" };
+        self.styles.iter().find(|style| style["mode"] == wanted)
+    }
+
+    /// Something for clients to show.
+    pub fn facts(&self, options: &Map<String, Value>) -> Map<String, Value> {
+        let name = self.style(options).and_then(|style| style["name"].as_str());
+        let name = name.map(|name| ("collaborationMode".to_owned(), name.into()));
+        name.into_iter().collect()
+    }
+
+    /// What else changes with the model: a speed that it does not have turns into the normal one,
+    /// so that going back to the other model does not bring the more expensive speed back.
+    pub fn lost_speed(&self, model: Option<&str>, options: &Map<String, Value>) -> Option<Change> {
+        let speed = options.get(SPEED)?.as_str()?;
+        if self.models.is_empty() || self.named_speed(model, speed).is_some() {
+            return None;
+        }
+        Some(Change::Options(Map::from_iter([(
+            SPEED.into(),
+            NORMAL.into(),
+        )])))
+    }
+
+    /// Puts new values into the options. Returns what they became besides, which is a speed under
+    /// Codex's own name.
+    pub fn change_options(
+        &self,
+        model: Option<&str>,
+        options: &mut Map<String, Value>,
+        new: &Map<String, Value>,
+    ) -> Result<Option<Change>, ProviderError> {
+        let mut own = new.clone();
+        // Older clients only know one other speed.
+        if let Some(fast) = own.shift_remove(OLD_SPEED) {
+            let speed = match &fast {
+                Value::Null => Value::Null,
+                Value::Bool(fast) => if *fast { "fast" } else { NORMAL }.into(),
+                _ => {
+                    let why = "Codex fast_mode must be true, false or null";
+                    return Err(ProviderError(why.into()));
+                }
+            };
+            own.entry(SPEED).or_insert(speed);
+        }
+        let differs = |name: &&String| {
+            let before = options.get(name.as_str()).unwrap_or(&Value::Null);
+            ![SPEED, PLAN].contains(&name.as_str()) && *before != own[name.as_str()]
+        };
+        refuse_fixed_options(ID, own.keys().filter(differs))?;
+        let wrong = |name: &str, right: fn(&Value) -> bool| {
+            own.get(name)
+                .is_some_and(|value| !value.is_null() && !right(value))
+        };
+        if wrong(SPEED, Value::is_string) {
+            let why = "Invalid input: expected string";
+            return Err(invalid_options(ID, &[(SPEED, why)]));
+        }
+        if wrong(PLAN, Value::is_boolean) {
+            let why = "Invalid input: expected boolean";
+            return Err(invalid_options(ID, &[(PLAN, why)]));
+        }
+        if let Some(wanted) = own.get(SPEED).and_then(Value::as_str) {
+            let named = self.named_speed(model, wanted);
+            let same = options.get(SPEED).is_some_and(|before| *before == wanted);
+            if named.is_none() && !same {
+                let model = model.unwrap_or("default");
+                return Err(ProviderError(format!(
+                    "Codex speed '{wanted}' is not available for model '{model}'"
+                )));
+            }
+            if let Some(named) = named {
+                own.insert(SPEED.into(), named.into());
+            }
+        }
+        patch(options, &own);
+        let mut besides: Map<_, _> = own.into_iter().collect();
+        besides.retain(|name, value| new.get(name) != Some(value));
+        if new.contains_key(OLD_SPEED) {
+            besides.insert(OLD_SPEED.into(), Value::Null);
+        }
+        Ok((!besides.is_empty()).then_some(Change::Options(besides)))
+    }
+}
+
+fn settings(model: Option<&Offered>, version: Option<Version>, can_plan: bool) -> Vec<Setting> {
     let mut settings = vec![];
-    let speeds = model
-        .map(|model| speeds(model, version))
-        .unwrap_or_default();
+    let speeds = speeds(model, version);
     if !speeds.is_empty() {
         let choice = |value: &str, label: &str| Choice {
             value: value.into(),
@@ -330,32 +461,15 @@ pub fn settings(model: Option<&Offered>, version: Option<Version>, can_plan: boo
     settings
 }
 
-fn speeds(model: &Offered, version: Option<Version>) -> Vec<Speed> {
-    let mut speeds = model.service_tiers.clone();
+fn speeds(model: Option<&Offered>, version: Option<Version>) -> Vec<Speed> {
+    let speeds = model.map(|model| model.service_tiers.clone());
+    let mut speeds = speeds.unwrap_or_default();
     let takes_flex = version.is_some_and(|version| version >= FLEX_SINCE);
     if takes_flex && speeds.iter().all(|speed| speed.id != "flex") {
         let (id, name) = ("flex".into(), "Flex".into());
         speeds.insert(0, Speed { id, name });
     }
     speeds
-}
-
-/// The speed that a turn runs with. One that the model does not have counts as normal.
-pub fn speed(
-    options: &Map<String, Value>,
-    model: Option<&Offered>,
-    version: Option<Version>,
-) -> String {
-    let wanted = options.get(SPEED).and_then(Value::as_str);
-    let speeds = model
-        .map(|model| speeds(model, version))
-        .unwrap_or_default();
-    let named = |speed: &&Speed| {
-        let wanted = wanted.unwrap_or(NORMAL);
-        speed.id == wanted || (wanted == "fast" && speed.name.eq_ignore_ascii_case("fast"))
-    };
-    let speed = speeds.iter().find(named);
-    speed.map_or_else(|| NORMAL.into(), |speed| speed.id.clone())
 }
 
 pub fn plans(options: &Map<String, Value>) -> bool {
@@ -423,14 +537,66 @@ mod tests {
 
     #[test]
     fn a_speed_that_the_model_lacks_is_normal() {
-        let model = model("a", true);
         let speed = |wanted: &str, version| {
             let options = Map::from_iter([(SPEED.into(), wanted.into())]);
-            speed(&options, Some(&model), version)
+            offer(version).speed(Some("a"), &options)
         };
         assert_eq!(speed("fast", None), "priority");
         assert_eq!(speed("flex", None), "default");
         assert_eq!(speed("flex", Some(FLEX_SINCE)), "flex");
+    }
+
+    fn offer(version: Option<Version>) -> Offer {
+        let slow = json!({ "id": "slow" });
+        Offer {
+            version,
+            models: vec![model("a", true), Offered::deserialize(slow).unwrap()],
+            styles: vec![],
+        }
+    }
+
+    fn map(value: Value) -> Map<String, Value> {
+        value.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn a_new_speed_gets_codexs_own_name() {
+        let offer = offer(None);
+        let mut options = map(json!({ "sandbox_mode": "read-only" }));
+        let mut change = |new| offer.change_options(None, &mut options, &map(new));
+        let same = change(json!({ "service_tier": "priority", "sandbox_mode": "read-only" }));
+        assert_eq!(same, Ok(None));
+        let besides = |value| Ok(Some(Change::Options(map(value))));
+        let fast = change(json!({ "service_tier": "fast" }));
+        assert_eq!(fast, besides(json!({ "service_tier": "priority" })));
+        let old = change(json!({ "fast_mode": true }));
+        assert_eq!(
+            old,
+            besides(json!({ "service_tier": "priority", "fast_mode": null }))
+        );
+        let error = |result: Result<_, ProviderError>| result.unwrap_err().0;
+        assert_eq!(
+            error(change(json!({ "service_tier": "warp" }))),
+            "Codex speed 'warp' is not available for model 'default'"
+        );
+        assert_eq!(
+            error(change(json!({ "sandbox_mode": null, "odd name": 1 }))),
+            "Invalid providerOptions for 'codex': providerOptions.sandbox_mode: cannot change on \
+             a running session; it applies when the agent is opened; providerOptions[\"odd \
+             name\"]: cannot change on a running session; it applies when the agent is opened"
+        );
+        let want = json!({ "sandbox_mode": "read-only", "service_tier": "priority" });
+        assert_eq!(options, map(want));
+    }
+
+    #[test]
+    fn a_model_without_the_chosen_speed_goes_back_to_normal() {
+        let options = map(json!({ "service_tier": "priority" }));
+        let offer = offer(None);
+        assert_eq!(offer.lost_speed(Some("a"), &options), None);
+        let normal = Change::Options(map(json!({ "service_tier": "default" })));
+        assert_eq!(offer.lost_speed(Some("slow"), &options), Some(normal));
+        assert_eq!(offer.lost_speed(Some("slow"), &Map::new()), None);
     }
 
     #[test]

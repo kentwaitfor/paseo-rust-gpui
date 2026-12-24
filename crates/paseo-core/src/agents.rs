@@ -1,6 +1,7 @@
 //! Agents: what one is, and how it moves between waiting, working and done.
 
 mod catalog;
+mod change;
 mod permissions;
 mod settings;
 mod standing;
@@ -11,6 +12,7 @@ use serde_json::{Map, Value};
 use crate::timeline::Metric;
 
 pub use catalog::{About, Catalog, Command, CommandKind, Earlier, Model, OwnModel, Thinking};
+pub use change::{Change, patch};
 pub use permissions::{Action, Answer, Request, RequestKind};
 pub use settings::{Choice, Setting};
 pub use standing::Standing;
@@ -164,6 +166,8 @@ pub struct Agent {
     pub labels: Map<String, Value>,
     pub metadata: Map<String, Value>,
     pub config: Config,
+    /// What the provider runs with: the user's usual options with the agent's own over them.
+    pub options: Map<String, Value>,
     pub session: Session,
     pub created_at: String,
     pub updated_at: String,
@@ -231,6 +235,7 @@ impl Agent {
             title: plan.title,
             labels: plan.labels,
             metadata: plan.metadata,
+            options: plan.config.provider_options.clone().unwrap_or_default(),
             config: plan.config,
             session,
             created_at: now.into(),

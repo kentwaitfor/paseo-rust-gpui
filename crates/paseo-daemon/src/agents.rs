@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 use indexmap::IndexMap;
-use paseo_core::agents::{Agent, Answer, Busy, Command, Config, Plan, Session, Status};
+use paseo_core::agents::{Agent, Answer, Busy, Change, Command, Config, Plan, Session, Status};
 use paseo_core::timeline::{Entry, History, Item, Part};
 use serde_json::json;
 use tokio::sync::{Mutex, RwLock};
@@ -53,6 +53,15 @@ pub enum AgentError {
     Unknown,
     #[error("Agent {agent} already has {limit} queued messages")]
     TooMany { agent: String, limit: usize },
+    #[error(
+        "Cannot update settings for provider '{expected}' because agent {agent} is now using \
+         '{provider}'"
+    )]
+    OtherProvider {
+        agent: String,
+        expected: String,
+        provider: String,
+    },
     #[error("Agent data cannot be read or saved: {0}")]
     Storage(String),
     #[error("{0}")]
@@ -174,6 +183,9 @@ impl Agents {
         for mut agent in agents.storage.records.load()? {
             let provider = agents.providers.get(agent.provider.as_str()).cloned();
             agent.provider_missing = provider.is_none();
+            if let Some(provider) = &provider {
+                agent.options = provider.options(std::mem::take(&mut agent.options));
+            }
             let id = agent.id.clone();
             let live = agents.watch(agent, None, provider);
             if let Some(messages) = waiting.remove(&id) {
@@ -239,6 +251,7 @@ impl Agents {
             handle,
         } = provider.open(opening).await?;
         let mut agent = Agent::new(plan, session, &now());
+        agent.options = provider.options(std::mem::take(&mut agent.options));
         let id = agent.id.clone();
         let mut history = History::new(Uuid::new_v4().to_string());
         let conversations = &self.storage.conversations;
@@ -305,6 +318,26 @@ impl Agents {
     /// Answers something that the agent asked.
     pub async fn answer(&self, id: &str, request: &str, answer: &Answer) -> Result<(), AgentError> {
         self.find(id).await?.answer(request, answer).await
+    }
+
+    /// Changes an agent, which opens its conversation if it is closed. `expected` is the provider
+    /// that the client had in mind. Returns what the user should know about the change.
+    pub async fn change(
+        &self,
+        id: &str,
+        change: Change,
+        expected: Option<&str>,
+    ) -> Result<Option<&'static str>, AgentError> {
+        let live = self.find(id).await?;
+        let provider = live.state.lock().await.agent.provider.clone();
+        if let Some(expected) = expected.filter(|expected| *expected != provider) {
+            return Err(AgentError::OtherProvider {
+                agent: id.into(),
+                expected: expected.into(),
+                provider,
+            });
+        }
+        live.change(change).await
     }
 
     /// What a message to the agent can begin with. `None` if its provider has no such list. An
@@ -489,7 +522,17 @@ fn now() -> String {
     format!("{:.3}", jiff::Timestamp::now())
 }
 
-/// The model for an agent that names none. The provider decides by itself if it cannot say.
+/// The time now, or just after `before`, so that clients see that an agent is newer.
+fn now_after(before: &str) -> String {
+    let now = now();
+    if now.as_str() > before {
+        return now;
+    }
+    let next = before.parse::<jiff::Timestamp>().ok();
+    let next = next.and_then(|time| time.checked_add(jiff::Span::new().milliseconds(1)).ok());
+    next.map_or(now, |time| format!("{time:.3}"))
+}
+
 fn check_enabled(id: &str, provider: &dyn Provider) -> Result<(), AgentError> {
     if provider.about().disabled {
         return Err(AgentError::Disabled(id.into()));
@@ -497,6 +540,7 @@ fn check_enabled(id: &str, provider: &dyn Provider) -> Result<(), AgentError> {
     Ok(())
 }
 
+/// The model for an agent that names none. The provider decides by itself if it cannot say.
 async fn default_model(provider: &dyn Provider, cwd: &str) -> Option<String> {
     let catalog = provider.catalog(cwd).await;
     let models = catalog.ok().flatten().unwrap_or_default().models;
@@ -520,7 +564,8 @@ mod tests {
     use crate::adapters::files::TestFolder;
     use paseo_core::agents::Earlier;
 
-    use crate::providers::{Event, Handle, Past, Row, Search, What};
+    use crate::providers::{Changed, Event, Handle, Past, Row, Search, What};
+    use serde_json::{Map, Value};
 
     /// Answers "stop" by closing, "no" with an error, "work" only when it is interrupted, "deaf"
     /// never, and anything else with its own text. After "own" a turn of the provider's own follows.
@@ -543,6 +588,11 @@ mod tests {
             _: &'a str,
         ) -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>> {
             Box::pin(async { Ok(None) })
+        }
+
+        fn options(&self, mut own: Map<String, Value>) -> Map<String, Value> {
+            own.entry("usual").or_insert(1.into());
+            own
         }
 
         fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
@@ -682,6 +732,30 @@ mod tests {
         ) -> BoxFuture<'a, Result<(), ProviderError>> {
             Box::pin(async { Err(ProviderError("nothing was asked".into())) })
         }
+
+        /// Refuses the mode "no", and says every option that it gets as a fact.
+        fn change<'a>(
+            &'a self,
+            change: &'a Change,
+        ) -> BoxFuture<'a, Result<Changed, ProviderError>> {
+            Box::pin(async move {
+                Ok(match change {
+                    Change::Mode(mode) if mode == "no" => {
+                        return Err(ProviderError("refused".into()));
+                    }
+                    Change::Thinking(_) => Changed {
+                        besides: vec![Change::Thinking(Some("high".into()))],
+                        notice: Some("later"),
+                        ..Changed::default()
+                    },
+                    Change::Options(options) => Changed {
+                        facts: options.clone(),
+                        ..Changed::default()
+                    },
+                    _ => Changed::default(),
+                })
+            })
+        }
     }
 
     /// Agents in a folder of their own, which goes away with them.
@@ -779,6 +853,58 @@ mod tests {
         let agent = agents.finish("k", None).await.unwrap().agent;
         assert_eq!(agent.session.id, first.session.id);
         assert_eq!(texts(&agents, "k").await, ["> hi", "hi", "> more", "more"]);
+    }
+
+    #[tokio::test]
+    async fn a_change_is_for_the_provider_in_mind_and_outlives_a_restart() {
+        let agents = agents().await;
+        let before = create(&agents, "k", "fake").await.unwrap();
+        let mode = |mode: &str| Change::Mode(mode.into());
+        let wrong = agents.change("k", mode("plan"), Some("other")).await;
+        assert_eq!(
+            wrong.unwrap_err().to_string(),
+            "Cannot update settings for provider 'other' because agent k is now using 'fake'"
+        );
+        let missing = agents.change("x", mode("plan"), None).await;
+        assert!(matches!(missing, Err(AgentError::NotFound(_))));
+        assert!(agents.change("k", mode("no"), None).await.is_err());
+        assert_eq!(agents.get("k").await.unwrap(), before);
+
+        let quiet = agents.change("k", mode("plan"), Some("fake")).await;
+        assert_eq!(quiet.unwrap(), None);
+        let level = Change::Thinking(Some("most".into()));
+        let notice = agents.change("k", level, None).await.unwrap();
+        assert_eq!(notice, Some("later"));
+
+        let agent = agents.restart().await.get("k").await.unwrap();
+        assert_eq!(agent.config.mode.as_deref(), Some("plan"));
+        assert_eq!(agent.config.thinking.as_deref(), Some("high"));
+        assert!(agent.updated_at > before.updated_at);
+    }
+
+    #[tokio::test]
+    async fn an_option_that_is_taken_away_leaves_the_users_usual_one() {
+        let agents = agents().await;
+        create(&agents, "k", "fake").await.unwrap();
+        let options = |value: Value| Change::Options(value.as_object().cloned().unwrap());
+        let change = options(json!({ "usual": 2, "own": 3 }));
+        agents.change("k", change, None).await.unwrap();
+        let agent = agents.get("k").await.unwrap();
+        assert_eq!(Value::from(agent.options), json!({ "usual": 2, "own": 3 }));
+
+        let change = options(json!({ "usual": null, "own": null }));
+        agents.change("k", change, None).await.unwrap();
+        let agent = agents.get("k").await.unwrap();
+        assert_eq!(Value::from(agent.options), json!({ "usual": 1 }));
+        assert_eq!(agent.config.provider_options, None);
+        let given = Value::from(agent.session.facts);
+        assert_eq!(given, json!({ "usual": 1, "own": null }));
+    }
+
+    #[test]
+    fn a_later_change_always_has_a_later_time() {
+        let next = now_after("2999-12-31T23:59:59.999Z");
+        assert_eq!(next, "3000-01-01T00:00:00.000Z");
     }
 
     #[tokio::test]

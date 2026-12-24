@@ -38,15 +38,7 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
         workspace_id: agent.workspace_id.clone(),
         model: agent.config.model.clone(),
         features: Some(features(agent)),
-        options: Some(
-            agent
-                .config
-                .provider_options
-                .clone()
-                .unwrap_or_default()
-                .into_iter()
-                .collect(),
-        ),
+        options: Some(agent.options.clone().into_iter().collect()),
         controls: Some(
             session
                 .settings
@@ -140,7 +132,6 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
 
 /// The settings again, with their values, in the form that older clients read.
 fn features(agent: &Agent) -> Vec<AgentFeature> {
-    let options = agent.config.provider_options.as_ref();
     let feature = |setting: &Setting| {
         let mut form = serde_json::to_value(setting).ok()?;
         let fields = form.as_object_mut()?;
@@ -156,7 +147,7 @@ fn features(agent: &Agent) -> Vec<AgentFeature> {
             });
             fields.insert("options".into(), choices.collect());
         }
-        let chosen = options.and_then(|options| options.get(setting.key()));
+        let chosen = agent.options.get(setting.key());
         fields.insert("value".into(), setting.value(chosen));
         fields.insert("id".into(), id);
         serde_json::from_value(form).ok()

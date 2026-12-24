@@ -159,16 +159,17 @@ impl Provider for Configured {
     }
 
     fn open(&self, mut opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
-        let settings = &self.settings;
-        if let Some(options) = settings.options.as_ref().or(settings.params.as_ref()) {
-            let mut options = options.clone();
-            merge(
-                &mut options,
-                opening.config.provider_options.unwrap_or_default(),
-            );
-            opening.config.provider_options = Some(options);
-        }
+        let own = opening.config.provider_options.take().unwrap_or_default();
+        opening.config.provider_options = Some(self.options(own));
         self.provider.open(opening)
+    }
+
+    fn options(&self, own: Map<String, Value>) -> Map<String, Value> {
+        let settings = &self.settings;
+        let usual = settings.options.as_ref().or(settings.params.as_ref());
+        let mut options = usual.cloned().unwrap_or_default();
+        merge(&mut options, own);
+        options
     }
 
     fn thinking(&self, model: &str) -> Option<Levels> {

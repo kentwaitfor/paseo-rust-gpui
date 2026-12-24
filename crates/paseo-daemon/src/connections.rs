@@ -1,6 +1,7 @@
 //! WebSocket connections: the first message, then requests and their answers.
 
 mod agent_requests;
+mod change_requests;
 mod creations;
 mod describe;
 mod describe_agent;

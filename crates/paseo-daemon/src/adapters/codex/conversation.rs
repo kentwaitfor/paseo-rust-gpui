@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use paseo_core::agents::{Answer, Outcome, Saved, Usage};
+use paseo_core::agents::{Answer, Change, Outcome, Saved, Usage};
 use paseo_core::timeline::{Item, Task, ToolCall, ToolStatus};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -76,6 +76,18 @@ impl Conversation {
             pending: vec![],
             warnings: HashSet::new(),
         }
+    }
+
+    /// Takes over a change that counts from the next turn.
+    pub fn change(&mut self, change: &Change, plans_only: bool) {
+        if let Some(unsaved) = &mut self.unsaved {
+            change.note(&mut unsaved.metadata);
+        }
+        self.plans_only = plans_only;
+    }
+
+    pub fn has_turn(&self) -> bool {
+        self.turn.is_some()
     }
 
     /// The events of a new turn belong to `turn` from now on.

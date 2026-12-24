@@ -11,7 +11,7 @@ use crate::providers::ProviderError;
 
 /// The mode of an agent for which nobody chose one.
 pub const DEFAULT_MODE: &str = "default";
-const FAST: &str = "fast_mode";
+pub const FAST: &str = "fast_mode";
 
 /// Each with its name, what it does, its icon and how much it allows.
 const MODES: [(&str, &str, &str, &str, &str); 5] = [
@@ -133,7 +133,6 @@ pub fn folder(launch: &Launch) -> Option<PathBuf> {
 /// can add.
 pub fn options(
     cwd: &str,
-    model: Option<&str>,
     config: &Config,
     version: Option<Version>,
 ) -> Result<Value, ProviderError> {
@@ -152,9 +151,9 @@ pub fn options(
             options.extend(more);
         }
     };
-    let name = model.unwrap_or_default();
+    let name = config.model.as_deref().unwrap_or_default();
     add(models::thinking_options(name, config.thinking.as_deref()).map_err(ProviderError)?);
-    if let Some(model) = model {
+    if let Some(model) = &config.model {
         add(json!({ "model": model }));
     }
     let mut passed_on = own.clone();
@@ -162,7 +161,7 @@ pub fn options(
     passed_on.remove(models::ULTRACODE);
     add(passed_on.into());
 
-    if let Value::Object(flags) = flags(name, config, version) {
+    if let Value::Object(flags) = flags(config, version) {
         let settings = own.get("settings").and_then(Value::as_object);
         let mut settings = settings.cloned().unwrap_or_default();
         settings.extend(flags);
@@ -181,29 +180,38 @@ pub fn options(
 }
 
 /// Settings that Claude Code takes for this conversation only. `null` if there are none.
-pub fn flags(model: &str, config: &Config, version: Option<Version>) -> Value {
-    let own = |name: &str| config.provider_options.as_ref()?.get(name)?.as_bool();
+pub fn flags(config: &Config, version: Option<Version>) -> Value {
     let mut flags = Map::new();
-    if models::has_fast_mode(model) {
-        flags.insert("fastMode".into(), (own(FAST) == Some(true)).into());
+    if models::has_fast_mode(config.model.as_deref().unwrap_or_default()) {
+        let fast = own(config, FAST) == Some(true);
+        flags.insert("fastMode".into(), fast.into());
     }
-    let chosen = own(models::ULTRACODE);
-    let level = config.thinking.as_deref();
-    let ultracode = if models::separate_ultracode(version) {
-        let possible = level == Some(models::ULTRACODE) || models::has_ultracode(model);
-        chosen.map(|chosen| chosen && possible)
-    } else if level == Some(models::ULTRACODE) {
-        Some(true)
-    } else {
-        chosen.map(|chosen| chosen && level == Some("xhigh"))
-    };
-    if let Some(ultracode) = ultracode {
+    if let Some(ultracode) = ultracode(config, version) {
         flags.insert("ultracode".into(), ultracode.into());
     }
     if flags.is_empty() {
         return Value::Null;
     }
     flags.into()
+}
+
+fn own(config: &Config, name: &str) -> Option<bool> {
+    config.provider_options.as_ref()?.get(name)?.as_bool()
+}
+
+/// Whether Claude plans workflows. `None` leaves it to the user's own settings.
+pub fn ultracode(config: &Config, version: Option<Version>) -> Option<bool> {
+    let model = config.model.as_deref().unwrap_or_default();
+    let chosen = own(config, models::ULTRACODE);
+    let level = config.thinking.as_deref();
+    if models::separate_ultracode(version) {
+        let possible = level == Some(models::ULTRACODE) || models::has_ultracode(model);
+        chosen.map(|chosen| chosen && possible)
+    } else if level == Some(models::ULTRACODE) {
+        Some(true)
+    } else {
+        chosen.map(|chosen| chosen && level == Some("xhigh"))
+    }
 }
 
 #[cfg(test)]
@@ -232,19 +240,21 @@ mod tests {
     fn the_users_settings_become_claudes_own() {
         let own = json!({ "fast_mode": true, "ultracode": true, "maxTurns": 3,
                           "settings": { "theme": "dark" } });
-        let config = Config {
+        let mut config = Config {
+            model: Some("claude-opus-5-6".into()),
             thinking: Some("low".into()),
             provider_options: own.as_object().cloned(),
             ..Config::default()
         };
-        let options = super::options("/w", Some("claude-opus-5-6"), &config, None).unwrap();
+        let options = super::options("/w", &config, None).unwrap();
         let settings = json!({ "theme": "dark", "fastMode": true, "ultracode": true });
         assert_eq!(options["settings"], settings);
         assert_eq!(options["maxTurns"], 3);
         assert_eq!(options["effort"], "low");
         assert_eq!(options.get("fast_mode"), None);
         // This model has neither.
-        let options = super::options("/w", Some("claude-haiku-4-5"), &config, None).unwrap();
+        config.model = Some("claude-haiku-4-5".into());
+        let options = super::options("/w", &config, None).unwrap();
         assert_eq!(
             options["settings"],
             json!({ "theme": "dark", "ultracode": false })

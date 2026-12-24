@@ -417,6 +417,12 @@ fn levels(levels: &[&str], can_skip: bool, separate_ultracode: bool) -> Vec<Thin
     out
 }
 
+/// `None` if the model has no choice, or is not listed here.
+pub fn usual_level(model: &str) -> Option<&'static str> {
+    let known = named(model).filter(|known| !known.levels.is_empty());
+    known.map(|known| known.usual_level)
+}
+
 /// How hard a model can think that the user named. `None` if it has no choice.
 pub fn thinking(model: &str) -> Option<Levels> {
     let (all, usual) = match named(model) {
@@ -544,6 +550,7 @@ pub fn thinking_options(model: &str, level: Option<&str>) -> Result<Value, Strin
             json!({ "thinking": { "type": "disabled" } })
         }
         Some(NO_THINKING) => {
+            let model = if model.is_empty() { "default" } else { model };
             return Err(format!(
                 "Thinking option 'off' is not available for model '{model}'"
             ));

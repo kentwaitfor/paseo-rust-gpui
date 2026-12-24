@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use indexmap::IndexMap;
-use paseo_core::agents::{Answer, Outcome, Request, RequestKind, Saved};
+use paseo_core::agents::{Answer, Change, Outcome, Request, RequestKind, Saved};
 use paseo_core::timeline::Item;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -447,6 +447,29 @@ impl Conversation {
             self.before_plan = Some(mode.into());
         }
         (before != mode).then(|| self.event(What::Mode(mode.into())))
+    }
+
+    /// Whether something runs, asked or not.
+    pub fn has_turn(&self) -> bool {
+        self.turn.is_some()
+    }
+
+    /// Takes over a change that Claude Code accepted.
+    pub fn change(&mut self, change: &Change) {
+        match change {
+            // This is saved apart from the rest.
+            Change::Mode(mode) => {
+                self.changed_mode(mode);
+                return;
+            }
+            Change::Model(model) => {
+                self.model = model.clone().unwrap_or_default();
+                self.tokens.limit = models::context_window(&self.model);
+                self.runtime_model = None;
+            }
+            Change::Thinking(_) | Change::Options(_) => {}
+        }
+        change.note(&mut self.metadata);
     }
 
     /// Takes over one of the Agent SDK's messages.

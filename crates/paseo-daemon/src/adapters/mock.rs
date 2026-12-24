@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
-    About, Action, Answer, Capabilities, Catalog, Mode, Model, Outcome, Request, RequestKind,
-    Session, Thinking, Usage,
+    About, Action, Answer, Capabilities, Catalog, Change, Mode, Model, Outcome, Request,
+    RequestKind, Session, Thinking, Usage,
 };
 use paseo_core::timeline::{Item, Task, ToolCall, ToolStatus};
 use serde_json::{Map, Value, json};
@@ -15,7 +15,9 @@ use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::providers::{Event, Handle, Opened, Opening, Provider, ProviderError, What};
+use crate::providers::{
+    Changed, Event, Handle, Opened, Opening, Provider, ProviderError, What, refuse_fixed_options,
+};
 
 pub const ID: &str = "mock";
 const DEFAULT_MODEL: &str = "five-minute-stream";
@@ -363,6 +365,16 @@ impl Handle for Conversation {
             let (request, answer) = (request.to_owned(), answer.clone());
             out.send(What::Answered { request, answer }).await;
             Ok(())
+        })
+    }
+
+    /// Takes any mode, model and thinking level, as Paseo's does.
+    fn change<'a>(&'a self, change: &'a Change) -> BoxFuture<'a, Result<Changed, ProviderError>> {
+        Box::pin(async move {
+            if let Change::Options(options) = change {
+                refuse_fixed_options(ID, options.keys())?;
+            }
+            Ok(Changed::default())
         })
     }
 }
