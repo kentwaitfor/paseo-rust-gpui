@@ -709,7 +709,7 @@ pub(super) mod tests {
     use super::super::provider_requests::Form;
     use super::super::sessions::Session;
     use super::super::workspace_requests::remove_project;
-    use super::super::{Creations, ServerIdentity};
+    use super::super::{Creations, Offers, ServerIdentity};
     use super::super::{Screens, Sessions};
     use super::*;
     use crate::adapters::files::TestFolder;
@@ -717,7 +717,7 @@ pub(super) mod tests {
     use crate::adapters::storage::Storage;
     use crate::agents::{Agents, Providers, When};
     use crate::config::{Password, Settings};
-    use crate::connections::provider_requests::Old;
+    use crate::connections::provider_requests::{self, Old};
     use crate::lifecycle::Stopping;
     use crate::passwords::Passwords;
     use crate::providers::Provider;
@@ -751,6 +751,7 @@ pub(super) mod tests {
             origins: Vec::new(),
             settings: Settings::default(),
             providers: Box::new(|_| Ok(Providers::new())),
+            offers: Offers::default(),
             workspaces: workspaces.unwrap(),
             agents: agents.await.unwrap(),
             creations: Creations::new(folder.0.join("creations"), Arc::default()),
@@ -1238,5 +1239,46 @@ pub(super) mod tests {
         assert_eq!(ask(json!({ "search": name })).await.0, all);
         let within = json!({ "search": name, "filter": { "workspaceId": place } });
         assert_eq!(ask(within).await.0, "");
+    }
+
+    #[tokio::test]
+    async fn clients_hear_when_the_list_of_providers_changes() {
+        let folder = TestFolder::new();
+        let daemon = daemon(&folder).await;
+        let mut client = Client::new(&daemon);
+        let ask = |cwd: Option<&str>| {
+            let mut ask = json!({ "requestId": "r" });
+            ask["type"] = "get_providers_snapshot_request".into();
+            if let Some(cwd) = cwd {
+                ask["cwd"] = cwd.into();
+            }
+            serde_json::from_value(ask).unwrap()
+        };
+        let form = client.outbox.form;
+        provider_requests::list(&daemon, ask(None), form).await;
+        provider_requests::list(&daemon, ask(Some("/")), form).await;
+        // Nothing changed.
+        provider_requests::renew(&daemon).await;
+        assert!(client.inbox.queue.try_recv().is_err());
+
+        let none = || Ok::<_, ()>(Providers::new());
+        daemon.agents.replace_providers(none).await.unwrap();
+        provider_requests::renew(&daemon).await;
+        let mut folders = vec![];
+        while let Ok(Outgoing::Update(update)) = client.inbox.queue.try_recv() {
+            // This client did not ask to hear of it.
+            client.outbox.form.old = None;
+            assert!(client.outbox.messages(&update, &daemon).await.is_empty());
+            // An old one hears without asking.
+            client.outbox.form.old = Some(Old::default());
+            let messages = client.outbox.messages(&update, &daemon).await;
+            assert_eq!(messages.len(), 1);
+            let message = serde_json::to_value(&messages[0]).unwrap()["message"].take();
+            assert_eq!(message["type"], "providers_snapshot_update");
+            assert_eq!(message["payload"]["entries"], json!([]));
+            folders.push(message["payload"]["cwd"].as_str().map(str::to_owned));
+        }
+        folders.sort();
+        assert_eq!(folders, [None, Some("/".into())]);
     }
 }

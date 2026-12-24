@@ -27,7 +27,10 @@ use super::provider_requests::{Form, Old};
 use super::server_info::session;
 use super::sessions::Session;
 use super::wire;
-use super::{Daemon, agent_requests, describe_agent, describe_client, projectless, settings};
+use super::{
+    Daemon, agent_requests, describe_agent, describe_client, projectless, provider_requests,
+    settings,
+};
 use crate::updates::{News, Notice, Stream, Update, Updates};
 use crate::workspaces::{Directory, Filter};
 
@@ -495,6 +498,11 @@ impl Outbox {
                 told.filter_map(|id| settings::changed(&daemon.settings, id))
                     .collect()
             }
+            Update::Providers(offer) => {
+                let wanted = self.followers(Event::ProvidersSnapshotUpdate).into_iter();
+                let changed = |id| provider_requests::changed(offer, self.form, id);
+                wanted.map(changed).map(session).collect()
+            }
             Update::Mark(_) => Vec::new(),
             Update::Clients => {
                 let wanted = self.wanted().clients.clone();
@@ -876,7 +884,9 @@ impl Old {
     fn gets(self, event: Event) -> bool {
         match event {
             Event::ProjectUpdate => self.knows_projects && !self.asks_for_events,
-            Event::AgentPermissionRequest | Event::AgentPermissionResolved => !self.asks_for_events,
+            Event::AgentPermissionRequest
+            | Event::AgentPermissionResolved
+            | Event::ProvidersSnapshotUpdate => !self.asks_for_events,
             Event::ActivityLog | Event::StatusDaemonConfigChanged => true,
             // The daemon has no other events yet that such clients get unasked.
             _ => false,

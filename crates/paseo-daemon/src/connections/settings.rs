@@ -1,5 +1,7 @@
 //! What clients see of the daemon's settings.
 
+use std::sync::Arc;
+
 use paseo_protocol::{
     DaemonFrame, GetDaemonConfigRequestMessage, GetDaemonConfigResponseMessage,
     GetDaemonConfigResponseMessagePayload, MutableDaemonConfig, SessionOutboundMessage,
@@ -9,8 +11,8 @@ use paseo_protocol::{
 };
 use serde_json::{Value, json};
 
-use super::Daemon;
 use super::server_info::status;
+use super::{Daemon, provider_requests};
 use crate::config::Settings;
 use crate::updates::Update;
 
@@ -68,7 +70,7 @@ pub fn get(
 }
 
 pub async fn change(
-    daemon: &Daemon,
+    daemon: &Arc<Daemon>,
     request: SetDaemonConfigRequestMessage,
 ) -> Result<SessionOutboundMessage, String> {
     let patch = serde_json::to_value(request.config).map_err(|error| error.to_string())?;
@@ -79,6 +81,9 @@ pub async fn change(
         let replaced = daemon.agents.replace_providers(make).await;
         replaced.map_err(|error| format!("{error:#}"))?;
         daemon.updates.publish(Update::Settings);
+        // Asking the providers can take long.
+        let daemon = Arc::clone(daemon);
+        tokio::spawn(async move { provider_requests::renew(&daemon).await });
     }
     let payload = SetDaemonConfigResponseMessagePayload {
         request_id: request.request_id,

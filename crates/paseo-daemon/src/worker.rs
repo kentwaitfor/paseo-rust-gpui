@@ -16,7 +16,7 @@ use crate::adapters::{configured, identity, machine};
 use crate::agents::Agents;
 use crate::config::{Config, Settings};
 use crate::connections::{
-    self, Creations, Daemon, Lists, Peer, Screens, ServerIdentity, Sessions, settings,
+    self, Creations, Daemon, Lists, Offers, Peer, Screens, ServerIdentity, Sessions, settings,
 };
 use crate::lifecycle::{Notice, Stopping, begun};
 use crate::older_agents;
@@ -84,6 +84,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         passwords,
         settings: config.settings,
         providers: Box::new(make),
+        offers: Offers::default(),
         origins: config.origins,
         workspaces,
         listen: listen.clone(),
