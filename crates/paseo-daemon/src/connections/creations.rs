@@ -62,6 +62,19 @@ pub struct NewAgent {
 pub struct FirstMessage {
     pub id: String,
     pub words: Said,
+    /// The JSON Schema that the answer must fit. Only some providers can see to that.
+    pub form: Option<Value>,
+}
+
+impl FirstMessage {
+    async fn read(self, agents: &Agents) -> Result<(String, Content), AgentError> {
+        let mut content = match self.words {
+            Said::Sent(words) => agents.read_words(words).await?,
+            Said::Read(content) => content,
+        };
+        content.prompt.form = self.form.or(content.prompt.form);
+        Ok((self.id, content))
+    }
 }
 
 pub enum Said {
@@ -75,13 +88,6 @@ impl Said {
         match self {
             Self::Sent(words) => &words.text,
             Self::Read(content) => &content.text,
-        }
-    }
-
-    async fn read(self, agents: &Agents) -> Result<Content, AgentError> {
-        match self {
-            Self::Sent(words) => agents.read_words(words).await,
-            Self::Read(content) => Ok(content),
         }
     }
 }
@@ -208,11 +214,15 @@ impl Creations {
         // A picture that cannot be used is found before there is a workspace.
         if order.workspace.is_some()
             && let Some(new) = &mut order.agent
-            && let Some(FirstMessage { id, words }) = new.message.take()
+            && let Some(message) = new.message.take()
         {
-            let read = words.read(makers.agents).await;
-            let words = Said::Read(read.map_err(CreationError::Message)?);
-            new.message = Some(FirstMessage { id, words });
+            let read = message.read(makers.agents).await;
+            let (id, content) = read.map_err(CreationError::Message)?;
+            new.message = Some(FirstMessage {
+                id,
+                words: Said::Read(content),
+                form: None,
+            });
         }
         let lock = {
             let mut running = self.running.lock().await;
@@ -437,7 +447,7 @@ impl Run<'_, '_> {
         let id = plan.id.clone();
         // A picture that cannot be used is found before there is an agent.
         let message = match message {
-            Some(FirstMessage { id, words }) => Some((id, words.read(agents).await?)),
+            Some(message) => Some(message.read(agents).await?),
             None => None,
         };
         let mut unnamed = None;
@@ -701,6 +711,7 @@ mod tests {
             message: text.map(|text| FirstMessage {
                 id: "m".into(),
                 words: Said::Sent(text.into()),
+                form: None,
             }),
         }
     }
@@ -889,6 +900,7 @@ mod tests {
         unreadable.message = Some(FirstMessage {
             id: "m".into(),
             words: Said::Sent(words),
+            form: None,
         });
         let before = test.workspaces.list(&Filter::default()).await.len();
         let refused = both("k4", unreadable).await;
