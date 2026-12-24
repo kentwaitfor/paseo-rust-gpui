@@ -965,6 +965,9 @@ pub async fn answer(
     )))
 }
 
+/// How long the news of an agent's end waits for the other clients.
+const OTHERS: Duration = Duration::from_millis(100);
+
 pub async fn finish(daemon: &Daemon, request: WaitForFinishRequest) -> SessionOutboundMessage {
     type Status = WaitForFinishResponseMessagePayloadStatus;
     let limit = request
@@ -977,6 +980,9 @@ pub async fn finish(daemon: &Daemon, request: WaitForFinishRequest) -> SessionOu
         Ok(id) => agents.finish(&id, limit).await,
         Err(error) => Err(error),
     };
+    // Who hears of the end may ask another client about it, so the others hear it first. One that
+    // does not listen holds nobody up.
+    let _ = tokio::time::timeout(OTHERS, daemon.updates.told()).await;
     let (status, last, error, last_message) = match finished {
         Err(error) => (Status::Error, None, Some(error.to_string()), None),
         Ok(finish) => {
