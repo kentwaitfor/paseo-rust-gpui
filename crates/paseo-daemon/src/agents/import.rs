@@ -74,7 +74,7 @@ impl Agents {
         if let Some((live, _)) = &owner {
             live.unarchive().await?;
         }
-        let made = self.take_over(known, asked, owner.as_ref().map(|(_, agent)| agent));
+        let made = self.take_over(&known, asked, owner.as_ref().map(|(_, agent)| agent));
         let made = made.await;
         if made.is_err()
             && let Some((live, agent)) = &owner
@@ -165,7 +165,8 @@ impl Agents {
                 limited * 3
             },
         };
-        let asked = self.providers.iter().filter(|(id, provider)| {
+        let known = self.providers();
+        let asked = known.iter().filter(|(id, provider)| {
             let wanted = providers.is_none_or(|wanted| wanted.contains(id));
             wanted && !provider.about().disabled
         });

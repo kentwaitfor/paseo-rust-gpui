@@ -51,9 +51,11 @@ pub async fn earlier(
     let limit = limit.unwrap_or(PAGE);
     let agents = &daemon.agents;
     let found = agents.earlier(providers, cwd, query, limit, fits).await;
+    let known = agents.providers();
     let label = |id: &str| {
-        let known = agents.providers().get(id);
-        known.map_or_else(|| id.to_owned(), |provider| provider.about().label)
+        known
+            .get(id)
+            .map_or_else(|| id.to_owned(), |provider| provider.about().label)
     };
     let entry = |(provider, found): (String, Earlier)| RecentProviderSessionDescriptorPayload {
         provider_label: label(&provider),

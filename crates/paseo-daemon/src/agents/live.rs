@@ -19,8 +19,8 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use super::{
-    AgentError, Message, NotWaiting, Queued, When, check_enabled, check_folder, default_model,
-    in_background, now, now_after,
+    AgentError, Known, Message, NotWaiting, Queued, When, check_enabled, check_folder,
+    default_model, in_background, now, now_after,
 };
 use crate::adapters::storage::{Listed, ReceiptState, Storage, WAITING_LIMIT, WaitingMessage};
 use crate::providers::{Changed, Event, Handle, Opened, Opening, Provider, ProviderError, What};
@@ -39,8 +39,8 @@ pub struct Live {
     pub changed: watch::Sender<()>,
     /// Held while a message goes to the provider, so that messages keep their order.
     lane: Mutex<()>,
-    /// `None` if this daemon does not have the provider.
-    provider: Option<Arc<dyn Provider>>,
+    /// For [`Live::provider`].
+    providers: Arc<Known>,
     /// The provider's conversation, while it is open.
     handle: StdMutex<Option<Arc<dyn Handle>>>,
     /// Takes over what the open conversation says, until it closes.
@@ -102,7 +102,7 @@ impl Live {
     pub fn new(
         agent: Agent,
         history: Option<History>,
-        provider: Option<Arc<dyn Provider>>,
+        providers: Arc<Known>,
         storage: Arc<Storage>,
         updates: Arc<Updates>,
     ) -> Self {
@@ -129,7 +129,7 @@ impl Live {
             }),
             changed: watch::Sender::new(()),
             lane: Mutex::default(),
-            provider,
+            providers,
             handle: StdMutex::default(),
             follower: StdMutex::default(),
             storage,
@@ -177,14 +177,14 @@ impl Live {
         }
         let mut agent = self.state.lock().await.agent.clone();
         let provider = self
-            .provider
-            .as_ref()
+            .providers
+            .get(&agent.provider)
             .ok_or_else(|| AgentError::NoProvider(agent.provider.clone()))?;
-        check_enabled(&agent.provider, &**provider)?;
+        check_enabled(&agent.provider, &*provider)?;
         check_folder(&agent.cwd).await?;
         if agent.config.model.is_none() {
             // An imported conversation has no model before its first turn.
-            let model = default_model(&**provider, &agent.cwd).await;
+            let model = default_model(&*provider, &agent.cwd).await;
             self.state
                 .lock()
                 .await
@@ -219,6 +219,24 @@ impl Live {
         Ok(handle)
     }
 
+    /// `None` if this daemon does not have the provider.
+    async fn provider(&self) -> Option<Arc<dyn Provider>> {
+        let state = self.state.lock().await;
+        self.providers.get(&state.agent.provider)
+    }
+
+    /// Tells clients if the settings took the agent's provider away, or brought it back. An open
+    /// conversation still has its provider.
+    pub async fn note_provider(&self) {
+        let mut state = self.state.lock().await;
+        let known = self.providers.get(&state.agent.provider).is_some();
+        let missing = !known && self.handle().is_none();
+        if state.agent.provider_missing != missing {
+            state.agent.provider_missing = missing;
+            state.publish_agent();
+        }
+    }
+
     /// What a message to the agent can begin with. Opens the conversation if it is closed.
     pub async fn commands(self: &Arc<Self>) -> Result<Option<Vec<Command>>, AgentError> {
         let handle = {
@@ -235,7 +253,8 @@ impl Live {
     ) -> Result<Option<&'static str>, AgentError> {
         let _lane = self.lane.lock().await;
         let handle = self.open().await?;
-        let given = match (&change, &self.provider) {
+        let provider = self.provider().await;
+        let given = match (&change, &provider) {
             // A value that is taken away leaves the user's usual one, if there is one.
             (Change::Options(new), Some(provider)) => {
                 let mut set = Map::new();
@@ -261,7 +280,7 @@ impl Live {
             agent.change(change);
         }
         let own = agent.config.provider_options.clone().unwrap_or_default();
-        agent.options = match &self.provider {
+        agent.options = match &provider {
             Some(provider) => provider.options(own),
             None => own,
         };
@@ -307,7 +326,7 @@ impl Live {
     /// The provider, if the agent has a conversation there.
     async fn keeper(&self) -> Option<(Arc<dyn Provider>, Session)> {
         let session = self.state.lock().await.agent.session.clone();
-        let provider = self.provider.clone()?;
+        let provider = self.provider().await?;
         (!session.id.is_empty()).then_some((provider, session))
     }
 
@@ -389,7 +408,14 @@ impl Live {
         let _lane = self.lane.lock().await;
         self.bring_back(|_| {}).await?;
         let agent = self.state.lock().await.agent.clone();
-        if self.provider.is_none() {
+        if self.handle().is_some() {
+            // The open conversation stays, because it could not be opened again.
+            let provider = self.providers.get(&agent.provider);
+            if provider.is_none_or(|provider| provider.about().disabled) {
+                return Err(AgentError::NoClient(agent.provider));
+            }
+        }
+        if agent.provider_missing {
             let (agent, provider) = (agent.id, agent.provider);
             return Err(AgentError::ProviderGone { agent, provider });
         }
@@ -423,6 +449,7 @@ impl Live {
         let mut state = self.state.lock().await;
         state.flush();
         state.forget_background();
+        state.agent.provider_missing = self.providers.get(&state.agent.provider).is_none();
         state.agent.close();
         state.publish_agent();
         self.changed.send_replace(());
@@ -1121,6 +1148,7 @@ impl Live {
         }
         // The next message opens the conversation again.
         *lock(&self.handle) = None;
+        state.agent.provider_missing = self.providers.get(&state.agent.provider).is_none();
         state.forget_background();
         state.hold(true);
         if let Some(turn) = state.agent.turn().map(|turn| turn.id.clone()) {
