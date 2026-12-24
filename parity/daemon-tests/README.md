@@ -34,6 +34,10 @@ stand-ins were asked. Set `PARITY_DAEMON` to a program to do that with another d
 | --- | --- | --- |
 | `stand-ins/codex.ts` | `codex app-server` messages | Those of Paseo's own fake provider, in `stand-ins/replies.ts` |
 
+The stand-in asks for approval, runs the command that a prompt names, and keeps its conversations in the daemon's home
+folder, so that a daemon can resume them after a restart. It has no sandbox of its own: a test may only name commands
+that stay in its own folders.
+
 ## Rules for moving a test
 
 - Keep the scenario and every assertion. Change only the setup, and say at the top of the file what changed.
