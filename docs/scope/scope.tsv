@@ -139,7 +139,7 @@ packages/app/e2e/browser/new-workspace-live-pin.spec.ts	3	4	as is
 packages/app/e2e/browser/new-workspace-meta-row-layout.spec.ts	3	4	as is	
 packages/app/e2e/browser/new-workspace-mode-cycle-safety.spec.ts	2	4	as is	
 packages/app/e2e/browser/new-workspace-model-memory.real.spec.ts	2	4	live	
-packages/app/e2e/browser/new-workspace-model-memory.spec.ts	2	4	as is	
+packages/app/e2e/browser/new-workspace-model-memory.spec.ts	7	4	as is	Every test needs the Pi provider
 packages/app/e2e/browser/new-workspace-model-recovery.spec.ts	2	4	as is	
 packages/app/e2e/browser/new-workspace-navigation-guard.spec.ts	3	4	as is	
 packages/app/e2e/browser/new-workspace-no-project.spec.ts	3	4	as is	
@@ -201,9 +201,9 @@ packages/app/e2e/browser/provider-page-in-flight.spec.ts	2	4	as is
 packages/app/e2e/browser/provider-removal.spec.ts	2	4	as is	
 packages/app/e2e/browser/provider-settings-refresh.spec.ts	2	4	as is	
 packages/app/e2e/browser/provider-subagents.real.spec.ts	2	4	live	
-packages/app/e2e/browser/provider-switching.spec.ts	2	4	as is	
+packages/app/e2e/browser/provider-switching.spec.ts	7	4	as is	Every test needs a third-party plugin
 packages/app/e2e/browser/provider-task-list.real.spec.ts	2	4	live	
-packages/app/e2e/browser/provider-update-failure.spec.ts	2	4	as is	
+packages/app/e2e/browser/provider-update-failure.spec.ts	7	4	as is	Needs a third-party plugin
 packages/app/e2e/browser/question-card-viewport.spec.ts	1	4	as is	
 packages/app/e2e/browser/question-prompt-pagination.spec.ts	1	4	as is	
 packages/app/e2e/browser/relay-deployment-reconnect.real.spec.ts	3	4	live	Needs the hosted relay
