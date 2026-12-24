@@ -686,7 +686,7 @@ packages/server/src/server/daemon-e2e/oversized-message.e2e.test.ts	1	-	rewrite
 packages/server/src/server/daemon-e2e/oversized-timeline.e2e.test.ts	1	-	rewrite	
 packages/server/src/server/daemon-e2e/permissions-claude.e2e.test.ts	1	-	adapter	
 packages/server/src/server/daemon-e2e/permissions-codex.e2e.test.ts	1	-	adapter	
-packages/server/src/server/daemon-e2e/persisted-creation-caller.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/daemon-e2e/persisted-creation-caller.e2e.test.ts	2	-	rewrite	
 packages/server/src/server/daemon-e2e/persistence.e2e.test.ts	1	-	adapter	
 packages/server/src/server/daemon-e2e/pi-autonomous-send.real.e2e.test.ts	7	-	live	Pi and OMP
 packages/server/src/server/daemon-e2e/pi-paseo-tools.real.e2e.test.ts	7	-	live	Pi and OMP
