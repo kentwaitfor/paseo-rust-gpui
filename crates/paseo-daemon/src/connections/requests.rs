@@ -168,13 +168,13 @@ pub async fn answer(daemon: &Arc<Daemon>, request: Request, text: &str, outbox: 
             Ok(provider_requests::list(daemon, *request, outbox.form).await)
         }
         Request::AgentTimelineListPromptsRequest(request) => {
-            Ok(agent_requests::prompts(daemon, *request).await)
+            Ok(agent_requests::prompts(daemon, *request, outbox.form.rewinds).await)
         }
         Request::AgentForkContextRequest(request) => {
-            Ok(agent_requests::copy_history(daemon, *request).await)
+            Ok(agent_requests::copy_history(daemon, *request, outbox.form.rewinds).await)
         }
         Request::AgentTimelineSearchRequest(request) => {
-            Ok(agent_requests::search(daemon, *request).await)
+            Ok(agent_requests::search(daemon, *request, outbox.form.rewinds).await)
         }
         Request::AgentBackgroundWorkListRequest(request) => {
             Ok(agent_requests::background_work(daemon, *request).await)
@@ -192,6 +192,9 @@ pub async fn answer(daemon: &Arc<Daemon>, request: Request, text: &str, outbox: 
         }
         Request::AgentQueuePromoteRequest(request) => {
             Ok(queue_requests::promote(daemon, *request).await)
+        }
+        Request::AgentRewindRequest(request) => {
+            Ok(agent_requests::rewind(daemon, *request, outbox.id).await)
         }
         Request::CancelAgentRequest(request) => {
             match agent_requests::cancel(daemon, *request).await {
@@ -222,7 +225,7 @@ pub async fn answer(daemon: &Arc<Daemon>, request: Request, text: &str, outbox: 
             }
         }
         Request::FetchAgentTimelineRequest(request) => {
-            agent_requests::timeline(daemon, *request).await
+            agent_requests::timeline(daemon, *request, outbox.form.rewinds).await
         }
         Request::FileExplorerRequest(request) => {
             match file_requests::explore(daemon, *request, outbox).await {

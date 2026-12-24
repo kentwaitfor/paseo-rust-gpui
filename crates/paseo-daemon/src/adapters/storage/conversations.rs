@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use paseo_core::timeline::{Appended, Entry, History, Item};
+use paseo_core::timeline::{Appended, Entry, History, Intent, Item, Retired, Retirement};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Deserialize;
 use serde::de::{Deserializer, Visitor};
@@ -67,7 +67,8 @@ impl Conversations {
                     Err(error) => tracing::error!(%error, agent, seq, "a row cannot be read"),
                 }
             }
-            Ok(Some(History::restore(epoch, entries, next_seq)))
+            let retired = retired(sql, id)?;
+            Ok(Some(History::restore(epoch, entries, next_seq, retired)))
         })
     }
 
@@ -103,6 +104,100 @@ impl Conversations {
         })
     }
 
+    /// A rewind that is not finished.
+    pub fn rewind(&self, agent: &str) -> rusqlite::Result<Option<Intent>> {
+        self.database.read(|sql| {
+            let saved: Option<Option<String>> = sql
+                .query_row(
+                    "SELECT rewind FROM timeline_scopes \
+                     WHERE agent_id = ? AND subagent_id IS NULL",
+                    [agent],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let read = |saved: String| serde_json::from_str(&saved);
+            let intent = saved.flatten().map(read).transpose();
+            intent.map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))
+        })
+    }
+
+    pub fn set_rewind(&self, agent: &str, intent: Option<&Intent>) -> rusqlite::Result<()> {
+        let intent = intent.map(|intent| json!(intent).to_string());
+        self.database.write(|sql| {
+            let scope: i64 = sql.query_row(SCOPE, [agent], |row| row.get(0))?;
+            sql.execute(
+                "UPDATE timeline_scopes SET rewind = ? WHERE id = ?",
+                params![intent, scope],
+            )
+            .map(drop)
+        })
+    }
+
+    /// Takes the entries in `left` out of the conversation, which finishes a rewind. They stay in
+    /// the database.
+    pub fn retire(
+        &self,
+        agent: &str,
+        retirement: Retirement,
+        left: &[Entry],
+    ) -> rusqlite::Result<()> {
+        let Retirement {
+            seq,
+            retire_from_seq: from,
+        } = retirement;
+        self.database.write(|sql| {
+            let scope: i64 = sql.query_row(SCOPE, [agent], |row| row.get(0))?;
+            sql.execute(
+                "UPDATE timeline_rows SET retired_by = ?2, identity_live = 0 \
+                 WHERE scope_id = ?1 AND retired_by IS NULL AND seq_start >= ?3",
+                params![scope, seq, from],
+            )?;
+            let mut forget = sql.prepare(
+                "INSERT OR IGNORE INTO timeline_retired_keys (scope_id, kind, key) \
+                 VALUES (?, ?, ?)",
+            )?;
+            let mut has_rows = sql.prepare(
+                "SELECT 1 FROM timeline_rows \
+                 WHERE scope_id = ? AND turn_id = ? AND retired_by IS NULL",
+            )?;
+            for entry in left {
+                if let Item::ToolCall(call) = &entry.item {
+                    forget.execute(params![scope, "identity", call.call_id])?;
+                }
+                if let Some(turn) = &entry.turn_id
+                    && !has_rows.exists(params![scope, turn])?
+                {
+                    forget.execute(params![scope, "turn", turn])?;
+                }
+            }
+            // Rows that left still count as read.
+            sql.execute(
+                "UPDATE timeline_source_ranges SET row_seq_start = NULL \
+                 WHERE scope_id = ?1 AND start_seq >= ?2 AND row_seq_start >= ?2",
+                params![scope, from],
+            )?;
+            sql.execute(
+                "INSERT INTO timeline_source_ranges (scope_id, start_seq, end_seq, row_seq_start) \
+                 VALUES (?1, ?2, ?2, NULL)",
+                params![scope, seq],
+            )?;
+            sql.execute(
+                "INSERT INTO timeline_retirements (scope_id, seq, retire_from_seq) VALUES (?, ?, ?)",
+                params![scope, seq, from],
+            )?;
+            sql.execute(
+                "UPDATE timeline_scopes SET next_seq = ?2 + 1, \
+                 min_seq = CASE min_seq WHEN 0 THEN ?2 ELSE min_seq END, \
+                 active_count = active_count - ?3, \
+                 active_max_seq_end = (SELECT COALESCE(MAX(seq_end), 0) FROM timeline_rows \
+                 WHERE scope_id = ?1 AND retired_by IS NULL), \
+                 retirement_count = retirement_count + 1, rewind = NULL WHERE id = ?1",
+                params![scope, seq, left.len()],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Saves an entry that changed without a new row.
     pub fn update(&self, agent: &str, entry: &Entry) -> rusqlite::Result<()> {
         self.database.write(|sql| {
@@ -110,6 +205,33 @@ impl Conversations {
             save(sql, scope, entry)
         })
     }
+}
+
+/// What left a conversation in earlier rewinds.
+fn retired(sql: &Connection, scope: i64) -> rusqlite::Result<Retired> {
+    let mut retired = Retired::default();
+    let mut found = sql.prepare(
+        "SELECT seq, retire_from_seq FROM timeline_retirements WHERE scope_id = ? ORDER BY seq",
+    )?;
+    let retirements = found.query_map([scope], |row| {
+        Ok(Retirement {
+            seq: row.get(0)?,
+            retire_from_seq: row.get(1)?,
+        })
+    })?;
+    retired.retirements = retirements.collect::<Result<_, _>>()?;
+    let mut found =
+        sql.prepare("SELECT kind, key FROM timeline_retired_keys WHERE scope_id = ?")?;
+    let keys = found.query_map([scope], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for key in keys {
+        match key? {
+            (kind, turn) if kind == "turn" => retired.turns.insert(turn),
+            (_, call) => retired.tool_calls.insert(call),
+        };
+    }
+    Ok(retired)
 }
 
 fn add(sql: &Transaction, agent: &str, added: &Appended, piece: &Item) -> rusqlite::Result<()> {
@@ -417,6 +539,54 @@ mod tests {
         assert_eq!(rows.unwrap(), [(1, 3, 1), (2, 2, 0)]);
         let ranges = list("SELECT start_seq, end_seq, row_seq_start FROM timeline_source_ranges");
         assert_eq!(ranges.unwrap(), [(1, 1, 1), (2, 2, 2), (3, 3, 1)]);
+    }
+
+    /// The values follow from the code that writes these tables in Paseo.
+    #[test]
+    fn a_rewind_leaves_what_paseo_reads() {
+        let (_folder, store) = store();
+        let mut history = History::new("e".into());
+        store.create("a", "e").unwrap();
+        let rows = [
+            (Item::Reasoning { text: "x".into() }, "one"),
+            (tool(ToolStatus::Running), "two"),
+            (Item::Reasoning { text: "y".into() }, "two"),
+        ];
+        for (item, turn) in rows {
+            let added = history.append("p", item.clone(), Some(turn), "now");
+            store.add("a", &added, &item).unwrap();
+        }
+        let intent = Intent {
+            id: "i".into(),
+            message_id: "m".into(),
+            target_seq: 2,
+            cut: None,
+        };
+        store.set_rewind("a", Some(&intent)).unwrap();
+        assert_eq!(store.rewind("a").unwrap(), Some(intent));
+        let (retirement, left) = history.retire(2);
+        store.retire("a", retirement, &left).unwrap();
+        assert_eq!(store.rewind("a").unwrap(), None);
+        assert_eq!(store.load("a", "p").unwrap(), Some(history));
+
+        let list = |query: &str| {
+            store.database.read(|sql| {
+                sql.prepare(query)?
+                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                    .collect::<rusqlite::Result<Vec<(i64, i64, Option<i64>)>>>()
+            })
+        };
+        let counts = "SELECT next_seq, active_count, active_max_seq_end FROM timeline_scopes";
+        assert_eq!(list(counts).unwrap(), [(5, 1, Some(1))]);
+        let rows = "SELECT seq_start, seq_end, retired_by FROM timeline_rows";
+        let gone = [(1, 1, None), (2, 2, Some(4)), (3, 3, Some(4))];
+        assert_eq!(list(rows).unwrap(), gone);
+        let ranges = "SELECT start_seq, end_seq, row_seq_start FROM timeline_source_ranges";
+        let read = [(1, 1, Some(1)), (2, 2, None), (3, 3, None), (4, 4, None)];
+        assert_eq!(list(ranges).unwrap(), read);
+        let keys = "SELECT COUNT(*), SUM(kind = 'turn' AND key = 'two'), \
+                    SUM(kind = 'identity' AND key = 'c') FROM timeline_retired_keys";
+        assert_eq!(list(keys).unwrap(), [(2, 1, Some(1))]);
     }
 
     #[test]

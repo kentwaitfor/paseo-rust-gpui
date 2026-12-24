@@ -7,7 +7,7 @@ use paseo_core::agents::{
     About, Answer, Catalog, Change, Command, Config, Earlier, Outcome, Prompt, Request, Saved,
     Session, Setting, Thinking, Usage, Work,
 };
-use paseo_core::timeline::{Item, Metric};
+use paseo_core::timeline::{Cut, Item, Metric};
 use serde_json::{Map, Value};
 use tokio::sync::mpsc;
 
@@ -31,6 +31,11 @@ pub enum What {
     /// The provider can go back to the conversation from now on.
     Saved(Saved),
     Item(Item),
+    /// The provider has these messages, all together under this name.
+    Named {
+        messages: Vec<String>,
+        name: String,
+    },
     /// What the turn used so far.
     Used(Usage),
     /// What the provider measured since it opened the conversation.
@@ -58,6 +63,25 @@ pub enum What {
     },
     /// Always the last event of a turn. Between turns only a failure counts.
     Ended(Outcome),
+}
+
+/// What goes back to an earlier message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Extent {
+    Conversation,
+    /// The files that the agent changed.
+    Files,
+    Both,
+}
+
+/// What the provider did to go back.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Rewound {
+    /// What is left of the conversation. `None` if only the files went back, or if the provider
+    /// cannot tell before the conversation is opened again.
+    pub cut: Option<Cut>,
+    /// The conversation goes on under this name.
+    pub saved: Option<Saved>,
 }
 
 /// A conversation that is ready for its first message.
@@ -278,6 +302,26 @@ pub trait Handle: Send + Sync {
     /// Answers a command without a turn. `None` if the message needs one.
     fn aside<'a>(&'a self, _text: &'a str) -> BoxFuture<'a, Option<String>> {
         Box::pin(async { None })
+    }
+
+    /// Goes back to before a message, under the name that [`What::Named`] gave it. No turn runs.
+    /// After an error everything is as before.
+    fn rewind<'a>(
+        &'a self,
+        _message: &'a str,
+        extent: Extent,
+    ) -> BoxFuture<'a, Result<Rewound, ProviderError>> {
+        Box::pin(async move {
+            let what = extent.name();
+            Err(ProviderError(format!(
+                "Provider does not support rewinding {what}"
+            )))
+        })
+    }
+
+    /// The names of all messages of the user in the conversation, in order.
+    fn messages(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>> {
+        Box::pin(async { Ok(vec![]) })
     }
 
     /// Ends the conversation in good order, so that the provider can save it.

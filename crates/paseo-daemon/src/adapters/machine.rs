@@ -250,12 +250,11 @@ mod tests {
 
     #[test]
     fn names_a_mac_by_its_product() {
-        let ioreg =
-            "  \"model\" = <\"Mac14,12\">\n  \"product-name\" = <\"Mac mini (M2 Pro, 2023)\">\n";
-        assert_eq!(product_name(ioreg), Some("Mac mini (M2 Pro, 2023)"));
+        let ioreg = "  \"model\" = <\"Mac16,11\">\n  \"product-name\" = <\"Mac mini (2024)\">\n";
+        assert_eq!(product_name(ioreg), Some("Mac mini (2024)"));
         assert_eq!(product_name(ioreg).and_then(classify_mac), Some("mini"));
         assert_eq!(classify_mac("MacBookPro18,1"), Some("laptop"));
-        assert_eq!(classify_mac("Mac14,12"), None);
+        assert_eq!(classify_mac("Mac16,11"), None);
     }
 
     #[test]

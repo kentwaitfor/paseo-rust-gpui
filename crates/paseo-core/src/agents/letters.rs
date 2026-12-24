@@ -360,11 +360,12 @@ pub fn enveloped(prompt: Prompt, sender: Option<Sender>, id: &str) -> Prompt {
         sender,
         text: prompt.text(),
     };
-    let pictures = prompt.blocks.into_iter();
+    let Prompt { blocks, form, ids } = prompt;
+    let pictures = blocks.into_iter();
     let pictures = pictures.filter(|block| matches!(block, Block::Picture(_)));
     let mut blocks = vec![Block::Typed(letter.marked())];
     blocks.extend(pictures);
-    Prompt { blocks }
+    Prompt { blocks, form, ids }
 }
 
 fn has_mark(text: &str) -> bool {
@@ -638,11 +639,14 @@ mod tests {
                 picture.clone(),
                 Block::Attached(attached),
             ],
+            form: None,
+            ids: vec!["m".into()],
         };
         let sender = Some(Sender::Agent(from("b", None)));
         let text = letter("a", sender.clone(), "First\n\nnote").marked();
         let expected = vec![Block::Typed(text), picture];
-        assert_eq!(sealed(prompt, sender, "a").blocks, expected);
+        let sealed = sealed(prompt, sender, "a");
+        assert_eq!((sealed.blocks, sealed.ids), (expected, vec!["m".into()]));
     }
 
     #[test]

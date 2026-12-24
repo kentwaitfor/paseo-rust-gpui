@@ -2,6 +2,7 @@
 //! the conversations. This module never reads either.
 
 mod conversation;
+mod form;
 mod instructions;
 mod items;
 mod options;
@@ -524,6 +525,9 @@ impl Talk {
             });
         }
         settings.configure(&mut params);
+        if let Some(form) = &prompt.form {
+            params["outputSchema"] = form::strict(form)?;
+        }
         lock(&self.conversation).begin(turn);
         let started = self.server.ask_within(TURN_LIMIT, "turn/start", params);
         let started = match started.await {

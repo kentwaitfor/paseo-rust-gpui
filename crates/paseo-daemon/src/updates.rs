@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use paseo_core::agents::{Agent, Answer, Going, Outcome, Reason, Request};
-use paseo_core::timeline::{Item, Metric};
+use paseo_core::timeline::{Item, Metric, Retirement};
 use paseo_protocol::CreationSnapshot;
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -37,6 +37,8 @@ pub enum Update {
     Queue(String),
     /// The user should look at an agent.
     Notice(Box<Notice>),
+    /// The user went back to an earlier message, so the end of a conversation is gone.
+    Retired(Retired),
     /// The daemon's settings are not as before.
     Settings,
     /// What the providers offer in a folder is not as before.
@@ -49,6 +51,17 @@ pub enum Update {
     Creation(Box<CreationSnapshot>),
     /// No news. It only shows how far each connection came.
     Mark(Mark),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Retired {
+    pub agent: String,
+    pub epoch: String,
+    /// How often this happened in the conversation so far.
+    pub count: usize,
+    pub retirement: Retirement,
+    /// The connection that asked for it.
+    pub by: Option<Uuid>,
 }
 
 /// Dropped by a connection that has told everything that came before it.
@@ -96,6 +109,8 @@ pub enum News {
         item: Item,
         seq: u64,
         epoch: String,
+        /// How often the user went back before this row.
+        retirements: usize,
     },
     Ended {
         outcome: Outcome,
