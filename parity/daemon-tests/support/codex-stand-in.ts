@@ -30,9 +30,14 @@ export class CodexStandIn {
     rmSync(this.#file("stand-in-hold", method), { force: true });
   }
 
-  /** The next request with this method fails. */
-  failOnce(method: string, message: string): void {
-    writeFileSync(this.#file("stand-in-fail", method), message);
+  /** The next request with this method fails, if its parameters contain the text. */
+  failOnce(method: string, message: string, containing = ""): void {
+    writeFileSync(this.#file("stand-in-fail", method), JSON.stringify({ message, containing }));
+  }
+
+  /** All requests with this method fail. */
+  failAlways(method: string, message: string): void {
+    writeFileSync(this.#file("stand-in-fail", method), JSON.stringify({ message, containing: "", always: true }));
   }
 
   /** Adds text to the message of a turn that was started with the prompt SAY_WHAT_THE_TEST_SAYS. */
