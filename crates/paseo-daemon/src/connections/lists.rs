@@ -944,4 +944,51 @@ mod tests {
         assert_eq!(found["entries"][0]["agent"]["id"], "a");
         assert_eq!(found["entries"].as_array().unwrap().len(), 1);
     }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_history_has_archived_agents_and_can_be_searched_page_by_page() {
+        let folder = TestFolder::new();
+        let daemon = daemon(&folder).await;
+        for (id, title) in [
+            ("a", "Fix the parser"),
+            ("b", "Parser speed"),
+            ("c", "Docs"),
+        ] {
+            agent(&daemon, &folder, id).await;
+            let nothing = serde_json::Map::new();
+            let named = daemon.agents.describe(id, Some(title), &nothing);
+            named.await.unwrap();
+        }
+        daemon.agents.archive("a").await.unwrap();
+        let ask = async |mut request: Value| {
+            request["type"] = "fetch_agent_history_request".into();
+            request["requestId"] = "1".into();
+            request["sort"] = json!([{ "key": "title", "direction": "asc" }]);
+            let request = serde_json::from_value(request).unwrap();
+            let answer = agent_requests::history(&daemon, request).await.unwrap();
+            let answer = serde_json::to_value(answer).unwrap()["payload"].take();
+            let entries = answer["entries"].as_array().unwrap().iter();
+            let ids: Vec<_> = entries.map(|one| one["agent"]["id"].to_string()).collect();
+            (ids.join(" "), answer["pageInfo"].clone())
+        };
+        let (all, page) = ask(json!({})).await;
+        assert_eq!(all, r#""c" "a" "b""#);
+        assert_eq!(page.get("totalCount"), None);
+        let current = json!({ "filter": { "includeArchived": false } });
+        assert_eq!(ask(current).await.0, r#""c" "b""#);
+
+        let (first, page) = ask(json!({ "search": "prase", "page": { "limit": 1 } })).await;
+        assert_eq!((&*first, &page["hasMore"]), (r#""a""#, &json!(true)));
+        let next = json!({ "limit": 1, "cursor": page["nextCursor"] });
+        let (second, last) = ask(json!({ "search": "prase", "page": next })).await;
+        assert_eq!((&*second, &last["hasMore"]), (r#""b""#, &json!(false)));
+        assert_eq!(last["prevCursor"], page["nextCursor"]);
+
+        // The name of the folder finds everything, unless only that folder is searched.
+        let place = daemon.agents.get("a").await.unwrap().workspace_id;
+        let name = folder.0.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(ask(json!({ "search": name })).await.0, all);
+        let within = json!({ "search": name, "filter": { "workspaceId": place } });
+        assert_eq!(ask(within).await.0, "");
+    }
 }

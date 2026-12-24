@@ -132,6 +132,14 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
             Ok(agent_requests::finish(daemon, *request).await)
         }
         Request::FetchAgentRequest(request) => Ok(agent_requests::fetch(daemon, *request).await),
+        Request::FetchAgentHistoryRequest(request) => {
+            match agent_requests::history(daemon, *request).await {
+                Ok(answer) => Ok(SessionOutboundMessage::FetchAgentHistoryResponse(Box::new(
+                    answer,
+                ))),
+                Err(error) => return outbox.frame(refused(text, error)).await,
+            }
+        }
         Request::FetchAgentTimelineRequest(request) => {
             agent_requests::timeline(daemon, *request).await
         }
@@ -199,19 +207,21 @@ fn noted(
 pub async fn list(daemon: &Daemon, list: List, text: &str, outbox: &Outbox) -> DaemonFrame {
     match lists::answer(daemon, list, outbox).await {
         Ok(answer) => session(answer),
-        Err(error) => {
-            let code = match error {
-                ListError::Missing(_) => "unsupported",
-                ListError::Invalid(_) => "invalid_request",
-                ListError::Cursor(_) => "invalid_cursor",
-            };
-            let error = match error {
-                ListError::Cursor(error) => format!("Failed to fetch agents: {error}"),
-                error => error.to_string(),
-            };
-            failed(text, code, error)
+        Err(ListError::Cursor(error)) => {
+            let error = format!("Failed to fetch agents: {error}");
+            failed(text, "invalid_cursor", error)
         }
+        Err(error) => refused(text, error),
     }
+}
+
+fn refused(text: &str, error: ListError) -> DaemonFrame {
+    let code = match error {
+        ListError::Missing(_) => "unsupported",
+        ListError::Invalid(_) => "invalid_request",
+        ListError::Cursor(_) => "invalid_cursor",
+    };
+    failed(text, code, error.to_string())
 }
 
 /// Changes what the client hears about. This happens before the next message is read, so a client

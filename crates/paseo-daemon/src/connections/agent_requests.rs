@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{Agent, Config, NoAgent, Plan, title_from};
+use paseo_core::search::Search;
 use paseo_core::timeline::Part;
-use paseo_core::workspaces::Wishes;
+use paseo_core::workspaces::{Project, Wishes};
 use paseo_protocol::{
     AgentActiveTurnBehavior, AgentCreateRequest, AgentCreateResponse, AgentCreateResponsePayload,
     AgentCreationUpdate, AgentPermissionResolvedMessage, AgentPermissionResolvedMessagePayload,
@@ -16,10 +17,11 @@ use paseo_protocol::{
     CancelAgentResponseMessage, CancelAgentResponseMessagePayload, ClearAgentAttentionMessage,
     ClearAgentAttentionMessageAgentId, ClearAgentAttentionResponseMessage,
     ClearAgentAttentionResponseMessagePayload, ClearAgentAttentionResponseMessagePayloadAgentId,
-    CreationSnapshot, CreationSnapshotPhase, FetchAgentRequestMessage, FetchAgentResponseMessage,
-    FetchAgentResponseMessagePayload, FetchAgentTimelineRequestMessage,
-    FetchAgentTimelineRequestMessageDirection as Asked, FetchAgentTimelineResponseMessage,
-    FetchAgentTimelineResponseMessagePayload,
+    CreationSnapshot, CreationSnapshotPhase, FetchAgentHistoryRequestMessage,
+    FetchAgentHistoryResponseMessage, FetchAgentHistoryResponseMessagePayload,
+    FetchAgentRequestMessage, FetchAgentResponseMessage, FetchAgentResponseMessagePayload,
+    FetchAgentTimelineRequestMessage, FetchAgentTimelineRequestMessageDirection as Asked,
+    FetchAgentTimelineResponseMessage, FetchAgentTimelineResponseMessagePayload,
     FetchAgentTimelineResponseMessagePayloadDirection as Direction,
     FetchAgentTimelineResponseMessagePayloadProjection,
     FetchAgentTimelineResponseMessagePayloadWindow, FetchAgentsRequestMessage,
@@ -32,7 +34,7 @@ use paseo_protocol::{
     WorkspaceCreateRequest, WorkspaceCreateRequestSource, WorkspaceCreateResponse,
     WorkspaceCreateResponsePayload, WorkspaceCreationUpdate, WorkspaceCreationUpdatePayload,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::creations::{FirstMessage, NewAgent, NewWorkspace, Order};
 use super::describe_agent;
@@ -75,6 +77,68 @@ pub async fn list(
     request: FetchAgentsRequestMessage,
     subscription: Option<String>,
 ) -> Result<FetchAgentsResponseMessagePayload, ListError> {
+    find(daemon, request, None, subscription).await
+}
+
+/// Agents in an order, also the archived ones unless the client does not want them.
+pub async fn history(
+    daemon: &Daemon,
+    request: FetchAgentHistoryRequestMessage,
+) -> Result<FetchAgentHistoryResponseMessage, ListError> {
+    let search = request.search.as_deref().and_then(Search::new);
+    // Both requests have the same fields, except for a few that only one of them has.
+    let mut asked = json!(request);
+    asked["type"] = json!("fetch_agents_request");
+    if asked["filter"]["includeArchived"].is_null() {
+        asked["filter"]["includeArchived"] = json!(true);
+    }
+    if asked["sort"].as_array().is_none_or(Vec::is_empty) {
+        asked["sort"] = json!([{ "key": "updated_at", "direction": "desc" }]);
+    }
+    let asked = serde_json::from_value(asked);
+    let asked =
+        asked.map_err(|_| ListError::Invalid("Invalid request for the history of agents"))?;
+    let found = find(daemon, asked, search, None).await?;
+    let mut page_info = found.page_info;
+    page_info.total_count = None;
+    Ok(FetchAgentHistoryResponseMessage {
+        r#type: Default::default(),
+        payload: FetchAgentHistoryResponseMessagePayload {
+            request_id: found.request_id,
+            entries: found.entries,
+            page_info,
+            search_truncated: None,
+        },
+    })
+}
+
+/// Whether an agent has the name that is looked for, or its workspace, branch or project. Within
+/// one workspace only the agent's own name counts, because the others are the same for all.
+async fn is_found(daemon: &Daemon, search: &Search, one_workspace: bool, agent: &Agent) -> bool {
+    let title = agent.title.as_deref().unwrap_or_default();
+    let workspace = agent.workspace_id.as_deref().filter(|_| !one_workspace);
+    let entry = match workspace {
+        Some(id) => daemon.workspaces.find(id).await,
+        None => None,
+    };
+    let Some(entry) = entry else {
+        return search.finds(&[title]);
+    };
+    let project = entry.project.as_ref().map(Project::name);
+    search.finds(&[
+        entry.workspace.name(),
+        title,
+        entry.workspace.branch.as_deref().unwrap_or_default(),
+        project.unwrap_or_default(),
+    ])
+}
+
+async fn find(
+    daemon: &Daemon,
+    request: FetchAgentsRequestMessage,
+    search: Option<Search>,
+    subscription: Option<String>,
+) -> Result<FetchAgentsResponseMessagePayload, ListError> {
     let filter = request.filter.as_ref();
     let sort = request.sort.clone().unwrap_or_default();
     let sorted = !sort.is_empty();
@@ -113,6 +177,16 @@ pub async fn list(
     if !background(&request) {
         agents = shown(daemon, agents).await;
     }
+    if let Some(search) = search {
+        let one_workspace = filter.is_some_and(|filter| filter.workspace_id.is_some());
+        let mut found = vec![];
+        for agent in agents {
+            if is_found(daemon, &search, one_workspace, &agent).await {
+                found.push(agent);
+            }
+        }
+        agents = found;
+    }
     let total = agents.len();
     let (limit, cursor) = request.page.map_or((PAGE, None), |page| {
         (usize::try_from(page.limit).unwrap_or(0), page.cursor)
@@ -120,8 +194,8 @@ pub async fn list(
     let sorting = Sorting::new(&sort);
     if sorted {
         sorting.sort(&mut agents);
-        if let Some(cursor) = cursor {
-            let after = sorting.after(&cursor)?;
+        if let Some(cursor) = &cursor {
+            let after = sorting.after(cursor)?;
             agents.retain(|agent| after(agent));
         }
     }
@@ -139,7 +213,7 @@ pub async fn list(
         subscription_id: subscription.map(Some),
         page_info: FetchAgentsResponseMessagePayloadPageInfo {
             next_cursor,
-            prev_cursor: None,
+            prev_cursor: cursor,
             has_more,
             total_count: i64::try_from(total).ok(),
         },
