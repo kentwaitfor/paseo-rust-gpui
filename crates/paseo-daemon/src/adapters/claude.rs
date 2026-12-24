@@ -24,7 +24,8 @@ use std::sync::{Arc, Weak};
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
-    About, Answer, Capabilities, Catalog, Change, Command, Config, Earlier, Mode, Session,
+    About, Answer, Block, Capabilities, Catalog, Change, Command, Config, Earlier, Mode, Picture,
+    Prompt, Session, written,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, MutexGuard, OwnedMutexGuard, mpsc};
@@ -448,7 +449,7 @@ impl Talk {
         Ok(helper)
     }
 
-    async fn start(&self, turn: &str, text: &str) -> Result<(), ProviderError> {
+    async fn start(&self, turn: &str, prompt: &Prompt) -> Result<(), ProviderError> {
         let lane = Arc::clone(&self.lane).lock_owned().await;
         {
             let mut state = self.state.lock().await;
@@ -464,7 +465,7 @@ impl Talk {
                 return Ok(());
             }
             let id = Uuid::new_v4().to_string();
-            helper.prompt(&id, text, false).await
+            helper.prompt(&id, content(prompt), false).await
         };
         let given = given.await;
         let mut state = self.state.lock().await;
@@ -532,7 +533,7 @@ impl Talk {
         }
     }
 
-    async fn add(&self, turn: &str, text: &str) -> Result<bool, ProviderError> {
+    async fn add(&self, turn: &str, prompt: &Prompt) -> Result<bool, ProviderError> {
         let lane = Arc::clone(&self.lane).lock_owned().await;
         let id = Uuid::new_v4().to_string();
         let (helper, replies) = {
@@ -547,7 +548,7 @@ impl Talk {
             (helper, replies)
         };
         // Claude must have the message before it hears that its requests were refused.
-        let sent = helper.prompt(&id, text, true).await;
+        let sent = helper.prompt(&id, content(prompt), true).await;
         for (request, answer) in replies {
             answer_soon(Arc::clone(&helper), request, answer);
         }
@@ -661,9 +662,9 @@ impl Handle for Talk {
     fn prompt<'a>(
         &'a self,
         turn: &'a str,
-        text: &'a str,
+        prompt: &'a Prompt,
     ) -> BoxFuture<'a, Result<(), ProviderError>> {
-        Box::pin(self.start(turn, text))
+        Box::pin(self.start(turn, prompt))
     }
 
     fn can_steer(&self) -> bool {
@@ -673,9 +674,9 @@ impl Handle for Talk {
     fn steer<'a>(
         &'a self,
         turn: &'a str,
-        text: &'a str,
+        prompt: &'a Prompt,
     ) -> BoxFuture<'a, Result<bool, ProviderError>> {
-        Box::pin(self.add(turn, text))
+        Box::pin(self.add(turn, prompt))
     }
 
     fn interrupt<'a>(&'a self, turn: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
@@ -709,6 +710,38 @@ impl Handle for Talk {
             }
         })
     }
+}
+
+/// A message as Claude reads it. Claude Code only runs a command that is the last part, so a typed
+/// one goes behind what is attached to it.
+fn content(prompt: &Prompt) -> Value {
+    let (commands, others): (Vec<_>, Vec<_>) = prompt.blocks.iter().partition(|block| {
+        let Block::Typed(text) = block else {
+            return false;
+        };
+        let name = text.trim().strip_prefix('/');
+        let name = name.and_then(|rest| {
+            rest.split_whitespace()
+                .next()
+                .filter(|_| !rest.starts_with(char::is_whitespace))
+        });
+        name.is_some_and(|name| !name.contains('/'))
+    });
+    let parts = others.into_iter().chain(commands).filter_map(|block| {
+        let text = match block {
+            Block::Typed(text) => text.clone(),
+            Block::Attached(attached) => written(attached),
+            Block::Picture(Picture { mime, data, .. }) => {
+                let known = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+                return known.contains(&&**mime).then(|| {
+                    let source = json!({ "type": "base64", "media_type": mime, "data": &**data });
+                    json!({ "type": "image", "source": source })
+                });
+            }
+        };
+        Some(json!({ "type": "text", "text": text }))
+    });
+    parts.collect()
 }
 
 /// Paseo shows the looks of a mode only where a new agent is set up.

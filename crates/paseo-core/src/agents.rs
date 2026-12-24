@@ -6,6 +6,7 @@ mod change;
 mod family;
 mod names;
 mod permissions;
+mod prompt;
 mod settings;
 mod standing;
 
@@ -19,6 +20,7 @@ pub use catalog::{About, Catalog, Command, CommandKind, Earlier, Model, OwnModel
 pub use change::{Change, patch};
 pub use names::{NoAgent, is_full_id, named};
 pub use permissions::{Action, Answer, Request, RequestKind};
+pub use prompt::{Block, Picture, Prompt, written};
 pub use settings::{Choice, Setting};
 pub use standing::Standing;
 

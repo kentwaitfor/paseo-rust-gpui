@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rusqlite::params;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::Database;
 
@@ -15,6 +15,7 @@ pub const LIMIT: usize = 100;
 pub struct WaitingMessage {
     pub id: String,
     pub text: String,
+    pub attached: Vec<Value>,
     /// Tells a repeated request from another one with the same id. `None` if the client chose
     /// no id.
     pub fingerprint: Option<String>,
@@ -31,6 +32,7 @@ pub struct Listed {
     pub seq: i64,
     pub since: String,
     pub text: String,
+    pub attached: Vec<Value>,
     pub held: bool,
     /// It is on its way to the provider.
     pub leaving: bool,
@@ -51,8 +53,9 @@ impl Waiting {
         self.database.read(|sql| {
             let mut rows = sql.prepare(
                 "SELECT recipient_id, id_json, text_json, fingerprint_json, held, \
-                 state = 'dispatching', attachments_json = '[]' AND source_json IS NULL \
-                 AND session_mode_json IS NULL AND provider_switch_json IS NULL \
+                 state = 'dispatching', source_json IS NULL \
+                 AND session_mode_json IS NULL AND provider_switch_json IS NULL, \
+                 attachments_json \
                  FROM agent_message_queue_items ORDER BY recipient_id, seq",
             )?;
             let mut rows = rows.query([])?;
@@ -73,6 +76,7 @@ impl Waiting {
                 found.entry(agent).or_default().push(WaitingMessage {
                     id,
                     text: message,
+                    attached: attached(&row.get::<_, String>(7)?),
                     fingerprint: text(3)?,
                     held: row.get(4)?,
                     interrupted: row.get(5)?,
@@ -86,8 +90,8 @@ impl Waiting {
     pub fn list(&self, agent: &str) -> rusqlite::Result<Vec<Listed>> {
         self.database.read(|sql| {
             let mut rows = sql.prepare(
-                "SELECT id_json, seq, enqueued_at, text_json, held, state = 'dispatching' \
-                 FROM agent_message_queue_items WHERE recipient_id = ? ORDER BY seq",
+                "SELECT id_json, seq, enqueued_at, text_json, held, state = 'dispatching', \
+                 attachments_json FROM agent_message_queue_items WHERE recipient_id = ? ORDER BY seq",
             )?;
             let rows = rows.query_map([agent], |row| {
                 let text = |index| {
@@ -99,6 +103,7 @@ impl Waiting {
                     seq: row.get(1)?,
                     since: row.get(2)?,
                     text: text(3)?,
+                    attached: attached(&row.get::<_, String>(6)?),
                     held: row.get(4)?,
                     leaving: row.get(5)?,
                 })
@@ -120,13 +125,14 @@ impl Waiting {
             sql.execute(
                 "INSERT INTO agent_message_queue_items (recipient_id, id_json, seq, enqueued_at, \
                  text_json, attachments_json, unarchive, clear_pending_permissions, held, state, \
-                 fingerprint_json) VALUES (?, ?, ?, ?, ?, '[]', 0, 0, ?, 'queued', ?)",
+                 fingerprint_json) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 'queued', ?)",
                 params![
                     agent,
                     json!(message.id).to_string(),
                     seq,
                     now,
                     json!(message.text).to_string(),
+                    json!(message.attached).to_string(),
                     message.held,
                     message
                         .fingerprint
@@ -195,6 +201,10 @@ impl Waiting {
     }
 }
 
+fn attached(text: &str) -> Vec<Value> {
+    serde_json::from_str(text).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +219,7 @@ mod tests {
             id: id.into(),
             text: format!("text of {id}"),
             fingerprint: (id != "b").then(|| "f".into()),
+            attached: vec![json!({ "type": "text" })],
             held: false,
             interrupted: false,
         };

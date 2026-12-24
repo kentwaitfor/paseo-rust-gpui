@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
-    About, Answer, Catalog, Change, Command, Config, Earlier, Outcome, Request, Saved, Session,
-    Setting, Thinking, Usage, Work,
+    About, Answer, Catalog, Change, Command, Config, Earlier, Outcome, Prompt, Request, Saved,
+    Session, Setting, Thinking, Usage, Work,
 };
 use paseo_core::timeline::{Item, Metric};
 use serde_json::{Map, Value};
@@ -215,7 +215,7 @@ pub trait Handle: Send + Sync {
     fn prompt<'a>(
         &'a self,
         turn: &'a str,
-        text: &'a str,
+        prompt: &'a Prompt,
     ) -> BoxFuture<'a, Result<(), ProviderError>>;
 
     /// Whether [`Handle::steer`] can work at all.
@@ -226,7 +226,7 @@ pub trait Handle: Send + Sync {
     fn steer<'a>(
         &'a self,
         turn: &'a str,
-        text: &'a str,
+        prompt: &'a Prompt,
     ) -> BoxFuture<'a, Result<bool, ProviderError>>;
 
     /// Stops the turn. [`What::Ended`] follows. A turn that is already over is not an error.

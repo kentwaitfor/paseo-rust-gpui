@@ -791,6 +791,7 @@ impl Conversation {
             text,
             message_id: id.map(str::to_owned),
             client_message_id: None,
+            images: vec![],
         };
         let content = &message["message"]["content"];
         if let Some(text) = content.as_str() {

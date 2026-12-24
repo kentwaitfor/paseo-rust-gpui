@@ -15,6 +15,7 @@ mod lists;
 mod order;
 mod outbox;
 mod provider_requests;
+mod receiving;
 mod requests;
 mod server_info;
 mod workspace_requests;
@@ -38,6 +39,7 @@ use tokio::sync::watch;
 
 use self::outbox::{Outbox, Outgoing};
 use self::provider_requests::Form;
+use self::receiving::Receiving;
 use crate::agents::Agents;
 use crate::lifecycle::{Stopping, begun};
 use crate::passwords::Passwords;
@@ -206,13 +208,21 @@ async fn serve(
         warnings: able.is_some_and(|able| able.workspace_archive_warnings == Some(true)),
     };
     let (outbox, mut inbox) = Outbox::new(&daemon.updates, hello.client_id, form);
+    let mut receiving = Receiving::default();
     let mut stop = pin!(begun(stopping));
     loop {
         tokio::select! {
             message = socket.recv() => {
                 let Some(message) = message else { return Ok(()) };
-                let Some(text) = text_of(message?) else { continue };
-                if let Err(goodbye) = read(daemon, text, &outbox).await {
+                let text = match message? {
+                    Message::Binary(bytes) => {
+                        receiving.take(&bytes).await;
+                        continue;
+                    }
+                    Message::Text(text) => text.as_str().to_owned(),
+                    _ => continue,
+                };
+                if let Err(goodbye) = read(daemon, text, &outbox, &mut receiving).await {
                     return close(socket, goodbye).await;
                 }
             }
@@ -248,7 +258,12 @@ async fn serve(
 
 /// Takes one message from the client. Requests are answered at the same time as others, so a slow
 /// one holds nothing up.
-async fn read(daemon: &Arc<Daemon>, text: String, outbox: &Outbox) -> Result<(), Goodbye> {
+async fn read(
+    daemon: &Arc<Daemon>,
+    text: String,
+    outbox: &Outbox,
+    receiving: &mut Receiving,
+) -> Result<(), Goodbye> {
     let request = match decode::<ClientFrame>(&text) {
         Ok(decoded) => match decoded.message {
             ClientFrame::Ping(_) => {
@@ -269,6 +284,10 @@ async fn read(daemon: &Arc<Daemon>, text: String, outbox: &Outbox) -> Result<(),
             return Ok(());
         }
     };
+    if let SessionInboundMessage::FileUploadRequest(request) = request {
+        receiving.begin(daemon.agents.uploads(), *request, outbox);
+        return Ok(());
+    }
     let stops_with_client = matches!(request, SessionInboundMessage::WaitForFinishRequest(_));
     if let Some(task) = requests::subscribe(request, &text, outbox).await {
         let (daemon, outbox) = (Arc::clone(daemon), outbox.clone());
@@ -318,7 +337,6 @@ async fn first_message(
 fn text_of(message: Message) -> Option<String> {
     match message {
         Message::Text(text) => Some(text.as_str().to_owned()),
-        // Binary messages carry terminals and files, which the daemon does not have yet.
         _ => None,
     }
 }

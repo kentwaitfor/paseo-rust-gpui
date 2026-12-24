@@ -1,5 +1,6 @@
 //! Answers to requests about agents.
 
+use crate::adapters::uploads::Words;
 use std::path::Path;
 use std::time::Duration;
 
@@ -10,7 +11,7 @@ use paseo_core::search::Search;
 use paseo_core::timeline::Part;
 use paseo_core::workspaces::{Project, Wishes};
 use paseo_protocol::{
-    AgentActiveTurnBehavior, AgentBackgroundWorkListRequestMessage,
+    AgentActiveTurnBehavior, AgentAttachment, AgentBackgroundWorkListRequestMessage,
     AgentBackgroundWorkListResponseMessage, AgentBackgroundWorkListResponseMessagePayload,
     AgentCreateRequest, AgentCreateResponse, AgentCreateResponsePayload, AgentCreationUpdate,
     AgentPermissionResolvedMessage, AgentPermissionResolvedMessagePayload,
@@ -31,11 +32,12 @@ use paseo_protocol::{
     FetchAgentsRequestMessageFilter, FetchAgentsRequestMessageOrder,
     FetchAgentsResponseMessagePayload, FetchAgentsResponseMessagePayloadEntriesItem,
     FetchAgentsResponseMessagePayloadPageInfo, SendAgentMessageRequest,
-    SendAgentMessageResponseMessage, SendAgentMessageResponseMessagePayload,
-    SessionOutboundMessage, WaitForFinishRequest, WaitForFinishResponseMessage,
-    WaitForFinishResponseMessagePayload, WaitForFinishResponseMessagePayloadStatus,
-    WorkspaceCreateRequest, WorkspaceCreateRequestSource, WorkspaceCreateResponse,
-    WorkspaceCreateResponsePayload, WorkspaceCreationUpdate, WorkspaceCreationUpdatePayload,
+    SendAgentMessageRequestImagesItem, SendAgentMessageResponseMessage,
+    SendAgentMessageResponseMessagePayload, SessionOutboundMessage, WaitForFinishRequest,
+    WaitForFinishResponseMessage, WaitForFinishResponseMessagePayload,
+    WaitForFinishResponseMessagePayloadStatus, WorkspaceCreateRequest,
+    WorkspaceCreateRequestSource, WorkspaceCreateResponse, WorkspaceCreateResponsePayload,
+    WorkspaceCreationUpdate, WorkspaceCreationUpdatePayload,
 };
 use serde_json::{Map, Value, json};
 
@@ -309,20 +311,6 @@ fn check_agent(request: &AgentCreateRequest) -> Result<(), Missing> {
     let config = &request.config;
     first_missing(&[
         (
-            request
-                .images
-                .as_ref()
-                .is_some_and(|images| !images.is_empty()),
-            "take images",
-        ),
-        (
-            request
-                .attachments
-                .as_ref()
-                .is_some_and(|files| !files.is_empty()),
-            "take attachments",
-        ),
-        (
             request.output_schema.is_some(),
             "check the form of an answer",
         ),
@@ -418,13 +406,15 @@ fn new_agent(request: AgentCreateRequest) -> NewAgent {
     let text = request.initial_prompt.unwrap_or_default().trim().to_owned();
     let named = config.title.flatten().map(|title| title.trim().to_owned());
     let title = named.filter(|title| !title.is_empty());
+    let title = title.or_else(|| title_from(&text));
+    let words = words(text, request.images, request.attachments);
     NewAgent {
         plan: Plan {
             id: request.agent_id.unwrap_or_default(),
             provider: config.provider,
             cwd: config.cwd,
             workspace_id: request.workspace_id,
-            title: title.or_else(|| title_from(&text)),
+            title,
             labels: request
                 .labels
                 .into_iter()
@@ -439,14 +429,37 @@ fn new_agent(request: AgentCreateRequest) -> NewAgent {
                 provider_options: options(config.feature_values, config.provider_options),
             },
         },
-        message: (!text.is_empty()).then(|| FirstMessage {
+        message: (!words.is_empty()).then(|| FirstMessage {
             id: request
                 .client_message_id
                 .filter(|id| !id.trim().is_empty())
                 .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
-            text,
+            words,
         }),
     }
+}
+
+fn words(
+    text: String,
+    images: Option<Vec<SendAgentMessageRequestImagesItem>>,
+    attachments: Option<Vec<AgentAttachment>>,
+) -> Words {
+    let images = images.unwrap_or_default().into_iter();
+    let attachments = attachments.unwrap_or_default().into_iter();
+    Words {
+        text,
+        pictures: images.map(|image| (image.mime_type, image.data)).collect(),
+        attached: attachments
+            .filter_map(|one| serde_json::to_value(one).ok())
+            .collect(),
+    }
+}
+
+/// What a message that waits has besides its text.
+pub fn attachments(attached: Vec<Value>) -> Option<Vec<AgentAttachment>> {
+    let known = attached.into_iter().map(serde_json::from_value);
+    let known: Vec<_> = known.filter_map(Result::ok).collect();
+    (!known.is_empty()).then_some(known)
 }
 
 /// Older clients name some of the options in another field. What `own` says about the same option
@@ -504,7 +517,10 @@ pub async fn create_workspace(
     };
     let agent = agent.map(new_agent);
     let prompt = match &agent {
-        Some(agent) => agent.message.as_ref().map(|message| message.text.clone()),
+        Some(agent) => agent
+            .message
+            .as_ref()
+            .map(|message| message.words.text.clone()),
         None => request.first_agent_context.and_then(|first| first.prompt),
     };
     let named = request.title.map(|title| title.trim().to_owned());
@@ -595,20 +611,6 @@ pub async fn send(
 ) -> Result<SessionOutboundMessage, Missing> {
     first_missing(&[
         (
-            request
-                .images
-                .as_ref()
-                .is_some_and(|images| !images.is_empty()),
-            "take images",
-        ),
-        (
-            request
-                .attachments
-                .as_ref()
-                .is_some_and(|files| !files.is_empty()),
-            "take attachments",
-        ),
-        (
             request.source_agent_id.is_some(),
             "pass messages between agents",
         ),
@@ -619,11 +621,12 @@ pub async fn send(
         Some(AgentActiveTurnBehavior::Steer) => When::Now,
         Some(AgentActiveTurnBehavior::Interrupt) | None => When::Instead,
     };
+    let words = words(request.text, request.images, request.attachments);
     let message = request.message_id.as_deref();
     let agents = &daemon.agents;
     let (agent_id, sent) = match agents.named(&request.agent_id).await {
         Ok(id) => {
-            let sent = agents.send(&id, &request.text, message, when).await;
+            let sent = agents.send(&id, words, message, when).await;
             (id, sent)
         }
         Err(error) => (request.agent_id, Err(error)),

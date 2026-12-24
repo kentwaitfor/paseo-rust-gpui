@@ -12,7 +12,8 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
-    About, Answer, Capabilities, Catalog, Change, Mode, Saved, Session, patch,
+    About, Answer, Block, Capabilities, Catalog, Change, Mode, Prompt, Saved, Session, patch,
+    written,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
@@ -403,7 +404,7 @@ impl Talk {
         }
     }
 
-    async fn start(&self, turn: &str, text: &str) -> Result<(), ProviderError> {
+    async fn start(&self, turn: &str, prompt: &Prompt) -> Result<(), ProviderError> {
         // An interrupted turn's commands must be over first.
         drop(self.ending.lock().await);
         self.load().await?;
@@ -411,7 +412,7 @@ impl Talk {
         let model = settings.model.as_deref();
         let mut params = json!({
             "threadId": self.thread,
-            "input": input(text),
+            "input": input(prompt),
             "serviceTier": self.offer.speed(model, &settings.options),
             "cwd": self.cwd,
         });
@@ -547,9 +548,9 @@ impl Handle for Talk {
     fn prompt<'a>(
         &'a self,
         turn: &'a str,
-        text: &'a str,
+        prompt: &'a Prompt,
     ) -> BoxFuture<'a, Result<(), ProviderError>> {
-        Box::pin(self.start(turn, text))
+        Box::pin(self.start(turn, prompt))
     }
 
     fn can_steer(&self) -> bool {
@@ -559,7 +560,7 @@ impl Handle for Talk {
     fn steer<'a>(
         &'a self,
         turn: &'a str,
-        text: &'a str,
+        prompt: &'a Prompt,
     ) -> BoxFuture<'a, Result<bool, ProviderError>> {
         Box::pin(async move {
             let Some(native) = lock(&self.conversation).native_turn(turn) else {
@@ -568,7 +569,7 @@ impl Handle for Talk {
             let params = json!({
                 "threadId": self.thread,
                 "expectedTurnId": native,
-                "input": input(text),
+                "input": input(prompt),
             });
             match self.server.ask("turn/steer", params).await {
                 Ok(_) => {}
@@ -629,8 +630,22 @@ fn plain(mode: Mode) -> Mode {
     }
 }
 
-fn input(text: &str) -> Value {
-    json!([{ "type": "text", "text": text, "text_elements": [] }])
+fn input(prompt: &Prompt) -> Value {
+    let mut after_text = false;
+    let parts = prompt.blocks.iter().map(|block| {
+        let text = match block {
+            Block::Picture(picture) => {
+                after_text = false;
+                return json!({ "type": "localImage", "path": picture.path });
+            }
+            Block::Typed(text) => text.clone(),
+            Block::Attached(attached) if after_text => format!("\n\n{}", written(attached)),
+            Block::Attached(attached) => written(attached),
+        };
+        after_text = true;
+        json!({ "type": "text", "text": text, "text_elements": [] })
+    });
+    parts.collect()
 }
 
 /// The turn that runs instead of the one that the request named.

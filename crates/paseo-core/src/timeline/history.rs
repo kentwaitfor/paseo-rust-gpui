@@ -533,6 +533,7 @@ mod tests {
             text: text.into(),
             message_id: None,
             client_message_id: None,
+            images: vec![],
         };
         let reply = Item::AssistantMessage {
             text: "hi".into(),
@@ -559,6 +560,7 @@ mod tests {
             text: text.into(),
             message_id: None,
             client_message_id: None,
+            images: vec![],
         };
         let mut history = History::new("e".into());
         for (item, turn) in [

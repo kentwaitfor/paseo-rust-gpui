@@ -124,8 +124,8 @@ impl Helper {
     }
 
     /// `soon` adds the message to the running turn.
-    pub async fn prompt(&self, id: &str, text: &str, soon: bool) -> Result<(), ProviderError> {
-        let mut message = json!({ "uuid": id, "text": text });
+    pub async fn prompt(&self, id: &str, content: Value, soon: bool) -> Result<(), ProviderError> {
+        let mut message = json!({ "uuid": id, "content": content });
         if soon {
             message["priority"] = "next".into();
         }
