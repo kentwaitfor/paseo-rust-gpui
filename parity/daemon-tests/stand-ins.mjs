@@ -4,9 +4,14 @@ import { once } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-/** Starts the scripted model. `requestLog` gets each request as one line of JSON. */
-export async function startModel({ requestLog } = {}) {
-  const server = spawn(process.execPath, [path.join(import.meta.dirname, "model-server.mjs"), ...(requestLog ? [requestLog] : [])], {
+/**
+ * Starts the scripted model. `requestLog` gets each request as one line of JSON. With `paseoReplies` it answers
+ * like Paseo's own fake provider.
+ * @param {{ requestLog?: string, paseoReplies?: boolean }} [options]
+ */
+export async function startModel({ requestLog, paseoReplies = false } = {}) {
+  const args = [...(paseoReplies ? ["--paseo"] : []), ...(requestLog ? [requestLog] : [])];
+  const server = spawn(process.execPath, [path.join(import.meta.dirname, "model-server.mjs"), ...args], {
     stdio: ["pipe", "pipe", "inherit"],
   });
   const [port] = await once(server.stdout, "data");

@@ -1,4 +1,5 @@
 // From Paseo 0.22.4, packages/server/src/server/connected-clients.e2e.test.ts. Only the setup was changed.
+// The test of connected hosts belongs to phase 7 of the port, as its title says.
 import { afterEach, describe, expect, test } from "vitest";
 import { createPaseoApi, type DaemonClientsSnapshot } from "@getpaseo/client";
 import { createHostClient } from "@getpaseo/client/node";
@@ -143,7 +144,7 @@ describe("daemon.clients.list", () => {
       .toBe(0);
   });
 
-  test("reports outbound host scopes/version on A and flat servesHostLink + via sessions on B", async () => {
+  test("reports outbound host scopes/version on A and flat servesHostLink + via sessions on B (phase 7)", async () => {
     const a = await startDaemon();
     const b = await startDaemon();
 

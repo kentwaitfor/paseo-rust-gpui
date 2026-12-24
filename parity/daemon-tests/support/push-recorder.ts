@@ -1,0 +1,46 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+
+const SETTLE_MS = 300;
+
+export interface Push {
+  tokens: string[];
+  payload: { title: string; body: string; data: Record<string, unknown> };
+}
+
+/**
+ * Records what a daemon sends to the push service. It only works for a daemon that runs in Node. Another daemon
+ * needs a way of its own to send its messages here, once it has any.
+ */
+export class PushRecorder {
+  readonly #folder = mkdtempSync(path.join(os.tmpdir(), "paseo-pushes-"));
+
+  /** The variables that the daemon needs. */
+  get env(): Record<string, string> {
+    const standIn = path.join(import.meta.dirname, "..", "stand-ins", "push-service.mjs");
+    return { NODE_OPTIONS: `--import=${pathToFileURL(standIn)}`, PARITY_PUSH_LOG: this.#log };
+  }
+
+  /** Every push so far. It waits a moment, because the daemon is another process. */
+  async sent(): Promise<Push[]> {
+    await delay(SETTLE_MS);
+    if (!existsSync(this.#log)) return [];
+    const lines = readFileSync(this.#log, "utf8").trim().split("\n");
+    return lines.map((line) => {
+      const messages = JSON.parse(line) as ({ to: string } & Push["payload"])[];
+      const [{ title, body, data }] = messages;
+      return { tokens: messages.map(({ to }) => to), payload: { title, body, data } };
+    });
+  }
+
+  remove(): void {
+    rmSync(this.#folder, { recursive: true, force: true });
+  }
+
+  get #log(): string {
+    return path.join(this.#folder, "pushes.jsonl");
+  }
+}
