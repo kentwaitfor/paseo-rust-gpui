@@ -122,6 +122,9 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
         Request::DiagnosticsRequest(request) => {
             Ok(diagnostics::answer(daemon, *request, outbox).await)
         }
+        Request::WorkspaceTitleSetRequest(request) => {
+            Ok(workspace_requests::rename(daemon, *request, outbox).await)
+        }
         Request::WorkspaceMarkUnreadRequest(request) => {
             Ok(workspace_requests::unread(daemon, *request).await)
         }

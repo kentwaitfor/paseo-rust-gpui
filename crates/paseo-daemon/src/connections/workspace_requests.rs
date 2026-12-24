@@ -16,7 +16,8 @@ use paseo_protocol::{
     WorkspaceClearAttentionRequestWorkspaceId as Asked, WorkspaceClearAttentionResponse,
     WorkspaceClearAttentionResponsePayload, WorkspaceClearAttentionResponsePayloadResultsItem,
     WorkspaceClearAttentionResponsePayloadWorkspaceId as Answered, WorkspaceMarkUnreadRequest,
-    WorkspaceMarkUnreadResponse, WorkspaceMarkUnreadResponsePayload,
+    WorkspaceMarkUnreadResponse, WorkspaceMarkUnreadResponsePayload, WorkspaceTitleSetRequest,
+    WorkspaceTitleSetResponse, WorkspaceTitleSetResponsePayload,
 };
 
 use super::Daemon;
@@ -267,6 +268,35 @@ pub async fn seen(daemon: &Daemon, request: WorkspaceClearAttentionRequest) -> A
         results,
     };
     Answer::WorkspaceClearAttentionResponse(Box::new(WorkspaceClearAttentionResponse {
+        r#type: Default::default(),
+        payload,
+    }))
+}
+
+/// Gives a workspace another title. Without one, it shows its own name again.
+pub async fn rename(daemon: &Daemon, request: WorkspaceTitleSetRequest, outbox: &Outbox) -> Answer {
+    let title = request.title.as_deref().map(str::trim);
+    let title = title.filter(|title| !title.is_empty()).map(str::to_owned);
+    let id = request.workspace_id;
+    let renamed = daemon.workspaces.rename(&id, title.clone(), &now()).await;
+    let error = match renamed {
+        Ok(true) => None,
+        Ok(false) => Some("Workspace not found".to_owned()),
+        Err(error) => {
+            outbox
+                .log(&format!("Failed to set workspace title: {error}"))
+                .await;
+            Some(error.to_string())
+        }
+    };
+    let payload = WorkspaceTitleSetResponsePayload {
+        request_id: request.request_id,
+        workspace_id: id,
+        accepted: error.is_none(),
+        title: title.filter(|_| error.is_none()),
+        error,
+    };
+    Answer::WorkspaceTitleSetResponse(Box::new(WorkspaceTitleSetResponse {
         r#type: Default::default(),
         payload,
     }))
