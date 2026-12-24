@@ -1,20 +1,24 @@
 //! Settings from the environment and `config.json`.
 
+mod profiles;
 mod providers;
+mod settings;
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use indexmap::IndexMap;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 pub use self::providers::{ModelSettings, ProviderSettings};
+pub use self::settings::Settings;
 use crate::adapters::files;
 
 /// Paseo's web app. A new `config.json` lists it, so that the user can take it out.
 const WEB_APP: &str = "https://app.paseo.sh";
 /// What agents are told to go on with after a restart, unless the user chose other words.
 const RESUME: &str = "Resume working.";
+const FILE: &str = "config.json";
 const DEFAULT_LISTEN: &str = "127.0.0.1:6869";
 /// Where an installed Paseo listens. Two daemons never share an address or a data folder.
 const PASEO_PORT: &str = "6767";
@@ -43,20 +47,6 @@ impl Places {
     }
 }
 
-/// Settings that clients show or use themselves, in the form of `config.json`.
-#[derive(Debug, Clone, Default)]
-pub struct ForClients {
-    pub app: String,
-    pub providers: Map<String, Value>,
-    pub agent_profiles: Option<Value>,
-    /// Whether agents go on by themselves with what the last end of the daemon cut short.
-    pub resume_on_startup: bool,
-    /// What they are told then.
-    pub resume_prompt: String,
-    /// The user's own instructions for every agent.
-    pub instructions: String,
-}
-
 #[derive(Debug)]
 pub struct Config {
     /// The user's own folder, for paths that start with `~`.
@@ -75,7 +65,8 @@ pub struct Config {
     pub providers: IndexMap<String, ProviderSettings>,
     /// The user's own instructions for every agent. Empty if there are none.
     pub instructions: String,
-    pub for_clients: ForClients,
+    /// What clients can see and change.
+    pub settings: Settings,
 }
 
 /// The password that clients need, and where it was set.
@@ -111,18 +102,12 @@ impl Config {
         };
         let providers = providers::read(saved.pointer("/agents/providers"))
             .context("config.json: agents.providers")?;
-        let for_clients = ForClients {
-            app: variable("PASEO_APP_BASE_URL")
-                .or_else(|| text_at(&saved, "/app/baseUrl"))
-                .unwrap_or_else(|| WEB_APP.into()),
-            providers: providers::modern_all(saved.pointer("/agents/providers")),
-            agent_profiles: saved.pointer("/daemon/agentProfiles").cloned(),
-            resume_on_startup: saved.pointer("/agents/resumeOnStartup") == Some(&json!(true)),
-            resume_prompt: text_at(&saved, "/agents/resumePrompt").unwrap_or_else(|| RESUME.into()),
-            instructions: text_at(&saved, "/daemon/appendSystemPrompt").unwrap_or_default(),
-        };
+        let app = variable("PASEO_APP_BASE_URL")
+            .or_else(|| text_at(&saved, "/app/baseUrl"))
+            .unwrap_or_else(|| WEB_APP.into());
+        let origins = origins(&saved, variable("PASEO_CORS_ORIGINS"));
         Ok(Self {
-            for_clients,
+            settings: Settings::new(home.join(FILE), &saved, app, origins.clone()),
             providers,
             instructions: text_at(&saved, "/daemon/appendSystemPrompt")
                 .map(|text| text.trim().to_owned())
@@ -130,7 +115,7 @@ impl Config {
             user_home,
             home,
             listen,
-            origins: origins(&saved, variable("PASEO_CORS_ORIGINS")),
+            origins,
             server_id: variable("PASEO_SERVER_ID"),
             password,
             desktop: variable("PASEO_DESKTOP_MANAGED").as_deref() == Some("1"),
@@ -161,20 +146,25 @@ fn saved_password(saved: &Value) -> Password {
 
 /// Reads `config.json`, and writes one with the defaults if there is none.
 fn saved_settings(home: &Path) -> anyhow::Result<Value> {
-    let path = home.join("config.json");
-    match std::fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str(text.trim_start_matches('\u{feff}'))
-            .with_context(|| format!("{} is not valid JSON", path.display())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let settings = json!({
-                "version": 1,
-                "daemon": { "listen": DEFAULT_LISTEN, "cors": { "allowedOrigins": [WEB_APP] } },
-            });
-            files::write_private(&path, format!("{settings:#}\n"))?;
-            Ok(settings)
-        }
-        Err(error) => Err(error).with_context(|| format!("cannot read {}", path.display())),
+    let path = home.join(FILE);
+    if let Some(saved) = open_file(&path)? {
+        return Ok(saved);
     }
+    let settings = json!({
+        "version": 1,
+        "daemon": { "listen": DEFAULT_LISTEN, "cors": { "allowedOrigins": [WEB_APP] } },
+    });
+    files::write_private(&path, format!("{settings:#}\n"))?;
+    Ok(settings)
+}
+
+/// `None` if there is no such file.
+fn open_file(path: &Path) -> anyhow::Result<Option<Value>> {
+    let text = files::read_optional(path);
+    let text = text.with_context(|| format!("cannot read {}", path.display()))?;
+    let read = |text: String| serde_json::from_str(text.trim_start_matches('\u{feff}'));
+    let read = text.map(read).transpose();
+    read.with_context(|| format!("{} is not valid JSON", path.display()))
 }
 
 #[cfg(test)]

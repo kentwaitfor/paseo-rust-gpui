@@ -1,0 +1,444 @@
+//! The settings that clients can change while the daemon runs. The user's file keeps them, with
+//! everything else that is in it.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use serde_json::{Map, Value, json};
+
+use super::{RESUME, open_file, profiles, providers};
+use crate::adapters::files;
+
+/// What clients can change, by the part of `config.json` that it is in. It has the same names
+/// there as in a request.
+const DAEMON: [&str; 10] = [
+    "relay",
+    "tools",
+    "mcp",
+    "browserTools",
+    "usage",
+    "autoArchiveAfterMerge",
+    "enableTerminalAgentHooks",
+    "appendSystemPrompt",
+    "terminalProfiles",
+    PROFILES,
+];
+const AGENTS: [&str; 5] = [
+    PROVIDERS,
+    METADATA,
+    "resumeOnStartup",
+    "resumePrompt",
+    "idleRuntimeCleanup",
+];
+const PROFILES: &str = "agentProfiles";
+const PROVIDERS: &str = "providers";
+/// How names for workspaces and the like are made.
+const METADATA: &str = "metadataGeneration";
+
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    #[error("This daemon cannot use the relay yet")]
+    Relay,
+    #[error("This daemon cannot run plugins yet")]
+    Plugins,
+    #[error("Speech settings are unavailable for this daemon instance")]
+    Speech,
+    #[error("{0:#}")]
+    Wrong(#[from] anyhow::Error),
+}
+
+#[derive(Debug, Default)]
+pub struct Settings {
+    file: PathBuf,
+    /// The page of the web app.
+    pub app: String,
+    /// Web pages that may use this daemon.
+    pub origins: Vec<String>,
+    chosen: Mutex<Map<String, Value>>,
+    /// Held during a change, so that each one starts from the one before.
+    changing: tokio::sync::Mutex<()>,
+}
+
+impl Settings {
+    /// `saved` is what the file has now.
+    pub fn new(file: PathBuf, saved: &Value, app: String, origins: Vec<String>) -> Self {
+        let mut chosen = json!({
+            PROVIDERS: {},
+            METADATA: { "providers": [] },
+            "autoArchiveAfterMerge": false,
+            "enableTerminalAgentHooks": false,
+            "idleRuntimeCleanup": true,
+            "resumeOnStartup": false,
+            "resumePrompt": RESUME,
+            "appendSystemPrompt": "",
+        });
+        for (part, names) in [("daemon", &DAEMON[..]), ("agents", &AGENTS)] {
+            for name in names {
+                if let Some(value) = saved[part].get(name).filter(|value| !value.is_null()) {
+                    chosen[name] = value.clone();
+                }
+            }
+        }
+        chosen[PROVIDERS] = providers::modern_all(chosen.get(PROVIDERS)).into();
+        if chosen[METADATA].is_object() && chosen[METADATA]["providers"].is_null() {
+            chosen[METADATA]["providers"] = json!([]);
+        }
+        if let Some(saved) = chosen[PROFILES].as_array() {
+            let modern = saved.iter().cloned();
+            let modern = modern.map(|one| profiles::stored(one, &chosen[PROVIDERS]));
+            chosen[PROFILES] = modern.collect();
+        } else if let Some(chosen) = chosen.as_object_mut() {
+            chosen.shift_remove(PROFILES);
+        }
+        Self {
+            file,
+            app,
+            origins,
+            chosen: Mutex::new(object(chosen)),
+            changing: tokio::sync::Mutex::default(),
+        }
+    }
+
+    /// What the user chose, in the form of the protocol, also where the daemon does not do it yet.
+    pub fn chosen(&self) -> Map<String, Value> {
+        self.lock().clone()
+    }
+
+    /// What agents are told after a restart. `None` if they do not go on by themselves.
+    pub fn resume_prompt(&self) -> Option<String> {
+        let chosen = self.lock();
+        let on = chosen.get("resumeOnStartup") == Some(&Value::Bool(true));
+        let prompt = chosen.get("resumePrompt").and_then(Value::as_str);
+        prompt.filter(|_| on).map(str::to_owned)
+    }
+
+    /// Takes over the fields of `patch`, and keeps the rest. `false` if nothing is different then.
+    pub async fn change(&self, mut patch: Map<String, Value>) -> Result<bool, SettingsError> {
+        let _one = self.changing.lock().await;
+        if patch
+            .get("relay")
+            .is_some_and(|relay| relay["enabled"] == true)
+        {
+            return Err(SettingsError::Relay);
+        }
+        if patch.get("pluginsEnabled") == Some(&Value::Bool(true)) || patch.contains_key("plugins")
+        {
+            return Err(SettingsError::Plugins);
+        }
+        if patch.contains_key("features") {
+            return Err(SettingsError::Speech);
+        }
+        let removed = patch.remove("removeProviders");
+        let removed = removed.and_then(|ids| serde_json::from_value(ids).ok());
+        let removed: Vec<String> = removed.unwrap_or_default();
+        patch.retain(|name, _| [&DAEMON[..], &AGENTS].concat().contains(&&**name));
+
+        let before = self.chosen();
+        let mut next = before.clone();
+        let written = patch.remove(PROFILES);
+        merge(&mut next, patch.clone());
+        if let Some(Value::Array(written)) = written {
+            let held = before.get(PROFILES).and_then(Value::as_array);
+            let held = held.map_or(&[][..], |held| held);
+            let written = written.into_iter();
+            let written = written.map(|one| profiles::written(one, &next[PROVIDERS], held));
+            let written: Value = written
+                .collect::<Result<_, _>>()
+                .map_err(anyhow::Error::from)?;
+            next.insert(PROFILES.into(), written.clone());
+            patch.insert(PROFILES.into(), written);
+        }
+        remove_providers(&mut next, &removed);
+        for provider in entries(&mut next[PROVIDERS]) {
+            tidy_shown_models(provider);
+        }
+        tidy_instructions(&mut next[METADATA]);
+        // With a wrong provider in its file the daemon could not start again.
+        providers::read(next.get(PROVIDERS))?;
+
+        let changed = next != before;
+        // Older profiles have the same meaning in memory, so the file is not known to be right.
+        if !changed && removed.is_empty() && !patch.contains_key(PROFILES) {
+            return Ok(false);
+        }
+        let file = self.file.clone();
+        let saved = tokio::task::spawn_blocking(move || save(&file, patch, &removed));
+        saved.await.map_err(anyhow::Error::from)??;
+        *self.lock() = next;
+        Ok(changed)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Map<String, Value>> {
+        // The settings are replaced in one step, so they are whole after a panic.
+        self.chosen.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Changes the file as it is now, because the user may have edited it.
+fn save(path: &Path, patch: Map<String, Value>, removed: &[String]) -> anyhow::Result<()> {
+    let mut file = object(open_file(path)?.unwrap_or_default());
+    let mut parts = [Map::new(), Map::new()];
+    for (name, value) in patch {
+        parts[usize::from(AGENTS.contains(&&*name))].insert(name, value);
+    }
+    let [daemon, mut agents] = parts;
+    if !daemon.is_empty() {
+        let mut part = object(file.remove("daemon").unwrap_or_default());
+        follow_older_names(&mut part, &daemon);
+        merge(&mut part, daemon);
+        file.insert("daemon".into(), part.into());
+    }
+    if !agents.is_empty() || !removed.is_empty() {
+        let mut part = object(file.remove("agents").unwrap_or_default());
+        remove_providers(&mut part, removed);
+        if let Some(Value::Object(changed)) = agents.remove(PROVIDERS) {
+            let mut all = object(part.remove(PROVIDERS).unwrap_or_default());
+            for (id, changed) in changed {
+                let one = all.entry(id).or_insert_with(|| json!({}));
+                // Unlike in memory, a field of a provider is replaced as a whole.
+                for (name, value) in object(changed) {
+                    match (name.as_str(), one[&name].as_object_mut(), value) {
+                        ("paseoTools", Some(tools), Value::Object(value)) => tools.extend(value),
+                        (_, _, value) => one[&name] = value,
+                    }
+                }
+                tidy_shown_models(one);
+            }
+            part.insert(PROVIDERS.into(), all.into());
+        }
+        merge(&mut part, agents);
+        if let Some(metadata) = part.get_mut(METADATA) {
+            tidy_instructions(metadata);
+        }
+        for name in [PROVIDERS, METADATA] {
+            if part.get(name) == Some(&json!({})) {
+                part.shift_remove(name);
+            }
+        }
+        file.insert("agents".into(), part.into());
+    }
+    Ok(files::write_private(
+        path,
+        format!("{:#}\n", Value::Object(file)),
+    )?)
+}
+
+/// Two switches for the daemon's tools had other names before. The present ones count if the file
+/// has them, so they go along.
+fn follow_older_names(daemon: &mut Map<String, Value>, patch: &Map<String, Value>) {
+    let asked = |path: &str| {
+        let (part, rest) = path.split_once('/')?;
+        patch.get(part)?.pointer(&format!("/{rest}")).cloned()
+    };
+    let Some(tools) = daemon.get_mut("tools").filter(|tools| tools.is_object()) else {
+        return;
+    };
+    if let (Some(on), None) = (asked("mcp/injectIntoAgents"), asked("tools/enabled")) {
+        tools["enabled"] = on;
+    }
+    if let (Some(on), None) = (asked("browserTools/enabled"), asked("tools/groups/browser"))
+        && let Some(browser) = tools.pointer_mut("/groups/browser")
+    {
+        *browser = on;
+    }
+}
+
+fn object(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(fields) => fields,
+        _ => Map::new(),
+    }
+}
+
+fn entries(value: &mut Value) -> impl Iterator<Item = &mut Value> {
+    value
+        .as_object_mut()
+        .into_iter()
+        .flatten()
+        .map(|(_, one)| one)
+}
+
+fn merge(into: &mut Map<String, Value>, from: Map<String, Value>) {
+    for (name, value) in from {
+        match (into.get_mut(&name), value) {
+            (Some(Value::Object(before)), Value::Object(value)) => merge(before, value),
+            (_, value) => {
+                into.insert(name, value);
+            }
+        }
+    }
+}
+
+fn remove_providers(agents: &mut Map<String, Value>, removed: &[String]) {
+    if let Some(Value::Object(providers)) = agents.get_mut(PROVIDERS) {
+        providers.retain(|id, _| !removed.contains(id));
+    }
+    let used = agents.get_mut(METADATA);
+    if let Some(Value::Array(used)) = used.and_then(|metadata| metadata.get_mut("providers")) {
+        used.retain(|one| !removed.iter().any(|id| one["provider"] == **id));
+    }
+}
+
+/// The first place of a model counts. An empty list means that all models are shown.
+fn tidy_shown_models(provider: &mut Value) {
+    let Some(Value::Array(models)) = provider.get_mut("shownModels") else {
+        return;
+    };
+    let mut seen = vec![];
+    for model in std::mem::take(models) {
+        if !seen.contains(&model) {
+            seen.push(model);
+        }
+    }
+    if seen.is_empty()
+        && let Some(provider) = provider.as_object_mut()
+    {
+        provider.shift_remove("shownModels");
+    } else {
+        provider["shownModels"] = seen.into();
+    }
+}
+
+fn tidy_instructions(metadata: &mut Value) {
+    let Some(text) = metadata["instructions"].as_str() else {
+        return;
+    };
+    let text = text.trim().to_owned();
+    if !text.is_empty() {
+        metadata["instructions"] = text.into();
+    } else if let Some(metadata) = metadata.as_object_mut() {
+        metadata.shift_remove("instructions");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapters::files::TestFolder;
+
+    struct Test {
+        settings: Settings,
+        _folder: TestFolder,
+    }
+
+    impl Test {
+        fn new(saved: &Value) -> Self {
+            let folder = TestFolder::new();
+            let file = folder.0.join("config.json");
+            std::fs::write(&file, saved.to_string()).unwrap();
+            Self {
+                settings: Settings::new(file, saved, String::new(), vec![]),
+                _folder: folder,
+            }
+        }
+
+        async fn change(&self, patch: Value) -> Result<bool, String> {
+            let changed = self.settings.change(object(patch)).await;
+            changed.map_err(|error| error.to_string())
+        }
+
+        fn file(&self) -> Value {
+            open_file(&self.settings.file).unwrap().unwrap()
+        }
+
+        fn chosen(&self) -> Value {
+            self.settings.chosen().into()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_change_leaves_the_rest_of_the_file_alone() {
+        let test = Test::new(&json!({
+            "version": 1,
+            "own": true,
+            "daemon": { "listen": "127.0.0.1:1", "auth": { "password": "hash" } },
+        }));
+        let patch = json!({ "autoArchiveAfterMerge": true, "resumeOnStartup": true, "new": 1 });
+        assert_eq!(test.change(patch.clone()).await, Ok(true));
+        assert_eq!(test.change(patch).await, Ok(false));
+        let expected = json!({
+            "version": 1,
+            "own": true,
+            "daemon": {
+                "listen": "127.0.0.1:1",
+                "auth": { "password": "hash" },
+                "autoArchiveAfterMerge": true,
+            },
+            "agents": { "resumeOnStartup": true },
+        });
+        assert_eq!(test.file(), expected);
+        assert_eq!(test.settings.resume_prompt().as_deref(), Some(RESUME));
+        assert_eq!(test.chosen()["autoArchiveAfterMerge"], true);
+    }
+
+    #[tokio::test]
+    async fn providers_are_changed_and_taken_away() {
+        let test = Test::new(&json!({ "agents": {
+            "providers": {
+                "codex": { "env": { "A": "a" }, "enabled": true },
+                "own": { "extends": "codex", "label": "Own" },
+            },
+            "metadataGeneration": { "providers": [{ "provider": "own" }, { "provider": "codex" }] },
+        } }));
+        let patch = json!({
+            "providers": { "codex": { "env": { "B": "b" }, "shownModels": ["m", "n", "m"] } },
+            "removeProviders": ["own"],
+            "metadataGeneration": { "instructions": " short " },
+        });
+        assert_eq!(test.change(patch).await, Ok(true));
+        let metadata = json!({ "providers": [{ "provider": "codex" }], "instructions": "short" });
+        // Paseo treats a provider's fields differently in the file.
+        let providers = |env: Value| json!({ "codex": { "env": env, "enabled": true, "shownModels": ["m", "n"] } });
+        assert_eq!(
+            test.file()["agents"][PROVIDERS],
+            providers(json!({ "B": "b" }))
+        );
+        assert_eq!(test.file()["agents"][METADATA], metadata);
+        assert_eq!(
+            test.chosen()[PROVIDERS],
+            providers(json!({ "A": "a", "B": "b" }))
+        );
+        assert_eq!(test.chosen()[METADATA], metadata);
+
+        let all = json!({ "providers": { "codex": { "shownModels": [] } } });
+        assert_eq!(test.change(all).await, Ok(true));
+        assert_eq!(
+            test.file()["agents"][PROVIDERS]["codex"].get("shownModels"),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn what_cannot_work_is_refused_and_not_saved() {
+        let saved = json!({ "version": 1 });
+        let test = Test::new(&saved);
+        for (patch, why) in [
+            (
+                json!({ "relay": { "enabled": true } }),
+                "This daemon cannot use the relay yet",
+            ),
+            (
+                json!({ "pluginsEnabled": true }),
+                "This daemon cannot run plugins yet",
+            ),
+            (
+                json!({ "providers": { "own": { "extends": "codex" } } }),
+                "Custom provider \"own\" must declare label.",
+            ),
+        ] {
+            assert_eq!(test.change(patch).await, Err(why.into()));
+        }
+        assert_eq!(test.file(), saved);
+    }
+
+    #[tokio::test]
+    async fn older_names_of_the_tool_switches_still_count() {
+        let tools = json!({ "enabled": true, "groups": { "browser": true } });
+        let test = Test::new(&json!({ "daemon": { "tools": tools } }));
+        let patch =
+            json!({ "mcp": { "injectIntoAgents": false }, "browserTools": { "enabled": false } });
+        assert_eq!(test.change(patch).await, Ok(true));
+        let tools = json!({ "enabled": false, "groups": { "browser": false } });
+        assert_eq!(test.file()["daemon"]["tools"], tools);
+    }
+}

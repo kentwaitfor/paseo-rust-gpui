@@ -34,6 +34,8 @@ pub enum Update {
     Queue(String),
     /// The user should look at an agent.
     Notice(Box<Notice>),
+    /// The daemon's settings are not as before.
+    Settings,
     /// A client came or went.
     Clients,
     /// The creation of a workspace or an agent came further.

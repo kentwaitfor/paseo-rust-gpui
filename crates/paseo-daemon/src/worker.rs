@@ -59,10 +59,10 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         .await
         .with_context(|| format!("cannot listen on {}", config.listen))?;
     let listen = network.local_addr()?.to_string();
-    let resume = config.for_clients.resume_on_startup;
-    let prompt = config.for_clients.resume_prompt.clone();
+    settings::shown(&config.settings).context("config.json has a wrong setting")?;
+    let prompt = config.settings.resume_prompt();
     let active = workspaces.active().await;
-    agents.go_on(resume.then_some(&prompt), &active).await;
+    agents.go_on(prompt.as_deref(), &active).await;
     let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
     let (socket, local) =
         tokio::task::block_in_place(|| OwnerSocket::bind(&config.home, runtime.as_deref()))
@@ -77,7 +77,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         screens: Screens::default(),
         identity,
         passwords,
-        settings: settings::for_clients(config.for_clients, &config.origins)?,
+        settings: config.settings,
         origins: config.origins,
         workspaces,
         listen: listen.clone(),
@@ -115,7 +115,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             tracing::warn!("some clients did not take their last messages");
             servers.abort();
         }
-        if resume {
+        if daemon.settings.resume_prompt().is_some() {
             daemon.agents.note_interrupted().await;
         }
         daemon.agents.close().await;

@@ -44,8 +44,8 @@ use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 use futures_util::stream::SplitSink;
 use paseo_protocol::{
-    ClientFrame, DaemonFrame, DaemonPermission as Permission, DecodeError, MutableDaemonConfig,
-    SessionInboundMessage, WSHelloMessageCapabilities, WSPongMessage, decode, encode,
+    ClientFrame, DaemonFrame, DaemonPermission as Permission, DecodeError, SessionInboundMessage,
+    WSHelloMessageCapabilities, WSPongMessage, decode, encode,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -55,6 +55,7 @@ use self::receiving::Receiving;
 use self::rights::Rights;
 use self::wire::{Incoming, Malformed, Wire};
 use crate::agents::Agents;
+use crate::config::Settings;
 use crate::lifecycle::{Stopping, begun};
 use crate::passwords::Passwords;
 use crate::updates::Updates;
@@ -82,8 +83,8 @@ pub struct Daemon {
     pub passwords: Passwords,
     /// Web pages that may use this daemon, besides its own. `*` stands for all.
     pub origins: Vec<String>,
-    /// What clients see of the settings.
-    pub settings: MutableDaemonConfig,
+    /// What clients can see and change.
+    pub settings: Settings,
     pub workspaces: Directory,
     pub agents: Agents,
     pub creations: Creations,
