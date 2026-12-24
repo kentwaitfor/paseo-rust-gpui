@@ -13,6 +13,8 @@ type Fields = Record<string, unknown>;
 const VERSION = "0.180.0";
 const HOME = path.join(os.homedir(), ".codex");
 const LOG = path.join(HOME, "stand-in.jsonl");
+/** While this file exists, no conversation can be resumed. */
+const HOLD_RESUME = path.join(HOME, "stand-in-hold-resume");
 const INVALID_REQUEST = -32600;
 const METHOD_NOT_FOUND = -32601;
 const EFFORTS = ["low", "medium", "high"].map((reasoningEffort) => ({
@@ -102,6 +104,10 @@ function setArchived(params: Fields, archived: boolean): Fields {
   return {};
 }
 
+async function whileHeld(): Promise<void> {
+  while (existsSync(HOLD_RESUME)) await new Promise((resolve) => setTimeout(resolve, 50));
+}
+
 const answers: Record<string, (params: Fields) => Fields> = {
   initialize: () => ({ userAgent: `codex_cli_rs/${VERSION}` }),
   "model/list": () => ({ data: MODELS, nextCursor: null }),
@@ -186,7 +192,9 @@ async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[
   const about = { threadId: thread.id, turnId: turn.id };
   notify("turn/started", { threadId: thread.id, turn: shown(turn, "inProgress") });
   const command = commandIn(prompt);
-  const outcome = command ? await runCommand(thread, turn, command) : "done";
+  let outcome: "done" | "stopped" = "done";
+  if (prompt.includes("HOLD_CHILD")) outcome = await turn.stopped;
+  else if (command) outcome = await runCommand(thread, turn, command);
   if (outcome === "done") say(about, replyTo(prompt, earlier));
   // The conversation is free before the daemon hears that the turn is over.
   thread.turn = null;
@@ -275,7 +283,7 @@ function say(about: Fields, text: string): void {
   notify("thread/tokenUsage/updated", { ...about, tokenUsage });
 }
 
-function receive(line: string): void {
+async function receive(line: string): Promise<void> {
   appendFileSync(LOG, `${line}\n`);
   const message = JSON.parse(line) as { id?: number; method?: string; params?: Fields; result?: Fields };
   const { id, method, params } = message;
@@ -288,6 +296,7 @@ function receive(line: string): void {
   try {
     const answer = answers[method];
     if (!answer) throw new RpcError(METHOD_NOT_FOUND, `The stand-in does not know ${method}`);
+    if (method === "thread/resume") await whileHeld();
     send({ id, result: answer(params ?? {}) });
   } catch (error) {
     if (!(error instanceof RpcError)) throw error;
@@ -300,7 +309,7 @@ if (process.argv.includes("--version")) {
 } else if (process.argv.includes("app-server")) {
   mkdirSync(HOME, { recursive: true });
   const lines = createInterface({ input: process.stdin });
-  lines.on("line", receive);
+  lines.on("line", (line) => void receive(line));
   lines.on("close", () => process.exit(0));
 } else {
   console.error(`The stand-in does not know codex ${process.argv.slice(2).join(" ")}`);

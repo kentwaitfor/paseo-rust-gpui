@@ -1,0 +1,81 @@
+// What a daemon wrote to its data folder. Paseo's tests use its own classes for this. Here the files are read directly,
+// because both daemons have to use the same ones.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+export interface SavedAgent {
+  lastStatus: string;
+  resumeOnStartup?: boolean;
+  persistence?: { sessionId: string } | null;
+}
+
+export interface SavedMessage {
+  text: string;
+  held: boolean;
+  attachments: unknown[];
+}
+
+export function readSavedAgent(paseoHome: string, agentId: string): SavedAgent | undefined {
+  const folder = path.join(paseoHome, "agents");
+  if (!existsSync(folder)) return undefined;
+  const file = readdirSync(folder, { recursive: true, encoding: "utf8" }).find(
+    (name) => path.basename(name) === `${agentId}.json`,
+  );
+  return file ? (JSON.parse(readFileSync(path.join(folder, file), "utf8")) as SavedAgent) : undefined;
+}
+
+export function readSavedSubscriptions(paseoHome: string): { lastNotifiedTurnId: string | null }[] {
+  const sql = "SELECT last_notified_turn_id AS lastNotifiedTurnId FROM agent_subscriptions ORDER BY created_at, id";
+  return query(paseoHome, sql) as { lastNotifiedTurnId: string | null }[];
+}
+
+export function readSavedQueue(paseoHome: string, agentId: string): SavedMessage[] {
+  const sql =
+    "SELECT text_json, held, attachments_json FROM agent_message_queue_items WHERE recipient_id = ? ORDER BY seq";
+  const rows = query(paseoHome, sql, agentId) as {
+    text_json: string;
+    held: number;
+    attachments_json: string;
+  }[];
+  return rows.map((row) => ({
+    text: JSON.parse(row.text_json) as string,
+    held: row.held === 1,
+    attachments: JSON.parse(row.attachments_json) as unknown[],
+  }));
+}
+
+/** Leaves a message as a daemon does that dies while it hands the message to the provider. */
+export function saveDispatchingMessage(paseoHome: string, agentId: string, id: string, text: string): void {
+  const database = new DatabaseSync(path.join(paseoHome, "paseo.db"));
+  try {
+    const now = new Date().toISOString();
+    database
+      .prepare(
+        "INSERT INTO agent_message_queue_recipients (recipient_id, next_seq) VALUES (?, 2) " +
+          "ON CONFLICT (recipient_id) DO UPDATE SET next_seq = next_seq + 1",
+      )
+      .run(agentId);
+    database
+      .prepare(
+        "INSERT INTO agent_message_queue_items (recipient_id, id_json, seq, enqueued_at, text_json, " +
+          "attachments_json, unarchive, clear_pending_permissions, held, state, dispatch_attempted_at) " +
+          "SELECT recipient_id, ?, next_seq - 1, ?, ?, '[]', 1, 0, 0, 'dispatching', ? " +
+          "FROM agent_message_queue_recipients WHERE recipient_id = ?",
+      )
+      .run(JSON.stringify(id), now, JSON.stringify(text), now, agentId);
+  } finally {
+    database.close();
+  }
+}
+
+function query(paseoHome: string, sql: string, ...values: string[]): unknown[] {
+  const file = path.join(paseoHome, "paseo.db");
+  if (!existsSync(file)) return [];
+  const database = new DatabaseSync(file, { readOnly: true });
+  try {
+    return database.prepare(sql).all(...values);
+  } finally {
+    database.close();
+  }
+}

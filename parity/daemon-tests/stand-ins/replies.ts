@@ -25,6 +25,10 @@ export function replyTo(prompt: string, earlier: string[]): string {
     const told = earlier.map((before) => /remember this project name[^"]*"([^"]+)"/i.exec(before)?.[1]);
     return told.find(Boolean) ?? "unknown";
   }
+  if (lower.includes("what was the marker")) {
+    const told = earlier.map((before) => /remember this marker[^"]*"([^"]+)"/i.exec(before)?.[1]);
+    return told.find(Boolean) ?? "unknown";
+  }
   if (lower.includes("state saved")) return "state saved";
   if (lower.includes("timeline test")) return "timeline test";
   if (lower.includes("quick brown fox") && lower.includes("lazy dog")) {
