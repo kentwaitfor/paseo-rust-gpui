@@ -30,6 +30,7 @@ mod screens;
 mod server_info;
 mod sessions;
 pub mod settings;
+mod subagent_requests;
 mod tool_requests;
 mod voice;
 mod wire;
@@ -58,7 +59,7 @@ use paseo_protocol::{
 use tokio::sync::{mpsc, watch};
 
 use self::outbox::{Outbox, Outgoing};
-use self::provider_requests::{Form, Old, Rows};
+use self::provider_requests::{Form, Old, Rows, SubagentForm};
 use self::receiving::Receiving;
 use self::rights::Rights;
 use self::wire::{Incoming, Malformed, Wire};
@@ -340,6 +341,7 @@ async fn serve(
     let able = hello.capabilities.as_ref();
     let says =
         |known: fn(&WSHelloMessageCapabilities) -> Option<bool>| able.and_then(known) == Some(true);
+    // What the protocol's own list does not name yet.
     let names_it = |name: &str| {
         let value = able.and_then(|able| able.extra.get(name));
         value == Some(&serde_json::Value::Bool(true))
@@ -349,6 +351,7 @@ async fn serve(
         asks_for_events: says(|able| able.explicit_event_subscriptions),
         asks_for_conversations: says(|able| able.selective_agent_timeline),
         knows_projects: says(|able| able.project_updates),
+        knows_subagents: says(|able| able.provider_subagents),
     });
     let form = Form {
         old,
@@ -360,6 +363,10 @@ async fn serve(
         rewinds: says(|able| able.timeline_rewind_operations),
         replacements: says(|able| able.timeline_replacement_invalidation),
         steers: names_it("agent_active_turn_behaviors"),
+        subagents: SubagentForm {
+            conversations: names_it("projected_subagent_timeline"),
+            archive: names_it("provider_subagent_archive"),
+        },
         rows: Rows {
             notifications: says(|able| able.timeline_notifications),
             plugins: says(|able| able.plugin_timeline_items),

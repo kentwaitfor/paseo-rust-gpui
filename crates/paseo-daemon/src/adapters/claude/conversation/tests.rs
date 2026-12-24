@@ -78,6 +78,7 @@ fn short(events: &[Event]) -> Vec<String> {
             What::Model { id, settings } => format!("model {id} {}", settings.len()),
             What::Fact { name, .. } => format!("fact {name}"),
             What::Background(all) => format!("background {}", all.len()),
+            What::Subagent(change) => format!("subagent {}", change.id()),
             What::Asked(request) => format!("asked {}", request.name),
             What::Answered { answer, .. } => match answer {
                 Answer::Allow { .. } => "allowed".into(),
@@ -357,11 +358,12 @@ fn the_last_words_of_the_program_are_details_and_not_the_error() {
 }
 
 #[test]
-fn a_helpers_work_and_repeated_messages_are_left_out() {
+fn a_helpers_words_and_repeated_messages_are_no_part_of_the_conversation() {
     let mut conversation = running();
     let mut inside = says("m1", "Inside");
     inside["parent_tool_use_id"] = "t1".into();
-    assert_eq!(conversation.message(&inside), []);
+    let events = conversation.message(&inside);
+    assert_eq!(short(&events), ["a: subagent t1", "a: subagent t1"]);
     let user = json!({ "type": "user", "uuid": "u1", "message": { "content": "Hi" } });
     assert_eq!(short(&conversation.message(&user)), ["a: user Hi"]);
     assert_eq!(conversation.message(&user), []);

@@ -114,12 +114,21 @@ pub fn listed(entry: Entry, agents: &[Agent]) -> CreationSnapshotWorkspace {
         .clone()
         .filter_map(|agent| agent.last_user_message_at.clone());
     let last_message = last_message.max();
+    let helped = agents.iter().filter(|agent| {
+        agent.workspace_id.as_ref() == Some(&described.id)
+            && agent.visibility != Visibility::Internal
+            && agent.archived_at.is_none()
+    });
+    let working = helped.filter_map(|agent| agent.subagents_work_since.as_deref());
     let own = own.filter(|agent| agent.archived_at.is_none());
-    let standing = own.clone().map(Agent::standing).min();
-    let since = own
+    let standings = own
         .clone()
-        .filter(|agent| Some(agent.standing()) == standing)
-        .map(Agent::standing_since)
+        .map(|agent| (agent.standing(), agent.standing_since()))
+        .chain(working.map(|since| (Standing::Running, since)));
+    let standing = standings.clone().map(|(standing, _)| standing).min();
+    let since = standings
+        .filter(|(one, _)| Some(*one) == standing)
+        .map(|(_, since)| since)
         .max();
     described.status = match standing.unwrap_or(Standing::Done) {
         Standing::NeedsInput => CreationSnapshotWorkspaceStatus::NeedsInput,

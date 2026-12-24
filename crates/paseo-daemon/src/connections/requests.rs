@@ -20,8 +20,8 @@ use super::outbox::Outbox;
 use super::server_info::{self, PASEO_VERSION, session, status};
 use super::{
     Daemon, agent_requests, change_requests, describe, diagnostics, file_requests, import_requests,
-    keeping_requests, password_requests, provider_requests, queue_requests, settings, voice,
-    workspace_requests,
+    keeping_requests, password_requests, provider_requests, queue_requests, settings,
+    subagent_requests, voice, workspace_requests,
 };
 use crate::agents::AgentError;
 use crate::lifecycle::Notice;
@@ -181,6 +181,15 @@ pub async fn answer(daemon: &Arc<Daemon>, request: Request, text: &str, outbox: 
         }
         Request::AgentBackgroundWorkListRequest(request) => {
             Ok(agent_requests::background_work(daemon, *request).await)
+        }
+        Request::AgentProviderSubagentsListRequest(request) => {
+            Ok(subagent_requests::list(daemon, *request).await)
+        }
+        Request::AgentProviderSubagentsArchiveRequest(request) => {
+            Ok(subagent_requests::archive(daemon, *request).await)
+        }
+        Request::AgentProviderSubagentsTimelineGetRequest(request) => {
+            Ok(subagent_requests::timeline(daemon, *request, outbox.form.subagents).await)
         }
         Request::ClearAgentAttention(request) => {
             match agent_requests::seen(daemon, *request).await {

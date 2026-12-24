@@ -16,6 +16,7 @@ mod partial_json;
 mod replay;
 mod requests;
 mod setup;
+mod subagents;
 mod tasks;
 mod text;
 mod tools;
@@ -160,6 +161,7 @@ impl Provider for Claude {
                     metadata,
                     title: transcripts::given_name(&file)?,
                     rows: replay::read(&file, &cwd)?,
+                    subagents: vec![],
                 })
             };
             let failed = |error: std::io::Error| {
@@ -369,6 +371,7 @@ async fn listen(talk: Weak<Talk>, number: u64, mut incoming: mpsc::UnboundedRece
                 reply = answer.map(|answer| (id, answer));
                 events
             }
+            Incoming::Thinks { helper, effort } => conversation.thinks(&helper, &effort),
             Incoming::Withdrawn(request) => conversation.withdrawn(&request).into_iter().collect(),
             Incoming::Finished { error, words } => {
                 over = true;
@@ -381,7 +384,7 @@ async fn listen(talk: Weak<Talk>, number: u64, mut incoming: mpsc::UnboundedRece
         };
         talk.publish(events).await;
         let ended = if over {
-            talk.drop_helper(&mut state)
+            talk.drop_helper(&mut state).await
         } else {
             None
         };
@@ -416,8 +419,9 @@ impl Talk {
     }
 
     /// Lets the next message start another one. The caller closes this one.
-    fn drop_helper(&self, state: &mut MutexGuard<'_, State>) -> Option<Arc<Helper>> {
-        state.conversation.restarts();
+    async fn drop_helper(&self, state: &mut MutexGuard<'_, State>) -> Option<Arc<Helper>> {
+        let events = state.conversation.restarts();
+        self.publish(events).await;
         state.helper.take()
     }
 
@@ -426,7 +430,7 @@ impl Talk {
         let ended = {
             let mut state = self.state.lock().await;
             if std::mem::take(&mut state.outdated) {
-                self.drop_helper(&mut state)
+                self.drop_helper(&mut state).await
             } else {
                 None
             }
@@ -553,7 +557,7 @@ impl Talk {
                 .as_ref()
                 .is_some_and(|current| Arc::ptr_eq(current, &helper));
             if same {
-                self.drop_helper(&mut state)
+                self.drop_helper(&mut state).await
             } else {
                 None
             }

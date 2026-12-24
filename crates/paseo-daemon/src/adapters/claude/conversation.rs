@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use indexmap::IndexMap;
+use paseo_core::agents::subagents::Status;
 use paseo_core::agents::{Answer, Change, Outcome, Request, RequestKind, Saved};
 use paseo_core::timeline::Item;
 use serde_json::{Map, Value, json};
@@ -14,6 +15,7 @@ use super::details::{Call, Progress};
 use super::instructions::Instructions;
 use super::requests::{self, Ask};
 use super::setup::Version;
+use super::subagents::{self, Subagents};
 use super::tasks::Tasks;
 use super::text::{Text, is_noise};
 use super::tools::{self, Tools};
@@ -82,8 +84,7 @@ pub struct Conversation {
     /// Messages for the running turn that Claude has not read.
     unread: HashSet<String>,
     seen: HashSet<String>,
-    /// Tasks that are agents of their own.
-    helpers: HashSet<String>,
+    subagents: Subagents,
 }
 
 struct Turn {
@@ -129,7 +130,7 @@ impl Conversation {
             waiting: IndexMap::new(),
             unread: HashSet::new(),
             seen: HashSet::new(),
-            helpers: HashSet::new(),
+            subagents: Subagents::default(),
         }
     }
 
@@ -155,6 +156,10 @@ impl Conversation {
             turn: turn.unwrap_or_default(),
             what,
         }
+    }
+
+    fn events(&self, news: Vec<What>) -> Vec<Event> {
+        news.into_iter().map(|what| self.event(what)).collect()
     }
 
     fn items(&self, items: Vec<Item>) -> Vec<Event> {
@@ -214,8 +219,7 @@ impl Conversation {
         self.interrupted = self.working;
         self.unread.clear();
         if !asked {
-            let tools = self.tools.cancel();
-            let mut events = self.items(tools.into_iter().map(Item::from).collect());
+            let mut events = self.stop_calls();
             events.extend(self.complete_unasked());
             return Some(events);
         }
@@ -238,10 +242,18 @@ impl Conversation {
         })
     }
 
+    /// Gives up the calls that will get no result, and the helpers that end with the turn.
+    fn stop_calls(&mut self) -> Vec<Event> {
+        let tools = self.tools.cancel();
+        let mut events = self.items(tools.into_iter().map(Item::from).collect());
+        let stopped = self.subagents.turn_stopped();
+        events.extend(self.events(stopped));
+        events
+    }
+
     /// Ends the turn, and with it the calls that will get no result.
     fn give_up(&mut self, outcome: Outcome, events: &mut Vec<Event>) {
-        let tools = self.tools.cancel();
-        events.extend(self.items(tools.into_iter().map(Item::from).collect()));
+        events.extend(self.stop_calls());
         self.end(outcome, events);
     }
 
@@ -268,7 +280,10 @@ impl Conversation {
     /// Claude Code ended. A turn that still runs fails. `words` is what it wrote for people.
     pub fn lost(&mut self, error: Option<&str>, words: &str) -> Vec<Event> {
         let mut events = self.withdraw_all();
+        let helpers = self.subagents.lost();
+        let mut helpers = self.events(helpers);
         if self.turn.is_some() {
+            events.append(&mut helpers);
             let why = error.unwrap_or("Claude stream ended before terminal result");
             let failed = self.broken(why, words);
             self.give_up(failed, &mut events);
@@ -286,6 +301,8 @@ impl Conversation {
             events.push(self.event(What::Ended(self.broken(&error, words))));
         }
         self.tools.cancel();
+        // The failure goes first. Otherwise the agent seems to be done for a moment.
+        events.extend(helpers);
         events
     }
 
@@ -323,7 +340,7 @@ impl Conversation {
     }
 
     /// Whatever the program still had to say is not coming any more.
-    pub fn restarts(&mut self) {
+    pub fn restarts(&mut self) -> Vec<Event> {
         self.missing = false;
         self.working = false;
         self.interrupted = false;
@@ -335,6 +352,14 @@ impl Conversation {
             // It was stopped before it saved anything.
             self.session = None;
         }
+        let lost = self.subagents.lost();
+        self.events(lost)
+    }
+
+    /// Takes over how hard a helper thinks.
+    pub fn thinks(&mut self, helper: &str, effort: &str) -> Vec<Event> {
+        let news = self.subagents.thinks(helper, effort);
+        self.events(news)
     }
 
     /// The message for the running turn did not reach Claude.
@@ -492,9 +517,16 @@ impl Conversation {
     pub fn message(&mut self, message: &Value) -> Vec<Event> {
         let kind = message["type"].as_str().unwrap_or_default();
         let part = message["subtype"].as_str().unwrap_or_default();
-        // A helper's work is not part of this conversation.
-        if !message["parent_tool_use_id"].is_null() {
-            return vec![];
+        if let Some(parent) = message["parent_tool_use_id"].as_str() {
+            let news = self.subagents.said(message, parent, &self.tools);
+            let event = |(turn, what): subagents::News| {
+                let event = self.event(what);
+                Event {
+                    turn: turn.unwrap_or(event.turn),
+                    ..event
+                }
+            };
+            return news.into_iter().map(event).collect();
         }
         if kind == "user" && message["isReplay"] == true && message["origin"]["kind"] != "plugin" {
             return vec![];
@@ -523,6 +555,10 @@ impl Conversation {
             let tasks = self.tasks.look(message);
             events.extend(self.items(tasks.into_iter().collect()));
         }
+        if kind == "system" {
+            let news = self.subagents.announced(part, message, &self.tools);
+            events.extend(self.events(news));
+        }
         if kind != "system" || part == "init" {
             self.follow_session(message, &mut events);
         }
@@ -532,10 +568,16 @@ impl Conversation {
             "user" => {
                 self.release(&mut events);
                 let items = self.user(message);
-                events.extend(self.items(items));
+                events.extend(items);
+                let done = self.subagents.answered(message);
+                events.extend(self.events(done));
                 self.error_code = None;
             }
-            "assistant" => self.assistant(message, &mut events),
+            "assistant" => {
+                self.assistant(message, &mut events);
+                let done = self.subagents.answered(message);
+                events.extend(self.events(done));
+            }
             "stream_event" => {
                 self.release(&mut events);
                 self.piece(&message["event"], &mut events);
@@ -572,18 +614,11 @@ impl Conversation {
             }
             self.working |= state == "started";
         }
-        if part == "task_started" {
-            let agent = message["subagent_type"].is_string();
-            let kinds = ["local_agent", "local_workflow"];
-            let kind = message["task_type"].as_str().unwrap_or_default();
-            if let Some(task) = message["task_id"].as_str()
-                && (agent || kinds.contains(&kind))
-            {
-                self.helpers.insert(task.into());
-            }
-        }
         if self.turn.is_none() {
-            if part == "task_notification" {
+            let id = |name: &str| message[name].as_str();
+            // Claude Code tells a helper itself about the commands of that helper.
+            let of_helper = || self.subagents.owner(id("task_id"), id("tool_use_id"));
+            if part == "task_notification" && of_helper().is_none() {
                 self.announced = Some(new_turn());
             } else if lifecycle && state == "started" {
                 self.announced = None;
@@ -707,7 +742,14 @@ impl Conversation {
                     .as_deref()
                     .and_then(|call| self.tools.name(call));
                 let helper = matches!(tool, Some("Task" | "Agent" | "Workflow"));
-                if !helper && !self.is_helper(&notice) {
+                if helper || self.is_helper(&notice) {
+                    return;
+                }
+                let owner = self.owner(&notice);
+                if let Some(owner) = owner.map(str::to_owned) {
+                    let row = notice.shown().into();
+                    events.push(self.event(subagents::said(&owner, row)));
+                } else {
                     let mut event = self.event(What::Item(notice.shown().into()));
                     if let Some(announced) = &self.announced {
                         event.turn.clone_from(announced);
@@ -735,7 +777,13 @@ impl Conversation {
 
     fn is_helper(&self, notice: &Notice) -> bool {
         let task = notice.task.as_ref();
-        task.is_some_and(|task| self.helpers.contains(task))
+        task.is_some_and(|task| self.subagents.is_task(task))
+    }
+
+    /// The helper that a notice is meant for.
+    fn owner(&self, notice: &Notice) -> Option<&str> {
+        let (task, call) = (notice.task.as_deref(), notice.call.as_deref());
+        self.subagents.owner(task, call)
     }
 
     /// A row of a kind that only the apps know.
@@ -778,7 +826,14 @@ impl Conversation {
         let call = if tools::is_call(block) {
             self.tools.called(block)
         } else if tools::is_result(block) {
-            self.tools.finished(block, result)
+            let input = block["tool_use_id"].as_str();
+            let input = input.and_then(|id| self.tools.input(id)).cloned();
+            let call = self.tools.finished(block, result);
+            if let Some(call) = &call {
+                let turn = self.turn.as_ref().map(|turn| &*turn.id);
+                self.subagents.settled(call, input, turn);
+            }
+            call
         } else {
             None
         };
@@ -811,7 +866,7 @@ impl Conversation {
         events.extend(self.items(text));
     }
 
-    fn user(&mut self, message: &Value) -> Vec<Item> {
+    fn user(&mut self, message: &Value) -> Vec<Event> {
         if is_own(message) || message["isCompactSummary"] == true {
             return vec![];
         }
@@ -823,7 +878,13 @@ impl Conversation {
             if self.is_helper(&notice) {
                 return vec![];
             }
-            return vec![notice.shown().into()];
+            let owner = self.owner(&notice).filter(|_| notice.task.is_some());
+            let owner = owner.map(str::to_owned);
+            let row = notice.shown().into();
+            return vec![self.event(match owner {
+                Some(owner) => subagents::said(&owner, row),
+                None => What::Item(row),
+            })];
         }
         let said = |text: String| Item::UserMessage {
             text,
@@ -834,7 +895,8 @@ impl Conversation {
         let content = &message["message"]["content"];
         if let Some(text) = content.as_str() {
             let shown = !text.is_empty() && !is_noise(text);
-            return shown.then(|| said(text.into())).into_iter().collect();
+            let said = shown.then(|| said(text.into()));
+            return self.items(said.into_iter().collect());
         }
         let blocks = || content.as_array().into_iter().flatten();
         let texts = blocks().filter(|block| block["type"] == "text");
@@ -861,7 +923,7 @@ impl Conversation {
             };
             items.extend(self.tool(block, result));
         }
-        items
+        self.items(items)
     }
 
     fn result(&mut self, message: &Value, events: &mut Vec<Event>) {
@@ -883,10 +945,12 @@ impl Conversation {
             let why = why.find(|why| !why.is_empty()).unwrap_or(FAILED);
             let failure = self.failure(why, code);
             events.extend(usage.map(|usage| self.event(What::Used(usage))));
+            self.end_helpers(Status::Failed, events);
             self.end(failure, events);
         } else if success {
             let released = !self.withheld.is_empty();
             self.release(events);
+            self.end_helpers(Status::Completed, events);
             // Claude Code answers its own commands without the model.
             let silent = message["usage"]["output_tokens"] == 0 && !released;
             if silent && !text.is_empty() && self.turn.as_ref().is_some_and(|turn| !turn.spoke) {
@@ -907,8 +971,10 @@ impl Conversation {
             let asked = self.turn.as_ref().is_some_and(|turn| turn.asked);
             if !asked && errors.iter().any(|error| never_ran(error)) {
                 let reason = INTERRUPTED.into();
+                self.end_helpers(Status::Canceled, events);
                 self.end(Outcome::Canceled { reason }, events);
             } else {
+                self.end_helpers(Status::Failed, events);
                 let mut why = errors.join("\n");
                 if why.is_empty() {
                     why = FAILED.into();
@@ -924,6 +990,11 @@ impl Conversation {
         if !whole.is_empty() {
             events.push(self.event(What::Measured(whole)));
         }
+    }
+
+    fn end_helpers(&mut self, status: Status, events: &mut Vec<Event>) {
+        let ended = self.subagents.turn_ended(status);
+        events.extend(self.events(ended));
     }
 
     fn failure(&mut self, why: &str, code: Option<String>) -> Outcome {

@@ -184,7 +184,7 @@ impl Test {
 
     async fn said(&self) -> Vec<String> {
         let read = self.agents.read("a", Part::Latest, None, 0, false, true);
-        let entries = read.await.unwrap().entries.into_iter();
+        let entries = read.await.unwrap().page.entries.into_iter();
         let said = entries.filter_map(|entry| match entry.item {
             Item::UserMessage { text, .. } => Some(text),
             _ => None,

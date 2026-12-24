@@ -345,6 +345,17 @@ pub fn id(model: &str) -> Option<&'static str> {
     named_anywhere(model).map(|known| known.id)
 }
 
+/// The name to show for a model that a helper has. Not every one of them is from Anthropic.
+pub fn shown(model: &str) -> Option<String> {
+    // Claude Code writes this on messages that no model said.
+    let real = Some(model).filter(|model| *model != "<synthetic>")?;
+    Some(
+        named_anywhere(real)
+            .map_or(real, |known| known.label)
+            .into(),
+    )
+}
+
 pub fn has_fast_mode(model: &str) -> bool {
     named(model).is_some_and(|known| known.fast)
 }

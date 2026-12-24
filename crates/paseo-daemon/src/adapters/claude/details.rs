@@ -88,6 +88,27 @@ impl Call<'_> {
         }
     }
 
+    /// The call of a helper with its result, which is in the form that the helper itself got.
+    pub fn answered(self, content: &Value, error: Option<Value>) -> ToolCall {
+        let null = Value::Null;
+        let mut call = self.shown(match error {
+            Some(error) => Progress::Failed(error),
+            None => Progress::Completed {
+                output: Value::Null,
+                result: &null,
+            },
+        });
+        if call.detail["type"] != "plan" {
+            let kind = Kind::of(self.tool.trim());
+            let output = plain_output(kind, content);
+            let known = output.and_then(|output| known(kind, self.input, &output));
+            call.detail = known.unwrap_or_else(
+                || json!({ "type": "unknown", "input": self.input, "output": content }),
+            );
+        }
+        call
+    }
+
     /// A plan is one row from the proposal to the answer. A refusal is no failure.
     fn plan(self, plan: &str, status: ToolStatus) -> ToolCall {
         let running = status == ToolStatus::Running;
@@ -153,6 +174,28 @@ fn detail(tool: &str, input: &Value, output: Value, result: &Value) -> Value {
         early.then(|| known_kind(kind)).flatten()
     });
     known.unwrap_or_else(|| json!({ "type": "unknown", "input": input, "output": output }))
+}
+
+/// Brings the result that a helper got into the form that [`known`] takes. `None` if the tool is
+/// not known for such a result, which then is shown as it is.
+fn plain_output(kind: Kind, content: &Value) -> Option<Value> {
+    if content.is_null() {
+        return Some(Value::Null);
+    }
+    match (kind, content.as_str()) {
+        (Kind::Shell | Kind::Skill | Kind::Read, Some(text)) => Some(json!({ "output": text })),
+        (Kind::Read, None) => {
+            let texts = content.as_array().and_then(|blocks| {
+                let texts = blocks.iter().map(|block| block["text"].as_str());
+                texts.collect::<Option<Vec<_>>>()
+            });
+            let mut texts = texts.unwrap_or_default();
+            texts.retain(|text| !text.is_empty());
+            Some(json!({ "output": texts.join("\n") }))
+        }
+        (Kind::Write, Some(_)) | (Kind::Search("search"), _) => Some(json!({})),
+        _ => None,
+    }
 }
 
 /// The detail of a call whose input has not arrived.

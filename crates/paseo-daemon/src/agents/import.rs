@@ -12,7 +12,7 @@ use tokio::sync::MutexGuard;
 use uuid::Uuid;
 
 use super::live::Live;
-use super::{Agent, AgentError, Agents, Plan, check_folder, now, text_digest};
+use super::{Agent, AgentError, Agents, Plan, check_folder, text_digest};
 use crate::adapters::files::same_folder;
 use crate::providers::{Past, Provider, Row, Search};
 
@@ -122,10 +122,8 @@ impl Agents {
         let cwd = cwd.or_else(|| saved("cwd")).unwrap_or_default();
         check_folder(&cwd).await?;
         let past = provider.past(&asked.session.id, &cwd).await?;
-        let now = now();
-        let rows = past.map(|past| each_letter(past.rows)).unwrap_or_default();
-        let rows = rows.into_iter();
-        let rows = rows.map(|row| (row.item, row.at.unwrap_or_else(|| now.clone())));
+        let mut past = past.unwrap_or_default();
+        past.rows = each_letter(past.rows);
         let plan = Plan {
             id: Uuid::new_v4().to_string(),
             provider: asked.provider,
@@ -139,9 +137,7 @@ impl Agents {
             config,
             ..Plan::default()
         };
-        let live = self
-            .open(plan, Some((asked.session, rows.collect())))
-            .await?;
+        let live = self.open(plan, Some((asked.session, past))).await?;
         let mut state = live.state.lock().await;
         let rows = state.history()?.entries().len();
         Ok((state.agent.clone(), rows))
@@ -283,11 +279,11 @@ impl Agents {
             let adapt = |agent: &mut Agent| agent.move_to(plan.workspace_id, plan.labels);
             return live.bring_back_open(adapt).await;
         }
-        let now = now();
         plan.title = import.title;
         plan.provider.clone_from(&import.provider);
-        let mut metadata = import.past.metadata;
-        if let Some(title) = import.past.title {
+        let mut past = import.past;
+        let mut metadata = std::mem::take(&mut past.metadata);
+        if let Some(title) = past.title.take() {
             metadata.insert("title".into(), title.into());
         }
         let session = Session {
@@ -296,9 +292,7 @@ impl Agents {
             metadata,
             ..Default::default()
         };
-        let rows = import.past.rows.into_iter();
-        let rows = rows.map(|row| (row.item, row.at.unwrap_or_else(|| now.clone())));
-        let live = self.open(plan, Some((session, rows.collect()))).await?;
+        let live = self.open(plan, Some((session, past))).await?;
         let mut state = live.state.lock().await;
         let rows = state.history()?.entries().len();
         Ok((state.agent.clone(), rows))
