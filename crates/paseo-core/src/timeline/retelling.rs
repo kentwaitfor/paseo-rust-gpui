@@ -1,4 +1,4 @@
-//! A conversation as text for another agent, which goes on from there.
+//! A conversation as text for another agent, which goes on from there or only looks.
 
 use std::fmt::Write;
 
@@ -10,6 +10,7 @@ use super::{DELIVERED, History, Item, ToolCall, ToolStatus};
 const LIMIT: usize = 100_000;
 const LONGEST_NAME: usize = 1_000;
 const LONGEST_SUMMARY: usize = 200;
+const LONGEST_INPUT: usize = 400;
 const LEFT_OUT: &str = "[Earlier chat history omitted]\n";
 const CUT: &str = "\n[Message truncated]\n";
 
@@ -70,6 +71,83 @@ pub fn retell(items: &[Item], title: Option<&str>, folder: &str) -> String {
     text + end
 }
 
+/// What the agent did lately, as text: the last `limit` entries, or all of them with 0.
+pub fn activity(history: &History, limit: usize) -> String {
+    let entries = history.entries();
+    let total = entries.len();
+    let shown = if limit == 0 { total } else { limit.min(total) };
+    let noun = if total == 1 { "activity" } else { "activities" };
+    let head = if shown < total {
+        format!("Showing {shown} of {total} {noun} (limited to {limit})")
+    } else {
+        format!("Showing all {total} {noun}")
+    };
+    let recent = entries[total - shown..].iter();
+    let parts: Vec<_> = recent.flat_map(|entry| all_parts(&entry.item)).collect();
+    if parts.is_empty() {
+        return format!("{head}\n\nNo activity to display.");
+    }
+    format!("{head}\n\n{}", parts.join("\n"))
+}
+
+/// What an item says to somebody who looks at the agent's work.
+fn all_parts(item: &Item) -> Vec<String> {
+    let labeled = |label: &str, text: &str| match text.trim() {
+        "" => vec![],
+        text => vec![format!("{label}{text}")],
+    };
+    let field = |name| match item {
+        Item::Other(fields) => fields.get(name).and_then(Value::as_str).unwrap_or_default(),
+        _ => "",
+    };
+    match item {
+        Item::AssistantMessage { text, .. } => labeled("", text),
+        Item::Reasoning { text } => labeled("[Thought] ", text),
+        Item::ToolCall(call) => match input_of(call) {
+            Some(input) => vec![format!("[{}] {input}", display(call).0)],
+            None => parts(item),
+        },
+        Item::Todo { items } => {
+            let tasks = items.iter().map(|task| {
+                let mark = if task.completed { "x" } else { " " };
+                format!("- [{mark}] {}", task.text)
+            });
+            std::iter::once("[Tasks]".into()).chain(tasks).collect()
+        }
+        Item::Error { message } => vec![format!("[Error] {message}")],
+        Item::Other(_) => match item.kind() {
+            "compaction" if field("status") == "completed" => vec!["[Compacted]".into()],
+            "provider_switch" => vec![format!(
+                "[Switched provider: {} -> {}]",
+                field("fromProvider"),
+                field("toProvider")
+            )],
+            _ => vec![],
+        },
+        Item::UserMessage { .. } => parts(item),
+    }
+}
+
+/// What a tool from outside got, if only that says what the call was about.
+fn input_of(call: &ToolCall) -> Option<String> {
+    let name = call.name.trim().to_lowercase();
+    let pieces: Vec<_> = name.split("__").filter(|piece| !piece.is_empty()).collect();
+    let mut words = name.split(|letter: char| !letter.is_ascii_alphanumeric());
+    let outside = call.mcp.is_some()
+        || name.contains(['.', ':', '/'])
+        || pieces.len() >= 3
+        || matches!(&*pieces, [_, tool] if tool.contains('_'))
+        || words.rfind(|word| !word.is_empty()) == Some("speak");
+    if !outside || call.detail["type"] != "unknown" {
+        return None;
+    }
+    let input = call.detail.get("input")?.to_string();
+    Some(match length(&input) {
+        0..=LONGEST_INPUT => input,
+        _ => format!("{}...", start(&input, LONGEST_INPUT)),
+    })
+}
+
 /// What an item says. Thoughts, tasks and errors are not told.
 fn parts(item: &Item) -> Vec<String> {
     match item {
@@ -79,6 +157,19 @@ fn parts(item: &Item) -> Vec<String> {
             text => vec![format!("[Assistant] {text}")],
         },
         Item::ToolCall(call) => {
+            if let Some(message) = call
+                .agent_message
+                .as_ref()
+                .map(|all| Value::from(all.clone()))
+                && message["event"] == "message"
+            {
+                let sender = &message["sender"];
+                let name = sender["title"].as_str().or(sender["id"].as_str());
+                let mut parts = vec![format!("[Message received] {}", name.unwrap_or_default())];
+                let text = message["text"].as_str().unwrap_or_default().trim();
+                parts.extend((!text.is_empty()).then(|| text.to_owned()));
+                return parts;
+            }
             let (name, summary) = display(call);
             let summary = summary.unwrap_or_default();
             let summary = summary.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -283,6 +374,73 @@ mod tests {
         assert_eq!(retell(&items, Some(" Fixing "), "/top/work"), expected);
         let nothing = retell(&[], None, "/top/work");
         assert!(nothing.contains("work\n\nNo chat history to display.\n</"));
+    }
+
+    #[test]
+    fn a_message_from_an_agent_is_told_with_its_sender() {
+        let call = json!({
+            "callId": "paseo-agent-message:1", "name": "agent_message", "status": "completed",
+            "error": null, "detail": { "type": "plain_text", "label": "Lead", "text": "Go." },
+            "agentMessage": {
+                "event": "message", "sender": { "id": "a", "title": "Lead" }, "text": " Go.\n"
+            },
+        });
+        let call: ToolCall = serde_json::from_value(call).unwrap();
+        let text = retell(&[call.into()], None, "");
+        assert!(
+            text.contains("\n\n[Message received] Lead\nGo.\n</"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn activity_shows_everything_that_the_agent_did() {
+        let task = |text: &str, completed| crate::timeline::Task {
+            id: None,
+            text: text.into(),
+            status: None,
+            completed,
+            active_form: None,
+        };
+        let other = |fields: Value| Item::Other(fields.as_object().unwrap().clone());
+        let history = history(vec![
+            asked("Build"),
+            Item::Reasoning {
+                text: " Hm ".into(),
+            },
+            call(
+                "mcp__box__open",
+                ToolStatus::Completed,
+                json!({ "type": "unknown", "input": { "a": 1 }, "output": null }),
+            ),
+            call(
+                "odd",
+                ToolStatus::Completed,
+                json!({ "type": "unknown", "input": 1 }),
+            ),
+            Item::Todo {
+                items: vec![task("one", true), task("two", false)],
+            },
+            other(json!({ "type": "compaction", "status": "loading" })),
+            Item::Error {
+                message: "broken".into(),
+            },
+            said("Done.", "a"),
+        ]);
+        assert_eq!(
+            activity(&history, 0),
+            "Showing all 8 activities\n\n[User] Build\n[Thought] Hm\n[mcp__box__open] \
+             {\"a\":1}\n[Odd]\n[Tasks]\n- [x] one\n- [ ] two\n[Error] broken\nDone."
+        );
+        assert_eq!(
+            activity(&history, 2),
+            "Showing 2 of 8 activities (limited to 2)\n\n[Error] broken\nDone."
+        );
+        let empty = History::new("e".into());
+        assert_eq!(
+            activity(&empty, 3),
+            "Showing all 0 activities\n\nNo activity to display."
+        );
     }
 
     #[test]
