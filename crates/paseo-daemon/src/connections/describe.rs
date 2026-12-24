@@ -1,6 +1,6 @@
 //! Workspaces in the form that clients read.
 
-use paseo_core::agents::{Agent, Standing};
+use paseo_core::agents::{Agent, Standing, Visibility};
 use paseo_core::workspaces::{Project, ProjectKind, Workspace, WorkspaceKind};
 use paseo_protocol::{
     CreationSnapshotWorkspace, CreationSnapshotWorkspaceGitRuntime,
@@ -106,7 +106,9 @@ pub fn listed(entry: Entry, agents: &[Agent]) -> CreationSnapshotWorkspace {
     let mut described = workspace(entry);
     let own = agents
         .iter()
-        .filter(|agent| agent.workspace_id.as_ref() == Some(&described.id));
+        .filter(|agent| agent.workspace_id.as_ref() == Some(&described.id))
+        // The others report to whoever started them, not to the user.
+        .filter(|agent| agent.visibility == Visibility::Shown);
     let standing = own.clone().map(Agent::standing).min();
     let since = own
         .clone()

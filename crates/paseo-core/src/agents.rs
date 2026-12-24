@@ -9,6 +9,7 @@ mod permissions;
 mod prompt;
 mod settings;
 mod standing;
+mod visibility;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -23,6 +24,7 @@ pub use permissions::{Action, Answer, Request, RequestKind};
 pub use prompt::{Block, Picture, Prompt, written};
 pub use settings::{Choice, Setting};
 pub use standing::Standing;
+pub use visibility::{Reach, Visibility};
 
 /// What the user chose when creating the agent.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -184,8 +186,7 @@ pub struct Agent {
     pub metrics: Vec<Metric>,
     pub last_error: Option<String>,
     pub archived_at: Option<String>,
-    /// Works for another agent or for the daemon, so lists leave it out.
-    pub hidden: bool,
+    pub visibility: Visibility,
     /// Its provider is not there, so it can be read but not used.
     pub provider_missing: bool,
     status: Status,
@@ -208,6 +209,7 @@ pub struct Plan {
     pub labels: Map<String, Value>,
     pub metadata: Map<String, Value>,
     pub config: Config,
+    pub visibility: Visibility,
 }
 
 /// The title of an agent that nobody named: the start of the first line of its first message.
@@ -253,7 +255,7 @@ impl Agent {
             metrics: vec![],
             last_error: None,
             archived_at: None,
-            hidden: false,
+            visibility: plan.visibility,
             provider_missing: false,
             status: Status::Initializing,
             turn: None,
@@ -446,7 +448,7 @@ impl Agent {
         } else {
             Status::Idle
         };
-        self.attention = Some(Attention {
+        self.attention = (self.visibility == Visibility::Shown).then(|| Attention {
             reason,
             since: now.into(),
         });
@@ -481,6 +483,20 @@ mod tests {
         let mut agent = Agent::new(Plan::default(), session, "0");
         agent.ready("1");
         agent
+    }
+
+    #[test]
+    fn an_agent_in_the_background_never_asks_for_attention() {
+        let mut agent = agent();
+        agent.visibility = Visibility::Background;
+        agent.ready("1");
+        agent.start("t".into(), "2").unwrap();
+        let outcome = Outcome::Failed {
+            error: "e".into(),
+            code: None,
+        };
+        agent.end("t", &outcome, "3");
+        assert_eq!((agent.status(), agent.attention()), (Status::Error, None));
     }
 
     #[test]

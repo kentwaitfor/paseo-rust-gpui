@@ -5,7 +5,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use paseo_core::agents::{Agent, Attention, Capabilities, Config, Plan, Reason, Session};
+use paseo_core::agents::{
+    Agent, Attention, Capabilities, Config, Plan, Reason, Session, Visibility,
+};
 use paseo_core::timeline::Metric;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -251,6 +253,11 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
             thinking: config.thinking_option_id,
             provider_options: config.provider_options,
         },
+        visibility: match (record.internal, record.background) {
+            (true, _) => Visibility::Internal,
+            (false, true) => Visibility::Background,
+            (false, false) => Visibility::Shown,
+        },
     };
     let since = record.attention_timestamp.unwrap_or_default();
     let attention = record
@@ -266,7 +273,6 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
     agent.last_error = record.last_error;
     agent.archived_at = record.archived_at;
     agent.metrics = record.session_metrics;
-    agent.hidden = record.internal || record.background;
     Ok((
         agent.restore(attention, record.last_settled_turn_id),
         fields,
@@ -358,6 +364,9 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
     if new || !session.settings.is_empty() {
         set("controls", json!(session.settings));
     }
+    if agent.visibility == Visibility::Background {
+        set("background", json!(true));
+    }
     if new {
         set("internal", json!(false));
         set("resumeOnStartup", json!(false));
@@ -422,6 +431,17 @@ mod tests {
             ..Session::default()
         };
         Agent::new(plan, session, "2026-01-01T00:00:00.000Z")
+    }
+
+    #[test]
+    fn an_agent_in_the_background_stays_there() {
+        let folder = TestFolder::new();
+        let mut agent = agent();
+        agent.visibility = Visibility::Background;
+        let records = Records::new(folder.0.clone());
+        records.save(&agent).unwrap();
+        let read = Records::new(folder.0.clone()).load().unwrap();
+        assert_eq!(read[0].visibility, Visibility::Background);
     }
 
     #[test]

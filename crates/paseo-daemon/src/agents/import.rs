@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use futures_util::future::join_all;
-use paseo_core::agents::{Earlier, title_from};
+use paseo_core::agents::{Earlier, Visibility, title_from};
 use paseo_core::timeline::Item;
 use tokio::sync::MutexGuard;
 
@@ -99,7 +99,9 @@ impl Agents {
         for live in live {
             let agent = &live.state.lock().await.agent;
             // An archived agent can come back by importing its conversation.
-            if !agent.session.id.is_empty() && (agent.archived_at.is_none() || agent.hidden) {
+            if !agent.session.id.is_empty()
+                && (agent.archived_at.is_none() || agent.visibility != Visibility::Shown)
+            {
                 taken.insert((agent.provider.clone(), agent.session.id.clone()));
             }
         }
