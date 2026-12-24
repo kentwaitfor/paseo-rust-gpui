@@ -7,9 +7,9 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use indexmap::IndexMap;
 use paseo_core::agents::{Agent, Config, NoAgent, Plan, Reach, Visibility, title_from};
-use paseo_core::search::Search;
+use paseo_core::search::{Closeness, Search};
 use paseo_core::timeline::{End, Finder, Item, Part, items_until, retell};
-use paseo_core::workspaces::{Project, Wishes};
+use paseo_core::workspaces::{Project, Wishes, Workspace};
 use paseo_protocol::{
     AgentActiveTurnBehavior, AgentAttachment, AgentAttachmentText,
     AgentBackgroundWorkListRequestMessage, AgentBackgroundWorkListResponseMessage,
@@ -37,9 +37,9 @@ use paseo_protocol::{
     FetchAgentTimelineResponseMessagePayloadProjection,
     FetchAgentTimelineResponseMessagePayloadWindow, FetchAgentsRequestMessage,
     FetchAgentsRequestMessageFilter, FetchAgentsRequestMessageOrder,
-    FetchAgentsResponseMessagePayload, FetchAgentsResponseMessagePayloadEntriesItem,
-    FetchAgentsResponseMessagePayloadPageInfo, SendAgentMessageRequest,
-    SendAgentMessageRequestImagesItem, SendAgentMessageResponseMessage,
+    FetchAgentsRequestMessageSortItemKey, FetchAgentsResponseMessagePayload,
+    FetchAgentsResponseMessagePayloadEntriesItem, FetchAgentsResponseMessagePayloadPageInfo,
+    SendAgentMessageRequest, SendAgentMessageRequestImagesItem, SendAgentMessageResponseMessage,
     SendAgentMessageResponseMessagePayload, SessionOutboundMessage, WaitForFinishRequest,
     WaitForFinishResponseMessage, WaitForFinishResponseMessagePayload,
     WaitForFinishResponseMessagePayloadStatus, WorkspaceCreateRequest,
@@ -50,12 +50,13 @@ use serde_json::{Map, Value, json};
 
 use super::creations::{FirstMessage, NewAgent, NewWorkspace, Order};
 use super::describe_agent;
-use super::order::{CursorError, Sorting};
+use super::order::{self, Basis, By, CursorError, Rank, Sorting, Way, Window};
 use super::outbox::{Outbox, placement};
 use super::provider_requests::Form;
 use super::server_info::status;
 use super::{Daemon, describe_agent as describe};
 use crate::agents::{AgentError, When, failure};
+use crate::workspaces::Entry;
 
 /// Entries in a page when the client does not say.
 const PAGE: usize = 200;
@@ -157,31 +158,6 @@ async fn find(
     form: Form,
 ) -> Result<FetchAgentsResponseMessagePayload, ListError> {
     let filter = request.filter.as_ref();
-    let sort = request.sort.clone().unwrap_or_default();
-    let sorted = !sort.is_empty();
-    first_missing(&[
-        (
-            request.order == Some(FetchAgentsRequestMessageOrder::Attention) && !sorted,
-            "put agents that need the user first",
-        ),
-        (
-            request
-                .page
-                .as_ref()
-                .is_some_and(|page| page.cursor.is_some())
-                && !sorted,
-            "continue a list that has no order",
-        ),
-        (filter.is_some_and(|f| f.query.is_some()), "search agents"),
-        (
-            filter.is_some_and(|f| f.project_keys.is_some()),
-            "list the agents of a project",
-        ),
-        (
-            filter.is_some_and(|f| f.thinking_option_id.is_some()),
-            "list agents by how they think",
-        ),
-    ])?;
     let places = daemon.workspaces.all().await;
     let mut agents = daemon.agents.all(true).await;
     agents.retain(|agent| {
@@ -208,39 +184,115 @@ async fn find(
         }
         agents = found;
     }
-    let total = agents.len();
-    let (limit, cursor) = request.page.map_or((PAGE, None), |page| {
-        (usize::try_from(page.limit).unwrap_or(0), page.cursor)
-    });
-    let sorting = Sorting::new(&sort);
-    if sorted {
-        sorting.sort(&mut agents);
-        if let Some(cursor) = &cursor {
-            let after = sorting.after(cursor)?;
-            agents.retain(|agent| after(agent));
+    let mut found = vec![];
+    for agent in agents {
+        let workspace = match (looks_further(filter), agent.workspace_id.as_deref()) {
+            (true, Some(id)) => daemon.workspaces.find(id).await,
+            _ => None,
+        };
+        if let Some(closeness) = closeness(filter, &agent, workspace.as_ref()) {
+            found.push((closeness, agent));
         }
     }
-    let has_more = agents.len() > limit;
-    let next_cursor = agents[..limit.min(agents.len())]
-        .last()
-        .filter(|_| has_more && sorted)
-        .and_then(|last| sorting.cursor(last));
+    let window = window(request.page.map(|page| (page.limit, page.cursor)));
+    let sort = request.sort.unwrap_or_default();
+    let query = filter.and_then(|filter| filter.query.as_deref());
+    let query = query.map(str::trim).filter(|query| !query.is_empty());
+    let need = request.order == Some(FetchAgentsRequestMessageOrder::Attention);
+    let page = match (sort.is_empty(), query) {
+        (true, Some(query)) => {
+            let rows = found.into_iter();
+            let rows = rows.map(|(how, agent)| (Rank::of_agent_found(&agent, how), agent));
+            order::page(&Basis::Search(query.into()), rows.collect(), &window)?
+        }
+        (true, None) if need => {
+            let rows = found.into_iter();
+            let rows = rows.map(|(_, agent)| (Rank::of_agent_by_need(&agent), agent));
+            order::page(&Basis::Need, rows.collect(), &window)?
+        }
+        (unsorted, _) => {
+            let newest = By {
+                key: FetchAgentsRequestMessageSortItemKey::UpdatedAt,
+                way: Way::Desc,
+            };
+            let sort = sort.iter().map(By::from);
+            let sorting = Sorting::new(sort.chain(unsorted.then_some(newest)));
+            let rows = found.into_iter().map(|(_, agent)| agent);
+            sorting.page(rows.collect(), &window)?
+        }
+    };
     let mut entries = vec![];
-    for agent in agents.iter().take(limit) {
+    for agent in &page.rows {
         entries.push(entry(daemon, agent).await);
     }
     Ok(FetchAgentsResponseMessagePayload {
         request_id: request.request_id,
         subscription_id: subscription.map(Some),
         page_info: FetchAgentsResponseMessagePayloadPageInfo {
-            next_cursor,
-            prev_cursor: cursor,
-            has_more,
-            total_count: i64::try_from(total).ok(),
+            next_cursor: page.next,
+            prev_cursor: window.cursor,
+            has_more: page.has_more,
+            total_count: i64::try_from(page.total).ok(),
         },
         entries,
         sync: None,
     })
+}
+
+/// The page that a client asked for, or the first one.
+pub fn window(asked: Option<(i64, Option<String>)>) -> Window {
+    let (limit, cursor) = asked.map_or((PAGE, None), |(limit, cursor)| {
+        (usize::try_from(limit).unwrap_or(0), cursor)
+    });
+    Window { limit, cursor }
+}
+
+/// Whether a filter asks for something that only the agent's workspace can tell.
+pub fn looks_further(filter: Option<&FetchAgentsRequestMessageFilter>) -> bool {
+    filter.is_some_and(|filter| filter.query.is_some() || filter.project_keys.is_some())
+}
+
+/// How well an agent fits the names and projects that a client looks for. `None` if it does not.
+pub fn closeness(
+    filter: Option<&FetchAgentsRequestMessageFilter>,
+    agent: &Agent,
+    workspace: Option<&Entry>,
+) -> Option<Closeness> {
+    let project = workspace.and_then(|entry| entry.project.as_ref());
+    let wanted = filter.and_then(|filter| filter.project_keys.as_ref());
+    let mut wanted = wanted
+        .into_iter()
+        .flatten()
+        .filter(|key| !key.trim().is_empty())
+        .peekable();
+    if wanted.peek().is_some()
+        && !wanted.any(|key| project.is_some_and(|one| one.project_id == *key))
+    {
+        return None;
+    }
+    let query = filter.and_then(|filter| filter.query.as_deref());
+    let Some(search) = query.and_then(Search::new) else {
+        return Some(Closeness::Word);
+    };
+    let model = agent.session.model.as_ref().or(agent.config.model.as_ref());
+    let model = model.map(|model| (model, format!("{}/{model}", agent.provider)));
+    let (model, whole) = model
+        .as_ref()
+        .map_or(("", ""), |(name, whole)| (name, whole));
+    let workspace = workspace.map(|entry| &entry.workspace);
+    search.closeness(&[
+        agent.title.as_deref().unwrap_or_default(),
+        &agent.id,
+        &agent.cwd,
+        workspace.map(Workspace::name).unwrap_or_default(),
+        workspace
+            .and_then(|workspace| workspace.branch.as_deref())
+            .unwrap_or_default(),
+        project.map(Project::name).unwrap_or_default(),
+        &agent.provider,
+        model,
+        whole,
+    ])
 }
 
 /// An agent in a list.
@@ -301,18 +353,26 @@ fn wanted(daemon: &Daemon, filter: &FetchAgentsRequestMessageFilter, agent: &Age
     };
     let labels = filter.labels.iter().flatten();
     let mut labels = labels.map(|(name, value)| (agent.labels.get(name), value));
-    let status = describe::agent(agent).status;
+    let described = describe::agent(agent);
+    let status = described.status;
+    let known = |option: Option<Option<String>>| {
+        let option = option.flatten().map(|option| option.trim().to_owned());
+        option.filter(|option| !option.is_empty())
+    };
+    let thinks = known(described.effective_thinking_option_id);
+    let place = filter.workspace_id.as_deref().map(str::trim);
     labels.all(|(has, value)| has.and_then(Value::as_str) == Some(value))
-        && filter
-            .workspace_id
-            .as_ref()
-            .is_none_or(|id| agent.workspace_id.as_ref() == Some(id))
+        && place
+            .filter(|id| !id.is_empty())
+            .is_none_or(|id| agent.workspace_id.as_deref() == Some(id))
+        && (filter.thinking_option_id.is_none()
+            || known(filter.thinking_option_id.clone()) == thinks)
         && filter.cwd.as_ref().is_none_or(within)
         && !(filter.exclude_subagents == Some(true) && agent.parent().is_some())
         && filter
             .statuses
             .as_ref()
-            .is_none_or(|statuses| statuses.contains(&status))
+            .is_none_or(|statuses| statuses.is_empty() || statuses.contains(&status))
         && filter
             .requires_attention
             .is_none_or(|asks| asks == agent.attention().is_some())

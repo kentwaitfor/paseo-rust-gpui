@@ -7,10 +7,12 @@ use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 
 use futures_util::future::join_all;
 use indexmap::IndexMap;
+use paseo_core::search::{Closeness, Search};
 use paseo_core::workspaces::{
     Folder, Project, ProjectError, Resident, Surroundings, Wishes, Workspace, WorkspaceKind,
     Workspaces,
 };
+use serde_json::{Map, Value};
 use tokio::sync::Mutex;
 
 use crate::adapters::git;
@@ -45,15 +47,99 @@ pub struct Filter {
     pub project: Option<String>,
     pub prefix: String,
     pub background: bool,
+    /// Only what works in this folder, as an absolute path.
+    pub within: Option<String>,
+    pub query: Option<Query>,
+}
+
+/// What a client looks for in the names of workspaces.
+#[derive(Debug, Clone)]
+pub struct Query {
+    pub text: String,
+    pub search: Search,
+}
+
+impl Query {
+    /// `None` if there is nothing to look for.
+    pub fn new(text: &str) -> Option<Self> {
+        Some(Self {
+            text: text.trim().to_owned(),
+            search: Search::new(text)?,
+        })
+    }
 }
 
 impl Filter {
-    pub fn fits(&self, workspace: &Workspace) -> bool {
-        let project = &self.project;
-        (self.background || !workspace.background)
-            && workspace.workspace_id.starts_with(&self.prefix)
-            && (project.is_none() || workspace.project_id == *project)
+    pub fn fits(&self, entry: &Entry) -> bool {
+        self.closeness(entry).is_some()
     }
+
+    /// How well a workspace fits, or `None` if the client does not want it.
+    pub fn closeness(&self, entry: &Entry) -> Option<Closeness> {
+        let workspace = &entry.workspace;
+        let id = &workspace.workspace_id;
+        // A client that names a hidden workspace wants to see it.
+        let named = self.query.as_ref().is_some_and(|query| query.text == *id);
+        let project = &self.project;
+        let within = |folder: &String| Path::new(&workspace.cwd).starts_with(folder);
+        let wanted = (self.background || !workspace.background || named)
+            && id.starts_with(&self.prefix)
+            && (project.is_none() || workspace.project_id == *project)
+            && self.within.as_ref().is_none_or(within);
+        if !wanted {
+            return None;
+        }
+        let Some(query) = &self.query else {
+            return Some(Closeness::Word);
+        };
+        let git = entry.git.as_ref().and_then(|git| git.branch.as_deref());
+        let project = entry.project.as_ref().map(Project::name);
+        let labels = workspace.extra.get("labels").and_then(Value::as_array);
+        let mut names = vec![
+            workspace.name(),
+            git.or(workspace.branch.as_deref()).unwrap_or_default(),
+            project.unwrap_or_default(),
+            workspace.project_id.as_deref().unwrap_or_default(),
+            &workspace.cwd,
+            id,
+        ];
+        names.extend(labels.into_iter().flatten().filter_map(Value::as_str));
+        let facts = facts(&workspace.metadata);
+        names.extend(facts.iter().map(String::as_str));
+        query.search.closeness(&names)
+    }
+}
+
+/// The first values of the notes that others keep on a workspace, issues before all else.
+fn facts(notes: &Map<String, Value>) -> Vec<String> {
+    const MOST: usize = 64;
+    fn collect(value: &Value, depth: u8, facts: &mut Vec<String>) {
+        if facts.len() >= MOST {
+            return;
+        }
+        match value {
+            Value::Null => {}
+            Value::Array(values) if depth < 2 => {
+                values.iter().for_each(|one| collect(one, depth + 1, facts));
+            }
+            Value::Object(values) if depth < 2 => {
+                values
+                    .values()
+                    .for_each(|one| collect(one, depth + 1, facts));
+            }
+            Value::Array(_) | Value::Object(_) => {}
+            Value::String(text) if text.trim().is_empty() => {}
+            Value::String(text) => facts.push(text.trim().to_owned()),
+            Value::Number(_) | Value::Bool(_) => facts.push(value.to_string()),
+        }
+    }
+    let mut facts = vec![];
+    let others = notes.iter().filter(|(name, _)| *name != "issues");
+    let ordered = notes.get("issues").into_iter();
+    for value in ordered.chain(others.map(|(_, value)| value)) {
+        collect(value, 0, &mut facts);
+    }
+    facts
 }
 
 /// A workspace with its project, as they are now.
@@ -397,29 +483,33 @@ impl Directory {
         self.entry(&*self.known.lock().await, id)
     }
 
-    /// Workspaces that pass the filter, the newest first, and how many passed. Their repositories
-    /// are read afterwards, so that a list never waits for Git.
-    pub async fn list(&self, filter: &Filter, limit: usize) -> (Vec<Entry>, usize) {
+    /// Workspaces that pass the filter, the newest first.
+    pub async fn list(&self, filter: &Filter) -> Vec<Entry> {
         let known = self.known.lock().await;
-        let mut found = known.listed(filter.background);
-        found.retain(|workspace| filter.fits(workspace));
-        let total = found.len();
-        found.truncate(limit);
-        let entries = found
-            .iter()
-            .filter_map(|workspace| self.entry(&known, &workspace.workspace_id))
-            .collect();
-        let shown: Vec<_> = found.into_iter().cloned().collect();
+        let listed = known.listed(true).into_iter();
+        listed
+            .map(|workspace| self.entry_of(&known, workspace))
+            .filter(|entry| filter.fits(entry))
+            .collect()
+    }
+
+    /// Reads the repositories of workspaces that a client got. This happens afterwards, so that a
+    /// list never waits for Git.
+    pub fn look_at(&self, shown: Vec<Workspace>) {
         let repositories = Arc::clone(&self.repositories);
         tokio::spawn(async move { repositories.read_all(&shown).await });
-        (entries, total)
     }
 
     fn entry(&self, known: &Workspaces, id: &str) -> Option<Entry> {
         let mut workspaces = known.workspaces.iter();
         let workspace = workspaces.find(|workspace| workspace.workspace_id == id)?;
+        Some(self.entry_of(known, workspace))
+    }
+
+    fn entry_of(&self, known: &Workspaces, workspace: &Workspace) -> Entry {
+        let id = &workspace.workspace_id;
         let project = workspace.project_id.as_deref();
-        Some(Entry {
+        Entry {
             workspace: workspace.clone(),
             project: project.and_then(|id| known.project(id)).cloned(),
             git: self.repositories.seen().get(id).cloned(),
@@ -429,7 +519,7 @@ impl Directory {
                 let archiving = archiving.unwrap_or_else(PoisonError::into_inner);
                 archiving.get(id).cloned()
             },
-        })
+        }
     }
 
     /// The daemon's own folder.
@@ -508,9 +598,8 @@ mod tests {
         assert!(cwd.ends_with("/plain"), "{cwd}");
         let (again, _) = load(&base);
         let all = Filter::default();
-        let (listed, total) = again.list(&all, 10).await;
-        assert_eq!((total, &listed[0].workspace), (1, &first.workspace));
-        assert_eq!(again.list(&all, 0).await.0.len(), 0);
+        let listed = again.list(&all).await;
+        assert_eq!((listed.len(), &listed[0].workspace), (1, &first.workspace));
         let missing = again.open("~/missing").await;
         assert!(matches!(missing, Err(OpenError::NotFound(path)) if path.ends_with("/missing")));
     }
@@ -527,14 +616,19 @@ mod tests {
         let id = id.workspace.workspace_id;
 
         let (again, mut heard) = load(&base);
-        let (listed, _) = again.list(&Filter::default(), 10).await;
-        assert_eq!(listed[0].git, None);
+        let show = async || {
+            let listed = again.list(&Filter::default()).await;
+            let shown = listed.iter().map(|entry| entry.workspace.clone());
+            again.look_at(shown.collect());
+            listed
+        };
+        assert_eq!(show().await[0].git, None);
         assert_eq!(heard.recv().await, Some(Update::Workspace(id.clone())));
         let git = again.find(&id).await.unwrap().git.unwrap();
         assert_eq!((git.branch.as_deref(), git.dirty), (Some("work"), false));
 
         std::fs::write(base.0.join("repo/new"), "").unwrap();
-        again.list(&Filter::default(), 10).await;
+        show().await;
         heard.recv().await.unwrap();
         assert!(again.find(&id).await.unwrap().git.unwrap().dirty);
     }

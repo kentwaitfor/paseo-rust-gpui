@@ -455,6 +455,11 @@ impl Outbox {
         };
         let placed = daemon.workspaces.has(place).await;
         let entry = agent_requests::entry(daemon, agent).await;
+        let workspace = match place {
+            Some(id) => daemon.workspaces.find(id).await,
+            None => None,
+        };
+        let workspace = workspace.as_ref();
         // The numbered list has the agent as it is now, which can be newer than this update.
         let (numbered, seq) = match counted {
             true => daemon.lists.agent(daemon, &agent.id).await,
@@ -470,7 +475,9 @@ impl Outbox {
                 }
             } else {
                 let filter = one.filter.as_ref();
-                if seen && placed && agent_requests::fits(daemon, filter, agent) {
+                let fits = agent_requests::fits(daemon, filter, agent)
+                    && agent_requests::closeness(filter, agent, workspace).is_some();
+                if seen && placed && fits {
                     Some(one.upsert(entry.clone(), None))
                 } else {
                     one.remove(&agent.id, None)
@@ -545,7 +552,7 @@ impl Outbox {
             return messages;
         };
         for wanted in &mut self.wanted().workspaces {
-            if !wanted.filter.fits(&entry.workspace) || wanted.told.get(id) == Some(&described) {
+            if !wanted.filter.fits(&entry) || wanted.told.get(id) == Some(&described) {
                 continue;
             }
             wanted.told.insert(id.to_owned(), described.clone());

@@ -163,7 +163,7 @@ impl Lists {
         let Some(entry) = entry.filter(|entry| entry.active) else {
             return (None, number(workspaces.remove(id)));
         };
-        let workspace = describe::listed(entry, &daemon.agents.all(false).await);
+        let workspace = describe::listed(entry, &daemon.agents.all(true).await);
         let seq = workspaces.set(id, workspace.clone());
         (Some(workspace), number(seq))
     }
@@ -289,7 +289,7 @@ pub async fn answer(
         List::Workspaces(request) => {
             let wanted = request.subscribe.as_ref();
             let id = subscription(wanted.map(|wanted| wanted.subscription_id.as_ref()));
-            let filter = requests::wanted(&request);
+            let filter = requests::wanted(daemon, &request);
             let count = request.sync.as_ref();
             let count = count.map(|_| daemon.lists.count(reach(&filter)));
             let (found, held) = match request.sync.clone() {
@@ -443,12 +443,13 @@ async fn workspaces(
         background: true,
         ..Filter::default()
     };
-    let (found, _) = daemon.workspaces.list(&everything, usize::MAX).await;
-    let agents = daemon.agents.all(false).await;
-    let held = found.iter().map(|entry| &entry.workspace);
-    let held = held.filter(|workspace| filter.fits(workspace));
+    let found = daemon.workspaces.list(&everything).await;
+    let shown = found.iter().map(|entry| entry.workspace.clone());
+    daemon.workspaces.look_at(shown.collect());
+    let agents = daemon.agents.all(true).await;
+    let held = found.iter().filter(|entry| filter.fits(entry));
     let held = held
-        .map(|workspace| workspace.workspace_id.clone())
+        .map(|entry| entry.workspace.workspace_id.clone())
         .collect();
     let found = found.into_iter().map(|entry| {
         let workspace = describe::listed(entry, &agents);

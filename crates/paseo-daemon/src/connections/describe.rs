@@ -101,7 +101,8 @@ fn place(workspace: &Workspace, project: &Project) -> ProjectPlacementPayload {
     }
 }
 
-/// A workspace in a list, which also says what its agents are doing.
+/// A workspace in a list, which also says what its agents are doing. `agents` has the archived
+/// ones too, because the user wrote to them as well.
 pub fn listed(entry: Entry, agents: &[Agent]) -> CreationSnapshotWorkspace {
     let mut described = workspace(entry);
     let own = agents
@@ -109,6 +110,11 @@ pub fn listed(entry: Entry, agents: &[Agent]) -> CreationSnapshotWorkspace {
         .filter(|agent| agent.workspace_id.as_ref() == Some(&described.id))
         // The others report to whoever started them, not to the user.
         .filter(|agent| agent.visibility == Visibility::Shown);
+    let last_message = own
+        .clone()
+        .filter_map(|agent| agent.last_user_message_at.clone());
+    let last_message = last_message.max();
+    let own = own.filter(|agent| agent.archived_at.is_none());
     let standing = own.clone().map(Agent::standing).min();
     let since = own
         .clone()
@@ -127,9 +133,8 @@ pub fn listed(entry: Entry, agents: &[Agent]) -> CreationSnapshotWorkspace {
         Some(since) => Some(Some(since.to_owned())),
         None => Some(described.created_at.clone()),
     };
-    let waits_for: usize = own.clone().map(Agent::waits_for).sum();
-    let last_message = own.filter_map(|agent| agent.last_user_message_at.clone());
-    described.last_user_message_at = Some(last_message.max());
+    let waits_for: usize = own.map(Agent::waits_for).sum();
+    described.last_user_message_at = Some(last_message);
     described.waiting_on = i64::try_from(waits_for).ok();
     described.heartbeat_count = Some(0);
     described
