@@ -200,6 +200,7 @@ async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[
   const command = commandIn(prompt);
   let outcome: "done" | "stopped" = "done";
   if (prompt.includes("HOLD_CHILD")) outcome = await turn.stopped;
+  else if (prompt === "SAY_WHAT_THE_TEST_SAYS") return sayWhatTheTestSays(thread, turn);
   else if (command) outcome = await runCommand(thread, turn, command);
   else if (prompt.startsWith("SCREENSHOT ")) showScreenshot(about, Number(prompt.slice("SCREENSHOT ".length)));
   if (outcome === "done") say(about, replyTo(prompt, earlier));
@@ -207,6 +208,23 @@ async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[
   thread.turn = null;
   const status = outcome === "done" ? "completed" : "interrupted";
   notify("turn/completed", { threadId: thread.id, turn: shown(turn, status) });
+}
+
+/** One message that grows whenever the test adds to it, until the turn is stopped. See support/codex-stand-in.ts. */
+async function sayWhatTheTestSays(thread: Thread, turn: Turn): Promise<void> {
+  const about = { threadId: thread.id, turnId: turn.id };
+  const itemId = `msg_${randomUUID()}`;
+  notify("item/started", { ...about, item: { type: "agentMessage", id: itemId, text: "" } });
+  let stopped = false;
+  void turn.stopped.then(() => (stopped = true));
+  for (let part = 0; !stopped; await new Promise((resolve) => setTimeout(resolve, 20))) {
+    const file = path.join(HOME, "stand-in-say", String(part));
+    if (!existsSync(file)) continue;
+    notify("item/agentMessage/delta", { ...about, itemId, delta: readFileSync(file, "utf8") });
+    part += 1;
+  }
+  thread.turn = null;
+  notify("turn/completed", { threadId: thread.id, turn: shown(turn, "interrupted") });
 }
 
 /** Asks first if the command writes a file, unless the daemon said never to ask. */
