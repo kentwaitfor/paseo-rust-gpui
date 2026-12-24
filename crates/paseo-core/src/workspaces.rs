@@ -78,6 +78,9 @@ impl Project {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
+    /// The workspace of the agent that made this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_workspace_id: Option<String>,
     pub workspace_id: String,
     pub project_id: Option<String>,
     pub cwd: String,
@@ -228,15 +231,22 @@ pub struct Wishes {
     /// Without one, the project at the folder, or a new one.
     pub project: Option<String>,
     pub metadata: Map<String, Value>,
-    pub background: bool,
+    /// Without a choice, as in the workspace that it is made from.
+    pub background: Option<bool>,
+    /// The workspace of the agent that asks for this one.
+    pub parent: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ProjectError {
+pub enum CreateError {
     #[error("Unknown project: {0}")]
-    Unknown(String),
+    UnknownProject(String),
     #[error("Project is archived: {0}")]
-    Archived(String),
+    ArchivedProject(String),
+    #[error("Caller workspace {0} not found")]
+    NoParent(String),
+    #[error("A workspace cannot be its own parent")]
+    OwnParent,
 }
 
 impl Workspaces {
@@ -360,13 +370,14 @@ impl Workspaces {
         &mut self,
         folder: &Folder,
         around: &Surroundings,
-        wishes: Wishes,
-    ) -> Result<String, ProjectError> {
+        mut wishes: Wishes,
+    ) -> Result<String, CreateError> {
+        self.decide_background(&mut wishes)?;
         let project_id = match &wishes.project {
             Some(id) => match self.project(id) {
-                None => return Err(ProjectError::Unknown(id.clone())),
+                None => return Err(CreateError::UnknownProject(id.clone())),
                 Some(project) if project.archived_at.is_some() => {
-                    return Err(ProjectError::Archived(id.clone()));
+                    return Err(CreateError::ArchivedProject(id.clone()));
                 }
                 Some(_) => Some(id.clone()),
             },
@@ -375,14 +386,30 @@ impl Workspaces {
         Ok(self.add(folder, project_id, around, wishes))
     }
 
+    /// A workspace that an agent asks for is hidden if the agent's own is, without another choice.
+    fn decide_background(&self, wishes: &mut Wishes) -> Result<(), CreateError> {
+        let Some(parent) = &wishes.parent else {
+            return Ok(());
+        };
+        if wishes.id.as_ref() == Some(parent) {
+            return Err(CreateError::OwnParent);
+        }
+        let mut known = self.workspaces.iter();
+        let found = known.find(|one| one.workspace_id == *parent);
+        let found = found.ok_or_else(|| CreateError::NoParent(parent.clone()))?;
+        wishes.background.get_or_insert(found.background);
+        Ok(())
+    }
+
     /// Makes a workspace without a project, at a folder that was made for it. Returns its id.
     pub fn create_managed(
         &mut self,
         folder: &Folder,
         around: &Surroundings,
-        wishes: Wishes,
-    ) -> String {
-        self.add(folder, None, around, wishes)
+        mut wishes: Wishes,
+    ) -> Result<String, CreateError> {
+        self.decide_background(&mut wishes)?;
+        Ok(self.add(folder, None, around, wishes))
     }
 
     fn add(
@@ -401,6 +428,7 @@ impl Workspaces {
             None => last_part(folder.path),
         };
         let workspace = Workspace {
+            parent_workspace_id: wishes.parent,
             workspace_id: wishes.id.unwrap_or_else(new_id),
             project_id,
             cwd: folder.path.into(),
@@ -419,7 +447,7 @@ impl Workspaces {
             auto_archived_change_request_url: None,
             pinned_at: None,
             metadata: wishes.metadata,
-            background: wishes.background,
+            background: wishes.background == Some(true),
             extra: Map::new(),
         };
         let id = workspace.workspace_id.clone();
@@ -609,7 +637,7 @@ mod tests {
         assert_eq!(second.project_id, first.project_id);
         assert_eq!(second.name(), "Second");
         let unknown = known.create(&folder, &around, wishes(Some("prj_x")));
-        assert_eq!(unknown, Err(ProjectError::Unknown("prj_x".into())));
+        assert_eq!(unknown, Err(CreateError::UnknownProject("prj_x".into())));
         assert_eq!(known.workspaces.len(), 2);
     }
 

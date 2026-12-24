@@ -9,7 +9,7 @@ use futures_util::future::join_all;
 use indexmap::IndexMap;
 use paseo_core::search::{Closeness, Search};
 use paseo_core::workspaces::{
-    Checkout, Folder, Managed, Project, ProjectError, Resident, Surroundings, Wishes, Workspace,
+    Checkout, CreateError, Folder, Managed, Project, Resident, Surroundings, Wishes, Workspace,
     WorkspaceKind, Workspaces,
 };
 use serde_json::{Map, Value};
@@ -196,7 +196,7 @@ pub enum OpenError {
     #[error("Opening a projectless workspace requires a newer client")]
     NeedsNewer,
     #[error("{0}")]
-    Project(#[from] ProjectError),
+    Create(#[from] CreateError),
     #[error("Failed to save the workspace: {0}")]
     Save(#[from] io::Error),
 }
@@ -295,7 +295,7 @@ impl Directory {
         wishes.id = Some(id);
         let text = path.to_string_lossy();
         let made = self.change(&text, |known, folder, around| {
-            Ok(known.create_managed(folder, around, wishes))
+            Ok(known.create_managed(folder, around, wishes)?)
         });
         let made = made.await;
         if made.is_err() && !was_there {

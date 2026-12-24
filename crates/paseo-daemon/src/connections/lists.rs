@@ -873,7 +873,7 @@ pub(super) mod tests {
         let daemon = daemon(&folder).await;
         let cwd = folder.0.to_string_lossy().into_owned();
         let wishes = Wishes {
-            background: true,
+            background: Some(true),
             ..Wishes::default()
         };
         let workspace = daemon.workspaces.create(&cwd, wishes).await.unwrap();

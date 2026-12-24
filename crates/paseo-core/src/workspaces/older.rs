@@ -96,6 +96,7 @@ impl Workspaces {
             pinned_at: None,
             metadata: Map::new(),
             background: false,
+            parent_workspace_id: None,
             extra: Map::new(),
         };
         let mut known = self.workspaces.iter_mut();
