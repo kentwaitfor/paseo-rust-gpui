@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::timeline::McpTool;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RequestKind {
@@ -19,6 +21,9 @@ pub struct Request {
     pub id: String,
     pub provider: String,
     pub name: String,
+    /// The tool of an MCP server that it is about, if it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<McpTool>,
     pub kind: RequestKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,

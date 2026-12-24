@@ -2,6 +2,7 @@
 
 mod catalog;
 mod permissions;
+mod settings;
 mod standing;
 
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,7 @@ use serde_json::{Map, Value};
 
 pub use catalog::{About, Catalog, Model, Thinking};
 pub use permissions::{Action, Answer, Request, RequestKind};
+pub use settings::{Choice, Setting};
 pub use standing::Standing;
 
 /// What the user chose when creating the agent.
@@ -55,6 +57,8 @@ pub struct Mode {
     pub icon: Option<String>,
     pub color_tier: Option<String>,
     pub permission_tier: Option<String>,
+    /// The agent never asks, so nobody has to watch it.
+    pub unattended: bool,
 }
 
 /// What a provider can do.
@@ -70,6 +74,8 @@ pub struct Capabilities {
     pub rewind_conversation: bool,
     pub rewind_files: bool,
     pub rewind_both: bool,
+    /// Whether instructions can be added to the provider's own.
+    pub added_instructions: Option<bool>,
 }
 
 /// Tokens and money, as far as the provider says.
@@ -93,16 +99,32 @@ pub struct Usage {
 /// The provider's own conversation behind an agent.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Session {
+    /// Empty until the provider can go back to the conversation.
     pub id: String,
     pub model: Option<String>,
     pub mode: Option<String>,
+    /// How hard the model thinks, if the provider says.
+    pub thinking: Option<String>,
     pub modes: Vec<Mode>,
     pub capabilities: Capabilities,
+    /// What the user can set besides the model and the mode. The values are among
+    /// [`Config::provider_options`].
+    pub settings: Vec<Setting>,
+    /// Facts that only this provider has.
+    pub facts: Map<String, Value>,
     /// Names whose account the usage counts against.
     pub usage_scope: Option<String>,
     /// The provider's own name for the conversation, if it is not `id`.
     pub native_handle: Option<Value>,
     /// What the provider needs to open the conversation again.
+    pub metadata: Map<String, Value>,
+}
+
+/// What a provider needs to go back to a conversation. See [`Session`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Saved {
+    pub id: String,
+    pub native_handle: Option<Value>,
     pub metadata: Map<String, Value>,
 }
 
@@ -115,9 +137,17 @@ pub struct Turn {
 /// How a turn ended.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
-    Completed { usage: Option<Usage> },
-    Failed { error: String },
-    Canceled { reason: String },
+    Completed {
+        usage: Option<Usage>,
+    },
+    Failed {
+        error: String,
+        /// The provider's own name for the kind of error.
+        code: Option<String>,
+    },
+    Canceled {
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -177,6 +207,15 @@ const LONGEST_TITLE: usize = 60;
 pub struct Busy;
 
 impl Agent {
+    /// Names an agent that has no name after its first message. `false` if nothing changes.
+    pub fn name_after(&mut self, message: &str) -> bool {
+        if self.title.is_some() || self.last_user_message_at.is_some() {
+            return false;
+        }
+        self.title = title_from(message);
+        self.title.is_some()
+    }
+
     pub fn new(plan: Plan, session: Session, now: &str) -> Self {
         Self {
             id: plan.id,
@@ -226,6 +265,13 @@ impl Agent {
         self.session = session;
         self.status = Status::Initializing;
         self.updated_at = now.into();
+    }
+
+    /// Notes where the provider keeps the conversation, now that it can go back to it.
+    pub fn saved_as(&mut self, saved: Saved) {
+        self.session.id = saved.id;
+        self.session.native_handle = saved.native_handle;
+        self.session.metadata = saved.metadata;
     }
 
     /// The last turn that ended.
@@ -332,7 +378,7 @@ impl Agent {
                 Reason::Finished
             }
             Outcome::Canceled { .. } => Reason::Finished,
-            Outcome::Failed { error } => {
+            Outcome::Failed { error, .. } => {
                 self.last_error = Some(error.clone());
                 Reason::Error
             }
@@ -407,7 +453,8 @@ mod tests {
         assert!(!agent.end(
             "t0",
             &Outcome::Failed {
-                error: "late".into()
+                error: "late".into(),
+                code: None,
             },
             "3"
         ));
@@ -418,7 +465,14 @@ mod tests {
     fn a_failed_agent_can_be_tried_again() {
         let mut agent = agent();
         agent.start("t1".into(), "2").unwrap();
-        agent.end("t1", &Outcome::Failed { error: "no".into() }, "3");
+        agent.end(
+            "t1",
+            &Outcome::Failed {
+                error: "no".into(),
+                code: None,
+            },
+            "3",
+        );
         assert_eq!(
             (agent.status(), agent.last_error.as_deref()),
             (Status::Error, Some("no"))
@@ -495,7 +549,14 @@ mod tests {
         let mut runs = agent();
         runs.start("t".into(), "2").unwrap();
         let mut failed = runs.clone();
-        failed.end("t", &Outcome::Failed { error: "e".into() }, "3");
+        failed.end(
+            "t",
+            &Outcome::Failed {
+                error: "e".into(),
+                code: None,
+            },
+            "3",
+        );
         assert_eq!(quiet.standing(), Standing::Done);
         assert_eq!(runs.standing(), Standing::Running);
         assert_eq!(failed.standing(), Standing::Failed);

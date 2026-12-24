@@ -1,0 +1,756 @@
+//! What a Codex server says during a conversation, turned into events, and what the user's answers
+//! mean to it. Nothing here talks to the server.
+
+use std::collections::{HashMap, HashSet};
+
+use paseo_core::agents::{Answer, Outcome, Saved, Usage};
+use paseo_core::timeline::{Item, Task, ToolCall, ToolStatus};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::items;
+use super::requests::{Kind, Pending};
+use crate::providers::{Event, What};
+
+pub struct Conversation {
+    /// Codex's name for the conversation, which it calls a thread.
+    thread: String,
+    cwd: String,
+    /// Sent once Codex wrote the conversation down, which it does with the first turn.
+    unsaved: Option<Saved>,
+    plans_only: bool,
+    turn: Option<Turn>,
+    /// The turn before, whose last events may still arrive.
+    over: Option<Turn>,
+    usage: Option<Usage>,
+    pending: Vec<Pending>,
+    warnings: HashSet<String>,
+}
+
+#[derive(Default)]
+struct Turn {
+    id: String,
+    /// Codex's own name for it, once known.
+    native: Option<String>,
+    stopping: bool,
+    /// The text of each message and thought that arrived in pieces.
+    streamed: HashMap<String, String>,
+    /// What each tool call does, for the question whether it may.
+    details: HashMap<String, Value>,
+    /// Calls that the user refused, with the reason that the user gave.
+    refused: HashMap<String, Value>,
+    /// The process of each command that runs, by its call.
+    processes: HashMap<String, String>,
+    /// The tool calls that ended.
+    ended: HashSet<String>,
+    retry: Option<Retry>,
+}
+
+/// Codex lost its model for a moment. One line shows the latest try.
+struct Retry {
+    call: String,
+    message: String,
+    details: Option<String>,
+}
+
+/// What the server gets back at once.
+#[derive(Debug, PartialEq)]
+pub enum Response {
+    /// The user has to answer first.
+    Later,
+    Now(Value),
+    /// This daemon does not know the question.
+    Refusal,
+}
+
+impl Conversation {
+    pub fn new(thread: String, cwd: String, unsaved: Option<Saved>, plans_only: bool) -> Self {
+        Self {
+            thread,
+            cwd,
+            unsaved,
+            plans_only,
+            turn: None,
+            over: None,
+            usage: None,
+            pending: vec![],
+            warnings: HashSet::new(),
+        }
+    }
+
+    /// The events of a new turn belong to `turn` from now on.
+    pub fn begin(&mut self, turn: &str) {
+        self.turn = Some(Turn {
+            id: turn.into(),
+            ..Turn::default()
+        });
+    }
+
+    /// The turn did not start after all.
+    pub fn abandon(&mut self, turn: &str) {
+        self.turn.take_if(|current| current.id == turn);
+    }
+
+    pub fn native_turn(&self, turn: &str) -> Option<String> {
+        let current = self.turn.as_ref().filter(|current| current.id == turn)?;
+        current.native.clone()
+    }
+
+    /// Codex answered the start of `turn` with its own name for it.
+    pub fn identify(&mut self, turn: &str, native: &str) {
+        if let Some(current) = &mut self.turn
+            && current.id == turn
+            && current.native.is_none()
+        {
+            current.native = Some(native.into());
+        }
+    }
+
+    /// Notes that the user wants the turn to stop.
+    pub fn stopping(&mut self, turn: &str) {
+        if let Some(current) = &mut self.turn
+            && current.id == turn
+        {
+            current.stopping = true;
+        }
+    }
+
+    pub fn is_stopping(&self, turn: &str) -> bool {
+        let current = self.turn.as_ref().filter(|current| current.id == turn);
+        current.is_some_and(|current| current.stopping)
+    }
+
+    /// The commands that the turn runs now. Codex leaves them running when the turn stops.
+    pub fn processes(&self, turn: &str) -> Vec<String> {
+        let current = self.turn.iter().filter(|current| current.id == turn);
+        let processes = current.flat_map(|current| current.processes.values().cloned());
+        processes.collect()
+    }
+
+    pub fn notice(&mut self, method: &str, params: &Value) -> Vec<Event> {
+        let thread = params["threadId"].as_str();
+        if thread.is_some_and(|thread| thread != self.thread) {
+            // Another agent that this one started. Its work is not part of this conversation.
+            return vec![];
+        }
+        if method == "thread/tokenUsage/updated" {
+            // This also arrives when an old conversation is opened again.
+            let usage = usage(&params["tokenUsage"]);
+            self.usage = Some(usage);
+            let turn = self.turn.as_ref().map(|turn| turn.id.clone());
+            return vec![Event {
+                turn: turn.unwrap_or_default(),
+                what: What::Used(usage),
+            }];
+        }
+        if method == "serverRequest/resolved" {
+            return self.withdrawn(&params["requestId"]);
+        }
+        if method == "turn/started" {
+            return self.turn_started(&params["turn"]);
+        }
+        let native = params["turnId"].as_str().or(params["turn"]["id"].as_str());
+        if native.is_some()
+            && let Some(over) = self.over.as_mut().filter(|over| over.is(native))
+        {
+            // A command that was stopped with its turn ends a moment after it.
+            let ended = method == "item/completed" && over.runs(&params["item"]);
+            let last = ended.then(|| over.item(&params["item"], false, &self.cwd));
+            return events(&over.id, last.flatten().map(What::Item));
+        }
+        let Some(turn) = &mut self.turn else {
+            return vec![];
+        };
+        if native.is_some() && native != turn.native.as_deref() {
+            return vec![];
+        }
+        let item = &params["item"];
+        let mut out = vec![];
+        match method {
+            "item/agentMessage/delta" | "item/reasoning/summaryTextDelta" => {
+                turn.resumed(&mut out);
+                let (id, delta) = (&params["itemId"], &params["delta"]);
+                if let (Some(id), Some(delta)) = (id.as_str(), delta.as_str()) {
+                    let message = method == "item/agentMessage/delta";
+                    out.extend(turn.piece(id, delta, message).map(What::Item));
+                }
+            }
+            "item/started" | "item/completed" => {
+                turn.resumed(&mut out);
+                let started = method == "item/started";
+                out.extend(turn.item(item, started, &self.cwd).map(What::Item));
+            }
+            "turn/plan/updated" if !self.plans_only => {
+                let items = params["plan"].as_array().into_iter().flatten();
+                let items = items.enumerate().map(task).collect();
+                out.push(What::Item(Item::Todo { items }));
+            }
+            "error" if params["willRetry"] == true => {
+                let retry = Retry {
+                    call: match turn.retry.take() {
+                        Some(before) => before.call,
+                        None => format!("codex-retry:{}", Uuid::new_v4()),
+                    },
+                    message: text(&params["error"]["message"]).unwrap_or_default(),
+                    details: text(&params["error"]["additionalDetails"]),
+                };
+                out.push(retry.line(ToolStatus::Running, None));
+                turn.retry = Some(retry);
+            }
+            "warning" => {
+                let message = text(&params["message"]).unwrap_or_default();
+                if self.warnings.insert(message.clone()) {
+                    let notification =
+                        json!({ "type": "notification", "level": "warning", "message": message });
+                    let fields = notification.as_object().cloned().unwrap_or_default();
+                    out.push(What::Item(Item::Other(fields)));
+                }
+            }
+            "turn/completed" => return self.turn_ended(&params["turn"]),
+            _ => tracing::trace!(method, "Codex said more than a conversation shows"),
+        }
+        let turn = turn.id.clone();
+        events(&turn, out)
+    }
+
+    fn turn_started(&mut self, started: &Value) -> Vec<Event> {
+        let native = started["id"].as_str();
+        let Some(turn) = &mut self.turn else {
+            return vec![];
+        };
+        let known = turn.native.as_deref();
+        if native.is_none()
+            || self.over.as_ref().is_some_and(|over| over.is(native))
+            || known.is_some_and(|k| Some(k) != native)
+        {
+            return vec![];
+        }
+        turn.native = native.map(str::to_owned);
+        let id = turn.id.clone();
+        events(&id, self.unsaved.take().map(What::Saved))
+    }
+
+    fn turn_ended(&mut self, ended: &Value) -> Vec<Event> {
+        let failed = ended["status"] == "failed";
+        let outcome = if failed {
+            let error = &ended["error"];
+            let kind = &error["codexErrorInfo"];
+            let only = |kinds: &serde_json::Map<String, Value>| match kinds.keys().next() {
+                Some(kind) if kinds.len() == 1 => Some(kind.clone()),
+                _ => None,
+            };
+            Outcome::Failed {
+                error: text(&error["message"]).unwrap_or_else(|| "Codex turn failed".into()),
+                code: text(kind).or_else(|| only(kind.as_object()?)),
+            }
+        } else if ended["status"] == "interrupted" {
+            Outcome::Canceled {
+                reason: "interrupted".into(),
+            }
+        } else {
+            Outcome::Completed { usage: self.usage }
+        };
+        self.end(outcome)
+    }
+
+    /// The server is gone.
+    pub fn lost(&mut self, why: &str) -> Vec<Event> {
+        self.end(Outcome::Failed {
+            error: why.into(),
+            code: None,
+        })
+    }
+
+    fn end(&mut self, outcome: Outcome) -> Vec<Event> {
+        let Some(mut turn) = self.turn.take() else {
+            return vec![];
+        };
+        let mut out = vec![];
+        for pending in self.pending.drain(..) {
+            out.push(pending.answered(Answer::too_late("Interrupted")));
+        }
+        if let Some(retry) = turn.retry.take() {
+            out.push(match &outcome {
+                Outcome::Completed { .. } => retry.line(ToolStatus::Completed, None),
+                Outcome::Failed { error, .. } => {
+                    retry.line(ToolStatus::Failed, Some(error.as_str().into()))
+                }
+                Outcome::Canceled { .. } => retry.line(ToolStatus::Canceled, None),
+            });
+        }
+        out.push(What::Ended(outcome));
+        let out = events(&turn.id, out);
+        self.over = Some(turn);
+        out
+    }
+
+    /// The server waits for an answer.
+    pub fn request(&mut self, id: Value, method: &str, params: &Value) -> (Vec<Event>, Response) {
+        let Some(turn) = &self.turn else {
+            return (vec![], Response::Refusal);
+        };
+        let turn_id = turn.id.clone();
+        let detail = params["itemId"].as_str();
+        let detail = detail.and_then(|item| turn.details.get(item));
+        let pending = match method {
+            "item/commandExecution/requestApproval" => Pending::command(id, params, &self.cwd),
+            "item/fileChange/requestApproval" => Pending::files(id, params, detail),
+            "item/tool/requestUserInput" | "tool/requestUserInput" => Pending::question(id, params),
+            "mcpServer/elicitation/request" => match Pending::server(id, params) {
+                Some(pending) => Some(pending),
+                None => {
+                    let declined = json!({ "action": "decline", "content": null, "_meta": null });
+                    return (vec![], Response::Now(declined));
+                }
+            },
+            _ => None,
+        };
+        let Some(pending) = pending else {
+            tracing::warn!(
+                method,
+                "Codex asked something that this daemon does not know"
+            );
+            return (vec![], Response::Refusal);
+        };
+        let line = pending.line(ToolStatus::Running, None, None);
+        let line = line.map(|call| What::Item(call.into()));
+        let asked = What::Asked(Box::new(pending.request.clone()));
+        self.pending.push(pending);
+        let events = events(&turn_id, line.into_iter().chain([asked]));
+        (events, Response::Later)
+    }
+
+    /// Codex takes back a question.
+    fn withdrawn(&mut self, id: &Value) -> Vec<Event> {
+        let Some(turn) = self.turn.as_ref().filter(|turn| !turn.stopping) else {
+            // The end of the turn clears them all.
+            return vec![];
+        };
+        let known = self.pending.iter().position(|pending| pending.id == *id);
+        let gone = known.map(|at| self.pending.remove(at));
+        let answered = gone.map(|gone| gone.answered(Answer::too_late("Interrupted")));
+        events(&turn.id, answered)
+    }
+
+    /// The requests that wait, the oldest first.
+    pub fn waiting(&self) -> Vec<String> {
+        let ids = self
+            .pending
+            .iter()
+            .map(|pending| pending.request.id.clone());
+        ids.collect()
+    }
+
+    /// The events for the user's answer, and what the server gets for it.
+    pub fn answer(&mut self, request: &str, answer: &Answer) -> Option<(Vec<Event>, Value, Value)> {
+        let turn = self.turn.as_mut()?;
+        let mut waiting = self.pending.iter();
+        let at = waiting.position(|pending| pending.request.id == request)?;
+        let pending = self.pending.remove(at);
+        let (reply, line) = pending.reply(answer);
+        if let (Kind::Command | Kind::Files, Some(call)) = (&pending.kind, &line) {
+            let reason = call.error.clone().unwrap_or_default();
+            turn.refused.insert(call.call_id.clone(), reason);
+        }
+        let line = line.map(|call| What::Item(call.into()));
+        let id = pending.id.clone();
+        let answered = pending.answered(answer.clone());
+        let events = events(&turn.id, line.into_iter().chain([answered]));
+        Some((events, id, reply))
+    }
+}
+
+impl Turn {
+    /// The model answers again after a lost connection.
+    fn resumed(&mut self, out: &mut Vec<What>) {
+        let retry = self.retry.take();
+        out.extend(retry.map(|retry| retry.line(ToolStatus::Completed, None)));
+    }
+
+    fn is(&self, native: Option<&str>) -> bool {
+        self.native.as_deref() == native
+    }
+
+    /// Whether the tool call started and did not end.
+    fn runs(&self, item: &Value) -> bool {
+        let id = item["id"].as_str();
+        id.is_some_and(|id| self.details.contains_key(id) && !self.ended.contains(id))
+    }
+
+    fn piece(&mut self, id: &str, delta: &str, message: bool) -> Option<Item> {
+        let streamed = self.streamed.entry(id.into()).or_default();
+        let held = message && streamed.trim().is_empty();
+        streamed.push_str(delta);
+        if !message {
+            let text = delta.into();
+            return Some(Item::Reasoning { text });
+        }
+        // A message must not begin with an empty bubble.
+        let text = if held { streamed.clone() } else { delta.into() };
+        (!text.trim().is_empty() || !held).then(|| Item::AssistantMessage {
+            text,
+            message_id: Some(id.into()),
+        })
+    }
+
+    fn item(&mut self, item: &Value, started: bool, cwd: &str) -> Option<Item> {
+        let id = item["id"].as_str()?;
+        match item["type"].as_str()? {
+            "agentMessage" if !started => {
+                let whole = item["text"].as_str().unwrap_or_default();
+                let streamed = self.streamed.remove(id).unwrap_or_default();
+                let streamed = Some(&*streamed).filter(|text| !text.trim().is_empty());
+                let text = missing(whole, streamed.unwrap_or_default())?;
+                Some(Item::AssistantMessage {
+                    text,
+                    message_id: Some(id.into()),
+                })
+            }
+            "reasoning" if !started => {
+                let lines = |name: &str| {
+                    let lines = item[name].as_array().into_iter().flatten();
+                    let lines: Vec<_> = lines.filter_map(Value::as_str).collect();
+                    lines.join("\n")
+                };
+                let summary = Some(lines("summary")).filter(|text| !text.is_empty());
+                let whole = summary.unwrap_or_else(|| lines("content"));
+                let streamed = self.streamed.remove(id).unwrap_or_default();
+                let text = missing(&whole, &streamed)?;
+                Some(Item::Reasoning { text })
+            }
+            "plan" if !started => {
+                let text = item["text"].as_str().unwrap_or_default().trim();
+                (!text.is_empty()).then(|| {
+                    Item::from(ToolCall {
+                        call_id: id.into(),
+                        name: "plan".into(),
+                        mcp: None,
+                        status: ToolStatus::Completed,
+                        error: None,
+                        detail: json!({ "type": "plan", "text": text }),
+                        metadata: None,
+                    })
+                })
+            }
+            "contextCompaction" => {
+                let status = if started { "loading" } else { "completed" };
+                let compaction = json!({ "type": "compaction", "status": status });
+                compaction.as_object().cloned().map(Item::Other)
+            }
+            _ => self.tool(id, item, started, cwd),
+        }
+    }
+
+    fn tool(&mut self, id: &str, item: &Value, started: bool, cwd: &str) -> Option<Item> {
+        let mut call = items::tool_call(item, cwd)?;
+        if started {
+            self.details.insert(id.into(), call.detail.clone());
+        } else {
+            self.ended.insert(id.into());
+        }
+        match text(&item["processId"]) {
+            Some(process) if started => drop(self.processes.insert(id.into(), process)),
+            _ if !started => drop(self.processes.remove(id)),
+            _ => {}
+        }
+        let refused = self.refused.get(id);
+        if let Some(reason) = refused.filter(|_| call.status == ToolStatus::Failed) {
+            call.error = Some(reason.clone());
+        }
+        Some(call.into())
+    }
+}
+
+impl Retry {
+    fn line(&self, status: ToolStatus, error: Option<Value>) -> What {
+        let label = match status {
+            ToolStatus::Completed => "Reconnected",
+            _ => &self.message,
+        };
+        let mut detail = json!({ "type": "plain_text", "label": label, "icon": "sparkles" });
+        if let Some(details) = &self.details {
+            detail["text"] = details.as_str().into();
+        }
+        let metadata = json!({ "synthetic": true, "source": "codex_stream_retry" });
+        What::Item(Item::from(ToolCall {
+            call_id: self.call.clone(),
+            name: "codex_retry".into(),
+            mcp: None,
+            status,
+            error,
+            detail,
+            metadata: metadata.as_object().cloned(),
+        }))
+    }
+}
+
+/// What the finished text has that did not arrive in pieces. A text that changed comes whole.
+fn missing(whole: &str, streamed: &str) -> Option<String> {
+    let rest = whole.strip_prefix(streamed).unwrap_or(whole);
+    (!rest.is_empty()).then(|| rest.to_owned())
+}
+
+fn task((at, step): (usize, &Value)) -> Task {
+    let status = match step["status"].as_str() {
+        Some("completed") => "completed",
+        Some("inProgress" | "in_progress") => "in_progress",
+        _ => "pending",
+    };
+    Task {
+        id: Some(at.to_string()),
+        text: text(&step["step"]).unwrap_or_default(),
+        status: Some(status.into()),
+        completed: status == "completed",
+    }
+}
+
+fn usage(tokens: &Value) -> Usage {
+    let last = &tokens["last"];
+    Usage {
+        input_tokens: last["inputTokens"].as_u64(),
+        cached_input_tokens: last["cachedInputTokens"].as_u64(),
+        output_tokens: last["outputTokens"].as_u64(),
+        total_cost_usd: None,
+        context_window_max_tokens: tokens["modelContextWindow"].as_u64(),
+        context_window_used_tokens: last["totalTokens"].as_u64(),
+    }
+}
+
+pub fn text(value: &Value) -> Option<String> {
+    let text = value.as_str().filter(|text| !text.is_empty());
+    text.map(str::to_owned)
+}
+
+fn events(turn: &str, what: impl IntoIterator<Item = What>) -> Vec<Event> {
+    let turn = || turn.to_owned();
+    let events = what.into_iter().map(|what| Event { turn: turn(), what });
+    events.collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use paseo_core::agents::RequestKind;
+
+    use super::*;
+
+    fn conversation() -> Conversation {
+        let saved = Saved {
+            id: "thread".into(),
+            ..Saved::default()
+        };
+        let mut conversation =
+            Conversation::new("thread".into(), "/work".into(), Some(saved), false);
+        conversation.begin("t1");
+        let started = json!({ "threadId": "thread", "turn": { "id": "n1" } });
+        let first = whats(conversation.notice("turn/started", &started));
+        assert!(matches!(&first[..], [What::Saved(saved)] if saved.id == "thread"));
+        conversation
+    }
+
+    fn whats(events: Vec<Event>) -> Vec<What> {
+        events.into_iter().map(|event| event.what).collect()
+    }
+
+    /// Adds the names of the conversation and the turn.
+    fn say(conversation: &mut Conversation, method: &str, mut params: Value) -> Vec<What> {
+        params["threadId"] = "thread".into();
+        params["turnId"] = "n1".into();
+        whats(conversation.notice(method, &params))
+    }
+
+    fn finish(conversation: &mut Conversation, turn: Value) -> Vec<What> {
+        let params = json!({ "threadId": "thread", "turn": turn });
+        whats(conversation.notice("turn/completed", &params))
+    }
+
+    fn message(text: &str) -> What {
+        What::Item(Item::AssistantMessage {
+            text: text.into(),
+            message_id: Some("m".into()),
+        })
+    }
+
+    fn run() -> Value {
+        json!({ "item": {
+            "type": "commandExecution", "id": "c", "command": "/bin/zsh -lc ls", "cwd": "/work",
+            "status": "inProgress", "processId": "77",
+        } })
+    }
+
+    fn ask(conversation: &mut Conversation) -> String {
+        let params = json!({
+            "threadId": "thread", "turnId": "n1", "itemId": "c", "reason": "May I?",
+            "command": "/bin/zsh -lc ls", "cwd": "/work",
+        });
+        let method = "item/commandExecution/requestApproval";
+        let (events, response) = conversation.request(json!(0), method, &params);
+        assert_eq!(response, Response::Later);
+        match &whats(events)[..] {
+            [What::Asked(request)] => {
+                assert_eq!(
+                    request.title.as_deref(),
+                    Some("Run command: /bin/zsh -lc ls")
+                );
+                assert_eq!(request.kind, RequestKind::Tool);
+                request.id.clone()
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_message_is_never_repeated_or_lost_when_it_is_finished() {
+        let mut codex = conversation();
+        let delta = |text: &str| json!({ "itemId": "m", "delta": text });
+        let done =
+            |text: &str| json!({ "item": { "type": "agentMessage", "id": "m", "text": text } });
+        let method = "item/agentMessage/delta";
+        assert_eq!(say(&mut codex, method, delta(" ")), []);
+        assert_eq!(say(&mut codex, method, delta("a")), [message(" a")]);
+        assert_eq!(
+            say(&mut codex, "item/completed", done(" ab")),
+            [message("b")]
+        );
+        assert_eq!(say(&mut codex, method, delta("x")), [message("x")]);
+        assert_eq!(say(&mut codex, "item/completed", done("x")), []);
+        assert_eq!(
+            say(&mut codex, "item/completed", done("whole")),
+            [message("whole")]
+        );
+    }
+
+    #[test]
+    fn events_of_another_turn_or_thread_are_left_out() {
+        let mut codex = conversation();
+        let mut params = json!({ "itemId": "m", "delta": "a", "threadId": "thread" });
+        params["turnId"] = "n0".into();
+        assert_eq!(codex.notice("item/agentMessage/delta", &params), []);
+        params["turnId"] = "n1".into();
+        params["threadId"] = "child".into();
+        assert_eq!(codex.notice("item/agentMessage/delta", &params), []);
+
+        finish(&mut codex, json!({ "id": "n1", "status": "interrupted" }));
+        codex.begin("t2");
+        let late = json!({ "threadId": "thread", "turn": { "id": "n1" } });
+        codex.notice("turn/started", &late);
+        assert_eq!(codex.native_turn("t2"), None);
+        assert_eq!(
+            finish(&mut codex, json!({ "id": "n1", "status": "completed" })),
+            []
+        );
+        codex.identify("t2", "n2");
+        assert_eq!(codex.native_turn("t2").as_deref(), Some("n2"));
+    }
+
+    #[test]
+    fn a_stopped_command_ends_after_its_turn() {
+        let mut codex = conversation();
+        say(&mut codex, "item/started", run());
+        finish(&mut codex, json!({ "id": "n1", "status": "interrupted" }));
+        codex.begin("t2");
+        let mut item = run()["item"].take();
+        item["status"] = "failed".into();
+        let late = json!({ "threadId": "thread", "turnId": "n1", "item": item });
+        let events = codex.notice("item/completed", &late);
+        let [Event { turn, what }] = &events[..] else {
+            panic!("{events:?}");
+        };
+        assert_eq!(turn, "t1");
+        assert!(
+            matches!(what, What::Item(Item::ToolCall(call)) if call.status == ToolStatus::Failed)
+        );
+        assert_eq!(codex.notice("item/completed", &late), []);
+    }
+
+    #[test]
+    fn a_refused_command_keeps_the_users_reason() {
+        let mut codex = conversation();
+        say(&mut codex, "item/started", run());
+        let request = ask(&mut codex);
+        let answer = Answer::too_late("not today");
+        let (events, id, reply) = codex.answer(&request, &answer).unwrap();
+        assert_eq!((id, reply), (json!(0), json!({ "decision": "decline" })));
+        let events = whats(events);
+        let [What::Item(Item::ToolCall(call)), What::Answered { .. }] = &events[..] else {
+            panic!("{events:?}");
+        };
+        assert_eq!(call.error, Some(json!({ "message": "not today" })));
+        assert_eq!(call.metadata.as_ref().unwrap()["denied"], true);
+
+        let mut declined = run();
+        declined["item"]["status"] = "declined".into();
+        let later = say(&mut codex, "item/completed", declined);
+        let [What::Item(Item::ToolCall(call))] = &later[..] else {
+            panic!("{later:?}");
+        };
+        assert_eq!(call.error, Some(json!({ "message": "not today" })));
+        assert!(codex.answer(&request, &answer).is_none());
+    }
+
+    #[test]
+    fn stopping_names_the_processes_and_clears_the_questions() {
+        let mut codex = conversation();
+        say(&mut codex, "item/started", run());
+        ask(&mut codex);
+        codex.stopping("t1");
+        assert!(codex.is_stopping("t1"));
+        assert_eq!(codex.processes("t1"), ["77"]);
+        assert_eq!(
+            say(
+                &mut codex,
+                "serverRequest/resolved",
+                json!({ "requestId": 0 })
+            ),
+            []
+        );
+        let ended = finish(&mut codex, json!({ "id": "n1", "status": "interrupted" }));
+        assert!(matches!(
+            &ended[..],
+            [What::Answered { .. }, What::Ended(Outcome::Canceled { .. })]
+        ));
+        assert!(codex.waiting().is_empty());
+    }
+
+    #[test]
+    fn a_failed_turn_says_why() {
+        let mut codex = conversation();
+        let retry = json!({ "willRetry": true, "error": { "message": "Reconnecting 1/5" } });
+        assert_eq!(say(&mut codex, "error", retry).len(), 1);
+        let error = json!({ "message": "no", "codexErrorInfo": { "usageLimit": {} } });
+        let turn = json!({ "id": "n1", "status": "failed", "error": error });
+        let ended = finish(&mut codex, turn);
+        let [
+            What::Item(Item::ToolCall(retry)),
+            What::Ended(Outcome::Failed { error, code }),
+        ] = &ended[..]
+        else {
+            panic!("{ended:?}");
+        };
+        assert_eq!(retry.status, ToolStatus::Failed);
+        assert_eq!((&**error, code.as_deref()), ("no", Some("usageLimit")));
+    }
+
+    #[test]
+    fn unknown_questions_are_refused_instead_of_left_open() {
+        let mut codex = conversation();
+        let (events, response) = codex.request(json!(1), "item/new/thing", &json!({}));
+        assert_eq!((events, response), (vec![], Response::Refusal));
+        let link = json!({ "threadId": "thread", "serverName": "s", "mode": "url", "message": "" });
+        let (_, response) = codex.request(json!(2), "mcpServer/elicitation/request", &link);
+        assert!(matches!(response, Response::Now(answer) if answer["action"] == "decline"));
+    }
+
+    #[test]
+    fn a_plan_becomes_a_list_of_tasks() {
+        let mut codex = conversation();
+        let plan = json!({ "plan": [
+            { "step": "one", "status": "completed" }, { "step": "two", "status": "inProgress" },
+        ] });
+        let shown = say(&mut codex, "turn/plan/updated", plan);
+        let [What::Item(Item::Todo { items })] = &shown[..] else {
+            panic!("{shown:?}");
+        };
+        assert!(items[0].completed && !items[1].completed);
+        assert_eq!(items[1].status.as_deref(), Some("in_progress"));
+    }
+}

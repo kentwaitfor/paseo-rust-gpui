@@ -1,20 +1,21 @@
 //! Agents and their conversations in the form that clients read.
 
-use paseo_core::agents::{Agent, Capabilities, Mode, Outcome, Reason, Status, Usage};
+use paseo_core::agents::{Agent, Capabilities, Mode, Outcome, Reason, Setting, Status, Usage};
 use paseo_core::timeline::{Entry, Metric};
 use paseo_protocol::{
-    AgentMetric, AgentMode, AgentSnapshotPayload, AgentSnapshotPayloadActiveTurn,
+    AgentFeature, AgentMetric, AgentMode, AgentSnapshotPayload, AgentSnapshotPayloadActiveTurn,
     AgentSnapshotPayloadAttentionReason, AgentSnapshotPayloadCapabilities,
     AgentSnapshotPayloadLastUsage, AgentSnapshotPayloadRuntimeInfo, AgentStatus,
     AgentStreamEventPayload, AgentStreamEventPayloadPermissionRequested,
-    AgentStreamEventPayloadPermissionResolved, AgentStreamEventPayloadTimeline,
-    AgentStreamEventPayloadTurnCanceled, AgentStreamEventPayloadTurnCompleted,
-    AgentStreamEventPayloadTurnFailed, AgentStreamEventPayloadTurnStarted, AgentStreamMessage,
-    AgentStreamMessagePayload, AgentTimelineEntryPayload, Number, ResumeAgentRequestMessageHandle,
+    AgentStreamEventPayloadPermissionResolved, AgentStreamEventPayloadThreadStarted,
+    AgentStreamEventPayloadTimeline, AgentStreamEventPayloadTurnCanceled,
+    AgentStreamEventPayloadTurnCompleted, AgentStreamEventPayloadTurnFailed,
+    AgentStreamEventPayloadTurnStarted, AgentStreamMessage, AgentStreamMessagePayload,
+    AgentTimelineEntryPayload, Number, ResumeAgentRequestMessageHandle,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::updates::{News, Stream};
 
@@ -34,7 +35,7 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
         cwd: agent.cwd.clone(),
         workspace_id: agent.workspace_id.clone(),
         model: agent.config.model.clone(),
-        features: Some(vec![]),
+        features: Some(features(agent)),
         options: Some(
             agent
                 .config
@@ -44,9 +45,17 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
                 .into_iter()
                 .collect(),
         ),
-        controls: Some(vec![]),
+        controls: Some(
+            session
+                .settings
+                .iter()
+                .filter_map(|setting| same_form(setting).ok())
+                .collect(),
+        ),
         thinking_option_id: Some(agent.config.thinking.clone()),
-        effective_thinking_option_id: Some(agent.config.thinking.clone()),
+        effective_thinking_option_id: Some(
+            session.thinking.clone().or(agent.config.thinking.clone()),
+        ),
         created_at: agent.created_at.clone(),
         updated_at: agent.updated_at.clone(),
         last_user_message_at: agent.last_user_message_at.clone(),
@@ -80,23 +89,25 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
             session.modes.iter().map(mode).collect()
         },
         pending_permissions: requests.collect(),
-        persistence: Some(Some(ResumeAgentRequestMessageHandle {
-            provider: agent.provider.clone(),
-            session_id: session.id.clone(),
-            native_handle: session
-                .native_handle
-                .as_ref()
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            metadata: Some(session.metadata.clone().into_iter().collect()),
+        persistence: Some((!session.id.is_empty()).then(|| {
+            ResumeAgentRequestMessageHandle {
+                provider: agent.provider.clone(),
+                session_id: session.id.clone(),
+                native_handle: session
+                    .native_handle
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                metadata: Some(session.metadata.clone().into_iter().collect()),
+            }
         })),
         runtime_info: Some(AgentSnapshotPayloadRuntimeInfo {
             provider: agent.provider.clone(),
-            session_id: Some(session.id.clone()),
+            session_id: Some(session.id.clone()).filter(|id| !id.is_empty()),
             model: Some(session.model.clone()),
-            thinking_option_id: None,
+            thinking_option_id: session.thinking.clone().map(Some),
             mode_id: Some(session.mode.clone()),
-            extra: None,
+            extra: (!session.facts.is_empty()).then(|| session.facts.clone().into_iter().collect()),
         }),
         usage_scope_key: session.usage_scope.clone(),
         last_usage: agent.usage.map(usage),
@@ -125,6 +136,32 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
     }
 }
 
+/// The settings again, with their values, in the form that older clients read.
+fn features(agent: &Agent) -> Vec<AgentFeature> {
+    let options = agent.config.provider_options.as_ref();
+    let feature = |setting: &Setting| {
+        let mut form = serde_json::to_value(setting).ok()?;
+        let fields = form.as_object_mut()?;
+        let id = fields.remove("key")?;
+        let default = fields.remove("defaultValue");
+        if let Some(choices) = fields.remove("choices") {
+            let choices = choices.as_array()?.iter().map(|choice| {
+                let mut option = json!({ "id": choice["value"], "label": choice["label"] });
+                if Some(&choice["value"]) == default.as_ref() {
+                    option["isDefault"] = true.into();
+                }
+                option
+            });
+            fields.insert("options".into(), choices.collect());
+        }
+        let chosen = options.and_then(|options| options.get(setting.key()));
+        fields.insert("value".into(), setting.value(chosen));
+        fields.insert("id".into(), id);
+        serde_json::from_value(form).ok()
+    };
+    agent.session.settings.iter().filter_map(feature).collect()
+}
+
 fn capabilities(can: Capabilities) -> AgentSnapshotPayloadCapabilities {
     AgentSnapshotPayloadCapabilities {
         supports_streaming: can.streaming,
@@ -137,7 +174,11 @@ fn capabilities(can: Capabilities) -> AgentSnapshotPayloadCapabilities {
         supports_rewind_conversation: Some(can.rewind_conversation),
         supports_rewind_files: Some(can.rewind_files),
         supports_rewind_both: Some(can.rewind_both),
-        extra: Default::default(),
+        extra: can
+            .added_instructions
+            .map(|can| ("supportsAppendSystemPrompt".into(), can.into()))
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -148,7 +189,7 @@ pub fn mode(mode: &Mode) -> AgentMode {
         description: mode.description.clone(),
         icon: mode.icon.clone(),
         color_tier: mode.color_tier.clone(),
-        is_unattended: None,
+        is_unattended: mode.unattended.then_some(true),
         permission_tier: mode.permission_tier.clone().map(Value::String),
     }
 }
@@ -199,6 +240,13 @@ pub fn stream(news: &Stream, subscription: &str) -> serde_json::Result<AgentStre
                 turn_id,
             }))
         }
+        News::Saved(id) => {
+            AgentStreamEventPayload::ThreadStarted(Box::new(AgentStreamEventPayloadThreadStarted {
+                r#type: Default::default(),
+                session_id: id.clone(),
+                provider,
+            }))
+        }
         News::Row { item, seq, epoch } => {
             place = (i64::try_from(*seq).ok(), Some(epoch.clone()));
             AgentStreamEventPayload::Timeline(Box::new(AgentStreamEventPayloadTimeline {
@@ -239,13 +287,13 @@ pub fn stream(news: &Stream, subscription: &str) -> serde_json::Result<AgentStre
                     next_turn_pending: next_turn.then_some(true),
                 },
             )),
-            Outcome::Failed { error } => {
+            Outcome::Failed { error, code } => {
                 AgentStreamEventPayload::TurnFailed(Box::new(AgentStreamEventPayloadTurnFailed {
                     r#type: Default::default(),
                     provider,
                     turn_id,
                     error: error.clone(),
-                    code: None,
+                    code: code.clone(),
                     diagnostic: None,
                 }))
             }

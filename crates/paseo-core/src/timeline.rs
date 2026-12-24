@@ -32,7 +32,7 @@ pub enum Item {
     Reasoning {
         text: String,
     },
-    ToolCall(ToolCall),
+    ToolCall(Box<ToolCall>),
     Todo {
         items: Vec<Task>,
     },
@@ -42,6 +42,12 @@ pub enum Item {
     /// A kind that this daemon does not make itself, kept as it was saved.
     #[serde(untagged)]
     Other(Map<String, Value>),
+}
+
+impl From<ToolCall> for Item {
+    fn from(call: ToolCall) -> Self {
+        Self::ToolCall(Box::new(call))
+    }
 }
 
 impl Item {
@@ -72,7 +78,12 @@ impl Item {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Task {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub text: String,
+    /// "pending", "in_progress" or "completed", if the provider says more than `completed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
     pub completed: bool,
 }
 
@@ -81,6 +92,9 @@ pub struct ToolCall {
     #[serde(rename = "callId")]
     pub call_id: String,
     pub name: String,
+    /// The tool of an MCP server that was called, if it was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<McpTool>,
     pub status: ToolStatus,
     /// Set only when the call failed. Sent as `null` otherwise.
     pub error: Option<Value>,
@@ -88,6 +102,12 @@ pub struct ToolCall {
     pub detail: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<Map<String, Value>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpTool {
+    pub server: String,
+    pub tool: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +131,9 @@ impl ToolCall {
         let unknown = |detail: &Value| detail["type"] == "unknown";
         if !unknown(&later.detail) || unknown(&self.detail) {
             self.detail = later.detail;
+        }
+        if later.mcp.is_some() {
+            self.mcp = later.mcp;
         }
         if let Some(later) = later.metadata {
             self.metadata.get_or_insert_default().extend(later);

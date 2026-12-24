@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::{Item, append_text, same_text};
 
-/// The shortest time between two groups.
+/// How long a piece waits for others, and how long it is quiet before one goes out at once.
 pub const WINDOW: Duration = Duration::from_millis(60);
 
 /// An item, and the turn it belongs to.
@@ -14,6 +14,8 @@ type Piece = (Item, Option<String>);
 #[derive(Debug, Default)]
 pub struct Grouping {
     waiting: Vec<Piece>,
+    /// When the first waiting piece came.
+    since: Option<Instant>,
     last: Option<Instant>,
 }
 
@@ -40,6 +42,7 @@ impl Grouping {
             && self
                 .last
                 .is_none_or(|last| now.duration_since(last) >= WINDOW);
+        self.since.get_or_insert(now);
         self.push(item, turn);
         if at_once || quiet {
             self.flush(now)
@@ -50,10 +53,7 @@ impl Grouping {
 
     /// When the waiting pieces have to go out. `None` if nothing waits.
     pub fn due(&self) -> Option<Instant> {
-        // Something only waits if it came within a window after the last group.
-        self.last
-            .filter(|_| !self.waiting.is_empty())
-            .map(|last| last + WINDOW)
+        self.since.map(|since| since + WINDOW)
     }
 
     /// Takes everything that waits, for example when a turn ends.
@@ -61,6 +61,7 @@ impl Grouping {
         if !self.waiting.is_empty() {
             self.last = Some(now);
         }
+        self.since = None;
         std::mem::take(&mut self.waiting)
     }
 
@@ -71,7 +72,7 @@ impl Grouping {
                 _ => None,
             });
             if let Some(call) = earlier {
-                call.update(later.clone());
+                call.update((**later).clone());
                 return;
             }
         }
@@ -99,7 +100,8 @@ mod tests {
     }
 
     fn tool(status: ToolStatus, detail: &str) -> Item {
-        Item::ToolCall(ToolCall {
+        Item::from(ToolCall {
+            mcp: None,
             call_id: "c".into(),
             name: "Bash".into(),
             status,
@@ -122,10 +124,10 @@ mod tests {
         assert_eq!(grouping.due(), None);
         assert_eq!(items(grouping.add(text("b"), None, at(20))), []);
         assert_eq!(items(grouping.add(text("c"), None, at(40))), []);
-        assert_eq!(grouping.due(), Some(at(60)));
-        assert_eq!(items(grouping.flush(at(60))), [text("bc")]);
-        assert_eq!(items(grouping.add(text("d"), None, at(70))), []);
-        assert_eq!(grouping.due(), Some(at(120)));
+        assert_eq!(grouping.due(), Some(at(80)));
+        assert_eq!(items(grouping.flush(at(80))), [text("bc")]);
+        assert_eq!(items(grouping.add(text("d"), None, at(90))), []);
+        assert_eq!(grouping.due(), Some(at(150)));
     }
 
     #[test]

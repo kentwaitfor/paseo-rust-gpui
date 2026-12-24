@@ -196,7 +196,7 @@ impl Agents {
         Ok(state.agent.clone())
     }
 
-    async fn open(&self, plan: Plan) -> Result<Arc<Live>, AgentError> {
+    async fn open(&self, mut plan: Plan) -> Result<Arc<Live>, AgentError> {
         let provider = self
             .providers
             .get(plan.provider.as_str())
@@ -205,7 +205,12 @@ impl Agents {
         if self.live.read().await.contains_key(&plan.id) {
             return Err(AgentError::TakenId);
         }
+        let model = plan.config.model.as_deref().map(str::trim);
+        if model.is_none_or(|model| model.is_empty() || model == "default") {
+            plan.config.model = default_model(&**provider, &plan.cwd).await;
+        }
         let opening = Opening {
+            agent: plan.id.clone(),
             cwd: plan.cwd.clone(),
             config: plan.config.clone(),
             resume: None,
@@ -387,6 +392,15 @@ pub fn failure(agent: &Agent) -> Option<String> {
 
 fn now() -> String {
     format!("{:.3}", jiff::Timestamp::now())
+}
+
+/// The model for an agent that names none. The provider decides by itself if it cannot say.
+async fn default_model(provider: &dyn Provider, cwd: &str) -> Option<String> {
+    let catalog = provider.catalog(cwd).await;
+    let models = catalog.ok().flatten().unwrap_or_default().models;
+    let preferred = models.iter().find(|model| model.default);
+    let preferred = preferred.or(models.first());
+    preferred.map(|model| model.id.clone())
 }
 
 #[cfg(test)]

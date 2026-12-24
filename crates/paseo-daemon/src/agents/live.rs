@@ -112,6 +112,7 @@ impl Live {
             .ok_or_else(|| AgentError::NoProvider(agent.provider.clone()))?;
         check_folder(&agent.cwd).await?;
         let opening = Opening {
+            agent: agent.id,
             cwd: agent.cwd,
             config: agent.config,
             resume: Some(agent.session).filter(|session| !session.id.is_empty()),
@@ -142,7 +143,10 @@ impl Live {
             state.publish_agent();
             state.saves = None;
         }
-        *lock(&self.handle) = None;
+        let handle = lock(&self.handle).take();
+        if let Some(handle) = handle {
+            handle.close().await;
+        }
         let saver = lock(&self.saver).take();
         if let Some(saver) = saver
             && let Err(error) = saver.await
@@ -196,6 +200,12 @@ impl Live {
         message: Message,
         when: When,
     ) -> Result<Option<Queued>, AgentError> {
+        {
+            let mut state = self.state.lock().await;
+            if state.agent.name_after(&message.text) {
+                state.publish_agent();
+            }
+        }
         if when == When::Next {
             return self.queue(message).await;
         }
@@ -376,7 +386,14 @@ impl Live {
         };
         if let Err(error) = given.await {
             let error_text = error.to_string();
-            self.end(&turn, Outcome::Failed { error: error_text }).await;
+            self.end(
+                &turn,
+                Outcome::Failed {
+                    error: error_text,
+                    code: None,
+                },
+            )
+            .await;
             return Err(error);
         }
         for message in &messages {
@@ -468,12 +485,24 @@ impl Live {
             };
             match what {
                 What::Item(item) => self.state.lock().await.group(item, turn),
+                What::Saved(saved) => {
+                    let mut state = self.state.lock().await;
+                    let id = saved.id.clone();
+                    state.agent.saved_as(saved);
+                    state.publish_agent();
+                    state.publish_news(Some(&turn), now(), News::Saved(id));
+                }
+                What::Used(usage) => {
+                    let mut state = self.state.lock().await;
+                    state.agent.usage = Some(usage);
+                    state.publish_agent();
+                }
                 What::Ended(outcome) => self.end(&turn, outcome).await,
                 What::Asked(request) => {
                     let mut state = self.state.lock().await;
                     let at = now();
                     state.flush();
-                    state.agent.ask(request.clone(), &at);
+                    state.agent.ask((*request).clone(), &at);
                     state.publish_agent();
                     state.publish_news(Some(&turn), at, News::Asked(request));
                     self.changed.send_replace(());
@@ -502,7 +531,7 @@ impl Live {
         state.hold(true);
         if let Some(turn) = state.agent.turn().map(|turn| turn.id.clone()) {
             let error = "The provider stopped before it finished".into();
-            state.end(&turn, Outcome::Failed { error });
+            state.end(&turn, Outcome::Failed { error, code: None });
         }
         self.changed.send_replace(());
     }
@@ -671,9 +700,12 @@ impl State {
                 }));
                 self.set_metrics(turn, metrics.clone());
             }
-            Outcome::Failed { error } => {
+            Outcome::Failed { error, code } => {
                 let error = Some(error.trim()).filter(|error| !error.is_empty());
-                let text = format!("[System Error] {}", error.unwrap_or("Provider run failed"));
+                let mut text = format!("[System Error] {}", error.unwrap_or("Provider run failed"));
+                if let Some(code) = code {
+                    text.push_str(&format!("\n\ncode: {code}"));
+                }
                 let message_id = None;
                 self.record(Item::AssistantMessage { text, message_id }, None);
             }

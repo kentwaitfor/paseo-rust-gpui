@@ -51,6 +51,9 @@ struct Record {
     #[serde(default)]
     background: bool,
     archived_at: Option<String>,
+    /// Settings of a kind that this daemon does not know are left out.
+    #[serde(default)]
+    controls: Vec<Value>,
 }
 
 #[derive(Default, Deserialize)]
@@ -63,8 +66,12 @@ struct SavedConfig {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Runtime {
     model: Option<String>,
+    thinking_option_id: Option<String>,
+    #[serde(default)]
+    extra: Map<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -88,6 +95,7 @@ const CLOSED: Capabilities = Capabilities {
     rewind_conversation: false,
     rewind_files: false,
     rewind_both: false,
+    added_instructions: None,
 };
 
 impl Records {
@@ -167,12 +175,22 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
     let record: Record = serde_json::from_value(Value::Object(fields.clone()))?;
     let config = record.config.unwrap_or_default();
     let saved = record.persistence;
+    let (model, thinking, facts) = record
+        .runtime_info
+        .map(|runtime| (runtime.model, runtime.thinking_option_id, runtime.extra))
+        .unwrap_or_default();
+    let settings = record.controls.into_iter();
     let session = Session {
         id: saved
             .as_ref()
             .map(|saved| saved.session_id.clone())
             .unwrap_or_default(),
-        model: record.runtime_info.and_then(|runtime| runtime.model),
+        model,
+        thinking,
+        facts,
+        settings: settings
+            .filter_map(|setting| serde_json::from_value(setting).ok())
+            .collect(),
         mode: record.last_mode_id,
         modes: vec![],
         capabilities: CLOSED,
@@ -272,13 +290,21 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
         ] {
             runtime.insert(name.into(), value);
         }
+        if let Some(thinking) = &session.thinking {
+            runtime.insert("thinkingOptionId".into(), json!(thinking));
+        }
+        if !session.facts.is_empty() {
+            runtime.insert("extra".into(), json!(session.facts));
+        }
         fields.insert("runtimeInfo".into(), Value::Object(runtime));
     }
     let mut set = |name: &str, value: Value| {
         fields.insert(name.into(), value);
     };
+    if new || !session.settings.is_empty() {
+        set("controls", json!(session.settings));
+    }
     if new {
-        set("controls", json!([]));
         set("internal", json!(false));
         set("resumeOnStartup", json!(false));
     }
@@ -344,7 +370,10 @@ mod tests {
         let mut agent = agent();
         agent.ready("2026-01-01T00:00:01.000Z");
         agent.start("t".into(), "2026-01-01T00:00:02.000Z").unwrap();
-        let outcome = Outcome::Failed { error: "e".into() };
+        let outcome = Outcome::Failed {
+            error: "e".into(),
+            code: None,
+        };
         agent.end("t", &outcome, "2026-01-01T00:00:03.000Z");
         Records::new(folder.0.clone()).save(&agent).unwrap();
         assert!(folder.0.join("x-y z/a.json").exists());

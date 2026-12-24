@@ -52,6 +52,7 @@ impl Provider for Mock {
                 cwd,
                 config,
                 resume,
+                ..
             } = opening;
             let model = config.model.unwrap_or_else(|| DEFAULT_MODEL.into());
             let options = config.provider_options.unwrap_or_default();
@@ -75,6 +76,7 @@ impl Provider for Mock {
                     model: Some(model),
                     native_handle: None,
                     metadata: metadata.as_object().cloned().unwrap_or_default(),
+                    ..Session::default()
                 },
                 events,
                 handle: Arc::new(Conversation {
@@ -99,6 +101,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     rewind_conversation: true,
     rewind_files: true,
     rewind_both: true,
+    added_instructions: None,
 };
 
 fn modes() -> Vec<Mode> {
@@ -109,6 +112,7 @@ fn modes() -> Vec<Mode> {
         icon: Some(icon.into()),
         color_tier: Some(tier.into()),
         permission_tier: Some(tier.into()),
+        unattended: false,
     };
     vec![
         mode(
@@ -296,7 +300,7 @@ impl Handle for Conversation {
                 tokio::spawn(stream(copy, reply.clone(), self.pace))
             } else if let Some(asked) = request_for(text, turn) {
                 request = Some(asked.id.clone());
-                tokio::spawn(async move { copy.send(What::Asked(asked)).await })
+                tokio::spawn(async move { copy.send(What::Asked(Box::new(asked))).await })
             } else if let Some(updates) = Updates::asked(text) {
                 tokio::spawn(emit(copy, updates))
             } else {
@@ -405,7 +409,8 @@ async fn stream(out: Out, reply: String, pace: Duration) {
 
 async fn fail(out: Out) {
     let error = "Requested mock provider failure".into();
-    out.send(What::Ended(Outcome::Failed { error })).await;
+    out.send(What::Ended(Outcome::Failed { error, code: None }))
+        .await;
 }
 
 async fn hold(out: Out, time: Duration) {
@@ -415,7 +420,8 @@ async fn hold(out: Out, time: Duration) {
         "cwd": "/tmp/paseo-mock-load",
     });
     let call = |status, detail| {
-        What::Item(Item::ToolCall(ToolCall {
+        What::Item(Item::from(ToolCall {
+            mcp: None,
             call_id: format!("{}:held-shell", out.turn),
             name: "bash".into(),
             status,
@@ -463,6 +469,7 @@ fn asks_for(prompt: &str, what: &[&str]) -> bool {
 
 fn request_for(prompt: &str, turn: &str) -> Option<Request> {
     let request = |kind, id: &str, name: &str, title: &str, input: Value, source: &str| Request {
+        mcp: None,
         id: format!("mock-{id}-{turn}"),
         provider: ID.into(),
         name: name.into(),
@@ -610,6 +617,8 @@ async fn emit(out: Out, Updates { count, kind }: Updates) {
             UpdateKind::Todo => {
                 let text = format!("stress-update-{index}");
                 let items = vec![Task {
+                    id: None,
+                    status: None,
                     text,
                     completed: index % 2 == 0,
                 }];
@@ -617,6 +626,7 @@ async fn emit(out: Out, Updates { count, kind }: Updates) {
             }
             UpdateKind::Tool => {
                 let call = ToolCall {
+                    mcp: None,
                     call_id: format!("{}:stress:{index}", out.turn),
                     name: "Bash".into(),
                     status: ToolStatus::Completed,
@@ -628,7 +638,7 @@ async fn emit(out: Out, Updates { count, kind }: Updates) {
                     }),
                     metadata: None,
                 };
-                out.send(What::Item(Item::ToolCall(call))).await;
+                out.send(What::Item(call.into())).await;
             }
         }
     }

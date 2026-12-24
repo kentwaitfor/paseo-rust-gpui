@@ -119,7 +119,7 @@ impl History {
         if let Some((_, how)) = joins {
             let entry = &mut self.entries[index];
             match (&mut entry.item, item) {
-                (Item::ToolCall(call), Item::ToolCall(later)) => call.update(later),
+                (Item::ToolCall(call), Item::ToolCall(later)) => call.update(*later),
                 (text, later) => append_text(text, &later),
             }
             entry.timestamp = now.into();
@@ -307,7 +307,8 @@ mod tests {
     }
 
     fn tool(status: ToolStatus) -> Item {
-        Item::ToolCall(ToolCall {
+        Item::from(ToolCall {
+            mcp: None,
             call_id: "c".into(),
             name: "Bash".into(),
             status,

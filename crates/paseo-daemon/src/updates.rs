@@ -27,6 +27,8 @@ pub struct Stream {
 #[derive(Debug, Clone, PartialEq)]
 pub enum News {
     Started,
+    /// The provider can go back to the conversation from now on, under this name.
+    Saved(String),
     Row {
         item: Item,
         seq: u64,
@@ -38,7 +40,7 @@ pub enum News {
         /// Another turn follows at once.
         next_turn: bool,
     },
-    Asked(Request),
+    Asked(Box<Request>),
     Answered {
         request: String,
         answer: Answer,

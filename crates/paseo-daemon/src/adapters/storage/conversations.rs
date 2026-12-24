@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use paseo_core::timeline::{Appended, Entry, History, Item, ToolCall};
+use paseo_core::timeline::{Appended, Entry, History, Item};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Deserialize;
 use serde::de::{Deserializer, Visitor};
@@ -215,7 +215,7 @@ const DELIVERED: [&str; 6] = [
 fn starts_turn(item: &Item) -> bool {
     match item {
         Item::UserMessage { .. } => true,
-        Item::ToolCall(ToolCall { name, .. }) => DELIVERED.contains(&name.as_str()),
+        Item::ToolCall(call) => DELIVERED.contains(&call.name.as_str()),
         item => matches!(item.kind(), "user_message" | "provider_switch"),
     }
 }
@@ -307,6 +307,7 @@ mod tests {
 
     use super::*;
     use crate::adapters::files::TestFolder;
+    use paseo_core::timeline::ToolCall;
 
     fn store() -> (TestFolder, Conversations) {
         let folder = TestFolder::new();
@@ -315,7 +316,8 @@ mod tests {
     }
 
     fn tool(status: ToolStatus) -> Item {
-        Item::ToolCall(ToolCall {
+        Item::from(ToolCall {
+            mcp: None,
             call_id: "c".into(),
             name: "Bash".into(),
             status,

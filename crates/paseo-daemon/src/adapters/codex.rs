@@ -1,0 +1,603 @@
+//! OpenAI's Codex. The daemon starts the user's own `codex` program, which keeps the sign-in and
+//! the conversations. This module never reads either.
+
+mod conversation;
+mod items;
+mod requests;
+mod server;
+mod setup;
+
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
+use paseo_core::agents::{About, Answer, Capabilities, Catalog, Mode, Saved, Session};
+use serde_json::{Map, Value, json};
+use tokio::sync::{Mutex as AsyncMutex, mpsc};
+use uuid::Uuid;
+
+use self::conversation::{Conversation, Response};
+use self::server::{Incoming, Server};
+use self::setup::{Preset, Version, some_choice};
+use super::child::{Refusal, lock};
+use crate::providers::{Event, Handle, Opened, Opening, Provider, ProviderError};
+
+pub const ID: &str = "codex";
+
+/// How long the end of one command may take after its turn was stopped.
+const COMMAND_END_LIMIT: Duration = Duration::from_secs(2);
+/// Codex's numbers for a request that makes no sense now, and one that it does not know.
+const INVALID_REQUEST: i64 = -32600;
+const UNKNOWN_METHOD: i64 = -32601;
+
+const CAPABILITIES: Capabilities = Capabilities {
+    streaming: true,
+    saved_sessions: true,
+    session_list: true,
+    changing_modes: false,
+    mcp_servers: true,
+    reasoning: true,
+    tools: true,
+    rewind_conversation: true,
+    rewind_files: false,
+    rewind_both: false,
+    added_instructions: Some(true),
+};
+
+pub struct Codex {
+    program: String,
+}
+
+impl Default for Codex {
+    fn default() -> Self {
+        Self {
+            program: "codex".into(),
+        }
+    }
+}
+
+impl Provider for Codex {
+    fn about(&self) -> About {
+        About {
+            label: "Codex".into(),
+            description: "OpenAI's Codex workspace agent with sandbox controls and optional \
+                          network access"
+                .into(),
+            docs: Some("https://paseo.sh/docs/supported-providers/codex".into()),
+            default_mode: Some("auto-review".into()),
+        }
+    }
+
+    fn catalog<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>> {
+        Box::pin(async {
+            let Some(version) = self.version().await? else {
+                return Ok(None);
+            };
+            let Some((server, _)) = Server::start(&self.program, &[]).await? else {
+                return Ok(None);
+            };
+            let models = setup::models(&server).await?;
+            let defaults = setup::defaults(&server).await;
+            server.close().await;
+            Ok(Some(setup::catalog(&models, &defaults, version.known)))
+        })
+    }
+
+    fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
+        Box::pin(self.converse(opening))
+    }
+}
+
+/// An installed Codex. Its version is not known if it prints something new.
+struct Installed {
+    known: Option<Version>,
+}
+
+impl Codex {
+    /// `None` if Codex is not installed.
+    async fn version(&self) -> Result<Option<Installed>, ProviderError> {
+        let printed = server::command(&self.program).arg("--version").output();
+        let printed = server::installed(printed.await)?;
+        Ok(printed.map(|printed| {
+            let known = Version::parse(&String::from_utf8_lossy(&printed.stdout));
+            Installed { known }
+        }))
+    }
+
+    async fn converse(&self, opening: Opening) -> Result<Opened, ProviderError> {
+        let Opening {
+            agent,
+            cwd,
+            config,
+            resume,
+        } = opening;
+        let resumed = resume.is_some();
+        let missing = || ProviderError("Codex is not installed".into());
+        // A saved agent goes on in the mode that its user saw, chosen or not.
+        let shown = resume.as_ref().and_then(|session| session.mode.clone());
+        let mode = config.mode.or(shown);
+        let preset = mode.as_deref().map(Preset::of).transpose()?;
+        let version = self.version().await?.ok_or_else(missing)?.known;
+
+        // The commands that Codex runs can find out which agent they belong to.
+        let own_id = format!(
+            "shell_environment_policy.set.PASEO_AGENT_ID={}",
+            json!(agent)
+        );
+        let arguments = ["-c".into(), own_id];
+        let started = Server::start(&self.program, &arguments).await?;
+        let (server, incoming) = started.ok_or_else(missing)?;
+
+        let models = setup::models(&server).await?;
+        let styles = match server.ask("collaborationMode/list", json!({})).await {
+            Ok(styles) => styles["data"].as_array().cloned().unwrap_or_default(),
+            Err(error) => {
+                tracing::debug!(%error, "this Codex has no planning mode");
+                vec![]
+            }
+        };
+        let mut model = some_choice(config.model.as_deref());
+        let mut effort = some_choice(config.thinking.as_deref());
+        if model.is_none() || effort.is_none() {
+            let defaults = setup::defaults(&server).await;
+            model = model.or(defaults.model);
+            effort = effort.or(defaults.effort);
+        }
+        let named = |id: &str| models.iter().find(|model| model.id == id);
+        let offered = model.as_deref().and_then(named);
+        let offered = offered.or_else(|| setup::default_model(&models));
+        let model = model.or_else(|| offered.map(|model| model.id.clone()));
+        let model = model.ok_or_else(|| ProviderError("Codex offers no models".into()))?;
+        let effort = effort
+            .or_else(|| some_choice(offered.and_then(|m| m.default_reasoning_effort.as_deref())));
+
+        let options = config.provider_options.unwrap_or_default();
+        let plans = setup::plans(&options);
+        let wanted = if plans { "plan" } else { "default" };
+        let style = styles.iter().find(|style| style["mode"] == wanted);
+        let settings = json!({
+            "developer_instructions": null,
+            "model": model,
+            "reasoning_effort": effort,
+        });
+        let turn = TurnSettings {
+            collaboration: style.map(|_| json!({ "mode": wanted, "settings": settings })),
+            speed: setup::speed(&options, named(&model), version),
+            model: model.clone(),
+            effort: effort.clone(),
+            preset,
+            options,
+        };
+
+        let thread = match &resume {
+            Some(session) => session.id.clone(),
+            None => new_thread(&server, &cwd, &turn).await?,
+        };
+        let mut metadata = json!({
+            "provider": ID,
+            "cwd": cwd,
+            "title": null,
+            "threadId": thread,
+            "model": model,
+            "thinkingOptionId": effort,
+            "asyncQuestions": [],
+        });
+        if let Some(mode) = &mode {
+            metadata["modeId"] = mode.as_str().into();
+        }
+        let saved = Saved {
+            id: thread.clone(),
+            native_handle: Some(thread.as_str().into()),
+            metadata: metadata.as_object().cloned().unwrap_or_default(),
+        };
+        let mut session = Session {
+            mode: Some(mode.unwrap_or_else(|| setup::DEFAULT_MODE.into())),
+            modes: setup::modes(version).into_iter().map(plain).collect(),
+            capabilities: CAPABILITIES,
+            settings: setup::settings(
+                named(&model).or(offered),
+                version,
+                styles.iter().any(|style| style["mode"] == "plan"),
+            ),
+            facts: style
+                .and_then(|style| style["name"].as_str())
+                .map(|name| ("collaborationMode".to_owned(), name.into()))
+                .into_iter()
+                .collect(),
+            usage_scope: Some(format!("{}:{model}", Uuid::new_v4())),
+            model: Some(model),
+            thinking: effort,
+            ..Session::default()
+        };
+        // Codex writes a conversation down with its first turn, so before that there is nothing
+        // to go back to.
+        let unsaved = match resume {
+            Some(_) => {
+                session.id = saved.id;
+                session.native_handle = saved.native_handle;
+                session.metadata = saved.metadata;
+                None
+            }
+            None => Some(saved),
+        };
+
+        let (sender, events) = mpsc::channel(256);
+        let talk = Arc::new(Talk {
+            conversation: Mutex::new(Conversation::new(
+                thread.clone(),
+                cwd.clone(),
+                unsaved,
+                plans,
+            )),
+            server,
+            thread,
+            cwd,
+            turn,
+            events: sender.downgrade(),
+            ending: AsyncMutex::default(),
+        });
+        if resumed {
+            talk.load().await?;
+        }
+        tokio::spawn(listen(Arc::downgrade(&talk), incoming, sender));
+        Ok(Opened {
+            session,
+            events,
+            handle: talk,
+        })
+    }
+}
+
+/// What every turn of a conversation is started with.
+struct TurnSettings {
+    model: String,
+    effort: Option<String>,
+    speed: String,
+    /// Whether Codex works or only plans. `None` if this Codex cannot plan.
+    collaboration: Option<Value>,
+    /// `None` leaves the permissions to the user's own Codex settings.
+    preset: Option<Preset>,
+    options: Map<String, Value>,
+}
+
+impl TurnSettings {
+    /// Adds the user's options for Codex, if there are any.
+    fn configure(&self, params: &mut Value) {
+        let options = setup::for_codex(&self.options);
+        if !options.is_empty() {
+            params["config"] = options.into();
+        }
+    }
+}
+
+async fn new_thread(
+    server: &Server,
+    cwd: &str,
+    turn: &TurnSettings,
+) -> Result<String, ProviderError> {
+    let mut params = json!({ "model": turn.model, "cwd": cwd });
+    if let Some(preset) = turn.preset {
+        preset.for_thread(&mut params, &turn.options);
+    }
+    turn.configure(&mut params);
+    let started = server.ask("thread/start", params).await?;
+    let id = started["thread"]["id"].as_str();
+    id.map(str::to_owned)
+        .ok_or_else(|| ProviderError("Codex did not name the new conversation".into()))
+}
+
+/// An open conversation.
+struct Talk {
+    server: Server,
+    conversation: Mutex<Conversation>,
+    thread: String,
+    cwd: String,
+    turn: TurnSettings,
+    /// Weak, so that the events end when the server does.
+    events: mpsc::WeakSender<Event>,
+    /// Held while a stopped turn's commands end. The next turn waits for it.
+    ending: AsyncMutex<()>,
+}
+
+/// Takes over what the server says until it ends or nobody needs the conversation any more.
+async fn listen(
+    talk: Weak<Talk>,
+    mut incoming: mpsc::UnboundedReceiver<Incoming>,
+    events: mpsc::Sender<Event>,
+) {
+    while let Some(message) = incoming.recv().await {
+        let Some(talk) = talk.upgrade() else {
+            return;
+        };
+        let happened = match message {
+            Incoming::Notice { method, params } => {
+                lock(&talk.conversation).notice(&method, &params)
+            }
+            Incoming::Request { id, method, params } => {
+                let asked = lock(&talk.conversation).request(id.clone(), &method, &params);
+                let sent = match asked.1 {
+                    Response::Later => Ok(()),
+                    Response::Now(answer) => talk.server.answer(&id, answer),
+                    Response::Refusal => talk.server.refuse(&id),
+                };
+                if let Err(error) = sent {
+                    tracing::debug!(%error, "Codex did not wait for an answer");
+                }
+                asked.0
+            }
+            Incoming::Ended(why) => {
+                tracing::info!(why, "Codex ended");
+                lock(&talk.conversation).lost(&why)
+            }
+        };
+        for event in happened {
+            if events.send(event).await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+impl Talk {
+    async fn publish(&self, happened: Vec<Event>) {
+        let Some(events) = self.events.upgrade() else {
+            return;
+        };
+        for event in happened {
+            if events.send(event).await.is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Makes sure that the server has the conversation in memory. It forgets one that nobody used
+    /// for a while.
+    async fn load(&self) -> Result<(), ProviderError> {
+        let loaded = self.server.ask("thread/loaded/list", json!({})).await?;
+        let mut loaded = loaded["data"].as_array().into_iter().flatten();
+        if loaded.any(|thread| *thread == *self.thread) {
+            return Ok(());
+        }
+        let thread = &self.thread;
+        let mut params = json!({ "threadId": thread, "cwd": self.cwd, "excludeTurns": true });
+        self.turn.configure(&mut params);
+        let resumed = self.server.ask("thread/resume", params.clone()).await;
+        let archived = format!("session {thread} is archived.");
+        let resumed = match resumed {
+            Err(Refusal::Refused { message, .. }) if message.starts_with(&archived) => {
+                let unarchive = json!({ "threadId": thread });
+                self.server.ask("thread/unarchive", unarchive).await?;
+                self.server.ask("thread/resume", params).await
+            }
+            other => other,
+        };
+        match resumed {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                let error = ProviderError::from(error);
+                let error = format!("Failed to resume Codex thread {thread}: {error}");
+                Err(ProviderError(error))
+            }
+        }
+    }
+
+    async fn start(&self, turn: &str, text: &str) -> Result<(), ProviderError> {
+        // An interrupted turn's commands must be over first.
+        drop(self.ending.lock().await);
+        self.load().await?;
+        let mut params = json!({
+            "threadId": self.thread,
+            "input": input(text),
+            "model": self.turn.model,
+            "serviceTier": self.turn.speed,
+            "cwd": self.cwd,
+        });
+        if let Some(effort) = &self.turn.effort {
+            params["effort"] = effort.as_str().into();
+        }
+        if let Some(preset) = self.turn.preset {
+            preset.for_turn(&mut params, &self.turn.options);
+        }
+        if let Some(collaboration) = &self.turn.collaboration {
+            params["collaborationMode"] = collaboration.clone();
+        }
+        self.turn.configure(&mut params);
+        lock(&self.conversation).begin(turn);
+        let started = match self.server.ask("turn/start", params).await {
+            Ok(started) => started,
+            Err(error) => {
+                lock(&self.conversation).abandon(turn);
+                return Err(error.into());
+            }
+        };
+        let native = started["turn"]["id"].as_str().unwrap_or_default();
+        let stop = {
+            let mut conversation = lock(&self.conversation);
+            conversation.identify(turn, native);
+            conversation.is_stopping(turn)
+        };
+        if stop {
+            self.halt(turn, native).await?;
+        }
+        Ok(())
+    }
+
+    async fn halt(&self, turn: &str, native: &str) -> Result<(), ProviderError> {
+        let _ending = self.ending.lock().await;
+        let processes = lock(&self.conversation).processes(turn);
+        let stop = |native: &str| {
+            let params = json!({ "threadId": self.thread, "turnId": native });
+            self.server.ask("turn/interrupt", params)
+        };
+        let mut stopped = stop(native).await;
+        if let Some(actual) = stopped.as_ref().err().and_then(other_turn) {
+            stopped = stop(&actual).await;
+        }
+        match stopped {
+            Ok(_) => {}
+            Err(Refusal::Refused { message, .. }) if message == "no active turn to interrupt" => {}
+            Err(error) => return Err(error.into()),
+        }
+        for process in processes {
+            let params = json!({ "threadId": self.thread, "processId": process });
+            let method = "thread/backgroundTerminals/terminate";
+            let ended = self.server.ask_within(COMMAND_END_LIMIT, method, params);
+            if let Err(error) = ended.await {
+                tracing::warn!(%error, process, "a stopped turn's command may still run");
+            }
+        }
+        Ok(())
+    }
+
+    async fn pass_on(&self, request: &str, answer: &Answer) -> Result<(), ProviderError> {
+        let answered = lock(&self.conversation).answer(request, answer);
+        let Some((events, id, reply)) = answered else {
+            return Err(ProviderError(format!("No pending request {request}")));
+        };
+        self.publish(events).await;
+        Ok(self.server.answer(&id, reply)?)
+    }
+}
+
+impl Handle for Talk {
+    fn prompt<'a>(
+        &'a self,
+        turn: &'a str,
+        text: &'a str,
+    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+        Box::pin(self.start(turn, text))
+    }
+
+    fn can_steer(&self) -> bool {
+        true
+    }
+
+    fn steer<'a>(
+        &'a self,
+        turn: &'a str,
+        text: &'a str,
+    ) -> BoxFuture<'a, Result<bool, ProviderError>> {
+        Box::pin(async move {
+            let Some(native) = lock(&self.conversation).native_turn(turn) else {
+                return Ok(false);
+            };
+            let params = json!({
+                "threadId": self.thread,
+                "expectedTurnId": native,
+                "input": input(text),
+            });
+            match self.server.ask("turn/steer", params).await {
+                Ok(_) => {}
+                Err(refusal) if not_taken(&refusal) => return Ok(false),
+                Err(error) => return Err(error.into()),
+            }
+            // The message counts as the answer to whatever the agent waits for.
+            let waiting = lock(&self.conversation).waiting();
+            for request in waiting {
+                let why = "The user answered with a message instead of approving. Their message \
+                           follows.";
+                self.pass_on(&request, &Answer::too_late(why)).await?;
+            }
+            Ok(true)
+        })
+    }
+
+    fn interrupt<'a>(&'a self, turn: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
+        Box::pin(async move {
+            let native = {
+                let mut conversation = lock(&self.conversation);
+                conversation.stopping(turn);
+                conversation.native_turn(turn)
+            };
+            match native {
+                Some(native) => self.halt(turn, &native).await,
+                // It is over, or it only starts and stops as soon as it has a name.
+                None => Ok(()),
+            }
+        })
+    }
+
+    fn answer<'a>(
+        &'a self,
+        request: &'a str,
+        answer: &'a Answer,
+    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+        Box::pin(self.pass_on(request, answer))
+    }
+
+    fn close(&self) -> BoxFuture<'_, ()> {
+        Box::pin(self.server.close())
+    }
+}
+
+/// Paseo shows the looks of a mode only where a new agent is set up.
+fn plain(mode: Mode) -> Mode {
+    Mode {
+        icon: None,
+        color_tier: None,
+        permission_tier: None,
+        unattended: false,
+        ..mode
+    }
+}
+
+fn input(text: &str) -> Value {
+    json!([{ "type": "text", "text": text, "text_elements": [] }])
+}
+
+/// The turn that runs instead of the one that the request named.
+fn other_turn(refusal: &Refusal) -> Option<String> {
+    let Refusal::Refused {
+        code: INVALID_REQUEST,
+        message,
+    } = refusal
+    else {
+        return None;
+    };
+    let rest = message.strip_prefix("expected active turn id ")?;
+    let (_, found) = rest.split_once(" but found ")?;
+    let found = found.trim().trim_matches('`');
+    (!found.is_empty()).then(|| found.to_owned())
+}
+
+/// Whether Codex surely did not take the message. After any other error it may have.
+fn not_taken(refusal: &Refusal) -> bool {
+    match refusal {
+        Refusal::Refused {
+            code: UNKNOWN_METHOD,
+            ..
+        } => true,
+        Refusal::Refused {
+            code: INVALID_REQUEST,
+            message,
+        } => {
+            message == "no active turn to steer"
+                || message == "active turn uses a different output schema"
+                || other_turn(refusal).is_some()
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_clear_refusal_means_that_a_message_was_not_taken() {
+        let refused = |code, message: &str| Refusal::Refused {
+            code,
+            message: message.into(),
+        };
+        let other = refused(INVALID_REQUEST, "expected active turn id `a` but found `b`");
+        assert_eq!(other_turn(&other).as_deref(), Some("b"));
+        assert!(not_taken(&other));
+        assert!(not_taken(&refused(
+            INVALID_REQUEST,
+            "no active turn to steer"
+        )));
+        assert!(not_taken(&refused(UNKNOWN_METHOD, "?")));
+        assert!(!not_taken(&refused(INVALID_REQUEST, "bad input")));
+        assert!(!not_taken(&Refusal::TimedOut));
+    }
+}
