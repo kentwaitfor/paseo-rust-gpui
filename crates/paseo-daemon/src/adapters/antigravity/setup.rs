@@ -93,7 +93,24 @@ pub fn repeats_first(about: &Value) -> bool {
         && version.is_some_and(|(version, _)| version >= REPEATS_FIRST)
 }
 
-/// Adds to the program's modes what it does not say about them.
+/// The daemon's own mode over [`ASKS`]: it allows every tool without asking the user.
+pub const FULL_ACCESS: &str = "full-access";
+/// The program's mode that asks before most tools.
+pub const ASKS: &str = "default";
+
+fn full_access() -> Mode {
+    Mode {
+        id: FULL_ACCESS.into(),
+        label: "Full access".into(),
+        description: Some("Approve tool requests without asking.".into()),
+        icon: Some("ShieldOff".into()),
+        color_tier: Some("dangerous".into()),
+        permission_tier: Some("dangerous".into()),
+        unattended: true,
+    }
+}
+
+/// Adds to the program's modes what it does not say about them, and the daemon's own mode.
 pub fn decorated(mut modes: Vec<Mode>) -> Vec<Mode> {
     for mode in &mut modes {
         // None of them is safe to leave alone. "auto" also writes outside of the folder.
@@ -107,6 +124,7 @@ pub fn decorated(mut modes: Vec<Mode>) -> Vec<Mode> {
         mode.icon = Some(icon.into());
         mode.permission_tier = Some(tier.into());
     }
+    modes.push(full_access());
     modes
 }
 

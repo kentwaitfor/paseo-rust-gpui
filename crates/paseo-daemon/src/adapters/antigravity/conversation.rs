@@ -11,7 +11,7 @@ use paseo_core::agents::{
 use paseo_core::timeline::{Item, Task, ToolStatus};
 use serde_json::{Map, Value, json};
 
-use super::setup::decorated;
+use super::setup::{ASKS, FULL_ACCESS, decorated};
 use super::tools::Tool;
 use super::{ID, failure};
 use crate::adapters::acp::offer::{MODEL, Offer, THINKING};
@@ -122,6 +122,8 @@ pub struct Conversation {
     servers: Vec<String>,
     pub offer: Offer,
     pub commands: Option<Vec<Command>>,
+    /// The daemon allows every tool by itself. Only counts in the mode [`ASKS`].
+    allows_all: bool,
     turn: Option<Turn>,
     tools: IndexMap<String, Shown>,
     /// Tools that ended because the user stopped the turn. Nothing that comes later about them counts.
@@ -212,14 +214,31 @@ impl Conversation {
             Some((name.to_owned(), option["currentValue"].clone()))
         });
         let own = |value: Option<&str>| value.map(str::to_owned);
+        let mode = match self.allows_all() {
+            true => Some(FULL_ACCESS),
+            false => self.offer.first_mode(),
+        };
         State {
-            mode: own(self.offer.first_mode()),
+            mode: own(mode),
             modes: decorated(self.offer.modes()),
             model: own(self.offer.current(MODEL)),
             thinking: own(self.offer.current(THINKING)),
             settings,
             options: options.collect(),
         }
+    }
+
+    fn allows_all(&self) -> bool {
+        self.allows_all && self.offer.first_mode() == Some(ASKS)
+    }
+
+    pub fn allow_all(&mut self, all: bool) {
+        self.allows_all = all;
+    }
+
+    /// Whether something goes on that must not change between asking and allowing halfway.
+    pub fn is_busy(&self) -> bool {
+        self.turn.is_some() || !self.asked.is_empty()
     }
 
     /// How hard the present model can think.
@@ -234,6 +253,8 @@ impl Conversation {
 
     /// Tells what the agent changed by itself.
     fn tell(&mut self, before: &State) {
+        // The agent left the mode, so it asks again, also when it comes back to it.
+        self.allows_all = self.allows_all();
         let now = self.state();
         if now.modes != before.modes {
             self.say(What::Modes(now.modes));
@@ -512,6 +533,13 @@ impl Conversation {
             return;
         }
         let options = &params["options"];
+        if self.allows_all()
+            && params["sessionId"] == *self.session
+            && let Some(option) = only_this_time(options)
+        {
+            self.happened.answers.push((id, selected(Some(option))));
+            return;
+        }
         let asked = &params["toolCall"];
         let tool_id = asked["toolCallId"].as_str().unwrap_or_default();
         let before = self.tools.get(tool_id).map(|one| &one.tool);
@@ -872,6 +900,18 @@ fn list(value: &Value) -> impl Iterator<Item = &Value> {
 fn allows(option: &Value) -> bool {
     let kind = option["kind"].as_str().unwrap_or_default();
     kind.starts_with("allow")
+}
+
+/// The option that allows a tool once. `None` if two options allow the same, because then they
+/// differ in something that only the user can decide.
+fn only_this_time(options: &Value) -> Option<&str> {
+    let kinds = || {
+        let allowed = list(options).filter(|option| allows(option));
+        allowed.filter_map(|option| option["kind"].as_str())
+    };
+    let is_clear = kinds().collect::<HashSet<_>>().len() == kinds().count();
+    let mut options = list(options).filter(|_| is_clear);
+    options.find(|option| option["kind"] == "allow_once")?["optionId"].as_str()
 }
 
 fn selected(option: Option<&str>) -> Value {

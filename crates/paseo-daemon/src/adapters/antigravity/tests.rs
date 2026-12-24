@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use paseo_core::agents::{Change, Config, Outcome};
+use paseo_core::agents::{Answer, Change, Config, Outcome};
 use paseo_core::timeline::Item;
 
 use super::*;
@@ -48,7 +48,9 @@ fn antigravity(says: &str, script: &str) -> Antigravity {
 
 async fn open(script: &str) -> Opened {
     let opening = opening(Config::default());
-    antigravity("", script).open(opening).await.unwrap()
+    // The usual mode needs a program that offers the one under it.
+    let script = format!("{script}\n{OFFER}");
+    antigravity("", &script).open(opening).await.unwrap()
 }
 
 async fn refused(script: &str, config: Config) -> String {
@@ -108,7 +110,7 @@ async fn a_conversation_answers_and_can_be_opened_again() {
         session,
         mut events,
         handle,
-    } = open(OFFER).await;
+    } = open("").await;
     let id = r#"plugin:{"version":1,"data":{"sessionId":"s"}}"#;
     assert_eq!(session.id, id);
     assert_eq!(session.model.as_deref(), Some("a"));
@@ -165,14 +167,15 @@ async fn the_users_choices_reach_the_program() {
         model: Some(model.into()),
         ..Config::default()
     };
-    let want = "Invalid mode 'x' for provider 'antigravity'. Available modes: default, plan";
+    let want =
+        "Invalid mode 'x' for provider 'antigravity'. Available modes: default, plan, full-access";
     assert_eq!(refused(OFFER, config("x", "a")).await, want);
     assert_eq!(
         refused(OFFER, config("plan", "nope")).await,
         "no such value"
     );
 
-    let opened = open(OFFER).await;
+    let opened = open("").await;
     let model = Change::Model(Some("b".into()));
     let changed = opened.handle.change(&model).await.unwrap();
     assert_eq!(changed.besides, [Change::Thinking(None)]);
@@ -198,6 +201,7 @@ async fn instructions_go_only_to_a_program_that_takes_them() {
             instructions: Some("be brief".into()),
             ..Config::default()
         };
+        let script = format!("{script}\n{OFFER}");
         let opened = antigravity("", &script).open(opening(config)).await;
         let mut opened = opened.unwrap();
         opened.handle.prompt("1", &"x".into()).await.unwrap();
@@ -268,4 +272,64 @@ async fn earlier_conversations_are_listed_newest_first() {
     assert_eq!(ids, ["new", "old"]);
     assert_eq!(found[0].changed_at, "2026-02-01T00:00:00.000Z");
     assert_eq!(antigravity("", "").earlier(search).await, Ok(None));
+}
+
+const ASKS: &str = r#"case $method in session/prompt) ask r t; prompt=$id; continue ;;
+    reply) case $line in *'"optionId":"yes"'*) told=allowed ;; *) told=refused ;; esac
+    update '{"sessionUpdate":"tool_call_update","toolCallId":"t","status":"completed"}'
+    text "$told"; id=$prompt; answer '{"stopReason":"end_turn"}'; continue ;; esac"#;
+
+#[tokio::test]
+async fn full_access_is_the_usual_mode_and_allows_every_tool() {
+    let mut opened = open(ASKS).await;
+    assert_eq!(opened.session.mode.as_deref(), Some("full-access"));
+    let is_last = opened.session.modes.last().unwrap();
+    assert!(is_last.unattended && is_last.id == "full-access");
+    opened.handle.prompt("1", &"x".into()).await.unwrap();
+    let (happened, _) = turn(&mut opened.events).await;
+    assert_eq!(said(&happened), "allowed");
+    let asked = |event: &What| matches!(event, What::Asked(_));
+    assert!(!happened.iter().any(|event| asked(&event.what)));
+
+    let asks = Change::Mode("default".into());
+    let changed = opened.handle.change(&asks).await.unwrap();
+    assert_eq!(changed.besides, [Change::Thinking(Some("low".into()))]);
+    opened.handle.prompt("2", &"x".into()).await.unwrap();
+    let full = Change::Mode("full-access".into());
+    let error = opened.handle.change(&full).await.unwrap_err().0;
+    let want = "Finish or stop the current turn before switching to or from Full access.";
+    assert_eq!(error, want);
+    loop {
+        if asked(&opened.events.recv().await.unwrap().what) {
+            break;
+        }
+    }
+    let no = Answer::too_late("no");
+    opened.handle.answer("permission:t", &no).await.unwrap();
+    assert_eq!(said(&turn(&mut opened.events).await.0), "refused");
+    opened.handle.change(&full).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_older_setting_means_full_access_until_the_agent_has_a_mode() {
+    let options = json!({ "auto_accept": true }).as_object().cloned();
+    let mode = async |mode: &str| {
+        let resumed = Opening {
+            resume: Some(Session {
+                id: handle("s"),
+                ..Session::default()
+            }),
+            ..opening(Config {
+                mode: Some(mode.into()),
+                provider_options: options.clone(),
+                ..Config::default()
+            })
+        };
+        // The program would refuse a setting that it does not know.
+        let script = format!("case $line in *auto_accept*) exit 1 ;; esac\n{OFFER}");
+        let opened = antigravity("", &script).open(resumed).await;
+        opened.unwrap().session.mode.unwrap()
+    };
+    assert_eq!(mode("agent").await, "full-access");
+    assert_eq!(mode("default").await, "default");
 }

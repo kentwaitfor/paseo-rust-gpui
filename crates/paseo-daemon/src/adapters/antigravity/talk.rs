@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 use super::conversation::{Conversation, Happened, State};
+use super::setup::{ASKS, FULL_ACCESS};
 use super::{CLOSE_LIMIT, ended, refused};
 use crate::adapters::acp::offer::{MODE, MODEL, THINKING};
 use crate::adapters::acp::server::{Incoming, Refused, Server};
@@ -187,7 +188,31 @@ impl Talk {
             }
             return Ok(());
         }
+        if choice.what == What::Mode {
+            return self.set_mode(&choice.value).await;
+        }
         self.set(&choice.what, &choice.value).await
+    }
+
+    async fn set_mode(&self, mode: &Value) -> Result<(), ProviderError> {
+        let all = mode == FULL_ACCESS;
+        let had_all = self.look(|talk| talk.state().mode.as_deref() == Some(FULL_ACCESS));
+        if !all && !had_all {
+            return self.set(&What::Mode, mode).await;
+        }
+        lock(&self.conversation).allow_all(false);
+        let own = if all { ASKS.into() } else { mode.clone() };
+        let is_in = || self.look(|talk| talk.offer.first_mode().map(Value::from));
+        if is_in().as_ref() != Some(&own) {
+            self.set(&What::Mode, &own).await?;
+        }
+        if is_in().as_ref() != Some(&own) {
+            let own = own.as_str().unwrap_or_default();
+            let error = format!("ACP agent did not switch to mode '{own}'");
+            return Err(ProviderError(error));
+        }
+        lock(&self.conversation).allow_all(all);
+        Ok(())
     }
 
     /// Older versions of Paseo had a model of its own for every level, such as `gemini-high`.
@@ -254,7 +279,7 @@ impl Talk {
         }
         for (what, before, now) in all {
             if let Some(value) = before.filter(|before| now.as_ref() != Some(before)) {
-                self.set(&what, &value).await?;
+                self.choose(Choice { what, value }).await?;
             }
         }
         Ok(())
@@ -535,6 +560,15 @@ impl Handle for Talk {
             let choices = choices.into_iter();
             let choices = choices.map(|(what, value)| Choice { what, value });
             let before = self.look(Conversation::state);
+            if let Change::Mode(mode) = change
+                && (mode == FULL_ACCESS) != (before.mode.as_deref() == Some(FULL_ACCESS))
+                && self.look(Conversation::is_busy)
+            {
+                return Err(ProviderError(
+                    "Finish or stop the current turn before switching to or from Full access."
+                        .into(),
+                ));
+            }
             for choice in self.in_order(choices.collect()) {
                 if let Err(error) = self.choose(choice).await {
                     if let Err(again) = self.restore(&before).await {
