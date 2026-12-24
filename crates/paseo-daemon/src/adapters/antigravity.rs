@@ -388,6 +388,7 @@ impl Provider for Antigravity {
             docs: Some(
                 "https://paseo.sh/docs/supported-providers/antigravity#troubleshooting".into(),
             ),
+            icon: Some(include_str!("antigravity/icon.svg").into()),
             default_mode: Some(setup::FULL_ACCESS.into()),
             // In Paseo it is a plugin.
             custom: true,
