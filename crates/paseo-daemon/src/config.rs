@@ -137,7 +137,7 @@ fn saved_settings(home: &Path) -> anyhow::Result<Value> {
                 "version": 1,
                 "daemon": { "listen": DEFAULT_LISTEN, "cors": { "allowedOrigins": [WEB_APP] } },
             });
-            files::write_private(&path, &format!("{settings:#}\n"))?;
+            files::write_private(&path, format!("{settings:#}\n"))?;
             Ok(settings)
         }
         Err(error) => Err(error).with_context(|| format!("cannot read {}", path.display())),

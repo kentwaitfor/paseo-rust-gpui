@@ -15,6 +15,7 @@ pub mod mock;
 pub mod owner_socket;
 pub mod program;
 pub mod registry;
+mod shrink;
 pub mod storage;
 pub mod suggest;
 pub mod uploads;
