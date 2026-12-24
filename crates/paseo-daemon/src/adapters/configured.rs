@@ -21,14 +21,12 @@ pub fn providers(
 ) -> IndexMap<String, Arc<dyn Provider>> {
     let mut providers = IndexMap::new();
     let mut changes = IndexMap::new();
-    for id in [claude::ID, codex::ID] {
+    let test = development.then_some(mock::ID);
+    for id in [claude::ID, codex::ID].into_iter().chain(test) {
         let change = settings.shift_remove(id).unwrap_or_default();
         let made = Configured::make(id, change.clone(), instructions, false);
         providers.extend(made.map(|new| (id.into(), new)));
         changes.insert(id, change);
-    }
-    if development {
-        providers.insert(mock::ID.into(), Arc::new(mock::Mock::default()));
     }
     for (id, own) in settings {
         let Some(base) = own.extends.clone() else {
@@ -93,6 +91,7 @@ impl Configured {
                 launch,
                 instructions: instructions.into(),
             }),
+            mock::ID => Box::new(mock::Mock::default()),
             _ => return None,
         };
         Some(Arc::new(Self {
@@ -317,6 +316,25 @@ mod tests {
             ("Mine", false)
         );
         assert_eq!(about("codex").shown_models, ["a", "b"]);
+    }
+
+    #[tokio::test]
+    async fn the_test_provider_has_settings_too() {
+        let settings = json!({
+            "mock": { "label": "Mine", "additionalModels": [{ "id": "own", "label": "Own" }] },
+        });
+        let made = |development| {
+            providers(
+                serde_json::from_value(settings.clone()).unwrap(),
+                development,
+                "",
+            )
+        };
+        assert!(!made(false).contains_key("mock"));
+        let mock = &made(true)["mock"];
+        assert_eq!((&*mock.about().label, mock.about().custom), ("Mine", false));
+        let catalog = mock.catalog("/").await.unwrap().unwrap();
+        assert!(catalog.models.iter().any(|model| model.id == "own"));
     }
 
     #[test]
