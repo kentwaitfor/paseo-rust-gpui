@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 pub use self::providers::{ModelSettings, ProviderSettings};
 use crate::adapters::files;
 
+/// Paseo's web app. A new `config.json` lists it, so that the user can take it out.
+const WEB_APP: &str = "https://app.paseo.sh";
 const DEFAULT_LISTEN: &str = "127.0.0.1:6869";
 /// Where an installed Paseo listens. Two daemons never share an address or a data folder.
 const PASEO_PORT: &str = "6767";
@@ -47,6 +49,8 @@ pub struct Config {
     pub listen: String,
     pub server_id: Option<String>,
     pub password: Password,
+    /// Web pages that may use this daemon, besides its own.
+    pub origins: Vec<String>,
     /// Offers the test provider.
     pub development: bool,
     /// Paseo's desktop app started this daemon.
@@ -93,12 +97,25 @@ impl Config {
             user_home,
             home,
             listen,
+            origins: origins(&saved, variable("PASEO_CORS_ORIGINS")),
             server_id: variable("PASEO_SERVER_ID"),
             password,
             desktop: variable("PASEO_DESKTOP_MANAGED").as_deref() == Some("1"),
             development: variable("PASEO_NODE_ENV").as_deref() == Some("development"),
         })
     }
+}
+
+/// `added` is a list with commas.
+fn origins(saved: &Value, added: Option<String>) -> Vec<String> {
+    let saved = saved
+        .pointer("/daemon/cors/allowedOrigins")
+        .and_then(Value::as_array);
+    let saved = saved.into_iter().flatten().filter_map(Value::as_str);
+    let added = added.unwrap_or_default();
+    let added = added.split(',').map(str::trim);
+    let all = saved.chain(added).filter(|origin| !origin.is_empty());
+    all.map(str::to_owned).collect()
 }
 
 fn text_at(saved: &Value, pointer: &str) -> Option<String> {
@@ -116,7 +133,10 @@ fn saved_settings(home: &Path) -> anyhow::Result<Value> {
         Ok(text) => serde_json::from_str(text.trim_start_matches('\u{feff}'))
             .with_context(|| format!("{} is not valid JSON", path.display())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let settings = json!({ "version": 1, "daemon": { "listen": DEFAULT_LISTEN } });
+            let settings = json!({
+                "version": 1,
+                "daemon": { "listen": DEFAULT_LISTEN, "cors": { "allowedOrigins": [WEB_APP] } },
+            });
             files::write_private(&path, &format!("{settings:#}\n"))?;
             Ok(settings)
         }
@@ -159,6 +179,17 @@ mod tests {
         let config = load(&settings, Some(saved)).unwrap();
         assert_eq!(config.listen, "127.0.0.1:7001");
         assert_eq!(config.password, Password::Environment("secret".into()));
+    }
+
+    #[test]
+    fn web_pages_are_allowed_by_the_file_and_the_environment() {
+        assert_eq!(load(&[], None).unwrap().origins, [WEB_APP]);
+        let saved = r#"{"daemon":{"cors":{"allowedOrigins":["http://a.example"]}}}"#;
+        let more = [("PASEO_CORS_ORIGINS", "http://b.example, ,http://c.example")];
+        let config = load(&more, Some(saved)).unwrap();
+        let all = ["http://a.example", "http://b.example", "http://c.example"];
+        assert_eq!(config.origins, all);
+        assert!(load(&[], Some("{}")).unwrap().origins.is_empty());
     }
 
     #[test]

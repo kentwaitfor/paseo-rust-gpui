@@ -67,6 +67,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         updates,
         identity,
         passwords,
+        origins: config.origins,
         workspaces,
         listen: listen.clone(),
         stopping: stopping.clone(),

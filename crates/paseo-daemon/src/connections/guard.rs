@@ -15,8 +15,8 @@ use url::Url;
 
 use super::Daemon;
 
-/// Pages of the original's web app and desktop app.
-const KNOWN_ORIGINS: [&str; 2] = ["https://app.paseo.sh", "paseo://app"];
+/// The pages of Paseo's desktop app.
+const DESKTOP_APP: &str = "paseo://app";
 
 /// Which door a request came through. Nothing that a client sends can change it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +44,7 @@ pub async fn check(
         return refuse(StatusCode::FORBIDDEN, "Invalid Host header");
     }
     let path = request.uri().path();
-    let known = is_known_origin(headers, host);
+    let known = is_known_origin(headers, host, &daemon.origins);
     if path == "/ws" && !known {
         return refuse(StatusCode::FORBIDDEN, "Origin not allowed");
     }
@@ -117,14 +117,20 @@ fn is_own_name(host: &str) -> bool {
 }
 
 /// Programs send no origin. Pages always do.
-fn is_known_origin(headers: &HeaderMap, host: &str) -> bool {
+fn is_known_origin(headers: &HeaderMap, host: &str, allowed: &[String]) -> bool {
     let Some(origin) = headers.get(header::ORIGIN) else {
         return true;
     };
     let Ok(origin) = origin.to_str() else {
         return false;
     };
-    if KNOWN_ORIGINS.contains(&origin) || origin == format!("http://{host}") {
+    let own = ["http://", "https://"].map(|scheme| format!("{scheme}{host}"));
+    if origin == DESKTOP_APP
+        || own.iter().any(|own| own == origin)
+        || allowed
+            .iter()
+            .any(|allowed| allowed == "*" || allowed == origin)
+    {
         return true;
     }
     // Another loopback name on the daemon's own port is the daemon itself.
@@ -197,25 +203,29 @@ mod tests {
 
     #[test]
     fn a_page_from_elsewhere_is_refused() {
-        let known = |origin: &str| {
+        let known = |origin: &str, allowed: &[&str]| {
             let headers = HeaderMap::from_iter([(header::ORIGIN, origin.parse().unwrap())]);
-            is_known_origin(&headers, "127.0.0.1:6869")
+            let allowed: Vec<String> = allowed.iter().map(|&origin| origin.into()).collect();
+            is_known_origin(&headers, "127.0.0.1:6869", &allowed)
         };
-        assert!(is_known_origin(&HeaderMap::new(), "127.0.0.1:6869"));
+        assert!(is_known_origin(&HeaderMap::new(), "127.0.0.1:6869", &[]));
         for origin in [
-            "https://app.paseo.sh",
+            "paseo://app",
             "http://127.0.0.1:6869",
+            "https://127.0.0.1:6869",
             "http://localhost:6869",
         ] {
-            assert!(known(origin), "{origin}");
+            assert!(known(origin, &[]), "{origin}");
         }
         for origin in [
-            "https://evil.example",
+            "https://elsewhere.example",
             "http://localhost:3000",
             "null",
-            "http://evil.example:6869",
+            "http://elsewhere.example:6869",
         ] {
-            assert!(!known(origin), "{origin}");
+            assert!(!known(origin, &["http://localhost:3001"]), "{origin}");
+            assert!(known(origin, &[origin]), "{origin}");
+            assert!(known(origin, &["*"]), "{origin}");
         }
     }
 }

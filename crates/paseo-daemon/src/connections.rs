@@ -52,6 +52,8 @@ const HELLO_LIMIT: Duration = Duration::from_secs(15);
 pub struct Daemon {
     pub identity: ServerIdentity,
     pub passwords: Passwords,
+    /// Web pages that may use this daemon, besides its own. `*` stands for all.
+    pub origins: Vec<String>,
     pub workspaces: Directory,
     pub agents: Agents,
     pub creations: Creations,
