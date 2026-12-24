@@ -128,6 +128,9 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
         Request::AgentTimelineListPromptsRequest(request) => {
             Ok(agent_requests::prompts(daemon, *request).await)
         }
+        Request::AgentForkContextRequest(request) => {
+            Ok(agent_requests::copy_history(daemon, *request).await)
+        }
         Request::AgentTimelineSearchRequest(request) => {
             Ok(agent_requests::search(daemon, *request).await)
         }

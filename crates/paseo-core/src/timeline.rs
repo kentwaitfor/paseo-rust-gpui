@@ -3,6 +3,7 @@
 mod finding;
 mod grouping;
 mod history;
+mod retelling;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -10,6 +11,7 @@ use serde_json::{Map, Value};
 pub use finding::Finder;
 pub use grouping::{Grouping, WINDOW};
 pub use history::{Appended, Entry, History, Metric, Page, Part, Range};
+pub use retelling::{End, items_until, retell};
 
 /// One thing in a conversation, in the form that Paseo saves and sends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

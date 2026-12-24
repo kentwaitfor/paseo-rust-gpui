@@ -8,12 +8,14 @@ use futures_util::future::BoxFuture;
 use indexmap::IndexMap;
 use paseo_core::agents::{Agent, Config, NoAgent, Plan, Reach, Visibility, title_from};
 use paseo_core::search::Search;
-use paseo_core::timeline::{Finder, Item, Part};
+use paseo_core::timeline::{End, Finder, Item, Part, items_until, retell};
 use paseo_core::workspaces::{Project, Wishes};
 use paseo_protocol::{
-    AgentActiveTurnBehavior, AgentAttachment, AgentBackgroundWorkListRequestMessage,
-    AgentBackgroundWorkListResponseMessage, AgentBackgroundWorkListResponseMessagePayload,
-    AgentCreateRequest, AgentCreateResponse, AgentCreateResponsePayload, AgentCreationUpdate,
+    AgentActiveTurnBehavior, AgentAttachment, AgentAttachmentText,
+    AgentBackgroundWorkListRequestMessage, AgentBackgroundWorkListResponseMessage,
+    AgentBackgroundWorkListResponseMessagePayload, AgentCreateRequest, AgentCreateResponse,
+    AgentCreateResponsePayload, AgentCreationUpdate, AgentForkContextRequestMessage,
+    AgentForkContextResponseMessage, AgentForkContextResponseMessagePayload,
     AgentPermissionResolvedMessage, AgentPermissionResolvedMessagePayload,
     AgentPermissionResponseMessage, AgentTimelineCursor, AgentTimelineListPromptsRequestMessage,
     AgentTimelineListPromptsResponseMessage, AgentTimelineListPromptsResponseMessagePayload,
@@ -891,6 +893,62 @@ pub async fn search(
             },
         },
     ))
+}
+
+/// The conversation as text that the user can give to another agent.
+pub async fn copy_history(
+    daemon: &Daemon,
+    request: AgentForkContextRequestMessage,
+) -> SessionOutboundMessage {
+    let message = request.boundary_message_id.as_deref().map(str::trim);
+    let message = message.filter(|id| !id.is_empty());
+    let cursor = request.boundary_cursor.as_ref();
+    let copied = daemon.agents.look(&request.agent_id, |agent, history| {
+        const GONE: &str = "Selected timeline position is no longer available.";
+        let (end, missing) = match (cursor, message) {
+            (Some(cursor), _) if cursor.epoch != history.epoch => return Err(GONE.into()),
+            (Some(cursor), _) => (
+                End::Row(u64::try_from(cursor.seq).map_err(|_| GONE.to_owned())?),
+                GONE,
+            ),
+            (None, Some(id)) => (
+                End::Message(id),
+                "Selected assistant message is no longer available.",
+            ),
+            (None, None) => (End::Now, GONE),
+        };
+        let items = items_until(history, end).ok_or(missing)?;
+        let text = retell(&items, agent.title.as_deref(), &agent.cwd);
+        Ok::<_, String>((text, items.len()))
+    });
+    let copied = copied.await.unwrap_or_else(|error| Err(error.to_string()));
+    let (attachment, item_count, message, error) = match copied {
+        Ok((text, count)) => {
+            let attachment = AgentAttachmentText {
+                r#type: Default::default(),
+                mime_type: Default::default(),
+                context_kind: Some("chat_history".into()),
+                title: Some(Some("Chat history".into())),
+                text,
+                external_resource: None,
+            };
+            let count = i64::try_from(count).unwrap_or(i64::MAX);
+            (Some(attachment), count, message.map(Into::into), None)
+        }
+        Err(error) => (None, 0, request.boundary_message_id, Some(error)),
+    };
+    SessionOutboundMessage::AgentForkContextResponse(Box::new(AgentForkContextResponseMessage {
+        r#type: Default::default(),
+        payload: AgentForkContextResponseMessagePayload {
+            request_id: request.request_id,
+            agent_id: request.agent_id,
+            attachment,
+            item_count,
+            boundary_message_id: message,
+            boundary_cursor: Some(request.boundary_cursor),
+            error,
+        },
+    }))
 }
 
 /// One more than an answer holds, to tell whether there are more.
