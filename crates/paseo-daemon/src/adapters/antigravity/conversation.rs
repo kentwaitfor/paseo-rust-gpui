@@ -751,6 +751,17 @@ impl Conversation {
         }
     }
 
+    /// Tells the user that a message they added to the turn failed.
+    fn unheard(&mut self, why: &str) {
+        let message = match why {
+            "" => "Follow-up prompt failed".to_owned(),
+            why => format!("Follow-up prompt failed\n{why}"),
+        };
+        let row = json!({ "type": "notification", "level": "error", "message": message });
+        let row = row.as_object().cloned().unwrap_or_default();
+        self.say(What::Item(Item::Other(row)));
+    }
+
     fn send_next(&mut self) {
         let turn = self.turn.as_mut().filter(|turn| turn.asked.is_none());
         let Some(turn) = turn else { return };
@@ -785,8 +796,11 @@ impl Conversation {
         let answer = match answer {
             Ok(answer) => answer,
             Err(error) if was_deferred => {
-                // The turn goes on without it, as in Paseo.
-                tracing::warn!(%error, "Antigravity did not take a message in a running turn");
+                // The turn goes on without it, as in Paseo. If the program is gone, the turn ends
+                // anyway, and that says why.
+                if let Refusal::Refused { message, .. } = &error {
+                    self.unheard(message);
+                }
                 self.send_next();
                 self.schedule(now);
                 return;
@@ -815,7 +829,8 @@ impl Conversation {
         let ended_well = why == "end_turn";
         if let Some(error) = failure(&last).filter(|_| ended_well) {
             if has_more {
-                tracing::warn!(error, "Antigravity failed to answer a message");
+                let error = error.to_owned();
+                self.unheard(&error);
             } else {
                 self.fail(error.into(), None, None);
                 return;
