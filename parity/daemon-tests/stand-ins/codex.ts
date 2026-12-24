@@ -104,13 +104,14 @@ function setArchived(params: Fields, archived: boolean): Fields {
 }
 
 /** A test can hold a kind of request, or let one fail, with a file. See support/codex-stand-in.ts. */
-async function obeyTest(method: string): Promise<void> {
+async function obeyTest(method: string, params: Fields): Promise<void> {
   const file = (folder: string) => path.join(HOME, folder, method.replaceAll("/", "_"));
   while (existsSync(file("stand-in-hold"))) await new Promise((resolve) => setTimeout(resolve, 20));
   const failure = file("stand-in-fail");
   if (!existsSync(failure)) return;
-  const message = readFileSync(failure, "utf8");
-  rmSync(failure);
+  const { message, containing, always } = JSON.parse(readFileSync(failure, "utf8")) as Record<string, string>;
+  if (!JSON.stringify(params).includes(containing)) return;
+  if (!always) rmSync(failure);
   throw new RpcError(INTERNAL_ERROR, message);
 }
 
@@ -330,7 +331,7 @@ async function receive(line: string): Promise<void> {
   try {
     const answer = answers[method];
     if (!answer) throw new RpcError(METHOD_NOT_FOUND, `The stand-in does not know ${method}`);
-    await obeyTest(method);
+    await obeyTest(method, params ?? {});
     send({ id, result: answer(params ?? {}) });
   } catch (error) {
     if (!(error instanceof RpcError)) throw error;
