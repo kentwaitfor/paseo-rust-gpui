@@ -8,7 +8,6 @@ mod keeping;
 mod live;
 mod restart;
 
-pub use import::Resumption;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,6 +27,7 @@ use crate::adapters::storage::{Listed, Storage, digest};
 use crate::adapters::uploads::{Content, UploadError, Uploads, Words};
 use crate::providers::{Opened, Opening, Provider, ProviderError};
 use crate::updates::{Update, Updates};
+pub use import::Resumption;
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum AgentError {
@@ -303,6 +303,7 @@ impl Agents {
         }
         let opening = Opening {
             agent: plan.id.clone(),
+            workspace: plan.workspace_id.clone(),
             cwd: plan.cwd.clone(),
             config: plan.config.clone(),
             resume,

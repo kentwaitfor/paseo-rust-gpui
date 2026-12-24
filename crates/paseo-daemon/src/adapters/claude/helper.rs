@@ -61,7 +61,6 @@ fn folder() -> Option<PathBuf> {
 impl Helper {
     /// Opens a conversation. `launch` is for `claude`. With the options for the SDK, and settings for Claude Code or `null`.
     pub async fn open(
-        agent: &str,
         cwd: &str,
         launch: &Launch,
         options: &Value,
@@ -75,8 +74,6 @@ impl Helper {
         command
             .arg(folder.join("helper.mjs"))
             .current_dir(cwd)
-            .env("PASEO_AGENT_ID", agent)
-            .env("PASEO_AGENT_CWD", cwd)
             // Without this Claude Code does not say when a turn that nobody asked for is over.
             .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
         let language = Language {

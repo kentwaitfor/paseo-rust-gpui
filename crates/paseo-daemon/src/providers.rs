@@ -72,6 +72,7 @@ pub struct Opened {
 pub struct Opening {
     /// The agent's id, for the programs that it starts.
     pub agent: String,
+    pub workspace: Option<String>,
     pub cwd: String,
     pub config: Config,
     /// An earlier conversation to go on with.
