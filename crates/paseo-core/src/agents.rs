@@ -403,6 +403,11 @@ impl Agent {
         self.updated_at = now.into();
     }
 
+    /// Notes that the user has seen the result. `false` if there was nothing to see.
+    pub fn seen(&mut self) -> bool {
+        self.attention.take().is_some()
+    }
+
     /// The model that works for the agent, as the provider reports it.
     pub fn model(&self) -> Option<&str> {
         let model = self.session.model.as_ref().or(self.config.model.as_ref());

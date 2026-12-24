@@ -1,0 +1,842 @@
+//! Lists that clients keep a copy of, and conversations that they follow.
+//!
+//! These are answered by the connection itself, between two updates. So the answer has everything
+//! that was told before it, and what comes after it is news to the client.
+
+use std::collections::{BTreeSet, HashMap};
+
+use paseo_core::copies::{Tracked, Update, Whole};
+use paseo_core::workspaces::ProjectKind;
+use paseo_protocol::{
+    AgentQueueSyncRequestMessage, AgentQueueSyncResponseMessage,
+    AgentQueueSyncResponseMessagePayload, AgentQueueSyncResponseMessagePayloadDelta,
+    AgentQueueSyncResponseMessagePayloadSnapshot,
+    AgentQueueSyncResponseMessagePayloadSnapshotItemsItem,
+    AgentQueueSyncResponseMessagePayloadSnapshotMeta, AgentQueueUpdateMessage,
+    AgentQueueUpdateMessagePayload, CreationSnapshotWorkspace, FetchAgentsRequestMessage,
+    FetchAgentsRequestMessageScope, FetchAgentsRequestMessageSync, FetchAgentsResponseMessage,
+    FetchAgentsResponseMessagePayload, FetchAgentsResponseMessagePayloadEntriesItem,
+    FetchAgentsResponseMessagePayloadPageInfo, FetchWorkspacesRequestMessage,
+    FetchWorkspacesResponseMessage, FetchWorkspacesResponseMessagePayload,
+    FetchWorkspacesResponseMessagePayloadPageInfo, ProjectListRequestMessage,
+    ProjectListResponseMessage, ProjectListResponseMessagePayload,
+    ProjectListResponseMessagePayloadSync, ProjectListResponseMessagePayloadSyncMode,
+    ProjectListResponseMessagePayloadSyncReason, ProjectListResponseMessagePayloadSyncRemovalsItem,
+    QueuedAgentMessagePayload, QueuedAgentMessagePayloadState, QueuedMessageSender,
+    QueuedMessageSenderUser, SessionOutboundMessage, SetAgentTimelineSubscriptionRequestMessage,
+    SetAgentTimelineSubscriptionResponseMessage,
+    SetAgentTimelineSubscriptionResponseMessagePayload, SubscriptionReleaseRequest,
+    SubscriptionReleaseResponse, SubscriptionReleaseResponsePayload, SyncResponseMeta,
+    SyncResponseMetaMode, SyncResponseMetaReason, TimelineFreshness, VersionedRemoval,
+    WorkspaceProjectDescriptorPayload, WorkspaceProjectDescriptorPayloadProjectKind,
+};
+use tokio::sync::Mutex;
+use uuid::Uuid;
+
+use super::agent_requests::ListError;
+use super::outbox::Outbox;
+use super::{Daemon, agent_requests, describe, describe_agent, requests};
+use crate::adapters::storage::Listed;
+use crate::agents::AgentError;
+use crate::workspaces::Filter;
+
+/// A request that the connection answers itself.
+pub enum List {
+    Agents(Box<FetchAgentsRequestMessage>),
+    Workspaces(Box<FetchWorkspacesRequestMessage>),
+    Projects(Box<ProjectListRequestMessage>),
+    Queue(Box<AgentQueueSyncRequestMessage>),
+    Timelines(Box<SetAgentTimelineSubscriptionRequestMessage>),
+    /// Waits its turn too, so that it never comes before the subscription it ends.
+    Release(Box<SubscriptionReleaseRequest>),
+}
+
+type Agent = FetchAgentsResponseMessagePayloadEntriesItem;
+type Workspace = CreationSnapshotWorkspace;
+type Project = WorkspaceProjectDescriptorPayload;
+type Meta = ProjectListResponseMessagePayloadSync;
+
+/// The numbered lists. All clients share one count.
+pub struct Lists {
+    /// Its name, which is another one after a restart.
+    count: String,
+    agents: Mutex<Tracked<Agent>>,
+    workspaces: Mutex<Tracked<Workspace>>,
+    projects: Mutex<Tracked<Project>>,
+    /// Only the queues that somebody asked for, by agent.
+    queues: Mutex<HashMap<String, Tracked<Waiting>>>,
+}
+
+/// An entry in a queue's list. The hold has a number too, so that a client hears about it.
+#[derive(Debug, Clone, PartialEq)]
+enum Waiting {
+    Message(Listed),
+    Held(bool),
+}
+
+/// An update to a queue. The first number is the one before it.
+pub struct QueueNews(u64, Update<Waiting>);
+
+impl Default for Lists {
+    fn default() -> Self {
+        Self {
+            count: Uuid::new_v4().to_string(),
+            agents: Mutex::default(),
+            workspaces: Mutex::default(),
+            projects: Mutex::default(),
+            queues: Mutex::default(),
+        }
+    }
+}
+
+impl Lists {
+    /// A client that sees background workspaces has a longer list, so its numbers mean nothing for
+    /// the shorter one.
+    pub fn count(&self, background: bool) -> String {
+        if background {
+            format!("{}:background", self.count)
+        } else {
+            self.count.clone()
+        }
+    }
+
+    fn after(&self, sync: &FetchAgentsRequestMessageSync, background: bool) -> Result<u64, Whole> {
+        let count = sync.generation.as_ref().ok_or(Whole::New)?;
+        if *count != self.count(background) {
+            return Err(Whole::OtherCount);
+        }
+        let after = sync.after_seq.ok_or(Whole::New)?;
+        u64::try_from(after).map_err(|_| Whole::TooOld)
+    }
+
+    fn meta<T>(&self, update: &Update<T>, background: bool) -> Meta {
+        type Reason = ProjectListResponseMessagePayloadSyncReason;
+        Meta {
+            generation: self.count(background),
+            head_seq: number(update.last),
+            mode: match update.whole {
+                Some(_) => ProjectListResponseMessagePayloadSyncMode::Snapshot,
+                None => ProjectListResponseMessagePayloadSyncMode::Changes,
+            },
+            reason: update.whole.map(|why| match why {
+                Whole::New => Reason::NoCursor,
+                Whole::OtherCount => Reason::GenerationChanged,
+                Whole::TooOld => Reason::CursorExpired,
+            }),
+            removals: update
+                .removed
+                .iter()
+                .map(
+                    |(seq, id)| ProjectListResponseMessagePayloadSyncRemovalsItem {
+                        id: id.clone(),
+                        seq: number(*seq),
+                    },
+                )
+                .collect(),
+        }
+    }
+
+    /// An agent as it is now, and the number of its last change.
+    ///
+    /// The list is locked while the agent is read, so that an older state never gets a newer
+    /// number.
+    pub async fn agent(&self, daemon: &Daemon, id: &str) -> Option<(Agent, i64)> {
+        let mut agents = self.agents.lock().await;
+        let agent = daemon.agents.get(id).await.ok()?;
+        let entry = agent_requests::entry(daemon, &agent).await;
+        let seq = agents.set(id, entry.clone());
+        Some((entry, number(seq)))
+    }
+
+    pub async fn workspace(&self, daemon: &Daemon, id: &str) -> Option<(Workspace, i64)> {
+        let mut workspaces = self.workspaces.lock().await;
+        let entry = daemon.workspaces.find(id).await?;
+        let workspace = describe::listed(entry, &daemon.agents.all(false).await);
+        let seq = workspaces.set(id, workspace.clone());
+        Some((workspace, number(seq)))
+    }
+
+    /// What changed in an agent's queue after a number, or all of it.
+    async fn queue(
+        &self,
+        daemon: &Daemon,
+        agent: &str,
+        after: Result<u64, Whole>,
+    ) -> Result<Update<Waiting>, AgentError> {
+        let mut queues = self.queues.lock().await;
+        let waiting = daemon.agents.waiting(agent).await?;
+        let held = Waiting::Held(waiting.iter().any(|message| message.held));
+        let messages = waiting
+            .into_iter()
+            .map(|message| (format!("item:{}", message.id), Waiting::Message(message)));
+        let queue = queues.entry(agent.to_owned()).or_default();
+        queue.set_all(std::iter::once(("meta".to_owned(), held)).chain(messages));
+        Ok(queue.read(after))
+    }
+
+    /// What a client that follows a queue did not hear yet, if there is something.
+    pub async fn queue_news(&self, daemon: &Daemon, agent: &str, told: u64) -> Option<QueueNews> {
+        let update = self.queue(daemon, agent, Ok(told)).await.ok()?;
+        (update.last > told).then_some(QueueNews(told, update))
+    }
+
+    pub fn queue_message(
+        &self,
+        news: QueueNews,
+        subscription: &str,
+    ) -> (u64, SessionOutboundMessage) {
+        let QueueNews(before, update) = news;
+        let last = update.last;
+        let payload = AgentQueueUpdateMessagePayload {
+            subscription_id: Some(subscription.to_owned()),
+            epoch: self.count.clone(),
+            prev_seq: number(before),
+            seq: number(last),
+            event: delta(update),
+        };
+        let message = AgentQueueUpdateMessage {
+            r#type: Default::default(),
+            payload,
+        };
+        (
+            last,
+            SessionOutboundMessage::AgentQueueUpdate(Box::new(message)),
+        )
+    }
+}
+
+fn number(seq: u64) -> i64 {
+    // Counts stay far below the largest number.
+    i64::try_from(seq).unwrap_or(i64::MAX)
+}
+
+/// The id of a subscription, if the client wants one.
+fn subscription(wanted: Option<Option<&String>>) -> Option<String> {
+    wanted.map(|id| id.map_or_else(|| Uuid::new_v4().to_string(), Clone::clone))
+}
+
+/// Answers, and starts what the client wants to follow.
+pub async fn answer(
+    daemon: &Daemon,
+    list: List,
+    outbox: &Outbox,
+) -> Result<SessionOutboundMessage, ListError> {
+    match list {
+        List::Agents(request) => {
+            let wanted = request.subscribe.as_ref();
+            let id = subscription(wanted.map(|wanted| wanted.subscription_id.as_ref()));
+            let background = agent_requests::background(&request);
+            let count = request.sync.as_ref();
+            let count = count.map(|_| daemon.lists.count(background));
+            let answered = match request.sync.clone() {
+                Some(sync) => agents(daemon, *request, id.clone(), &sync).await,
+                None => agent_requests::list(daemon, *request, id.clone()).await,
+            }?;
+            if let Some(id) = id {
+                outbox.follow_agents(id, background, count);
+            }
+            Ok(answered)
+        }
+        List::Workspaces(request) => {
+            let wanted = request.subscribe.as_ref();
+            let id = subscription(wanted.map(|wanted| wanted.subscription_id.as_ref()));
+            let filter = requests::wanted(&request);
+            let count = request.sync.as_ref();
+            let count = count.map(|_| daemon.lists.count(filter.background));
+            let found = match request.sync.clone() {
+                Some(sync) => workspaces(daemon, *request, id.clone(), &filter, &sync).await?,
+                None => requests::fetch_workspaces(daemon, *request, id.clone()).await?,
+            };
+            if let Some(id) = id {
+                outbox.follow_workspaces(id, filter, count);
+            }
+            Ok(SessionOutboundMessage::FetchWorkspacesResponse(Box::new(
+                found,
+            )))
+        }
+        List::Projects(request) => Ok(projects(daemon, *request).await),
+        List::Queue(request) => Ok(queue(daemon, *request, outbox).await),
+        List::Timelines(request) => Ok(timelines(daemon, *request, outbox).await),
+        List::Release(request) => {
+            outbox.release(&request.subscription_id);
+            Ok(SessionOutboundMessage::SubscriptionReleaseResponse(
+                Box::new(SubscriptionReleaseResponse {
+                    r#type: Default::default(),
+                    payload: SubscriptionReleaseResponsePayload {
+                        request_id: request.request_id,
+                        subscription_id: request.subscription_id,
+                    },
+                }),
+            ))
+        }
+    }
+}
+
+async fn agents(
+    daemon: &Daemon,
+    request: FetchAgentsRequestMessage,
+    subscription: Option<String>,
+    sync: &FetchAgentsRequestMessageSync,
+) -> Result<SessionOutboundMessage, ListError> {
+    if request.scope != Some(FetchAgentsRequestMessageScope::Active) || request.filter.is_some() {
+        let need = "Sequenced agent directory reads require scope=active and no filter.";
+        return Err(ListError::Invalid(need));
+    }
+    let background = agent_requests::background(&request);
+    let lists = &daemon.lists;
+    let mut tracked = lists.agents.lock().await;
+    let mut entries = vec![];
+    for agent in agent_requests::active(daemon, daemon.agents.all(false).await).await {
+        let entry = agent_requests::entry(daemon, &agent).await;
+        entries.push((agent.id, entry));
+    }
+    tracked.set_all(entries);
+    let update = tracked.read(lists.after(sync, background));
+    drop(tracked);
+    let meta = lists.meta(&update, background);
+    let hidden = daemon.workspaces.hidden().await;
+    let entries = update.entries.into_iter().filter_map(|(seq, mut entry)| {
+        let workspace = entry.agent.workspace_id.as_ref();
+        if !background && workspace.is_some_and(|id| hidden.contains(id)) {
+            return None;
+        }
+        entry.sync_seq = Some(number(seq));
+        Some(entry)
+    });
+    let payload = FetchAgentsResponseMessagePayload {
+        request_id: request.request_id,
+        subscription_id: subscription.map(Some),
+        entries: entries.collect(),
+        page_info: FetchAgentsResponseMessagePayloadPageInfo {
+            next_cursor: None,
+            prev_cursor: None,
+            has_more: false,
+            total_count: None,
+        },
+        sync: Some(meta),
+    };
+    let message = FetchAgentsResponseMessage {
+        r#type: Default::default(),
+        payload,
+    };
+    Ok(SessionOutboundMessage::FetchAgentsResponse(Box::new(
+        message,
+    )))
+}
+
+async fn workspaces(
+    daemon: &Daemon,
+    request: FetchWorkspacesRequestMessage,
+    subscription: Option<String>,
+    filter: &Filter,
+    sync: &FetchAgentsRequestMessageSync,
+) -> Result<FetchWorkspacesResponseMessage, ListError> {
+    if request.filter.is_some() {
+        let need = "Sequenced workspace directory reads do not support filters.";
+        return Err(ListError::Invalid(need));
+    }
+    let lists = &daemon.lists;
+    let mut tracked = lists.workspaces.lock().await;
+    let everything = Filter {
+        background: true,
+        ..Filter::default()
+    };
+    let (found, _) = daemon.workspaces.list(&everything, usize::MAX).await;
+    let agents = daemon.agents.all(false).await;
+    let found = found.into_iter().map(|entry| {
+        let workspace = describe::listed(entry, &agents);
+        (workspace.id.clone(), workspace)
+    });
+    tracked.set_all(found);
+    let update = tracked.read(lists.after(sync, filter.background));
+    drop(tracked);
+    let meta = lists.meta(&update, filter.background);
+    let entries = update.entries.into_iter().map(|(seq, mut workspace)| {
+        workspace.sync_seq = Some(number(seq));
+        workspace
+    });
+    let shown = entries.filter(|workspace| filter.background || workspace.background != Some(true));
+    Ok(FetchWorkspacesResponseMessage {
+        r#type: Default::default(),
+        payload: FetchWorkspacesResponseMessagePayload {
+            request_id: request.request_id,
+            subscription_id: subscription.map(Some),
+            entries: shown.collect(),
+            empty_projects: Some(vec![]),
+            page_info: FetchWorkspacesResponseMessagePayloadPageInfo {
+                next_cursor: None,
+                prev_cursor: None,
+                has_more: false,
+                total_count: None,
+            },
+            sync: Some(meta),
+        },
+    })
+}
+
+async fn projects(daemon: &Daemon, request: ProjectListRequestMessage) -> SessionOutboundMessage {
+    let lists = &daemon.lists;
+    let mut tracked = lists.projects.lock().await;
+    let found = daemon.workspaces.projects().await;
+    let found: Vec<_> = found.iter().map(project).collect();
+    let (projects, sync) = match request.sync {
+        None => (found, None),
+        Some(sync) => {
+            tracked.set_all(
+                found
+                    .into_iter()
+                    .map(|project| (project.project_id.clone(), project)),
+            );
+            let update = tracked.read(lists.after(&sync, false));
+            let meta = lists.meta(&update, false);
+            let projects = update.entries.into_iter().map(|(seq, mut project)| {
+                project.sync_seq = Some(number(seq));
+                project
+            });
+            (projects.collect(), Some(meta))
+        }
+    };
+    SessionOutboundMessage::ProjectListResponse(Box::new(ProjectListResponseMessage {
+        r#type: Default::default(),
+        payload: ProjectListResponseMessagePayload {
+            request_id: request.request_id,
+            projects,
+            sync,
+        },
+    }))
+}
+
+async fn queue(
+    daemon: &Daemon,
+    request: AgentQueueSyncRequestMessage,
+    outbox: &Outbox,
+) -> SessionOutboundMessage {
+    let lists = &daemon.lists;
+    let after = match &request.sync {
+        None => Err(Whole::New),
+        Some(cursor) if cursor.epoch != lists.count => Err(Whole::OtherCount),
+        Some(cursor) => u64::try_from(cursor.after_seq).map_err(|_| Whole::TooOld),
+    };
+    let agent = request.args.agent_id;
+    let mut payload = AgentQueueSyncResponseMessagePayload {
+        request_id: request.request_id,
+        subscription_id: None,
+        sync: None,
+        snapshot: None,
+        delta: None,
+        error: None,
+    };
+    match lists.queue(daemon, &agent, after).await {
+        Err(error) => payload.error = Some(error.to_string()),
+        Ok(update) => {
+            let wanted = request.subscribe.as_ref();
+            let id = subscription(wanted.map(|wanted| wanted.subscription_id.as_ref()));
+            if let Some(id) = &id {
+                outbox.follow_queue(id.clone(), agent, update.last);
+            }
+            payload.subscription_id = id;
+            payload.sync = Some(SyncResponseMeta {
+                mode: match update.whole {
+                    Some(_) => SyncResponseMetaMode::Snapshot,
+                    None => SyncResponseMetaMode::Changes,
+                },
+                epoch: lists.count.clone(),
+                head_seq: number(update.last),
+                start_seq: None,
+                has_older: None,
+                has_newer: None,
+                reason: update.whole.map(|why| match why {
+                    Whole::New => SyncResponseMetaReason::NoCursor,
+                    Whole::OtherCount => SyncResponseMetaReason::EpochChanged,
+                    Whole::TooOld => SyncResponseMetaReason::CursorExpired,
+                }),
+            });
+            let whole = update.whole.is_some();
+            let delta = delta(update);
+            if whole {
+                let held = delta.meta.as_ref().is_some_and(|meta| meta.held);
+                payload.snapshot = Some(AgentQueueSyncResponseMessagePayloadSnapshot {
+                    items: delta.upserts,
+                    meta: AgentQueueSyncResponseMessagePayloadSnapshotMeta { held },
+                });
+            } else {
+                payload.delta = Some(delta);
+            }
+        }
+    }
+    SessionOutboundMessage::AgentQueueSyncResponse(Box::new(AgentQueueSyncResponseMessage {
+        r#type: Default::default(),
+        payload,
+    }))
+}
+
+fn delta(update: Update<Waiting>) -> AgentQueueSyncResponseMessagePayloadDelta {
+    let mut meta = None;
+    let mut upserts = vec![];
+    for (seq, entry) in update.entries {
+        match entry {
+            Waiting::Held(held) => {
+                meta = Some(AgentQueueSyncResponseMessagePayloadSnapshotMeta { held });
+            }
+            Waiting::Message(message) => {
+                upserts.push(AgentQueueSyncResponseMessagePayloadSnapshotItemsItem {
+                    seq: number(seq),
+                    value: QueuedAgentMessagePayload {
+                        id: message.id,
+                        seq: message.seq,
+                        enqueued_at: message.since,
+                        text: message.text,
+                        attachments: None,
+                        sender: QueuedMessageSender::User(Box::new(QueuedMessageSenderUser {
+                            kind: Default::default(),
+                        })),
+                        held: message.held,
+                        state: if message.leaving {
+                            QueuedAgentMessagePayloadState::Dispatching
+                        } else {
+                            QueuedAgentMessagePayloadState::Queued
+                        },
+                        provider_switch: None,
+                    },
+                });
+            }
+        }
+    }
+    let removals = update.removed.into_iter().filter_map(|(seq, id)| {
+        Some(VersionedRemoval {
+            id: id.strip_prefix("item:")?.to_owned(),
+            seq: number(seq),
+        })
+    });
+    AgentQueueSyncResponseMessagePayloadDelta {
+        upserts,
+        removals: removals.collect(),
+        meta,
+    }
+}
+
+/// Follows conversations. A client that says how far it got also hears where it is up to date.
+async fn timelines(
+    daemon: &Daemon,
+    request: SetAgentTimelineSubscriptionRequestMessage,
+    outbox: &Outbox,
+) -> SessionOutboundMessage {
+    let ids: BTreeSet<String> = request.agent_ids.into_iter().collect();
+    let subscription = Uuid::new_v4().to_string();
+    // This comes first. A row that is added during the comparison then reaches the client too.
+    outbox.follow_timelines(subscription.clone(), ids.iter().cloned().collect());
+    let mut payload = SetAgentTimelineSubscriptionResponseMessagePayload {
+        subscription_id: Some(subscription),
+        agent_ids: ids.iter().cloned().collect(),
+        request_id: request.request_id,
+        timelines: None,
+        agents: None,
+    };
+    if let Some(cursors) = request.cursors {
+        let timelines = payload.timelines.get_or_insert_default();
+        let agents = payload.agents.get_or_insert_default();
+        for id in ids {
+            let Some(cursor) = cursors.get(&id) else {
+                continue;
+            };
+            let current = daemon.agents.look(&id, |agent, history| {
+                let last = number(history.next_seq() - 1);
+                let current = (&cursor.epoch, cursor.seq) == (&history.epoch, last);
+                current.then(|| describe_agent::agent(agent))
+            });
+            let freshness = match current.await {
+                Ok(Some(agent)) => {
+                    agents.insert(id.clone(), agent);
+                    TimelineFreshness::Current
+                }
+                _ => TimelineFreshness::Behind,
+            };
+            timelines.insert(id, freshness);
+        }
+    }
+    let answer = SetAgentTimelineSubscriptionResponseMessage {
+        r#type: Default::default(),
+        payload,
+    };
+    SessionOutboundMessage::AgentTimelineSetSubscriptionResponse(Box::new(answer))
+}
+
+/// A project in a list.
+fn project(project: &paseo_core::workspaces::Project) -> Project {
+    Project {
+        project_id: project.project_id.clone(),
+        project_key: project.project_key.clone(),
+        project_display_name: project.name().into(),
+        project_custom_name: Some(project.custom_name.clone()),
+        project_custom_icon_revision: Some(project.custom_icon_revision.clone()),
+        // Looking for a picture in the project's files comes later.
+        project_icon_revision: None,
+        project_root_path: project.root_path.clone(),
+        project_kind: match project.kind {
+            ProjectKind::Git => WorkspaceProjectDescriptorPayloadProjectKind::Git,
+            ProjectKind::NonGit => WorkspaceProjectDescriptorPayloadProjectKind::NonGit,
+        },
+        sync_seq: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use paseo_core::agents::Plan;
+    use paseo_core::workspaces::{Wishes, Workspace};
+    use paseo_protocol::SessionInboundMessage as Request;
+    use serde_json::{Value, json};
+
+    use super::super::outbox::{Inbox, Outgoing};
+    use super::super::provider_requests::Form;
+    use super::super::{Creations, ServerIdentity};
+    use super::*;
+    use crate::adapters::files::TestFolder;
+    use crate::adapters::mock::Mock;
+    use crate::adapters::storage::Storage;
+    use crate::agents::{Agents, When};
+    use crate::config::Password;
+    use crate::lifecycle::Stopping;
+    use crate::passwords::Passwords;
+    use crate::providers::Provider;
+    use crate::updates::Updates;
+    use crate::workspaces::Directory;
+
+    /// Keeps the test provider busy.
+    const HOLD: &str = "hold a running shell tool call for 60000ms";
+
+    async fn daemon(folder: &TestFolder) -> Daemon {
+        let updates = Arc::new(Updates::default());
+        let mock: Arc<dyn Provider> = Arc::new(Mock);
+        let storage = Storage::open(&folder.0).unwrap();
+        let agents = Agents::load([("mock", mock)], storage, Arc::clone(&updates));
+        let home = folder.0.clone();
+        let workspaces = Directory::load(&folder.0, "s".into(), home, Arc::clone(&updates));
+        Daemon {
+            identity: ServerIdentity {
+                server_id: "s".into(),
+                host_name: "h".into(),
+                machine_kind: None,
+                desktop: false,
+                started_at: String::new(),
+            },
+            passwords: Passwords::new(Password::None).unwrap(),
+            workspaces: workspaces.unwrap(),
+            agents: agents.await.unwrap(),
+            creations: Creations::new(folder.0.join("creations")),
+            lists: Lists::default(),
+            updates,
+            listen: String::new(),
+            stopping: Stopping::new(),
+        }
+    }
+
+    struct Client {
+        outbox: Outbox,
+        inbox: Inbox,
+    }
+
+    impl Client {
+        fn new(daemon: &Daemon) -> Self {
+            let (outbox, inbox) = Outbox::new(&daemon.updates, "c".into(), Form::default());
+            Self { outbox, inbox }
+        }
+
+        /// Sends a request and takes everything up to its answer.
+        async fn ask(&mut self, daemon: &Daemon, request: Value) -> Value {
+            let request = serde_json::from_value(request).unwrap();
+            let left = requests::subscribe(request, "", &self.outbox).await;
+            assert!(left.is_none());
+            loop {
+                match self.inbox.queue.recv().await.unwrap() {
+                    Outgoing::Update(update) => {
+                        self.outbox.messages(&update, daemon).await;
+                    }
+                    Outgoing::List(list, _) => {
+                        let answered = answer(daemon, *list, &self.outbox).await.unwrap();
+                        let answered = serde_json::to_value(answered).unwrap();
+                        return answered["payload"].clone();
+                    }
+                    Outgoing::Frame(_) => panic!("not a list"),
+                }
+            }
+        }
+
+        /// The messages about what changed since.
+        async fn hear(&mut self, daemon: &Daemon) -> Vec<Value> {
+            let mut heard = vec![];
+            while let Ok(Outgoing::Update(update)) = self.inbox.queue.try_recv() {
+                for frame in self.outbox.messages(&update, daemon).await {
+                    heard.push(serde_json::to_value(frame).unwrap()["message"].clone());
+                }
+            }
+            heard
+        }
+    }
+
+    async fn agent(daemon: &Daemon, folder: &TestFolder, id: &str) {
+        let cwd = folder.0.to_string_lossy().into_owned();
+        let workspace = daemon.workspaces.open(&cwd).await.unwrap().workspace;
+        agent_in(daemon, cwd, workspace, id).await;
+    }
+
+    async fn agent_in(daemon: &Daemon, cwd: String, workspace: Workspace, id: &str) {
+        let plan = Plan {
+            id: id.into(),
+            provider: "mock".into(),
+            cwd,
+            workspace_id: Some(workspace.workspace_id),
+            ..Plan::default()
+        };
+        daemon.agents.create(plan).await.unwrap();
+        daemon.agents.announce(id).await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_that_comes_back_gets_only_the_agents_that_changed() {
+        let folder = TestFolder::new();
+        let daemon = daemon(&folder).await;
+        agent(&daemon, &folder, "a").await;
+        agent(&daemon, &folder, "b").await;
+        let mut client = Client::new(&daemon);
+        let ask = |sync: Value| {
+            json!({ "type": "fetch_agents_request", "requestId": "r", "scope": "active",
+                "subscribe": {}, "sync": sync })
+        };
+        let first = client.ask(&daemon, ask(json!({}))).await;
+        assert_eq!(first["sync"]["mode"], "snapshot");
+        assert_eq!(first["entries"].as_array().unwrap().len(), 2);
+
+        daemon
+            .agents
+            .send("a", HOLD, None, When::Now)
+            .await
+            .unwrap();
+        let heard = client.hear(&daemon).await;
+        let last = &heard.last().unwrap()["payload"];
+        assert_eq!(last["generation"], first["sync"]["generation"]);
+        assert!(last["seq"].as_i64() > first["sync"]["headSeq"].as_i64());
+
+        let place = json!({ "generation": first["sync"]["generation"],
+            "afterSeq": first["sync"]["headSeq"] });
+        let next = Client::new(&daemon).ask(&daemon, ask(place)).await;
+        assert_eq!(next["sync"]["mode"], "changes");
+        let changed = next["entries"].as_array().unwrap();
+        assert_eq!(
+            (changed.len(), &changed[0]["agent"]["id"]),
+            (1, &json!("a"))
+        );
+
+        let old = json!({ "generation": "before the restart", "afterSeq": 1 });
+        let again = client.ask(&daemon, ask(old)).await;
+        assert_eq!(again["sync"]["reason"], "generation_changed");
+        assert_eq!(again["entries"].as_array().unwrap().len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn agents_in_background_workspaces_only_show_when_asked_for() {
+        let folder = TestFolder::new();
+        let daemon = daemon(&folder).await;
+        let cwd = folder.0.to_string_lossy().into_owned();
+        let wishes = Wishes {
+            background: true,
+            ..Wishes::default()
+        };
+        let workspace = daemon.workspaces.create(&cwd, wishes).await.unwrap();
+        for (sync, all) in [(true, false), (true, true), (false, false), (false, true)] {
+            let id = format!("agent-{sync}-{all}");
+            let mut client = Client::new(&daemon);
+            let mut ask = json!({ "type": "fetch_agents_request", "requestId": "r",
+                "scope": "active", "subscribe": {}, "includeBackground": all });
+            if sync {
+                ask["sync"] = json!({});
+            }
+            client.ask(&daemon, ask.clone()).await;
+            agent_in(&daemon, cwd.clone(), workspace.workspace.clone(), &id).await;
+            let told = client.hear(&daemon).await;
+            let told = told.iter().any(|message| message["type"] == "agent_update");
+            assert_eq!(told, all, "sync {sync}");
+            let listed = client.ask(&daemon, ask).await;
+            assert_eq!(!listed["entries"].as_array().unwrap().is_empty(), all);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refused_list_is_not_followed() {
+        let folder = TestFolder::new();
+        let daemon = daemon(&folder).await;
+        let client = Client::new(&daemon);
+        let ask = json!({ "type": "fetch_agents_request", "requestId": "r",
+            "subscribe": {}, "sync": {} });
+        let Request::FetchAgentsRequest(ask) = serde_json::from_value(ask).unwrap() else {
+            panic!("another request")
+        };
+        let refused = answer(&daemon, List::Agents(ask), &client.outbox).await;
+        assert!(matches!(refused, Err(ListError::Invalid(_))));
+        agent(&daemon, &folder, "a").await;
+        let agent = daemon.agents.get("a").await.unwrap();
+        let update = crate::updates::Update::Agent(Box::new(agent));
+        assert!(client.outbox.messages(&update, &daemon).await.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_sees_messages_wait_and_leave() {
+        let folder = TestFolder::new();
+        let daemon = daemon(&folder).await;
+        agent(&daemon, &folder, "a").await;
+        daemon
+            .agents
+            .send("a", HOLD, None, When::Now)
+            .await
+            .unwrap();
+        let mut client = Client::new(&daemon);
+        let ask = json!({ "type": "agent.queue.sync.request", "requestId": "r",
+            "args": { "agentId": "a" }, "subscribe": {} });
+        let empty = client.ask(&daemon, ask).await;
+        assert_eq!(empty["snapshot"]["items"], json!([]));
+
+        daemon
+            .agents
+            .send("a", HOLD, Some("m"), When::Next)
+            .await
+            .unwrap();
+        let heard = client.hear(&daemon).await;
+        let news = &heard.last().unwrap()["payload"];
+        assert_eq!(news["prevSeq"], empty["sync"]["headSeq"]);
+        assert_eq!(news["event"]["upserts"][0]["value"]["id"], "m");
+
+        daemon.agents.cancel("a").await.unwrap();
+        let heard = client.hear(&daemon).await;
+        let events = heard.iter().map(|message| &message["payload"]["event"]);
+        let held = events.clone().any(|event| event["meta"]["held"] == true);
+        assert!(held, "{heard:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_learns_which_conversations_went_on_without_it() {
+        let folder = TestFolder::new();
+        let daemon = daemon(&folder).await;
+        agent(&daemon, &folder, "a").await;
+        agent(&daemon, &folder, "b").await;
+        daemon
+            .agents
+            .send("b", HOLD, None, When::Now)
+            .await
+            .unwrap();
+        let mut cursors = json!({});
+        for id in ["a", "b"] {
+            let epoch = daemon.agents.look(id, |_, history| history.epoch.clone());
+            cursors[id] = json!({ "epoch": epoch.await.unwrap(), "seq": 0 });
+        }
+        let ask = json!({ "type": "agent.timeline.set_subscription.request", "requestId": "r",
+            "agentIds": ["b", "a"], "cursors": cursors });
+        let answer = Client::new(&daemon).ask(&daemon, ask).await;
+        assert_eq!(
+            answer["timelines"],
+            json!({ "a": "current", "b": "behind" })
+        );
+        assert!(answer["agents"].get("a").is_some() && answer["agents"].get("b").is_none());
+    }
+}

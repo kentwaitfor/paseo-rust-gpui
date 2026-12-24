@@ -9,9 +9,13 @@ use paseo_core::workspaces::Wishes;
 use paseo_protocol::{
     AgentActiveTurnBehavior, AgentCreateRequest, AgentCreateResponse, AgentCreateResponsePayload,
     AgentCreationUpdate, AgentPermissionResolvedMessage, AgentPermissionResolvedMessagePayload,
-    AgentPermissionResponseMessage, AgentTimelineCursor, CancelAgentRequestMessage,
-    CancelAgentResponseMessage, CancelAgentResponseMessagePayload, CreationSnapshot,
-    CreationSnapshotPhase, FetchAgentRequestMessage, FetchAgentResponseMessage,
+    AgentPermissionResponseMessage, AgentTimelineCursor, AgentTimelineListPromptsRequestMessage,
+    AgentTimelineListPromptsResponseMessage, AgentTimelineListPromptsResponseMessagePayload,
+    AgentTimelineListPromptsResponseMessagePayloadPromptsItem, CancelAgentRequestMessage,
+    CancelAgentResponseMessage, CancelAgentResponseMessagePayload, ClearAgentAttentionMessage,
+    ClearAgentAttentionMessageAgentId, ClearAgentAttentionResponseMessage,
+    ClearAgentAttentionResponseMessagePayload, ClearAgentAttentionResponseMessagePayloadAgentId,
+    CreationSnapshot, CreationSnapshotPhase, FetchAgentRequestMessage, FetchAgentResponseMessage,
     FetchAgentResponseMessagePayload, FetchAgentTimelineRequestMessage,
     FetchAgentTimelineRequestMessageDirection as Asked, FetchAgentTimelineResponseMessage,
     FetchAgentTimelineResponseMessagePayload,
@@ -47,6 +51,8 @@ pub enum ListError {
     #[error("This daemon cannot {0} yet")]
     Missing(Missing),
     #[error("{0}")]
+    Invalid(&'static str),
+    #[error("{0}")]
     Cursor(#[from] CursorError),
 }
 
@@ -69,10 +75,9 @@ pub async fn list(
     subscription: Option<String>,
 ) -> Result<SessionOutboundMessage, ListError> {
     let filter = request.filter.as_ref();
-    let sort = request.sort.unwrap_or_default();
+    let sort = request.sort.clone().unwrap_or_default();
     let sorted = !sort.is_empty();
     first_missing(&[
-        (request.sync.is_some(), "send only what changed"),
         (
             request.order == Some(FetchAgentsRequestMessageOrder::Attention) && !sorted,
             "put agents that need the user first",
@@ -107,13 +112,10 @@ pub async fn list(
         agents.retain(|agent| wanted(filter, agent));
     }
     if request.scope.is_some() {
-        let active = daemon.workspaces.active().await;
-        agents.retain(|agent| {
-            agent
-                .workspace_id
-                .as_ref()
-                .is_some_and(|id| active.contains(id))
-        });
+        agents = active(daemon, agents).await;
+    }
+    if !background(&request) {
+        agents = shown(daemon, agents).await;
     }
     let total = agents.len();
     let (limit, cursor) = request.page.map_or((PAGE, None), |page| {
@@ -134,13 +136,7 @@ pub async fn list(
         .and_then(|last| sorting.cursor(last));
     let mut entries = vec![];
     for agent in agents.iter().take(limit) {
-        entries.push(FetchAgentsResponseMessagePayloadEntriesItem {
-            agent: describe::agent(agent),
-            project: placement(&daemon.workspaces, agent.workspace_id.as_deref()).await,
-            search_score: None,
-            search_matches: None,
-            sync_seq: None,
-        });
+        entries.push(entry(daemon, agent).await);
     }
     Ok(SessionOutboundMessage::FetchAgentsResponse(Box::new(
         FetchAgentsResponseMessage {
@@ -159,6 +155,44 @@ pub async fn list(
             },
         },
     )))
+}
+
+/// An agent in a list.
+pub async fn entry(daemon: &Daemon, agent: &Agent) -> FetchAgentsResponseMessagePayloadEntriesItem {
+    FetchAgentsResponseMessagePayloadEntriesItem {
+        agent: describe::agent(agent),
+        project: placement(&daemon.workspaces, agent.workspace_id.as_deref()).await,
+        search_score: None,
+        search_matches: None,
+        sync_seq: None,
+    }
+}
+
+/// Whether the client also wants to see agents in background workspaces.
+pub fn background(request: &FetchAgentsRequestMessage) -> bool {
+    let filter = request.filter.as_ref();
+    request.include_background == Some(true)
+        || filter.is_some_and(|filter| filter.include_background == Some(true))
+}
+
+/// The agents that are not in a background workspace.
+pub async fn shown(daemon: &Daemon, mut agents: Vec<Agent>) -> Vec<Agent> {
+    let hidden = daemon.workspaces.hidden().await;
+    agents.retain(|agent| {
+        let workspace = agent.workspace_id.as_ref();
+        !workspace.is_some_and(|id| hidden.contains(id))
+    });
+    agents
+}
+
+/// The agents whose workspace is not archived.
+pub async fn active(daemon: &Daemon, mut agents: Vec<Agent>) -> Vec<Agent> {
+    let active = daemon.workspaces.active().await;
+    agents.retain(|agent| {
+        let workspace = agent.workspace_id.as_ref();
+        workspace.is_some_and(|id| active.contains(id))
+    });
+    agents
 }
 
 fn wanted(filter: &FetchAgentsRequestMessageFilter, agent: &Agent) -> bool {
@@ -622,11 +656,76 @@ pub async fn fetch(daemon: &Daemon, request: FetchAgentRequestMessage) -> Sessio
     }))
 }
 
+/// The user's messages in a conversation, for a list to jump from.
+pub async fn prompts(
+    daemon: &Daemon,
+    request: AgentTimelineListPromptsRequestMessage,
+) -> SessionOutboundMessage {
+    let found = daemon.agents.look(&request.agent_id, |_, history| {
+        let prompts = history.prompts().into_iter();
+        let prompts = prompts.map(|(seq, at, preview)| {
+            AgentTimelineListPromptsResponseMessagePayloadPromptsItem {
+                seq: i64::try_from(seq).unwrap_or(i64::MAX),
+                timestamp: at.to_owned(),
+                preview,
+            }
+        });
+        (history.epoch.clone(), prompts.collect())
+    });
+    let ((epoch, prompts), error) = match found.await {
+        Ok(found) => (found, None),
+        Err(error) => ((String::new(), vec![]), Some(error.to_string())),
+    };
+    SessionOutboundMessage::AgentTimelineListPromptsResponse(Box::new(
+        AgentTimelineListPromptsResponseMessage {
+            r#type: Default::default(),
+            payload: AgentTimelineListPromptsResponseMessagePayload {
+                request_id: request.request_id,
+                agent_id: request.agent_id,
+                epoch,
+                prompts,
+                error,
+            },
+        },
+    ))
+}
+
+/// Notes that the user has seen some agents. `None` if the client does not want an answer, and
+/// also if there is no such agent, as in Paseo.
+pub async fn seen(
+    daemon: &Daemon,
+    request: ClearAgentAttentionMessage,
+) -> Option<SessionOutboundMessage> {
+    type Ids = ClearAgentAttentionMessageAgentId;
+    type Answered = ClearAgentAttentionResponseMessagePayloadAgentId;
+    let (ids, agent_id) = match request.agent_id {
+        Ids::Text(id) => (vec![id.clone()], Answered::Text(id)),
+        Ids::List(ids) => (ids.clone(), Answered::List(ids)),
+    };
+    let agents = match daemon.agents.seen(&ids).await {
+        Ok(agents) => agents,
+        Err(error) => {
+            tracing::warn!(%error, "an agent could not be marked as read");
+            return None;
+        }
+    };
+    let payload = ClearAgentAttentionResponseMessagePayload {
+        request_id: request.request_id?,
+        agent_id,
+        agents: agents.iter().map(describe::agent).collect(),
+    };
+    Some(SessionOutboundMessage::ClearAgentAttentionResponse(
+        Box::new(ClearAgentAttentionResponseMessage {
+            r#type: Default::default(),
+            payload,
+        }),
+    ))
+}
+
 pub async fn timeline(
     daemon: &Daemon,
     request: FetchAgentTimelineRequestMessage,
 ) -> Result<SessionOutboundMessage, Missing> {
-    first_missing(&[(request.whole_turns == Some(true), "read whole turns")])?;
     let seq = request
         .cursor
         .as_ref()
@@ -672,7 +771,13 @@ pub async fn timeline(
     };
     match daemon
         .agents
-        .read(&request.agent_id, part, epoch, limit)
+        .read(
+            &request.agent_id,
+            part,
+            epoch,
+            limit,
+            request.whole_turns == Some(true),
+        )
         .await
     {
         Err(error) => payload.error = Some(error.to_string()),

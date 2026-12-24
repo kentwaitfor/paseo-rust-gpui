@@ -186,6 +186,23 @@ impl Directory {
             .collect()
     }
 
+    /// The ids of the workspaces that only show when a client asks for them.
+    pub async fn hidden(&self) -> HashSet<String> {
+        let known = self.known.lock().await;
+        let hidden = known.workspaces.iter().filter(|one| one.background);
+        hidden.map(|one| one.workspace_id.clone()).collect()
+    }
+
+    /// Every project that is not archived.
+    pub async fn projects(&self) -> Vec<Project> {
+        let known = self.known.lock().await;
+        let active = known.projects.iter();
+        active
+            .filter(|project| project.archived_at.is_none())
+            .cloned()
+            .collect()
+    }
+
     /// A workspace with its project.
     pub async fn find(&self, id: &str) -> Option<Entry> {
         self.entry(&*self.known.lock().await, id)

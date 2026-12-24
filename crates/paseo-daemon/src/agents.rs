@@ -17,7 +17,7 @@ use tokio::sync::RwLock;
 use uuid::Uuid;
 
 use self::live::Live;
-use crate::adapters::storage::{Storage, digest};
+use crate::adapters::storage::{Listed, Storage, digest};
 use crate::providers::{Opened, Opening, Provider, ProviderError};
 use crate::updates::{Update, Updates};
 
@@ -322,6 +322,44 @@ impl Agents {
         agents
     }
 
+    /// The user has seen what these agents did. Fails without a change if there is no such agent.
+    pub async fn seen(&self, ids: &[String]) -> Result<Vec<Agent>, AgentError> {
+        let mut found = vec![];
+        for id in ids {
+            found.push(self.find(id).await?);
+        }
+        let mut agents = vec![];
+        for live in found {
+            let mut state = live.state.lock().await;
+            if state.agent.seen() {
+                state.publish_agent();
+            }
+            agents.push(state.agent.clone());
+        }
+        Ok(agents)
+    }
+
+    /// The messages that wait for an agent.
+    pub async fn waiting(&self, id: &str) -> Result<Vec<Listed>, AgentError> {
+        self.find(id).await?;
+        let (storage, id) = (Arc::clone(&self.storage), id.to_owned());
+        let list = move || {
+            let found = storage.waiting.list(&id);
+            found.map_err(std::io::Error::other)
+        };
+        Ok(in_background(list).await?)
+    }
+
+    /// Calls `read` with an agent and its conversation, as they are at one moment.
+    pub async fn look<T>(
+        &self,
+        id: &str,
+        read: impl FnOnce(&Agent, &History) -> T,
+    ) -> Result<T, AgentError> {
+        let live = self.find(id).await?;
+        live.state.lock().await.look(read)
+    }
+
     /// `epoch` is the numbering that the reader's place belongs to.
     pub async fn read(
         &self,
@@ -329,6 +367,7 @@ impl Agents {
         part: Part,
         epoch: Option<&str>,
         limit: usize,
+        whole_turns: bool,
     ) -> Result<Reading, AgentError> {
         let live = self.find(id).await?;
         let mut state = live.state.lock().await;
@@ -336,7 +375,8 @@ impl Agents {
         let history = state.history()?;
         let stale = epoch.is_some_and(|epoch| epoch != history.epoch);
         let gap = !stale && matches!(part, Part::After(seq) if seq >= history.next_seq());
-        let page = history.page(if stale || gap { Part::Latest } else { part }, limit);
+        let part = if stale || gap { Part::Latest } else { part };
+        let page = history.page(part, limit, whole_turns);
         Ok(Reading {
             agent,
             epoch: history.epoch.clone(),
@@ -591,13 +631,19 @@ mod tests {
             .await
             .unwrap();
         agents.finish("k", None).await.unwrap();
-        let before = agents.read("k", Part::Latest, None, 0).await.unwrap();
+        let before = agents
+            .read("k", Part::Latest, None, 0, false)
+            .await
+            .unwrap();
 
         let agents = agents.restart().await;
         let closed = agents.get("k").await.unwrap();
         assert_eq!(closed.status(), Status::Closed);
         assert_eq!(closed.attention(), before.agent.attention());
-        let after = agents.read("k", Part::Latest, None, 0).await.unwrap();
+        let after = agents
+            .read("k", Part::Latest, None, 0, false)
+            .await
+            .unwrap();
         assert_eq!((after.epoch, after.entries), (before.epoch, before.entries));
 
         // The message was delivered before the restart, so asking again does nothing.
@@ -678,7 +724,7 @@ mod tests {
         }
         assert_eq!(
             agents
-                .read(&id, Part::Latest, None, 0)
+                .read(&id, Part::Latest, None, 0, false)
                 .await
                 .unwrap()
                 .entries
@@ -709,21 +755,24 @@ mod tests {
         agents.send(&id, "hi", None, When::Instead).await.unwrap();
         agents.finish(&id, None).await.unwrap();
         let old = agents
-            .read(&id, Part::After(1), Some("old"), 0)
+            .read(&id, Part::After(1), Some("old"), 0, false)
             .await
             .unwrap();
         assert!(old.stale && old.entries.len() == 2);
-        let ahead = agents.read(&id, Part::After(9), None, 0).await.unwrap();
+        let ahead = agents
+            .read(&id, Part::After(9), None, 0, false)
+            .await
+            .unwrap();
         assert!(ahead.gap && ahead.entries.len() == 2);
         let next = agents
-            .read(&id, Part::After(1), Some(&old.epoch), 0)
+            .read(&id, Part::After(1), Some(&old.epoch), 0, false)
             .await
             .unwrap();
         assert!(!next.stale && !next.gap && next.entries.len() == 1);
     }
 
     async fn texts(agents: &Agents, id: &str) -> Vec<String> {
-        let reading = agents.read(id, Part::Latest, None, 0).await.unwrap();
+        let reading = agents.read(id, Part::Latest, None, 0, false).await.unwrap();
         let text = |entry: Entry| match entry.item {
             Item::UserMessage { text, .. } => format!("> {text}"),
             Item::AssistantMessage { text, .. } => text,

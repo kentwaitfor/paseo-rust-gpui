@@ -24,6 +24,18 @@ pub struct WaitingMessage {
     pub interrupted: bool,
 }
 
+/// A waiting message as clients see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub id: String,
+    pub seq: i64,
+    pub since: String,
+    pub text: String,
+    pub held: bool,
+    /// It is on its way to the provider.
+    pub leaving: bool,
+}
+
 pub struct Waiting {
     database: Arc<Database>,
 }
@@ -67,6 +79,31 @@ impl Waiting {
                 });
             }
             Ok(found)
+        })
+    }
+
+    /// The messages of one agent, in order.
+    pub fn list(&self, agent: &str) -> rusqlite::Result<Vec<Listed>> {
+        self.database.read(|sql| {
+            let mut rows = sql.prepare(
+                "SELECT id_json, seq, enqueued_at, text_json, held, state = 'dispatching' \
+                 FROM agent_message_queue_items WHERE recipient_id = ? ORDER BY seq",
+            )?;
+            let rows = rows.query_map([agent], |row| {
+                let text = |index| {
+                    let text: String = row.get(index)?;
+                    Ok::<_, rusqlite::Error>(serde_json::from_str(&text).unwrap_or(text))
+                };
+                Ok(Listed {
+                    id: text(0)?,
+                    seq: row.get(1)?,
+                    since: row.get(2)?,
+                    text: text(3)?,
+                    held: row.get(4)?,
+                    leaving: row.get(5)?,
+                })
+            })?;
+            rows.collect()
         })
     }
 

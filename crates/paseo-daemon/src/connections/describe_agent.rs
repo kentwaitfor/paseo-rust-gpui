@@ -3,7 +3,9 @@
 use paseo_core::agents::{Agent, Capabilities, Mode, Outcome, Reason, Setting, Status, Usage};
 use paseo_core::timeline::{Entry, Metric};
 use paseo_protocol::{
-    AgentFeature, AgentMetric, AgentMode, AgentSnapshotPayload, AgentSnapshotPayloadActiveTurn,
+    AgentFeature, AgentMetric, AgentMode, AgentPermissionRequestMessage,
+    AgentPermissionRequestMessagePayload, AgentPermissionResolvedMessage,
+    AgentPermissionResolvedMessagePayload, AgentSnapshotPayload, AgentSnapshotPayloadActiveTurn,
     AgentSnapshotPayloadAttentionReason, AgentSnapshotPayloadCapabilities,
     AgentSnapshotPayloadLastUsage, AgentSnapshotPayloadRuntimeInfo, AgentStatus,
     AgentStreamEventPayload, AgentStreamEventPayloadPermissionRequested,
@@ -11,7 +13,7 @@ use paseo_protocol::{
     AgentStreamEventPayloadTimeline, AgentStreamEventPayloadTurnCanceled,
     AgentStreamEventPayloadTurnCompleted, AgentStreamEventPayloadTurnFailed,
     AgentStreamEventPayloadTurnStarted, AgentStreamMessage, AgentStreamMessagePayload,
-    AgentTimelineEntryPayload, Number, ResumeAgentRequestMessageHandle,
+    AgentTimelineEntryPayload, Number, ResumeAgentRequestMessageHandle, SessionOutboundMessage,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -225,6 +227,45 @@ pub fn entry(entry: &Entry) -> serde_json::Result<AgentTimelineEntryPayload> {
 /// protocol disagree.
 pub fn same_form<T: DeserializeOwned>(value: &impl Serialize) -> serde_json::Result<T> {
     serde_json::from_value(serde_json::to_value(value)?)
+}
+
+/// A question of an agent or the answer to it, for a client that follows such events.
+pub fn event(
+    news: &Stream,
+    subscription: &str,
+) -> serde_json::Result<Option<SessionOutboundMessage>> {
+    let subscription_id = Some(subscription.to_owned());
+    let agent_id = news.agent.clone();
+    Ok(match &news.news {
+        News::Asked(request) => {
+            let payload = AgentPermissionRequestMessagePayload {
+                subscription_id,
+                agent_id,
+                request: same_form(request)?,
+            };
+            Some(SessionOutboundMessage::AgentPermissionRequest(Box::new(
+                AgentPermissionRequestMessage {
+                    r#type: Default::default(),
+                    payload,
+                },
+            )))
+        }
+        News::Answered { request, answer } => {
+            let payload = AgentPermissionResolvedMessagePayload {
+                subscription_id,
+                agent_id,
+                request_id: request.clone(),
+                resolution: same_form(answer)?,
+            };
+            Some(SessionOutboundMessage::AgentPermissionResolved(Box::new(
+                AgentPermissionResolvedMessage {
+                    r#type: Default::default(),
+                    payload,
+                },
+            )))
+        }
+        _ => None,
+    })
 }
 
 /// News for one subscription.

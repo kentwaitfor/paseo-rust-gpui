@@ -6,6 +6,7 @@ mod describe;
 mod describe_agent;
 mod guard;
 mod handshake;
+mod lists;
 mod order;
 mod outbox;
 mod provider_requests;
@@ -39,6 +40,7 @@ use crate::workspaces::Directory;
 pub use creations::Creations;
 use creations::Makers;
 pub use guard::Peer;
+pub use lists::Lists;
 pub use server_info::ServerIdentity;
 
 const HELLO_LIMIT: Duration = Duration::from_secs(15);
@@ -50,6 +52,7 @@ pub struct Daemon {
     pub workspaces: Directory,
     pub agents: Agents,
     pub creations: Creations,
+    pub lists: Lists,
     pub updates: Arc<Updates>,
     /// The address that clients reach.
     pub listen: String,
@@ -206,6 +209,10 @@ async fn serve(
             }
             outgoing = inbox.queue.recv() => match outgoing {
                 Some(Outgoing::Frame(frame)) => send(&mut socket, &frame).await?,
+                Some(Outgoing::List(list, text)) => {
+                    let answer = requests::list(daemon, *list, &text, &outbox).await;
+                    send(&mut socket, &answer).await?;
+                }
                 Some(Outgoing::Update(update)) => {
                     for frame in outbox.messages(&update, daemon).await {
                         send(&mut socket, &frame).await?;
@@ -250,7 +257,7 @@ async fn read(daemon: &Arc<Daemon>, text: String, outbox: &Outbox) -> Result<(),
         }
     };
     let stops_with_client = matches!(request, SessionInboundMessage::WaitForFinishRequest(_));
-    if let Some(task) = requests::subscribe(request, outbox).await {
+    if let Some(task) = requests::subscribe(request, &text, outbox).await {
         let (daemon, outbox) = (Arc::clone(daemon), outbox.clone());
         let mut work: BoxFuture<'static, ()> = Box::pin(async move {
             let answer = requests::answer(&daemon, task, &text, &outbox);

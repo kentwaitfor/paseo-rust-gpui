@@ -67,6 +67,15 @@ impl Item {
         }
     }
 
+    /// Whether it asks the agent for something, so that a new turn begins with it.
+    fn begins_turn(&self) -> bool {
+        match self {
+            Self::UserMessage { .. } => true,
+            Self::ToolCall(call) => DELIVERED.contains(&&*call.name),
+            other => other.kind() == "provider_switch",
+        }
+    }
+
     /// The text of a message that arrives in pieces.
     pub fn streamed_text(&self) -> Option<&str> {
         match self {
@@ -75,6 +84,16 @@ impl Item {
         }
     }
 }
+
+/// Messages that the daemon brought, which Paseo shows as calls of these tools.
+const DELIVERED: [&str; 6] = [
+    "heartbeat",
+    "agent_message",
+    "agent_finished",
+    "agent_errored",
+    "agent_needs_permission",
+    "agent_closed",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Task {

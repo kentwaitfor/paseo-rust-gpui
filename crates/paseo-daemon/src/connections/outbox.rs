@@ -7,15 +7,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 use paseo_core::agents::Agent;
 use paseo_protocol::{
     AgentUpdateMessage, AgentUpdateMessagePayload, AgentUpdateMessagePayloadUpsert,
-    CreationSnapshotWorkspace, DaemonFrame, SessionOutboundMessage, WorkspaceUpdateMessage,
-    WorkspaceUpdateMessagePayload, WorkspaceUpdateMessagePayloadUpsert,
+    CreationSnapshotWorkspace, DaemonFrame,
+    FetchAgentsResponseMessagePayloadEntriesItem as AgentEntry, SessionEventSubscription as Event,
+    SessionOutboundMessage, WorkspaceUpdateMessage, WorkspaceUpdateMessagePayload,
+    WorkspaceUpdateMessagePayloadUpsert,
 };
 use tokio::sync::{Notify, mpsc};
 
+use super::lists::List;
 use super::provider_requests::Form;
 use super::server_info::session;
-use super::{Daemon, describe, describe_agent};
-use crate::updates::{Update, Updates};
+use super::{Daemon, agent_requests, describe_agent};
+use crate::updates::{News, Stream, Update, Updates};
 use crate::workspaces::{Directory, Filter};
 
 /// Messages a slow client may be behind. After that it is cut off, and reads the conversation
@@ -25,6 +28,8 @@ const LIMIT: usize = 4096;
 pub enum Outgoing {
     Frame(Box<DaemonFrame>),
     Update(Arc<Update>),
+    /// Answered when its turn comes, with the text of the request.
+    List(Box<List>, String),
 }
 
 #[derive(Clone)]
@@ -40,14 +45,32 @@ pub struct Outbox {
 /// What the client asked to hear about.
 #[derive(Default)]
 struct Wanted {
-    agents: Vec<String>,
+    agents: Vec<WantedAgents>,
     timelines: Vec<(String, HashSet<String>)>,
     workspaces: Vec<WantedWorkspaces>,
+    queues: Vec<WantedQueue>,
+    events: Vec<(String, Vec<Event>)>,
+}
+
+struct WantedAgents {
+    subscription: String,
+    /// Agents in background workspaces are wanted too.
+    background: bool,
+    /// The name of the count, if the client keeps a numbered copy.
+    count: Option<String>,
+}
+
+struct WantedQueue {
+    subscription: String,
+    agent: String,
+    /// The number of the last change that the client heard about.
+    told: u64,
 }
 
 struct WantedWorkspaces {
     subscription: String,
     filter: Filter,
+    count: Option<String>,
     /// What the client heard last, so that it hears only about changes.
     told: HashMap<String, CreationSnapshotWorkspace>,
 }
@@ -107,25 +130,48 @@ impl Outbox {
         self.queue.closed().await;
     }
 
-    pub fn follow_agents(&self, subscription: String) {
-        self.wanted().agents.push(subscription);
+    pub async fn list(&self, list: List, text: String) {
+        let _ = self.queue.send(Outgoing::List(Box::new(list), text)).await;
+    }
+
+    pub fn follow_agents(&self, subscription: String, background: bool, count: Option<String>) {
+        self.wanted().agents.push(WantedAgents {
+            subscription,
+            background,
+            count,
+        });
+    }
+
+    pub fn follow_queue(&self, subscription: String, agent: String, told: u64) {
+        self.wanted().queues.push(WantedQueue {
+            subscription,
+            agent,
+            told,
+        });
+    }
+
+    pub fn follow_events(&self, subscription: String, events: Vec<Event>) {
+        self.wanted().events.push((subscription, events));
     }
 
     pub fn follow_timelines(&self, subscription: String, agents: HashSet<String>) {
         self.wanted().timelines.push((subscription, agents));
     }
 
-    pub fn follow_workspaces(&self, subscription: String, filter: Filter) {
+    pub fn follow_workspaces(&self, subscription: String, filter: Filter, count: Option<String>) {
         self.wanted().workspaces.push(WantedWorkspaces {
             subscription,
             filter,
+            count,
             told: HashMap::new(),
         });
     }
 
     pub fn release(&self, subscription: &str) {
         let mut wanted = self.wanted();
-        wanted.agents.retain(|id| id != subscription);
+        wanted.agents.retain(|one| one.subscription != subscription);
+        wanted.queues.retain(|one| one.subscription != subscription);
+        wanted.events.retain(|(id, _)| id != subscription);
         wanted.timelines.retain(|(id, _)| id != subscription);
         wanted
             .workspaces
@@ -136,7 +182,7 @@ impl Outbox {
     pub async fn messages(&self, update: &Update, daemon: &Daemon) -> Vec<DaemonFrame> {
         match update {
             Update::Agent(agent) => {
-                let mut messages = self.agent(agent, &daemon.workspaces).await;
+                let mut messages = self.agent(agent, daemon).await;
                 // A workspace shows what its agents do.
                 if let Some(workspace) = &agent.workspace_id {
                     messages.extend(self.workspace(workspace, daemon).await);
@@ -144,8 +190,10 @@ impl Outbox {
                 messages
             }
             Update::Workspace(id) => self.workspace(id, daemon).await,
+            Update::Queue(agent) => self.queue(agent, daemon).await,
             Update::Stream(news) => {
                 let wanted = self.wanted();
+                let events = events(news, &wanted.events);
                 let wanted = wanted
                     .timelines
                     .iter()
@@ -159,26 +207,31 @@ impl Outbox {
                         None
                     }
                 };
-                wanted.filter_map(message).collect()
+                wanted.filter_map(message).chain(events).collect()
             }
         }
     }
 
-    async fn agent(&self, agent: &Agent, workspaces: &Directory) -> Vec<DaemonFrame> {
-        let subscriptions = self.wanted().agents.clone();
-        if subscriptions.is_empty() {
-            return vec![];
-        }
-        let place = placement(workspaces, agent.workspace_id.as_deref()).await;
-        let described = describe_agent::agent(agent);
-        let message = |id| {
+    async fn agent(&self, agent: &Agent, daemon: &Daemon) -> Vec<DaemonFrame> {
+        let hidden = match &agent.workspace_id {
+            Some(id) => daemon.workspaces.hidden().await.contains(id),
+            None => false,
+        };
+        let (counted, plain): (Vec<_>, Vec<_>) = {
+            let wanted = self.wanted();
+            let both = wanted.agents.iter();
+            let both = both.filter(|one| one.background || !hidden);
+            both.map(|one| (one.subscription.clone(), one.count.clone()))
+                .partition(|(_, count)| count.is_some())
+        };
+        let message = |id, entry: &AgentEntry, seq: Option<i64>, count| {
             let upsert = AgentUpdateMessagePayloadUpsert {
                 subscription_id: Some(id),
                 kind: Default::default(),
-                agent: described.clone(),
-                project: Some(place.clone()),
-                generation: None,
-                seq: None,
+                agent: entry.agent.clone(),
+                project: Some(entry.project.clone()),
+                generation: count,
+                seq,
             };
             session(SessionOutboundMessage::AgentUpdate(Box::new(
                 AgentUpdateMessage {
@@ -187,7 +240,43 @@ impl Outbox {
                 },
             )))
         };
-        subscriptions.into_iter().map(message).collect()
+        let mut messages = vec![];
+        if !plain.is_empty() {
+            let entry = agent_requests::entry(daemon, agent).await;
+            let plain = plain.into_iter();
+            messages.extend(plain.map(|(id, count)| message(id, &entry, None, count)));
+        }
+        if !counted.is_empty()
+            && let Some((entry, seq)) = daemon.lists.agent(daemon, &agent.id).await
+        {
+            let counted = counted.into_iter();
+            messages.extend(counted.map(|(id, count)| message(id, &entry, Some(seq), count)));
+        }
+        messages
+    }
+
+    async fn queue(&self, agent: &str, daemon: &Daemon) -> Vec<DaemonFrame> {
+        let followed: Vec<_> = {
+            let wanted = self.wanted();
+            let queues = wanted.queues.iter().filter(|queue| queue.agent == agent);
+            queues
+                .map(|queue| (queue.subscription.clone(), queue.told))
+                .collect()
+        };
+        let mut messages = vec![];
+        for (subscription, told) in followed {
+            let Some(news) = daemon.lists.queue_news(daemon, agent, told).await else {
+                continue;
+            };
+            let (last, message) = daemon.lists.queue_message(news, &subscription);
+            let mut wanted = self.wanted();
+            let mut queues = wanted.queues.iter_mut();
+            if let Some(queue) = queues.find(|queue| queue.subscription == subscription) {
+                queue.told = last;
+            }
+            messages.push(session(message));
+        }
+        messages
     }
 
     async fn workspace(&self, id: &str, daemon: &Daemon) -> Vec<DaemonFrame> {
@@ -197,11 +286,12 @@ impl Outbox {
         let Some(entry) = daemon.workspaces.find(id).await else {
             return vec![];
         };
-        let saved = entry.workspace.clone();
-        let described = describe::listed(entry, &daemon.agents.all(false).await);
+        let Some((described, seq)) = daemon.lists.workspace(daemon, id).await else {
+            return vec![];
+        };
         let mut messages = vec![];
         for wanted in &mut self.wanted().workspaces {
-            if !wanted.filter.fits(&saved) || wanted.told.get(id) == Some(&described) {
+            if !wanted.filter.fits(&entry.workspace) || wanted.told.get(id) == Some(&described) {
                 continue;
             }
             wanted.told.insert(id.to_owned(), described.clone());
@@ -209,8 +299,8 @@ impl Outbox {
                 subscription_id: Some(wanted.subscription.clone()),
                 kind: Default::default(),
                 workspace: described.clone(),
-                generation: None,
-                seq: None,
+                seq: wanted.count.as_ref().map(|_| seq),
+                generation: wanted.count.clone(),
             };
             messages.push(session(SessionOutboundMessage::WorkspaceUpdate(Box::new(
                 WorkspaceUpdateMessage {
@@ -226,6 +316,24 @@ impl Outbox {
         // Every change to the lists is a single step, so they are whole after a panic.
         self.wanted.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// What news about a conversation means for clients that only wait for certain events.
+fn events(news: &Stream, wanted: &[(String, Vec<Event>)]) -> Vec<DaemonFrame> {
+    let kind = match news.news {
+        News::Asked(_) => Event::AgentPermissionRequest,
+        News::Answered { .. } => Event::AgentPermissionResolved,
+        _ => return vec![],
+    };
+    let wanted = wanted.iter().filter(|(_, events)| events.contains(&kind));
+    let message = |(id, _): &(String, _)| match describe_agent::event(news, id) {
+        Ok(message) => message.map(session),
+        Err(error) => {
+            tracing::error!(%error, agent = news.agent, "an event does not fit the protocol");
+            None
+        }
+    };
+    wanted.filter_map(message).collect()
 }
 
 pub async fn placement(

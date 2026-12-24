@@ -15,7 +15,7 @@ pub use conversations::Conversations;
 pub use database::Database;
 pub use receipts::{Receipts, State as ReceiptState, digest};
 pub use records::Records;
-pub use waiting::{LIMIT as WAITING_LIMIT, Waiting, WaitingMessage};
+pub use waiting::{LIMIT as WAITING_LIMIT, Listed, Waiting, WaitingMessage};
 
 pub struct Storage {
     pub records: Records,

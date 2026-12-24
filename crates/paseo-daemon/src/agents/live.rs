@@ -302,6 +302,7 @@ impl Live {
                 interrupted: false,
             };
             self.storage.waiting.add(&agent, &saved, &now())?;
+            state.publish_queue();
             let queued = state.queued(&message, can_steer);
             state.queue.push(message);
             state.hold(false);
@@ -348,7 +349,10 @@ impl Live {
         let ids: Vec<_> = messages.iter().map(|message| &*message.id).collect();
         let waiting = &self.storage.waiting;
         let sent = match waiting.deliver(&agent, &ids, Some(&now())) {
-            Ok(()) => self.start(messages.clone()).await,
+            Ok(()) => {
+                self.state.lock().await.publish_queue();
+                self.start(messages.clone()).await
+            }
             Err(error) => Err(error.into()),
         };
         if let Err(error) = sent {
@@ -358,7 +362,9 @@ impl Live {
         if let Err(error) = waiting.remove(&agent, &ids) {
             tracing::error!(%error, "a delivered message is still in the queue");
         }
-        self.state.lock().await.leaving.clear();
+        let mut state = self.state.lock().await;
+        state.leaving.clear();
+        state.publish_queue();
     }
 
     /// Starts a turn. Only called with the lane held and no turn running.
@@ -576,20 +582,30 @@ impl State {
     pub fn history(&mut self) -> Result<&mut History, AgentError> {
         let history = match self.history.take() {
             Some(history) => history,
-            None => {
-                let conversations = &self.storage.conversations;
-                let Agent { id, provider, .. } = &self.agent;
-                match conversations.load(id, provider)? {
-                    Some(history) => history,
-                    None => {
-                        let history = History::new(Uuid::new_v4().to_string());
-                        conversations.create(id, &history.epoch)?;
-                        history
-                    }
-                }
-            }
+            None => self.load_history()?,
         };
         Ok(self.history.insert(history))
+    }
+
+    fn load_history(&self) -> Result<History, AgentError> {
+        let conversations = &self.storage.conversations;
+        let Agent { id, provider, .. } = &self.agent;
+        if let Some(history) = conversations.load(id, provider)? {
+            return Ok(history);
+        }
+        let history = History::new(Uuid::new_v4().to_string());
+        conversations.create(id, &history.epoch)?;
+        Ok(history)
+    }
+
+    /// Calls `read` with the agent and its conversation, as they are at one moment.
+    pub fn look<T>(&mut self, read: impl FnOnce(&Agent, &History) -> T) -> Result<T, AgentError> {
+        let history = self.history.take();
+        let history = self.history.insert(match history {
+            Some(history) => history,
+            None => self.load_history()?,
+        });
+        Ok(read(&self.agent, history))
     }
 
     /// What was said about a message that came before, if it did.
@@ -634,6 +650,7 @@ impl State {
         {
             tracing::error!(%error, "a stop was not saved");
         }
+        self.publish_queue();
     }
 
     fn group(&mut self, item: Item, turn: String) {
@@ -750,6 +767,10 @@ impl State {
         }
         self.updates
             .publish(Update::Agent(Box::new(self.agent.clone())));
+    }
+
+    fn publish_queue(&self) {
+        self.updates.publish(Update::Queue(self.agent.id.clone()));
     }
 
     fn publish_news(&self, turn: Option<&str>, at: String, news: News) {

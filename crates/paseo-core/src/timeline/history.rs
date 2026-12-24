@@ -191,9 +191,24 @@ impl History {
             })
     }
 
+    /// The user's messages with their numbers and times, for a list to jump from.
+    pub fn prompts(&self) -> Vec<(u64, &str, String)> {
+        let prompt = |entry: &'_ Entry| match &entry.item {
+            Item::UserMessage { text, .. } => Some(preview(text)),
+            _ => None,
+        };
+        self.entries
+            .iter()
+            .filter_map(|entry| Some((entry.seq_start, &*entry.timestamp, prompt(entry)?)))
+            .collect()
+    }
+
     /// At most `limit` entries, or all with 0. The latest part can hold more, because it must
     /// cover every row after its start.
-    pub fn page(&self, part: Part, limit: usize) -> Page<'_> {
+    ///
+    /// With `whole_turns` the latest and earlier parts hold more, so that they do not begin or end
+    /// in the middle of a turn.
+    pub fn page(&self, part: Part, limit: usize, whole_turns: bool) -> Page<'_> {
         let max = self.next_seq - 1;
         let limit = if limit == 0 { usize::MAX } else { limit };
         let count = self.entries.len();
@@ -207,12 +222,9 @@ impl History {
         match part {
             _ if count == 0 => empty(false, false),
             Part::Latest => {
-                let mut start = count.saturating_sub(limit);
-                // An entry further up can have rows between the ones on this page.
-                while let Some(up) = (0..start)
-                    .find(|&index| self.entries[index].seq_end > self.entries[start].seq_start)
-                {
-                    start = up;
+                let mut start = self.covered_from(count.saturating_sub(limit));
+                if whole_turns {
+                    start = self.turn_from(start);
                 }
                 Page {
                     entries: self.entries[start..].iter().collect(),
@@ -255,11 +267,22 @@ impl History {
             }
             Part::Before(seq) => {
                 let end = seq.saturating_sub(1).min(max);
-                let after = self.entries.partition_point(|entry| entry.seq_start <= end);
+                let mut after = self.entries.partition_point(|entry| entry.seq_start <= end);
                 if after == 0 {
                     return empty(false, true);
                 }
-                let start = after.saturating_sub(limit);
+                let mut start = after.saturating_sub(limit);
+                let mut end = end;
+                if whole_turns {
+                    start = self.turn_from(start);
+                    while after < count && self.same_turn(after) {
+                        after += 1;
+                    }
+                    end = self
+                        .entries
+                        .get(after)
+                        .map_or(max, |next| next.seq_start - 1);
+                }
                 Page {
                     entries: self.entries[start..after].iter().collect(),
                     start_seq: Some(self.entries[start].seq_start),
@@ -268,6 +291,39 @@ impl History {
                     has_newer: end < max,
                 }
             }
+        }
+    }
+
+    /// Where a part has to start to cover every row after it. An entry further up can have rows
+    /// between the ones of later entries.
+    fn covered_from(&self, mut start: usize) -> usize {
+        while let Some(up) =
+            (0..start).find(|&index| self.entries[index].seq_end > self.entries[start].seq_start)
+        {
+            start = up;
+        }
+        start
+    }
+
+    fn turn_from(&self, mut start: usize) -> usize {
+        loop {
+            while start > 0 && self.same_turn(start) {
+                start -= 1;
+            }
+            let covered = self.covered_from(start);
+            if covered == start {
+                return start;
+            }
+            start = covered;
+        }
+    }
+
+    /// Whether an entry goes on with the turn of the one before it.
+    fn same_turn(&self, index: usize) -> bool {
+        let (before, entry) = (&self.entries[index - 1], &self.entries[index]);
+        match (&before.turn_id, &entry.turn_id) {
+            (Some(before), Some(turn)) => before == turn,
+            _ => !entry.item.begins_turn(),
         }
     }
 
@@ -291,6 +347,17 @@ impl History {
             .then_some((index, how))
     }
 }
+
+/// The start of a text on one line.
+fn preview(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= PREVIEW {
+        return line;
+    }
+    line.chars().take(PREVIEW - 1).chain(['…']).collect()
+}
+
+const PREVIEW: usize = 120;
 
 #[cfg(test)]
 mod tests {
@@ -394,7 +461,7 @@ mod tests {
             for start in 0..max {
                 let mut seq = start;
                 while seq < max {
-                    let page = history.page(Part::After(seq), limit);
+                    let page = history.page(Part::After(seq), limit, false);
                     let end = page.end_seq.unwrap();
                     for row in seq + 1..=end {
                         let has = |e: &&Entry| {
@@ -409,7 +476,7 @@ mod tests {
                 }
             }
         }
-        assert!(history.page(Part::After(max), 0).entries.is_empty());
+        assert!(history.page(Part::After(max), 0, false).entries.is_empty());
     }
 
     #[test]
@@ -422,14 +489,14 @@ mod tests {
             text("c"),
         ];
         let history = history(items);
-        let page = history.page(Part::Latest, 2);
+        let page = history.page(Part::Latest, 2, false);
         assert_eq!(
             (page.start_seq, page.entries.len(), page.has_older),
             (Some(2), 3, true)
         );
-        let page = history.page(Part::Latest, 1);
+        let page = history.page(Part::Latest, 1, false);
         assert_eq!((page.start_seq, page.has_older), (Some(5), true));
-        let older = history.page(Part::Before(5), 1);
+        let older = history.page(Part::Before(5), 1, false);
         assert_eq!((older.start_seq, older.end_seq), (Some(3), Some(4)));
     }
 
@@ -471,5 +538,44 @@ mod tests {
         assert_eq!(place(vec![user("a"), reply, todo.clone()]), Some(1));
         assert_eq!(place(vec![user("a"), todo, user("b")]), Some(1));
         assert_eq!(place(vec![user("a")]), None);
+    }
+
+    #[test]
+    fn whole_turns_are_not_cut_at_either_end() {
+        let user = |text: &str| Item::UserMessage {
+            text: text.into(),
+            message_id: None,
+            client_message_id: None,
+        };
+        let mut history = History::new("e".into());
+        for (item, turn) in [
+            (user("one"), Some("1")),
+            (text("a"), Some("1")),
+            (user("two"), Some("2")),
+            (text("b"), Some("2")),
+            (tool(ToolStatus::Completed), Some("2")),
+            (user("three"), None),
+            (text("c"), None),
+        ] {
+            history.append("mock", item, turn, "now");
+        }
+        let range = |part, limit| {
+            let page = history.page(part, limit, true);
+            (page.start_seq, page.end_seq, page.has_older, page.has_newer)
+        };
+        assert_eq!(range(Part::Latest, 1), (Some(6), Some(7), true, false));
+        assert_eq!(range(Part::Latest, 3), (Some(3), Some(7), true, false));
+        assert_eq!(range(Part::Before(5), 1), (Some(3), Some(5), true, true));
+        assert_eq!(range(Part::Before(6), 4), (Some(1), Some(5), false, true));
+        let prompts = history.prompts();
+        assert_eq!(prompts[1], (3, "now", "two".into()));
+        assert_eq!(prompts.len(), 3);
+    }
+
+    #[test]
+    fn a_preview_is_one_short_line() {
+        assert_eq!(preview(" a\n\n b "), "a b");
+        let long = preview(&"é".repeat(121));
+        assert_eq!((long.chars().count(), long.ends_with("é…")), (120, true));
     }
 }
