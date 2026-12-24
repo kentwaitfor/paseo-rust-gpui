@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use paseo_core::agents::{Agent, Attention, Capabilities, Config, Plan, Reason, Session};
+use paseo_core::timeline::Metric;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -54,6 +55,8 @@ struct Record {
     /// Settings of a kind that this daemon does not know are left out.
     #[serde(default)]
     controls: Vec<Value>,
+    #[serde(default)]
+    session_metrics: Vec<Metric>,
 }
 
 #[derive(Default, Deserialize)]
@@ -226,6 +229,7 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
     agent.last_user_message_at = record.last_user_message_at;
     agent.last_error = record.last_error;
     agent.archived_at = record.archived_at;
+    agent.metrics = record.session_metrics;
     agent.hidden = record.internal || record.background;
     Ok((
         agent.restore(attention, record.last_settled_turn_id),
@@ -317,6 +321,9 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
         persistence["metadata"] = json!(session.metadata);
         set("persistence", persistence);
     }
+    if !agent.metrics.is_empty() {
+        set("sessionMetrics", json!(agent.metrics));
+    }
     if let Some(turn) = agent.last_turn() {
         set("lastSettledTurnId", json!(turn));
     }
@@ -375,6 +382,7 @@ mod tests {
             code: None,
         };
         agent.end("t", &outcome, "2026-01-01T00:00:03.000Z");
+        agent.metrics = vec![Metric::new("Cost", "$1")];
         Records::new(folder.0.clone()).save(&agent).unwrap();
         assert!(folder.0.join("x-y z/a.json").exists());
 
@@ -390,6 +398,7 @@ mod tests {
         assert_eq!(loaded.session.id, "s");
         assert_eq!(loaded.session.metadata, agent.session.metadata);
         assert_eq!(loaded.config, agent.config);
+        assert_eq!(loaded.metrics, agent.metrics);
     }
 
     #[test]

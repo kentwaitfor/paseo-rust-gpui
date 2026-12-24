@@ -5,13 +5,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use paseo_core::agents::{Agent, Answer, Outcome, Request};
+use paseo_core::agents::{Agent, Answer, Command, Outcome, Request};
 use paseo_core::timeline::{Grouping, History, Item, Metric};
 use tokio::sync::{Mutex, mpsc, watch};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use super::{AgentError, Message, Queued, When, check_folder, in_background, now};
+use super::{AgentError, Message, Queued, When, check_folder, default_model, in_background, now};
 use crate::adapters::storage::{ReceiptState, Storage, WAITING_LIMIT, WaitingMessage};
 use crate::providers::{Event, Handle, Opened, Opening, Provider, ProviderError, What};
 use crate::updates::{News, Stream, Update, Updates};
@@ -105,12 +105,24 @@ impl Live {
         if let Some(handle) = self.handle() {
             return Ok(handle);
         }
-        let agent = self.state.lock().await.agent.clone();
+        let mut agent = self.state.lock().await.agent.clone();
         let provider = self
             .provider
             .as_ref()
             .ok_or_else(|| AgentError::NoProvider(agent.provider.clone()))?;
         check_folder(&agent.cwd).await?;
+        if agent.config.model.is_none() {
+            // An imported conversation has no model before its first turn.
+            let model = default_model(&**provider, &agent.cwd).await;
+            self.state
+                .lock()
+                .await
+                .agent
+                .config
+                .model
+                .clone_from(&model);
+            agent.config.model = model;
+        }
         let opening = Opening {
             agent: agent.id,
             cwd: agent.cwd,
@@ -132,6 +144,15 @@ impl Live {
         state.publish_agent();
         self.connect(Arc::clone(&handle), events);
         Ok(handle)
+    }
+
+    /// What a message to the agent can begin with. Opens the conversation if it is closed.
+    pub async fn commands(self: &Arc<Self>) -> Result<Option<Vec<Command>>, AgentError> {
+        let handle = {
+            let _lane = self.lane.lock().await;
+            self.open().await?
+        };
+        Ok(handle.commands().await?)
     }
 
     /// Ends the provider's conversation and saves the agent for the last time.
@@ -491,6 +512,34 @@ impl Live {
             };
             match what {
                 What::Item(item) => self.state.lock().await.group(item, turn),
+                What::Began => {
+                    let mut state = self.state.lock().await;
+                    let at = now();
+                    // If the user's message came first, this turn is only a part of the history.
+                    if state.agent.start_unasked(turn.clone(), &at).is_ok() {
+                        state.publish_agent();
+                        state.publish_news(Some(&turn), at, News::Started);
+                    }
+                }
+                What::Mode(mode) => {
+                    let mut state = self.state.lock().await;
+                    state.agent.changed_mode(mode);
+                    state.publish_agent();
+                }
+                What::Model { id, settings } => {
+                    let mut state = self.state.lock().await;
+                    state.agent.chose_model(id, settings);
+                    state.publish_agent();
+                }
+                What::Fact { name, value } => {
+                    let mut state = self.state.lock().await;
+                    state.agent.session.facts.insert(name, value);
+                }
+                What::Measured(metrics) => {
+                    let mut state = self.state.lock().await;
+                    state.agent.metrics = metrics;
+                    state.publish_agent();
+                }
                 What::Saved(saved) => {
                     let mut state = self.state.lock().await;
                     let id = saved.id.clone();
@@ -654,7 +703,8 @@ impl State {
     }
 
     fn group(&mut self, item: Item, turn: String) {
-        for (item, turn) in self.grouping.add(item, Some(turn), Instant::now()) {
+        let turn = Some(turn).filter(|turn| !turn.is_empty());
+        for (item, turn) in self.grouping.add(item, turn, Instant::now()) {
             self.record(item, turn.as_deref());
         }
     }
@@ -709,12 +759,14 @@ impl State {
         }
         let mut metrics = vec![];
         match &outcome {
-            Outcome::Completed { .. } => {
-                let model = self.agent.model();
-                metrics.extend(model.map(|model| Metric {
-                    label: "Model".into(),
-                    value: model.into(),
-                }));
+            Outcome::Completed {
+                metrics: measured, ..
+            } => {
+                metrics.clone_from(measured);
+                if metrics.is_empty() {
+                    let model = self.agent.model();
+                    metrics.extend(model.map(|model| Metric::new("Model", model)));
+                }
                 self.set_metrics(turn, metrics.clone());
             }
             Outcome::Failed { error, code } => {
@@ -777,7 +829,7 @@ impl State {
         self.updates.publish(Update::Stream(Box::new(Stream {
             agent: self.agent.id.clone(),
             provider: self.agent.provider.clone(),
-            turn: turn.map(str::to_owned),
+            turn: turn.filter(|turn| !turn.is_empty()).map(str::to_owned),
             at,
             news,
         })));

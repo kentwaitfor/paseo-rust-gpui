@@ -1,6 +1,7 @@
 //! What the daemon needs from the machine it runs on.
 
 mod child;
+pub mod claude;
 pub mod codex;
 pub mod files;
 pub mod git;

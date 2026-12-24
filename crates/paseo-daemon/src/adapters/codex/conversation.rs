@@ -248,7 +248,10 @@ impl Conversation {
                 reason: "interrupted".into(),
             }
         } else {
-            Outcome::Completed { usage: self.usage }
+            Outcome::Completed {
+                usage: self.usage,
+                metrics: vec![],
+            }
         };
         self.end(outcome)
     }
@@ -501,6 +504,7 @@ fn task((at, step): (usize, &Value)) -> Task {
         text: text(&step["step"]).unwrap_or_default(),
         status: Some(status.into()),
         completed: status == "completed",
+        active_form: None,
     }
 }
 

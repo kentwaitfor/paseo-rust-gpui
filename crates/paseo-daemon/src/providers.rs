@@ -3,8 +3,12 @@
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
-use paseo_core::agents::{About, Answer, Catalog, Config, Outcome, Request, Saved, Session, Usage};
-use paseo_core::timeline::Item;
+use paseo_core::agents::{
+    About, Answer, Catalog, Command, Config, Earlier, Outcome, Request, Saved, Session, Setting,
+    Usage,
+};
+use paseo_core::timeline::{Item, Metric};
+use serde_json::Value;
 use tokio::sync::mpsc;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -22,11 +26,27 @@ pub struct Event {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum What {
+    /// The provider began this turn by itself.
+    Began,
     /// The provider can go back to the conversation from now on.
     Saved(Saved),
     Item(Item),
     /// What the turn used so far.
     Used(Usage),
+    /// What the provider measured since it opened the conversation.
+    Measured(Vec<Metric>),
+    /// The provider changed the mode, by itself or because of an answer.
+    Mode(String),
+    /// The model that the provider chose for a conversation without one, and its settings.
+    Model {
+        id: String,
+        settings: Vec<Setting>,
+    },
+    /// One of [`Session::facts`]. Clients see it with the next change.
+    Fact {
+        name: String,
+        value: Value,
+    },
     /// The provider waits for the user.
     Asked(Box<Request>),
     /// The answer to a request took effect, or the provider no longer needs one.
@@ -34,7 +54,7 @@ pub enum What {
         request: String,
         answer: Answer,
     },
-    /// Always the last event of a turn.
+    /// Always the last event of a turn. Between turns only a failure counts.
     Ended(Outcome),
 }
 
@@ -56,6 +76,31 @@ pub struct Opening {
     pub resume: Option<Session>,
 }
 
+/// Which earlier conversations a list is for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Search {
+    /// Only those that began in this folder.
+    pub cwd: Option<String>,
+    pub limit: usize,
+    /// How many to look at, because some of them may not count.
+    pub scan: usize,
+}
+
+/// A row of an earlier conversation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub item: Item,
+    pub at: Option<String>,
+}
+
+/// An earlier conversation.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Past {
+    /// The name that the user gave it.
+    pub title: Option<String>,
+    pub rows: Vec<Row>,
+}
+
 pub trait Provider: Send + Sync {
     fn about(&self) -> About;
 
@@ -64,6 +109,23 @@ pub trait Provider: Send + Sync {
     -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>>;
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>>;
+
+    /// Conversations to go on with, the last changed first. `None` if the provider cannot say.
+    fn earlier(
+        &self,
+        _search: Search,
+    ) -> BoxFuture<'_, Result<Option<Vec<Earlier>>, ProviderError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Reads an earlier conversation. `None` if the provider cannot do that.
+    fn past<'a>(
+        &'a self,
+        _session: &'a str,
+        _cwd: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Past>, ProviderError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// Controls an open conversation. Dropping it ends the provider's process or task at once.
@@ -96,6 +158,11 @@ pub trait Handle: Send + Sync {
         request: &'a str,
         answer: &'a Answer,
     ) -> BoxFuture<'a, Result<(), ProviderError>>;
+
+    /// What a message can begin with. `None` if the provider has no such list.
+    fn commands(&self) -> BoxFuture<'_, Result<Option<Vec<Command>>, ProviderError>> {
+        Box::pin(async { Ok(None) })
+    }
 
     /// Ends the conversation in good order, so that the provider can save it.
     fn close(&self) -> BoxFuture<'_, ()> {

@@ -1,0 +1,252 @@
+//! What Claude Code offers to choose from, and what each choice means in its own words.
+
+use std::path::PathBuf;
+
+use paseo_core::agents::{Config, Mode, Setting};
+use serde_json::{Map, Value, json};
+
+use super::models;
+use crate::providers::ProviderError;
+
+/// The mode of an agent for which nobody chose one.
+pub const DEFAULT_MODE: &str = "default";
+const FAST: &str = "fast_mode";
+
+/// Each with its name, what it does, its icon and how much it allows.
+const MODES: [(&str, &str, &str, &str, &str); 5] = [
+    (
+        "plan",
+        "Plan Mode",
+        "Analyze the codebase without executing tools or edits",
+        "ShieldEllipsis",
+        "planning",
+    ),
+    (
+        "default",
+        "Always Ask",
+        "Prompts for permission the first time a tool is used",
+        "Shield",
+        "safe",
+    ),
+    (
+        "acceptEdits",
+        "Accept File Edits",
+        "Automatically approves edit-focused tools without prompting",
+        "ShieldPlus",
+        "moderate",
+    ),
+    (
+        "auto",
+        "Auto mode",
+        "Uses a model classifier to review permission prompts automatically",
+        "ShieldCheck",
+        "moderate",
+    ),
+    (
+        "bypassPermissions",
+        "Bypass",
+        "Skip all permission prompts (use with caution)",
+        "ShieldOff",
+        "dangerous",
+    ),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Version(pub u32, pub u32, pub u32);
+
+impl Version {
+    /// Reads what `claude --version` prints, such as "2.1.354 (Claude Code)".
+    pub fn parse(printed: &str) -> Option<Self> {
+        let words = printed.split(|c: char| !c.is_ascii_digit() && c != '.');
+        let mut versions = words.filter_map(|word| {
+            let mut parts = word.split('.').map(|part| part.parse().ok());
+            let mut next = || parts.next()?;
+            Some(Self(next()?, next()?, next()?))
+        });
+        versions.next()
+    }
+}
+
+pub fn modes() -> Vec<Mode> {
+    let mode = |(id, label, description, icon, tier): (&str, &str, &str, &str, &str)| Mode {
+        id: id.into(),
+        label: label.into(),
+        description: Some(description.into()),
+        icon: Some(icon.into()),
+        color_tier: Some(tier.into()),
+        permission_tier: Some(tier.into()),
+        unattended: tier == "dangerous",
+    };
+    MODES.into_iter().map(mode).collect()
+}
+
+pub fn is_mode(id: &str) -> bool {
+    MODES.iter().any(|mode| mode.0 == id)
+}
+
+pub fn mode_label(id: &str) -> &str {
+    let known = MODES.iter().find(|mode| mode.0 == id);
+    known.map_or(id, |mode| mode.1)
+}
+
+pub fn check_mode(id: &str) -> Result<(), ProviderError> {
+    if is_mode(id) {
+        return Ok(());
+    }
+    let valid = MODES.map(|mode| mode.0).join(", ");
+    Err(ProviderError(format!(
+        "Invalid mode '{id}' for Claude provider. Valid modes: {valid}"
+    )))
+}
+
+pub fn settings(model: &str, version: Option<Version>) -> Vec<Setting> {
+    let mut settings = vec![];
+    if models::has_fast_mode(model) {
+        settings.push(Setting::Toggle {
+            key: FAST.into(),
+            label: "Fast".into(),
+            description: Some("Lower latency responses at higher token cost".into()),
+            tooltip: Some("Toggle fast mode".into()),
+            icon: Some("zap".into()),
+        });
+    }
+    if models::separate_ultracode(version) && models::has_ultracode(model) {
+        settings.push(Setting::Toggle {
+            key: models::ULTRACODE.into(),
+            label: "Ultracode".into(),
+            description: Some("Let Claude plan workflows for substantive tasks".into()),
+            tooltip: None,
+            icon: Some("Workflow".into()),
+        });
+    }
+    settings
+}
+
+/// Where Claude Code keeps its settings and conversations.
+pub fn folder() -> Option<PathBuf> {
+    let chosen = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+    chosen.or_else(|| Some(std::env::home_dir()?.join(".claude")))
+}
+
+/// The options for the Agent SDK, apart from the mode, the conversation and what only the helper
+/// can add.
+pub fn options(
+    cwd: &str,
+    model: Option<&str>,
+    config: &Config,
+    version: Option<Version>,
+) -> Result<Value, ProviderError> {
+    let own = config.provider_options.clone().unwrap_or_default();
+    let mut options = json!({
+        "cwd": cwd,
+        "includePartialMessages": true,
+        // Without this the user could not switch to that mode later.
+        "allowDangerouslySkipPermissions": true,
+        "systemPrompt": { "type": "preset", "preset": "claude_code" },
+        "settingSources": ["user", "project", "local"],
+        "enableFileCheckpointing": true,
+    });
+    let mut add = |more: Value| {
+        if let (Some(options), Value::Object(more)) = (options.as_object_mut(), more) {
+            options.extend(more);
+        }
+    };
+    let name = model.unwrap_or_default();
+    add(models::thinking_options(name, config.thinking.as_deref()).map_err(ProviderError)?);
+    if let Some(model) = model {
+        add(json!({ "model": model }));
+    }
+    let mut passed_on = own.clone();
+    passed_on.remove(FAST);
+    passed_on.remove(models::ULTRACODE);
+    add(passed_on.into());
+
+    if let Value::Object(flags) = flags(name, config, version) {
+        let settings = own.get("settings").and_then(Value::as_object);
+        let mut settings = settings.cloned().unwrap_or_default();
+        settings.extend(flags);
+        add(json!({ "settings": settings }));
+    }
+    let arguments = own.get("extraArgs").and_then(Value::as_object);
+    let mut arguments = arguments.cloned().unwrap_or_default();
+    arguments.insert("replay-user-messages".into(), Value::Null);
+    add(json!({
+        "extraArgs": arguments,
+        "forwardSubagentText": true,
+        // Stopping a turn leaves the work in the background alone.
+        "perTaskStopAffordance": true,
+    }));
+    Ok(options)
+}
+
+/// Settings that Claude Code takes for this conversation only. `null` if there are none.
+pub fn flags(model: &str, config: &Config, version: Option<Version>) -> Value {
+    let own = |name: &str| config.provider_options.as_ref()?.get(name)?.as_bool();
+    let mut flags = Map::new();
+    if models::has_fast_mode(model) {
+        flags.insert("fastMode".into(), (own(FAST) == Some(true)).into());
+    }
+    let chosen = own(models::ULTRACODE);
+    let level = config.thinking.as_deref();
+    let ultracode = if models::separate_ultracode(version) {
+        let possible = level == Some(models::ULTRACODE) || models::has_ultracode(model);
+        chosen.map(|chosen| chosen && possible)
+    } else if level == Some(models::ULTRACODE) {
+        Some(true)
+    } else {
+        chosen.map(|chosen| chosen && level == Some("xhigh"))
+    };
+    if let Some(ultracode) = ultracode {
+        flags.insert("ultracode".into(), ultracode.into());
+    }
+    if flags.is_empty() {
+        return Value::Null;
+    }
+    flags.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_version_is_found_in_what_claude_prints() {
+        let known = Some(Version(2, 1, 354));
+        assert_eq!(Version::parse("2.1.354 (Claude Code)\n"), known);
+        assert_eq!(Version::parse("claude v2.1.354"), known);
+        assert_eq!(Version::parse("next"), None);
+    }
+
+    #[test]
+    fn only_known_modes_are_taken() {
+        assert!(check_mode("auto").is_ok());
+        assert_eq!(
+            check_mode("yolo").unwrap_err().0,
+            "Invalid mode 'yolo' for Claude provider. Valid modes: plan, default, acceptEdits, \
+             auto, bypassPermissions"
+        );
+    }
+
+    #[test]
+    fn the_users_settings_become_claudes_own() {
+        let own = json!({ "fast_mode": true, "ultracode": true, "maxTurns": 3,
+                          "settings": { "theme": "dark" } });
+        let config = Config {
+            thinking: Some("low".into()),
+            provider_options: own.as_object().cloned(),
+            ..Config::default()
+        };
+        let options = super::options("/w", Some("claude-opus-5-6"), &config, None).unwrap();
+        let settings = json!({ "theme": "dark", "fastMode": true, "ultracode": true });
+        assert_eq!(options["settings"], settings);
+        assert_eq!(options["maxTurns"], 3);
+        assert_eq!(options["effort"], "low");
+        assert_eq!(options.get("fast_mode"), None);
+        // This model has neither.
+        let options = super::options("/w", Some("claude-haiku-4-5"), &config, None).unwrap();
+        assert_eq!(
+            options["settings"],
+            json!({ "theme": "dark", "ultracode": false })
+        );
+    }
+}

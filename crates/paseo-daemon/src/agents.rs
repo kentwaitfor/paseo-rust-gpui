@@ -3,6 +3,7 @@
 //! Every row of a conversation is saved before clients hear about it. After a restart the agents
 //! are there again, but their providers only start with the next message.
 
+mod import;
 mod live;
 
 use std::collections::HashMap;
@@ -10,10 +11,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::join_all;
-use paseo_core::agents::{Agent, Answer, Busy, Plan, Status};
+use paseo_core::agents::{Agent, Answer, Busy, Command, Config, Plan, Session, Status};
 use paseo_core::timeline::{Entry, History, Item, Part};
 use serde_json::json;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
 use self::live::Live;
@@ -29,6 +30,12 @@ pub enum AgentError {
     NoProvider(String),
     #[error("Working directory does not exist: {0}")]
     NoFolder(String),
+    #[error("Provider '{0}' does not support importing sessions")]
+    NoImport(String),
+    #[error("Provider session is already imported: {0}")]
+    AlreadyImported(String),
+    #[error("This daemon cannot bring back an archived agent yet: {0}")]
+    Archived(String),
     #[error("agent_id_conflict")]
     TakenId,
     /// The same key came with another request.
@@ -66,6 +73,8 @@ impl From<std::io::Error> for AgentError {
 pub struct Agents {
     providers: HashMap<&'static str, Arc<dyn Provider>>,
     live: RwLock<HashMap<String, Arc<Live>>>,
+    /// Held while a conversation is imported, so that nobody imports it twice.
+    importing: Mutex<()>,
     storage: Arc<Storage>,
     updates: Arc<Updates>,
 }
@@ -154,6 +163,7 @@ impl Agents {
         let agents = Self {
             providers: providers.into_iter().collect(),
             live: RwLock::default(),
+            importing: Mutex::default(),
             storage: Arc::new(storage),
             updates,
         };
@@ -183,7 +193,7 @@ impl Agents {
 
     /// Creates an agent. Clients hear that it is ready with [`Agents::announce`].
     pub async fn create(&self, plan: Plan) -> Result<Agent, AgentError> {
-        let live = self.open(plan).await?;
+        let live = self.open(plan, None).await?;
         let agent = live.state.lock().await.agent.clone();
         Ok(agent)
     }
@@ -196,7 +206,12 @@ impl Agents {
         Ok(state.agent.clone())
     }
 
-    async fn open(&self, mut plan: Plan) -> Result<Arc<Live>, AgentError> {
+    /// `past` is an earlier conversation to go on with, and its rows with their times.
+    async fn open(
+        &self,
+        mut plan: Plan,
+        past: Option<(Session, Vec<(Item, String)>)>,
+    ) -> Result<Arc<Live>, AgentError> {
         let provider = self
             .providers
             .get(plan.provider.as_str())
@@ -205,15 +220,18 @@ impl Agents {
         if self.live.read().await.contains_key(&plan.id) {
             return Err(AgentError::TakenId);
         }
+        let (resume, rows) = past.unzip();
         let model = plan.config.model.as_deref().map(str::trim);
-        if model.is_none_or(|model| model.is_empty() || model == "default") {
+        let unchosen = model.is_none_or(|model| model.is_empty() || model == "default");
+        // An earlier conversation goes on with its own model.
+        if unchosen && resume.is_none() {
             plan.config.model = default_model(&**provider, &plan.cwd).await;
         }
         let opening = Opening {
             agent: plan.id.clone(),
             cwd: plan.cwd.clone(),
             config: plan.config.clone(),
-            resume: None,
+            resume,
         };
         let Opened {
             session,
@@ -222,8 +240,12 @@ impl Agents {
         } = provider.open(opening).await?;
         let mut agent = Agent::new(plan, session, &now());
         let id = agent.id.clone();
-        let history = History::new(Uuid::new_v4().to_string());
-        self.storage.conversations.create(&id, &history.epoch)?;
+        let mut history = History::new(Uuid::new_v4().to_string());
+        let conversations = &self.storage.conversations;
+        conversations.create(&id, &history.epoch)?;
+        if let Some(rows) = rows {
+            conversations.add_all(&id, &mut history, &agent.provider, rows)?;
+        }
         let (storage, first) = (Arc::clone(&self.storage), agent.clone());
         in_background(move || storage.records.save(&first)).await?;
         self.updates.publish(Update::Agent(Box::new(agent.clone())));
@@ -281,6 +303,38 @@ impl Agents {
     /// Answers something that the agent asked.
     pub async fn answer(&self, id: &str, request: &str, answer: &Answer) -> Result<(), AgentError> {
         self.find(id).await?.answer(request, answer).await
+    }
+
+    /// What a message to the agent can begin with. `None` if its provider has no such list. An
+    /// archived agent is not opened for this, so it counts as not found.
+    pub async fn commands(&self, id: &str) -> Result<Option<Vec<Command>>, AgentError> {
+        let live = self.find(id).await?;
+        if live.state.lock().await.agent.archived_at.is_some() {
+            return Err(AgentError::NotFound(id.into()));
+        }
+        live.commands().await
+    }
+
+    /// What the first message to a new agent could begin with.
+    pub async fn commands_before(
+        &self,
+        provider: &str,
+        cwd: String,
+        config: Config,
+    ) -> Result<Option<Vec<Command>>, AgentError> {
+        let known = self.providers.get(provider);
+        let known = known.ok_or_else(|| AgentError::NoProvider(provider.into()))?;
+        check_folder(&cwd).await?;
+        let opening = Opening {
+            cwd,
+            config,
+            ..Opening::default()
+        };
+        // Nobody listens to what this conversation says.
+        let Opened { handle, .. } = known.open(opening).await?;
+        let commands = handle.commands().await;
+        handle.close().await;
+        Ok(commands?)
     }
 
     /// Waits until the agent has nothing to do, or waits for the user.
@@ -450,15 +504,18 @@ mod tests {
     use futures_util::future::BoxFuture;
 
     use paseo_core::agents::{About, Catalog, Outcome, Session};
+    use paseo_core::timeline::Metric;
 
     use tokio::sync::mpsc;
 
     use super::*;
     use crate::adapters::files::TestFolder;
-    use crate::providers::{Event, Handle, What};
+    use paseo_core::agents::Earlier;
+
+    use crate::providers::{Event, Handle, Past, Row, Search, What};
 
     /// Answers "stop" by closing, "no" with an error, "work" only when it is interrupted, "deaf"
-    /// never, and anything else with its own text.
+    /// never, and anything else with its own text. After "own" a turn of the provider's own follows.
     struct Fake;
     struct FakeHandle(StdMutex<Option<mpsc::Sender<Event>>>, StdMutex<String>);
 
@@ -489,6 +546,39 @@ mod tests {
                 })
             })
         }
+
+        fn earlier(
+            &self,
+            search: Search,
+        ) -> BoxFuture<'_, Result<Option<Vec<Earlier>>, ProviderError>> {
+            let named = |id: usize| Earlier {
+                id: id.to_string(),
+                cwd: "/work".into(),
+                title: Some(format!("Number {id}")),
+                changed_at: id.to_string(),
+                ..Earlier::default()
+            };
+            Box::pin(async move { Ok(Some((1..4).take(search.limit).map(named).collect())) })
+        }
+
+        fn past<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<Option<Past>, ProviderError>> {
+            let row = |item| Row { item, at: None };
+            let asked = Item::UserMessage {
+                text: "hello\nthere".into(),
+                message_id: None,
+                client_message_id: None,
+            };
+            let answered = Item::AssistantMessage {
+                text: "hi".into(),
+                message_id: None,
+            };
+            let rows = vec![row(asked), row(answered)];
+            Box::pin(async { Ok(Some(Past { title: None, rows })) })
+        }
     }
 
     impl Handle for FakeHandle {
@@ -512,17 +602,23 @@ mod tests {
                     text: text.into(),
                     message_id: None,
                 };
-                for what in [
-                    What::Item(item),
-                    What::Ended(Outcome::Completed { usage: None }),
-                ] {
-                    sender
-                        .send(Event {
-                            turn: turn.into(),
-                            what,
-                        })
-                        .await
-                        .unwrap();
+                let end = What::Ended(Outcome::Completed {
+                    usage: None,
+                    metrics: vec![],
+                });
+                let mut events = vec![(turn, What::Item(item.clone())), (turn, end.clone())];
+                if text == "own" {
+                    events.extend([
+                        ("own-turn", What::Began),
+                        ("own-turn", What::Mode("plan".into())),
+                        ("own-turn", What::Item(item)),
+                        ("own-turn", end),
+                        ("", What::Measured(vec![Metric::new("Cost", "$1")])),
+                    ]);
+                }
+                for (turn, what) in events {
+                    let turn = turn.into();
+                    sender.send(Event { turn, what }).await.unwrap();
                 }
                 Ok(())
             })
@@ -659,6 +755,25 @@ mod tests {
         let agent = agents.finish("k", None).await.unwrap().agent;
         assert_eq!(agent.session.id, first.session.id);
         assert_eq!(texts(&agents, "k").await, ["> hi", "hi", "> more", "more"]);
+    }
+
+    #[tokio::test]
+    async fn a_provider_can_begin_a_turn_by_itself() {
+        let agents = agents().await;
+        create(&agents, "k", "fake").await.unwrap();
+        agents.send("k", "own", None, When::Instead).await.unwrap();
+        let metrics = vec![Metric::new("Cost", "$1")];
+        while agents.get("k").await.unwrap().metrics != metrics {
+            tokio::task::yield_now().await;
+        }
+        let agent = agents.get("k").await.unwrap();
+        assert_eq!(agent.status(), Status::Idle);
+        assert_eq!(agent.last_turn(), Some("own-turn"));
+        assert_eq!(agent.session.mode.as_deref(), Some("plan"));
+
+        let agent = agents.restart().await.get("k").await.unwrap();
+        assert_eq!(agent.session.mode.as_deref(), Some("plan"));
+        assert_eq!(agent.metrics, metrics);
     }
 
     #[tokio::test]
@@ -799,6 +914,34 @@ mod tests {
         agents.finish(&id, None).await.unwrap();
         let want = ["> work", "> c", "c", "> a", "> b", "a\n\nb"];
         assert_eq!(texts(&agents, &id).await, want);
+    }
+
+    #[tokio::test]
+    async fn an_earlier_conversation_becomes_an_agent_once() {
+        let agents = agents().await;
+        let import = agents.read_past("fake", "2", "/").await.unwrap();
+        assert_eq!(import.title.as_deref(), Some("hello"));
+        let plan = Plan {
+            id: "k".into(),
+            cwd: "/".into(),
+            ..Plan::default()
+        };
+        let (agent, rows) = agents.import(import, plan).await.unwrap();
+        assert_eq!((&*agent.session.id, rows), ("2", 2));
+        agents.send("k", "more", None, When::Now).await.unwrap();
+        agents.finish("k", None).await.unwrap();
+        let want = ["> hello\nthere", "hi", "> more", "more"];
+        assert_eq!(texts(&agents, "k").await, want);
+        let again = agents.read_past("fake", "2", "/").await.err();
+        assert!(matches!(again, Some(AgentError::AlreadyImported(_))));
+
+        let list = async |query| {
+            let found = agents.earlier(None, None, query, 2, |_| true).await;
+            let ids = found.sessions.into_iter().map(|(_, session)| session.id);
+            (ids.collect::<Vec<_>>(), found.imported)
+        };
+        assert_eq!(list(None).await, (vec!["3".into(), "1".into()], 1));
+        assert_eq!(list(Some("number 1")).await, (vec!["1".into()], 0));
     }
 
     #[tokio::test]

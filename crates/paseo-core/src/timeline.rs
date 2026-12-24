@@ -104,6 +104,13 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     pub completed: bool,
+    /// What to show while the agent works on it, such as "Fixing the test".
+    #[serde(
+        rename = "activeForm",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub active_form: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

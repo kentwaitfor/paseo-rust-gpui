@@ -152,6 +152,7 @@ fn models() -> Vec<Model> {
                 id: (*id).into(),
                 label: (*label).into(),
                 description: None,
+                metadata: Map::new(),
             })
             .collect(),
         default_thinking: levels.first().map(|(id, _)| (*id).into()),
@@ -393,7 +394,11 @@ impl Out {
             context_window_used_tokens: Some(used),
             ..Usage::default()
         });
-        self.send(What::Ended(Outcome::Completed { usage })).await;
+        self.send(What::Ended(Outcome::Completed {
+            usage,
+            metrics: vec![],
+        }))
+        .await;
     }
 }
 
@@ -621,6 +626,7 @@ async fn emit(out: Out, Updates { count, kind }: Updates) {
                     status: None,
                     text,
                     completed: index % 2 == 0,
+                    active_form: None,
                 }];
                 out.send(What::Item(Item::Todo { items })).await;
             }

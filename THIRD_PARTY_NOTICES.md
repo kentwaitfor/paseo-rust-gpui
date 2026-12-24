@@ -14,6 +14,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `parity/captures` | Messages recorded from the published `@getpaseo/server` package, with some values masked |
 | `docs/scope/scope.tsv`, `docs/scope/upstream-e2e-files.txt` | Paths of Paseo's test files. The phases and notes were added here |
 | `crates/paseo-daemon/src/adapters/storage/tables` | The statements that make the tables of Paseo's database, copied without changes from its server so that both can open the same file |
+| `crates/paseo-daemon/src/adapters/claude` | Written in Rust after Paseo's Claude adapter, with its lists of models and modes |
 | `docs/process-contract.md` | A description of the behavior of Paseo's daemon |
 
 "Paseo" is used here only to say what this project is compatible with.

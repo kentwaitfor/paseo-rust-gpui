@@ -1,0 +1,587 @@
+//! Anthropic's Claude Code. The daemon starts the user's own `claude` program through Anthropic's
+//! Agent SDK. `claude` keeps the sign-in, and this module never reads it. The conversations that
+//! `claude` saved are only read to continue them here.
+
+mod background;
+mod commands;
+mod conversation;
+mod details;
+mod helper;
+mod models;
+mod partial_json;
+mod replay;
+mod requests;
+mod setup;
+mod tasks;
+mod text;
+mod tools;
+mod transcripts;
+mod usage;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
+
+use futures_util::future::BoxFuture;
+use paseo_core::agents::{About, Answer, Capabilities, Catalog, Command, Earlier, Mode, Session};
+use serde_json::{Value, json};
+use tokio::sync::{Mutex, MutexGuard, OwnedMutexGuard, mpsc};
+use uuid::Uuid;
+
+use self::conversation::{Conversation, Start};
+use self::helper::{Helper, Incoming};
+use self::requests::Ask;
+use self::setup::Version;
+use super::program;
+use crate::providers::{Event, Handle, Opened, Opening, Past, Provider, ProviderError, Search};
+
+pub const ID: &str = "claude";
+const NAME: &str = "Claude Code";
+
+const CAPABILITIES: Capabilities = Capabilities {
+    streaming: true,
+    saved_sessions: true,
+    session_list: true,
+    changing_modes: true,
+    mcp_servers: true,
+    reasoning: true,
+    tools: true,
+    rewind_conversation: true,
+    rewind_files: true,
+    rewind_both: true,
+    added_instructions: Some(true),
+};
+
+#[derive(Default)]
+pub struct Claude;
+
+impl Provider for Claude {
+    fn about(&self) -> About {
+        // These cloud services do not have the model that watches over the usual mode.
+        let on = |name: &str| {
+            let value = std::env::var(name).unwrap_or_default().to_lowercase();
+            ["1", "true", "yes", "on"].contains(&value.trim())
+        };
+        let cloud = on("CLAUDE_CODE_USE_BEDROCK") || on("CLAUDE_CODE_USE_VERTEX");
+        let mode = if cloud { setup::DEFAULT_MODE } else { "auto" };
+        About {
+            label: "Claude".into(),
+            description: "Anthropic's multi-tool assistant with MCP support, streaming, and deep \
+                          reasoning"
+                .into(),
+            docs: Some("https://paseo.sh/docs/supported-providers/claude-code".into()),
+            default_mode: Some(mode.into()),
+        }
+    }
+
+    fn catalog<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>> {
+        Box::pin(async {
+            let Some(installed) = Installed::find().await? else {
+                return Ok(None);
+            };
+            let own = match setup::folder() {
+                Some(folder) => models::own(&folder).await,
+                None => vec![],
+            };
+            Ok(Some(Catalog {
+                models: models::offered(installed.version, own),
+                modes: setup::modes(),
+            }))
+        })
+    }
+
+    fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
+        Box::pin(converse(opening))
+    }
+
+    fn earlier(
+        &self,
+        search: Search,
+    ) -> BoxFuture<'_, Result<Option<Vec<Earlier>>, ProviderError>> {
+        Box::pin(in_files(move |config| {
+            transcripts::list(config, &search).map(Some)
+        }))
+    }
+
+    fn past<'a>(
+        &'a self,
+        session: &'a str,
+        cwd: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Past>, ProviderError>> {
+        let (session, cwd) = (session.to_owned(), cwd.to_owned());
+        Box::pin(in_files(move |config| {
+            let read = || {
+                let Some(file) = transcripts::find(config, &cwd, &session)? else {
+                    return Ok(Past::default());
+                };
+                Ok(Past {
+                    title: transcripts::given_name(&file)?,
+                    rows: replay::read(&file, &cwd)?,
+                })
+            };
+            let failed = |error: std::io::Error| {
+                ProviderError(format!("Cannot read the Claude session: {error}"))
+            };
+            read().map(Some).map_err(failed)
+        }))
+    }
+}
+
+/// Looks at what Claude Code saved, which can take a while.
+async fn in_files<T: Send + 'static>(
+    look: impl FnOnce(&Path) -> Result<Option<T>, ProviderError> + Send + 'static,
+) -> Result<Option<T>, ProviderError> {
+    let Some(config) = setup::folder() else {
+        return Ok(None);
+    };
+    let looked = tokio::task::spawn_blocking(move || look(&config)).await;
+    looked.unwrap_or_else(|error| Err(ProviderError(error.to_string())))
+}
+
+struct Installed {
+    program: PathBuf,
+    /// Not known if Claude Code prints something new.
+    version: Option<Version>,
+}
+
+impl Installed {
+    /// `None` if Claude Code is not installed.
+    async fn find() -> Result<Option<Self>, ProviderError> {
+        // The SDK wants the whole path. Without one it starts a `claude` of its own.
+        let folders = std::env::var_os("PATH").unwrap_or_default();
+        let mut programs = std::env::split_paths(&folders).map(|folder| folder.join("claude"));
+        let Some(program) = programs.find(|program| can_run(program)) else {
+            return Ok(None);
+        };
+        let printed = program::command(&program).arg("--version").output();
+        let printed = program::installed(NAME, printed.await)?;
+        Ok(printed.map(|printed| Self {
+            program,
+            version: Version::parse(&String::from_utf8_lossy(&printed.stdout)),
+        }))
+    }
+}
+
+fn can_run(program: &Path) -> bool {
+    program.is_file() && rustix::fs::access(program, rustix::fs::Access::EXEC_OK).is_ok()
+}
+
+async fn converse(opening: Opening) -> Result<Opened, ProviderError> {
+    let Opening {
+        agent,
+        cwd,
+        config,
+        resume,
+    } = opening;
+    // A saved agent goes on in the mode that its user saw.
+    let shown = resume.as_ref().and_then(|session| session.mode.clone());
+    let mode = config.mode.clone().or(shown);
+    let mode = mode.unwrap_or_else(|| setup::DEFAULT_MODE.into());
+    setup::check_mode(&mode)?;
+    let missing = || ProviderError(format!("{NAME} is not installed"));
+    let installed = Installed::find().await?.ok_or_else(missing)?;
+    let version = installed.version;
+
+    let some = |choice: &Option<String>| {
+        let choice = choice.as_deref().map(str::trim);
+        choice
+            .filter(|choice| !choice.is_empty())
+            .map(str::to_owned)
+    };
+    let model = some(&config.model);
+    let thinking = some(&config.thinking);
+    let mut options = setup::options(&cwd, model.as_deref(), &config, version)?;
+    options["pathToClaudeCodeExecutable"] = json!(installed.program);
+
+    let model_name = model.clone().unwrap_or_default();
+    let scope = format!("{}:{model_name}", Uuid::new_v4());
+    let mut session = Session {
+        mode: Some(mode.clone()),
+        modes: setup::modes().into_iter().map(plain).collect(),
+        capabilities: CAPABILITIES,
+        settings: setup::settings(&model_name, version),
+        usage_scope: Some(scope),
+        model,
+        ..Session::default()
+    };
+    let earlier = resume.map(|resume| {
+        session.id.clone_from(&resume.id);
+        session.native_handle = resume.native_handle;
+        session.metadata = resume.metadata;
+        resume.id
+    });
+    let conversation = Conversation::new(Start {
+        metadata: Conversation::metadata(&cwd, &model_name, thinking.as_deref()),
+        cwd: cwd.clone(),
+        mode,
+        model: model_name.clone(),
+        version,
+        session: earlier,
+    });
+    let (events, received) = mpsc::channel(256);
+    let talk = Arc::new_cyclic(|own| Talk {
+        own: own.clone(),
+        agent,
+        cwd,
+        flags: setup::flags(&model_name, &config, version),
+        options,
+        state: Mutex::new(State {
+            conversation,
+            helper: None,
+            helpers: 0,
+            stop_waits: false,
+        }),
+        lane: Arc::default(),
+        events,
+    });
+    Ok(Opened {
+        session,
+        events: received,
+        handle: talk,
+    })
+}
+
+/// An open conversation. Claude Code starts with the first message, and again with the next one
+/// after it ended.
+struct Talk {
+    own: Weak<Talk>,
+    agent: String,
+    cwd: String,
+    /// For the SDK, apart from the mode and the conversation.
+    options: Value,
+    /// Settings that Claude Code takes for this conversation only.
+    flags: Value,
+    /// Events are sent while this is locked, so that they keep their order.
+    state: Mutex<State>,
+    /// Held while a message goes to Claude or a turn is stopped, so that neither overtakes the
+    /// other. Give it back only while the state is locked, after a look at `stop_waits`.
+    lane: Arc<Mutex<()>>,
+    events: mpsc::Sender<Event>,
+}
+
+struct State {
+    conversation: Conversation,
+    helper: Option<Arc<Helper>>,
+    /// How many there were, so that the last words of an earlier one are not taken for new.
+    helpers: u64,
+    /// A turn was stopped while its message was on the way. Whoever sends the message has to make
+    /// Claude stop.
+    stop_waits: bool,
+}
+
+/// Takes over what a helper says until it ends or nobody needs the conversation any more.
+async fn listen(talk: Weak<Talk>, number: u64, mut incoming: mpsc::UnboundedReceiver<Incoming>) {
+    while let Some(message) = incoming.recv().await {
+        let Some(talk) = talk.upgrade() else {
+            return;
+        };
+        let mut state = talk.state.lock().await;
+        if state.helper.is_none() || state.helpers != number {
+            return;
+        }
+        let mut reply = None;
+        let mut over = false;
+        let conversation = &mut state.conversation;
+        let events = match message {
+            Incoming::Message(message) => {
+                let events = conversation.message(&message);
+                over = conversation.is_missing();
+                events
+            }
+            Incoming::Asked {
+                id,
+                tool,
+                input,
+                options,
+            } => {
+                let ask = Ask {
+                    id: &id,
+                    tool: &tool,
+                    input: &input,
+                    options: &options,
+                };
+                let (events, answer) = conversation.asked(ask);
+                reply = answer.map(|answer| (id, answer));
+                events
+            }
+            Incoming::Withdrawn(request) => conversation.withdrawn(&request).into_iter().collect(),
+            Incoming::Finished { error, words } => {
+                over = true;
+                conversation.lost(error.as_deref(), &words)
+            }
+            Incoming::Ended(why) => {
+                over = true;
+                conversation.lost(Some(&why), "")
+            }
+        };
+        talk.publish(events).await;
+        let ended = if over {
+            talk.drop_helper(&mut state)
+        } else {
+            None
+        };
+        let helper = state.helper.clone();
+        drop(state);
+        if let (Some(helper), Some((request, answer))) = (helper, reply) {
+            answer_soon(helper, request, answer);
+        }
+        if let Some(helper) = ended {
+            helper.close().await;
+            return;
+        }
+    }
+}
+
+/// Claude may have stopped waiting, which is no problem. The next message must not wait for this.
+fn answer_soon(helper: Arc<Helper>, request: String, answer: Value) {
+    tokio::spawn(async move {
+        if let Err(error) = helper.reply(&request, answer).await {
+            tracing::debug!(%error, "Claude did not wait for an answer");
+        }
+    });
+}
+
+impl Talk {
+    /// Call this only while the state is locked.
+    async fn publish(&self, events: Vec<Event>) {
+        for event in events {
+            // Nobody listens any more if the agent closed.
+            drop(self.events.send(event).await);
+        }
+    }
+
+    /// Lets the next message start another one. The caller closes this one.
+    fn drop_helper(&self, state: &mut MutexGuard<'_, State>) -> Option<Arc<Helper>> {
+        state.conversation.restarts();
+        state.helper.take()
+    }
+
+    async fn helper(&self) -> Result<Arc<Helper>, ProviderError> {
+        let mut options = self.options.clone();
+        {
+            let state = self.state.lock().await;
+            if let Some(helper) = &state.helper {
+                return Ok(Arc::clone(helper));
+            }
+            options["permissionMode"] = state.conversation.mode().into();
+            if let Some(session) = state.conversation.session() {
+                options["resume"] = session.into();
+            }
+        }
+        let opened = Helper::open(&self.agent, &self.cwd, &options, &self.flags).await;
+        let (helper, incoming) = match opened {
+            Ok(opened) => opened,
+            Err(ProviderError(why)) => {
+                let state = self.state.lock().await;
+                return Err(ProviderError(state.conversation.explain(&why, "")));
+            }
+        };
+        let helper = Arc::new(helper);
+        let mut state = self.state.lock().await;
+        state.helpers += 1;
+        state.helper = Some(Arc::clone(&helper));
+        tokio::spawn(listen(self.own.clone(), state.helpers, incoming));
+        Ok(helper)
+    }
+
+    async fn start(&self, turn: &str, text: &str) -> Result<(), ProviderError> {
+        let lane = Arc::clone(&self.lane).lock_owned().await;
+        {
+            let mut state = self.state.lock().await;
+            state.stop_waits = false;
+            let events = state.conversation.begin(turn);
+            self.publish(events).await;
+        }
+        let given = async {
+            let helper = self.helper().await?;
+            if !self.runs(turn).await {
+                // It was stopped while Claude was starting.
+                return Ok(());
+            }
+            let id = Uuid::new_v4().to_string();
+            helper.prompt(&id, text, false).await
+        };
+        let given = given.await;
+        let mut state = self.state.lock().await;
+        if given.is_err() {
+            state.conversation.abandon(turn);
+        }
+        self.sent(state, lane).await;
+        given
+    }
+
+    /// Gives the lane back.
+    async fn sent(&self, mut state: MutexGuard<'_, State>, lane: OwnedMutexGuard<()>) {
+        if std::mem::take(&mut state.stop_waits) {
+            drop(state);
+            self.halt(lane).await;
+        } else {
+            drop(lane);
+        }
+    }
+
+    async fn runs(&self, turn: &str) -> bool {
+        self.state.lock().await.conversation.runs(turn)
+    }
+
+    /// Makes Claude stop. Its turn already counts as over.
+    async fn halt(&self, _lane: OwnedMutexGuard<()>) {
+        let Some(helper) = self.state.lock().await.helper.clone() else {
+            return;
+        };
+        if helper.interrupt().await {
+            return;
+        }
+        // Claude would still begin a message that the user took back.
+        let ended = {
+            let mut state = self.state.lock().await;
+            let same = state
+                .helper
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &helper));
+            if same {
+                self.drop_helper(&mut state)
+            } else {
+                None
+            }
+        };
+        if let Some(helper) = ended {
+            helper.close().await;
+        }
+    }
+
+    async fn stop(&self, turn: &str) {
+        let mut state = self.state.lock().await;
+        let Some(events) = state.conversation.cancel(turn) else {
+            return;
+        };
+        self.publish(events).await;
+        let Ok(lane) = Arc::clone(&self.lane).try_lock_owned() else {
+            state.stop_waits = true;
+            return;
+        };
+        drop(state);
+        if let Some(talk) = self.own.upgrade() {
+            // The user need not wait for this, but the next message does.
+            tokio::spawn(async move { talk.halt(lane).await });
+        }
+    }
+
+    async fn add(&self, turn: &str, text: &str) -> Result<bool, ProviderError> {
+        let lane = Arc::clone(&self.lane).lock_owned().await;
+        let id = Uuid::new_v4().to_string();
+        let (helper, replies) = {
+            let mut state = self.state.lock().await;
+            let helper = state.helper.clone();
+            let Some(helper) = helper.filter(|_| state.conversation.runs(turn)) else {
+                return Ok(false);
+            };
+            state.stop_waits = false;
+            let (events, replies) = state.conversation.steer(id.clone());
+            self.publish(events).await;
+            (helper, replies)
+        };
+        // Claude must have the message before it hears that its requests were refused.
+        let sent = helper.prompt(&id, text, true).await;
+        for (request, answer) in replies {
+            answer_soon(Arc::clone(&helper), request, answer);
+        }
+        let mut state = self.state.lock().await;
+        if sent.is_err() {
+            state.conversation.not_sent(&id);
+        }
+        self.sent(state, lane).await;
+        sent.map(|()| true)
+    }
+
+    async fn list_commands(&self) -> Result<Option<Vec<Command>>, ProviderError> {
+        let lane = Arc::clone(&self.lane).lock_owned().await;
+        let listed = async { self.helper().await?.commands().await }.await;
+        self.sent(self.state.lock().await, lane).await;
+        Ok(Some(commands::commands(&listed?)))
+    }
+
+    async fn pass_on(&self, request: &str, answer: &Answer) -> Result<(), ProviderError> {
+        let (helper, mode) = {
+            let state = self.state.lock().await;
+            let mode = state.conversation.check(request, answer);
+            let helper = state.helper.clone();
+            let gone = || ProviderError("Claude is not running".into());
+            (helper.ok_or_else(gone)?, mode.map_err(ProviderError)?)
+        };
+        if let Some(mode) = &mode {
+            helper.set_mode(mode).await?;
+        }
+        let reply = {
+            let mut state = self.state.lock().await;
+            let answered = state.conversation.answer(request, answer);
+            let (mut events, reply) = answered.map_err(ProviderError)?;
+            if let Some(mode) = mode {
+                events.splice(0..0, state.conversation.changed_mode(&mode));
+            }
+            self.publish(events).await;
+            reply
+        };
+        helper.reply(request, reply).await
+    }
+}
+
+impl Handle for Talk {
+    fn prompt<'a>(
+        &'a self,
+        turn: &'a str,
+        text: &'a str,
+    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+        Box::pin(self.start(turn, text))
+    }
+
+    fn can_steer(&self) -> bool {
+        true
+    }
+
+    fn steer<'a>(
+        &'a self,
+        turn: &'a str,
+        text: &'a str,
+    ) -> BoxFuture<'a, Result<bool, ProviderError>> {
+        Box::pin(self.add(turn, text))
+    }
+
+    fn interrupt<'a>(&'a self, turn: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
+        Box::pin(async move {
+            self.stop(turn).await;
+            Ok(())
+        })
+    }
+
+    fn answer<'a>(
+        &'a self,
+        request: &'a str,
+        answer: &'a Answer,
+    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+        Box::pin(self.pass_on(request, answer))
+    }
+
+    fn commands(&self) -> BoxFuture<'_, Result<Option<Vec<Command>>, ProviderError>> {
+        Box::pin(self.list_commands())
+    }
+
+    fn close(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {
+            let helper = self.state.lock().await.helper.take();
+            if let Some(helper) = helper {
+                helper.close().await;
+            }
+        })
+    }
+}
+
+/// Paseo shows the looks of a mode only where a new agent is set up.
+fn plain(mode: Mode) -> Mode {
+    Mode {
+        icon: None,
+        color_tier: None,
+        permission_tier: None,
+        unattended: false,
+        ..mode
+    }
+}

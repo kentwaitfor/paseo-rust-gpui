@@ -1,0 +1,148 @@
+// Runs Anthropic's Claude Agent SDK for the daemon. One helper has one conversation.
+//
+// It only passes things on, one JSON message a line, and knows none of Paseo's rules:
+//   in:  {id, command: "open" | "prompt" | "permission" | "interrupt" | "set_mode" | "commands", ...}
+//   out: {reply: id, ok: true, result} | {reply: id, ok: false, error}
+//        {event: "message" | "asked" | "withdrawn" | "finished", ...}
+// The end of stdin ends the conversation.
+import { query } from "@anthropic-ai/claude-agent-sdk";
+import { randomUUID } from "node:crypto";
+import { createInterface } from "node:readline";
+
+// stdout belongs to the protocol. Anything that a dependency logs goes to stderr.
+const writeLine = process.stdout.write.bind(process.stdout);
+for (const level of ["log", "info", "debug"]) console[level] = console.error;
+
+// A JavaScript string can hold half of a character, which Rust's JSON parser refuses. One bad
+// character must not lose a whole message.
+const wellFormed = (_key, value) => (typeof value === "string" ? value.toWellFormed() : value);
+const send = (message) => writeLine(`${JSON.stringify(message, wellFormed)}\n`);
+const describe = (error) => (error instanceof Error ? error.message : String(error));
+
+/** The SDK reads the user's messages from here while the conversation is open. */
+function messageQueue() {
+  const waiting = [];
+  let wake = null;
+  let ended = false;
+  return {
+    push(message) {
+      waiting.push(message);
+      wake?.();
+    },
+    end() {
+      ended = true;
+      wake?.();
+    },
+    async *[Symbol.asyncIterator]() {
+      while (true) {
+        if (waiting.length > 0) yield waiting.shift();
+        else if (ended) return;
+        else await new Promise((resolve) => (wake = resolve));
+      }
+    },
+  };
+}
+
+const LONGEST_WORDS = 4000;
+const messages = messageQueue();
+const requests = new Map();
+let conversation = null;
+/** The end of what Claude Code wrote for people. */
+let words = "";
+
+function canUseTool(tool, input, { signal, ...options }) {
+  const request = `permission-${randomUUID()}`;
+  return new Promise((resolve, reject) => {
+    const settle = (finish) => (value) => {
+      signal.removeEventListener("abort", withdraw);
+      requests.delete(request);
+      finish(value);
+    };
+    const withdraw = () => {
+      settle(reject)(new Error("Permission request aborted"));
+      send({ event: "withdrawn", request });
+    };
+    requests.set(request, {
+      answer: settle(resolve),
+      cancel: () => settle(reject)(new Error("Permission request canceled")),
+    });
+    send({ event: "asked", request, tool, input, options });
+    if (signal.aborted) withdraw();
+    else signal.addEventListener("abort", withdraw, { once: true });
+  });
+}
+
+async function passOn() {
+  let error = null;
+  try {
+    for await (const message of conversation) send({ event: "message", message });
+  } catch (reason) {
+    error = describe(reason);
+  }
+  send({ event: "finished", error, words });
+}
+
+const commands = {
+  async open({ options, flags }) {
+    if (conversation) throw new Error("The conversation is already open");
+    conversation = query({
+      prompt: messages,
+      options: {
+        ...options,
+        canUseTool,
+        stderr(text) {
+          console.error(text.trimEnd());
+          words = `${words}${text}`.slice(-LONGEST_WORDS);
+        },
+      },
+    });
+    try {
+      await conversation.initializationResult();
+      if (flags) await conversation.applyFlagSettings(flags);
+    } catch (error) {
+      conversation.close();
+      throw new Error([describe(error), words.trim()].filter(Boolean).join("\n"));
+    }
+    void passOn();
+  },
+  prompt({ uuid, text, priority }) {
+    messages.push({
+      type: "user",
+      message: { role: "user", content: [{ type: "text", text }] },
+      parent_tool_use_id: null,
+      uuid,
+      ...(priority ? { priority } : {}),
+    });
+  },
+  permission({ request, reply }) {
+    const waiting = requests.get(request);
+    if (!waiting) throw new Error("That permission request is no longer waiting");
+    waiting.answer(reply);
+  },
+  interrupt() {
+    for (const { cancel } of requests.values()) cancel();
+    return conversation.interrupt();
+  },
+  commands: () => conversation.supportedCommands(),
+  set_mode: ({ mode }) => conversation.setPermissionMode(mode),
+};
+
+async function obey(line) {
+  const { id, command, ...details } = JSON.parse(line);
+  try {
+    if (!Object.hasOwn(commands, command)) throw new Error(`Unknown command: ${command}`);
+    if (!conversation && command !== "open") throw new Error("No conversation is open");
+    send({ reply: id, ok: true, result: (await commands[command](details)) ?? null });
+  } catch (error) {
+    send({ reply: id, ok: false, error: describe(error) });
+  }
+}
+
+const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+input.on("line", (line) => void obey(line));
+input.on("close", () => {
+  messages.end();
+  conversation?.close();
+  // Claude Code gets a moment to save the conversation.
+  setTimeout(() => process.exit(0), 500);
+});

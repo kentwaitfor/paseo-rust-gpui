@@ -73,34 +73,22 @@ impl Conversations {
 
     /// Saves a row that was added. `piece` is the row itself, without what it was joined to.
     pub fn add(&self, agent: &str, added: &Appended, piece: &Item) -> rusqlite::Result<()> {
-        let Appended { seq, entry, joined } = *added;
+        self.database.write(|sql| add(sql, agent, added, piece))
+    }
+
+    /// Adds many rows to a conversation and saves them, all or none.
+    pub fn add_all(
+        &self,
+        agent: &str,
+        history: &mut History,
+        provider: &str,
+        rows: Vec<(Item, String)>,
+    ) -> rusqlite::Result<()> {
         self.database.write(|sql| {
-            let scope: i64 = sql.query_row(SCOPE, [agent], |row| row.get(0))?;
-            if joined {
-                save(sql, scope, entry)?;
-                sql.execute(
-                    "UPDATE timeline_rows SET span_start = 0 WHERE scope_id = ? \
-                     AND retired_by IS NULL AND span_start = 1 AND seq_start > ? AND seq_start <= ?",
-                    params![scope, entry.seq_start, entry.seq_end],
-                )?;
-            } else {
-                insert(sql, scope, entry)?;
+            for (item, at) in rows {
+                let added = history.append(provider, item.clone(), None, &at);
+                add(sql, agent, &added, &item)?;
             }
-            if let Some(text) = piece.streamed_text() {
-                sql.execute(
-                    "INSERT INTO timeline_text (scope_id, seq_start, seq, text_json) \
-                     VALUES (?, ?, ?, ?)",
-                    params![scope, entry.seq_start, seq, json!(text).to_string()],
-                )?;
-            }
-            cover(sql, scope, seq, entry.seq_start)?;
-            sql.execute(
-                "UPDATE timeline_scopes SET next_seq = ?2 + 1, \
-                 min_seq = CASE min_seq WHEN 0 THEN ?2 ELSE min_seq END, \
-                 active_count = active_count + ?3, \
-                 active_max_seq_end = MAX(active_max_seq_end, ?2) WHERE id = ?1",
-                params![scope, seq, !joined],
-            )?;
             Ok(())
         })
     }
@@ -112,6 +100,37 @@ impl Conversations {
             save(sql, scope, entry)
         })
     }
+}
+
+fn add(sql: &Transaction, agent: &str, added: &Appended, piece: &Item) -> rusqlite::Result<()> {
+    let Appended { seq, entry, joined } = *added;
+    let scope: i64 = sql.query_row(SCOPE, [agent], |row| row.get(0))?;
+    if joined {
+        save(sql, scope, entry)?;
+        sql.execute(
+            "UPDATE timeline_rows SET span_start = 0 WHERE scope_id = ? \
+             AND retired_by IS NULL AND span_start = 1 AND seq_start > ? AND seq_start <= ?",
+            params![scope, entry.seq_start, entry.seq_end],
+        )?;
+    } else {
+        insert(sql, scope, entry)?;
+    }
+    if let Some(text) = piece.streamed_text() {
+        sql.execute(
+            "INSERT INTO timeline_text (scope_id, seq_start, seq, text_json) \
+             VALUES (?, ?, ?, ?)",
+            params![scope, entry.seq_start, seq, json!(text).to_string()],
+        )?;
+    }
+    cover(sql, scope, seq, entry.seq_start)?;
+    sql.execute(
+        "UPDATE timeline_scopes SET next_seq = ?2 + 1, \
+         min_seq = CASE min_seq WHEN 0 THEN ?2 ELSE min_seq END, \
+         active_count = active_count + ?3, \
+         active_max_seq_end = MAX(active_max_seq_end, ?2) WHERE id = ?1",
+        params![scope, seq, !joined],
+    )?;
+    Ok(())
 }
 
 fn insert(sql: &Transaction, scope: i64, entry: &Entry) -> rusqlite::Result<()> {
@@ -352,10 +371,7 @@ mod tests {
             let added = history.append("p", item.clone(), Some("t"), "now");
             store.add("a", &added, &item).unwrap();
         }
-        let facts = vec![Metric {
-            label: "Model".into(),
-            value: "x".into(),
-        }];
+        let facts = vec![Metric::new("Model", "x")];
         let entry = history.set_metrics("t", facts).unwrap();
         store.update("a", entry).unwrap();
         assert_eq!(store.load("a", "p").unwrap(), Some(history));

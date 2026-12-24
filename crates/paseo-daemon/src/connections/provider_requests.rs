@@ -2,21 +2,25 @@
 
 use futures_util::future::join_all;
 use indexmap::IndexMap;
-use paseo_core::agents::{About, Catalog, Model, Thinking};
+use paseo_core::agents::{About, Catalog, Command, CommandKind, Config, Model, Thinking};
 use paseo_protocol::{
     AgentFeatureSelectOptionsItem, CompactProviderSnapshot, CompactProviderSnapshotEntry,
     CompactProviderSnapshotModel, GetProvidersSnapshotRequestMessage,
     GetProvidersSnapshotResponseMessage, GetProvidersSnapshotResponseMessagePayload,
-    ListProviderModelsRequestMessage, ListProviderModelsResponseMessage,
-    ListProviderModelsResponseMessagePayload, ListProviderModesRequestMessage,
-    ListProviderModesResponseMessage, ListProviderModesResponseMessagePayload,
-    ProviderSnapshotEntry, ProviderSnapshotEntryModelsItem, ProviderSnapshotEntrySource,
-    ProviderSnapshotEntryStatus, ProviderSnapshotThinkingSet, SessionOutboundMessage,
+    ListCommandsRequest, ListCommandsResponse, ListCommandsResponsePayload,
+    ListCommandsResponsePayloadCommandsItem, ListCommandsResponsePayloadCommandsItemKind,
+    ListProviderFeaturesRequestMessageDraftConfig, ListProviderModelsRequestMessage,
+    ListProviderModelsResponseMessage, ListProviderModelsResponseMessagePayload,
+    ListProviderModesRequestMessage, ListProviderModesResponseMessage,
+    ListProviderModesResponseMessagePayload, Number, ProviderSnapshotEntry,
+    ProviderSnapshotEntryModelsItem, ProviderSnapshotEntrySource, ProviderSnapshotEntryStatus,
+    ProviderSnapshotThinkingSet, SessionOutboundMessage,
 };
 use serde_json::json;
 
 use super::{Daemon, describe_agent};
 use crate::adapters::storage::digest;
+use crate::agents::AgentError;
 use crate::providers::ProviderError;
 
 /// How a client wants the list.
@@ -144,6 +148,63 @@ pub async fn modes(
     }))
 }
 
+/// What a message can begin with, for an agent or for one that is still being set up.
+pub async fn commands(daemon: &Daemon, request: ListCommandsRequest) -> SessionOutboundMessage {
+    let id = &request.agent_id;
+    let found = match (daemon.agents.commands(id).await, request.draft_config) {
+        (Err(AgentError::NotFound(_)), Some(draft)) => draft_commands(daemon, draft).await,
+        (found, _) => found.map_err(|error| error.to_string()).and_then(|found| {
+            found.ok_or_else(|| "Agent does not support listing commands".to_owned())
+        }),
+    };
+    let (commands, error) = match found {
+        Ok(commands) => (commands.into_iter().map(command).collect(), None),
+        Err(error) => (vec![], Some(error)),
+    };
+    SessionOutboundMessage::ListCommandsResponse(Box::new(ListCommandsResponse {
+        r#type: Default::default(),
+        payload: ListCommandsResponsePayload {
+            agent_id: request.agent_id,
+            commands,
+            error,
+            request_id: request.request_id,
+        },
+    }))
+}
+
+async fn draft_commands(
+    daemon: &Daemon,
+    draft: ListProviderFeaturesRequestMessageDraftConfig,
+) -> Result<Vec<Command>, String> {
+    let model = draft.model.filter(|model| !model.trim().is_empty());
+    if model.is_none() {
+        return Ok(vec![]);
+    }
+    let config = Config {
+        model,
+        mode: draft.mode_id.filter(|mode| !mode.is_empty()),
+        thinking: draft.thinking_option_id.filter(|level| !level.is_empty()),
+        provider_options: None,
+    };
+    let provider = &draft.provider;
+    let cwd = daemon.workspaces.absolute(&draft.cwd);
+    let found = daemon.agents.commands_before(provider, cwd, config).await;
+    let found = found.map_err(|error| error.to_string())?;
+    found.ok_or_else(|| format!("Provider '{provider}' does not support listing commands"))
+}
+
+fn command(command: Command) -> ListCommandsResponsePayloadCommandsItem {
+    ListCommandsResponsePayloadCommandsItem {
+        name: command.name,
+        description: command.description,
+        argument_hint: command.argument_hint,
+        kind: command.kind.map(|kind| match kind {
+            CommandKind::Command => ListCommandsResponsePayloadCommandsItemKind::Command,
+            CommandKind::Skill => ListCommandsResponsePayloadCommandsItemKind::Skill,
+        }),
+    }
+}
+
 fn now() -> String {
     format!("{:.3}", jiff::Timestamp::now())
 }
@@ -213,7 +274,8 @@ fn model(provider: &str, model: Model) -> ProviderSnapshotEntryModelsItem {
         id: level.id,
         label: level.label,
         description: level.description,
-        metadata: None,
+        metadata: Some(level.metadata.into_iter().collect::<IndexMap<_, _>>())
+            .filter(|metadata| !metadata.is_empty()),
     };
     let levels: Vec<_> = model.thinking.into_iter().map(level).collect();
     ProviderSnapshotEntryModelsItem {
@@ -226,10 +288,10 @@ fn model(provider: &str, model: Model) -> ProviderSnapshotEntryModelsItem {
         is_default: model.default.then_some(true),
         metadata: Some(model.metadata.into_iter().collect::<IndexMap<_, _>>())
             .filter(|metadata| !metadata.is_empty()),
-        context_window_max_tokens: None,
+        context_window_max_tokens: model.context_window.map(|size| Number::from(size as f64)),
         thinking_options: Some(levels).filter(|levels| !levels.is_empty()),
         default_thinking_option_id: model.default_thinking,
-        legacy: None,
+        legacy: model.older.then_some(true),
     }
 }
 

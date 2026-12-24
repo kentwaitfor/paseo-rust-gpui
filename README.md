@@ -34,6 +34,12 @@ cargo test                     # the message types, against the recordings
 node scripts/check.mjs all     # every check
 ```
 
+To run Claude agents from the source, install the daemon's helper first, which runs Anthropic's Agent SDK:
+
+```sh
+npm ci --prefix crates/paseo-daemon/claude-helper
+```
+
 No check calls a paid model or touches your own `~/.paseo`.
 
 ## Contributing

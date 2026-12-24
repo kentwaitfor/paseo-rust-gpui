@@ -18,6 +18,19 @@ pub struct Range {
 pub struct Metric {
     pub label: String,
     pub value: String,
+    /// "ok" if the value is a good one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+}
+
+impl Metric {
+    pub fn new(label: &str, value: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            value: value.into(),
+            tone: None,
+        }
+    }
 }
 
 /// One or more rows shown as one, such as the pieces of a message.

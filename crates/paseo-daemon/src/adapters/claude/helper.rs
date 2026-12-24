@@ -1,0 +1,191 @@
+//! The process that runs Anthropic's Agent SDK, which only exists for Node and Python. The SDK
+//! starts the user's own `claude`. One helper has one conversation.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use crate::adapters::child::Refusal;
+use crate::adapters::program::{self, Language, Line, Program};
+use crate::providers::ProviderError;
+
+/// Claude Code reads the project and starts its MCP servers before it answers.
+const OPEN_LIMIT: Duration = Duration::from_secs(90);
+const ANSWER_LIMIT: Duration = Duration::from_secs(30);
+/// After this the helper is ended instead, which stops Claude for sure.
+const INTERRUPT_LIMIT: Duration = Duration::from_secs(5);
+const END_LIMIT: Duration = Duration::from_secs(3);
+
+/// What the daemon must not pass on: they are about the program that started the daemon, which may
+/// be Claude Code itself. The SDK sets its own.
+const INHERITED: [&str; 2] = ["CLAUDE_CODE_ENTRYPOINT", "CLAUDE_AGENT_SDK_VERSION"];
+
+/// What the helper says by itself.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Incoming {
+    /// One of the SDK's messages.
+    Message(Value),
+    Asked {
+        id: String,
+        tool: String,
+        input: Value,
+        options: Value,
+    },
+    Withdrawn(String),
+    /// Claude Code ended, and the helper is about to.
+    Finished {
+        error: Option<String>,
+        /// The last lines that Claude Code wrote for people.
+        words: String,
+    },
+    /// The helper ended. Always the last message.
+    Ended(String),
+}
+
+/// Dropping it ends the helper, `claude` and everything that it started.
+pub struct Helper(Program);
+
+/// Where the helper is: beside the daemon, or in the source while the daemon is being developed.
+fn folder() -> Option<PathBuf> {
+    const NAME: &str = "claude-helper";
+    let program = std::env::current_exe().ok()?;
+    let beside = program.parent()?.join(NAME);
+    if beside.is_dir() {
+        return Some(beside);
+    }
+    cfg!(debug_assertions).then(|| [env!("CARGO_MANIFEST_DIR"), NAME].iter().collect())
+}
+
+impl Helper {
+    /// Opens a conversation with the options for the SDK, and settings for Claude Code or `null`.
+    pub async fn open(
+        agent: &str,
+        cwd: &str,
+        options: &Value,
+        flags: &Value,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<Incoming>), ProviderError> {
+        let folder = folder().ok_or_else(|| ProviderError("Claude's helper is missing".into()))?;
+        let mut command = program::command("node");
+        for name in INHERITED {
+            command.env_remove(name);
+        }
+        command
+            .arg(folder.join("helper.mjs"))
+            .current_dir(cwd)
+            .env("PASEO_AGENT_ID", agent)
+            .env("PASEO_AGENT_CWD", cwd)
+            // Without this Claude Code does not say when a turn that nobody asked for is over.
+            .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
+        let language = Language {
+            name: "Claude's helper",
+            read,
+            ended: Incoming::Ended,
+        };
+        let started = Program::start(command, language)?;
+        let (program, incoming) = started
+            .ok_or_else(|| ProviderError("Claude needs Node.js, which is not installed".into()))?;
+        let helper = Self(program);
+        helper
+            .ask(
+                OPEN_LIMIT,
+                "open",
+                json!({ "options": options, "flags": flags }),
+            )
+            .await?;
+        Ok((helper, incoming))
+    }
+
+    async fn ask(&self, limit: Duration, name: &str, with: Value) -> Result<Value, ProviderError> {
+        let request = |id| {
+            let mut request = json!({ "id": id, "command": name });
+            if let (Some(request), Value::Object(with)) = (request.as_object_mut(), with) {
+                request.extend(with);
+            }
+            request
+        };
+        let answer = self.0.ask(limit, request).await;
+        answer.map_err(|refusal| {
+            ProviderError(match refusal {
+                Refusal::Refused { message, .. } => message,
+                Refusal::Ended => "Claude ended".into(),
+                Refusal::TimedOut => "Claude did not answer in time".into(),
+            })
+        })
+    }
+
+    /// `soon` adds the message to the running turn.
+    pub async fn prompt(&self, id: &str, text: &str, soon: bool) -> Result<(), ProviderError> {
+        let mut message = json!({ "uuid": id, "text": text });
+        if soon {
+            message["priority"] = "next".into();
+        }
+        self.ask(ANSWER_LIMIT, "prompt", message).await?;
+        Ok(())
+    }
+
+    pub async fn set_mode(&self, mode: &str) -> Result<(), ProviderError> {
+        let mode = json!({ "mode": mode });
+        self.ask(ANSWER_LIMIT, "set_mode", mode).await?;
+        Ok(())
+    }
+
+    pub async fn reply(&self, request: &str, reply: Value) -> Result<(), ProviderError> {
+        let reply = json!({ "request": request, "reply": reply });
+        self.ask(ANSWER_LIMIT, "permission", reply).await?;
+        Ok(())
+    }
+
+    /// The SDK's list of commands and skills.
+    pub async fn commands(&self) -> Result<Value, ProviderError> {
+        self.ask(ANSWER_LIMIT, "commands", json!({})).await
+    }
+
+    /// Stops the turn. `false` if Claude may still begin a message that was sent before.
+    pub async fn interrupt(&self) -> bool {
+        match self.ask(INTERRUPT_LIMIT, "interrupt", json!({})).await {
+            Ok(receipt) => receipt["still_queued"]
+                .as_array()
+                .is_none_or(|queued| queued.is_empty()),
+            Err(error) => {
+                tracing::warn!(%error, "Claude did not stop");
+                false
+            }
+        }
+    }
+
+    /// Ends the helper's input, which makes Claude Code save and end.
+    pub async fn close(&self) {
+        self.0.close(END_LIMIT).await;
+    }
+}
+
+fn read(mut message: Value) -> Line<Incoming> {
+    if let Some(id) = message["reply"].as_u64() {
+        let answer = match message["ok"] == true {
+            true => Ok(message["result"].take()),
+            false => Err(Refusal::Refused {
+                code: 0,
+                message: message["error"].as_str().unwrap_or_default().into(),
+            }),
+        };
+        return Line::Reply(id, answer);
+    }
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    Line::News(match message["event"].as_str() {
+        Some("message") => Incoming::Message(message["message"].take()),
+        Some("asked") => Incoming::Asked {
+            id: text(&message["request"]),
+            tool: text(&message["tool"]),
+            input: message["input"].take(),
+            options: message["options"].take(),
+        },
+        Some("withdrawn") => Incoming::Withdrawn(text(&message["request"])),
+        Some("finished") => Incoming::Finished {
+            error: message["error"].as_str().map(str::to_owned),
+            words: text(&message["words"]),
+        },
+        _ => return Line::Unknown,
+    })
+}

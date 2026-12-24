@@ -125,6 +125,28 @@ impl Directory {
         .await
     }
 
+    /// Opens a folder. `title` is for the workspace if the folder had none.
+    pub async fn open_titled(
+        &self,
+        asked: &str,
+        title: Option<String>,
+    ) -> Result<Entry, OpenError> {
+        self.change(asked, |known, folder, around| {
+            let before = known.workspaces.len();
+            let id = known.open(folder, around);
+            if known.workspaces.len() > before
+                && let Some(new) = known
+                    .workspaces
+                    .iter_mut()
+                    .find(|new| new.workspace_id == id)
+            {
+                new.title = title;
+            }
+            Ok(id)
+        })
+        .await
+    }
+
     /// Makes a new workspace, also if the folder has one already.
     pub async fn create(&self, asked: &str, wishes: Wishes) -> Result<Entry, OpenError> {
         self.change(asked, |known, folder, around| {

@@ -280,6 +280,7 @@ fn thinking(effort: &Effort) -> Thinking {
         id: effort.reasoning_effort.clone(),
         label: effort.reasoning_effort.clone(),
         description: Some(effort.description.clone()),
+        metadata: Map::new(),
     }
 }
 

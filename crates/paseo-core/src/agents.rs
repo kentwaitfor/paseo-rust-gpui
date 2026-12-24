@@ -8,7 +8,9 @@ mod standing;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-pub use catalog::{About, Catalog, Model, Thinking};
+use crate::timeline::Metric;
+
+pub use catalog::{About, Catalog, Command, CommandKind, Earlier, Model, Thinking};
 pub use permissions::{Action, Answer, Request, RequestKind};
 pub use settings::{Choice, Setting};
 pub use standing::Standing;
@@ -139,6 +141,8 @@ pub struct Turn {
 pub enum Outcome {
     Completed {
         usage: Option<Usage>,
+        /// What the provider measured. The model is named without it.
+        metrics: Vec<Metric>,
     },
     Failed {
         error: String,
@@ -165,6 +169,8 @@ pub struct Agent {
     pub updated_at: String,
     pub last_user_message_at: Option<String>,
     pub usage: Option<Usage>,
+    /// What the provider measured since it opened the conversation.
+    pub metrics: Vec<Metric>,
     pub last_error: Option<String>,
     pub archived_at: Option<String>,
     /// Works for another agent or for the daemon, so lists leave it out.
@@ -231,6 +237,7 @@ impl Agent {
             updated_at: now.into(),
             last_user_message_at: None,
             usage: None,
+            metrics: vec![],
             last_error: None,
             archived_at: None,
             hidden: false,
@@ -272,6 +279,22 @@ impl Agent {
         self.session.id = saved.id;
         self.session.native_handle = saved.native_handle;
         self.session.metadata = saved.metadata;
+    }
+
+    /// Notes the model that the provider chose, because nobody else did.
+    pub fn chose_model(&mut self, model: String, settings: Vec<Setting>) {
+        self.session.settings = settings;
+        self.session.model = Some(model.clone());
+        self.config.model = Some(model);
+    }
+
+    /// Notes a mode that the provider changed to, so that the conversation is opened in it again.
+    pub fn changed_mode(&mut self, mode: String) {
+        if let Some(saved) = self.session.metadata.get_mut("modeId") {
+            *saved = mode.as_str().into();
+        }
+        self.config.mode = Some(mode.clone());
+        self.session.mode = Some(mode);
     }
 
     /// The last turn that ended.
@@ -330,6 +353,14 @@ impl Agent {
         Ok(())
     }
 
+    /// Starts a turn that the provider began by itself, such as after a background command ended.
+    pub fn start_unasked(&mut self, turn: String, now: &str) -> Result<(), Busy> {
+        let asked = self.last_user_message_at.clone();
+        self.start(turn, now)?;
+        self.last_user_message_at = asked;
+        Ok(())
+    }
+
     /// Announces that another turn follows the current one, so the agent does not look finished in
     /// between.
     pub fn expect_turn(&mut self) {
@@ -366,14 +397,18 @@ impl Agent {
     }
 
     /// Ends the turn. `false` if that turn is not the current one, so it changes nothing.
+    ///
+    /// An agent that has no turn can still fail, and then `turn` is empty.
     pub fn end(&mut self, turn: &str, outcome: &Outcome, now: &str) -> bool {
-        if self.turn.as_ref().is_none_or(|current| current.id != turn) {
-            return false;
+        match self.turn.take_if(|current| current.id == turn) {
+            Some(ended) => self.last_turn = Some(ended.id),
+            None if self.turn.is_none()
+                && turn.is_empty()
+                && matches!(outcome, Outcome::Failed { .. }) => {}
+            None => return false,
         }
-        self.turn = None;
-        self.last_turn = Some(turn.into());
         let reason = match outcome {
-            Outcome::Completed { usage } => {
+            Outcome::Completed { usage, .. } => {
                 self.usage = usage.or(self.usage);
                 Reason::Finished
             }
@@ -443,7 +478,14 @@ mod tests {
             output_tokens: Some(5),
             ..Usage::default()
         });
-        assert!(agent.end("t1", &Outcome::Completed { usage }, "4"));
+        assert!(agent.end(
+            "t1",
+            &Outcome::Completed {
+                usage,
+                metrics: vec![]
+            },
+            "4"
+        ));
         assert_eq!((agent.status(), agent.usage), (Status::Idle, usage));
         assert_eq!(agent.attention().map(|a| a.reason), Some(Reason::Finished));
         agent.start("t2".into(), "5").unwrap();
@@ -490,6 +532,20 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_can_fail_between_turns() {
+        let mut agent = agent();
+        let failed = Outcome::Failed {
+            error: "gone".into(),
+            code: None,
+        };
+        assert!(agent.end("", &failed, "2"));
+        assert_eq!((agent.status(), agent.last_turn()), (Status::Error, None));
+        agent.start("t1".into(), "3").unwrap();
+        assert!(!agent.end("", &failed, "4"));
+        assert_eq!(agent.status(), Status::Running);
+    }
+
+    #[test]
     fn nothing_starts_before_the_provider_is_ready() {
         let session = agent().session;
         let mut agent = Agent::new(Plan::default(), session, "0");
@@ -501,7 +557,10 @@ mod tests {
         let mut agent = agent();
         agent.start("t1".into(), "2").unwrap();
         agent.expect_turn();
-        let done = Outcome::Completed { usage: None };
+        let done = Outcome::Completed {
+            usage: None,
+            metrics: vec![],
+        };
         assert!(agent.end("t1", &done, "3"));
         assert_eq!((agent.status(), agent.attention()), (Status::Running, None));
         assert!(agent.works() && agent.turn().is_none());
@@ -517,7 +576,14 @@ mod tests {
         assert!(!agent.expect_no_turn("2"));
         agent.start("t1".into(), "2").unwrap();
         agent.expect_turn();
-        agent.end("t1", &Outcome::Completed { usage: None }, "3");
+        agent.end(
+            "t1",
+            &Outcome::Completed {
+                usage: None,
+                metrics: vec![],
+            },
+            "3",
+        );
         assert!(agent.expect_no_turn("4"));
         assert_eq!(agent.status(), Status::Idle);
     }

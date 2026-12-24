@@ -14,7 +14,7 @@ use super::agent_requests::ListError;
 use super::lists::{self, List};
 use super::outbox::Outbox;
 use super::server_info::{self, PASEO_VERSION, session, status};
-use super::{Daemon, agent_requests, describe, provider_requests};
+use super::{Daemon, agent_requests, describe, import_requests, provider_requests};
 use crate::lifecycle::Notice;
 use crate::workspaces::{Filter, OpenError};
 
@@ -36,6 +36,23 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
         }
         Request::ListProviderModesRequest(request) => {
             Ok(provider_requests::modes(daemon, *request).await)
+        }
+        Request::ListCommandsRequest(request) => {
+            Ok(provider_requests::commands(daemon, *request).await)
+        }
+        Request::FetchRecentProviderSessionsRequest(request) => {
+            match import_requests::earlier(daemon, *request).await {
+                Ok(answer) => Ok(answer),
+                Err(error) => {
+                    return outbox.frame(failed(text, "invalid_since", error)).await;
+                }
+            }
+        }
+        Request::ImportAgentRequest(request) => {
+            for frame in import_requests::import(daemon, *request).await {
+                outbox.frame(frame).await;
+            }
+            return;
         }
         Request::GetProvidersSnapshotRequest(request) => {
             Ok(provider_requests::list(daemon, *request, outbox.form).await)

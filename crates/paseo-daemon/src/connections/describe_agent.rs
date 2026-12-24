@@ -3,7 +3,7 @@
 use paseo_core::agents::{Agent, Capabilities, Mode, Outcome, Reason, Setting, Status, Usage};
 use paseo_core::timeline::{Entry, Metric};
 use paseo_protocol::{
-    AgentFeature, AgentMetric, AgentMode, AgentPermissionRequestMessage,
+    AgentFeature, AgentMetric, AgentMetricTone, AgentMode, AgentPermissionRequestMessage,
     AgentPermissionRequestMessagePayload, AgentPermissionResolvedMessage,
     AgentPermissionResolvedMessagePayload, AgentSnapshotPayload, AgentSnapshotPayloadActiveTurn,
     AgentSnapshotPayloadAttentionReason, AgentSnapshotPayloadCapabilities,
@@ -113,7 +113,7 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
         }),
         usage_scope_key: session.usage_scope.clone(),
         last_usage: agent.usage.map(usage),
-        session_metrics: None,
+        session_metrics: (!agent.metrics.is_empty()).then(|| metrics(&agent.metrics)),
         last_error: agent.last_error.clone(),
         title: agent.title.clone(),
         labels: Some(
@@ -213,7 +213,7 @@ fn metrics(metrics: &[Metric]) -> Vec<AgentMetric> {
     let metric = |metric: &Metric| AgentMetric {
         label: metric.label.clone(),
         value: metric.value.clone(),
-        tone: None,
+        tone: (metric.tone.as_deref() == Some("ok")).then_some(AgentMetricTone::Ok),
     };
     metrics.iter().map(metric).collect()
 }
@@ -318,16 +318,16 @@ pub fn stream(news: &Stream, subscription: &str) -> serde_json::Result<AgentStre
             metrics: facts,
             next_turn,
         } => match outcome {
-            Outcome::Completed { usage: used } => AgentStreamEventPayload::TurnCompleted(Box::new(
-                AgentStreamEventPayloadTurnCompleted {
+            Outcome::Completed { usage: used, .. } => AgentStreamEventPayload::TurnCompleted(
+                Box::new(AgentStreamEventPayloadTurnCompleted {
                     r#type: Default::default(),
                     provider,
                     turn_id,
                     usage: used.map(usage),
                     metrics: (!facts.is_empty()).then(|| metrics(facts)),
                     next_turn_pending: next_turn.then_some(true),
-                },
-            )),
+                }),
+            ),
             Outcome::Failed { error, code } => {
                 AgentStreamEventPayload::TurnFailed(Box::new(AgentStreamEventPayloadTurnFailed {
                     r#type: Default::default(),
