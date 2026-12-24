@@ -10,8 +10,10 @@ use crate::adapters::child::Refusal;
 use crate::adapters::program::{self, Language, Launch, Line, Program};
 use crate::providers::ProviderError;
 
-/// Enough for a server that reads a large project's settings first.
-const ANSWER_LIMIT: Duration = Duration::from_secs(90);
+/// As long as Paseo waits. A new conversation starts its tool servers first, which can take long.
+const ANSWER_LIMIT: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+/// How long a turn may take to accept a message, as in Paseo.
+pub const TURN_LIMIT: Duration = Duration::from_secs(90);
 /// How long the server has to save and end by itself.
 const END_LIMIT: Duration = Duration::from_secs(3);
 const METHOD_NOT_FOUND: i32 = -32601;

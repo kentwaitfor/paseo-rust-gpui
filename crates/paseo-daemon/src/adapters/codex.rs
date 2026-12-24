@@ -20,7 +20,7 @@ use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use uuid::Uuid;
 
 use self::conversation::{Conversation, Response};
-use self::server::{Incoming, Server};
+use self::server::{Incoming, Server, TURN_LIMIT};
 use self::setup::{Offer, Preset, Version, some_choice};
 use super::child::{Refusal, lock};
 use super::program::Launch;
@@ -30,6 +30,8 @@ use crate::providers::{
 
 pub const ID: &str = "codex";
 
+/// How long Codex may take to list its models, as in Paseo.
+const CATALOG_LIMIT: Duration = Duration::from_secs(120);
 /// How long the end of one command may take after its turn was stopped.
 const COMMAND_END_LIMIT: Duration = Duration::from_secs(2);
 /// Codex's numbers for a request that makes no sense now, and one that it does not know.
@@ -70,16 +72,8 @@ impl Provider for Codex {
 
     fn catalog<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>> {
         Box::pin(async {
-            let Some(version) = self.version().await? else {
-                return Ok(None);
-            };
-            let Some((server, _)) = Server::start(&self.launch, &[]).await? else {
-                return Ok(None);
-            };
-            let models = setup::models(&server).await?;
-            let defaults = setup::defaults(&server).await;
-            server.close().await;
-            Ok(Some(setup::catalog(&models, &defaults, version.known)))
+            let listed = tokio::time::timeout(CATALOG_LIMIT, self.list()).await;
+            listed.unwrap_or_else(|_| Err(Refusal::TimedOut.into()))
         })
     }
 
@@ -138,6 +132,20 @@ impl Codex {
             let known = Version::parse(&String::from_utf8_lossy(&printed.stdout));
             Installed { known }
         }))
+    }
+
+    /// `None` if Codex is not installed.
+    async fn list(&self) -> Result<Option<Catalog>, ProviderError> {
+        let Some(version) = self.version().await? else {
+            return Ok(None);
+        };
+        let Some((server, _)) = Server::start(&self.launch, &[]).await? else {
+            return Ok(None);
+        };
+        let models = setup::models(&server).await?;
+        let defaults = setup::defaults(&server).await;
+        server.close().await;
+        Ok(Some(setup::catalog(&models, &defaults, version.known)))
     }
 
     async fn converse(&self, opening: Opening) -> Result<Opened, ProviderError> {
@@ -459,7 +467,8 @@ impl Talk {
         }
         settings.configure(&mut params);
         lock(&self.conversation).begin(turn);
-        let started = match self.server.ask("turn/start", params).await {
+        let started = self.server.ask_within(TURN_LIMIT, "turn/start", params);
+        let started = match started.await {
             Ok(started) => started,
             Err(error) => {
                 lock(&self.conversation).abandon(turn);
@@ -592,7 +601,8 @@ impl Handle for Talk {
                 "expectedTurnId": native,
                 "input": input(prompt),
             });
-            match self.server.ask("turn/steer", params).await {
+            let steered = self.server.ask_within(TURN_LIMIT, "turn/steer", params);
+            match steered.await {
                 Ok(_) => {}
                 Err(refusal) if not_taken(&refusal) => return Ok(false),
                 Err(error) => return Err(error.into()),
