@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 use self::conversation::{Conversation, Response};
 use self::instructions::Instructions;
+pub use self::options::rename_speed;
 use self::server::{Incoming, Server, TURN_LIMIT};
 use self::setup::{Offer, Preset, Version, some_choice};
 use super::child::{Refusal, lock};

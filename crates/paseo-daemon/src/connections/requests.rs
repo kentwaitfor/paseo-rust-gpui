@@ -53,8 +53,16 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
         Request::ListCommandsRequest(request) => {
             Ok(provider_requests::commands(daemon, *request).await)
         }
-        Request::GetDaemonConfigRequest(request) => Ok(settings::get(daemon, *request)),
-        Request::SetDaemonConfigRequest(_) => Err("change its settings"),
+        Request::GetDaemonConfigRequest(request) => {
+            let answer = settings::get(daemon, *request).map(session);
+            let frame = answer.unwrap_or_else(|error| not_done(text, &error));
+            return outbox.frame(frame).await;
+        }
+        Request::SetDaemonConfigRequest(request) => {
+            let answer = settings::change(daemon, *request).await.map(session);
+            let frame = answer.unwrap_or_else(|error| not_done(text, &error));
+            return outbox.frame(frame).await;
+        }
         Request::UsageListReportsRequest(request) => Ok(settings::usage(*request)),
         Request::ProviderUsageListRequest(_) => {
             let failed = failed(
@@ -464,6 +472,10 @@ fn unknown(text: &str) -> DaemonFrame {
 
 /// The answer to a request that went wrong, if it has no other way to say so.
 fn broken(text: &str, error: &AgentError) -> DaemonFrame {
+    not_done(text, &error.to_string())
+}
+
+fn not_done(text: &str, error: &str) -> DaemonFrame {
     failed(text, "handler_error", format!("Request failed: {error}"))
 }
 

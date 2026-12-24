@@ -27,7 +27,7 @@ use super::provider_requests::{Form, Old};
 use super::server_info::session;
 use super::sessions::Session;
 use super::wire;
-use super::{Daemon, agent_requests, describe_agent, describe_client};
+use super::{Daemon, agent_requests, describe_agent, describe_client, settings};
 use crate::updates::{News, Notice, Stream, Update, Updates};
 use crate::workspaces::{Directory, Filter};
 
@@ -465,6 +465,12 @@ impl Outbox {
                 workspaces,
             } => self.removed_project(project, workspaces, daemon).await,
             Update::Queue(agent) => self.queue(agent, daemon).await,
+            Update::Settings => {
+                let wanted = self.followers(Event::StatusDaemonConfigChanged);
+                let told = wanted.into_iter();
+                told.filter_map(|id| settings::changed(&daemon.settings, id))
+                    .collect()
+            }
             Update::Clients => {
                 let wanted = self.wanted().clients.clone();
                 let message = |(subscription_id, programs)| {
@@ -702,7 +708,6 @@ impl Outbox {
         messages
     }
 
-    /// The subscriptions to an event.
     /// The names of the subscriptions to an event. Old clients get it once, without a name.
     fn followers(&self, event: Event) -> Vec<Option<String>> {
         let wanted = self.wanted();
@@ -806,7 +811,7 @@ impl Old {
             Event::AgentAttentionRequired
             | Event::AgentPermissionRequest
             | Event::AgentPermissionResolved => !self.asks_for_events,
-            Event::ActivityLog => true,
+            Event::ActivityLog | Event::StatusDaemonConfigChanged => true,
             // The daemon has no other events yet that such clients get unasked.
             _ => false,
         }

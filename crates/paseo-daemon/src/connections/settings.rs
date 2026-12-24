@@ -1,15 +1,18 @@
 //! What clients see of the daemon's settings.
 
 use paseo_protocol::{
-    GetDaemonConfigRequestMessage, GetDaemonConfigResponseMessage,
+    DaemonFrame, GetDaemonConfigRequestMessage, GetDaemonConfigResponseMessage,
     GetDaemonConfigResponseMessagePayload, MutableDaemonConfig, SessionOutboundMessage,
-    UsageListReportsRequestMessage, UsageListReportsResponseMessage,
-    UsageListReportsResponseMessagePayload,
+    SetDaemonConfigRequestMessage, SetDaemonConfigResponseMessage,
+    SetDaemonConfigResponseMessagePayload, UsageListReportsRequestMessage,
+    UsageListReportsResponseMessage, UsageListReportsResponseMessagePayload,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::Daemon;
-use crate::config::ForClients;
+use super::server_info::status;
+use crate::config::Settings;
+use crate::updates::Update;
 
 /// There are no meters of what the user's plans have left. The makers of the providers document
 /// no way for another program to read that.
@@ -17,11 +20,9 @@ pub const NO_USAGE: &str = "Usage is off on this host.";
 
 /// The settings as clients read them. What this daemon does not do is off, whatever the user
 /// chose, so that no client offers it.
-pub fn for_clients(
-    chosen: ForClients,
-    origins: &[String],
-) -> serde_json::Result<MutableDaemonConfig> {
-    let mut settings = json!({
+pub fn shown(settings: &Settings) -> serde_json::Result<MutableDaemonConfig> {
+    let mut shown = settings.chosen();
+    let off = json!({
         "relay": { "enabled": false, "requireProtectedSecurity": true },
         "tools": { "enabled": false, "groups": {
             "orchestration": false, "schedules": false, "changeRequests": false, "browser": false,
@@ -29,35 +30,73 @@ pub fn for_clients(
         "mcp": { "enabled": false, "injectIntoAgents": false },
         "browserTools": { "enabled": false },
         "usage": { "enabled": false },
-        "cors": { "allowedOrigins": origins },
-        "app": { "baseUrl": chosen.app },
-        "providers": chosen.providers,
-        "metadataGeneration": { "providers": [] },
         "autoArchiveAfterMerge": false,
         "enableTerminalAgentHooks": false,
         "idleRuntimeCleanup": false,
-        "resumeOnStartup": chosen.resume_on_startup,
-        "resumePrompt": chosen.resume_prompt,
-        "appendSystemPrompt": chosen.instructions,
         "pluginsEnabled": false,
         "plugins": {},
         "skills": {},
+        "cors": { "allowedOrigins": settings.origins },
+        "app": { "baseUrl": settings.app },
     });
-    if let Some(profiles) = chosen.agent_profiles {
-        settings["agentProfiles"] = profiles;
+    shown.extend(off.as_object().cloned().unwrap_or_default());
+    // Older clients read a profile's options from another field.
+    let profiles = shown.get_mut("agentProfiles").and_then(Value::as_array_mut);
+    for profile in profiles.into_iter().flatten() {
+        if let Some(options) = profile.get("options").cloned() {
+            profile["featureValues"] = options;
+        }
     }
-    serde_json::from_value(settings)
+    serde_json::from_value(shown.into())
 }
 
-pub fn get(daemon: &Daemon, request: GetDaemonConfigRequestMessage) -> SessionOutboundMessage {
-    SessionOutboundMessage::GetDaemonConfigResponse(Box::new(GetDaemonConfigResponseMessage {
-        r#type: Default::default(),
-        payload: GetDaemonConfigResponseMessagePayload {
-            request_id: request.request_id,
-            config: daemon.settings.clone(),
-            extra: Default::default(),
+pub fn get(
+    daemon: &Daemon,
+    request: GetDaemonConfigRequestMessage,
+) -> Result<SessionOutboundMessage, String> {
+    let payload = GetDaemonConfigResponseMessagePayload {
+        request_id: request.request_id,
+        config: shown(&daemon.settings).map_err(|error| error.to_string())?,
+        extra: Default::default(),
+    };
+    Ok(SessionOutboundMessage::GetDaemonConfigResponse(Box::new(
+        GetDaemonConfigResponseMessage {
+            r#type: Default::default(),
+            payload,
         },
-    }))
+    )))
+}
+
+pub async fn change(
+    daemon: &Daemon,
+    request: SetDaemonConfigRequestMessage,
+) -> Result<SessionOutboundMessage, String> {
+    let patch = serde_json::to_value(request.config).map_err(|error| error.to_string())?;
+    let patch = patch.as_object().cloned().unwrap_or_default();
+    let changed = daemon.settings.change(patch).await;
+    if changed.map_err(|error| error.to_string())? {
+        daemon.updates.publish(Update::Settings);
+    }
+    let payload = SetDaemonConfigResponseMessagePayload {
+        request_id: request.request_id,
+        config: shown(&daemon.settings).map_err(|error| error.to_string())?,
+        extra: Default::default(),
+    };
+    Ok(SessionOutboundMessage::SetDaemonConfigResponse(Box::new(
+        SetDaemonConfigResponseMessage {
+            r#type: Default::default(),
+            payload,
+        },
+    )))
+}
+
+/// Tells a client that the settings changed.
+pub fn changed(settings: &Settings, subscription: Option<String>) -> Option<DaemonFrame> {
+    let shown = shown(settings).and_then(serde_json::to_value);
+    let shown = shown.inspect_err(|error| tracing::error!(%error, "cannot tell the settings"));
+    let id = subscription.map(|id| ("subscriptionId".into(), id.into()));
+    let fields = [("config".into(), shown.ok()?)].into_iter().chain(id);
+    Some(status("daemon_config_changed", fields.collect()))
 }
 
 pub fn usage(request: UsageListReportsRequestMessage) -> SessionOutboundMessage {
@@ -72,27 +111,37 @@ pub fn usage(request: UsageListReportsRequestMessage) -> SessionOutboundMessage 
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{Value, json};
-
     use super::*;
 
     #[test]
-    fn clients_see_the_users_providers_and_nothing_that_is_missing() {
+    fn clients_see_what_the_user_chose_and_nothing_that_is_missing() {
         let providers = json!({ "claude": { "enabled": false, "order": 3 } });
-        let chosen = ForClients {
-            app: "https://app.example".into(),
-            providers: providers.as_object().cloned().unwrap(),
-            resume_on_startup: true,
-            instructions: "Be brief.".into(),
-            ..ForClients::default()
-        };
-        let seen = for_clients(chosen, &["https://a.example".into()]).unwrap();
-        let seen: Value = serde_json::to_value(seen).unwrap();
+        let profile = json!({
+            "id": "p", "name": "P", "provider": "codex", "options": { "plan_mode": true },
+        });
+        let saved = json!({
+            "daemon": {
+                "usage": { "enabled": true },
+                "autoArchiveAfterMerge": true,
+                "appendSystemPrompt": "Be brief.",
+                "agentProfiles": [profile],
+            },
+            "agents": { "providers": providers, "resumeOnStartup": true },
+        });
+        let origins = vec!["https://a.example".into()];
+        let settings = Settings::new("".into(), &saved, "https://app.example".into(), origins);
+        let seen = serde_json::to_value(shown(&settings).unwrap()).unwrap();
         assert_eq!(seen["providers"], providers);
         assert_eq!(seen["cors"]["allowedOrigins"], json!(["https://a.example"]));
+        assert_eq!(seen["app"]["baseUrl"], "https://app.example");
         assert_eq!(seen["usage"]["enabled"], false);
+        assert_eq!(seen["autoArchiveAfterMerge"], false);
         assert_eq!(seen["resumeOnStartup"], true);
         assert_eq!(seen["appendSystemPrompt"], "Be brief.");
         assert_eq!(seen["pluginsEnabled"], false);
+        assert_eq!(
+            seen["agentProfiles"][0]["featureValues"],
+            json!({ "plan_mode": true })
+        );
     }
 }
