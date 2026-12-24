@@ -127,7 +127,8 @@ pub fn list(config: &Path, search: &Search) -> Result<Vec<Earlier>, ProviderErro
     Ok(found)
 }
 
-fn entries(folder: &Path) -> io::Result<Vec<PathBuf>> {
+/// What is in a folder. That is nothing if there is no such folder.
+pub fn entries(folder: &Path) -> io::Result<Vec<PathBuf>> {
     match fs::read_dir(folder) {
         Err(error) if is_missing(&error) => Ok(vec![]),
         entries => entries?.map(|entry| Ok(entry?.path())).collect(),
@@ -184,6 +185,17 @@ pub fn lines(file: &Path, mut read: impl FnMut(&str)) -> io::Result<()> {
         line.clear();
     }
     Ok(())
+}
+
+/// Reads the records of a file. Broken ones are left out.
+pub fn records(file: &Path, mut read: impl FnMut(Value)) -> io::Result<()> {
+    lines(file, |line| {
+        if let Ok(record) = serde_json::from_str::<Value>(line)
+            && record.is_object()
+        {
+            read(record);
+        }
+    })
 }
 
 /// What a list shows of a conversation. `None` if the file does not say where it belongs.

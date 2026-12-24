@@ -15,6 +15,7 @@ mod own_tools;
 mod partial_json;
 mod replay;
 mod requests;
+mod saved_subagents;
 mod setup;
 mod subagents;
 mod tasks;
@@ -157,19 +158,22 @@ impl Provider for Claude {
                         ..Past::default()
                     });
                 };
+                let (rows, subagents) = replay::read(&file, &cwd)?;
                 Ok(Past {
                     metadata,
                     title: transcripts::given_name(&file)?,
-                    rows: replay::read(&file, &cwd)?,
-                    subagents: vec![],
+                    rows,
+                    subagents,
                 })
             };
-            let failed = |error: std::io::Error| {
-                ProviderError(format!("Cannot read the Claude session: {error}"))
-            };
-            read().map(Some).map_err(failed)
+            read().map(Some).map_err(unreadable)
         }))
     }
+}
+
+#[expect(clippy::needless_pass_by_value, reason = "this is for `map_err`")]
+fn unreadable(error: std::io::Error) -> ProviderError {
+    ProviderError(format!("Cannot read the Claude session: {error}"))
 }
 
 struct Installed {
@@ -260,7 +264,23 @@ impl Claude {
             session.metadata = resume.metadata;
             resume.id
         });
+        let subagents = match earlier.clone() {
+            Some(session) => {
+                let cwd = cwd.clone();
+                self.in_files(move |config| {
+                    let file = transcripts::find(config, &cwd, &session);
+                    let found = file.and_then(|file| match file {
+                        Some(file) => replay::helpers(&file, &cwd).map(Some),
+                        None => Ok(None),
+                    });
+                    found.map_err(unreadable)
+                })
+                .await?
+            }
+            None => None,
+        };
         let conversation = Conversation::new(Start {
+            subagents: subagents.unwrap_or_default(),
             metadata: Conversation::metadata(&cwd, &model_name, config.thinking.as_deref()),
             cwd: cwd.clone(),
             mode,

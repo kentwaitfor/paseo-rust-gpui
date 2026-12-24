@@ -472,7 +472,8 @@ impl Agents {
             let (now, rows) = (now(), past.rows.into_iter());
             let rows = rows.map(|row| (row.item, row.at.unwrap_or_else(|| now.clone())));
             conversations.add_all(&id, &mut history, &agent.provider, rows.collect())?;
-            subagents::keep_subagents(&self.storage, &agent, past.subagents)?;
+            let provider = &agent.provider;
+            subagents::keep_subagents(&self.storage, &agent, provider, past.subagents)?;
         }
         let (storage, first) = (Arc::clone(&self.storage), agent.clone());
         in_background(move || storage.records.save(&first)).await?;

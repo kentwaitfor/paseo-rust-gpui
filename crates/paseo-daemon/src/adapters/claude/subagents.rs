@@ -12,13 +12,14 @@ use serde_json::{Value, json};
 
 use super::details::{Call, Progress};
 use super::models;
+use super::saved_subagents::Restored;
 use super::tools::{self, Tools};
 use crate::providers::What;
 
 const HELPER: &str = "local_agent";
 const WORKFLOW: &str = "local_workflow";
 /// With this tool a helper hands in its report. The user sees it as what the helper says.
-const HANDBACK: &str = "SubagentHandback";
+pub const HANDBACK: &str = "SubagentHandback";
 const LONGEST_NAME: usize = 160;
 const LARGEST_RESULT_FILE: u64 = 1024 * 1024;
 const LONGEST_RESULT: usize = 100_000;
@@ -41,6 +42,9 @@ pub struct Subagents {
     /// Tasks that are workflows, with the result that was shown last.
     workflows: HashMap<String, Option<String>>,
     tracks: IndexMap<String, Track>,
+    /// Helpers from before the conversation was opened again, by their tasks. Claude wakes them
+    /// up with these.
+    asleep: HashMap<String, (Restored, Option<Status>)>,
 }
 
 /// A helper that Claude Code told about.
@@ -63,12 +67,12 @@ struct Settled {
     turn: Option<String>,
 }
 
-#[derive(Default)]
-struct Looks {
-    title: Option<String>,
-    model: Option<String>,
-    effort: Option<String>,
-    tokens: Option<f64>,
+#[derive(Debug, Clone, Default)]
+pub struct Looks {
+    pub title: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub tokens: Option<f64>,
 }
 
 /// What a helper said so far.
@@ -87,7 +91,7 @@ pub type News = (Option<String>, What);
 
 impl Looks {
     /// The line below the helper's name.
-    fn line(&self) -> Option<String> {
+    pub fn line(&self) -> Option<String> {
         let effort = self.effort.as_deref().map(|effort| match effort {
             "xhigh" => "Extra High".into(),
             effort => {
@@ -116,6 +120,16 @@ impl Known {
 }
 
 impl Subagents {
+    pub fn new(earlier: Vec<Restored>) -> Self {
+        let named = earlier
+            .into_iter()
+            .map(|one| (one.task.clone(), (one, None)));
+        Self {
+            asleep: named.collect(),
+            ..Self::default()
+        }
+    }
+
     /// Whether a task is a helper that clients know.
     pub fn is_task(&self, task: &str) -> bool {
         self.tasks.contains_key(task)
@@ -185,6 +199,17 @@ impl Subagents {
         let background = message["is_backgrounded"].as_bool();
         let mut news = vec![];
         let mut shown = None;
+        if let Some((restored, status)) = self.asleep.remove(task) {
+            let known = Known {
+                status,
+                subtitle: restored.looks.line(),
+                looks: restored.looks,
+                ..Known::default()
+            };
+            self.known.insert(restored.id.clone(), known);
+            self.calls.insert(restored.id.clone(), restored.id.clone());
+            self.tasks.insert(task.into(), restored.id);
+        }
         let id = if let Some(id) = self.tasks.get(task).cloned() {
             let known = self.known.entry(id.clone()).or_default();
             known.in_background = background.unwrap_or(known.in_background);
@@ -243,13 +268,15 @@ impl Subagents {
     }
 
     fn has_status(&mut self, task: &str, word: &Value) -> Vec<What> {
-        let new = match word.as_str().unwrap_or_default() {
-            "pending" | "running" | "paused" => Status::Running,
-            "completed" => Status::Completed,
-            "failed" => Status::Failed,
-            "killed" | "stopped" => Status::Canceled,
-            _ => return vec![],
+        let Some(new) = word.as_str().and_then(status_of) else {
+            return vec![];
         };
+        if let Some((restored, before)) = self.asleep.get_mut(task) {
+            // Claude Code may tell that it stopped before it wakes it up.
+            let changed = new != Status::Running && before.replace(new) != Some(new);
+            let told = changed.then(|| status(&restored.id, new));
+            return told.into_iter().collect();
+        }
         let Some(id) = self.tasks.get(task).cloned() else {
             return vec![];
         };
@@ -592,6 +619,14 @@ fn row(id: &str, kind: Option<&str>, description: Option<&str>) -> ToolCall {
         tool: "Task",
         input: &Value::Null,
     };
+    ToolCall {
+        detail: card(kind, description),
+        ..call.shown(Progress::Running)
+    }
+}
+
+/// What the row of a helper's call says about it.
+pub fn card(kind: Option<&str>, description: Option<&str>) -> Value {
     let mut detail = json!({ "type": "sub_agent" });
     if let Some(kind) = kind {
         detail["subAgentType"] = kind.into();
@@ -602,10 +637,7 @@ fn row(id: &str, kind: Option<&str>, description: Option<&str>) -> ToolCall {
     // Older apps want these two.
     detail["log"] = "".into();
     detail["actions"] = json!([]);
-    ToolCall {
-        detail,
-        ..call.shown(Progress::Running)
-    }
+    detail
 }
 
 /// What came out of a workflow, from the file that Claude Code wrote.
@@ -618,7 +650,11 @@ fn result_of_workflow(file: &str) -> Option<String> {
         return None;
     }
     let output: Value = serde_json::from_str(&contents).ok()?;
-    let mut result = output.as_object()?.get("result")?;
+    result_text(&output["result"])
+}
+
+/// The result of a workflow in words.
+pub fn result_text(mut result: &Value) -> Option<String> {
     for _ in 0..8 {
         match result.as_object() {
             Some(only) if only.len() == 1 => result = only.values().next()?,
@@ -641,16 +677,27 @@ fn result_of_workflow(file: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-fn blocks(message: &Value) -> impl Iterator<Item = &Value> {
+/// What Claude Code's word for the state of a task means.
+pub fn status_of(word: &str) -> Option<Status> {
+    Some(match word {
+        "pending" | "running" | "paused" => Status::Running,
+        "completed" => Status::Completed,
+        "failed" => Status::Failed,
+        "killed" | "stopped" => Status::Canceled,
+        _ => return None,
+    })
+}
+
+pub fn blocks(message: &Value) -> impl Iterator<Item = &Value> {
     let blocks = message["message"]["content"].as_array();
     blocks.into_iter().flatten()
 }
 
-fn kind(block: &Value) -> &str {
+pub fn kind(block: &Value) -> &str {
     block["type"].as_str().unwrap_or_default()
 }
 
-fn text(value: &Value) -> Option<&str> {
+pub fn text(value: &Value) -> Option<&str> {
     let text = value.as_str()?.trim();
     (!text.is_empty()).then_some(text)
 }
@@ -789,6 +836,32 @@ mod tests {
         let want = ["c line=Looker · Extra High · 12.3k tokens", "c Completed"];
         assert_eq!(scene.ends("t", end.clone()), want);
         assert!(scene.ends("t", end).is_empty());
+    }
+
+    #[test]
+    fn a_helper_from_before_goes_on_under_its_old_id() {
+        let restored = |task: &str, id: &str| Restored {
+            task: task.into(),
+            id: id.into(),
+            looks: Looks {
+                title: Some("Looker".into()),
+                tokens: Some(850.0),
+                ..Looks::default()
+            },
+        };
+        let earlier = vec![restored("t", "c"), restored("u", "d")];
+        let mut scene = Scene(Subagents::new(earlier), Tools::new("/w".into()));
+        assert_eq!(
+            scene.starts("t", "m", json!({})),
+            ["c Running", "c asked Look"]
+        );
+        assert_eq!(scene.says("c", text_of("More")), ["c says More"]);
+        let end = json!({ "tool_use_id": "m", "status": "completed" });
+        assert_eq!(scene.ends("t", end), ["c Completed"]);
+        // This one did not go on.
+        let end = json!({ "status": "stopped" });
+        assert_eq!(scene.ends("u", end.clone()), ["d Canceled"]);
+        assert!(scene.ends("u", end).is_empty());
     }
 
     #[test]

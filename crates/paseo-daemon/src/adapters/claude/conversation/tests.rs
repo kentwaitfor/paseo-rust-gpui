@@ -16,6 +16,7 @@ fn with_model(model: &str) -> Conversation {
         metadata: Conversation::metadata("/w", "claude-opus-5-6", None),
         instructions: Instructions::new(["", ""], &Map::new()),
         session: None,
+        subagents: vec![],
     })
 }
 
