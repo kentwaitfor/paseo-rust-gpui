@@ -1174,7 +1174,7 @@ test("status-shaped operation replies use actual source request provenance", asy
   }
 });
 
-test("browser capability advertisement is passive and explicit hosts own command delivery", async () => {
+test("browser capability advertisement is passive and explicit hosts own command delivery (phase 7)", async () => {
   const daemon = await TestDaemon.start();
   const admin = new DaemonClient({ url: daemon.url });
   const mcp = new Client({ name: "browser-tools", version: "1" });

@@ -667,7 +667,7 @@ test("creation clamps image attachments before provider dispatch and later turns
 test.each([
   ["create_agent_request", " (phase 3)"],
   ["agent.create.request", " (phase 3)"],
-  ["directory", ""],
+  ["directory", " (phase 3)"],
   ["worktree", " (phase 3)"],
 ] as const)(
   "%s creation rejects oversized image attachments before provisioning resources%s",
