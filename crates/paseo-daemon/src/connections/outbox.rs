@@ -9,14 +9,16 @@ use paseo_protocol::{
     ActivityLogMessage, ActivityLogPayload, ActivityLogPayloadType, AgentUpdateMessage,
     AgentUpdateMessagePayload, AgentUpdateMessagePayloadRemove, AgentUpdateMessagePayloadUpsert,
     CreationSnapshotWorkspace, DaemonFrame, FetchAgentsRequestMessageFilter,
-    FetchAgentsResponseMessagePayloadEntriesItem as AgentEntry, SessionEventSubscription as Event,
-    SessionOutboundMessage, WorkspaceUpdateMessage, WorkspaceUpdateMessagePayload,
-    WorkspaceUpdateMessagePayloadUpsert,
+    FetchAgentsResponseMessagePayloadEntriesItem as AgentEntry, ProjectUpdateMessage,
+    ProjectUpdateMessagePayload, ProjectUpdateMessagePayloadRemove,
+    ProjectUpdateMessagePayloadUpsert, SessionEventSubscription as Event, SessionOutboundMessage,
+    WorkspaceProjectDescriptorPayload, WorkspaceUpdateMessage, WorkspaceUpdateMessagePayload,
+    WorkspaceUpdateMessagePayloadRemove, WorkspaceUpdateMessagePayloadUpsert,
 };
 use tokio::sync::{Notify, mpsc};
 use uuid::Uuid;
 
-use super::lists::List;
+use super::lists::{self, List};
 use super::provider_requests::Form;
 use super::server_info::session;
 use super::{Daemon, agent_requests, describe_agent};
@@ -118,8 +120,44 @@ struct WantedWorkspaces {
     subscription: String,
     filter: Filter,
     count: Option<String>,
+    /// The workspaces that the client has, so that it only hears of the end of those.
+    held: HashSet<String>,
     /// What the client heard last, so that it hears only about changes.
     told: HashMap<String, CreationSnapshotWorkspace>,
+}
+
+/// A workspace is not in the list any more.
+#[derive(Clone, Default)]
+struct Gone {
+    /// The last one of this project went with it.
+    empty: Option<WorkspaceProjectDescriptorPayload>,
+    /// This project is gone too.
+    project: Option<String>,
+}
+
+impl WantedWorkspaces {
+    fn remove(&mut self, id: &str, gone: Gone, seq: i64) -> DaemonFrame {
+        self.held.remove(id);
+        self.told.remove(id);
+        let remove = WorkspaceUpdateMessagePayloadRemove {
+            subscription_id: Some(self.subscription.clone()),
+            kind: Default::default(),
+            id: id.into(),
+            empty_project: gone.empty,
+            removed_project_id: gone.project,
+            seq: self.count.as_ref().map(|_| seq),
+            generation: self.count.clone(),
+        };
+        workspace_update(WorkspaceUpdateMessagePayload::Remove(Box::new(remove)))
+    }
+}
+
+fn workspace_update(payload: WorkspaceUpdateMessagePayload) -> DaemonFrame {
+    let message = WorkspaceUpdateMessage {
+        r#type: Default::default(),
+        payload,
+    };
+    session(SessionOutboundMessage::WorkspaceUpdate(Box::new(message)))
 }
 
 pub struct Inbox {
@@ -227,11 +265,18 @@ impl Outbox {
         self.wanted().timelines.push((subscription, agents));
     }
 
-    pub fn follow_workspaces(&self, subscription: String, filter: Filter, count: Option<String>) {
+    pub fn follow_workspaces(
+        &self,
+        subscription: String,
+        filter: Filter,
+        count: Option<String>,
+        held: HashSet<String>,
+    ) {
         self.wanted().workspaces.push(WantedWorkspaces {
             subscription,
             filter,
             count,
+            held,
             told: HashMap::new(),
         });
     }
@@ -266,6 +311,11 @@ impl Outbox {
                 messages
             }
             Update::Workspace(id) => self.workspace(id, daemon).await,
+            Update::Project(id) => self.project(id, daemon).await,
+            Update::ProjectRemoved {
+                project,
+                workspaces,
+            } => self.removed_project(project, workspaces, daemon).await,
             Update::Queue(agent) => self.queue(agent, daemon).await,
             Update::Stream(news) => {
                 let wanted = self.wanted();
@@ -370,15 +420,36 @@ impl Outbox {
         let Some(entry) = daemon.workspaces.find(id).await else {
             return vec![];
         };
-        let Some((described, seq)) = daemon.lists.workspace(daemon, id).await else {
-            return vec![];
-        };
+        let (described, seq) = daemon.lists.workspace(daemon, id).await;
         let mut messages = vec![];
+        let Some(described) = described else {
+            let empty = match entry.project {
+                Some(project) => {
+                    let filter = Filter {
+                        project: Some(project.project_id),
+                        ..Filter::default()
+                    };
+                    daemon.workspaces.empty_projects(&filter).await.pop()
+                }
+                None => None,
+            };
+            let gone = Gone {
+                empty: empty.as_ref().map(lists::project),
+                project: None,
+            };
+            for wanted in &mut self.wanted().workspaces {
+                if wanted.held.contains(id) {
+                    messages.push(wanted.remove(id, gone.clone(), seq));
+                }
+            }
+            return messages;
+        };
         for wanted in &mut self.wanted().workspaces {
             if !wanted.filter.fits(&entry.workspace) || wanted.told.get(id) == Some(&described) {
                 continue;
             }
             wanted.told.insert(id.to_owned(), described.clone());
+            wanted.held.insert(id.to_owned());
             let upsert = WorkspaceUpdateMessagePayloadUpsert {
                 subscription_id: Some(wanted.subscription.clone()),
                 kind: Default::default(),
@@ -386,14 +457,79 @@ impl Outbox {
                 seq: wanted.count.as_ref().map(|_| seq),
                 generation: wanted.count.clone(),
             };
-            messages.push(session(SessionOutboundMessage::WorkspaceUpdate(Box::new(
-                WorkspaceUpdateMessage {
-                    r#type: Default::default(),
-                    payload: WorkspaceUpdateMessagePayload::Upsert(Box::new(upsert)),
-                },
-            ))));
+            let payload = WorkspaceUpdateMessagePayload::Upsert(Box::new(upsert));
+            messages.push(workspace_update(payload));
         }
         messages
+    }
+
+    async fn removed_project(
+        &self,
+        project: &str,
+        workspaces: &[String],
+        daemon: &Daemon,
+    ) -> Vec<DaemonFrame> {
+        let mut messages = vec![];
+        // Without a workspace, the project stands for one.
+        let itself = [project.to_owned()];
+        let ids = if workspaces.is_empty() {
+            &itself
+        } else {
+            workspaces
+        };
+        for id in ids {
+            let (_, seq) = daemon.lists.workspace(daemon, id).await;
+            let gone = Gone {
+                empty: None,
+                project: Some(project.into()),
+            };
+            let mut wanted = self.wanted();
+            let wanted = wanted.workspaces.iter_mut();
+            messages.extend(wanted.map(|wanted| wanted.remove(id, gone.clone(), seq)));
+        }
+        messages
+    }
+
+    async fn project(&self, id: &str, daemon: &Daemon) -> Vec<DaemonFrame> {
+        let subscriptions: Vec<_> = {
+            let wanted = self.wanted();
+            let wanted = wanted.events.iter();
+            let wanted = wanted.filter(|(_, events)| events.contains(&Event::ProjectUpdate));
+            wanted.map(|(id, _)| id.clone()).collect()
+        };
+        if subscriptions.is_empty() {
+            return vec![];
+        }
+        let (project, seq) = daemon.lists.project(daemon, id).await;
+        let generation = Some(daemon.lists.count(false));
+        let message = |subscription| {
+            let payload = match &project {
+                Some(project) => ProjectUpdateMessagePayload::Upsert(Box::new(
+                    ProjectUpdateMessagePayloadUpsert {
+                        subscription_id: Some(subscription),
+                        kind: Default::default(),
+                        project: project.clone(),
+                        generation: generation.clone(),
+                        seq: Some(seq),
+                    },
+                )),
+                None => ProjectUpdateMessagePayload::Remove(Box::new(
+                    ProjectUpdateMessagePayloadRemove {
+                        subscription_id: Some(subscription),
+                        kind: Default::default(),
+                        project_id: id.into(),
+                        generation: generation.clone(),
+                        seq: Some(seq),
+                    },
+                )),
+            };
+            let message = ProjectUpdateMessage {
+                r#type: Default::default(),
+                payload,
+            };
+            session(SessionOutboundMessage::ProjectUpdate(Box::new(message)))
+        };
+        subscriptions.into_iter().map(message).collect()
     }
 
     fn wanted(&self) -> std::sync::MutexGuard<'_, Wanted> {

@@ -16,7 +16,7 @@ use super::outbox::Outbox;
 use super::server_info::{self, PASEO_VERSION, session, status};
 use super::{
     Daemon, agent_requests, change_requests, describe, import_requests, keeping_requests,
-    provider_requests,
+    provider_requests, workspace_requests,
 };
 use crate::agents::AgentError;
 use crate::lifecycle::Notice;
@@ -83,6 +83,18 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
         }
         Request::AgentDetachRequest(request) => {
             Ok(keeping_requests::detach(daemon, *request).await)
+        }
+        Request::ArchiveWorkspaceRequest(request) => {
+            Ok(workspace_requests::archive(daemon, *request, outbox).await)
+        }
+        Request::WorkspaceArchiveInspectRequest(request) => {
+            Ok(workspace_requests::inspect(daemon, *request).await)
+        }
+        Request::ProjectRemoveRequest(request) => {
+            Ok(workspace_requests::remove_project(daemon, *request, outbox).await)
+        }
+        Request::WorkspaceClearAttentionRequest(request) => {
+            Ok(workspace_requests::seen(daemon, *request).await)
         }
         Request::SetAgentModeRequest(request) => {
             Ok(change_requests::mode(daemon, *request, outbox).await)
@@ -323,7 +335,9 @@ pub async fn fetch_workspaces(
     }
     let limit = request.page.as_ref().map_or(200, |page| page.limit);
     let limit = usize::try_from(limit).unwrap_or(0);
-    let (entries, total) = daemon.workspaces.list(&wanted(&request), limit).await;
+    let wanted = wanted(&request);
+    let (entries, total) = daemon.workspaces.list(&wanted, limit).await;
+    let empty = daemon.workspaces.empty_projects(&wanted).await;
     let agents = daemon.agents.all(false).await;
     Ok(FetchWorkspacesResponseMessage {
         r#type: Default::default(),
@@ -340,7 +354,7 @@ pub async fn fetch_workspaces(
                 .into_iter()
                 .map(|entry| describe::listed(entry, &agents))
                 .collect(),
-            empty_projects: Some(vec![]),
+            empty_projects: Some(empty.iter().map(lists::project).collect()),
             sync: None,
         },
     })

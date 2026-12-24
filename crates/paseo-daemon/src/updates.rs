@@ -14,8 +14,15 @@ pub enum Update {
         workspace: Option<String>,
     },
     Stream(Box<Stream>),
-    /// The workspace with this id was opened, or its repository changed.
+    /// The workspace with this id was opened or put away, or its repository changed.
     Workspace(String),
+    /// The project with this id is new, not as before, or gone.
+    Project(String),
+    /// A project was removed, after its workspaces were put away.
+    ProjectRemoved {
+        project: String,
+        workspaces: Vec<String>,
+    },
     /// The messages that wait for the agent with this id are not as before.
     Queue(String),
 }

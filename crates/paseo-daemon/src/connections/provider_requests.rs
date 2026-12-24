@@ -23,13 +23,15 @@ use crate::adapters::storage::digest;
 use crate::agents::AgentError;
 use crate::providers::{Provider, ProviderError};
 
-/// How a client wants the list.
+/// How a client wants its answers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Form {
-    /// Without what it has already, and without repeating the thinking levels.
+    /// Lists of providers without what it has already, and without repeating the thinking levels.
     pub compact: bool,
-    /// With the times apart from the content, so that the content's hash stays the same.
+    /// Lists of providers with the times apart from the content, so that the content's hash stays the same.
     pub references: bool,
+    /// Hears first what archiving a workspace would stop, and then asks again.
+    pub warnings: bool,
 }
 
 pub async fn list(
@@ -390,6 +392,7 @@ mod tests {
         let form = Form {
             compact: true,
             references: true,
+            ..Form::default()
         };
         shorten(&mut payload, entries, form, |hash| hash == known);
         payload

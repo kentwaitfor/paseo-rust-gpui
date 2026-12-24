@@ -5,6 +5,8 @@
 mod older;
 mod remote;
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -231,19 +233,63 @@ impl Workspaces {
             .find(|project| project.project_id == id)
     }
 
+    /// Whether neither the workspace nor its project is archived.
+    pub fn is_active(&self, workspace: &Workspace) -> bool {
+        let project = workspace.project_id.as_deref();
+        workspace.archived_at.is_none()
+            && project.is_none_or(|id| self.project(id).is_some_and(|p| p.archived_at.is_none()))
+    }
+
+    /// Projects that have no workspace to show.
+    pub fn empty_projects(&self, background: bool) -> Vec<&Project> {
+        let used: HashSet<_> = self
+            .listed(background)
+            .into_iter()
+            .filter_map(|workspace| workspace.project_id.as_deref())
+            .collect();
+        let active = self.projects.iter().filter(|one| one.archived_at.is_none());
+        active
+            .filter(|project| !used.contains(&*project.project_id))
+            .collect()
+    }
+
+    /// The active workspaces of a project, those in the deepest folders first. So nothing is put
+    /// away before what is inside it.
+    pub fn of_project(&self, id: &str) -> Vec<&Workspace> {
+        let mut found: Vec<_> = self
+            .workspaces
+            .iter()
+            .filter(|one| one.project_id.as_deref() == Some(id) && self.is_active(one))
+            .collect();
+        let depth = |one: &Workspace| one.cwd.split('/').filter(|part| !part.is_empty()).count();
+        found.sort_by_key(|one| std::cmp::Reverse((depth(one), one.cwd.len())));
+        found
+    }
+
+    /// Puts a workspace away. `false` if there is none, or if it is away already.
+    pub fn archive(&mut self, id: &str, now: &str) -> bool {
+        let mut active = self.workspaces.iter_mut();
+        let active = active.find(|one| one.workspace_id == id && one.archived_at.is_none());
+        let Some(workspace) = active else {
+            return false;
+        };
+        workspace.archived_at = Some(now.into());
+        workspace.updated_at = now.into();
+        true
+    }
+
+    /// Forgets a project. The records of its workspaces stay.
+    pub fn remove_project(&mut self, id: &str) {
+        self.projects.retain(|project| project.project_id != id);
+    }
+
     /// Workspaces to show, the newest first.
     pub fn listed(&self, background: bool) -> Vec<&Workspace> {
         let mut found: Vec<_> = self
             .workspaces
             .iter()
-            .filter(|workspace| workspace.archived_at.is_none())
+            .filter(|workspace| self.is_active(workspace))
             .filter(|workspace| background || !workspace.background)
-            .filter(|workspace| match &workspace.project_id {
-                Some(id) => self
-                    .project(id)
-                    .is_some_and(|project| project.archived_at.is_none()),
-                None => true,
-            })
             .collect();
         found.sort_by(|a, b| {
             b.created_at
@@ -500,6 +546,38 @@ mod tests {
         let unknown = known.create(&folder, &around, wishes(Some("prj_x")));
         assert_eq!(unknown, Err(ProjectError::Unknown("prj_x".into())));
         assert_eq!(known.workspaces.len(), 2);
+    }
+
+    #[test]
+    fn an_archived_workspace_leaves_its_project_empty_until_it_is_opened_again() {
+        let mut known = Workspaces::default();
+        let top = open(&mut known, "/code/repo", &git("main"), 1);
+        let project = top.project_id.clone().unwrap();
+        let deep = Workspace {
+            workspace_id: "wks_deep".into(),
+            cwd: "/code/repo/a/b".into(),
+            ..top.clone()
+        };
+        known.workspaces.push(deep);
+        let ids: Vec<_> = known
+            .of_project(&project)
+            .iter()
+            .map(|one| one.workspace_id.clone())
+            .collect();
+        assert_eq!(ids, ["wks_deep".to_owned(), top.workspace_id.clone()]);
+        assert!(known.empty_projects(true).is_empty());
+
+        let now = "2026-01-01T00:02:00.000Z";
+        assert!(ids.iter().all(|id| known.archive(id, now)));
+        assert!(!known.archive(&ids[0], now) && !known.archive("wks_x", now));
+        assert!(known.listed(true).is_empty() && known.of_project(&project).is_empty());
+        assert_eq!(known.empty_projects(true)[0].project_id, project);
+
+        let again = open(&mut known, "/code/repo", &git("main"), 3);
+        assert_eq!(again.workspace_id, top.workspace_id);
+        assert!(known.empty_projects(true).is_empty());
+        known.remove_project(&project);
+        assert!(known.projects.is_empty() && !known.is_active(&again));
     }
 
     #[test]

@@ -15,6 +15,7 @@ mod outbox;
 mod provider_requests;
 mod requests;
 mod server_info;
+mod workspace_requests;
 
 use std::collections::HashMap;
 use std::pin::pin;
@@ -200,6 +201,7 @@ async fn serve(
     let form = Form {
         compact: able.is_some_and(|able| able.compact_provider_snapshots == Some(true)),
         references: able.is_some_and(|able| able.provider_snapshot_references == Some(true)),
+        warnings: able.is_some_and(|able| able.workspace_archive_warnings == Some(true)),
     };
     let (outbox, mut inbox) = Outbox::new(&daemon.updates, hello.client_id, form);
     let mut stop = pin!(begun(stopping));
