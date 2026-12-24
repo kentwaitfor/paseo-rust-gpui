@@ -68,6 +68,7 @@ use crate::agents::Agents;
 use crate::catalogs::Known;
 use crate::config::Settings;
 use crate::followers::Followers;
+use crate::installations::Installations;
 use crate::lifecycle::{Stopping, begun};
 use crate::passwords::{Cut, Passwords};
 use crate::updates::Updates;
@@ -108,6 +109,7 @@ pub struct Daemon {
     pub workspaces: Directory,
     pub agents: Arc<Agents>,
     pub followers: Followers,
+    pub installations: Installations,
     pub creations: Creations,
     pub lists: Lists,
     pub updates: Arc<Updates>,

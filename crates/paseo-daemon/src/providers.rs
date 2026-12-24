@@ -209,6 +209,23 @@ pub fn invalid_at(provider: &str, issues: &[(String, String)]) -> ProviderError 
     ))
 }
 
+/// Web pages of the provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pages {
+    pub install: &'static str,
+    pub update: Option<&'static str>,
+}
+
+/// Whether a provider's program is there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Installation {
+    Missing,
+    /// The version is not known if the user chose a program that says nothing about it.
+    Present {
+        version: Option<String>,
+    },
+}
+
 pub trait Provider: Send + Sync {
     fn about(&self) -> About;
 
@@ -277,6 +294,21 @@ pub trait Provider: Send + Sync {
         cwd: &'a str,
     ) -> BoxFuture<'a, Result<Past, ProviderError>> {
         Box::pin(async move { Ok(self.past(session, cwd).await?.unwrap_or_default()) })
+    }
+
+    /// Where people learn how to install it. `None` if there is nothing to install.
+    fn pages(&self) -> Option<Pages> {
+        None
+    }
+
+    /// Looks whether it is installed now. Only asked if there are [`Provider::pages`].
+    fn inspect(&self) -> BoxFuture<'_, Result<Installation, ProviderError>> {
+        Box::pin(async { Ok(Installation::Missing) })
+    }
+
+    /// Tells people who look for a fault what this daemon finds of it. `None` if it cannot say.
+    fn report(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async { None })
     }
 
     /// Puts a closed conversation away in the provider's own lists, or brings it back.

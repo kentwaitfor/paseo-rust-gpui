@@ -12,8 +12,8 @@ use crate::agent_keys::{AgentKey, AgentKeys, Holder};
 use crate::agent_tools::{Rules, are_served};
 use crate::catalogs::Providers;
 use crate::providers::{
-    Changed, Extent, Handle, Levels, Opened, Opening, Past, Provider, ProviderError, Rewound,
-    Search,
+    Changed, Extent, Handle, Installation, Levels, Opened, Opening, Pages, Past, Provider,
+    ProviderError, Rewound, Search,
 };
 
 /// The name that agents know the daemon's tools by.
@@ -154,6 +154,18 @@ impl Provider for Equipped {
         cwd: &'a str,
     ) -> BoxFuture<'a, Result<Past, ProviderError>> {
         self.provider.replay(session, cwd)
+    }
+
+    fn pages(&self) -> Option<Pages> {
+        self.provider.pages()
+    }
+
+    fn inspect(&self) -> BoxFuture<'_, Result<Installation, ProviderError>> {
+        self.provider.inspect()
+    }
+
+    fn report(&self) -> BoxFuture<'_, Option<String>> {
+        self.provider.report()
     }
 
     fn put_away<'a>(

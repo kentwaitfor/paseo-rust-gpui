@@ -10,7 +10,9 @@ use serde_json::{Map, Value};
 use super::program::Launch;
 use super::{claude, codex, mock};
 use crate::config::{ModelSettings, ProviderSettings};
-use crate::providers::{Levels, Opened, Opening, Past, Provider, ProviderError, Search};
+use crate::providers::{
+    Installation, Levels, Opened, Opening, Pages, Past, Provider, ProviderError, Search,
+};
 
 /// Every provider that this daemon can run: its own ones first, then the user's. Their agents get
 /// `instructions` besides the provider's own.
@@ -229,6 +231,18 @@ impl Provider for Configured {
         cwd: &'a str,
     ) -> BoxFuture<'a, Result<Past, ProviderError>> {
         self.provider.replay(session, cwd)
+    }
+
+    fn pages(&self) -> Option<Pages> {
+        self.provider.pages()
+    }
+
+    fn inspect(&self) -> BoxFuture<'_, Result<Installation, ProviderError>> {
+        self.provider.inspect()
+    }
+
+    fn report(&self) -> BoxFuture<'_, Option<String>> {
+        self.provider.report()
     }
 
     fn put_away<'a>(

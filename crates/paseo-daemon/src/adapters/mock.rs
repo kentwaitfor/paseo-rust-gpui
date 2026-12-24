@@ -56,6 +56,11 @@ impl Provider for Mock {
         }
     }
 
+    fn report(&self) -> BoxFuture<'_, Option<String>> {
+        let report = "Mock load-test provider is available in development builds.";
+        Box::pin(async move { Some(report.into()) })
+    }
+
     fn catalog<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>> {
         Box::pin(async {
             Ok(Some(Catalog {

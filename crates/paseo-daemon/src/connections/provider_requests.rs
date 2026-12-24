@@ -13,9 +13,14 @@ use paseo_protocol::{
     ListProviderFeaturesRequestMessageDraftConfig, ListProviderModelsRequestMessage,
     ListProviderModelsResponseMessage, ListProviderModelsResponseMessagePayload,
     ListProviderModesRequestMessage, ListProviderModesResponseMessage,
-    ListProviderModesResponseMessagePayload, Number, ProviderSnapshotEntry,
-    ProviderSnapshotEntryModelsItem, ProviderSnapshotEntrySource, ProviderSnapshotEntryStatus,
-    ProviderSnapshotThinkingSet, ProvidersSnapshotUpdateMessage,
+    ListProviderModesResponseMessagePayload, Number, ProviderDiagnosticRequestMessage,
+    ProviderDiagnosticResponseMessage, ProviderDiagnosticResponseMessagePayload,
+    ProviderInstallation, ProviderInstallationInspectRequestMessage,
+    ProviderInstallationInspectResponseMessage, ProviderInstallationInspectResponseMessagePayload,
+    ProviderInstallationInspection, ProviderInstallationInspectionError,
+    ProviderInstallationInspectionInstalled, ProviderInstallationInspectionNotInstalled,
+    ProviderSnapshotEntry, ProviderSnapshotEntryModelsItem, ProviderSnapshotEntrySource,
+    ProviderSnapshotEntryStatus, ProviderSnapshotThinkingSet, ProvidersSnapshotUpdateMessage,
     ProvidersSnapshotUpdateMessagePayload, RefreshProvidersSnapshotRequestMessage,
     RefreshProvidersSnapshotResponseMessage, RefreshProvidersSnapshotResponseMessagePayload,
     SessionOutboundMessage,
@@ -26,6 +31,8 @@ use super::{Daemon, describe_agent};
 use crate::adapters::storage::digest;
 use crate::agents::AgentError;
 use crate::catalogs::{Entry, Offer, Offered};
+use crate::installations;
+use crate::providers::Installation;
 
 /// How a client wants its answers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -133,6 +140,76 @@ pub async fn refresh(
             payload: RefreshProvidersSnapshotResponseMessagePayload {
                 request_id: request.request_id,
                 acknowledged: true,
+            },
+        },
+    ))
+}
+
+/// Whether a provider's program is installed, and where people learn how to do that.
+pub async fn inspect(
+    daemon: &Daemon,
+    request: ProviderInstallationInspectRequestMessage,
+) -> SessionOutboundMessage {
+    let again = request.refresh == Some(true);
+    let catalogs = daemon.agents.catalogs();
+    let look = daemon
+        .installations
+        .inspect(catalogs, &request.provider, again);
+    let (found, error) = match look.await {
+        Ok(found) => (found, None),
+        Err(error) => (None, Some(error)),
+    };
+    let installation = found.map(|(pages, look)| ProviderInstallation {
+        install_url: Some(pages.install.into()),
+        update_url: pages.update.map(Into::into),
+        inspection: Some(match look {
+            Ok(Installation::Present { version }) => ProviderInstallationInspection::Installed(
+                Box::new(ProviderInstallationInspectionInstalled {
+                    status: Default::default(),
+                    version,
+                }),
+            ),
+            Ok(Installation::Missing) => ProviderInstallationInspection::NotInstalled(Box::new(
+                ProviderInstallationInspectionNotInstalled {
+                    status: Default::default(),
+                },
+            )),
+            Err(message) => ProviderInstallationInspection::Error(Box::new(
+                ProviderInstallationInspectionError {
+                    status: Default::default(),
+                    message,
+                },
+            )),
+        }),
+        // This daemon does not run the updaters of providers yet.
+        can_update: None,
+    });
+    SessionOutboundMessage::ProviderInstallationInspectResponse(Box::new(
+        ProviderInstallationInspectResponseMessage {
+            r#type: Default::default(),
+            payload: ProviderInstallationInspectResponseMessagePayload {
+                provider: request.provider,
+                installation,
+                error,
+                request_id: request.request_id,
+            },
+        },
+    ))
+}
+
+/// A text about a provider for people who look for a fault.
+pub async fn report(
+    daemon: &Daemon,
+    request: ProviderDiagnosticRequestMessage,
+) -> SessionOutboundMessage {
+    let diagnostic = installations::report(daemon.agents.catalogs(), &request.provider).await;
+    SessionOutboundMessage::ProviderDiagnosticResponse(Box::new(
+        ProviderDiagnosticResponseMessage {
+            r#type: Default::default(),
+            payload: ProviderDiagnosticResponseMessagePayload {
+                provider: request.provider,
+                diagnostic,
+                request_id: request.request_id,
             },
         },
     ))

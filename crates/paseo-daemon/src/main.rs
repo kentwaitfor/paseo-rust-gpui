@@ -10,6 +10,7 @@ mod catalogs;
 mod config;
 mod connections;
 mod followers;
+mod installations;
 mod lifecycle;
 mod older_agents;
 mod passwords;

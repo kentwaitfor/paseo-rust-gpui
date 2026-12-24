@@ -63,6 +63,20 @@ impl fmt::Display for Version {
 }
 
 impl Version {
+    /// The same, but only if the text names Claude Code. A program that starts Claude Code can
+    /// print a version of its own.
+    pub fn of_claude_itself(printed: &str) -> Option<Self> {
+        let printed = printed.to_ascii_lowercase();
+        let mut parts = printed.split("(claude code)").collect::<Vec<_>>();
+        parts.pop();
+        parts.into_iter().find_map(|before| {
+            let word = before.trim_end();
+            let is_apart = word.len() < before.len();
+            let word = word.rsplit(|c: char| c.is_whitespace()).next()?;
+            Self::parse(word).filter(|_| is_apart)
+        })
+    }
+
     /// Reads what `claude --version` prints, such as "2.1.354 (Claude Code)".
     pub fn parse(printed: &str) -> Option<Self> {
         let words = printed.split(|c: char| !c.is_ascii_digit() && c != '.');
@@ -226,6 +240,12 @@ mod tests {
 
     #[test]
     fn a_version_is_found_in_what_claude_prints() {
+        let own = |printed| Version::of_claude_itself(printed).map(|version| version.to_string());
+        assert_eq!(
+            own("tool 1.0.0\n2.1.354 (Claude Code)\n").as_deref(),
+            Some("2.1.354")
+        );
+        assert_eq!(own("tool 1.0.0"), None);
         let known = Some(Version(2, 1, 354));
         assert_eq!(Version::parse("2.1.354 (Claude Code)\n"), known);
         assert_eq!(Version::parse("claude v2.1.354"), known);

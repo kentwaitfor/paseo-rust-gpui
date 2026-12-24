@@ -720,6 +720,7 @@ pub(super) mod tests {
     use crate::catalogs::{Catalogs, Known, Providers};
     use crate::config::{Password, Settings};
     use crate::connections::provider_requests::{self, Old};
+    use crate::installations::Installations;
     use crate::lifecycle::Stopping;
     use crate::passwords::Passwords;
     use crate::providers::Provider;
@@ -762,6 +763,7 @@ pub(super) mod tests {
             providers: Box::new(|_| Ok(Known::new(Providers::new()))),
             workspaces: workspaces.unwrap(),
             agents,
+            installations: Installations::default(),
             creations: Creations::new(folder.0.join("creations"), Arc::default()),
             lists: Lists::default(),
             updates,

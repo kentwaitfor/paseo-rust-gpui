@@ -20,6 +20,7 @@ use crate::config::{Config, Settings, catalog_limit};
 use crate::connections::{
     self, Creations, Daemon, Lists, Peer, Screens, ServerIdentity, Sessions, agent_door, settings,
 };
+use crate::installations::Installations;
 use crate::lifecycle::{Notice, Stopping, begun};
 use crate::older_agents;
 use crate::passwords::Passwords;
@@ -99,6 +100,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let daemon = Arc::new(Daemon {
         agents,
         followers,
+        installations: Installations::default(),
         creations: Creations::new(config.home.join("creations"), Arc::clone(&updates)),
         lists: Lists::default(),
         sessions: Sessions::new(Arc::clone(&updates)),
