@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::background::Notice;
 use super::details::{Call, Progress};
+use super::going::Going;
 use super::instructions::Instructions;
 use super::requests::{self, Ask};
 use super::saved_subagents::Restored;
@@ -88,6 +89,7 @@ pub struct Conversation {
     unread: HashSet<String>,
     seen: HashSet<String>,
     subagents: Subagents,
+    going: Going,
 }
 
 struct Turn {
@@ -134,6 +136,7 @@ impl Conversation {
             unread: HashSet::new(),
             seen: HashSet::new(),
             subagents: Subagents::new(start.subagents),
+            going: Going::default(),
         }
     }
 
@@ -306,6 +309,7 @@ impl Conversation {
         self.tools.cancel();
         // The failure goes first. Otherwise the agent seems to be done for a moment.
         events.extend(helpers);
+        events.extend(self.nothing_goes_on());
         events
     }
 
@@ -356,7 +360,16 @@ impl Conversation {
             self.session = None;
         }
         let lost = self.subagents.lost();
-        self.events(lost)
+        let mut events = self.events(lost);
+        events.extend(self.nothing_goes_on());
+        events
+    }
+
+    /// The work in the background ended with its program.
+    fn nothing_goes_on(&mut self) -> Option<Event> {
+        let before = std::mem::take(&mut self.going);
+        let had_list = before.is_told();
+        had_list.then(|| self.event(What::Background(None)))
     }
 
     /// Takes over how hard a helper thinks.
@@ -518,6 +531,13 @@ impl Conversation {
 
     /// Takes over one of the Agent SDK's messages.
     pub fn message(&mut self, message: &Value) -> Vec<Event> {
+        let going = self.going.look(message);
+        let mut events = self.happened(message);
+        events.extend(going.map(|all| self.event(What::Background(Some(all)))));
+        events
+    }
+
+    fn happened(&mut self, message: &Value) -> Vec<Event> {
         let kind = message["type"].as_str().unwrap_or_default();
         let part = message["subtype"].as_str().unwrap_or_default();
         if let Some(parent) = message["parent_tool_use_id"].as_str() {

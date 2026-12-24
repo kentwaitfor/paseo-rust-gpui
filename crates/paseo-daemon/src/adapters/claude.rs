@@ -7,6 +7,7 @@ mod changes;
 mod commands;
 mod conversation;
 mod details;
+mod going;
 mod helper;
 mod instructions;
 mod models;

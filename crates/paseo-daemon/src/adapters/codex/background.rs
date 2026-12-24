@@ -140,7 +140,7 @@ pub async fn watch(talk: Weak<Talk>, mut changed: watch::Receiver<()>) {
                 Ok(_) if changed.has_changed().unwrap_or(false) => continue,
                 Ok(work) => {
                     again = !work.is_empty();
-                    let what = What::Background(work);
+                    let what = What::Background(Some(work));
                     let turn = String::new();
                     talk.publish(vec![Event { turn, what }]).await;
                     false

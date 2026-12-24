@@ -1271,8 +1271,13 @@ impl Live {
                 }
                 What::Background(all) => {
                     let mut state = self.state.lock().await;
-                    if state.agent.works_on(all, &now()) {
-                        state.publish_background();
+                    match all {
+                        Some(all) => {
+                            if state.agent.works_on(all, &now()) {
+                                state.publish_background();
+                            }
+                        }
+                        None => state.forget_background(),
                     }
                 }
                 What::Subagent(change) => {

@@ -16,8 +16,8 @@ use super::saved_subagents::Restored;
 use super::tools::{self, Tools};
 use crate::providers::What;
 
-const HELPER: &str = "local_agent";
-const WORKFLOW: &str = "local_workflow";
+pub const HELPER: &str = "local_agent";
+pub const WORKFLOW: &str = "local_workflow";
 /// With this tool a helper hands in its report. The user sees it as what the helper says.
 pub const HANDBACK: &str = "SubagentHandback";
 const LONGEST_NAME: usize = 160;
