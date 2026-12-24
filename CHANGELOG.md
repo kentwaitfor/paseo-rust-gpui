@@ -4,7 +4,7 @@ What changes for people who use the port. [docs/releases.md](docs/releases.md) s
 they mirror the Paseo version that the port matches.
 
 This file is written when a release is prepared, so pull requests don't edit it. Everything since then is in the
-[list of commits](https://github.com/kentwait/paseo-rust-gpui/commits/main).
+[list of commits](https://github.com/kentwaitfor/paseo-rust-gpui/commits/main).
 
 ## Unreleased
 

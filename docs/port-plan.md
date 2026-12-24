@@ -15,7 +15,7 @@ The maintainer has made decisions 1, 2, 3, 4, 5 and 7. Decisions 6 and 8 are nee
 | 1 | Is a full Rust client still the goal, now that Paseo ships its own experimental GPUI client? | Decided: yes, a Rust daemon and a Rust GPUI client. Upstream’s client still runs the TypeScript React Native app inside a Rust window, so it does not deliver either. | Not chosen: port only the daemon and use upstream’s GPUI client, or choose the client later. | Decided |
 | 2 | How closely should the port follow upstream? | Decided: match release 0.22.4. Reviewing upstream’s changes every two to four weeks is still a recommendation. | Not chosen: track upstream continuously. | Decided |
 | 3 | What is in the first usable version? | Decided for providers: Claude, Codex, OpenCode and Antigravity, connected the way Paseo connects them, with nothing that breaks a vendor’s terms. Still a recommendation: agents that start other agents, workspaces, Git, terminals, files, permissions, relay and the permitted built-in plugins. Defer voice, Hub, schedules, the in-app browser, third-party plugins and other ACP agents. | Full parity before first use. | Providers decided |
-| 4 | How should Rust drive Claude? | Decided: as Paseo does, through Anthropic’s official Agent SDK. The SDK has no Rust version, so a small Node helper runs it behind the provider port. | Left for after the port: run the claude program directly from Rust with its documented options ([issue 1](https://github.com/kentwait/paseo-rust-gpui/issues/1)). | Decided |
+| 4 | How should Rust drive Claude? | Decided: as Paseo does, through Anthropic’s official Agent SDK. The SDK has no Rust version, so a small Node helper runs it behind the provider port. | Left for after the port: run the claude program directly from Rust with its documented options ([issue 1](https://github.com/kentwaitfor/paseo-rust-gpui/issues/1)). | Decided |
 | 5 | Which clients are built in GPUI first? | Decided: GPUI on every target now. The known cost is that the web client is unusable with a screen reader until the accessibility bridge in Phase 6 is built. | Not chosen: desktop first, with the TypeScript clients kept on iOS and web. | Decided |
 | 6 | What does plugin compatibility cover? | Run server plugins in a Node host: the built-in ones that pass the provider rules in Phase 3, third-party ones in Phase 7. Plugin screens would not appear in any GPUI client. | Also embed a JavaScript engine and React Native in the GPUI client, because plugin screens are React Native components. | Phase 3 |
 | 7 | Where does the Rust daemon keep its data? | Decided: a separate folder, started fresh at \~/.paseo-rust. A Paseo installed on the same machine may be in live use, so its folder is never written to. | Not chosen: share \~/.paseo from the start. | Decided |
@@ -146,10 +146,10 @@ The known exception is the usage meters. Paseo’s Claude and Codex meters reuse
 
 #### Improvements for after the port
 
-- [Issue 1](https://github.com/kentwait/paseo-rust-gpui/issues/1): drive Claude from Rust without the Node helper.
-- [Issue 2](https://github.com/kentwait/paseo-rust-gpui/issues/2): drive OpenCode over ACP, sharing one adapter with Antigravity.
-- [Issue 3](https://github.com/kentwait/paseo-rust-gpui/issues/3): show Claude and Codex usage limits without reusing sign-in tokens.
-- [Issue 4](https://github.com/kentwait/paseo-rust-gpui/issues/4): rely less on Codex’s experimental methods and on the Claude and Antigravity transcript files.
+- [Issue 1](https://github.com/kentwaitfor/paseo-rust-gpui/issues/1): drive Claude from Rust without the Node helper.
+- [Issue 2](https://github.com/kentwaitfor/paseo-rust-gpui/issues/2): drive OpenCode over ACP, sharing one adapter with Antigravity.
+- [Issue 3](https://github.com/kentwaitfor/paseo-rust-gpui/issues/3): show Claude and Codex usage limits without reusing sign-in tokens.
+- [Issue 4](https://github.com/kentwaitfor/paseo-rust-gpui/issues/4): rely less on Codex’s experimental methods and on the Claude and Antigravity transcript files.
 
 ## Method
 
