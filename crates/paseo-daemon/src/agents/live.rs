@@ -49,6 +49,7 @@ pub struct Live {
     saver: StdMutex<Option<JoinHandle<()>>>,
     /// Opens the conversation anew. Whoever asks for that meanwhile waits for the same work.
     refreshing: StdMutex<Option<Refreshing>>,
+    written: watch::Receiver<Written>,
 }
 
 type Refreshing = Shared<BoxFuture<'static, Result<usize, AgentError>>>;
@@ -68,8 +69,23 @@ pub struct State {
     answering: HashMap<String, Request>,
     storage: Arc<Storage>,
     /// The agent as it has to be saved. `None` after the daemon closed it.
-    saves: Option<watch::Sender<Agent>>,
+    saves: Option<watch::Sender<Save>>,
     updates: Arc<Updates>,
+}
+
+/// A form of the agent on its way to the disk.
+#[derive(Clone)]
+struct Save {
+    /// Counts them.
+    number: u64,
+    agent: Agent,
+}
+
+/// The last form that was written, and what went wrong with it.
+#[derive(Default)]
+struct Written {
+    number: u64,
+    error: Option<String>,
 }
 
 /// How many messages of a list came how far.
@@ -88,8 +104,13 @@ impl Live {
         storage: Arc<Storage>,
         updates: Arc<Updates>,
     ) -> Self {
-        let (saves, changes) = watch::channel(agent.clone());
-        let saver = tokio::spawn(save(Arc::clone(&storage), changes));
+        let first = Save {
+            number: 0,
+            agent: agent.clone(),
+        };
+        let (saves, changes) = watch::channel(first);
+        let (writes, written) = watch::channel(Written::default());
+        let saver = tokio::spawn(save(Arc::clone(&storage), changes, writes));
         Self {
             state: Mutex::new(State {
                 agent,
@@ -111,6 +132,22 @@ impl Live {
             storage,
             saver: StdMutex::new(Some(saver)),
             refreshing: StdMutex::default(),
+            written,
+        }
+    }
+
+    /// Waits until the agent is on the disk as it is now.
+    pub async fn saved(&self) -> Result<(), AgentError> {
+        let number = match &self.state.lock().await.saves {
+            Some(saves) => saves.borrow().number,
+            None => return Ok(()),
+        };
+        let mut written = self.written.clone();
+        // It only ends early if the daemon does.
+        let reached = written.wait_for(|written| written.number >= number).await;
+        match reached.ok().and_then(|written| written.error.clone()) {
+            Some(error) => Err(AgentError::Storage(error)),
+            None => Ok(()),
         }
     }
 
@@ -1068,13 +1105,21 @@ fn is_command(text: &str) -> bool {
 }
 
 /// Saves an agent after each change, until the daemon closes it.
-async fn save(storage: Arc<Storage>, mut changes: watch::Receiver<Agent>) {
+async fn save(
+    storage: Arc<Storage>,
+    mut changes: watch::Receiver<Save>,
+    written: watch::Sender<Written>,
+) {
     while changes.changed().await.is_ok() {
-        let (storage, agent) = (Arc::clone(&storage), changes.borrow_and_update().clone());
+        let storage = Arc::clone(&storage);
+        let Save { number, agent } = changes.borrow_and_update().clone();
         let id = agent.id.clone();
-        if let Err(error) = in_background(move || storage.records.save(&agent)).await {
+        let saved = in_background(move || storage.records.save(&agent)).await;
+        let error = saved.err().map(|error| error.to_string());
+        if let Some(error) = &error {
             tracing::error!(%error, agent = id, "an agent was not saved");
         }
+        written.send_replace(Written { number, error });
     }
 }
 
@@ -1317,7 +1362,10 @@ impl State {
     pub fn publish_agent(&self) {
         // Nothing that an agent does after its end counts.
         let Some(saves) = &self.saves else { return };
-        saves.send_replace(self.agent.clone());
+        saves.send_modify(|save| {
+            save.number += 1;
+            save.agent.clone_from(&self.agent);
+        });
         self.updates
             .publish(Update::Agent(Box::new(self.agent.clone())));
     }

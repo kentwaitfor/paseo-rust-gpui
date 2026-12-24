@@ -1566,6 +1566,9 @@ mod tests {
         let labels = json!({ "area": "docs" });
         let labels = labels.as_object().unwrap();
         agents.describe("k", Some("New"), labels).await.unwrap();
+        // Only what is on the disk counts, also without an orderly end.
+        let saved = Storage::open(&agents.1.0).unwrap().records.load().unwrap();
+        assert_eq!(saved[0].title.as_deref(), Some("New"));
         let agents = agents.restart().await;
         let after = agents.get("k").await.unwrap();
         assert_eq!(after.title.as_deref(), Some("New"));

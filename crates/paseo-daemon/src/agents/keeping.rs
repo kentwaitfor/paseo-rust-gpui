@@ -27,6 +27,7 @@ impl Agents {
     }
 
     /// Gives an agent a new title, or changes some of its labels. A label that is `null` goes.
+    /// Returns when that is on the disk.
     pub async fn describe(
         &self,
         id: &str,
@@ -42,7 +43,8 @@ impl Agents {
         patch(&mut agent.labels, labels);
         agent.updated_at = now_after(&agent.updated_at);
         state.publish_agent();
-        Ok(())
+        drop(state);
+        live.saved().await
     }
 
     /// Gives an agent its first workspace. For the user nothing happened to the agent.
