@@ -148,7 +148,7 @@ impl Antigravity {
             None => None,
         };
         let tool_servers = config.tool_servers.unwrap_or_default();
-        let started = Server::start(&launch, &cwd, json!({}), Errors::AsTold);
+        let started = Server::start(&launch, &cwd, can(), Errors::AsTold);
         let (server, incoming, about) = in_time(started).await?;
 
         let mut params =
@@ -226,7 +226,7 @@ impl Antigravity {
 
 impl Asked {
     async fn start(launch: &Launch, cwd: &str) -> Result<Self, ProviderError> {
-        let started = Server::start(launch, cwd, json!({}), Errors::AsTold);
+        let started = Server::start(launch, cwd, can(), Errors::AsTold);
         let (server, incoming, about) = in_time(started).await?;
         Ok(Self {
             server,
@@ -436,6 +436,11 @@ impl Provider for Antigravity {
     ) -> BoxFuture<'a, Result<Option<Past>, ProviderError>> {
         Box::pin(self.read(session, cwd))
     }
+}
+
+/// What Antigravity may ask of the daemon.
+fn can() -> Value {
+    json!({ "elicitation": { "form": {} } })
 }
 
 async fn in_time<T>(
