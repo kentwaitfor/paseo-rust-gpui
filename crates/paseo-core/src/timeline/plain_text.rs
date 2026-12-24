@@ -30,7 +30,7 @@ pub fn strip(markdown: &str) -> String {
 }
 
 /// What JavaScript takes for white space.
-fn is_space(letter: char) -> bool {
+pub(crate) fn is_space(letter: char) -> bool {
     letter == '\u{feff}' || (letter.is_whitespace() && letter != '\u{85}')
 }
 

@@ -5,6 +5,7 @@ mod catalog;
 mod change;
 mod family;
 mod helpers;
+pub mod letters;
 mod names;
 pub mod notices;
 mod permissions;
