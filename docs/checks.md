@@ -34,6 +34,7 @@ It needs Node 22.18 or later and Rust. `git fetch origin main` first, so that it
   common kinds of keys. It searches the files, the new commits and, on GitHub, the pull request's title and
   description. There it also refuses "Requested by" lines and credits to an AI assistant. If it finds a
   made-up test value, change the value so that it is plainly fake.
+- `decisions` checks the form of [the decision records](adr/README.md): the name, the status, the headings and the links.
 - The comparison tool's own tests run on Linux only, because they read both systems' recordings anyway.
 
 ## When the nightly run fails

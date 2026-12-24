@@ -32,13 +32,19 @@ export const CHECKS_IN_ORDER = [
     name: "check-script",
     needs: "scripts/check.test.mjs",
     when: CHECKS,
-    commands: () => [["node", "--test", "scripts/check.test.mjs", "scripts/private-details.test.mjs", "scripts/queue-approval.test.mjs"]],
+    commands: () => [["node", "--test", "scripts/check.test.mjs", "scripts/private-details.test.mjs", "scripts/queue-approval.test.mjs", "scripts/decisions.test.mjs"]],
   },
   {
     name: "private-details",
     needs: "scripts/private-details.mjs",
     when: () => true,
     commands: ({ base }) => [["node", "scripts/private-details.mjs", ...(base ? ["--base", base] : [])]],
+  },
+  {
+    name: "decisions",
+    needs: "docs/adr",
+    when: /^docs\/adr\//,
+    commands: () => [["node", "scripts/decisions.mjs"]],
   },
   {
     name: "format",

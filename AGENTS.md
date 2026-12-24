@@ -34,6 +34,8 @@ home is `~/.paseo-rust`, at `127.0.0.1:6869`. Tests use temporary folders and po
 ## Commits and pull requests
 
 - One change per pull request. There is no size limit.
+- Show the exact title and description to the person you work for before you push. Open pull requests ready for review,
+  because drafts get no checks.
 - The title is what `main` keeps, so make it short and plain, in the form `fix: accept early Git details`. The usual
   starts are `feat`, `fix`, `docs`, `test`, `refactor`, `ci` and `build`. Add `!`, as in `feat!:`, when something
   people rely on stops working.
@@ -48,6 +50,16 @@ home is `~/.paseo-rust`, at `127.0.0.1:6869`. Tests use temporary folders and po
 Every merge is a squash merge through GitHub's merge queue, and its message is only the pull request's title. Before
 you add a pull request to the queue, show the maintainer the exact title. A yes covers only that title and that change.
 Never go around the queue.
+
+## Skills
+
+These three belong to this repository. Use them here, also if you have others for the same job. If your tool does not
+load them by itself, read the file.
+
+- [open-pull-request](.agents/skills/open-pull-request/SKILL.md) for every pull request
+- [report-issue](.agents/skills/report-issue/SKILL.md) for every issue
+- [record-decision](.agents/skills/record-decision/SKILL.md) for lasting decisions about how the port is built, which are
+  kept in [docs/adr](docs/adr/README.md). You may propose one. Only the maintainer decides
 
 ## Before you say it is done
 
