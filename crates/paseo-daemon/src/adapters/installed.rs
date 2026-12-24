@@ -26,6 +26,15 @@ pub struct Printed {
     pub stderr: String,
 }
 
+impl Printed {
+    /// All of it as one text.
+    pub fn joined(&self) -> String {
+        let mut parts = vec![self.stdout.trim(), self.stderr.trim()];
+        parts.retain(|part| !part.is_empty());
+        parts.join("\n")
+    }
+}
+
 /// Why a program printed nothing useful.
 #[derive(Debug)]
 pub struct Failure {
@@ -36,6 +45,19 @@ pub struct Failure {
 }
 
 impl Failure {
+    /// What the program printed. If it wrote nothing about the failure, the message says it.
+    pub fn words(self) -> String {
+        let Self {
+            message,
+            mut printed,
+            ..
+        } = self;
+        if printed.stderr.is_empty() {
+            printed.stderr = message;
+        }
+        printed.joined()
+    }
+
     /// All that is known, for a report.
     fn described(&self) -> String {
         let mut lines = vec![self.message.trim().to_owned()];

@@ -135,7 +135,21 @@ impl Provider for Claude {
     }
 
     fn report(&self) -> BoxFuture<'_, Option<String>> {
-        Box::pin(async { Some(installed::report(NAME, "claude", &self.launch).await) })
+        Box::pin(async {
+            let mut report = installed::report(NAME, "claude", &self.launch).await;
+            if self.launch.find().is_some() {
+                // What Claude Code itself tells anybody who asks. It can name the account.
+                let printed = installed::ask(&self.launch, &["auth", "status"]).await;
+                let signed_in = match printed {
+                    Ok(printed) => printed.joined(),
+                    Err(failure) => failure.words(),
+                };
+                if !signed_in.is_empty() {
+                    report.push_str(&format!("\n  Auth: {signed_in}"));
+                }
+            }
+            Some(report)
+        })
     }
 
     fn check(&self, options: &Map<String, Value>) -> Result<(), ProviderError> {
