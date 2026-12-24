@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::offer::{MODE, MODEL, Offer, THINKING};
-use super::requests::{chosen, request};
+use super::requests::{chosen, is_choice, request};
 use super::server::ended_in_turn;
 use super::tools::{Commands, Tool, plain};
 use crate::adapters::child::Refusal;
@@ -73,6 +73,8 @@ pub struct Conversation {
     pub replaying: bool,
     /// The names of the agent's tool servers.
     servers: Vec<String>,
+    /// Requests are answered with yes at once.
+    pub accepts: bool,
     pub offer: Offer,
     pub current: Current,
     pub known: Known,
@@ -89,9 +91,10 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    pub fn new(servers: Vec<String>, current: Current) -> Self {
+    pub fn new(servers: Vec<String>, accepts: bool, current: Current) -> Self {
         Self {
             servers,
+            accepts,
             current,
             ..Self::default()
         }
@@ -318,7 +321,7 @@ impl Conversation {
             self.current.model = Some(model.clone());
             self.say(What::Model {
                 id: model,
-                settings: vec![],
+                settings: super::settings(),
             });
         }
         if let Some(level) = self.offer.current(THINKING).map(str::to_owned) {
@@ -363,6 +366,19 @@ impl Conversation {
 
     /// `session/request_permission`. `id` is the agent's own name for it.
     pub fn ask(&mut self, id: Value, params: &Value) {
+        let options = &params["options"];
+        if self.accepts && !is_choice(options) {
+            let yes = Answer::Allow {
+                selected_action_id: None,
+                updated_input: None,
+                updated_permissions: None,
+            };
+            if let Some(option) = chosen(options, &yes) {
+                tracing::info!(option, "a request of an ACP agent is accepted by itself");
+                self.happened.answers.push((id, selected(Some(&option))));
+                return;
+            }
+        }
         let asked = &params["toolCall"];
         let tool_id = asked["toolCallId"].as_str().unwrap_or_default();
         let new;
@@ -377,7 +393,7 @@ impl Conversation {
         let request = Box::new(request(&name, params, tool));
         let asked = Asked {
             id,
-            options: params["options"].clone(),
+            options: options.clone(),
             turn: self.turn().unwrap_or_default().into(),
             tool: tool_id.into(),
         };

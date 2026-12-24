@@ -10,7 +10,9 @@ mod talk;
 mod tools;
 
 use futures_util::future::BoxFuture;
-use paseo_core::agents::{About, Capabilities, Catalog, Saved, Session, ToolServer, ToolServers};
+use paseo_core::agents::{
+    About, Capabilities, Catalog, Saved, Session, Setting, ToolServer, ToolServers,
+};
 use serde_json::{Map, Value, json};
 
 use self::commands::Runner;
@@ -25,9 +27,8 @@ use crate::providers::{Opened, Opening, Provider, ProviderError};
 /// What providers of this kind extend in the settings.
 pub const ID: &str = "acp";
 
-/// Paseo's option that answers every request with yes. This daemon always asks the user.
+/// The option that answers every request with yes.
 const ACCEPT: &str = "auto_accept";
-const NO_ACCEPT: &str = "The option 'auto_accept' is not supported yet.";
 /// The option that keeps tool servers from the agent.
 const TOOL_SERVERS: &str = "supportsMcpServers";
 /// The option that changes what the daemon says it can do for the agent.
@@ -165,6 +166,10 @@ impl Provider for Acp {
     fn takes_tool_servers(&self) -> bool {
         true
     }
+
+    fn asks_nobody(&self, options: &Map<String, Value>) -> bool {
+        options.get(ACCEPT) == Some(&true.into())
+    }
 }
 
 impl Acp {
@@ -215,15 +220,12 @@ impl Acp {
             true => servers(&tool_servers, can),
             false => vec![],
         };
-        if options.get(ACCEPT) == Some(&true.into()) {
-            let provider = &self.id;
-            tracing::warn!(provider, "{NO_ACCEPT} The user is asked every time.");
-        }
+        let accepts = options.get(ACCEPT) == Some(&true.into());
         let names = tool_servers.keys().cloned().collect();
         let start = Start {
             server,
             can,
-            conversation: Conversation::new(names, wanted.clone()),
+            conversation: Conversation::new(names, accepts, wanted.clone()),
             runner: Runner::new(cwd.clone(), launch.environment.clone()),
             models: self.models.clone(),
             options,
@@ -274,6 +276,7 @@ impl Acp {
                     web_servers: Some(takes_servers && !can.refuses_http),
                     ..CAPABILITIES
                 },
+                settings: settings(),
                 facts: facts(title),
                 mode,
                 model,
@@ -292,6 +295,17 @@ impl Acp {
             handle: talk,
         })
     }
+}
+
+/// What the user can set besides the model and the mode.
+fn settings() -> Vec<Setting> {
+    vec![Setting::Toggle {
+        key: ACCEPT.into(),
+        label: "Auto Accept".into(),
+        description: Some("Automatically approves ACP permission prompts.".into()),
+        tooltip: Some("Auto accept permission prompts".into()),
+        icon: Some("shield-check".into()),
+    }]
 }
 
 fn facts(title: Value) -> Map<String, Value> {

@@ -210,6 +210,27 @@ describe("tools for agents", () => {
     }
   });
 
+  // Not from Paseo.
+  test("an ACP agent that asks the user cannot stop asking by itself", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agent-tools-"));
+    cleanups.push(() => rm(root, { recursive: true, force: true }));
+    const asked = path.join(root, "asked");
+    const command = [process.execPath, ACP_ECHO, path.join(root, "pids"), "load", asked];
+    const { client, daemon } = await start({
+      providerOverrides: { "acp-echo": { extends: "acp", label: "ACP Echo", command } },
+    });
+    const change = async (providerOptions: Fields, features: Fields) => {
+      const { id } = await client.createAgent({ provider: "acp-echo", cwd: daemon.workDir, providerOptions });
+      const secret = (await readFile(asked, "utf8")).match(new RegExp(SECRET, "g"))!.at(-1)!.replace("Bearer ", "");
+      return new Tools(url(daemon), secret).call("update_agent", { agentId: id, settings: { features } });
+    };
+    const refused = await change({}, { auto_accept: true });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toMatch(/cannot (enable|set) unattended/);
+    expect((await change({}, { auto_accept: false })).isError).toBeFalsy();
+    expect((await change({ auto_accept: true }, { auto_accept: true })).isError).toBeFalsy();
+  });
+
   test("the real claude finds the tools and uses one", async () => {
     const { client, daemon } = await start({ claude: true });
     const { id } = await client.createAgent({ provider: "claude", cwd: daemon.workDir, modeId: "bypassPermissions" });
