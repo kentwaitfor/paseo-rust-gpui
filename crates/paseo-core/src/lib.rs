@@ -1,0 +1,6 @@
+//! The daemon's rules. One module for each domain, and no domain uses another.
+//!
+//! Nothing here opens a socket, a file or a process, or reads the clock. Callers pass in the time.
+
+pub mod access;
+pub mod workspaces;

@@ -1,0 +1,151 @@
+//! Workspaces in the form that clients read.
+
+use paseo_core::workspaces::{ProjectKind, Workspace, WorkspaceKind};
+use paseo_protocol::{
+    CreationSnapshotWorkspace, CreationSnapshotWorkspaceGitRuntime,
+    CreationSnapshotWorkspaceGithubRuntime, CreationSnapshotWorkspaceProjectKind,
+    CreationSnapshotWorkspaceStatus, CreationSnapshotWorkspaceWorkspaceKind,
+    ProjectCheckoutLitePayload, ProjectCheckoutLitePayloadOption,
+    ProjectCheckoutLitePayloadOption2, ProjectPlacementPayload,
+};
+
+use crate::adapters::git;
+use crate::workspaces::Entry;
+
+/// A workspace on its own, as in the answer to opening one.
+pub fn workspace(entry: Entry) -> CreationSnapshotWorkspace {
+    let Entry {
+        workspace,
+        project,
+        git,
+    } = entry;
+    let name = match (
+        &workspace.title,
+        git.as_ref().and_then(|git| git.branch.as_ref()),
+    ) {
+        (None, Some(branch)) => branch.clone(),
+        _ => workspace.name().to_owned(),
+    };
+    let branch = git
+        .as_ref()
+        .and_then(|git| git.branch.clone())
+        .or(workspace.branch.clone());
+    let placement = project.as_ref().map(|project| ProjectPlacementPayload {
+        project_key: project.project_id.clone(),
+        project_name: project.name().into(),
+        workspace_name: Some(Some(workspace.name().into())),
+        checkout: checkout(&workspace),
+    });
+    let project = project.as_ref();
+    CreationSnapshotWorkspace {
+        parent_workspace_id: None,
+        id: workspace.workspace_id,
+        project_id: workspace.project_id,
+        project_display_name: project.map(|project| project.name().into()),
+        project_custom_name: Some(project.and_then(|project| project.custom_name.clone())),
+        project_custom_icon_revision: Some(
+            project.and_then(|project| project.custom_icon_revision.clone()),
+        ),
+        project_root_path: project.map(|project| project.root_path.clone()),
+        workspace_directory: Some(workspace.cwd),
+        setup_status: Some(None),
+        worktree_slug: None,
+        project_kind: project.map(|project| match project.kind {
+            ProjectKind::Git => CreationSnapshotWorkspaceProjectKind::Git,
+            ProjectKind::NonGit => CreationSnapshotWorkspaceProjectKind::NonGit,
+        }),
+        workspace_kind: match workspace.kind {
+            WorkspaceKind::LocalCheckout => CreationSnapshotWorkspaceWorkspaceKind::LocalCheckout,
+            WorkspaceKind::Worktree => CreationSnapshotWorkspaceWorkspaceKind::Worktree,
+            WorkspaceKind::Directory => CreationSnapshotWorkspaceWorkspaceKind::Directory,
+        },
+        name,
+        title: Some(workspace.title),
+        branch: Some(branch),
+        base_branch: Some(workspace.base_branch),
+        pinned_at: Some(workspace.pinned_at),
+        labels: None,
+        metadata: Some(workspace.metadata.into_iter().collect()),
+        internal: None,
+        background: Some(workspace.background),
+        archiving_at: Some(None),
+        status: CreationSnapshotWorkspaceStatus::Done,
+        waiting_on: None,
+        heartbeat_count: None,
+        status_entered_at: Some(None),
+        activity_at: None,
+        created_at: Some(workspace.created_at),
+        updated_at: Some(workspace.updated_at),
+        last_user_message_at: None,
+        diff_stat: Some(None),
+        scripts: Some(vec![]),
+        github_runtime: git.as_ref().map(|_| Some(no_github())),
+        git_runtime: git.map(|git| Some(git_runtime(git))),
+        forge: None,
+        forge_web: None,
+        project: placement,
+        sync_seq: None,
+    }
+}
+
+/// A workspace in a list, which also says what its agents are doing. There are no agents yet.
+pub fn listed(entry: Entry) -> CreationSnapshotWorkspace {
+    let mut described = workspace(entry);
+    described.status_entered_at = Some(described.created_at.clone());
+    described.last_user_message_at = Some(None);
+    described.waiting_on = Some(0);
+    described.heartbeat_count = Some(0);
+    described
+}
+
+fn checkout(workspace: &Workspace) -> ProjectCheckoutLitePayload {
+    let cwd = workspace.cwd.clone();
+    if workspace.kind == WorkspaceKind::Directory {
+        return ProjectCheckoutLitePayload::Option(Box::new(ProjectCheckoutLitePayloadOption {
+            cwd,
+            is_git: Default::default(),
+            current_branch: (),
+            remote_url: (),
+            worktree_root: Some(()),
+            is_paseo_owned_worktree: Default::default(),
+            main_repo_root: (),
+        }));
+    }
+    ProjectCheckoutLitePayload::Option_(Box::new(ProjectCheckoutLitePayloadOption2 {
+        worktree_root: Some(
+            workspace
+                .worktree_root
+                .clone()
+                .unwrap_or_else(|| cwd.clone()),
+        ),
+        cwd,
+        is_git: Default::default(),
+        current_branch: workspace.branch.clone(),
+        remote_url: None,
+        is_paseo_owned_worktree: Default::default(),
+        main_repo_root: Some(workspace.main_repo_root.clone()),
+    }))
+}
+
+fn git_runtime(git: git::State) -> CreationSnapshotWorkspaceGitRuntime {
+    CreationSnapshotWorkspaceGitRuntime {
+        current_branch: Some(git.branch),
+        remote_url: Some(git.remote),
+        is_paseo_owned_worktree: Some(false),
+        is_dirty: Some(Some(git.dirty)),
+        // The distance to the base branch comes with the diff view.
+        ahead_behind: Some(None),
+        ahead_of_origin: Some(git.ahead_behind.map(|(ahead, _)| f64::from(ahead).into())),
+        behind_of_origin: Some(git.ahead_behind.map(|(_, behind)| f64::from(behind).into())),
+    }
+}
+
+/// GitHub is not connected yet, which is what the original says without a GitHub remote.
+fn no_github() -> CreationSnapshotWorkspaceGithubRuntime {
+    CreationSnapshotWorkspaceGithubRuntime {
+        features_enabled: Some(false),
+        pull_request: Some(None),
+        error: Some(None),
+        refreshed_at: None,
+    }
+}

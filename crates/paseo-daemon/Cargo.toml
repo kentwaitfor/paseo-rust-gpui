@@ -1,0 +1,26 @@
+[package]
+name = "paseo-daemon"
+version = "0.1.0"
+description = "The Paseo daemon in Rust: connections, storage and outside programs around paseo-core."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+axum = { version = "0.8.9", features = ["ws"] }
+base64 = "0.23.1"
+bcrypt = "0.19.3"
+futures-util = "0.3.34"
+jiff = "1.1.1"
+paseo-core = { path = "../paseo-core" }
+paseo-protocol = { path = "../paseo-protocol" }
+rand = "0.10.5"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "fs", "process"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["json", "env-filter"] }
+url = "2.5.9"
+uuid = { version = "1.30.0", features = ["v4"] }
