@@ -56,17 +56,26 @@ pub struct ThinkingSettings {
 
 pub fn read(saved: Option<&Value>) -> anyhow::Result<IndexMap<String, ProviderSettings>> {
     let mut providers = IndexMap::new();
-    for (id, saved) in saved.and_then(Value::as_object).into_iter().flatten() {
-        let Some(saved) = modern(saved.clone()) else {
-            tracing::warn!(id, "settings of an older Paseo are left out");
-            continue;
-        };
+    for (id, saved) in modern_all(saved) {
         let settings: ProviderSettings =
             serde_json::from_value(saved).with_context(|| format!("provider \"{id}\""))?;
-        check(id, &settings)?;
-        providers.insert(id.clone(), settings);
+        check(&id, &settings)?;
+        providers.insert(id, settings);
     }
     Ok(providers)
+}
+
+/// The settings of all providers in today's form.
+pub fn modern_all(saved: Option<&Value>) -> Map<String, Value> {
+    let saved = saved.and_then(Value::as_object).into_iter().flatten();
+    let modern = saved.filter_map(|(id, saved)| {
+        let modern = modern(saved.clone());
+        if modern.is_none() {
+            tracing::warn!(id, "settings of an older Paseo are left out");
+        }
+        Some((id.clone(), modern?))
+    });
+    modern.collect()
 }
 
 /// Older settings say in an object how they change the command. `None` if they only add to it,

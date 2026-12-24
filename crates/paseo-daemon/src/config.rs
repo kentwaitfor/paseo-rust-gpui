@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use indexmap::IndexMap;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 pub use self::providers::{ModelSettings, ProviderSettings};
 use crate::adapters::files;
@@ -41,6 +41,14 @@ impl Places {
     }
 }
 
+/// Settings that clients show or use themselves, in the form of `config.json`.
+#[derive(Debug, Clone, Default)]
+pub struct ForClients {
+    pub app: String,
+    pub providers: Map<String, Value>,
+    pub agent_profiles: Option<Value>,
+}
+
 #[derive(Debug)]
 pub struct Config {
     /// The user's own folder, for paths that start with `~`.
@@ -57,6 +65,7 @@ pub struct Config {
     pub desktop: bool,
     /// What the user changed about the providers, and providers of their own.
     pub providers: IndexMap<String, ProviderSettings>,
+    pub for_clients: ForClients,
 }
 
 /// The password that clients need, and where it was set.
@@ -92,7 +101,15 @@ impl Config {
         };
         let providers = providers::read(saved.pointer("/agents/providers"))
             .context("config.json: agents.providers")?;
+        let for_clients = ForClients {
+            app: variable("PASEO_APP_BASE_URL")
+                .or_else(|| text_at(&saved, "/app/baseUrl"))
+                .unwrap_or_else(|| WEB_APP.into()),
+            providers: providers::modern_all(saved.pointer("/agents/providers")),
+            agent_profiles: saved.pointer("/daemon/agentProfiles").cloned(),
+        };
         Ok(Self {
+            for_clients,
             providers,
             user_home,
             home,
