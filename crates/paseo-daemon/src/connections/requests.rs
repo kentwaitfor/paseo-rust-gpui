@@ -117,6 +117,9 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
         Request::AgentTimelineListPromptsRequest(request) => {
             Ok(agent_requests::prompts(daemon, *request).await)
         }
+        Request::AgentTimelineSearchRequest(request) => {
+            Ok(agent_requests::search(daemon, *request).await)
+        }
         Request::AgentBackgroundWorkListRequest(request) => {
             Ok(agent_requests::background_work(daemon, *request).await)
         }

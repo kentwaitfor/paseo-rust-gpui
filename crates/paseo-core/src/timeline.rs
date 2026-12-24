@@ -1,11 +1,13 @@
 //! What happened in an agent's conversation, in order, and how streamed pieces are grouped.
 
+mod finding;
 mod grouping;
 mod history;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+pub use finding::Finder;
 pub use grouping::{Grouping, WINDOW};
 pub use history::{Appended, Entry, History, Metric, Page, Part, Range};
 

@@ -8,7 +8,7 @@ use futures_util::future::BoxFuture;
 use indexmap::IndexMap;
 use paseo_core::agents::{Agent, Config, NoAgent, Plan, title_from};
 use paseo_core::search::Search;
-use paseo_core::timeline::Part;
+use paseo_core::timeline::{Finder, Item, Part};
 use paseo_core::workspaces::{Project, Wishes};
 use paseo_protocol::{
     AgentActiveTurnBehavior, AgentAttachment, AgentBackgroundWorkListRequestMessage,
@@ -17,7 +17,10 @@ use paseo_protocol::{
     AgentPermissionResolvedMessage, AgentPermissionResolvedMessagePayload,
     AgentPermissionResponseMessage, AgentTimelineCursor, AgentTimelineListPromptsRequestMessage,
     AgentTimelineListPromptsResponseMessage, AgentTimelineListPromptsResponseMessagePayload,
-    AgentTimelineListPromptsResponseMessagePayloadPromptsItem, CancelAgentRequestMessage,
+    AgentTimelineListPromptsResponseMessagePayloadPromptsItem, AgentTimelineSearchRequestMessage,
+    AgentTimelineSearchResponseMessage, AgentTimelineSearchResponseMessagePayload,
+    AgentTimelineSearchResponseMessagePayloadLocationsItem as Place,
+    AgentTimelineSearchResponseMessagePayloadLocationsItemRole as Role, CancelAgentRequestMessage,
     CancelAgentResponseMessage, CancelAgentResponseMessagePayload, ClearAgentAttentionMessage,
     ClearAgentAttentionMessageAgentId, ClearAgentAttentionResponseMessage,
     ClearAgentAttentionResponseMessagePayload, ClearAgentAttentionResponseMessagePayloadAgentId,
@@ -831,6 +834,78 @@ pub async fn prompts(
             },
         },
     ))
+}
+
+/// Places in one answer. The client asks for more from the last one.
+const MOST_PLACES: usize = 200;
+
+/// Where somebody's words are in a conversation.
+pub async fn search(
+    daemon: &Daemon,
+    request: AgentTimelineSearchRequestMessage,
+) -> SessionOutboundMessage {
+    let after = request.cursor.unwrap_or(0);
+    // Copied, so that the agent can go on during a long search.
+    let messages = daemon.agents.look(&request.agent_id, |_, history| {
+        let messages = history.entries().iter().filter_map(|entry| {
+            let seq = i64::try_from(entry.seq_end).ok()?;
+            let is_message = matches!(
+                entry.item,
+                Item::UserMessage { .. } | Item::AssistantMessage { .. }
+            );
+            (is_message && seq > after).then(|| (seq, entry.item.clone()))
+        });
+        (history.epoch.clone(), messages.collect::<Vec<_>>())
+    });
+    let found = match (messages.await, Finder::new(&request.query)) {
+        (Ok((epoch, messages)), Some(finder)) => {
+            tokio::task::spawn_blocking(move || (epoch, places(&finder, messages)))
+                .await
+                .map_err(|error| error.to_string())
+        }
+        (Ok((epoch, _)), None) => Ok((epoch, vec![])),
+        (Err(error), _) => Err(error.to_string()),
+    };
+    let ((epoch, mut locations), error) = match found {
+        Ok(found) => (found, None),
+        Err(error) => ((String::new(), vec![]), Some(error)),
+    };
+    let has_more = locations.len() > MOST_PLACES;
+    locations.truncate(MOST_PLACES);
+    let last = locations.last().map(|place| place.seq);
+    SessionOutboundMessage::AgentTimelineSearchResponse(Box::new(
+        AgentTimelineSearchResponseMessage {
+            r#type: Default::default(),
+            payload: AgentTimelineSearchResponseMessagePayload {
+                request_id: request.request_id,
+                agent_id: request.agent_id,
+                epoch,
+                locations,
+                next_cursor: last.filter(|_| has_more),
+                error,
+            },
+        },
+    ))
+}
+
+/// One more than an answer holds, to tell whether there are more.
+fn places(finder: &Finder, messages: Vec<(i64, Item)>) -> Vec<Place> {
+    let places = messages.into_iter().filter_map(|(seq, item)| {
+        let (role, count) = match item {
+            Item::UserMessage { text, .. } => (Role::User, finder.count(&text.replace('\r', ""))),
+            Item::AssistantMessage { text, .. } => {
+                (Role::Assistant, finder.count_shown(&text.replace('\r', "")))
+            }
+            _ => return None,
+        };
+        let count = i64::try_from(count).ok().filter(|&count| count > 0)?;
+        Some(Place {
+            seq,
+            role,
+            count: Some(count),
+        })
+    });
+    places.take(MOST_PLACES + 1).collect()
 }
 
 /// Notes that the user has seen some agents. `None` if the client does not want an answer, and
