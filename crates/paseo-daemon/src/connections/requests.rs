@@ -20,7 +20,8 @@ use super::outbox::Outbox;
 use super::server_info::{self, PASEO_VERSION, session, status};
 use super::{
     Daemon, agent_requests, change_requests, describe, diagnostics, file_requests, import_requests,
-    keeping_requests, provider_requests, queue_requests, settings, voice, workspace_requests,
+    keeping_requests, password_requests, provider_requests, queue_requests, settings, voice,
+    workspace_requests,
 };
 use crate::agents::AgentError;
 use crate::lifecycle::Notice;
@@ -62,6 +63,12 @@ pub async fn answer(daemon: &Arc<Daemon>, request: Request, text: &str, outbox: 
         Request::SetDaemonConfigRequest(request) => {
             let answer = settings::change(daemon, *request).await.map(session);
             let frame = answer.unwrap_or_else(|error| not_done(text, &error));
+            return outbox.frame(frame).await;
+        }
+        Request::DaemonAuthPasswordSetRequest(request) => {
+            let changed = password_requests::change(daemon, *request, outbox).await;
+            let frame = changed.map(session);
+            let frame = frame.unwrap_or_else(|e| failed(text, e.code(), e.to_string()));
             return outbox.frame(frame).await;
         }
         Request::UsageListReportsRequest(request) => Ok(settings::usage(*request)),

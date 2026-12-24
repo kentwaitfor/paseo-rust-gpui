@@ -41,6 +41,8 @@ pub enum Update {
     Settings,
     /// What the providers offer in a folder is not as before.
     Providers(Box<Offer>),
+    /// The daemon has a password now, or has none any more.
+    Password,
     /// A client came or went.
     Clients,
     /// The creation of a workspace or an agent came further.

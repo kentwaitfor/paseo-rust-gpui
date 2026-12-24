@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use super::lists::{self, List};
 use super::provider_requests::{Form, Old};
-use super::server_info::session;
+use super::server_info::{self, session};
 use super::sessions::Session;
 use super::wire;
 use super::{
@@ -504,6 +504,12 @@ impl Outbox {
                 wanted.map(changed).map(session).collect()
             }
             Update::Mark(_) => Vec::new(),
+            Update::Password => {
+                let wanted = self.followers(Event::StatusServerInfo).into_iter();
+                wanted
+                    .map(|id| server_info::message(daemon, &self.session, id))
+                    .collect()
+            }
             Update::Clients => {
                 let wanted = self.wanted().clients.clone();
                 let message = |(subscription_id, programs)| {
@@ -887,7 +893,7 @@ impl Old {
             Event::AgentPermissionRequest
             | Event::AgentPermissionResolved
             | Event::ProvidersSnapshotUpdate => !self.asks_for_events,
-            Event::ActivityLog | Event::StatusDaemonConfigChanged => true,
+            Event::ActivityLog | Event::StatusDaemonConfigChanged | Event::StatusServerInfo => true,
             // The daemon has no other events yet that such clients get unasked.
             _ => false,
         }

@@ -10,7 +10,7 @@ use anyhow::{Context, bail};
 use serde_json::{Value, json};
 
 pub use self::providers::{ModelSettings, ProviderSettings};
-pub use self::settings::Settings;
+pub use self::settings::{Settings, SettingsError};
 use crate::adapters::files;
 
 /// Paseo's web app. A new `config.json` lists it, so that the user can take it out.
