@@ -188,6 +188,14 @@ impl Provider for Configured {
         self.provider.check(&self.options(own.clone()))
     }
 
+    fn takes_tool_servers(&self) -> bool {
+        self.provider.takes_tool_servers()
+    }
+
+    fn takes_instructions(&self) -> bool {
+        self.provider.takes_instructions()
+    }
+
     fn thinking(&self, model: &str) -> Option<Levels> {
         self.provider.thinking(model)
     }

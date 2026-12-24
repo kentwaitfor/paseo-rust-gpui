@@ -89,6 +89,11 @@ impl Provider for Mock {
             })
         })
     }
+
+    /// It does not read them, and neither does Paseo's.
+    fn takes_instructions(&self) -> bool {
+        true
+    }
 }
 
 const CAPABILITIES: Capabilities = Capabilities {

@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use indexmap::IndexMap;
-use paseo_core::agents::{Agent, Config, NoAgent, Plan, Reach, Visibility, title_from};
+use paseo_core::agents::{
+    Agent, Config, NoAgent, Plan, Reach, ToolPolicy, ToolRef, ToolServers, Visibility, title_from,
+};
 use paseo_core::search::{Closeness, Search};
 use paseo_core::timeline::{End, Finder, Item, Part, items_until, retell};
 use paseo_core::workspaces::{Project, Wishes, Workspace};
@@ -46,6 +48,7 @@ use paseo_protocol::{
     WorkspaceCreateRequestSource, WorkspaceCreateResponse, WorkspaceCreateResponsePayload,
     WorkspaceCreationUpdate, WorkspaceCreationUpdatePayload,
 };
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::creations::{FirstMessage, NewAgent, NewWorkspace, Order};
@@ -380,7 +383,6 @@ fn wanted(daemon: &Daemon, filter: &FetchAgentsRequestMessageFilter, agent: &Age
 
 /// Names what a new agent needs and the daemon does not have yet.
 fn check_agent(request: &AgentCreateRequest) -> Result<(), Missing> {
-    let config = &request.config;
     first_missing(&[
         (
             request.output_schema.is_some(),
@@ -396,18 +398,6 @@ fn check_agent(request: &AgentCreateRequest) -> Result<(), Missing> {
             "let an agent start another",
         ),
         (request.auto_archive == Some(true), "archive agents"),
-        (
-            config.system_prompt.is_some(),
-            "set an agent's instructions",
-        ),
-        (
-            config
-                .mcp_servers
-                .as_ref()
-                .is_some_and(|servers| !servers.is_empty()),
-            "give an agent tool servers",
-        ),
-        (config.tool_policy.is_some(), "approve tools in advance"),
     ])
 }
 
@@ -605,6 +595,9 @@ fn new_agent(request: AgentCreateRequest) -> NewAgent {
                 mode: config.mode_id,
                 thinking: config.thinking_option_id,
                 provider_options: options(config.feature_values, config.provider_options),
+                instructions: config.system_prompt.filter(|text| !text.is_empty()),
+                tool_servers: tool_servers(config.mcp_servers),
+                tool_policy: config.tool_policy.and_then(tool_policy),
             },
             visibility: match request.background {
                 Some(true) => Visibility::Background,
@@ -619,6 +612,31 @@ fn new_agent(request: AgentCreateRequest) -> NewAgent {
             words,
         }),
     }
+}
+
+/// The protocol and the daemon have the same form for them.
+pub fn tool_servers<T: Serialize>(servers: Option<IndexMap<String, T>>) -> Option<ToolServers> {
+    let servers = servers?.into_iter().filter_map(|(name, server)| {
+        let server = serde_json::to_value(server).and_then(serde_json::from_value);
+        Some((name, server.ok()?))
+    });
+    Some(servers.collect())
+}
+
+/// See [`tool_servers`]. Paseo removes spaces around the names.
+pub fn tool_policy(policy: impl Serialize) -> Option<ToolPolicy> {
+    let policy = serde_json::to_value(policy).and_then(serde_json::from_value);
+    let mut policy: ToolPolicy = policy.ok()?;
+    for approved in &mut policy.preapproved {
+        match approved {
+            ToolRef::Mcp { server, tool } => {
+                *server = server.trim().into();
+                *tool = tool.trim().into();
+            }
+            ToolRef::Tool { name } => *name = name.trim().into(),
+        }
+    }
+    Some(policy)
 }
 
 fn words(

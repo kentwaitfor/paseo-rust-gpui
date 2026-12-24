@@ -191,6 +191,16 @@ pub trait Provider: Send + Sync {
         Ok(())
     }
 
+    /// Whether an agent can have tool servers of its own.
+    fn takes_tool_servers(&self) -> bool {
+        false
+    }
+
+    /// Whether an agent can have instructions of its own.
+    fn takes_instructions(&self) -> bool {
+        false
+    }
+
     /// How hard a model can think that the user named in the settings. `None` if this is unknown.
     fn thinking(&self, _model: &str) -> Option<Levels> {
         None

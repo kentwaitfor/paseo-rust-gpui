@@ -96,6 +96,12 @@ impl Agents {
         let before = owner.map(|agent| agent.config.clone()).unwrap_or_default();
         let mode = owner.and_then(|agent| agent.session.mode.clone());
         let options = saved_options(&asked.session.metadata);
+        let metadata = |name: &str| asked.session.metadata.get(name).cloned();
+        let servers =
+            metadata("mcpServers").and_then(|servers| serde_json::from_value(servers).ok());
+        let policy = metadata("toolPolicy").and_then(|policy| serde_json::from_value(policy).ok());
+        let instructions =
+            (asked.config.instructions.or(before.instructions)).or_else(|| saved("systemPrompt"));
         let config = Config {
             model: asked
                 .config
@@ -107,6 +113,9 @@ impl Agents {
                 .or_else(|| saved("thinkingOptionId")),
             provider_options: (asked.config.provider_options.or(before.provider_options))
                 .or(options),
+            instructions: instructions.filter(|text| !text.is_empty()),
+            tool_servers: (asked.config.tool_servers.or(before.tool_servers)).or(servers),
+            tool_policy: (asked.config.tool_policy.or(before.tool_policy)).or(policy),
         };
         let cwd = asked.cwd.or_else(|| owner.map(|agent| agent.cwd.clone()));
         let cwd = cwd.or_else(|| saved("cwd")).unwrap_or_default();

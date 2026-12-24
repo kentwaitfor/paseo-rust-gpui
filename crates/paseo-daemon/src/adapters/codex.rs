@@ -8,6 +8,7 @@ mod options;
 mod requests;
 mod server;
 mod setup;
+mod tool_servers;
 
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -15,7 +16,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
     About, Answer, Block, Capabilities, Catalog, Change, Mode, Outcome, Prompt, Saved, Session,
-    patch, written,
+    ToolPolicy, ToolServers, patch, written,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
@@ -88,6 +89,14 @@ impl Provider for Codex {
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(self.converse(opening))
+    }
+
+    fn takes_tool_servers(&self) -> bool {
+        true
+    }
+
+    fn takes_instructions(&self) -> bool {
+        true
     }
 
     fn put_away<'a>(
@@ -222,9 +231,12 @@ impl Codex {
             effort: effort.clone(),
             preset,
             options,
+            tool_servers: config.tool_servers.unwrap_or_default(),
+            tool_policy: config.tool_policy,
         };
 
-        let instructions = Instructions::read(&self.instructions, &server, &cwd).await;
+        let own = config.instructions.unwrap_or_default();
+        let instructions = Instructions::read([&own, &self.instructions], &server, &cwd).await;
 
         let thread = match &resume {
             Some(session) => session.id.clone(),
@@ -241,6 +253,12 @@ impl Codex {
         });
         if let Some(mode) = &mode {
             metadata["modeId"] = mode.as_str().into();
+        }
+        if let Some(policy) = &turn.tool_policy {
+            metadata["toolPolicy"] = json!(policy);
+        }
+        if !own.is_empty() {
+            metadata["systemPrompt"] = own.into();
         }
         instructions.note(&thread, &mut metadata);
         let saved = Saved {
@@ -314,12 +332,15 @@ struct TurnSettings {
     /// `None` leaves the permissions to the user's own Codex settings.
     preset: Option<Preset>,
     options: Map<String, Value>,
+    tool_servers: ToolServers,
+    tool_policy: Option<ToolPolicy>,
 }
 
 impl TurnSettings {
-    /// Adds the user's options for Codex, if there are any.
+    /// Adds the user's options for Codex and the agent's tool servers, if there are any.
     fn configure(&self, params: &mut Value) {
-        let options = setup::for_codex(&self.options);
+        let mut options = setup::for_codex(&self.options);
+        tool_servers::add(&mut options, &self.tool_servers, self.tool_policy.as_ref());
         if !options.is_empty() {
             params["config"] = options.into();
         }

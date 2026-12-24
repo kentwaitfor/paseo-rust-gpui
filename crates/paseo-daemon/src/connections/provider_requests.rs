@@ -203,7 +203,7 @@ async fn draft_commands(
         model,
         mode: draft.mode_id.filter(|mode| !mode.is_empty()),
         thinking: draft.thinking_option_id.filter(|level| !level.is_empty()),
-        provider_options: None,
+        ..Config::default()
     };
     let provider = &draft.provider;
     let cwd = daemon.workspaces.absolute(&draft.cwd);
