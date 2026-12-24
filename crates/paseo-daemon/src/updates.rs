@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use paseo_core::agents::{Agent, Answer, Outcome, Request};
+use paseo_core::agents::{Agent, Answer, Going, Outcome, Request};
 use paseo_core::timeline::{Item, Metric};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -14,6 +14,11 @@ pub enum Update {
         workspace: Option<String>,
     },
     Stream(Box<Stream>),
+    /// What goes on in the background of an agent is not as before.
+    Background {
+        agent: String,
+        items: Vec<Going>,
+    },
     /// The workspace with this id was opened or put away, or its repository changed.
     Workspace(String),
     /// The project with this id is new, not as before, or gone.

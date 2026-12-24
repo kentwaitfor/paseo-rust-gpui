@@ -152,6 +152,15 @@ impl Message {
             client_message_id: id,
         }
     }
+
+    /// The row of a message that began no turn. Nobody can go back to it.
+    fn item_beside_turns(&self) -> Item {
+        Item::UserMessage {
+            text: self.text.clone(),
+            message_id: None,
+            client_message_id: self.fingerprint.is_some().then(|| self.id.clone()),
+        }
+    }
 }
 
 /// A part of a conversation, and the agent at that moment.

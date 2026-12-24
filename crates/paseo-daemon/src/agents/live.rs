@@ -347,6 +347,7 @@ impl Live {
         }
         let mut state = self.state.lock().await;
         state.flush();
+        state.forget_background();
         state.agent.close();
         state.publish_agent();
         self.changed.send_replace(());
@@ -428,6 +429,12 @@ impl Live {
             }
         }
         if when == When::Next {
+            if self.state.lock().await.agent.turn().is_some() {
+                let _lane = self.lane.lock().await;
+                if self.aside(&message).await? {
+                    return Ok(None);
+                }
+            }
             return self.queue(message).await;
         }
         let _lane = self.lane.lock().await;
@@ -439,6 +446,9 @@ impl Live {
             }
             state.agent.turn().map(|turn| turn.id.clone())
         };
+        if self.aside(&message).await? {
+            return Ok(None);
+        }
         if let Some(turn) = running {
             if when == When::Now && self.steer(&turn, &message).await? {
                 let mut state = self.state.lock().await;
@@ -453,6 +463,30 @@ impl Live {
         }
         self.start(vec![message]).await?;
         Ok(None)
+    }
+
+    /// Lets the provider answer a command beside what the agent does. `false` if the message needs
+    /// a turn. Only called with the lane held.
+    async fn aside(self: &Arc<Self>, message: &Message) -> Result<bool, AgentError> {
+        let away = self.state.lock().await.agent.archived_at.is_some();
+        if away || !is_command(&message.text) {
+            return Ok(false);
+        }
+        let handle = self.open().await?;
+        let Some(text) = handle.aside(&message.text).await else {
+            return Ok(false);
+        };
+        {
+            let mut state = self.state.lock().await;
+            state.flush();
+            state.record(message.item_beside_turns(), None);
+            let message_id = None;
+            state.record(Item::AssistantMessage { text, message_id }, None);
+            state.agent.updated_at = now_after(&state.agent.updated_at);
+            state.publish_agent();
+        }
+        self.note_completed(message).await;
+        Ok(true)
     }
 
     async fn steer(&self, turn: &str, message: &Message) -> Result<bool, AgentError> {
@@ -752,6 +786,12 @@ impl Live {
                     state.agent.usage = Some(usage);
                     state.publish_agent();
                 }
+                What::Background(all) => {
+                    let mut state = self.state.lock().await;
+                    if state.agent.works_on(all, &now()) {
+                        state.publish_background();
+                    }
+                }
                 What::Ended(outcome) => self.end(&turn, outcome).await,
                 What::Asked(request) => {
                     let mut state = self.state.lock().await;
@@ -783,6 +823,7 @@ impl Live {
         }
         // The next message opens the conversation again.
         *lock(&self.handle) = None;
+        state.forget_background();
         state.hold(true);
         if let Some(turn) = state.agent.turn().map(|turn| turn.id.clone()) {
             let error = "The provider stopped before it finished".into();
@@ -801,6 +842,13 @@ impl Live {
         state.end(turn, outcome);
         self.changed.send_replace(());
     }
+}
+
+/// Whether a message begins with a slash and a name. `/tmp/build.log` is only a path.
+fn is_command(text: &str) -> bool {
+    let name = text.trim_start().strip_prefix('/');
+    let name = name.and_then(|rest| rest.split(char::is_whitespace).next());
+    name.is_some_and(|name| !name.is_empty() && !name.contains('/'))
 }
 
 /// Saves an agent after each change, until the daemon closes it.
@@ -1033,6 +1081,19 @@ impl State {
             .publish(Update::Agent(Box::new(self.agent.clone())));
     }
 
+    fn publish_background(&self) {
+        let items = self.agent.background().unwrap_or_default().to_vec();
+        let agent = self.agent.id.clone();
+        self.updates.publish(Update::Background { agent, items });
+        self.publish_agent();
+    }
+
+    fn forget_background(&mut self) {
+        if self.agent.stops_background() {
+            self.publish_background();
+        }
+    }
+
     fn publish_queue(&self) {
         self.updates.publish(Update::Queue(self.agent.id.clone()));
     }
@@ -1064,4 +1125,18 @@ fn guidance(running: bool, can_steer: bool) -> String {
          turn ends. {follow_up} The follow-up carries this message ahead of it, so do not send \
          this message again."
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_command;
+
+    #[test]
+    fn a_path_is_no_command() {
+        assert!(is_command("/goal pause"));
+        assert!(is_command(" /compact\nnow"));
+        for text in ["/tmp/build.log", "/", "/ goal", "say /goal", ""] {
+            assert!(!is_command(text), "{text}");
+        }
+    }
 }

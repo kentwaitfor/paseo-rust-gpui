@@ -1,5 +1,6 @@
 //! Agents: what one is, and how it moves between waiting, working and done.
 
+mod background;
 mod catalog;
 mod change;
 mod family;
@@ -13,6 +14,7 @@ use serde_json::{Map, Value};
 
 use crate::timeline::Metric;
 
+pub use background::{Going, Work};
 pub use catalog::{About, Catalog, Command, CommandKind, Earlier, Model, OwnModel, Thinking};
 pub use change::{Change, patch};
 pub use names::{NoAgent, is_full_id, named};
@@ -190,6 +192,7 @@ pub struct Agent {
     requests: Vec<Request>,
     next_turn: bool,
     last_turn: Option<String>,
+    background: Option<Vec<Going>>,
 }
 
 /// The parts of a new agent that are decided before its provider starts.
@@ -256,6 +259,7 @@ impl Agent {
             requests: vec![],
             next_turn: false,
             last_turn: None,
+            background: None,
         }
     }
 
@@ -273,6 +277,7 @@ impl Agent {
         self.turn = None;
         self.next_turn = false;
         self.requests.clear();
+        self.background = None;
     }
 
     /// Takes over the provider's conversation after it was opened again.

@@ -10,8 +10,10 @@ use paseo_core::search::Search;
 use paseo_core::timeline::Part;
 use paseo_core::workspaces::{Project, Wishes};
 use paseo_protocol::{
-    AgentActiveTurnBehavior, AgentCreateRequest, AgentCreateResponse, AgentCreateResponsePayload,
-    AgentCreationUpdate, AgentPermissionResolvedMessage, AgentPermissionResolvedMessagePayload,
+    AgentActiveTurnBehavior, AgentBackgroundWorkListRequestMessage,
+    AgentBackgroundWorkListResponseMessage, AgentBackgroundWorkListResponseMessagePayload,
+    AgentCreateRequest, AgentCreateResponse, AgentCreateResponsePayload, AgentCreationUpdate,
+    AgentPermissionResolvedMessage, AgentPermissionResolvedMessagePayload,
     AgentPermissionResponseMessage, AgentTimelineCursor, AgentTimelineListPromptsRequestMessage,
     AgentTimelineListPromptsResponseMessage, AgentTimelineListPromptsResponseMessagePayload,
     AgentTimelineListPromptsResponseMessagePayloadPromptsItem, CancelAgentRequestMessage,
@@ -646,6 +648,34 @@ pub async fn send(
             },
         },
     )))
+}
+
+/// Lists what goes on in the background of an agent.
+pub async fn background_work(
+    daemon: &Daemon,
+    request: AgentBackgroundWorkListRequestMessage,
+) -> SessionOutboundMessage {
+    let (items, error) = match daemon.agents.get(&request.agent_id).await {
+        Ok(agent) => match agent.background() {
+            Some(items) => (describe_agent::background(items), None),
+            None => (
+                vec![],
+                Some("Background work inventory is unavailable".into()),
+            ),
+        },
+        Err(error) => (vec![], Some(error.to_string())),
+    };
+    SessionOutboundMessage::AgentBackgroundWorkListResponse(Box::new(
+        AgentBackgroundWorkListResponseMessage {
+            r#type: Default::default(),
+            payload: AgentBackgroundWorkListResponseMessagePayload {
+                request_id: request.request_id,
+                agent_id: request.agent_id,
+                items,
+                error,
+            },
+        },
+    ))
 }
 
 /// `None` if the client does not want an answer.

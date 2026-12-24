@@ -1,9 +1,12 @@
 //! Agents and their conversations in the form that clients read.
 
-use paseo_core::agents::{Agent, Capabilities, Mode, Outcome, Reason, Setting, Status, Usage};
+use paseo_core::agents::{
+    Agent, Capabilities, Going, Mode, Outcome, Reason, Setting, Status, Usage,
+};
 use paseo_core::timeline::{Entry, Metric};
 use paseo_protocol::{
-    AgentFeature, AgentMetric, AgentMetricTone, AgentMode, AgentPermissionRequestMessage,
+    AgentBackgroundWorkItem, AgentBackgroundWorkSummary, AgentFeature, AgentMetric,
+    AgentMetricTone, AgentMode, AgentPermissionRequestMessage,
     AgentPermissionRequestMessagePayload, AgentPermissionResolvedMessage,
     AgentPermissionResolvedMessagePayload, AgentSnapshotPayload, AgentSnapshotPayloadActiveTurn,
     AgentSnapshotPayloadAttentionReason, AgentSnapshotPayloadCapabilities,
@@ -20,6 +23,20 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::updates::{News, Stream};
+
+/// What goes on in the background, for a client.
+pub fn background(items: &[Going]) -> Vec<AgentBackgroundWorkItem> {
+    let item = |Going { work, since }: &Going| AgentBackgroundWorkItem {
+        id: work.id.clone(),
+        kind: work.kind.clone(),
+        description: work.description.clone(),
+        command: work.command.clone(),
+        started_at: since.clone(),
+        can_stop: None,
+        stop_token: None,
+    };
+    items.iter().map(item).collect()
+}
 
 pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
     let requests = agent.requests().iter().filter_map(|request| {
@@ -60,9 +77,13 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
             Status::Error => AgentStatus::Error,
             Status::Closed => AgentStatus::Closed,
         },
-        background_work: None,
-        waiting_on: Some(0),
-        local_waiting_on: Some(0),
+        background_work: agent.background().map(|all| AgentBackgroundWorkSummary {
+            count: i64::try_from(all.len()).unwrap_or(i64::MAX),
+            running_count: None,
+            heartbeat_count: None,
+        }),
+        waiting_on: i64::try_from(agent.waits_for()).ok(),
+        local_waiting_on: i64::try_from(agent.waits_for()).ok(),
         active_turn: (!closed).then(|| {
             agent.turn().map(|turn| AgentSnapshotPayloadActiveTurn {
                 turn_id: turn.id.clone(),

@@ -123,6 +123,7 @@ fn urgency(agent: &Agent) -> u8 {
         _ if !agent.requests().is_empty() || reason == Some(Reason::Permission) => 0,
         _ if reason == Some(Reason::Error) => 1,
         Status::Running => 2,
+        _ if agent.waits_for() > 0 => 2,
         Status::Initializing => 3,
         _ => 4,
     }

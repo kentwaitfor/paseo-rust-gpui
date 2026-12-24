@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use paseo_core::agents::Agent;
 use paseo_protocol::{
-    ActivityLogMessage, ActivityLogPayload, ActivityLogPayloadType, AgentUpdateMessage,
+    ActivityLogMessage, ActivityLogPayload, ActivityLogPayloadType,
+    AgentBackgroundWorkUpdateMessage, AgentBackgroundWorkUpdateMessagePayload, AgentUpdateMessage,
     AgentUpdateMessagePayload, AgentUpdateMessagePayloadRemove, AgentUpdateMessagePayloadUpsert,
     CreationSnapshotWorkspace, DaemonFrame, FetchAgentsRequestMessageFilter,
     FetchAgentsResponseMessagePayloadEntriesItem as AgentEntry, ProjectUpdateMessage,
@@ -317,6 +318,23 @@ impl Outbox {
                 workspaces,
             } => self.removed_project(project, workspaces, daemon).await,
             Update::Queue(agent) => self.queue(agent, daemon).await,
+            Update::Background { agent, items } => {
+                let message = |id| {
+                    let payload = AgentBackgroundWorkUpdateMessagePayload {
+                        subscription_id: Some(id),
+                        agent_id: agent.clone(),
+                        items: describe_agent::background(items),
+                    };
+                    let message = AgentBackgroundWorkUpdateMessage {
+                        r#type: Default::default(),
+                        payload,
+                    };
+                    let message = Box::new(message);
+                    session(SessionOutboundMessage::AgentBackgroundWorkUpdate(message))
+                };
+                let followers = self.followers(Event::AgentBackgroundWorkUpdate);
+                followers.into_iter().map(message).collect()
+            }
             Update::Stream(news) => {
                 let wanted = self.wanted();
                 let events = events(news, &wanted.events);
@@ -490,13 +508,16 @@ impl Outbox {
         messages
     }
 
+    /// The subscriptions to an event.
+    fn followers(&self, event: Event) -> Vec<String> {
+        let wanted = self.wanted();
+        let wanted = wanted.events.iter();
+        let wanted = wanted.filter(|(_, events)| events.contains(&event));
+        wanted.map(|(id, _)| id.clone()).collect()
+    }
+
     async fn project(&self, id: &str, daemon: &Daemon) -> Vec<DaemonFrame> {
-        let subscriptions: Vec<_> = {
-            let wanted = self.wanted();
-            let wanted = wanted.events.iter();
-            let wanted = wanted.filter(|(_, events)| events.contains(&Event::ProjectUpdate));
-            wanted.map(|(id, _)| id.clone()).collect()
-        };
+        let subscriptions = self.followers(Event::ProjectUpdate);
         if subscriptions.is_empty() {
             return vec![];
         }

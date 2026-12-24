@@ -5,7 +5,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
     About, Answer, Catalog, Change, Command, Config, Earlier, Outcome, Request, Saved, Session,
-    Setting, Thinking, Usage,
+    Setting, Thinking, Usage, Work,
 };
 use paseo_core::timeline::{Item, Metric};
 use serde_json::{Map, Value};
@@ -47,6 +47,8 @@ pub enum What {
         name: String,
         value: Value,
     },
+    /// Everything that goes on in the background now.
+    Background(Vec<Work>),
     /// The provider waits for the user.
     Asked(Box<Request>),
     /// The answer to a request took effect, or the provider no longer needs one.
@@ -244,6 +246,11 @@ pub trait Handle: Send + Sync {
     /// What a message can begin with. `None` if the provider has no such list.
     fn commands(&self) -> BoxFuture<'_, Result<Option<Vec<Command>>, ProviderError>> {
         Box::pin(async { Ok(None) })
+    }
+
+    /// Answers a command without a turn. `None` if the message needs one.
+    fn aside<'a>(&'a self, _text: &'a str) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async { None })
     }
 
     /// Ends the conversation in good order, so that the provider can save it.
