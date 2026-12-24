@@ -459,6 +459,23 @@ impl Directory {
         Ok(true)
     }
 
+    /// Gives a workspace a better title than the start of its first message, which is `first`. Does
+    /// nothing if the user chose another one.
+    pub async fn name_better(
+        &self,
+        id: &str,
+        title: String,
+        first: Option<&str>,
+        at: &str,
+    ) -> io::Result<()> {
+        let found = self.find(id).await;
+        let now = found.as_ref().map(|entry| entry.workspace.title.as_deref());
+        if now.is_some_and(|now| now.is_none_or(|now| now.is_empty() || Some(now) == first)) {
+            self.rename(id, Some(title), at).await?;
+        }
+        Ok(())
+    }
+
     /// Puts a workspace away. Its folder stays as it is.
     pub async fn archive(&self, id: &str, at: &str) -> io::Result<()> {
         let mut known = self.known.lock().await;

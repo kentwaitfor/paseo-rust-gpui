@@ -181,6 +181,7 @@ impl Codex {
             cwd,
             config,
             resume,
+            passing,
             ..
         } = opening;
         let missing = || ProviderError("Codex is not installed".into());
@@ -241,7 +242,7 @@ impl Codex {
 
         let thread = match &resume {
             Some(session) => session.id.clone(),
-            None => new_thread(&server, &cwd, &turn, &instructions).await?,
+            None => new_thread(&server, &cwd, &turn, &instructions, passing).await?,
         };
         let mut metadata = json!({
             "provider": ID,
@@ -353,8 +354,13 @@ async fn new_thread(
     cwd: &str,
     turn: &TurnSettings,
     instructions: &Instructions,
+    passing: bool,
 ) -> Result<String, ProviderError> {
     let mut params = json!({ "model": turn.model, "cwd": cwd });
+    if passing {
+        // Codex does not save it.
+        params["ephemeral"] = true.into();
+    }
     if let Some(preset) = turn.preset {
         preset.for_thread(&mut params, &turn.options);
     }

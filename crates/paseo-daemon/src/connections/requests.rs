@@ -1,6 +1,7 @@
 //! Answers to requests.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use paseo_protocol::{
     DaemonFrame, DecodeError, FetchWorkspacesRequestMessage, FetchWorkspacesResponseMessage,
@@ -27,7 +28,7 @@ use crate::workspaces::{Filter, OpenError, Query};
 
 /// Answers one request into `outbox`. `text` is the request as it came, for the answer to one
 /// that the daemon cannot do.
-pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outbox) {
+pub async fn answer(daemon: &Arc<Daemon>, request: Request, text: &str, outbox: &Outbox) {
     let answered = match request {
         Request::OpenProjectRequest(request) => Ok(SessionOutboundMessage::OpenProjectResponse(
             Box::new(open_project(daemon, *request, outbox).await),

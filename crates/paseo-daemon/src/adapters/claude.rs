@@ -207,6 +207,7 @@ impl Claude {
             cwd,
             config,
             resume,
+            passing,
             ..
         } = opening;
         // A saved agent goes on in the mode that its user saw.
@@ -267,6 +268,7 @@ impl Claude {
         let talk = Arc::new_cyclic(|own| Talk {
             own: own.clone(),
             cwd,
+            passing,
             launch,
             program: installed.program,
             version,
@@ -296,6 +298,8 @@ impl Claude {
 struct Talk {
     own: Weak<Talk>,
     cwd: String,
+    /// Claude Code does not save the conversation.
+    passing: bool,
     launch: Launch,
     /// The whole path of `claude`.
     program: PathBuf,
@@ -456,6 +460,11 @@ impl Talk {
             }
             flags = setup::flags(&state.config, self.version);
             options["pathToClaudeCodeExecutable"] = json!(self.program);
+            if self.passing {
+                options["persistSession"] = false.into();
+                // The user's hooks are for their own conversations.
+                options["settings"]["disableAllHooks"] = true.into();
+            }
             if !self.disallowed_tools.is_empty() {
                 let mut tools = options["disallowedTools"].as_array().cloned();
                 let more = self.disallowed_tools.iter().map(|tool| json!(tool));

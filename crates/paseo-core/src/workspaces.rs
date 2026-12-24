@@ -2,6 +2,7 @@
 //!
 //! Times are text such as `2026-12-24T04:12:40.123Z`, as Paseo saves them, so they sort as text.
 
+pub mod naming;
 mod older;
 mod remote;
 
