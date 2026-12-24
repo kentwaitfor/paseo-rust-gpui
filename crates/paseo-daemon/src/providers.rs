@@ -31,6 +31,8 @@ pub enum What {
     Began,
     /// The provider can go back to the conversation from now on.
     Saved(Saved),
+    /// There is more to save about the conversation that is open already.
+    Remembered(Saved),
     Item(Item),
     /// The provider has these messages, all together under this name.
     Named {

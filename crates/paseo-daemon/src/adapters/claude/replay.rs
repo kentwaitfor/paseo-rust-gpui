@@ -191,17 +191,23 @@ impl Replay {
 
     fn assistant(&mut self, record: &Value) -> Vec<Item> {
         let content = &record["message"]["content"];
+        let blocks = || content.as_array().into_iter().flatten();
+        let is_tool = |block: &Value| {
+            let kind = block["type"].as_str().unwrap_or_default();
+            kind.to_lowercase().contains("tool")
+        };
+        // Paseo does not name what stands next to a call.
+        let message_id = id(record).filter(|_| !blocks().any(is_tool));
         let answer = |text: &str| {
             let shown = !text.is_empty() && !is_noise(text);
             shown.then(|| Item::AssistantMessage {
                 text: text.into(),
-                message_id: id(record),
+                message_id: message_id.clone(),
             })
         };
         if let Some(text) = content.as_str() {
             return answer(text).into_iter().collect();
         }
-        let blocks = content.as_array().into_iter().flatten();
         let item = |block: &Value| match block["type"].as_str() {
             Some("text") => answer(block["text"].as_str()?),
             Some("thinking") => {
@@ -215,7 +221,7 @@ impl Replay {
             }
             _ => self.tool(block, &Value::Null),
         };
-        blocks.filter_map(item).collect()
+        blocks().filter_map(item).collect()
     }
 
     fn tool(&mut self, block: &Value, result: &Value) -> Option<Item> {
@@ -323,7 +329,7 @@ mod tests {
         assert_eq!(rows[1].item, Item::Reasoning { text: "Hm".into() });
         let yes = Item::AssistantMessage {
             text: "Yes".into(),
-            message_id: Some("a1".into()),
+            message_id: None,
         };
         assert_eq!(rows[2].item, yes);
         let states: Vec<_> = rows[3..5]

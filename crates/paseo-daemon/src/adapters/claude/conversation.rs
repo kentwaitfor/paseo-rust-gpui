@@ -671,18 +671,18 @@ impl Conversation {
             let message_id = None;
             events.push(self.event(What::Item(Item::AssistantMessage { text, message_id })));
         }
-        events.push(self.saved(id));
+        events.push(self.event(What::Saved(self.saved(id))));
     }
 
-    fn saved(&self, id: &str) -> Event {
+    fn saved(&self, id: &str) -> Saved {
         let mut metadata = self.metadata.clone();
         metadata.insert("modeId".into(), self.mode.as_str().into());
         self.instructions.note(id, &mut metadata);
-        self.event(What::Saved(Saved {
+        Saved {
             id: id.into(),
             native_handle: Some(id.into()),
             metadata,
-        }))
+        }
     }
 
     /// What Claude Code starts with, and what to save about it.
@@ -690,7 +690,9 @@ impl Conversation {
         let session = self.session.as_deref();
         let prompt = self.instructions.system_prompt(session);
         let replaced = !prompt["snapshot"].is_null();
-        let saved = session.filter(|_| replaced).map(|id| self.saved(id));
+        let saved = session
+            .filter(|_| replaced)
+            .map(|id| self.event(What::Remembered(self.saved(id))));
         (prompt, saved.into_iter().collect())
     }
 
@@ -1015,8 +1017,10 @@ impl Conversation {
         let mut metadata = Map::from_iter([
             ("provider".to_owned(), ID.into()),
             ("cwd".to_owned(), cwd.into()),
-            ("model".to_owned(), model.into()),
         ]);
+        if !model.is_empty() {
+            metadata.insert("model".into(), model.into());
+        }
         if let Some(thinking) = thinking {
             metadata.insert("thinkingOptionId".into(), thinking.into());
         }

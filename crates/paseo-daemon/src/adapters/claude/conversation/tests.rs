@@ -68,6 +68,7 @@ fn short(events: &[Event]) -> Vec<String> {
         let what = match &event.what {
             What::Began => "began".into(),
             What::Saved(saved) => format!("saved {}", saved.id),
+            What::Remembered(saved) => format!("remembered {}", saved.id),
             What::Item(Item::AssistantMessage { text, .. }) => format!("says {text}"),
             What::Item(Item::UserMessage { text, .. }) => format!("user {text}"),
             What::Named { name, .. } => format!("named {name}"),
