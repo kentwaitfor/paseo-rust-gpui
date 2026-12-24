@@ -95,6 +95,9 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
         Request::AgentDetachRequest(request) => {
             Ok(keeping_requests::detach(daemon, *request).await)
         }
+        Request::FetchWorkspaceRequest(request) => {
+            Ok(workspace_requests::fetch(daemon, *request).await)
+        }
         Request::ArchiveWorkspaceRequest(request) => {
             Ok(workspace_requests::archive(daemon, *request, outbox).await)
         }
