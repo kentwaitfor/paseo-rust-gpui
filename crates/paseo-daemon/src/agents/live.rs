@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, Shared};
 use paseo_core::agents::{
     Agent, Answer, Change, Command, Outcome, Prompt, Reason, Request, Session, Status, Visibility,
     notices, patch,
@@ -45,7 +47,11 @@ pub struct Live {
     follower: StdMutex<Option<JoinHandle<()>>>,
     storage: Arc<Storage>,
     saver: StdMutex<Option<JoinHandle<()>>>,
+    /// Opens the conversation anew. Whoever asks for that meanwhile waits for the same work.
+    refreshing: StdMutex<Option<Refreshing>>,
 }
+
+type Refreshing = Shared<BoxFuture<'static, Result<usize, AgentError>>>;
 
 pub struct State {
     pub agent: Agent,
@@ -104,6 +110,7 @@ impl Live {
             follower: StdMutex::default(),
             storage,
             saver: StdMutex::new(Some(saver)),
+            refreshing: StdMutex::default(),
         }
     }
 
@@ -323,6 +330,19 @@ impl Live {
     /// Opens the conversation anew, and brings the agent back if it is archived. Returns the
     /// number of its rows.
     pub async fn refresh(self: &Arc<Self>) -> Result<usize, AgentError> {
+        let live = Arc::clone(self);
+        let work = async move {
+            let rows = live.refresh_alone().await;
+            *lock(&live.refreshing) = None;
+            rows
+        };
+        let work = lock(&self.refreshing)
+            .get_or_insert_with(|| work.boxed().shared())
+            .clone();
+        work.await
+    }
+
+    async fn refresh_alone(self: &Arc<Self>) -> Result<usize, AgentError> {
         self.cancel("reload").await?;
         let _lane = self.lane.lock().await;
         self.bring_back(|_| {}).await?;
