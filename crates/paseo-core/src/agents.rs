@@ -461,6 +461,32 @@ impl Agent {
         self.attention.take().is_some()
     }
 
+    /// Why the user could look at the agent again. `None` if it works, waits for an answer or asks
+    /// for attention already.
+    pub fn was_read(&self) -> Option<Reason> {
+        let reason = match self.status {
+            Status::Idle | Status::Closed => Reason::Finished,
+            Status::Error => Reason::Error,
+            Status::Initializing | Status::Running => return None,
+        };
+        (self.attention.is_none() && self.requests().is_empty()).then_some(reason)
+    }
+
+    /// Asks the user to look at the agent again. `false` if that makes no sense now.
+    pub fn unread(&mut self, now: &str) -> bool {
+        let Some(reason) = self.was_read() else {
+            return false;
+        };
+        self.attention = Some(Attention {
+            reason,
+            since: now.into(),
+        });
+        if self.status == Status::Closed {
+            self.updated_at = now.into();
+        }
+        true
+    }
+
     /// The model that works for the agent, as the provider reports it.
     pub fn model(&self) -> Option<&str> {
         let model = self.session.model.as_ref().or(self.config.model.as_ref());
@@ -522,6 +548,20 @@ mod tests {
         assert_eq!(agent.attention().map(|a| a.reason), Some(Reason::Finished));
         agent.start("t2".into(), "5").unwrap();
         assert_eq!(agent.attention(), None);
+    }
+
+    #[test]
+    fn only_an_agent_that_rests_and_was_read_becomes_unread() {
+        let mut agent = agent();
+        assert!(agent.unread("3"));
+        assert!(!agent.unread("4"), "it asks for attention already");
+        let expected = Attention {
+            reason: Reason::Finished,
+            since: "3".into(),
+        };
+        assert_eq!(agent.attention(), Some(&expected));
+        agent.start("t".into(), "4").unwrap();
+        assert!(!agent.unread("5"), "it works");
     }
 
     #[test]

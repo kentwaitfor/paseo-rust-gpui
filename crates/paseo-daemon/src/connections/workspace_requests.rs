@@ -1,8 +1,8 @@
 //! Answers to requests that show one workspace, put workspaces away, remove projects, and mark what happened in a
-//! workspace as seen.
+//! workspace as seen or not.
 
 use indexmap::IndexMap;
-use paseo_core::agents::Reason;
+use paseo_core::agents::{Agent, Reason, Visibility};
 use paseo_core::workspaces::Workspace;
 use paseo_protocol::{
     ArchiveWorkspaceRequest, ArchiveWorkspaceResponseMessage,
@@ -15,7 +15,8 @@ use paseo_protocol::{
     WorkspaceArchiveWarningParamsValue, WorkspaceClearAttentionRequest,
     WorkspaceClearAttentionRequestWorkspaceId as Asked, WorkspaceClearAttentionResponse,
     WorkspaceClearAttentionResponsePayload, WorkspaceClearAttentionResponsePayloadResultsItem,
-    WorkspaceClearAttentionResponsePayloadWorkspaceId as Answered,
+    WorkspaceClearAttentionResponsePayloadWorkspaceId as Answered, WorkspaceMarkUnreadRequest,
+    WorkspaceMarkUnreadResponse, WorkspaceMarkUnreadResponsePayload,
 };
 
 use super::Daemon;
@@ -269,6 +270,53 @@ pub async fn seen(daemon: &Daemon, request: WorkspaceClearAttentionRequest) -> A
         r#type: Default::default(),
         payload,
     }))
+}
+
+/// The user wants to look at this workspace again.
+pub async fn unread(daemon: &Daemon, request: WorkspaceMarkUnreadRequest) -> Answer {
+    let marked = mark(daemon, &request.workspace_id).await;
+    let (marked_agent_id, error) = match marked {
+        Ok(agent) => (Some(agent), None),
+        Err(error) => (None, Some(error)),
+    };
+    let payload = WorkspaceMarkUnreadResponsePayload {
+        request_id: request.request_id,
+        workspace_id: request.workspace_id,
+        marked_agent_id,
+        success: error.is_none(),
+        error,
+    };
+    Answer::WorkspaceMarkUnreadResponse(Box::new(WorkspaceMarkUnreadResponse {
+        r#type: Default::default(),
+        payload,
+    }))
+}
+
+/// Marks the newest agent that the user started here and has read.
+async fn mark(daemon: &Daemon, workspace: &str) -> Result<String, String> {
+    let entry = daemon.workspaces.find(workspace).await;
+    if entry.is_none_or(|entry| entry.workspace.archived_at.is_some()) {
+        return Err(ArchiveError::Unknown(workspace.into()).to_string());
+    }
+    let mut here = daemon.agents.all(true).await;
+    here.retain(|agent| agent.workspace_id.as_deref() == Some(workspace));
+    let helps = |agent: &Agent| {
+        let parent = agent.parent();
+        parent.is_some_and(|parent| here.iter().any(|other| other.id == parent))
+    };
+    let candidate = here.iter().find(|agent| {
+        agent.archived_at.is_none()
+            && agent.visibility == Visibility::Shown
+            && !helps(agent)
+            && agent.was_read().is_some()
+    });
+    let Some(agent) = candidate else {
+        let error = format!("Workspace has no read agent to mark unread: {workspace}");
+        return Err(error);
+    };
+    let marked = daemon.agents.unread(&agent.id).await;
+    marked.map_err(|error| error.to_string())?;
+    Ok(agent.id.clone())
 }
 
 async fn see(daemon: &Daemon, workspace: &str) -> Result<Vec<String>, String> {
