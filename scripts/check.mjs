@@ -1,0 +1,251 @@
+#!/usr/bin/env node
+// Runs the port's checks, on the Mac and on GitHub alike. docs/checks.md explains when each runs.
+//
+//   node scripts/check.mjs                 what changed since main, uncommitted work included
+//   node scripts/check.mjs all             everything
+//   --base <commit>    compare with this commit instead of main
+//   --only <names>     run only these checks, separated by commas
+//   --seed <number>    also try this set of random messages in wire-schema
+//   --list             name the checks without running them
+
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { availableParallelism } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const RUST = /^(Cargo\.(toml|lock)|rust-toolchain\.toml|\.cargo\/.*|crates\/.*)$/;
+/** A change to any of these can affect every crate. */
+const EVERY_CRATE = /^(Cargo\.(toml|lock)|rust-toolchain\.toml|\.cargo\/.*|parity\/captures\/.*)$/;
+/** A change to the checks themselves runs all of them. */
+const CHECKS = /^(scripts\/.*|\.github\/(workflows|actions)\/.*)$/;
+const PARITY = /^parity\/(src|captures)\/|^parity\/[^/]+\.json$/;
+
+/**
+ * Each check names the folder or file it needs, the changed files that call for it, and its
+ * commands. `system` limits a check to one operating system.
+ */
+export const CHECKS_IN_ORDER = [
+  {
+    name: "check-script",
+    needs: "scripts/check.test.mjs",
+    when: CHECKS,
+    commands: () => [["node", "--test", "scripts/check.test.mjs", "scripts/private-details.test.mjs"]],
+  },
+  {
+    name: "private-details",
+    needs: "scripts/private-details.mjs",
+    when: () => true,
+    commands: () => [["node", "scripts/private-details.mjs"]],
+  },
+  {
+    name: "format",
+    needs: "Cargo.toml",
+    when: RUST,
+    commands: () => [["cargo", "fmt", "--all", "--check"]],
+  },
+  {
+    name: "lint",
+    needs: "Cargo.toml",
+    when: RUST,
+    commands: ({ crates }) => [
+      ["cargo", "clippy", "--locked", ...crates, "--all-targets", "--", "-D", "warnings"],
+    ],
+  },
+  {
+    name: "test",
+    needs: "Cargo.toml",
+    when: (file) => RUST.test(file) || EVERY_CRATE.test(file),
+    commands: ({ crates }) => [["cargo", "test", "--locked", ...crates]],
+  },
+  {
+    name: "wire-schema",
+    needs: "tools/protocol-gen/package.json",
+    when: /^(Cargo\.(toml|lock)|rust-toolchain\.toml|crates\/paseo-protocol\/.*|tools\/protocol-gen\/.*)$/,
+    folder: "tools/protocol-gen",
+    commands: ({ seed }) => [
+      ["npm", "ci", "--no-audit", "--no-fund"],
+      ["npm", "run", "typecheck"],
+      // Without a seed it makes its own fixed sets, which hold past faults. A seed adds one more set.
+      ["npm", "run", "compare"],
+      ...(seed ? [["npm", "run", "compare", "--", "--seed", seed]] : []),
+    ],
+  },
+  {
+    // Tests both systems' recordings wherever it runs, so one system is enough.
+    name: "comparison-tool",
+    needs: "parity/package.json",
+    when: PARITY,
+    system: "linux",
+    folder: "parity",
+    commands: () => [
+      ["npm", "ci", "--no-audit", "--no-fund"],
+      ["npm", "run", "typecheck"],
+      ["node", "--test", "src/checker.test.ts", "src/screens/*.test.ts"],
+    ],
+  },
+  {
+    // The original daemon against its own recordings and the process contract.
+    name: "original-daemon",
+    needs: "parity/package.json",
+    when: PARITY,
+    folder: "parity",
+    commands: () => [
+      ["npm", "ci", "--no-audit", "--no-fund"],
+      ["npm", "run", "check"],
+      ["node", "--test", "src/process.test.ts", "src/commands.test.ts"],
+    ],
+  },
+];
+
+const matches = (when, file) => (typeof when === "function" ? when(file) : when.test(file));
+
+/** Picks the checks for the changed files. `null` means everything changed. */
+export function choose(changed, { system = process.platform, exists = () => true, only } = {}) {
+  const everything = changed === null || changed.some((file) => CHECKS.test(file));
+  return CHECKS_IN_ORDER.filter(
+    (check) =>
+      exists(check.needs) &&
+      (!check.system || check.system === system) &&
+      (!only || only.includes(check.name)) &&
+      (everything || changed.some((file) => matches(check.when, file))),
+  );
+}
+
+/**
+ * The Cargo options for the crates that changed and all crates that depend on them. `packages`
+ * gives each crate's name, its folder and the names of the workspace crates it uses.
+ */
+export function crateOptions(changed, packages) {
+  if (changed === null || changed.some((file) => EVERY_CRATE.test(file) || CHECKS.test(file))) {
+    return ["--workspace"];
+  }
+  const chosen = new Set();
+  for (const file of changed.filter((name) => name.startsWith("crates/"))) {
+    const owner = packages.find(({ folder }) => file.startsWith(`${folder}/`));
+    // A file of a crate that is gone, or of none: be safe.
+    if (!owner) return ["--workspace"];
+    chosen.add(owner.name);
+  }
+  for (let before = -1; before !== chosen.size; ) {
+    before = chosen.size;
+    for (const { name, uses } of packages) {
+      if (uses.some((used) => chosen.has(used))) chosen.add(name);
+    }
+  }
+  return chosen.size === 0 ? ["--workspace"] : [...chosen].sort().flatMap((name) => ["-p", name]);
+}
+
+function output(command, args) {
+  const run = spawnSync(command, args, { cwd: ROOT, encoding: "utf8", maxBuffer: 2 ** 28 });
+  return run.status === 0 ? run.stdout : null;
+}
+
+/** The changed files, or `null` when the base is unknown here and everything has to run. */
+function changedSince(base) {
+  const start = output("git", ["merge-base", base, "HEAD"])?.trim();
+  if (!start) return null;
+  // Without renames, a moved file counts at both its old and its new place.
+  const changed = output("git", ["diff", "--name-only", "--no-renames", "-z", start]);
+  const added = output("git", ["ls-files", "--others", "--exclude-standard", "-z"]);
+  if (changed === null || added === null) return null;
+  return `${changed}${added}`.split("\0").filter(Boolean);
+}
+
+function workspacePackages() {
+  const json = output("cargo", ["metadata", "--no-deps", "--format-version", "1", "--locked"]);
+  if (json === null) throw new Error("cargo metadata failed. Is Cargo.lock up to date?");
+  const { packages, workspace_root: root } = JSON.parse(json);
+  const names = new Set(packages.map(({ name }) => name));
+  return packages.map(({ name, manifest_path: manifest, dependencies }) => ({
+    name,
+    folder: path.relative(root, path.dirname(manifest)),
+    uses: dependencies.map((dependency) => dependency.name).filter((used) => names.has(used)),
+  }));
+}
+
+/** Runs one command. `held` collects its output instead of showing it. */
+function run([command, ...args], folder, held) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { cwd: folder, stdio: held ? ["ignore", "pipe", "pipe"] : "inherit" });
+    child.stdout?.on("data", (data) => held.push(data));
+    child.stderr?.on("data", (data) => held.push(data));
+    child.on("error", (error) => resolve(error.message));
+    child.on("close", (code, signal) => resolve(code === 0 ? undefined : `${command} ended with ${signal ?? code}`));
+  });
+}
+
+/** Side by side, each check's output is shown in one piece when it ends. */
+async function runCheck(check, context, sideBySide) {
+  const started = Date.now();
+  const held = sideBySide ? [] : undefined;
+  const say = (line) => (held ? held.push(Buffer.from(`${line}\n`)) : console.log(line));
+  if (held) console.log(`Started ${check.name}`);
+  let failed;
+  for (const command of check.commands(context)) {
+    say(`\n== ${check.name}: ${command.join(" ")}`);
+    failed = await run(command, path.join(ROOT, check.folder ?? "."), held);
+    if (failed) break;
+  }
+  if (held) process.stdout.write(Buffer.concat(held));
+  return { name: check.name, failed, seconds: Math.round((Date.now() - started) / 1000) };
+}
+
+async function main() {
+  const { values: options, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      base: { type: "string", default: "origin/main" },
+      only: { type: "string" },
+      seed: { type: "string" },
+      list: { type: "boolean", default: false },
+    },
+  });
+  const level = positionals[0] ?? "changed";
+  if (!["changed", "all"].includes(level) || positionals.length > 1) {
+    throw new Error("Usage: node scripts/check.mjs [changed|all] [--base commit] [--only names] [--seed number] [--list]");
+  }
+  const only = options.only?.split(",");
+  const unknown = only?.filter((name) => !CHECKS_IN_ORDER.some((check) => check.name === name));
+  if (unknown?.length) throw new Error(`No such check: ${unknown.join(", ")}`);
+
+  const changed = level === "all" ? null : changedSince(options.base);
+  if (level === "changed" && changed === null) console.log(`${options.base} is not known here, so everything runs.`);
+  const chosen = choose(changed, { only, exists: (name) => existsSync(path.join(ROOT, name)) });
+  if (chosen.length === 0) {
+    console.log("Nothing that changed needs a check.");
+    return;
+  }
+  const crates = chosen.some(({ name }) => name === "lint" || name === "test")
+    ? crateOptions(changed, changed === null ? [] : workspacePackages())
+    : [];
+  console.log(`Checks: ${chosen.map(({ name }) => name).join(", ")}`);
+  if (options.list) return;
+
+  // Checks in one lane share a build or an install, so they take turns. A small machine runs one
+  // lane at a time, because the daemon checks have time limits.
+  const lanes = Object.values(Object.groupBy(chosen, ({ folder }) => (folder === "parity" ? "parity" : "rust")));
+  const sideBySide = lanes.length > 1 && availableParallelism() >= 8;
+  const results = [];
+  const runLane = async (lane) => {
+    for (const check of lane) results.push(await runCheck(check, { crates, seed: options.seed }, sideBySide));
+  };
+  if (sideBySide) await Promise.all(lanes.map(runLane));
+  else for (const lane of lanes) await runLane(lane);
+  console.log();
+  for (const { name, failed, seconds } of results) {
+    console.log(`${failed ? "FAIL" : "ok  "} ${name} (${seconds} s)${failed ? `: ${failed}` : ""}`);
+  }
+  if (results.some(({ failed }) => failed)) process.exitCode = 1;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  try {
+    await main();
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 2;
+  }
+}

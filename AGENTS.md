@@ -1,0 +1,38 @@
+# Rules for coding agents
+
+Read [docs/port-plan.md](docs/port-plan.md) for the plan, [docs/test-design.md](docs/test-design.md) for how the port
+is compared with the original, and [docs/findings.md](docs/findings.md) for what the trials showed.
+
+## What you may not do without the maintainer's agreement
+
+- Change the recordings in `parity/captures`, the masking rules, the comparison tests or `docs/scope`.
+- Merge, or push to `main`. Every merge is a squash merge.
+- Run a live AI provider. It uses somebody's plan or money.
+- Weaken, skip or delete a test or a check.
+
+## The user's own Paseo
+
+It may be running on the same machine. Never write to `~/.paseo`, stop its daemon, or use port 6767. The port's own
+home is `~/.paseo-rust`, at `127.0.0.1:6869`. Tests use temporary folders and ports of their own.
+
+## Code
+
+- Split the work by domain. A domain does not depend on another one, on GPUI, or on any vendor or storage.
+- Add a port only where there are two or more real implementations, or where a test needs a stand-in.
+- Match Paseo 0.22.4 first, faults included. Improve in a separate, later change.
+- Never edit `crates/paseo-protocol/src/generated` by hand. Use `tools/protocol-gen`.
+- Do not copy code from Zed's GPL crates. Record adapted code in `THIRD_PARTY_NOTICES.md`.
+
+## Providers
+
+- Start the vendor's unmodified program and let it handle sign-in. Never read, store or reuse its tokens.
+- Use only what the vendor allows. If Paseo's way breaks a vendor's terms, leave the feature out and record it in the
+  scope list, with the maintainer's agreement.
+- Do not copy Paseo's removal of the marker that says the Agent SDK started `claude`.
+
+## Before you say it is done
+
+Run `node scripts/check.mjs`. New checks go in `CHECKS_IN_ORDER` in that file, not in a workflow.
+
+This repository is written for the public. Leave out names, home folders, email addresses, keys, private links and
+notes about somebody's accounts or machine.

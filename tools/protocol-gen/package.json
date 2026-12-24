@@ -1,0 +1,14 @@
+{
+  "name": "protocol-gen",
+  "private": true,
+  "type": "module",
+  "description": "Generates the Rust message types from the published Paseo protocol package.",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "generate": "node src/cli.ts",
+    "compare": "node src/differential.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": { "@getpaseo/protocol": "0.22.4", "zod": "4.6.7" },
+  "devDependencies": { "@types/node": "22.18.0", "typescript": "5.9.2" }
+}

@@ -1,0 +1,43 @@
+name: Set up
+description: Installs Rust and Node, and restores the build cache that main or a nightly run saved.
+inputs:
+  rust:
+    description: Rust version. A rust-toolchain.toml in the repository wins over it.
+    default: "1.100.1"
+outputs:
+  cache-key:
+    description: Key under which a run on main may save the cache
+    value: ${{ steps.key.outputs.key }}
+  cache-hit:
+    description: "'true' when this exact cache exists already"
+    value: ${{ steps.cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "24"
+        package-manager-cache: false
+    - shell: bash
+      env:
+        RUST: ${{ inputs.rust }}
+      run: |
+        rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt
+        rustup default "$RUST"
+    - id: key
+      shell: bash
+      env:
+        LOCKS: ${{ hashFiles('Cargo.lock', 'parity/package-lock.json', 'tools/*/package-lock.json') }}
+      run: |
+        prefix="build-$RUNNER_OS-$RUNNER_ARCH-$(rustc --version | cut -d' ' -f2)-"
+        echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+        echo "key=$prefix${LOCKS:-none}" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.npm
+          target
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: ${{ steps.key.outputs.prefix }}

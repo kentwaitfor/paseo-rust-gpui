@@ -1,0 +1,59 @@
+# Checks
+
+Each place tests something the others don't.
+
+| Place | What runs |
+| --- | --- |
+| Your machine, before opening a pull request | `node scripts/check.mjs`: the checks that the changed files call for |
+| Pull request, on Linux | The same script. Drafts wait until they are marked ready, and a new push cancels the old run |
+| `main`, after a merge | Nothing, if a pull request run passed on exactly the same files. Otherwise the same as a pull request |
+| Every night at 03:17 in Japan, if `main` changed since the last good run | Every check on Linux x86-64, and the Rust tests on Linux arm64 |
+
+Run the script yourself before opening a pull request. There is no Git hook, so unfinished work can be pushed
+without waiting.
+
+```sh
+node scripts/check.mjs                 # what changed since origin/main, uncommitted work included
+node scripts/check.mjs --list          # only name the checks
+node scripts/check.mjs all             # everything
+node scripts/check.mjs --only test     # one of them
+```
+
+On a machine with eight or more cores, the Rust checks and the `parity` checks run side by side.
+
+It needs Node 22.18 or later and Rust. `git fetch origin main` first, so that it compares with the current `main`.
+
+## How it decides
+
+- `CHECKS_IN_ORDER` in `scripts/check.mjs` says which files call for which check. **Add new checks there**, not
+  in a workflow, so that every machine and GitHub stay the same.
+- A changed crate also tests the crates that depend on it. A change to `Cargo.lock`, `Cargo.toml` or the
+  recordings tests all of them. A change to `scripts`, the workflows or the actions runs every check.
+- `private-details` always runs. It fails on home folder paths, private Claude links, email addresses and
+  common kinds of keys. If it finds a made-up test value, change the value so that it is plainly fake.
+- The comparison tool's own tests run on Linux only, because they read both systems' recordings anyway.
+
+## When the nightly run fails
+
+It opens an issue named "Nightly checks are failing", assigned to the repository's owner, with the failed parts and what was
+merged since the last good run. The next good run closes it. Fix or undo the cause before merging unrelated work.
+
+GitHub can drop a scheduled run, so a merge starts one if the last is over three days old. It can also be started
+by hand from the repository's Actions page.
+
+## How `main` knows what was tested
+
+A squash merge makes a new commit, but Git gives identical files the same tree ID. A run that passes saves an
+artifact named `passed-<tree ID>` for 30 days, and later runs look for it. Only
+artifacts from this repository's own branches count, because a pull request from a fork can change the workflow
+and save anything under that name.
+
+## Pull requests from forks
+
+Their runs get a read-only token and no secrets, and a maintainer has to approve each run. Read the changes to
+`.github` and `scripts` before approving one. Never use `pull_request_target`, and never attach a personal
+machine as a runner.
+
+## Not on GitHub
+
+Speed measurements, screenshots, live provider runs and a real iPhone. They need a Mac, a phone or an account.

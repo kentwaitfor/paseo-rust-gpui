@@ -1,0 +1,4091 @@
+{
+ "channels": {
+  "client": [
+   {
+    "open": null,
+    "by": "client",
+    "on": "connection 1"
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "hello",
+     "clientId": "parity-client",
+     "clientType": "cli",
+     "protocolVersion": 1,
+     "capabilities": {
+      "agent_active_turn_behaviors": true,
+      "terminal_chunked_replay": true,
+      "binary_chunking_v1": true,
+      "hello_rejection": true,
+      "evolvable_hello_rejection": true,
+      "owned_subscriptions": true,
+      "all_providers": true,
+      "selective_agent_timeline": true,
+      "reasoning_merge_enum": true,
+      "custom_mode_icons": true,
+      "terminal_reflowable_snapshot": true,
+      "provider_subagents": true,
+      "projected_subagent_timeline": true,
+      "project_updates": true,
+      "compact_provider_snapshots": true,
+      "provider_snapshot_references": true,
+      "timeline_replacement_invalidation": true,
+      "timeline_rewind_operations": true,
+      "timeline_notifications": true,
+      "plugin_timeline_items": true,
+      "timeline_provider_switches": true,
+      "workspace_setup_blocked": true,
+      "workspace_setup_observation": true,
+      "plugin_binary_payloads": true,
+      "background_agents": true,
+      "explicit_event_subscriptions": true,
+      "workspace_waiting_status": true
+     },
+     "appVersion": "0.22.4"
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "fetch_agents_request",
+      "requestId": "<id 1>",
+      "subscribe": {}
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "open_project_request",
+      "cwd": "<root>/repo",
+      "requestId": "<id 2>"
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent.create.request",
+      "idempotencyKey": "<id 3>",
+      "config": {
+       "provider": "mock",
+       "cwd": "<root>/repo",
+       "modeId": "load-test",
+       "model": "e2e-fast-stream",
+       "title": "Parity agent"
+      },
+      "workspaceId": "<id 4>",
+      "labels": {},
+      "requestId": "<id 5>",
+      "subscribe": true
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent.timeline.set_subscription.request",
+      "agentIds": [
+       "<id 6>"
+      ],
+      "requestId": "<id 7>"
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "send_agent_message_request",
+      "requestId": "<id 8>",
+      "agentId": "<id 6>",
+      "text": "Emit a synthetic plan approval",
+      "messageId": "<id 9>"
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "wait_for_finish_request",
+      "requestId": "<id 10>",
+      "agentId": "<id 6>",
+      "timeoutMs": 20000
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_permission_response",
+      "agentId": "<id 6>",
+      "requestId": "mock-plan-<id 11>",
+      "response": {
+       "behavior": "allow"
+      }
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "wait_for_finish_request",
+      "requestId": "<id 12>",
+      "agentId": "<id 6>",
+      "timeoutMs": 20000
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "fetch_agent_timeline_request",
+      "agentId": "<id 6>",
+      "requestId": "<id 13>"
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent.create.request",
+      "idempotencyKey": "<id 14>",
+      "config": {
+       "provider": "mock",
+       "cwd": "<root>/repo",
+       "modeId": "load-test",
+       "model": "e2e-fast-stream",
+       "title": "Parity agent"
+      },
+      "workspaceId": "<id 4>",
+      "labels": {},
+      "requestId": "<id 15>",
+      "subscribe": true
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent.timeline.set_subscription.request",
+      "agentIds": [
+       "<id 16>"
+      ],
+      "requestId": "<id 17>"
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "send_agent_message_request",
+      "requestId": "<id 18>",
+      "agentId": "<id 16>",
+      "text": "Emit a synthetic plan approval",
+      "messageId": "<id 19>"
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "wait_for_finish_request",
+      "requestId": "<id 20>",
+      "agentId": "<id 16>",
+      "timeoutMs": 20000
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_permission_response",
+      "agentId": "<id 16>",
+      "requestId": "mock-plan-<id 21>",
+      "response": {
+       "behavior": "deny"
+      }
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "wait_for_finish_request",
+      "requestId": "<id 22>",
+      "agentId": "<id 16>",
+      "timeoutMs": 20000
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "fetch_agent_timeline_request",
+      "agentId": "<id 16>",
+      "requestId": "<id 23>"
+     }
+    }
+   }
+  ],
+  "reply <id 1>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "fetch_agents_response",
+      "payload": {
+       "requestId": "<id 1>",
+       "subscriptionId": "<id 24>",
+       "entries": [],
+       "pageInfo": {
+        "nextCursor": null,
+        "prevCursor": null,
+        "hasMore": false,
+        "totalCount": 0
+       }
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 2>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "open_project_response",
+      "payload": {
+       "requestId": "<id 2>",
+       "workspace": {
+        "id": "<id 4>",
+        "projectId": "<id 25>",
+        "projectDisplayName": "repo",
+        "projectCustomName": null,
+        "projectCustomIconRevision": null,
+        "projectRootPath": "<root>/repo",
+        "projectKind": "git",
+        "workspaceDirectory": "<root>/repo",
+        "setupStatus": null,
+        "workspaceKind": "local_checkout",
+        "name": "main",
+        "title": null,
+        "pinnedAt": null,
+        "metadata": {},
+        "background": false,
+        "archivingAt": null,
+        "status": "done",
+        "statusEnteredAt": null,
+        "activityAt": null,
+        "createdAt": "<time>",
+        "diffStat": null,
+        "scripts": [],
+        "branch": "main",
+        "baseBranch": null,
+        "updatedAt": "<time>",
+        "project": {
+         "projectKey": "<id 25>",
+         "projectName": "repo",
+         "workspaceName": "main",
+         "checkout": {
+          "cwd": "<root>/repo",
+          "currentBranch": "main",
+          "remoteUrl": null,
+          "worktreeRoot": "<root>/repo",
+          "isGit": true,
+          "isPaseoOwnedWorktree": false,
+          "mainRepoRoot": null
+         }
+        }
+       },
+       "error": null
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 5>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent.create.response",
+      "payload": {
+       "requestId": "<id 5>",
+       "agent": {
+        "id": "<id 6>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": null,
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 27>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "error": null,
+       "creation": {
+        "kind": "agent",
+        "idempotencyKey": "<id 3>",
+        "revision": 2,
+        "phase": "completed",
+        "error": null,
+        "workspaceId": "<id 4>",
+        "agentId": "<id 6>",
+        "agent": {
+         "id": "<id 6>",
+         "provider": "mock",
+         "cwd": "<root>/repo",
+         "workspaceId": "<id 4>",
+         "model": "e2e-fast-stream",
+         "thinkingOptionId": null,
+         "effectiveThinkingOptionId": null,
+         "runtimeInfo": {
+          "provider": "mock",
+          "sessionId": "<id 26>",
+          "model": "e2e-fast-stream",
+          "modeId": "load-test"
+         },
+         "createdAt": "<time>",
+         "updatedAt": "<time>",
+         "lastUserMessageAt": null,
+         "status": "idle",
+         "activeTurn": null,
+         "capabilities": {
+          "supportsStreaming": true,
+          "supportsSessionPersistence": true,
+          "supportsSessionListing": true,
+          "supportsDynamicModes": false,
+          "supportsMcpServers": false,
+          "supportsReasoningStream": true,
+          "supportsToolInvocations": true,
+          "supportsRewindConversation": true,
+          "supportsRewindFiles": true,
+          "supportsRewindBoth": true
+         },
+         "currentModeId": "load-test",
+         "availableModes": [
+          {
+           "id": "load-test",
+           "label": "Load Test",
+           "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+           "icon": "ShieldOff",
+           "colorTier": "dangerous",
+           "permissionTier": "dangerous"
+          },
+          {
+           "id": "approval-test",
+           "label": "Approval Test",
+           "description": "Alternate development-only permission mode for preference tests",
+           "icon": "ShieldCheck",
+           "colorTier": "safe",
+           "permissionTier": "safe"
+          }
+         ],
+         "features": [],
+         "options": {},
+         "controls": [],
+         "pendingPermissions": [],
+         "persistence": {
+          "provider": "mock",
+          "sessionId": "<id 26>",
+          "metadata": {
+           "model": "e2e-fast-stream",
+           "modeId": "load-test",
+           "cwd": "<root>/repo"
+          }
+         },
+         "title": "Parity agent",
+         "labels": {},
+         "metadata": {},
+         "archivedAt": null,
+         "usageScopeKey": "<id 27>:e2e-fast-stream",
+         "requiresAttention": false,
+         "attentionReason": null,
+         "attentionTimestamp": null,
+         "waitingOn": 0,
+         "localWaitingOn": 0
+        }
+       }
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 7>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent.timeline.set_subscription.response",
+      "payload": {
+       "agentIds": [
+        "<id 6>"
+       ],
+       "requestId": "<id 7>",
+       "subscriptionId": "<id 28>"
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 8>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "send_agent_message_response",
+      "payload": {
+       "requestId": "<id 8>",
+       "agentId": "<id 6>",
+       "accepted": true,
+       "error": null
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 10>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "wait_for_finish_response",
+      "payload": {
+       "requestId": "<id 10>",
+       "status": "permission",
+       "final": {
+        "id": "<id 6>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": "<time>",
+        "status": "running",
+        "activeTurn": {
+         "turnId": "<id 11>",
+         "startedAt": "<time>"
+        },
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [
+         {
+          "id": "mock-plan-<id 11>",
+          "provider": "mock",
+          "name": "MockPlanApproval",
+          "kind": "plan",
+          "title": "Plan",
+          "description": "Review the proposed plan before implementation starts.",
+          "input": {
+           "plan": "1. Add the (c) README note.\n2. Run --name=\"my repo\".\n3. Verify ---buzz in the diff."
+          },
+          "actions": [
+           {
+            "id": "implement",
+            "label": "Implement",
+            "behavior": "allow",
+            "variant": "primary",
+            "intent": "implement"
+           },
+           {
+            "id": "dismiss",
+            "label": "Dismiss",
+            "behavior": "deny",
+            "variant": "secondary",
+            "intent": "dismiss"
+           }
+          ],
+          "metadata": {
+           "source": "mock_plan_approval"
+          }
+         }
+        ],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 27>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "error": null,
+       "lastMessage": null
+      }
+     }
+    }
+   }
+  ],
+  "reply mock-plan-<id 11>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_permission_resolved",
+      "payload": {
+       "agentId": "<id 6>",
+       "requestId": "mock-plan-<id 11>",
+       "resolution": {
+        "behavior": "allow"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 12>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "wait_for_finish_response",
+      "payload": {
+       "requestId": "<id 12>",
+       "status": "idle",
+       "final": {
+        "id": "<id 6>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": "<time>",
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 27>:e2e-fast-stream",
+        "lastUsage": {
+         "inputTokens": 0,
+         "outputTokens": 0,
+         "contextWindowMaxTokens": 128000,
+         "contextWindowUsedTokens": 0
+        },
+        "requiresAttention": true,
+        "attentionReason": "finished",
+        "attentionTimestamp": "<time>",
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "error": null,
+       "lastMessage": null
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 13>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "fetch_agent_timeline_response",
+      "payload": {
+       "requestId": "<id 13>",
+       "agentId": "<id 6>",
+       "agent": {
+        "id": "<id 6>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": "<time>",
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 27>:e2e-fast-stream",
+        "lastUsage": {
+         "inputTokens": 0,
+         "outputTokens": 0,
+         "contextWindowMaxTokens": 128000,
+         "contextWindowUsedTokens": 0
+        },
+        "requiresAttention": true,
+        "attentionReason": "finished",
+        "attentionTimestamp": "<time>",
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "direction": "tail",
+       "projection": "projected",
+       "epoch": "<id 29>",
+       "reset": false,
+       "staleCursor": false,
+       "gap": false,
+       "window": {
+        "minSeq": 1,
+        "maxSeq": 1,
+        "nextSeq": 2
+       },
+       "startCursor": {
+        "epoch": "<id 29>",
+        "seq": 1
+       },
+       "endCursor": {
+        "epoch": "<id 29>",
+        "seq": 1
+       },
+       "hasOlder": false,
+       "hasNewer": false,
+       "retirements": [],
+       "activeSegmentStartSeq": 0,
+       "entries": [
+        {
+         "provider": "mock",
+         "item": {
+          "type": "user_message",
+          "text": "Emit a synthetic plan approval",
+          "clientMessageId": "<id 9>",
+          "messageId": "<id 9>"
+         },
+         "timestamp": "<time>",
+         "seqStart": 1,
+         "seqEnd": 1,
+         "sourceSeqRanges": [
+          {
+           "startSeq": 1,
+           "endSeq": 1
+          }
+         ],
+         "turnId": "<id 11>",
+         "collapsed": []
+        }
+       ],
+       "error": null
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 15>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent.create.response",
+      "payload": {
+       "requestId": "<id 15>",
+       "agent": {
+        "id": "<id 16>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": null,
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 31>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "error": null,
+       "creation": {
+        "kind": "agent",
+        "idempotencyKey": "<id 14>",
+        "revision": 2,
+        "phase": "completed",
+        "error": null,
+        "workspaceId": "<id 4>",
+        "agentId": "<id 16>",
+        "agent": {
+         "id": "<id 16>",
+         "provider": "mock",
+         "cwd": "<root>/repo",
+         "workspaceId": "<id 4>",
+         "model": "e2e-fast-stream",
+         "thinkingOptionId": null,
+         "effectiveThinkingOptionId": null,
+         "runtimeInfo": {
+          "provider": "mock",
+          "sessionId": "<id 30>",
+          "model": "e2e-fast-stream",
+          "modeId": "load-test"
+         },
+         "createdAt": "<time>",
+         "updatedAt": "<time>",
+         "lastUserMessageAt": null,
+         "status": "idle",
+         "activeTurn": null,
+         "capabilities": {
+          "supportsStreaming": true,
+          "supportsSessionPersistence": true,
+          "supportsSessionListing": true,
+          "supportsDynamicModes": false,
+          "supportsMcpServers": false,
+          "supportsReasoningStream": true,
+          "supportsToolInvocations": true,
+          "supportsRewindConversation": true,
+          "supportsRewindFiles": true,
+          "supportsRewindBoth": true
+         },
+         "currentModeId": "load-test",
+         "availableModes": [
+          {
+           "id": "load-test",
+           "label": "Load Test",
+           "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+           "icon": "ShieldOff",
+           "colorTier": "dangerous",
+           "permissionTier": "dangerous"
+          },
+          {
+           "id": "approval-test",
+           "label": "Approval Test",
+           "description": "Alternate development-only permission mode for preference tests",
+           "icon": "ShieldCheck",
+           "colorTier": "safe",
+           "permissionTier": "safe"
+          }
+         ],
+         "features": [],
+         "options": {},
+         "controls": [],
+         "pendingPermissions": [],
+         "persistence": {
+          "provider": "mock",
+          "sessionId": "<id 30>",
+          "metadata": {
+           "model": "e2e-fast-stream",
+           "modeId": "load-test",
+           "cwd": "<root>/repo"
+          }
+         },
+         "title": "Parity agent",
+         "labels": {},
+         "metadata": {},
+         "archivedAt": null,
+         "usageScopeKey": "<id 31>:e2e-fast-stream",
+         "requiresAttention": false,
+         "attentionReason": null,
+         "attentionTimestamp": null,
+         "waitingOn": 0,
+         "localWaitingOn": 0
+        }
+       }
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 17>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent.timeline.set_subscription.response",
+      "payload": {
+       "agentIds": [
+        "<id 16>"
+       ],
+       "requestId": "<id 17>",
+       "subscriptionId": "<id 32>"
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 18>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "send_agent_message_response",
+      "payload": {
+       "requestId": "<id 18>",
+       "agentId": "<id 16>",
+       "accepted": true,
+       "error": null
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 20>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "wait_for_finish_response",
+      "payload": {
+       "requestId": "<id 20>",
+       "status": "permission",
+       "final": {
+        "id": "<id 16>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": "<time>",
+        "status": "running",
+        "activeTurn": {
+         "turnId": "<id 21>",
+         "startedAt": "<time>"
+        },
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [
+         {
+          "id": "mock-plan-<id 21>",
+          "provider": "mock",
+          "name": "MockPlanApproval",
+          "kind": "plan",
+          "title": "Plan",
+          "description": "Review the proposed plan before implementation starts.",
+          "input": {
+           "plan": "1. Add the (c) README note.\n2. Run --name=\"my repo\".\n3. Verify ---buzz in the diff."
+          },
+          "actions": [
+           {
+            "id": "implement",
+            "label": "Implement",
+            "behavior": "allow",
+            "variant": "primary",
+            "intent": "implement"
+           },
+           {
+            "id": "dismiss",
+            "label": "Dismiss",
+            "behavior": "deny",
+            "variant": "secondary",
+            "intent": "dismiss"
+           }
+          ],
+          "metadata": {
+           "source": "mock_plan_approval"
+          }
+         }
+        ],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 31>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "error": null,
+       "lastMessage": null
+      }
+     }
+    }
+   }
+  ],
+  "reply mock-plan-<id 21>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_permission_resolved",
+      "payload": {
+       "agentId": "<id 16>",
+       "requestId": "mock-plan-<id 21>",
+       "resolution": {
+        "behavior": "deny"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 22>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "wait_for_finish_response",
+      "payload": {
+       "requestId": "<id 22>",
+       "status": "idle",
+       "final": {
+        "id": "<id 16>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": "<time>",
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 31>:e2e-fast-stream",
+        "lastUsage": {
+         "inputTokens": 0,
+         "outputTokens": 0,
+         "contextWindowMaxTokens": 128000,
+         "contextWindowUsedTokens": 0
+        },
+        "requiresAttention": true,
+        "attentionReason": "finished",
+        "attentionTimestamp": "<time>",
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "error": null,
+       "lastMessage": null
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 23>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "fetch_agent_timeline_response",
+      "payload": {
+       "requestId": "<id 23>",
+       "agentId": "<id 16>",
+       "agent": {
+        "id": "<id 16>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": "<time>",
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 31>:e2e-fast-stream",
+        "lastUsage": {
+         "inputTokens": 0,
+         "outputTokens": 0,
+         "contextWindowMaxTokens": 128000,
+         "contextWindowUsedTokens": 0
+        },
+        "requiresAttention": true,
+        "attentionReason": "finished",
+        "attentionTimestamp": "<time>",
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "direction": "tail",
+       "projection": "projected",
+       "epoch": "<id 33>",
+       "reset": false,
+       "staleCursor": false,
+       "gap": false,
+       "window": {
+        "minSeq": 1,
+        "maxSeq": 1,
+        "nextSeq": 2
+       },
+       "startCursor": {
+        "epoch": "<id 33>",
+        "seq": 1
+       },
+       "endCursor": {
+        "epoch": "<id 33>",
+        "seq": 1
+       },
+       "hasOlder": false,
+       "hasNewer": false,
+       "retirements": [],
+       "activeSegmentStartSeq": 0,
+       "entries": [
+        {
+         "provider": "mock",
+         "item": {
+          "type": "user_message",
+          "text": "Emit a synthetic plan approval",
+          "clientMessageId": "<id 19>",
+          "messageId": "<id 19>"
+         },
+         "timestamp": "<time>",
+         "seqStart": 1,
+         "seqEnd": 1,
+         "sourceSeqRanges": [
+          {
+           "startSeq": 1,
+           "endSeq": 1
+          }
+         ],
+         "turnId": "<id 21>",
+         "collapsed": []
+        }
+       ],
+       "error": null
+      }
+     }
+    }
+   }
+  ],
+  "connection 1": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "status",
+      "payload": {
+       "status": "server_info",
+       "protocolVersion": 1,
+       "serverId": "srv_parity",
+       "hostname": "<host-name>",
+       "version": "0.22.4",
+       "sourceId": "owner",
+       "permissions": [
+        "daemon.read",
+        "daemon.manage",
+        "tunnel.manage",
+        "access.manage",
+        "workspace.read",
+        "workspace.write",
+        "workspace.manage",
+        "automation.manage",
+        "hub.execute"
+       ],
+       "desktopManaged": false,
+       "passwordConfigured": false,
+       "passwordManagedByEnv": false,
+       "localCredentialAuth": false,
+       "capabilities": {
+        "voice": {
+         "dictation": {
+          "enabled": false,
+          "reason": "Dictation is off. Turn it on in Settings > Voice."
+         },
+         "voice": {
+          "enabled": false,
+          "reason": "Voice mode is off. Turn it on in Settings > Voice."
+         }
+        }
+       },
+       "features": {
+        "connectedHosts": true,
+        "hostMultiplexing": true,
+        "relayProtectedSecurity": true,
+        "usageSetting": true,
+        "usageSources": true,
+        "daemonToolsConfig": true,
+        "providerInstallation": true,
+        "ownedSubscriptions": true,
+        "providerOptionControls": true,
+        "entityMetadata": true,
+        "diffSubscription": true,
+        "binaryChunkingV1": true,
+        "frameCodecs": [
+         "deflate-raw"
+        ],
+        "agentRequestReceipts": true,
+        "workspaceRequestReceipts": true,
+        "creationLifecycle": true,
+        "hubAgentRpc": true,
+        "toolPolicyEvaluation": true,
+        "backgroundWorkspaces": true,
+        "backgroundAgents": true,
+        "workspaceBaseBranch": true,
+        "checkoutWorktreeList": true,
+        "worktreeRefActions": true,
+        "directorySync": true,
+        "workspaceLabels": true,
+        "discoveryQuery": true,
+        "terminalCollection": true,
+        "workspaceSetupRun": true,
+        "workspaceSetupObservation": true,
+        "workspaceSortTimes": true,
+        "providersSnapshot": true,
+        "providersSnapshotCwd": true,
+        "checkoutForgeSetAutoMerge": true,
+        "checkoutGithubSetAutoMerge": true,
+        "githubCheckDetails": true,
+        "forgeCheckDetails": true,
+        "forgeSearch": true,
+        "daemonStatusRpc": true,
+        "daemonConfigReload": true,
+        "tailscale": true,
+        "connectedClients": true,
+        "speechSettings": true,
+        "relayConfig": true,
+        "pushTokenRevocation": true,
+        "pushNotificationPreferences": true,
+        "pushNotificationHidePreviews": true,
+        "plugins": true,
+        "pluginManagement": true,
+        "pluginRequired": true,
+        "pluginGitManagement": true,
+        "pluginSourceInstallation": true,
+        "pluginSourceUpdates": true,
+        "pluginRegistry": true,
+        "pluginRegistryScorecards": true,
+        "pluginLogs": true,
+        "pluginThemes": true,
+        "pluginSettings": true,
+        "pluginTimelineItems": true,
+        "pluginSubscriptions": true,
+        "pluginNotifications": true,
+        "tunnelProviders": true,
+        "workspaceScriptTunnels": true,
+        "mcpServer": true,
+        "mcpServerOAuth": true,
+        "usageReportUpdates": true,
+        "skillManagement": true,
+        "idleRuntimeCleanupSetting": true,
+        "resumeOnStartupSetting": true,
+        "metadataGenerationInstructions": true,
+        "terminal-restore-modes": true,
+        "terminal-input-mode-replay": true,
+        "terminal-size-ownership": true,
+        "terminal-palette-ownership": true,
+        "terminal-grapheme-widths": true,
+        "workspaceTerminals": true,
+        "rewind": true,
+        "timelineRewindOperations": true,
+        "providerSwitching": true,
+        "agentTimelinePromptIndex": true,
+        "agentHistorySearch": true,
+        "checkoutRefresh": true,
+        "workspaceMultiplicity": true,
+        "projectRemove": true,
+        "projectAdd": true,
+        "projectList": true,
+        "projectSuggestions": true,
+        "worktreeRestore": true,
+        "workspaceRecovery": true,
+        "workspaceArchiveUndo": true,
+        "workspaceArchiveList": true,
+        "archiveHeads": true,
+        "archivedAgentsFilter": true,
+        "workspaceFileEditing": true,
+        "fileByteWrites": true,
+        "providerUsageList": true,
+        "agentDetach": true,
+        "agentThinkingUpdate": true,
+        "daemonDiagnostics": true,
+        "daemonSelfUpdate": true,
+        "terminalsSurviveRestart": true,
+        "agentForkContext": true,
+        "agentForkContextCursor": true,
+        "providerSubagents": true,
+        "agentBackgroundWork": true,
+        "agentBackgroundWorkStop": true,
+        "projectedSubagentTimeline": true,
+        "wholeTurnTimeline": true,
+        "providerSubagentNesting": true,
+        "workspacePinning": true,
+        "workspaceMarkUnread": true,
+        "hubRelationship": true,
+        "projectGithubClone": true,
+        "workspaceGithubRepositorySearch": true,
+        "projectCreateDirectory": true,
+        "commitsList": true,
+        "commitBaseClassification": true,
+        "providerRemoval": true,
+        "hopliteProvider": true,
+        "fxProvider": true,
+        "gooseProvider": true,
+        "hermesProvider": true,
+        "importSessionWorkspaceTarget": true,
+        "importSessionSearch": true,
+        "forgeProviders": true,
+        "selectiveAgentTimeline": true,
+        "timelineFreshnessCheck": true,
+        "explicitEventSubscriptions": true,
+        "canonicalSubmittedPrompts": true,
+        "agentMessageProvenance": true,
+        "agentMessageBatching": true,
+        "agentActiveTurnBehaviors": true,
+        "nonAgentMessageQueue": true,
+        "agentMessageQueue": true,
+        "stableProjectIdentity": true,
+        "workspaceScriptManagement": true,
+        "projectCustomIcon": true,
+        "fsEntryOps": true,
+        "fsEntryDuplicate": true,
+        "checkoutDiscardChanges": true,
+        "checkoutDiffAll": true,
+        "agentProfiles": true,
+        "agentConfigApply": true,
+        "networkTunnel": true,
+        "routedNetworkTunnel": true,
+        "providerShownModels": true,
+        "uploadedImageAttachments": true,
+        "daemonPasswordManagement": true,
+        "projectlessWorkspaces": true,
+        "workspaceArchiveWarnings": true,
+        "unarchiveAgent": true,
+        "providerSubagentArchive": true
+       }
+      }
+     }
+    }
+   }
+  ],
+  "connection 1 agent <id 6>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent.create.update",
+      "payload": {
+       "kind": "agent",
+       "idempotencyKey": "<id 3>",
+       "revision": 0,
+       "phase": "accepted",
+       "error": null,
+       "workspaceId": "<id 4>",
+       "agentId": "<id 6>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_update",
+      "payload": {
+       "kind": "upsert",
+       "agent": {
+        "id": "<id 6>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": null,
+        "status": "initializing",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": null,
+        "availableModes": [],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 27>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "project": {
+        "projectKey": "<id 25>",
+        "projectName": "repo",
+        "workspaceName": "main",
+        "checkout": {
+         "cwd": "<root>/repo",
+         "currentBranch": "main",
+         "remoteUrl": null,
+         "worktreeRoot": "<root>/repo",
+         "isGit": true,
+         "isPaseoOwnedWorktree": false,
+         "mainRepoRoot": null
+        }
+       },
+       "subscriptionId": "<id 24>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_update",
+      "payload": {
+       "kind": "upsert",
+       "agent": {
+        "id": "<id 6>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": null,
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 27>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "project": {
+        "projectKey": "<id 25>",
+        "projectName": "repo",
+        "workspaceName": "main",
+        "checkout": {
+         "cwd": "<root>/repo",
+         "currentBranch": "main",
+         "remoteUrl": null,
+         "worktreeRoot": "<root>/repo",
+         "isGit": true,
+         "isPaseoOwnedWorktree": false,
+         "mainRepoRoot": null
+        }
+       },
+       "subscriptionId": "<id 24>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent.create.update",
+      "payload": {
+       "kind": "agent",
+       "idempotencyKey": "<id 3>",
+       "revision": 1,
+       "phase": "agent_ready",
+       "error": null,
+       "workspaceId": "<id 4>",
+       "agentId": "<id 6>",
+       "agent": {
+        "id": "<id 6>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": null,
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 27>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_update",
+      "payload": {
+       "kind": "upsert",
+       "agent": {
+        "id": "<id 6>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": null,
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 27>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "project": {
+        "projectKey": "<id 25>",
+        "projectName": "repo",
+        "workspaceName": "main",
+        "checkout": {
+         "cwd": "<root>/repo",
+         "currentBranch": "main",
+         "remoteUrl": null,
+         "worktreeRoot": "<root>/repo",
+         "isGit": true,
+         "isPaseoOwnedWorktree": false,
+         "mainRepoRoot": null
+        }
+       },
+       "subscriptionId": "<id 24>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent.create.update",
+      "payload": {
+       "kind": "agent",
+       "idempotencyKey": "<id 3>",
+       "revision": 2,
+       "phase": "completed",
+       "error": null,
+       "workspaceId": "<id 4>",
+       "agentId": "<id 6>",
+       "agent": {
+        "id": "<id 6>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": null,
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 27>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_stream",
+      "payload": {
+       "agentId": "<id 6>",
+       "event": {
+        "type": "timeline",
+        "provider": "mock",
+        "item": {
+         "type": "user_message",
+         "text": "Emit a synthetic plan approval",
+         "messageId": "<id 9>",
+         "clientMessageId": "<id 9>"
+        },
+        "turnId": "<id 11>"
+       },
+       "timestamp": "<time>",
+       "seq": 1,
+       "epoch": "<id 29>",
+       "subscriptionId": "<id 28>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_update",
+      "payload": {
+       "kind": "upsert",
+       "agent": {
+        "id": "<id 6>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": "<time>",
+        "status": "running",
+        "activeTurn": {
+         "turnId": "<id 11>",
+         "startedAt": "<time>"
+        },
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 27>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "project": {
+        "projectKey": "<id 25>",
+        "projectName": "repo",
+        "workspaceName": "main",
+        "checkout": {
+         "cwd": "<root>/repo",
+         "currentBranch": "main",
+         "remoteUrl": null,
+         "worktreeRoot": "<root>/repo",
+         "isGit": true,
+         "isPaseoOwnedWorktree": false,
+         "mainRepoRoot": null
+        }
+       },
+       "subscriptionId": "<id 24>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_stream",
+      "payload": {
+       "agentId": "<id 6>",
+       "event": {
+        "type": "turn_started",
+        "provider": "mock",
+        "turnId": "<id 11>"
+       },
+       "timestamp": "<time>",
+       "subscriptionId": "<id 28>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_update",
+      "payload": {
+       "kind": "upsert",
+       "agent": {
+        "id": "<id 6>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": "<time>",
+        "status": "running",
+        "activeTurn": {
+         "turnId": "<id 11>",
+         "startedAt": "<time>"
+        },
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 27>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "project": {
+        "projectKey": "<id 25>",
+        "projectName": "repo",
+        "workspaceName": "main",
+        "checkout": {
+         "cwd": "<root>/repo",
+         "currentBranch": "main",
+         "remoteUrl": null,
+         "worktreeRoot": "<root>/repo",
+         "isGit": true,
+         "isPaseoOwnedWorktree": false,
+         "mainRepoRoot": null
+        }
+       },
+       "subscriptionId": "<id 24>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_update",
+      "payload": {
+       "kind": "upsert",
+       "agent": {
+        "id": "<id 6>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": "<time>",
+        "status": "running",
+        "activeTurn": {
+         "turnId": "<id 11>",
+         "startedAt": "<time>"
+        },
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [
+         {
+          "id": "mock-plan-<id 11>",
+          "provider": "mock",
+          "name": "MockPlanApproval",
+          "kind": "plan",
+          "title": "Plan",
+          "description": "Review the proposed plan before implementation starts.",
+          "input": {
+           "plan": "1. Add the (c) README note.\n2. Run --name=\"my repo\".\n3. Verify ---buzz in the diff."
+          },
+          "actions": [
+           {
+            "id": "implement",
+            "label": "Implement",
+            "behavior": "allow",
+            "variant": "primary",
+            "intent": "implement"
+           },
+           {
+            "id": "dismiss",
+            "label": "Dismiss",
+            "behavior": "deny",
+            "variant": "secondary",
+            "intent": "dismiss"
+           }
+          ],
+          "metadata": {
+           "source": "mock_plan_approval"
+          }
+         }
+        ],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 27>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "project": {
+        "projectKey": "<id 25>",
+        "projectName": "repo",
+        "workspaceName": "main",
+        "checkout": {
+         "cwd": "<root>/repo",
+         "currentBranch": "main",
+         "remoteUrl": null,
+         "worktreeRoot": "<root>/repo",
+         "isGit": true,
+         "isPaseoOwnedWorktree": false,
+         "mainRepoRoot": null
+        }
+       },
+       "subscriptionId": "<id 24>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_stream",
+      "payload": {
+       "agentId": "<id 6>",
+       "event": {
+        "type": "permission_requested",
+        "provider": "mock",
+        "request": {
+         "id": "mock-plan-<id 11>",
+         "provider": "mock",
+         "name": "MockPlanApproval",
+         "kind": "plan",
+         "title": "Plan",
+         "description": "Review the proposed plan before implementation starts.",
+         "input": {
+          "plan": "1. Add the (c) README note.\n2. Run --name=\"my repo\".\n3. Verify ---buzz in the diff."
+         },
+         "actions": [
+          {
+           "id": "implement",
+           "label": "Implement",
+           "behavior": "allow",
+           "variant": "primary",
+           "intent": "implement"
+          },
+          {
+           "id": "dismiss",
+           "label": "Dismiss",
+           "behavior": "deny",
+           "variant": "secondary",
+           "intent": "dismiss"
+          }
+         ],
+         "metadata": {
+          "source": "mock_plan_approval"
+         }
+        }
+       },
+       "timestamp": "<time>",
+       "subscriptionId": "<id 28>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_update",
+      "payload": {
+       "kind": "upsert",
+       "agent": {
+        "id": "<id 6>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": "<time>",
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 27>:e2e-fast-stream",
+        "lastUsage": {
+         "inputTokens": 0,
+         "outputTokens": 0,
+         "contextWindowMaxTokens": 128000,
+         "contextWindowUsedTokens": 0
+        },
+        "requiresAttention": true,
+        "attentionReason": "finished",
+        "attentionTimestamp": "<time>",
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "project": {
+        "projectKey": "<id 25>",
+        "projectName": "repo",
+        "workspaceName": "main",
+        "checkout": {
+         "cwd": "<root>/repo",
+         "currentBranch": "main",
+         "remoteUrl": null,
+         "worktreeRoot": "<root>/repo",
+         "isGit": true,
+         "isPaseoOwnedWorktree": false,
+         "mainRepoRoot": null
+        }
+       },
+       "subscriptionId": "<id 24>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_stream",
+      "payload": {
+       "agentId": "<id 6>",
+       "event": {
+        "type": "turn_completed",
+        "provider": "mock",
+        "turnId": "<id 11>",
+        "usage": {
+         "inputTokens": 0,
+         "outputTokens": 0,
+         "contextWindowMaxTokens": 128000,
+         "contextWindowUsedTokens": 0
+        },
+        "metrics": [
+         {
+          "label": "Model",
+          "value": "e2e-fast-stream"
+         }
+        ]
+       },
+       "timestamp": "<time>",
+       "subscriptionId": "<id 28>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_update",
+      "payload": {
+       "kind": "upsert",
+       "agent": {
+        "id": "<id 6>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": "<time>",
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 26>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 27>:e2e-fast-stream",
+        "lastUsage": {
+         "inputTokens": 0,
+         "outputTokens": 0,
+         "contextWindowMaxTokens": 128000,
+         "contextWindowUsedTokens": 0
+        },
+        "requiresAttention": true,
+        "attentionReason": "finished",
+        "attentionTimestamp": "<time>",
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "project": {
+        "projectKey": "<id 25>",
+        "projectName": "repo",
+        "workspaceName": "main",
+        "checkout": {
+         "cwd": "<root>/repo",
+         "currentBranch": "main",
+         "remoteUrl": null,
+         "worktreeRoot": "<root>/repo",
+         "isGit": true,
+         "isPaseoOwnedWorktree": false,
+         "mainRepoRoot": null
+        }
+       },
+       "subscriptionId": "<id 24>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_stream",
+      "payload": {
+       "agentId": "<id 6>",
+       "event": {
+        "type": "permission_resolved",
+        "provider": "mock",
+        "requestId": "mock-plan-<id 11>",
+        "resolution": {
+         "behavior": "allow"
+        }
+       },
+       "timestamp": "<time>",
+       "subscriptionId": "<id 28>"
+      }
+     }
+    }
+   }
+  ],
+  "connection 1 agent <id 16>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent.create.update",
+      "payload": {
+       "kind": "agent",
+       "idempotencyKey": "<id 14>",
+       "revision": 0,
+       "phase": "accepted",
+       "error": null,
+       "workspaceId": "<id 4>",
+       "agentId": "<id 16>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_update",
+      "payload": {
+       "kind": "upsert",
+       "agent": {
+        "id": "<id 16>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": null,
+        "status": "initializing",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": null,
+        "availableModes": [],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 31>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "project": {
+        "projectKey": "<id 25>",
+        "projectName": "repo",
+        "workspaceName": "main",
+        "checkout": {
+         "cwd": "<root>/repo",
+         "currentBranch": "main",
+         "remoteUrl": null,
+         "worktreeRoot": "<root>/repo",
+         "isGit": true,
+         "isPaseoOwnedWorktree": false,
+         "mainRepoRoot": null
+        }
+       },
+       "subscriptionId": "<id 24>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_update",
+      "payload": {
+       "kind": "upsert",
+       "agent": {
+        "id": "<id 16>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": null,
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 31>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "project": {
+        "projectKey": "<id 25>",
+        "projectName": "repo",
+        "workspaceName": "main",
+        "checkout": {
+         "cwd": "<root>/repo",
+         "currentBranch": "main",
+         "remoteUrl": null,
+         "worktreeRoot": "<root>/repo",
+         "isGit": true,
+         "isPaseoOwnedWorktree": false,
+         "mainRepoRoot": null
+        }
+       },
+       "subscriptionId": "<id 24>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent.create.update",
+      "payload": {
+       "kind": "agent",
+       "idempotencyKey": "<id 14>",
+       "revision": 1,
+       "phase": "agent_ready",
+       "error": null,
+       "workspaceId": "<id 4>",
+       "agentId": "<id 16>",
+       "agent": {
+        "id": "<id 16>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": null,
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 31>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_update",
+      "payload": {
+       "kind": "upsert",
+       "agent": {
+        "id": "<id 16>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": null,
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 31>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "project": {
+        "projectKey": "<id 25>",
+        "projectName": "repo",
+        "workspaceName": "main",
+        "checkout": {
+         "cwd": "<root>/repo",
+         "currentBranch": "main",
+         "remoteUrl": null,
+         "worktreeRoot": "<root>/repo",
+         "isGit": true,
+         "isPaseoOwnedWorktree": false,
+         "mainRepoRoot": null
+        }
+       },
+       "subscriptionId": "<id 24>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent.create.update",
+      "payload": {
+       "kind": "agent",
+       "idempotencyKey": "<id 14>",
+       "revision": 2,
+       "phase": "completed",
+       "error": null,
+       "workspaceId": "<id 4>",
+       "agentId": "<id 16>",
+       "agent": {
+        "id": "<id 16>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": null,
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 31>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_stream",
+      "payload": {
+       "agentId": "<id 16>",
+       "event": {
+        "type": "timeline",
+        "provider": "mock",
+        "item": {
+         "type": "user_message",
+         "text": "Emit a synthetic plan approval",
+         "messageId": "<id 19>",
+         "clientMessageId": "<id 19>"
+        },
+        "turnId": "<id 21>"
+       },
+       "timestamp": "<time>",
+       "seq": 1,
+       "epoch": "<id 33>",
+       "subscriptionId": "<id 32>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_update",
+      "payload": {
+       "kind": "upsert",
+       "agent": {
+        "id": "<id 16>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": "<time>",
+        "status": "running",
+        "activeTurn": {
+         "turnId": "<id 21>",
+         "startedAt": "<time>"
+        },
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 31>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "project": {
+        "projectKey": "<id 25>",
+        "projectName": "repo",
+        "workspaceName": "main",
+        "checkout": {
+         "cwd": "<root>/repo",
+         "currentBranch": "main",
+         "remoteUrl": null,
+         "worktreeRoot": "<root>/repo",
+         "isGit": true,
+         "isPaseoOwnedWorktree": false,
+         "mainRepoRoot": null
+        }
+       },
+       "subscriptionId": "<id 24>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_stream",
+      "payload": {
+       "agentId": "<id 16>",
+       "event": {
+        "type": "turn_started",
+        "provider": "mock",
+        "turnId": "<id 21>"
+       },
+       "timestamp": "<time>",
+       "subscriptionId": "<id 32>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_update",
+      "payload": {
+       "kind": "upsert",
+       "agent": {
+        "id": "<id 16>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": "<time>",
+        "status": "running",
+        "activeTurn": {
+         "turnId": "<id 21>",
+         "startedAt": "<time>"
+        },
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 31>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "project": {
+        "projectKey": "<id 25>",
+        "projectName": "repo",
+        "workspaceName": "main",
+        "checkout": {
+         "cwd": "<root>/repo",
+         "currentBranch": "main",
+         "remoteUrl": null,
+         "worktreeRoot": "<root>/repo",
+         "isGit": true,
+         "isPaseoOwnedWorktree": false,
+         "mainRepoRoot": null
+        }
+       },
+       "subscriptionId": "<id 24>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_update",
+      "payload": {
+       "kind": "upsert",
+       "agent": {
+        "id": "<id 16>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": "<time>",
+        "status": "running",
+        "activeTurn": {
+         "turnId": "<id 21>",
+         "startedAt": "<time>"
+        },
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [
+         {
+          "id": "mock-plan-<id 21>",
+          "provider": "mock",
+          "name": "MockPlanApproval",
+          "kind": "plan",
+          "title": "Plan",
+          "description": "Review the proposed plan before implementation starts.",
+          "input": {
+           "plan": "1. Add the (c) README note.\n2. Run --name=\"my repo\".\n3. Verify ---buzz in the diff."
+          },
+          "actions": [
+           {
+            "id": "implement",
+            "label": "Implement",
+            "behavior": "allow",
+            "variant": "primary",
+            "intent": "implement"
+           },
+           {
+            "id": "dismiss",
+            "label": "Dismiss",
+            "behavior": "deny",
+            "variant": "secondary",
+            "intent": "dismiss"
+           }
+          ],
+          "metadata": {
+           "source": "mock_plan_approval"
+          }
+         }
+        ],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 31>:e2e-fast-stream",
+        "requiresAttention": false,
+        "attentionReason": null,
+        "attentionTimestamp": null,
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "project": {
+        "projectKey": "<id 25>",
+        "projectName": "repo",
+        "workspaceName": "main",
+        "checkout": {
+         "cwd": "<root>/repo",
+         "currentBranch": "main",
+         "remoteUrl": null,
+         "worktreeRoot": "<root>/repo",
+         "isGit": true,
+         "isPaseoOwnedWorktree": false,
+         "mainRepoRoot": null
+        }
+       },
+       "subscriptionId": "<id 24>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_stream",
+      "payload": {
+       "agentId": "<id 16>",
+       "event": {
+        "type": "permission_requested",
+        "provider": "mock",
+        "request": {
+         "id": "mock-plan-<id 21>",
+         "provider": "mock",
+         "name": "MockPlanApproval",
+         "kind": "plan",
+         "title": "Plan",
+         "description": "Review the proposed plan before implementation starts.",
+         "input": {
+          "plan": "1. Add the (c) README note.\n2. Run --name=\"my repo\".\n3. Verify ---buzz in the diff."
+         },
+         "actions": [
+          {
+           "id": "implement",
+           "label": "Implement",
+           "behavior": "allow",
+           "variant": "primary",
+           "intent": "implement"
+          },
+          {
+           "id": "dismiss",
+           "label": "Dismiss",
+           "behavior": "deny",
+           "variant": "secondary",
+           "intent": "dismiss"
+          }
+         ],
+         "metadata": {
+          "source": "mock_plan_approval"
+         }
+        }
+       },
+       "timestamp": "<time>",
+       "subscriptionId": "<id 32>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_update",
+      "payload": {
+       "kind": "upsert",
+       "agent": {
+        "id": "<id 16>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": "<time>",
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 31>:e2e-fast-stream",
+        "lastUsage": {
+         "inputTokens": 0,
+         "outputTokens": 0,
+         "contextWindowMaxTokens": 128000,
+         "contextWindowUsedTokens": 0
+        },
+        "requiresAttention": true,
+        "attentionReason": "finished",
+        "attentionTimestamp": "<time>",
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "project": {
+        "projectKey": "<id 25>",
+        "projectName": "repo",
+        "workspaceName": "main",
+        "checkout": {
+         "cwd": "<root>/repo",
+         "currentBranch": "main",
+         "remoteUrl": null,
+         "worktreeRoot": "<root>/repo",
+         "isGit": true,
+         "isPaseoOwnedWorktree": false,
+         "mainRepoRoot": null
+        }
+       },
+       "subscriptionId": "<id 24>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_stream",
+      "payload": {
+       "agentId": "<id 16>",
+       "event": {
+        "type": "turn_completed",
+        "provider": "mock",
+        "turnId": "<id 21>",
+        "usage": {
+         "inputTokens": 0,
+         "outputTokens": 0,
+         "contextWindowMaxTokens": 128000,
+         "contextWindowUsedTokens": 0
+        },
+        "metrics": [
+         {
+          "label": "Model",
+          "value": "e2e-fast-stream"
+         }
+        ]
+       },
+       "timestamp": "<time>",
+       "subscriptionId": "<id 32>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_update",
+      "payload": {
+       "kind": "upsert",
+       "agent": {
+        "id": "<id 16>",
+        "provider": "mock",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 4>",
+        "model": "e2e-fast-stream",
+        "thinkingOptionId": null,
+        "effectiveThinkingOptionId": null,
+        "runtimeInfo": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "model": "e2e-fast-stream",
+         "modeId": "load-test"
+        },
+        "createdAt": "<time>",
+        "updatedAt": "<time>",
+        "lastUserMessageAt": "<time>",
+        "status": "idle",
+        "activeTurn": null,
+        "capabilities": {
+         "supportsStreaming": true,
+         "supportsSessionPersistence": true,
+         "supportsSessionListing": true,
+         "supportsDynamicModes": false,
+         "supportsMcpServers": false,
+         "supportsReasoningStream": true,
+         "supportsToolInvocations": true,
+         "supportsRewindConversation": true,
+         "supportsRewindFiles": true,
+         "supportsRewindBoth": true
+        },
+        "currentModeId": "load-test",
+        "availableModes": [
+         {
+          "id": "load-test",
+          "label": "Load Test",
+          "description": "Streams repeated markdown, reasoning, and tool calls for app stress testing",
+          "icon": "ShieldOff",
+          "colorTier": "dangerous",
+          "permissionTier": "dangerous"
+         },
+         {
+          "id": "approval-test",
+          "label": "Approval Test",
+          "description": "Alternate development-only permission mode for preference tests",
+          "icon": "ShieldCheck",
+          "colorTier": "safe",
+          "permissionTier": "safe"
+         }
+        ],
+        "features": [],
+        "options": {},
+        "controls": [],
+        "pendingPermissions": [],
+        "persistence": {
+         "provider": "mock",
+         "sessionId": "<id 30>",
+         "metadata": {
+          "model": "e2e-fast-stream",
+          "modeId": "load-test",
+          "cwd": "<root>/repo"
+         }
+        },
+        "title": "Parity agent",
+        "labels": {},
+        "metadata": {},
+        "archivedAt": null,
+        "usageScopeKey": "<id 31>:e2e-fast-stream",
+        "lastUsage": {
+         "inputTokens": 0,
+         "outputTokens": 0,
+         "contextWindowMaxTokens": 128000,
+         "contextWindowUsedTokens": 0
+        },
+        "requiresAttention": true,
+        "attentionReason": "finished",
+        "attentionTimestamp": "<time>",
+        "waitingOn": 0,
+        "localWaitingOn": 0
+       },
+       "project": {
+        "projectKey": "<id 25>",
+        "projectName": "repo",
+        "workspaceName": "main",
+        "checkout": {
+         "cwd": "<root>/repo",
+         "currentBranch": "main",
+         "remoteUrl": null,
+         "worktreeRoot": "<root>/repo",
+         "isGit": true,
+         "isPaseoOwnedWorktree": false,
+         "mainRepoRoot": null
+        }
+       },
+       "subscriptionId": "<id 24>"
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "agent_stream",
+      "payload": {
+       "agentId": "<id 16>",
+       "event": {
+        "type": "permission_resolved",
+        "provider": "mock",
+        "requestId": "mock-plan-<id 21>",
+        "resolution": {
+         "behavior": "deny"
+        }
+       },
+       "timestamp": "<time>",
+       "subscriptionId": "<id 32>"
+      }
+     }
+    }
+   }
+  ]
+ },
+ "state": {
+  "branches": [
+   "refs/heads/main 1dd8aabb7ec90046bf5b385b013c0311c0d9dd27"
+  ],
+  "worktrees": [
+   "worktree <root>/repo",
+   "HEAD 1dd8aabb7ec90046bf5b385b013c0311c0d9dd27",
+   "branch refs/heads/main"
+  ],
+  "status": [],
+  "repoFiles": {
+   "README.md": "4530c96884f590822364eee1975bff1b903d7efee81383dfc125d3c738157f8d",
+   "src/main.txt": "b6285c57e8797db5d4c51c80d6f11938afda9b11c6a003549709189e9b4b92a2"
+  },
+  "paseoHome": [
+   "agent-requests/<saved-file-hash>.json",
+   "agent-requests/<saved-file-hash>.json",
+   "agents/<root-name>-repo/<id 16>.json",
+   "agents/<root-name>-repo/<id 6>.json",
+   "config.json",
+   "creations/<saved-file-hash>.claim",
+   "creations/<saved-file-hash>.claim",
+   "creations/<saved-file-hash>.json",
+   "creations/<saved-file-hash>.json",
+   "daemon-keypair.json",
+   "paseo.db",
+   "projects/projects.json",
+   "projects/workspaces.v2.json",
+   "runtime/opencode/paseo-d02201db44bbe121a541882887352959ccca367084e10028fad4cb6dab769fc7.mjs",
+   "server-id",
+   "worker-owner-endpoint.json"
+  ]
+ }
+}

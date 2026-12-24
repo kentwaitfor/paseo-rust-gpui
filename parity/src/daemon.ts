@@ -1,0 +1,167 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { closeSync, openSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { createServer, type AddressInfo } from "node:net";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { WebSocket } from "ws";
+
+/** How to launch a daemon. Any program that honours the PASEO_* variables below fits. */
+export interface DaemonProgram {
+  name: string;
+  command: string;
+  args: string[];
+  cwd: string;
+}
+
+export function originalDaemon(): DaemonProgram {
+  const require = createRequire(import.meta.url);
+  let root = path.dirname(require.resolve("@getpaseo/server"));
+  while (path.basename(root) !== "server" || path.basename(path.dirname(root)) !== "@getpaseo") {
+    root = path.dirname(root);
+  }
+  return {
+    name: `paseo-${JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version}`,
+    command: process.execPath,
+    args: ["dist/scripts/supervisor-entrypoint.js"],
+    cwd: root,
+  };
+}
+
+/** The original behaves differently on a Mac, so each system has recordings of its own. */
+export function captureFolder(platform: NodeJS.Platform = process.platform): string {
+  const system = platform === "darwin" ? "-macos" : "";
+  return path.join(import.meta.dirname, "..", "captures", `${originalDaemon().name}${system}`);
+}
+
+/** Speech off, as in Paseo's own browser tests: otherwise the daemon downloads models. */
+const SPEECH_OFF = {
+  PASEO_DICTATION_ENABLED: "0",
+  PASEO_VOICE_MODE_ENABLED: "0",
+  PASEO_DICTATION_STT_PROVIDER: "openai",
+  PASEO_VOICE_TURN_DETECTION_PROVIDER: "openai",
+  PASEO_VOICE_STT_PROVIDER: "openai",
+  PASEO_VOICE_TTS_PROVIDER: "openai",
+};
+
+export interface DaemonOptions {
+  userHome: string;
+  logFile: string;
+  env?: Record<string, string>;
+  /** Fixed only where the port is visible, as in screenshots. */
+  port?: number;
+}
+
+export class Daemon {
+  readonly port: number;
+  readonly #program: DaemonProgram;
+  readonly #options: DaemonOptions;
+  #child: ChildProcess | null = null;
+
+  private constructor(program: DaemonProgram, options: DaemonOptions, port: number) {
+    this.#program = program;
+    this.#options = options;
+    this.port = port;
+  }
+
+  static async start(program: DaemonProgram, options: DaemonOptions): Promise<Daemon> {
+    const daemon = new Daemon(program, options, options.port ?? (await freePort()));
+    await daemon.#launch();
+    return daemon;
+  }
+
+  async restart(): Promise<void> {
+    await this.stop();
+    await this.#launch();
+  }
+
+  async stop(): Promise<void> {
+    const child = this.#child;
+    this.#child = null;
+    if (!child?.pid) return;
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGTERM");
+      const exited = once(child, "exit").then(() => true);
+      const stopped = await Promise.race([exited, delay(10_000, false, { ref: false })]);
+      killGroup(child.pid);
+      if (!stopped) throw new Error(`${this.#program.name} did not stop within 10 s of SIGTERM`);
+    }
+  }
+
+  async #launch(): Promise<void> {
+    const { userHome, logFile, env } = this.#options;
+    const log = openSync(logFile, "a");
+    // Only these variables reach the daemon, so nothing from the host leaks into a recording.
+    const child = spawn(this.#program.command, this.#program.args, {
+      cwd: this.#program.cwd,
+      detached: true,
+      stdio: ["ignore", log, log],
+      env: {
+        PATH: process.env.PATH,
+        HOME: userHome,
+        SHELL: "/bin/sh",
+        LANG: "C.UTF-8",
+        TZ: "UTC",
+        PS1: "$ ",
+        NODE_ENV: "development",
+        PASEO_NODE_ENV: "development",
+        PASEO_HOME: path.join(userHome, ".paseo"),
+        PASEO_LISTEN: `127.0.0.1:${this.port}`,
+        PASEO_SERVER_ID: "srv_parity",
+        PASEO_RELAY_ENABLED: "0",
+        ...SPEECH_OFF,
+        ...env,
+      },
+    });
+    closeSync(log);
+    this.#child = child;
+    const deadline = Date.now() + 30_000;
+    while (!(await this.#answers())) {
+      if (child.exitCode !== null) throw new Error(`Daemon exited at startup. See ${logFile}`);
+      if (Date.now() > deadline) throw new Error(`Daemon not ready after 30 s. See ${logFile}`);
+      await delay(10);
+    }
+  }
+
+  /** The process that was started. Its children do part of the work. */
+  get pid(): number {
+    if (!this.#child?.pid) throw new Error("The daemon is not running");
+    return this.#child.pid;
+  }
+
+  get url(): string {
+    return `ws://127.0.0.1:${this.port}/ws`;
+  }
+
+  /** The daemon serves HTTP before it accepts WebSockets, so only a completed upgrade counts. */
+  async #answers(): Promise<boolean> {
+    const socket = new WebSocket(this.url, { handshakeTimeout: 1_000 });
+    try {
+      await once(socket, "open");
+      socket.close();
+      await once(socket, "close");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+async function freePort(): Promise<number> {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  server.close();
+  await once(server, "close");
+  return port;
+}
+
+/** Removes helpers the daemon left in its own process group. Terminals run in another group. */
+function killGroup(pid: number): void {
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+  }
+}

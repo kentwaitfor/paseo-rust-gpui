@@ -1,0 +1,32 @@
+name: Proposal
+description: Suggest a change, before writing any code
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: "Please wait for the `accepted` label before you open a pull request."
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+    validations:
+      required: true
+  - type: dropdown
+    id: parity
+    attributes:
+      label: Does the original Paseo 0.22.4 do this?
+      options: ["Yes, the port should match it", "No, this would be new", "I don't know"]
+    validations:
+      required: true
+  - type: checkboxes
+    id: work
+    attributes:
+      label: Work
+      options:
+        - label: I would like to write this myself

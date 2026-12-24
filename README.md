@@ -1,0 +1,42 @@
+# paseo-rust-gpui
+
+A port of [Paseo](https://github.com/getpaseo/paseo) to Rust and [GPUI](https://www.gpui.rs): the daemon that runs
+AI coding agents, and one client for desktop, iOS and the web.
+
+**Unofficial.** This project is not affiliated with or endorsed by Paseo or its authors. Please don't report its
+problems to them.
+
+## State
+
+Early. There is nothing to install or use yet. So far the repository holds:
+
+| Folder | What it is |
+| --- | --- |
+| `crates/paseo-protocol` | The messages between Paseo's clients and daemon, as Rust types |
+| `tools/protocol-gen` | Generates those types from Paseo's published package, and compares the two |
+| `parity` | Recorded sessions of the original Paseo 0.22.4 daemon, and the tool that compares another daemon with them |
+| `docs` | The [plan](docs/port-plan.md), [test design](docs/test-design.md), [scope](docs/scope/README.md), [process contract](docs/process-contract.md), [trial findings](docs/findings.md) and [checks](docs/checks.md) |
+
+The port matches Paseo 0.22.4 and speaks its protocol, so that either half can be tested against the original.
+The targets are macOS on Apple silicon, Linux on arm64 and x86-64, iOS, and the web.
+
+## Build and test
+
+You need Rust 1.100 or later, Node 22.18 or later, and git.
+
+```sh
+cargo test                     # the message types, against the recordings
+node scripts/check.mjs all     # every check
+```
+
+No check calls a paid model or touches your own `~/.paseo`.
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first. Every change starts with an issue that the maintainer has accepted.
+Report security problems as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+[Apache-2.0](LICENSE). Parts are derived from Paseo, which has the same license. See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

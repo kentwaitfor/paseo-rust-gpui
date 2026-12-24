@@ -1,0 +1,806 @@
+{
+ "channels": {
+  "client": [
+   {
+    "open": null,
+    "by": "client",
+    "on": "connection 1"
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "hello",
+     "clientId": "parity-client",
+     "clientType": "cli",
+     "protocolVersion": 1,
+     "capabilities": {
+      "agent_active_turn_behaviors": true,
+      "terminal_chunked_replay": true,
+      "binary_chunking_v1": true,
+      "hello_rejection": true,
+      "evolvable_hello_rejection": true,
+      "owned_subscriptions": true,
+      "all_providers": true,
+      "selective_agent_timeline": true,
+      "reasoning_merge_enum": true,
+      "custom_mode_icons": true,
+      "terminal_reflowable_snapshot": true,
+      "provider_subagents": true,
+      "projected_subagent_timeline": true,
+      "project_updates": true,
+      "compact_provider_snapshots": true,
+      "provider_snapshot_references": true,
+      "timeline_replacement_invalidation": true,
+      "timeline_rewind_operations": true,
+      "timeline_notifications": true,
+      "plugin_timeline_items": true,
+      "timeline_provider_switches": true,
+      "workspace_setup_blocked": true,
+      "workspace_setup_observation": true,
+      "plugin_binary_payloads": true,
+      "background_agents": true,
+      "explicit_event_subscriptions": true,
+      "workspace_waiting_status": true
+     },
+     "appVersion": "0.22.4"
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "fetch_agents_request",
+      "requestId": "<id 1>",
+      "subscribe": {}
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "open_project_request",
+      "cwd": "<root>/repo",
+      "requestId": "<id 2>"
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "workspace.create.request",
+      "subscribe": true,
+      "requestId": "<id 3>",
+      "idempotencyKey": "<id 4>",
+      "source": {
+       "kind": "worktree",
+       "cwd": "<root>/repo",
+       "action": "branch-off",
+       "branchName": "parity-branch",
+       "worktreeSlug": "parity-tree"
+      }
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "paseo_worktree_list_request",
+      "cwd": "<root>/repo",
+      "requestId": "<id 5>"
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "archive_workspace_request",
+      "workspaceId": "<id 6>",
+      "requestId": "<id 7>"
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "fetch_workspaces_request",
+      "requestId": "<id 8>"
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "paseo_worktree_list_request",
+      "cwd": "<root>/repo",
+      "requestId": "<id 9>"
+     }
+    }
+   }
+  ],
+  "reply <id 1>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "fetch_agents_response",
+      "payload": {
+       "requestId": "<id 1>",
+       "subscriptionId": "<id 10>",
+       "entries": [],
+       "pageInfo": {
+        "nextCursor": null,
+        "prevCursor": null,
+        "hasMore": false,
+        "totalCount": 0
+       }
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 2>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "open_project_response",
+      "payload": {
+       "requestId": "<id 2>",
+       "workspace": {
+        "id": "<id 11>",
+        "projectId": "<id 12>",
+        "projectDisplayName": "repo",
+        "projectCustomName": null,
+        "projectCustomIconRevision": null,
+        "projectRootPath": "<root>/repo",
+        "projectKind": "git",
+        "workspaceDirectory": "<root>/repo",
+        "setupStatus": null,
+        "workspaceKind": "local_checkout",
+        "name": "main",
+        "title": null,
+        "pinnedAt": null,
+        "metadata": {},
+        "background": false,
+        "archivingAt": null,
+        "status": "done",
+        "statusEnteredAt": null,
+        "activityAt": null,
+        "createdAt": "<time>",
+        "diffStat": null,
+        "scripts": [],
+        "branch": "main",
+        "baseBranch": null,
+        "updatedAt": "<time>",
+        "project": {
+         "projectKey": "<id 12>",
+         "projectName": "repo",
+         "workspaceName": "main",
+         "checkout": {
+          "cwd": "<root>/repo",
+          "currentBranch": "main",
+          "remoteUrl": null,
+          "worktreeRoot": "<root>/repo",
+          "isGit": true,
+          "isPaseoOwnedWorktree": false,
+          "mainRepoRoot": null
+         }
+        }
+       },
+       "error": null
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 3>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "workspace.create.response",
+      "payload": {
+       "requestId": "<id 3>",
+       "workspace": {
+        "id": "<id 6>",
+        "projectId": "<id 12>",
+        "projectDisplayName": "repo",
+        "projectCustomName": null,
+        "projectCustomIconRevision": null,
+        "projectRootPath": "<root>/repo",
+        "workspaceDirectory": "<root>/home/.paseo/worktrees/<id 13>/parity-tree",
+        "setupStatus": null,
+        "worktreeSlug": "parity-tree",
+        "projectKind": "git",
+        "workspaceKind": "worktree",
+        "background": false,
+        "name": "parity-branch",
+        "title": null,
+        "pinnedAt": null,
+        "metadata": {},
+        "archivingAt": null,
+        "status": "done",
+        "statusEnteredAt": "<time>",
+        "activityAt": null,
+        "createdAt": "<time>",
+        "lastUserMessageAt": null,
+        "diffStat": {
+         "additions": 0,
+         "deletions": 0
+        },
+        "scripts": [],
+        "gitRuntime": {
+         "currentBranch": "parity-branch",
+         "remoteUrl": null,
+         "isPaseoOwnedWorktree": true,
+         "isDirty": false,
+         "aheadBehind": null,
+         "aheadOfOrigin": null,
+         "behindOfOrigin": null
+        },
+        "githubRuntime": null
+       },
+       "creation": {
+        "kind": "workspace",
+        "idempotencyKey": "<id 4>",
+        "revision": 2,
+        "phase": "completed",
+        "error": null,
+        "workspaceId": "<id 6>",
+        "agentId": null,
+        "workspace": {
+         "id": "<id 6>",
+         "projectId": "<id 12>",
+         "projectDisplayName": "repo",
+         "projectCustomName": null,
+         "projectCustomIconRevision": null,
+         "projectRootPath": "<root>/repo",
+         "workspaceDirectory": "<root>/home/.paseo/worktrees/<id 13>/parity-tree",
+         "setupStatus": null,
+         "worktreeSlug": "parity-tree",
+         "projectKind": "git",
+         "workspaceKind": "worktree",
+         "background": false,
+         "name": "parity-branch",
+         "title": null,
+         "pinnedAt": null,
+         "metadata": {},
+         "archivingAt": null,
+         "status": "done",
+         "statusEnteredAt": "<time>",
+         "activityAt": null,
+         "createdAt": "<time>",
+         "lastUserMessageAt": null,
+         "diffStat": {
+          "additions": 0,
+          "deletions": 0
+         },
+         "scripts": [],
+         "gitRuntime": {
+          "currentBranch": "parity-branch",
+          "remoteUrl": null,
+          "isPaseoOwnedWorktree": true,
+          "isDirty": false,
+          "aheadBehind": null,
+          "aheadOfOrigin": null,
+          "behindOfOrigin": null
+         },
+         "githubRuntime": null
+        }
+       },
+       "error": null,
+       "setupTerminalId": null
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 5>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "paseo_worktree_list_response",
+      "payload": {
+       "worktrees": [
+        {
+         "worktreePath": "<root>/home/.paseo/worktrees/<id 13>/parity-tree",
+         "createdAt": "<time>",
+         "branchName": "parity-branch",
+         "head": "1dd8aabb7ec90046bf5b385b013c0311c0d9dd27"
+        }
+       ],
+       "error": null,
+       "requestId": "<id 5>"
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 7>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "archive_workspace_response",
+      "payload": {
+       "requestId": "<id 7>",
+       "workspaceId": "<id 6>",
+       "archivedAt": "<time>",
+       "error": null,
+       "removedDirectory": true
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 8>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "fetch_workspaces_response",
+      "payload": {
+       "requestId": "<id 8>",
+       "entries": [
+        {
+         "id": "<id 11>",
+         "projectId": "<id 12>",
+         "projectDisplayName": "repo",
+         "projectCustomName": null,
+         "projectCustomIconRevision": null,
+         "projectRootPath": "<root>/repo",
+         "projectKind": "git",
+         "workspaceDirectory": "<root>/repo",
+         "setupStatus": null,
+         "workspaceKind": "local_checkout",
+         "name": "main",
+         "title": null,
+         "pinnedAt": null,
+         "metadata": {},
+         "background": false,
+         "archivingAt": null,
+         "status": "done",
+         "statusEnteredAt": "<time>",
+         "activityAt": null,
+         "createdAt": "<time>",
+         "diffStat": null,
+         "scripts": [],
+         "branch": "main",
+         "baseBranch": null,
+         "updatedAt": "<time>",
+         "project": {
+          "projectKey": "<id 12>",
+          "projectName": "repo",
+          "workspaceName": "main",
+          "checkout": {
+           "cwd": "<root>/repo",
+           "currentBranch": "main",
+           "remoteUrl": null,
+           "worktreeRoot": "<root>/repo",
+           "isGit": true,
+           "isPaseoOwnedWorktree": false,
+           "mainRepoRoot": null
+          }
+         },
+         "gitRuntime": {
+          "currentBranch": "main",
+          "remoteUrl": null,
+          "isPaseoOwnedWorktree": false,
+          "isDirty": false,
+          "aheadBehind": null,
+          "aheadOfOrigin": null,
+          "behindOfOrigin": null
+         },
+         "githubRuntime": {
+          "featuresEnabled": false,
+          "pullRequest": null,
+          "error": null
+         },
+         "lastUserMessageAt": null,
+         "waitingOn": 0,
+         "heartbeatCount": 0
+        }
+       ],
+       "emptyProjects": [],
+       "pageInfo": {
+        "nextCursor": null,
+        "prevCursor": null,
+        "hasMore": false,
+        "totalCount": 1
+       }
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 9>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "paseo_worktree_list_response",
+      "payload": {
+       "worktrees": [],
+       "error": null,
+       "requestId": "<id 9>"
+      }
+     }
+    }
+   }
+  ],
+  "connection 1": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "status",
+      "payload": {
+       "status": "server_info",
+       "protocolVersion": 1,
+       "serverId": "srv_parity",
+       "hostname": "<host-name>",
+       "version": "0.22.4",
+       "sourceId": "owner",
+       "permissions": [
+        "daemon.read",
+        "daemon.manage",
+        "tunnel.manage",
+        "access.manage",
+        "workspace.read",
+        "workspace.write",
+        "workspace.manage",
+        "automation.manage",
+        "hub.execute"
+       ],
+       "desktopManaged": false,
+       "passwordConfigured": false,
+       "passwordManagedByEnv": false,
+       "localCredentialAuth": false,
+       "capabilities": {
+        "voice": {
+         "dictation": {
+          "enabled": false,
+          "reason": "Dictation is off. Turn it on in Settings > Voice."
+         },
+         "voice": {
+          "enabled": false,
+          "reason": "Voice mode is off. Turn it on in Settings > Voice."
+         }
+        }
+       },
+       "features": {
+        "connectedHosts": true,
+        "hostMultiplexing": true,
+        "relayProtectedSecurity": true,
+        "usageSetting": true,
+        "usageSources": true,
+        "daemonToolsConfig": true,
+        "providerInstallation": true,
+        "ownedSubscriptions": true,
+        "providerOptionControls": true,
+        "entityMetadata": true,
+        "diffSubscription": true,
+        "binaryChunkingV1": true,
+        "frameCodecs": [
+         "deflate-raw"
+        ],
+        "agentRequestReceipts": true,
+        "workspaceRequestReceipts": true,
+        "creationLifecycle": true,
+        "hubAgentRpc": true,
+        "toolPolicyEvaluation": true,
+        "backgroundWorkspaces": true,
+        "backgroundAgents": true,
+        "workspaceBaseBranch": true,
+        "checkoutWorktreeList": true,
+        "worktreeRefActions": true,
+        "directorySync": true,
+        "workspaceLabels": true,
+        "discoveryQuery": true,
+        "terminalCollection": true,
+        "workspaceSetupRun": true,
+        "workspaceSetupObservation": true,
+        "workspaceSortTimes": true,
+        "providersSnapshot": true,
+        "providersSnapshotCwd": true,
+        "checkoutForgeSetAutoMerge": true,
+        "checkoutGithubSetAutoMerge": true,
+        "githubCheckDetails": true,
+        "forgeCheckDetails": true,
+        "forgeSearch": true,
+        "daemonStatusRpc": true,
+        "daemonConfigReload": true,
+        "tailscale": true,
+        "connectedClients": true,
+        "speechSettings": true,
+        "relayConfig": true,
+        "pushTokenRevocation": true,
+        "pushNotificationPreferences": true,
+        "pushNotificationHidePreviews": true,
+        "plugins": true,
+        "pluginManagement": true,
+        "pluginRequired": true,
+        "pluginGitManagement": true,
+        "pluginSourceInstallation": true,
+        "pluginSourceUpdates": true,
+        "pluginRegistry": true,
+        "pluginRegistryScorecards": true,
+        "pluginLogs": true,
+        "pluginThemes": true,
+        "pluginSettings": true,
+        "pluginTimelineItems": true,
+        "pluginSubscriptions": true,
+        "pluginNotifications": true,
+        "tunnelProviders": true,
+        "workspaceScriptTunnels": true,
+        "mcpServer": true,
+        "mcpServerOAuth": true,
+        "usageReportUpdates": true,
+        "skillManagement": true,
+        "idleRuntimeCleanupSetting": true,
+        "resumeOnStartupSetting": true,
+        "metadataGenerationInstructions": true,
+        "terminal-restore-modes": true,
+        "terminal-input-mode-replay": true,
+        "terminal-size-ownership": true,
+        "terminal-palette-ownership": true,
+        "terminal-grapheme-widths": true,
+        "workspaceTerminals": true,
+        "rewind": true,
+        "timelineRewindOperations": true,
+        "providerSwitching": true,
+        "agentTimelinePromptIndex": true,
+        "agentHistorySearch": true,
+        "checkoutRefresh": true,
+        "workspaceMultiplicity": true,
+        "projectRemove": true,
+        "projectAdd": true,
+        "projectList": true,
+        "projectSuggestions": true,
+        "worktreeRestore": true,
+        "workspaceRecovery": true,
+        "workspaceArchiveUndo": true,
+        "workspaceArchiveList": true,
+        "archiveHeads": true,
+        "archivedAgentsFilter": true,
+        "workspaceFileEditing": true,
+        "fileByteWrites": true,
+        "providerUsageList": true,
+        "agentDetach": true,
+        "agentThinkingUpdate": true,
+        "daemonDiagnostics": true,
+        "daemonSelfUpdate": true,
+        "terminalsSurviveRestart": true,
+        "agentForkContext": true,
+        "agentForkContextCursor": true,
+        "providerSubagents": true,
+        "agentBackgroundWork": true,
+        "agentBackgroundWorkStop": true,
+        "projectedSubagentTimeline": true,
+        "wholeTurnTimeline": true,
+        "providerSubagentNesting": true,
+        "workspacePinning": true,
+        "workspaceMarkUnread": true,
+        "hubRelationship": true,
+        "projectGithubClone": true,
+        "workspaceGithubRepositorySearch": true,
+        "projectCreateDirectory": true,
+        "commitsList": true,
+        "commitBaseClassification": true,
+        "providerRemoval": true,
+        "hopliteProvider": true,
+        "fxProvider": true,
+        "gooseProvider": true,
+        "hermesProvider": true,
+        "importSessionWorkspaceTarget": true,
+        "importSessionSearch": true,
+        "forgeProviders": true,
+        "selectiveAgentTimeline": true,
+        "timelineFreshnessCheck": true,
+        "explicitEventSubscriptions": true,
+        "canonicalSubmittedPrompts": true,
+        "agentMessageProvenance": true,
+        "agentMessageBatching": true,
+        "agentActiveTurnBehaviors": true,
+        "nonAgentMessageQueue": true,
+        "agentMessageQueue": true,
+        "stableProjectIdentity": true,
+        "workspaceScriptManagement": true,
+        "projectCustomIcon": true,
+        "fsEntryOps": true,
+        "fsEntryDuplicate": true,
+        "checkoutDiscardChanges": true,
+        "checkoutDiffAll": true,
+        "agentProfiles": true,
+        "agentConfigApply": true,
+        "networkTunnel": true,
+        "routedNetworkTunnel": true,
+        "providerShownModels": true,
+        "uploadedImageAttachments": true,
+        "daemonPasswordManagement": true,
+        "projectlessWorkspaces": true,
+        "workspaceArchiveWarnings": true,
+        "unarchiveAgent": true,
+        "providerSubagentArchive": true
+       }
+      }
+     }
+    }
+   }
+  ],
+  "connection 1 creation <id 4>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "workspace.create.update",
+      "payload": {
+       "kind": "workspace",
+       "idempotencyKey": "<id 4>",
+       "revision": 0,
+       "phase": "accepted",
+       "error": null,
+       "workspaceId": "<id 6>",
+       "agentId": null
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "workspace.create.update",
+      "payload": {
+       "kind": "workspace",
+       "idempotencyKey": "<id 4>",
+       "revision": 1,
+       "phase": "workspace_ready",
+       "error": null,
+       "workspaceId": "<id 6>",
+       "agentId": null,
+       "workspace": {
+        "id": "<id 6>",
+        "projectId": "<id 12>",
+        "projectDisplayName": "repo",
+        "projectCustomName": null,
+        "projectCustomIconRevision": null,
+        "projectRootPath": "<root>/repo",
+        "workspaceDirectory": "<root>/home/.paseo/worktrees/<id 13>/parity-tree",
+        "setupStatus": null,
+        "worktreeSlug": "parity-tree",
+        "projectKind": "git",
+        "workspaceKind": "worktree",
+        "background": false,
+        "name": "parity-branch",
+        "title": null,
+        "pinnedAt": null,
+        "metadata": {},
+        "archivingAt": null,
+        "status": "done",
+        "statusEnteredAt": "<time>",
+        "activityAt": null,
+        "createdAt": "<time>",
+        "lastUserMessageAt": null,
+        "diffStat": {
+         "additions": 0,
+         "deletions": 0
+        },
+        "scripts": [],
+        "gitRuntime": {
+         "currentBranch": "parity-branch",
+         "remoteUrl": null,
+         "isPaseoOwnedWorktree": true,
+         "isDirty": false,
+         "aheadBehind": null,
+         "aheadOfOrigin": null,
+         "behindOfOrigin": null
+        },
+        "githubRuntime": null
+       }
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "workspace.create.update",
+      "payload": {
+       "kind": "workspace",
+       "idempotencyKey": "<id 4>",
+       "revision": 2,
+       "phase": "completed",
+       "error": null,
+       "workspaceId": "<id 6>",
+       "agentId": null,
+       "workspace": {
+        "id": "<id 6>",
+        "projectId": "<id 12>",
+        "projectDisplayName": "repo",
+        "projectCustomName": null,
+        "projectCustomIconRevision": null,
+        "projectRootPath": "<root>/repo",
+        "workspaceDirectory": "<root>/home/.paseo/worktrees/<id 13>/parity-tree",
+        "setupStatus": null,
+        "worktreeSlug": "parity-tree",
+        "projectKind": "git",
+        "workspaceKind": "worktree",
+        "background": false,
+        "name": "parity-branch",
+        "title": null,
+        "pinnedAt": null,
+        "metadata": {},
+        "archivingAt": null,
+        "status": "done",
+        "statusEnteredAt": "<time>",
+        "activityAt": null,
+        "createdAt": "<time>",
+        "lastUserMessageAt": null,
+        "diffStat": {
+         "additions": 0,
+         "deletions": 0
+        },
+        "scripts": [],
+        "gitRuntime": {
+         "currentBranch": "parity-branch",
+         "remoteUrl": null,
+         "isPaseoOwnedWorktree": true,
+         "isDirty": false,
+         "aheadBehind": null,
+         "aheadOfOrigin": null,
+         "behindOfOrigin": null
+        },
+        "githubRuntime": null
+       }
+      }
+     }
+    }
+   }
+  ]
+ },
+ "state": {
+  "branches": [
+   "refs/heads/main 1dd8aabb7ec90046bf5b385b013c0311c0d9dd27",
+   "refs/heads/parity-branch 1dd8aabb7ec90046bf5b385b013c0311c0d9dd27",
+   "refs/paseo/kept-commits/1dd8aabb7ec90046bf5b385b013c0311c0d9dd27 1dd8aabb7ec90046bf5b385b013c0311c0d9dd27"
+  ],
+  "worktrees": [
+   "worktree <root>/repo",
+   "HEAD 1dd8aabb7ec90046bf5b385b013c0311c0d9dd27",
+   "branch refs/heads/main"
+  ],
+  "status": [],
+  "repoFiles": {
+   "README.md": "4530c96884f590822364eee1975bff1b903d7efee81383dfc125d3c738157f8d",
+   "src/main.txt": "b6285c57e8797db5d4c51c80d6f11938afda9b11c6a003549709189e9b4b92a2"
+  },
+  "paseoHome": [
+   "config.json",
+   "creations/<saved-file-hash>.claim",
+   "creations/<saved-file-hash>.json",
+   "daemon-keypair.json",
+   "paseo.db",
+   "projects/projects.json",
+   "projects/workspaces.v2.json",
+   "runtime/opencode/paseo-d02201db44bbe121a541882887352959ccca367084e10028fad4cb6dab769fc7.mjs",
+   "server-id",
+   "worker-owner-endpoint.json"
+  ]
+ }
+}

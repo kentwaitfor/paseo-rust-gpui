@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { CHECKS_IN_ORDER, choose, crateOptions } from "./check.mjs";
+
+const all = (changed, options) => choose(changed, { system: "linux", ...options }).map(({ name }) => name);
+/** Without the one check that every change calls for. */
+const names = (changed, options) => all(changed, options).filter((name) => name !== "private-details");
+
+test("every change is searched for private details", () => {
+  assert.deepEqual(all(["docs/port-plan.md"]), ["private-details"]);
+  assert.ok(all(["crates/daemon/src/main.rs"]).includes("private-details"));
+});
+
+test("documents need no other check", () => {
+  assert.deepEqual(names(["docs/port-plan.md", "README.md", "parity/README.md"]), []);
+});
+
+test("saved pictures and speed results need no other check", () => {
+  assert.deepEqual(names(["parity/screens/a.png", "parity/speed/a.json"]), []);
+});
+
+test("a crate outside the protocol leaves wire-schema and parity alone", () => {
+  assert.deepEqual(names(["crates/daemon/src/main.rs"]), ["format", "lint", "test"]);
+});
+
+test("the protocol crate and the lock file also call for wire-schema", () => {
+  const expected = ["format", "lint", "test", "wire-schema"];
+  assert.deepEqual(names(["crates/paseo-protocol/src/lib.rs"]), expected);
+  assert.deepEqual(names(["Cargo.lock"]), expected);
+});
+
+test("new recordings test the crates and the comparison tool", () => {
+  const changed = ["parity/captures/paseo-0.22.4/01-connect/expected.json"];
+  assert.deepEqual(names(changed), ["test", "comparison-tool", "original-daemon"]);
+  assert.deepEqual(crateOptions(changed, []), ["--workspace"]);
+});
+
+test("the comparison tool is tested on Linux only", () => {
+  assert.deepEqual(names(["parity/src/rules.ts"], { system: "darwin" }), ["original-daemon"]);
+});
+
+test("a change to the checks runs everything that exists", () => {
+  assert.deepEqual(names([".github/workflows/checks.yml"]), names(null));
+  assert.deepEqual(names(["scripts/check.mjs"], { exists: (name) => name.startsWith("scripts/") }), ["check-script"]);
+});
+
+test("only the named checks run", () => {
+  assert.deepEqual(names(null, { only: ["test"] }), ["test"]);
+});
+
+test("a crate brings along everything that depends on it", () => {
+  const packages = [
+    { name: "protocol", folder: "crates/protocol", uses: [] },
+    { name: "core", folder: "crates/core", uses: ["protocol"] },
+    { name: "daemon", folder: "crates/daemon", uses: ["core"] },
+    { name: "ui", folder: "crates/ui", uses: [] },
+  ];
+  assert.deepEqual(crateOptions(["crates/core/src/lib.rs"], packages), ["-p", "core", "-p", "daemon"]);
+  assert.deepEqual(crateOptions(["crates/ui/src/lib.rs"], packages), ["-p", "ui"]);
+  assert.deepEqual(crateOptions(["crates/gone/src/lib.rs"], packages), ["--workspace"]);
+  assert.deepEqual(crateOptions(["Cargo.lock"], packages), ["--workspace"]);
+  assert.deepEqual(crateOptions(null, []), ["--workspace"]);
+});
+
+test("a seed adds to the fixed messages of wire-schema and does not replace them", () => {
+  const compares = (seed) =>
+    CHECKS_IN_ORDER.find(({ name }) => name === "wire-schema")
+      .commands({ seed })
+      .filter((command) => command.includes("compare"));
+  assert.deepEqual(compares(undefined), [["npm", "run", "compare"]]);
+  assert.deepEqual(compares("41"), [["npm", "run", "compare"], ["npm", "run", "compare", "--", "--seed", "41"]]);
+});

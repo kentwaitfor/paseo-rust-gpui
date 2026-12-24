@@ -1,0 +1,33 @@
+name: Bug
+description: The port does something wrong, or differs from Paseo 0.22.4
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Leave out keys, private paths and names. For a security problem, use **Security**, **Report a vulnerability** instead."
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should happen
+      description: If the original Paseo 0.22.4 behaves differently, say how.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happens instead
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Commit and system
+      placeholder: "main at 1a2b3c4, macOS 27 on Apple silicon"
+    validations:
+      required: true

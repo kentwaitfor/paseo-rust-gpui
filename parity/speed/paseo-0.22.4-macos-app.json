@@ -1,0 +1,151 @@
+{
+ "machine": {
+  "processor": "Apple M2 Pro",
+  "memoryGb": 16,
+  "system": "darwin 27.0.0 arm64",
+  "loadBefore": 10.67
+ },
+ "settings": {
+  "repeats": 7,
+  "WORDS": 1500,
+  "WORD_EVERY_MS": 5
+ },
+ "summary": {
+  "firstPaintMs": {
+   "median": 752.1,
+   "min": 738.3,
+   "max": 771.9
+  },
+  "listShownMs": {
+   "median": 1057,
+   "min": 976,
+   "max": 1090
+  },
+  "idleMemoryMb": {
+   "median": 355.34,
+   "min": 306.27,
+   "max": 366.42
+  },
+  "processes": {
+   "median": 4,
+   "min": 4,
+   "max": 4
+  },
+  "frames": {
+   "median": 1020,
+   "min": 1018,
+   "max": 1023
+  },
+  "frameP50Ms": {
+   "median": 16.7,
+   "min": 16.7,
+   "max": 16.7
+  },
+  "frameP95Ms": {
+   "median": 17.4,
+   "min": 17.2,
+   "max": 17.6
+  },
+  "frameWorstMs": {
+   "median": 17.7,
+   "min": 17.7,
+   "max": 17.8
+  },
+  "streamCpuMs": {
+   "median": 6830,
+   "min": 6480,
+   "max": 7190
+  },
+  "memoryAfterStreamMb": {
+   "median": 532.39,
+   "min": 520.39,
+   "max": 546.42
+  }
+ },
+ "samples": [
+  {
+   "firstPaintMs": 767,
+   "listShownMs": 976,
+   "idleMemoryMb": 306.2666015625,
+   "processes": 4,
+   "frames": 1020,
+   "frameP50Ms": 16.69999999999891,
+   "frameP95Ms": 17.300000000000182,
+   "frameWorstMs": 17.700000000000728,
+   "streamCpuMs": 6590,
+   "memoryAfterStreamMb": 522.3759765625
+  },
+  {
+   "firstPaintMs": 738.300048828125,
+   "listShownMs": 1090,
+   "idleMemoryMb": 363.2978515625,
+   "processes": 4,
+   "frames": 1023,
+   "frameP50Ms": 16.699999999999818,
+   "frameP95Ms": 17.399999999999636,
+   "frameWorstMs": 17.700000000000728,
+   "streamCpuMs": 6480,
+   "memoryAfterStreamMb": 520.3916015625
+  },
+  {
+   "firstPaintMs": 740.60009765625,
+   "listShownMs": 1025,
+   "idleMemoryMb": 346.3447265625,
+   "processes": 4,
+   "frames": 1020,
+   "frameP50Ms": 16.69999999999891,
+   "frameP95Ms": 17.200000000000728,
+   "frameWorstMs": 17.799999999999272,
+   "streamCpuMs": 6900,
+   "memoryAfterStreamMb": 538.3759765625
+  },
+  {
+   "firstPaintMs": 754.10009765625,
+   "listShownMs": 1090,
+   "idleMemoryMb": 350.4072265625,
+   "processes": 4,
+   "frames": 1020,
+   "frameP50Ms": 16.699999999999818,
+   "frameP95Ms": 17.600000000000364,
+   "frameWorstMs": 17.80000000000109,
+   "streamCpuMs": 6940,
+   "memoryAfterStreamMb": 524.4228515625
+  },
+  {
+   "firstPaintMs": 743.699951171875,
+   "listShownMs": 1057,
+   "idleMemoryMb": 355.3603515625,
+   "processes": 4,
+   "frames": 1018,
+   "frameP50Ms": 16.69999999999891,
+   "frameP95Ms": 17.399999999999636,
+   "frameWorstMs": 17.80000000000109,
+   "streamCpuMs": 6720,
+   "memoryAfterStreamMb": 532.3916015625
+  },
+  {
+   "firstPaintMs": 752.10009765625,
+   "listShownMs": 1075,
+   "idleMemoryMb": 355.3447265625,
+   "processes": 4,
+   "frames": 1019,
+   "frameP50Ms": 16.69999999999891,
+   "frameP95Ms": 17.400000000001455,
+   "frameWorstMs": 17.700000000000728,
+   "streamCpuMs": 6830,
+   "memoryAfterStreamMb": 536.3603515625
+  },
+  {
+   "firstPaintMs": 771.89990234375,
+   "listShownMs": 1053,
+   "idleMemoryMb": 366.4228515625,
+   "processes": 4,
+   "frames": 1019,
+   "frameP50Ms": 16.699999999999818,
+   "frameP95Ms": 17.399999999999636,
+   "frameWorstMs": 17.700000000000728,
+   "streamCpuMs": 7190,
+   "memoryAfterStreamMb": 546.4228515625
+  }
+ ]
+}

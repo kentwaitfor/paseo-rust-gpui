@@ -1,0 +1,74 @@
+# Scope list
+
+**Status: approved by the maintainer on 24 December 2026.** Agents writing port code may not change it. Any change
+needs the maintainer's approval.
+
+[`scope.tsv`](scope.tsv) gives every one of the 777 end-to-end test files in Paseo 0.22.4 a phase, or
+leaves it out with a reason. `upstream-e2e-files.txt` is the plain list it was made from. The sorting
+comes from reading each file's name and test titles, and searching its code. The tests were not run.
+
+## Columns
+
+- **daemon**: the phase in which the Rust daemon must pass the test. Phase numbers are those of
+  `docs/port-plan.md`.
+- **client**: the phase in which the GPUI client must show the same behavior.
+- **how**: the work needed before the test can check the port.
+- **note**: the reason, or a limit.
+
+In the two phase columns, `out` means the port leaves it out, and `-` means the column does not apply.
+
+| `how` | Meaning |
+| --- | --- |
+| `as is` | The test talks to a separate daemon. Changing the helper that starts it should be enough |
+| `adapter` | The test starts the daemon inside its own process. It needs an adapter that starts a program, and stand-in agent programs |
+| `rewrite` | The test also reaches into TypeScript objects. Keep the scenario, write the setup again |
+| `live` | The test needs a paid provider, a GitHub account or the hosted relay. It never decides whether a phase is done |
+| `script` | A desktop or phone script. The scenario is repeated against the GPUI app |
+
+## The Rust daemon
+
+| Phase | Files that decide the phase | Live files |
+| --- | --- | --- |
+| 1. First agent | 104 | 6 |
+| 2. Providers | 70 | 70 |
+| 3. Daily use | 225 | 8 |
+| 7. Breadth | 81 | 14 |
+
+Browser tests that need nothing special from the daemon are in Phase 3, because that is when it first
+serves Paseo's web app every day.
+
+## The GPUI client
+
+| Phase | Files |
+| --- | --- |
+| 4. Shared screens and desktop | 284 |
+| 5. iOS | 55 |
+| 6. Browser only | 3 |
+| 7. Breadth | 62 |
+
+Screens for narrow widths are in Phase 4, because the shared screens are built for them from the start.
+
+## Left out
+
+114 files have no phase at all:
+
+- 49 Android scripts, 17 website files, and 1 Windows test
+- 26 notes, pictures and fixtures, and 1 empty placeholder, which are not tests
+- 6 checks of how React Native draws the terminal, and 5 tests of Electron itself or its package
+- 4 tests of the `paseo` command's own code, which the port keeps as it is
+- 3 tests of a client against a daemon older than 0.22.4
+- 2 that only concern Paseo's Expo developer tools
+
+## Choices this makes
+
+The plan already settled these: voice, schedules, Hub, outside MCP access, the in-app browser,
+third-party plugins and other providers wait until Phase 7, and the Claude and Codex usage meters are
+left out because they reuse sign-in tokens.
+
+The plan does not mention these. The maintainer chose Phase 7 for all of them:
+
+1. **Connected hosts**: reaching one daemon through another, and network tunnels such as Tailscale.
+2. **App languages other than English.**
+3. **In-app updates** and release channels.
+
+Plugin screens stay open until decision 6 is made. They are in Phase 7 until then.

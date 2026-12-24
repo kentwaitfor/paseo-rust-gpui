@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: A problem in Paseo itself
+    url: https://github.com/getpaseo/paseo
+    about: This port is unofficial. Report problems in the original there, after checking that it happens without this port.

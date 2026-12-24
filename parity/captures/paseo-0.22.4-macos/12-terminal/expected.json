@@ -1,0 +1,822 @@
+{
+ "channels": {
+  "client": [
+   {
+    "open": null,
+    "by": "client",
+    "on": "connection 1"
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "hello",
+     "clientId": "parity-client",
+     "clientType": "cli",
+     "protocolVersion": 1,
+     "capabilities": {
+      "agent_active_turn_behaviors": true,
+      "terminal_chunked_replay": true,
+      "binary_chunking_v1": true,
+      "hello_rejection": true,
+      "evolvable_hello_rejection": true,
+      "owned_subscriptions": true,
+      "all_providers": true,
+      "selective_agent_timeline": true,
+      "reasoning_merge_enum": true,
+      "custom_mode_icons": true,
+      "terminal_reflowable_snapshot": true,
+      "provider_subagents": true,
+      "projected_subagent_timeline": true,
+      "project_updates": true,
+      "compact_provider_snapshots": true,
+      "provider_snapshot_references": true,
+      "timeline_replacement_invalidation": true,
+      "timeline_rewind_operations": true,
+      "timeline_notifications": true,
+      "plugin_timeline_items": true,
+      "timeline_provider_switches": true,
+      "workspace_setup_blocked": true,
+      "workspace_setup_observation": true,
+      "plugin_binary_payloads": true,
+      "background_agents": true,
+      "explicit_event_subscriptions": true,
+      "workspace_waiting_status": true
+     },
+     "appVersion": "0.22.4"
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "fetch_agents_request",
+      "requestId": "<id 1>",
+      "subscribe": {}
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "open_project_request",
+      "cwd": "<root>/repo",
+      "requestId": "<id 2>"
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "create_terminal_request",
+      "cwd": "<root>/repo",
+      "workspaceId": "<id 3>",
+      "name": "parity",
+      "requestId": "<id 4>"
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "subscribe_terminal_request",
+      "terminalId": "<id 5>",
+      "requestId": "<id 6>",
+      "restore": {
+       "mode": "visible-snapshot",
+       "scrollbackLines": 200,
+       "size": {
+        "rows": 24,
+        "cols": 80
+       }
+      }
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "terminal_input",
+      "terminalId": "<id 5>",
+      "message": {
+       "type": "input",
+       "data": "printf '\\033[31mred\\033[0m caf\\303\\251\\n'; seq 1 40; echo first-$((1+1))\r"
+      }
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "capture_terminal_request",
+      "terminalId": "<id 5>",
+      "stripAnsi": true,
+      "requestId": "<id 7>"
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "terminal_input",
+      "terminalId": "<id 5>",
+      "message": {
+       "type": "resize",
+       "rows": 10,
+       "cols": 40
+      }
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "terminal_input",
+      "terminalId": "<id 5>",
+      "message": {
+       "type": "input",
+       "data": "stty size; echo second-$((1+2))\r"
+      }
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "subscription.release.request",
+      "requestId": "<id 8>",
+      "subscriptionId": "<id 9>"
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "subscribe_terminal_request",
+      "terminalId": "<id 5>",
+      "requestId": "<id 10>",
+      "restore": {
+       "mode": "visible-snapshot",
+       "scrollbackLines": 200,
+       "size": {
+        "rows": 10,
+        "cols": 40
+       }
+      }
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "capture_terminal_request",
+      "terminalId": "<id 5>",
+      "stripAnsi": true,
+      "requestId": "<id 11>"
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "kill_terminal_request",
+      "terminalId": "<id 5>",
+      "requestId": "<id 12>"
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "subscription.release.request",
+      "requestId": "<id 13>",
+      "subscriptionId": "<id 14>"
+     }
+    }
+   },
+   {
+    "on": "connection 1",
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "list_terminals_request",
+      "cwd": "<root>/repo",
+      "requestId": "<id 15>"
+     }
+    }
+   }
+  ],
+  "reply <id 1>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "fetch_agents_response",
+      "payload": {
+       "requestId": "<id 1>",
+       "subscriptionId": "<id 16>",
+       "entries": [],
+       "pageInfo": {
+        "nextCursor": null,
+        "prevCursor": null,
+        "hasMore": false,
+        "totalCount": 0
+       }
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 2>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "open_project_response",
+      "payload": {
+       "requestId": "<id 2>",
+       "workspace": {
+        "id": "<id 3>",
+        "projectId": "<id 17>",
+        "projectDisplayName": "repo",
+        "projectCustomName": null,
+        "projectCustomIconRevision": null,
+        "projectRootPath": "<root>/repo",
+        "projectKind": "git",
+        "workspaceDirectory": "<root>/repo",
+        "setupStatus": null,
+        "workspaceKind": "local_checkout",
+        "name": "main",
+        "title": null,
+        "pinnedAt": null,
+        "metadata": {},
+        "background": false,
+        "archivingAt": null,
+        "status": "done",
+        "statusEnteredAt": null,
+        "activityAt": null,
+        "createdAt": "<time>",
+        "diffStat": null,
+        "scripts": [],
+        "branch": "main",
+        "baseBranch": null,
+        "updatedAt": "<time>",
+        "project": {
+         "projectKey": "<id 17>",
+         "projectName": "repo",
+         "workspaceName": "main",
+         "checkout": {
+          "cwd": "<root>/repo",
+          "currentBranch": "main",
+          "remoteUrl": null,
+          "worktreeRoot": "<root>/repo",
+          "isGit": true,
+          "isPaseoOwnedWorktree": false,
+          "mainRepoRoot": null
+         }
+        }
+       },
+       "error": null
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 4>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "create_terminal_response",
+      "payload": {
+       "terminal": {
+        "id": "<id 5>",
+        "name": "parity",
+        "cwd": "<root>/repo",
+        "workspaceId": "<id 3>",
+        "activity": null
+       },
+       "error": null,
+       "requestId": "<id 4>"
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 6>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "subscribe_terminal_response",
+      "payload": {
+       "terminalId": "<id 5>",
+       "slot": 0,
+       "subscriptionId": "<id 9>",
+       "error": null,
+       "requestId": "<id 6>"
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 7>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "capture_terminal_response",
+      "payload": {
+       "terminalId": "<id 5>",
+       "lines": [
+        "$ printf '\\033[31mred\\033[0m caf\\303\\251\\n'; seq 1 40; echo first-$((1+1))",
+        "red café",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19",
+        "20",
+        "21",
+        "22",
+        "23",
+        "24",
+        "25",
+        "26",
+        "27",
+        "28",
+        "29",
+        "30",
+        "31",
+        "32",
+        "33",
+        "34",
+        "35",
+        "36",
+        "37",
+        "38",
+        "39",
+        "40",
+        "first-2",
+        "$"
+       ],
+       "totalLines": 44,
+       "requestId": "<id 7>"
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 8>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "subscription.release.response",
+      "payload": {
+       "requestId": "<id 8>",
+       "subscriptionId": "<id 9>"
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 10>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "subscribe_terminal_response",
+      "payload": {
+       "terminalId": "<id 5>",
+       "slot": 1,
+       "subscriptionId": "<id 14>",
+       "error": null,
+       "requestId": "<id 10>"
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 11>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "capture_terminal_response",
+      "payload": {
+       "terminalId": "<id 5>",
+       "lines": [
+        "$ printf '\\033[31mred\\033[0m caf\\303\\251",
+        "\\n'; seq 1 40; echo first-$((1+1))",
+        "red café",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19",
+        "20",
+        "21",
+        "22",
+        "23",
+        "24",
+        "25",
+        "26",
+        "27",
+        "28",
+        "29",
+        "30",
+        "31",
+        "32",
+        "33",
+        "34",
+        "35",
+        "36",
+        "37",
+        "38",
+        "39",
+        "40",
+        "first-2",
+        "$ stty size; echo second-$((1+2))",
+        "10 40",
+        "second-3",
+        "$"
+       ],
+       "totalLines": 48,
+       "requestId": "<id 11>"
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 12>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "kill_terminal_response",
+      "payload": {
+       "terminalId": "<id 5>",
+       "success": true,
+       "requestId": "<id 12>"
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 13>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "subscription.release.response",
+      "payload": {
+       "requestId": "<id 13>",
+       "subscriptionId": "<id 14>"
+      }
+     }
+    }
+   }
+  ],
+  "reply <id 15>": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "list_terminals_response",
+      "payload": {
+       "cwd": "<root>/repo",
+       "terminals": [],
+       "requestId": "<id 15>"
+      }
+     }
+    }
+   }
+  ],
+  "connection 1": [
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "status",
+      "payload": {
+       "status": "server_info",
+       "protocolVersion": 1,
+       "serverId": "srv_parity",
+       "hostname": "<host-name>",
+       "version": "0.22.4",
+       "machineKind": "mini",
+       "sourceId": "owner",
+       "permissions": [
+        "daemon.read",
+        "daemon.manage",
+        "tunnel.manage",
+        "access.manage",
+        "workspace.read",
+        "workspace.write",
+        "workspace.manage",
+        "automation.manage",
+        "hub.execute"
+       ],
+       "desktopManaged": false,
+       "passwordConfigured": false,
+       "passwordManagedByEnv": false,
+       "localCredentialAuth": false,
+       "capabilities": {
+        "voice": {
+         "dictation": {
+          "enabled": false,
+          "reason": "Dictation is off. Turn it on in Settings > Voice."
+         },
+         "voice": {
+          "enabled": false,
+          "reason": "Voice mode is off. Turn it on in Settings > Voice."
+         }
+        }
+       },
+       "features": {
+        "connectedHosts": true,
+        "hostMultiplexing": true,
+        "relayProtectedSecurity": true,
+        "usageSetting": true,
+        "usageSources": true,
+        "daemonToolsConfig": true,
+        "providerInstallation": true,
+        "ownedSubscriptions": true,
+        "providerOptionControls": true,
+        "entityMetadata": true,
+        "diffSubscription": true,
+        "binaryChunkingV1": true,
+        "frameCodecs": [
+         "deflate-raw"
+        ],
+        "agentRequestReceipts": true,
+        "workspaceRequestReceipts": true,
+        "creationLifecycle": true,
+        "hubAgentRpc": true,
+        "toolPolicyEvaluation": true,
+        "backgroundWorkspaces": true,
+        "backgroundAgents": true,
+        "workspaceBaseBranch": true,
+        "checkoutWorktreeList": true,
+        "worktreeRefActions": true,
+        "directorySync": true,
+        "workspaceLabels": true,
+        "discoveryQuery": true,
+        "terminalCollection": true,
+        "workspaceSetupRun": true,
+        "workspaceSetupObservation": true,
+        "workspaceSortTimes": true,
+        "providersSnapshot": true,
+        "providersSnapshotCwd": true,
+        "checkoutForgeSetAutoMerge": true,
+        "checkoutGithubSetAutoMerge": true,
+        "githubCheckDetails": true,
+        "forgeCheckDetails": true,
+        "forgeSearch": true,
+        "daemonStatusRpc": true,
+        "daemonConfigReload": true,
+        "tailscale": true,
+        "connectedClients": true,
+        "speechSettings": true,
+        "relayConfig": true,
+        "pushTokenRevocation": true,
+        "pushNotificationPreferences": true,
+        "pushNotificationHidePreviews": true,
+        "plugins": true,
+        "pluginManagement": true,
+        "pluginRequired": true,
+        "pluginGitManagement": true,
+        "pluginSourceInstallation": true,
+        "pluginSourceUpdates": true,
+        "pluginRegistry": true,
+        "pluginRegistryScorecards": true,
+        "pluginLogs": true,
+        "pluginThemes": true,
+        "pluginSettings": true,
+        "pluginTimelineItems": true,
+        "pluginSubscriptions": true,
+        "pluginNotifications": true,
+        "tunnelProviders": true,
+        "workspaceScriptTunnels": true,
+        "mcpServer": true,
+        "mcpServerOAuth": true,
+        "usageReportUpdates": true,
+        "skillManagement": true,
+        "idleRuntimeCleanupSetting": true,
+        "resumeOnStartupSetting": true,
+        "metadataGenerationInstructions": true,
+        "terminal-restore-modes": true,
+        "terminal-input-mode-replay": true,
+        "terminal-size-ownership": true,
+        "terminal-palette-ownership": true,
+        "terminal-grapheme-widths": true,
+        "workspaceTerminals": true,
+        "rewind": true,
+        "timelineRewindOperations": true,
+        "providerSwitching": true,
+        "agentTimelinePromptIndex": true,
+        "agentHistorySearch": true,
+        "checkoutRefresh": true,
+        "workspaceMultiplicity": true,
+        "projectRemove": true,
+        "projectAdd": true,
+        "projectList": true,
+        "projectSuggestions": true,
+        "worktreeRestore": true,
+        "workspaceRecovery": true,
+        "workspaceArchiveUndo": true,
+        "workspaceArchiveList": true,
+        "archiveHeads": true,
+        "archivedAgentsFilter": true,
+        "workspaceFileEditing": true,
+        "fileByteWrites": true,
+        "providerUsageList": true,
+        "agentDetach": true,
+        "agentThinkingUpdate": true,
+        "daemonDiagnostics": true,
+        "daemonSelfUpdate": true,
+        "terminalsSurviveRestart": true,
+        "agentForkContext": true,
+        "agentForkContextCursor": true,
+        "providerSubagents": true,
+        "agentBackgroundWork": true,
+        "agentBackgroundWorkStop": true,
+        "projectedSubagentTimeline": true,
+        "wholeTurnTimeline": true,
+        "providerSubagentNesting": true,
+        "workspacePinning": true,
+        "workspaceMarkUnread": true,
+        "hubRelationship": true,
+        "projectGithubClone": true,
+        "workspaceGithubRepositorySearch": true,
+        "projectCreateDirectory": true,
+        "commitsList": true,
+        "commitBaseClassification": true,
+        "providerRemoval": true,
+        "hopliteProvider": true,
+        "fxProvider": true,
+        "gooseProvider": true,
+        "hermesProvider": true,
+        "importSessionWorkspaceTarget": true,
+        "importSessionSearch": true,
+        "forgeProviders": true,
+        "selectiveAgentTimeline": true,
+        "timelineFreshnessCheck": true,
+        "explicitEventSubscriptions": true,
+        "canonicalSubmittedPrompts": true,
+        "agentMessageProvenance": true,
+        "agentMessageBatching": true,
+        "agentActiveTurnBehaviors": true,
+        "nonAgentMessageQueue": true,
+        "agentMessageQueue": true,
+        "stableProjectIdentity": true,
+        "workspaceScriptManagement": true,
+        "projectCustomIcon": true,
+        "fsEntryOps": true,
+        "fsEntryDuplicate": true,
+        "checkoutDiscardChanges": true,
+        "checkoutDiffAll": true,
+        "agentProfiles": true,
+        "agentConfigApply": true,
+        "networkTunnel": true,
+        "routedNetworkTunnel": true,
+        "providerShownModels": true,
+        "uploadedImageAttachments": true,
+        "daemonPasswordManagement": true,
+        "projectlessWorkspaces": true,
+        "workspaceArchiveWarnings": true,
+        "unarchiveAgent": true,
+        "providerSubagentArchive": true
+       }
+      }
+     }
+    }
+   },
+   {
+    "text": {
+     "type": "session",
+     "message": {
+      "type": "terminal_stream_exit",
+      "payload": {
+       "terminalId": "<id 5>",
+       "subscriptionId": "<id 14>"
+      }
+     }
+    }
+   }
+  ],
+  "connection 1 terminal slot 0": [
+   {
+    "restoreStart": {
+     "rows": 24,
+     "cols": 80,
+     "retainedHistoryLines": 0
+    }
+   },
+   {
+    "restore": "$ \u001b[1;3H\u001b[?25h"
+   },
+   {
+    "kind": 8,
+    "content": ""
+   },
+   {
+    "output": "printf '\\033[31mred\\033[0m caf\\303\\251\\n'; seq 1 40; echo first-$((1+1))\r\n\u001b[31mred\u001b[0m cafÃ©\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n9\r\n10\r\n11\r\n12\r\n13\r\n14\r\n15\r\n16\r\n17\r\n18\r\n19\r\n20\r\n21\r\n22\r\n23\r\n24\r\n25\r\n26\r\n27\r\n28\r\n29\r\n30\r\n31\r\n32\r\n33\r\n34\r\n35\r\n36\r\n37\r\n38\r\n39\r\n40\r\nfirst-2\r\n$ \r\u001b[K$ stty size; echo second-$((1+2))\r\n10 40\r\nsecond-3\r\n$ "
+   }
+  ],
+  "connection 1 terminal slot 1": [
+   {
+    "restoreStart": {
+     "rows": 10,
+     "cols": 40,
+     "retainedHistoryLines": 38
+    }
+   },
+   {
+    "restore": "$ printf '\\033[31mred\\033[0m caf\\303\\251\\n'; seq 1 40; echo first-$((1+1))\r\n\u001b[31mred\u001b[0m cafÃ©\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n9\r\n10\r\n11\r\n12\r\n13\r\n14\r\n15\r\n16\r\n17\r\n18\r\n19\r\n20\r\n21\r\n22\r\n23\r\n24\r\n25\r\n26\r\n27\r\n28\r\n29\r\n30\r\n31\r\n32\r\n33\r\n34\r\n35\r\n36\r\n37\r\n38\r\n39\r\n40\r\nfirst-2\r\n$ stty size; echo second-$((1+2))\r\n10 40\r\nsecond-3\r\n$ \u001b[10;3H\u001b[?25h"
+   },
+   {
+    "kind": 8,
+    "content": ""
+   }
+  ]
+ },
+ "state": {
+  "branches": [
+   "refs/heads/main 1dd8aabb7ec90046bf5b385b013c0311c0d9dd27"
+  ],
+  "worktrees": [
+   "worktree <root>/repo",
+   "HEAD 1dd8aabb7ec90046bf5b385b013c0311c0d9dd27",
+   "branch refs/heads/main"
+  ],
+  "status": [],
+  "repoFiles": {
+   "README.md": "4530c96884f590822364eee1975bff1b903d7efee81383dfc125d3c738157f8d",
+   "src/main.txt": "b6285c57e8797db5d4c51c80d6f11938afda9b11c6a003549709189e9b4b92a2"
+  },
+  "paseoHome": [
+   "config.json",
+   "daemon-keypair.json",
+   "paseo.db",
+   "projects/projects.json",
+   "projects/workspaces.v2.json",
+   "runtime/opencode/paseo-d02201db44bbe121a541882887352959ccca367084e10028fad4cb6dab769fc7.mjs",
+   "server-id",
+   "worker-owner-endpoint.json"
+  ]
+ }
+}

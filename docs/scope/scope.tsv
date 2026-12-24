@@ -1,0 +1,778 @@
+file	daemon	client	how	note
+packages/app/e2e/browser/acp-permission-choices.real.spec.ts	7	7	live	Kimi. The ACP behavior itself is covered by Antigravity in Phase 2
+packages/app/e2e/browser/acp-provider-catalog.spec.ts	7	7	as is	Catalog of other providers
+packages/app/e2e/browser/active-workspace-git-observation.spec.ts	3	4	as is	
+packages/app/e2e/browser/add-changed-file-to-chat.spec.ts	3	4	as is	
+packages/app/e2e/browser/add-project-flow.spec.ts	3	4	as is	
+packages/app/e2e/browser/add-project-github.real.spec.ts	3	4	live	Needs a GitHub account
+packages/app/e2e/browser/agent-consecutive-turns.spec.ts	1	4	as is	
+packages/app/e2e/browser/agent-heartbeats-pill.spec.ts	7	7	as is	Schedules and heartbeats
+packages/app/e2e/browser/agent-message-rewind.spec.ts	2	4	as is	
+packages/app/e2e/browser/agent-message-submission.spec.ts	1	4	as is	
+packages/app/e2e/browser/agent-profile-modeless-preferences.spec.ts	2	4	as is	
+packages/app/e2e/browser/agent-profiles-picker.spec.ts	2	4	as is	
+packages/app/e2e/browser/agent-profiles-settings.spec.ts	2	4	as is	
+packages/app/e2e/browser/agent-relative-time.spec.ts	1	4	as is	
+packages/app/e2e/browser/agent-scroll-return.spec.ts	1	4	as is	
+packages/app/e2e/browser/agent-skills-settings.spec.ts	3	4	as is	
+packages/app/e2e/browser/agent-stream-closing-fence.spec.ts	1	4	as is	
+packages/app/e2e/browser/agent-stream-smoothness.spec.ts	1	4	as is	
+packages/app/e2e/browser/agent-stream-ui.spec.ts	1	4	as is	
+packages/app/e2e/browser/agent-tab-image-stability.spec.ts	1	4	as is	
+packages/app/e2e/browser/agent-timeline-pagination.spec.ts	1	4	as is	
+packages/app/e2e/browser/agent-timeline-resume.spec.ts	1	4	as is	
+packages/app/e2e/browser/agent-timeline-scroll-smoothness.spec.ts	1	4	as is	
+packages/app/e2e/browser/agent-timeline-sync-retry.spec.ts	1	4	as is	
+packages/app/e2e/browser/agent-turn-end.spec.ts	1	4	as is	
+packages/app/e2e/browser/agent-update-cost.spec.ts	1	4	as is	
+packages/app/e2e/browser/appearance-font-family.spec.ts	3	4	as is	
+packages/app/e2e/browser/appearance-theme-picker.spec.ts	3	4	as is	
+packages/app/e2e/browser/archive-finished-subagents.spec.ts	2	4	as is	
+packages/app/e2e/browser/archive-tab.spec.ts	3	4	as is	
+packages/app/e2e/browser/archived-codex-agent.real.spec.ts	2	4	live	
+packages/app/e2e/browser/assistant-file-link-tooltip.spec.ts	3	4	as is	
+packages/app/e2e/browser/assistant-fork-menu.spec.ts	2	4	as is	
+packages/app/e2e/browser/assistant-message-render-limit.spec.ts	1	4	as is	
+packages/app/e2e/browser/assistant-selection-copy.spec.ts	1	4	as is	
+packages/app/e2e/browser/auto-archive-after-merge.real.spec.ts	3	4	live	Needs a GitHub account
+packages/app/e2e/browser/background-agents.spec.ts	1	4	as is	
+packages/app/e2e/browser/background-reconnect.spec.ts	1	4	as is	
+packages/app/e2e/browser/bottom-sheet-reopen.spec.ts	2	4	as is	
+packages/app/e2e/browser/branch-switcher.spec.ts	3	4	as is	
+packages/app/e2e/browser/builtin-plugin-settings.spec.ts	3	7	as is	Built-in plugin. Its screen waits for decision 6
+packages/app/e2e/browser/changes-first-edit.spec.ts	3	4	as is	
+packages/app/e2e/browser/changes-pane.spec.ts	3	4	as is	
+packages/app/e2e/browser/changes-shortcut-placement.spec.ts	3	4	as is	
+packages/app/e2e/browser/chat-find.spec.ts	1	4	as is	
+packages/app/e2e/browser/chat-outline.spec.ts	1	4	as is	
+packages/app/e2e/browser/claude-workflow-project-inspection.real.spec.ts	2	4	live	
+packages/app/e2e/browser/claude-workflow-subagent.real.spec.ts	2	4	live	
+packages/app/e2e/browser/client-slash-commands.spec.ts	2	4	as is	
+packages/app/e2e/browser/codex-plan-approval.spec.ts	1	4	as is	
+packages/app/e2e/browser/codex-speed.spec.ts	2	4	as is	
+packages/app/e2e/browser/command-center-agent-controls.spec.ts	2	4	as is	
+packages/app/e2e/browser/command-center-archive-directory-workspace.spec.ts	3	4	as is	
+packages/app/e2e/browser/command-center-file-search.spec.ts	3	4	as is	
+packages/app/e2e/browser/command-center-font-scale.spec.ts	3	4	as is	
+packages/app/e2e/browser/command-center-scroll.spec.ts	3	4	as is	
+packages/app/e2e/browser/command-center-search-jank.spec.ts	3	4	as is	
+packages/app/e2e/browser/command-center-sublists.spec.ts	3	4	as is	
+packages/app/e2e/browser/command-center-workspace-actions.spec.ts	3	4	as is	
+packages/app/e2e/browser/command-center-workspace-management.spec.ts	3	4	as is	
+packages/app/e2e/browser/command-center-workspaces.spec.ts	3	4	as is	
+packages/app/e2e/browser/commit-diff-panel.spec.ts	3	4	as is	
+packages/app/e2e/browser/compact-git-actions-menu.spec.ts	3	4	as is	
+packages/app/e2e/browser/compact-workspace-header.spec.ts	3	4	as is	
+packages/app/e2e/browser/compact-workspace-sheet.spec.ts	3	4	as is	
+packages/app/e2e/browser/composer-attachments.spec.ts	1	4	as is	
+packages/app/e2e/browser/composer-autocomplete.spec.ts	2	4	as is	
+packages/app/e2e/browser/composer-control-density.spec.ts	1	4	as is	
+packages/app/e2e/browser/composer-diff-stat.spec.ts	3	4	as is	
+packages/app/e2e/browser/composer-email-mentions.spec.ts	1	4	as is	
+packages/app/e2e/browser/composer-escape-target.spec.ts	1	4	as is	
+packages/app/e2e/browser/composer-focus.spec.ts	1	4	as is	
+packages/app/e2e/browser/composer-queue.spec.ts	2	4	as is	
+packages/app/e2e/browser/composer-recall.spec.ts	1	4	as is	
+packages/app/e2e/browser/composer-whitespace.spec.ts	1	4	as is	
+packages/app/e2e/browser/content-width.spec.ts	1	4	as is	
+packages/app/e2e/browser/context-window-meter.spec.ts	2	4	as is	
+packages/app/e2e/browser/creation-idempotency.spec.ts	1	4	as is	
+packages/app/e2e/browser/creation-old-daemon.spec.ts	out	out	-	Client against a daemon older than 0.22.4
+packages/app/e2e/browser/custom-model-removal.spec.ts	2	4	as is	
+packages/app/e2e/browser/daemon-lifecycle.spec.ts	3	4	as is	
+packages/app/e2e/browser/destructive-confirmations.spec.ts	3	4	as is	
+packages/app/e2e/browser/developer-ui.spec.ts	out	out	-	Paseo's own Expo developer tools
+packages/app/e2e/browser/dictation-empty-result.spec.ts	7	7	as is	Voice
+packages/app/e2e/browser/diff-performance.spec.ts	3	4	as is	Speed test. The limits are set from the baseline
+packages/app/e2e/browser/diff-syntax-highlight.spec.ts	3	4	as is	
+packages/app/e2e/browser/direct-terminal-shortcut-pane-placement.spec.ts	3	4	as is	
+packages/app/e2e/browser/directory-bootstrap.spec.ts	3	4	as is	
+packages/app/e2e/browser/empty-pane-keyboard.spec.ts	3	4	as is	
+packages/app/e2e/browser/empty-project-persists.spec.ts	3	4	as is	
+packages/app/e2e/browser/explorer-pane-placement.spec.ts	3	4	as is	
+packages/app/e2e/browser/explorer-plugin-menu.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/explorer-resize-performance.spec.ts	3	4	as is	Speed test. The limits are set from the baseline
+packages/app/e2e/browser/explorer-sidebar.spec.ts	3	4	as is	
+packages/app/e2e/browser/explorer-surface-upgrade.spec.ts	3	4	as is	
+packages/app/e2e/browser/file-change-conflicts.spec.ts	3	4	as is	
+packages/app/e2e/browser/file-editing.spec.ts	3	4	as is	
+packages/app/e2e/browser/file-explorer-collapse.spec.ts	3	4	as is	
+packages/app/e2e/browser/file-explorer-context-actions.spec.ts	3	4	as is	
+packages/app/e2e/browser/file-explorer-filter.spec.ts	3	4	as is	
+packages/app/e2e/browser/file-link-context-menu.spec.ts	3	4	as is	
+packages/app/e2e/browser/file-transition.spec.ts	3	4	as is	
+packages/app/e2e/browser/file-view-scroll.spec.ts	3	4	as is	
+packages/app/e2e/browser/folder-links.spec.ts	3	4	as is	
+packages/app/e2e/browser/fork-workspace-setup-gate.spec.ts	3	4	as is	
+packages/app/e2e/browser/hoplite-model-discovery.real.spec.ts	7	7	live	Hoplite
+packages/app/e2e/browser/host-appearance.spec.ts	3	4	as is	
+packages/app/e2e/browser/host-confirmation.spec.ts	3	4	as is	
+packages/app/e2e/browser/host-version-after-daemon-restart.spec.ts	3	4	as is	
+packages/app/e2e/browser/icon-button-focus-ring.spec.ts	3	4	as is	
+packages/app/e2e/browser/import-session-flow.spec.ts	2	4	as is	
+packages/app/e2e/browser/import-session.opencode.real.spec.ts	2	4	live	
+packages/app/e2e/browser/inline-code-wrap.spec.ts	1	4	as is	
+packages/app/e2e/browser/keyboard-chord-modifier-step.spec.ts	3	4	as is	
+packages/app/e2e/browser/keyboard-focus-ring.spec.ts	1	4	as is	
+packages/app/e2e/browser/keyboard-shortcut-sequence.spec.ts	3	4	as is	
+packages/app/e2e/browser/launcher-tab.spec.ts	3	4	as is	
+packages/app/e2e/browser/markdown-relative-links.spec.ts	3	4	as is	
+packages/app/e2e/browser/mcp-server.spec.ts	7	7	as is	Outside MCP access
+packages/app/e2e/browser/mermaid-fullscreen.spec.ts	1	4	as is	
+packages/app/e2e/browser/mermaid-gantt-width.spec.ts	1	4	as is	
+packages/app/e2e/browser/mermaid-runtime-load.spec.ts	1	6	as is	Loading the diagram code in a browser
+packages/app/e2e/browser/mermaid-streaming.spec.ts	1	4	as is	
+packages/app/e2e/browser/metadata-generation-settings.spec.ts	2	4	as is	
+packages/app/e2e/browser/model-search-across-providers.spec.ts	2	4	as is	
+packages/app/e2e/browser/new-agent-draft-close.spec.ts	3	4	as is	
+packages/app/e2e/browser/new-tab-startup.spec.ts	3	4	as is	
+packages/app/e2e/browser/new-workspace-codex-mode-preferences.spec.ts	2	4	as is	
+packages/app/e2e/browser/new-workspace-composer-draft.spec.ts	3	4	as is	
+packages/app/e2e/browser/new-workspace-dictation-submit.spec.ts	7	7	as is	Voice
+packages/app/e2e/browser/new-workspace-entry.spec.ts	3	4	as is	
+packages/app/e2e/browser/new-workspace-host-project-preservation.spec.ts	3	4	as is	
+packages/app/e2e/browser/new-workspace-isolation-memory.spec.ts	3	4	as is	
+packages/app/e2e/browser/new-workspace-launch-composer.spec.ts	3	4	as is	
+packages/app/e2e/browser/new-workspace-launch-memory.spec.ts	3	4	as is	
+packages/app/e2e/browser/new-workspace-launch-terminal.spec.ts	3	4	as is	
+packages/app/e2e/browser/new-workspace-live-pin.spec.ts	3	4	as is	
+packages/app/e2e/browser/new-workspace-meta-row-layout.spec.ts	3	4	as is	
+packages/app/e2e/browser/new-workspace-mode-cycle-safety.spec.ts	2	4	as is	
+packages/app/e2e/browser/new-workspace-model-memory.real.spec.ts	2	4	live	
+packages/app/e2e/browser/new-workspace-model-memory.spec.ts	2	4	as is	
+packages/app/e2e/browser/new-workspace-model-recovery.spec.ts	2	4	as is	
+packages/app/e2e/browser/new-workspace-navigation-guard.spec.ts	3	4	as is	
+packages/app/e2e/browser/new-workspace-no-project.spec.ts	3	4	as is	
+packages/app/e2e/browser/new-workspace-preselect.spec.ts	3	4	as is	
+packages/app/e2e/browser/new-workspace.spec.ts	3	4	as is	
+packages/app/e2e/browser/notification-settings.spec.ts	3	4	as is	
+packages/app/e2e/browser/offline-draft.spec.ts	3	4	as is	
+packages/app/e2e/browser/onboarding.spec.ts	3	4	as is	The speech step waits for Phase 7
+packages/app/e2e/browser/opencode-model-switch.real.spec.ts	2	4	live	
+packages/app/e2e/browser/out-of-band-command.codex.real.spec.ts	2	4	live	
+packages/app/e2e/browser/owned-subscriptions-old-daemon.spec.ts	out	out	-	Client against a daemon older than 0.22.4
+packages/app/e2e/browser/pair-device-relay.spec.ts	3	4	as is	The Tailscale controls wait for Phase 7
+packages/app/e2e/browser/pane-find.spec.ts	3	4	as is	
+packages/app/e2e/browser/paseo-tool-call-details.codex.real.spec.ts	2	4	live	
+packages/app/e2e/browser/permission-long-options.spec.ts	1	4	as is	
+packages/app/e2e/browser/permission-steer.real.spec.ts	2	4	live	
+packages/app/e2e/browser/plan-approval.claude.real.spec.ts	2	4	live	
+packages/app/e2e/browser/plan-card-markdown.spec.ts	1	4	as is	
+packages/app/e2e/browser/plugin-agent-chat-focus.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-agent-chat.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-button-example.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-buttons.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-clipboard.spec.ts	7	out	as is	Third-party plugins, and browser-only behavior of their screens
+packages/app/e2e/browser/plugin-composer-items.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-composer-pill-items.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-composers-by-reference.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-directory.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-execution-approval.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-file-panel-examples.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-file-panel-picker.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-file-panel-settings.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-file-panels.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-host-ui.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-hosts.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-icons.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-management.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-modal-body.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-navigation-lifetime.spec.ts	7	out	as is	Third-party plugins, and browser-only behavior of their screens
+packages/app/e2e/browser/plugin-new-workspace-items.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-popover.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-provider-icons.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-requirements.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-settings.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-shortcuts.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-sidebar-items.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-subscription-examples.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-tab-set-title.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-theme.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-timeline.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-workspace-layout.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-workspace-panels.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-workspace-row-badges.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/pr-pane.spec.ts	3	4	as is	
+packages/app/e2e/browser/project-path-spaces.spec.ts	3	4	as is	
+packages/app/e2e/browser/project-status-badge.spec.ts	3	4	as is	
+packages/app/e2e/browser/projects-settings.spec.ts	3	4	as is	
+packages/app/e2e/browser/provider-catalog-icons.spec.ts	7	7	as is	Catalog of other providers
+packages/app/e2e/browser/provider-page-in-flight.spec.ts	2	4	as is	
+packages/app/e2e/browser/provider-removal.spec.ts	2	4	as is	
+packages/app/e2e/browser/provider-settings-refresh.spec.ts	2	4	as is	
+packages/app/e2e/browser/provider-subagents.real.spec.ts	2	4	live	
+packages/app/e2e/browser/provider-switching.spec.ts	2	4	as is	
+packages/app/e2e/browser/provider-task-list.real.spec.ts	2	4	live	
+packages/app/e2e/browser/provider-update-failure.spec.ts	2	4	as is	
+packages/app/e2e/browser/question-card-viewport.spec.ts	1	4	as is	
+packages/app/e2e/browser/question-prompt-pagination.spec.ts	1	4	as is	
+packages/app/e2e/browser/relay-deployment-reconnect.real.spec.ts	3	4	live	Needs the hosted relay
+packages/app/e2e/browser/release-channel-settings.spec.ts	7	7	as is	In-app updates
+packages/app/e2e/browser/replica-cache-performance.spec.ts	1	6	as is	Browser storage of the web client
+packages/app/e2e/browser/responsive-shell-layout.spec.ts	3	4	as is	
+packages/app/e2e/browser/rewind-flow.claude.real.spec.ts	2	4	live	
+packages/app/e2e/browser/rewind-flow.codex.real.spec.ts	2	4	live	
+packages/app/e2e/browser/rewind-flow.opencode.real.spec.ts	2	4	live	
+packages/app/e2e/browser/rewind-flow.pi.real.spec.ts	7	7	live	Pi
+packages/app/e2e/browser/rewind-menu.ui-contract.spec.ts	2	4	as is	
+packages/app/e2e/browser/root-error-recovery.spec.ts	3	6	as is	Page reload after a web client crash
+packages/app/e2e/browser/routed-host-frame-compression.spec.ts	7	7	as is	Connected hosts, and the browser's own decompression
+packages/app/e2e/browser/routed-host-reconnect.spec.ts	7	7	as is	Connected hosts
+packages/app/e2e/browser/running-indicators.spec.ts	1	4	as is	
+packages/app/e2e/browser/same-directory-workspaces.spec.ts	3	4	as is	
+packages/app/e2e/browser/sandbox-file-links.spec.ts	2	4	as is	
+packages/app/e2e/browser/saved-host-registry.spec.ts	3	4	as is	
+packages/app/e2e/browser/schedules-edit-model-hydration.spec.ts	7	7	as is	Schedules and heartbeats
+packages/app/e2e/browser/schedules-project-target.spec.ts	7	7	as is	Schedules and heartbeats
+packages/app/e2e/browser/schedules-relative-time.spec.ts	7	7	as is	Schedules and heartbeats
+packages/app/e2e/browser/settings-host-page.spec.ts	3	4	as is	
+packages/app/e2e/browser/settings-host-selection.spec.ts	3	4	as is	
+packages/app/e2e/browser/settings-i18n.spec.ts	7	7	as is	App languages other than English
+packages/app/e2e/browser/settings-navigation.spec.ts	3	4	as is	
+packages/app/e2e/browser/settings-shortcut-capture.spec.ts	3	4	as is	
+packages/app/e2e/browser/settings-toggle-tab-regression.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-archived-group.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-collapsed-peek.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-context-menu.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-footer-overflow.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-help.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-host-filter-multi.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-interface-size.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-mobile-menu-sheets.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-model-b.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-nav-settings.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-no-project.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-project-filter-scroll.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-project-filter.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-project-grouping.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-project-name-whitespace.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-reorder.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-settings-places.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-sort-old-daemon.spec.ts	out	out	-	Client against a daemon older than 0.22.4
+packages/app/e2e/browser/sidebar-touch-laptop.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-ungrouped.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-views.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/sidebar-workspace-archive-shortcut.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-workspace-mark-unread.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-workspace-pin-shortcut.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-workspace-rename.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-workspace-selection.spec.ts	3	4	as is	
+packages/app/e2e/browser/sidebar-workspace.spec.ts	3	4	as is	
+packages/app/e2e/browser/split-pane-drag-tracking.spec.ts	3	4	as is	
+packages/app/e2e/browser/split-pane-resize.spec.ts	3	4	as is	
+packages/app/e2e/browser/startup-loading.spec.ts	1	4	as is	
+packages/app/e2e/browser/streaming-markdown.spec.ts	1	4	as is	
+packages/app/e2e/browser/subagent-detach.spec.ts	2	4	as is	
+packages/app/e2e/browser/subagent-origin-pane.spec.ts	2	4	as is	
+packages/app/e2e/browser/subagent-track-open-frames.spec.ts	2	4	as is	
+packages/app/e2e/browser/subagent-workspace-meta.spec.ts	2	4	as is	
+packages/app/e2e/browser/terminal-activity-indicators.spec.ts	3	4	as is	
+packages/app/e2e/browser/terminal-alternate-screen.spec.ts	3	4	as is	
+packages/app/e2e/browser/terminal-find.spec.ts	3	4	as is	
+packages/app/e2e/browser/terminal-font-family.spec.ts	3	4	as is	
+packages/app/e2e/browser/terminal-keystroke-stress.spec.ts	3	4	as is	Speed test. The limits are set from the baseline
+packages/app/e2e/browser/terminal-path-links.spec.ts	3	4	as is	
+packages/app/e2e/browser/terminal-performance.spec.ts	3	4	as is	Speed test. The limits are set from the baseline
+packages/app/e2e/browser/terminal-profile-icons.spec.ts	3	4	as is	
+packages/app/e2e/browser/terminal-protocol-query.spec.ts	3	4	as is	
+packages/app/e2e/browser/terminal-retained-tab-stream.spec.ts	3	4	as is	
+packages/app/e2e/browser/terminal-split-resize.spec.ts	3	4	as is	
+packages/app/e2e/browser/terminal-stuck-size.spec.ts	3	4	as is	
+packages/app/e2e/browser/terminal-tab-title-loading.spec.ts	3	4	as is	
+packages/app/e2e/browser/tool-call-overview-sheet.spec.ts	1	4	as is	
+packages/app/e2e/browser/tool-call-shimmer.spec.ts	1	4	as is	
+packages/app/e2e/browser/turn-collapse.spec.ts	1	4	as is	
+packages/app/e2e/browser/usage-modal.spec.ts	3	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/app/e2e/browser/usage-off.spec.ts	3	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/app/e2e/browser/usage-settings.spec.ts	3	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/app/e2e/browser/usage-sidebar-item.spec.ts	3	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/app/e2e/browser/user-message-preview.spec.ts	1	4	as is	
+packages/app/e2e/browser/viewed-agent-timelines.spec.ts	1	4	as is	
+packages/app/e2e/browser/voice-settings.spec.ts	7	7	as is	Voice
+packages/app/e2e/browser/workspace-agent-tab-tooltip.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-agent-title-handoff.spec.ts	1	4	as is	
+packages/app/e2e/browser/workspace-archive-cache.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-archive-undo.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-archived-agents.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-delayed-status.spec.ts	1	4	as is	
+packages/app/e2e/browser/workspace-draft-thinking-preferences.spec.ts	2	4	as is	
+packages/app/e2e/browser/workspace-focus-mode.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-heartbeat-count.spec.ts	7	7	as is	Schedules and heartbeats
+packages/app/e2e/browser/workspace-labels.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-lifecycle.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-model-regressions.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-model-restart.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-multiplicity.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-navigation-regression.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-pane-remount.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-relative-navigation.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-scripts-menu-resize.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-setup-runtime.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-setup-streaming.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-split-header.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-switcher.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-tab-recovery.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-tab-relative-navigation.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-tab-switcher-rename.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-tabs-wheel-scroll.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-terminal-tab-rename.spec.ts	3	4	as is	
+packages/app/e2e/browser/workspace-unrelated-agent-update.spec.ts	1	4	as is	
+packages/app/e2e/browser/workspace-waiting-status.spec.ts	1	4	as is	
+packages/app/e2e/browser/worktree-archive-risk-warning.spec.ts	3	4	as is	
+packages/app/e2e/browser/worktree-archive.spec.ts	3	4	as is	
+packages/app/e2e/browser/worktree-codex-restore.real.spec.ts	2	4	live	
+packages/app/e2e/browser/worktree-restore-after-restart.spec.ts	3	4	as is	
+packages/app/e2e/browser/worktree-restore.spec.ts	3	4	as is	
+packages/app/e2e/mobile/agent-device/file-context-menu.ios.ad	-	5	script	
+packages/app/e2e/mobile/agent-device/native-compact-settings-navigation-preconditions.md	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/agent-device/native-compact-settings-navigation.android.ad	-	out	-	Android
+packages/app/e2e/mobile/agent-device/native-compact-workspace-scripts-preconditions.md	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/agent-device/native-compact-workspace-scripts.android.ad	-	out	-	Android
+packages/app/e2e/mobile/agent-device/native-composer-command-selection.ios.ad	-	5	script	
+packages/app/e2e/mobile/agent-device/native-composer-fullscreen.ios.ad	-	5	script	
+packages/app/e2e/mobile/agent-device/native-context-meter-keyboard.ios.ad	-	5	script	
+packages/app/e2e/mobile/agent-device/native-inline-tool-scroll-preconditions.md	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/agent-device/native-inline-tool-scroll.ios.yaml	-	5	script	
+packages/app/e2e/mobile/agent-device/native-question-option-preview-preconditions.md	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/agent-device/native-question-option-preview.android.ad	-	out	-	Android
+packages/app/e2e/mobile/agent-device/native-sidebar-drag-release.ios.ad	-	5	script	
+packages/app/e2e/mobile/agent-device/native-sidebar-scroll-retention.android.yaml	-	out	-	Android
+packages/app/e2e/mobile/agent-device/native-svg-preview-preconditions.md	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/agent-device/native-svg-preview.android.ad	-	out	-	Android
+packages/app/e2e/mobile/agent-device/native-svg-preview.ios.ad	-	5	script	
+packages/app/e2e/mobile/agent-device/native-tab-switcher-sheet-drag-preconditions.md	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/agent-device/native-tab-switcher-sheet-drag.ios.ad	-	5	script	
+packages/app/e2e/mobile/agent-device/native-terminal-basic.android.ad	-	out	-	Android
+packages/app/e2e/mobile/agent-device/native-terminal-basic.ios.ad	-	5	script	
+packages/app/e2e/mobile/agent-device/native-terminal-hardware-keyboard.ios.ad	-	5	script	
+packages/app/e2e/mobile/agent-device/native-terminal-scroll.ios.ad	-	5	script	
+packages/app/e2e/mobile/agent-device/native-terminal-selection-panels.android.ad	-	out	-	Android
+packages/app/e2e/mobile/agent-device/native-terminal-selection-panels.ios.ad	-	5	script	
+packages/app/e2e/mobile/agent-device/native-terminal-wide-keybar.android.ad	-	out	-	Android
+packages/app/e2e/mobile/agent-device/native-terminal-wide-keybar.ios.ad	-	5	script	
+packages/app/e2e/mobile/agent-device/native-terminal-wide-paste.ios.yaml	-	5	script	
+packages/app/e2e/mobile/agent-device/native-terminal-wide-preconditions.md	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/agent-device/native-terminal-word-selection.android.ad	-	out	-	Android
+packages/app/e2e/mobile/agent-device/native-user-message-preview-preconditions.md	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/agent-device/native-user-message-preview.android.ad	-	out	-	Android
+packages/app/e2e/mobile/agent-device/native-user-message-preview.ios.ad	-	5	script	
+packages/app/e2e/mobile/agent-device/native-wide-agent-tab-menu.android.ad	-	out	-	Android
+packages/app/e2e/mobile/agent-device/native-wide-agent-tab-menu.ios.ad	-	5	script	
+packages/app/e2e/mobile/agent-device/native-wide-context-meter.android.ad	-	out	-	Android
+packages/app/e2e/mobile/agent-device/native-wide-context-meter.ios.ad	-	5	script	
+packages/app/e2e/mobile/agent-device/native-wide-menu-preconditions.md	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/agent-device/native-wide-overlay-dismissal.android.yaml	-	out	-	Android
+packages/app/e2e/mobile/agent-device/native-wide-overlay-dismissal.ios.yaml	-	5	script	
+packages/app/e2e/mobile/agent-device/native-wide-sidebar-rename.android.ad	-	out	-	Android
+packages/app/e2e/mobile/agent-device/native-wide-sidebar-rename.ios.ad	-	5	script	
+packages/app/e2e/mobile/agent-device/native-wide-tab-scroll.android.ad	-	out	-	Android
+packages/app/e2e/mobile/agent-device/native-wide-tab-scroll.ios.ad	-	5	script	
+packages/app/e2e/mobile/agent-device/native-wide-tooltip-dismissal.android.yaml	-	out	-	Android
+packages/app/e2e/mobile/agent-device/native-wide-tooltip-dismissal.ios.yaml	-	5	script	
+packages/app/e2e/mobile/appearance-keyboard/android.mjs	-	out	-	Android
+packages/app/e2e/mobile/clipboard-image.mjs	-	5	script	Helper or check shared by iOS and Android
+packages/app/e2e/mobile/composer-keyboard/android.sh	-	out	-	Android
+packages/app/e2e/mobile/composer-keyboard/assert-composer-keyboard.mjs	-	5	script	Helper or check shared by iOS and Android
+packages/app/e2e/mobile/composer-keyboard/autocomplete-placement.mjs	-	5	script	Helper or check shared by iOS and Android
+packages/app/e2e/mobile/composer-keyboard/ios.mjs	-	5	script	
+packages/app/e2e/mobile/composer-keyboard/lightbox-pinch.android.ad	-	out	-	Android
+packages/app/e2e/mobile/composer-keyboard/stall-hermes.mjs	-	out	-	Android
+packages/app/e2e/mobile/composer-overlay/README.md	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/composer-overlay/android.mjs	-	out	-	Android
+packages/app/e2e/mobile/composer-overlay/assert-footer-clear.mjs	-	5	script	Helper or check shared by iOS and Android
+packages/app/e2e/mobile/diff-tree/README.md	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/diff-tree/evidence/after.png	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/diff-tree/evidence/before.png	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/diff-tree/evidence/dark.png	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/diff-tree/evidence/light.png	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/files-filter-keyboard/android.mjs	-	out	-	Android
+packages/app/e2e/mobile/fixtures/native-preview-viewbox.svg	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/fixtures/native-preview.svg	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/floating-header/opacity.mjs	-	5	script	Helper or check shared by iOS and Android
+packages/app/e2e/mobile/fold/android.mjs	-	out	-	Android
+packages/app/e2e/mobile/image-preview/android.mjs	-	out	-	Android
+packages/app/e2e/mobile/markdown-formatting/README.md	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/markdown-formatting/android.mjs	-	out	-	Android
+packages/app/e2e/mobile/markdown-formatting/native.tsx	-	5	script	Helper or check shared by iOS and Android
+packages/app/e2e/mobile/mermaid-preview/android.mjs	-	out	-	Android
+packages/app/e2e/mobile/modal-sheet/README.md	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/modal-sheet/assert-sheet-footer-keyboard.mjs	-	5	script	Helper or check shared by iOS and Android
+packages/app/e2e/mobile/modal-sheet/custom-model-keyboard.android.sh	-	out	-	Android
+packages/app/e2e/mobile/modal-sheet/evidence/android-after.mp4	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/modal-sheet/evidence/android-before.mp4	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/modal-sheet/evidence/browser.webm	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/modal-sheet/footer-keyboard.android.sh	-	out	-	Android
+packages/app/e2e/mobile/modal-sheet/gestures.android.ad	-	out	-	Android
+packages/app/e2e/mobile/modal-sheet/markdown-source-drawer.android.ad	-	out	-	Android
+packages/app/e2e/mobile/modal-sheet/model-tablet-agent.android.ad	-	out	-	Android
+packages/app/e2e/mobile/modal-sheet/model-tablet-profile.android.ad	-	out	-	Android
+packages/app/e2e/mobile/modal-sheet/model-tablet.android.ad	-	out	-	Android
+packages/app/e2e/mobile/modal-sheet/model.android.ad	-	out	-	Android
+packages/app/e2e/mobile/modal-sheet/stacked-pairing.ad	-	5	script	
+packages/app/e2e/mobile/modal-sheet/stacked-settings.ad	-	5	script	
+packages/app/e2e/mobile/modal-sheet/subagent-drawer.android.ad	-	out	-	Android
+packages/app/e2e/mobile/pair-device/android.mjs	-	out	-	Android
+packages/app/e2e/mobile/provider-model-scroll/android.sh	-	out	-	Android
+packages/app/e2e/mobile/sidebar-section-header/android.mjs	-	out	-	Android
+packages/app/e2e/mobile/sidebar-system-insets/android.mjs	-	out	-	Android
+packages/app/e2e/mobile/sidebar-system-insets/toast-dismissal.mjs	-	5	script	Helper or check shared by iOS and Android
+packages/app/e2e/mobile/system-bars/android.mjs	-	out	-	Android
+packages/app/e2e/mobile/terminal-keyboard/android.mjs	-	out	-	Android
+packages/app/e2e/mobile/terminal-rendering/check.mjs	-	out	-	Tests the drawing of the terminal inside React Native. Terminal screens are compared in terminal-screen
+packages/app/e2e/mobile/terminal-rendering/fixture.mjs	-	out	-	Tests the drawing of the terminal inside React Native. Terminal screens are compared in terminal-screen
+packages/app/e2e/mobile/terminal-rendering/identity.mjs	-	out	-	Tests the drawing of the terminal inside React Native. Terminal screens are compared in terminal-screen
+packages/app/e2e/mobile/terminal-rendering/overhang.mjs	-	out	-	Tests the drawing of the terminal inside React Native. Terminal screens are compared in terminal-screen
+packages/app/e2e/mobile/terminal-rendering/reattach.mjs	-	out	-	Tests the drawing of the terminal inside React Native. Terminal screens are compared in terminal-screen
+packages/app/e2e/mobile/terminal-rendering/render.mjs	-	out	-	Tests the drawing of the terminal inside React Native. Terminal screens are compared in terminal-screen
+packages/app/e2e/mobile/timeline-status/placement.mjs	-	5	script	Helper or check shared by iOS and Android
+packages/app/e2e/mobile/tool-call-sheet/README.md	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/tool-call-sheet/assert-bottom-clear.mjs	-	5	script	Helper or check shared by iOS and Android
+packages/app/e2e/mobile/usage-drag/README.md	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/e2e/mobile/usage-drag/android.mjs	-	out	-	Android
+packages/app/e2e/mobile/usage-drag/frames.py	-	out	-	Android
+packages/app/maestro/.gitignore	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/maestro/README.md	-	-	-	Notes, pictures or fixtures, not a test
+packages/app/maestro/assert-online.yaml	-	5	script	
+packages/app/maestro/command-autocomplete.yaml	-	5	script	
+packages/app/maestro/flows/android-dev-client.yaml	-	out	-	Android
+packages/app/maestro/flows/connect-direct-if-welcome.yaml	-	5	script	
+packages/app/maestro/flows/dev-client.yaml	-	out	-	Starts Expo's developer build
+packages/app/maestro/flows/land-in-chat.yaml	-	5	script	
+packages/app/maestro/flows/launch.yaml	-	5	script	
+packages/app/maestro/flows/new-workspace-open-from-sidebar.yaml	-	5	script	
+packages/app/maestro/flows/new-workspace-select-codex-gpt54.yaml	-	5	script	
+packages/app/maestro/flows/new-workspace-submit-and-assert-created.yaml	-	5	script	
+packages/app/maestro/flows/open-prepared-project-sidebar.yaml	-	5	script	
+packages/app/maestro/image-picker-repro.yaml	-	5	script	
+packages/app/maestro/ios-sidebar-close-regression.yaml	-	5	script	
+packages/app/maestro/launch-clear.yaml	-	5	script	
+packages/app/maestro/poc.yaml	-	5	script	
+packages/app/maestro/record-workspace-create-android-focus.sh	-	out	-	Android
+packages/app/maestro/relay-pairing.yaml	-	5	script	
+packages/app/maestro/relay-then-direct.yaml	-	5	script	
+packages/app/maestro/sidebar-drag-cancellation-regression.yaml	-	5	script	
+packages/app/maestro/sidebar-scroll-retention.yaml	-	5	script	
+packages/app/maestro/sidebar-swipe-bug.yaml	-	5	script	
+packages/app/maestro/sidebar-theme-repro.yaml	-	5	script	
+packages/app/maestro/test-sidebar-drag-cancellation-ios.sh	-	5	script	
+packages/app/maestro/test-sidebar-theme.sh	-	5	script	
+packages/app/maestro/test-workspace-create-android-crash.sh	-	out	-	Android
+packages/app/maestro/workspace-create-android-crash.yaml	-	out	-	Android
+packages/app/maestro/workspace-create-android-create-focused.yaml	-	out	-	Android
+packages/app/maestro/workspace-create-android-ready-sidebar.yaml	-	out	-	Android
+packages/app/perf/side-pane-performance.spec.ts	3	4	as is	Speed test. The limits are set from the baseline
+packages/cli/src/commands/daemon/lifecycle.e2e.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
+packages/cli/tests/01-foundation.test.ts	out	-	-	Tests the command's own code, which the port keeps as is
+packages/cli/tests/02-output.test.ts	out	-	-	Tests the command's own code, which the port keeps as is
+packages/cli/tests/03-daemon.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
+packages/cli/tests/04-agent-ls.test.ts	1	-	as is	
+packages/cli/tests/05-agent-run.test.ts	1	-	as is	
+packages/cli/tests/06-agent-send.test.ts	1	-	as is	
+packages/cli/tests/07-agent-stop.test.ts	1	-	as is	
+packages/cli/tests/08-agent-logs.test.ts	1	-	as is	
+packages/cli/tests/09-agent-inspect.test.ts	1	-	as is	
+packages/cli/tests/10-agent-mode.test.ts	2	-	as is	
+packages/cli/tests/11-agent-archive.test.ts	1	-	as is	
+packages/cli/tests/11-agent-wait.test.ts	1	-	as is	
+packages/cli/tests/12-permit-ls.test.ts	1	-	as is	
+packages/cli/tests/13-permit-allow-deny.test.ts	1	-	as is	
+packages/cli/tests/14-worktree.test.ts	3	-	as is	
+packages/cli/tests/15-provider.test.ts	2	-	as is	
+packages/cli/tests/16-agent-update.test.ts	1	-	as is	
+packages/cli/tests/17-onboard.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
+packages/cli/tests/19-errors-utils.test.ts	out	-	-	Tests the command's own code, which the port keeps as is
+packages/cli/tests/21-run-output-schema-helper.test.ts	out	-	-	Tests the command's own code, which the port keeps as is
+packages/cli/tests/22-daemon-stop-supervisor.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
+packages/cli/tests/23-daemon-sigint-supervisor.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
+packages/cli/tests/24-daemon-stop-ownership.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
+packages/cli/tests/25-daemon-restart-supervisor.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
+packages/cli/tests/27-agent-delete.test.ts	1	-	as is	
+packages/cli/tests/28-client-ipc-targets.test.ts	3	-	as is	
+packages/cli/tests/29-agent-id-resolution.test.ts	1	-	as is	
+packages/cli/tests/30-cwd-filter-paths.test.ts	1	-	as is	
+packages/cli/tests/31-schedule.test.ts	7	-	as is	Schedules
+packages/cli/tests/32-daemon-set-password.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
+packages/cli/tests/32-open-project.test.ts	3	-	as is	
+packages/cli/tests/33-daemon-stop-tree-kill.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
+packages/cli/tests/34-daemon-status-auth.test.ts	3	-	as is	
+packages/cli/tests/34-daemon-stop-stale-reachable.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
+packages/cli/tests/35-daemon-worker-supervisor-disconnect.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
+packages/cli/tests/36-daemon-status-windows-process-lookup.test.ts	out	-	-	Windows
+packages/cli/tests/37-hub-deploy.test.ts	7	-	as is	Hub
+packages/cli/tests/38-workspace-rename.test.ts	3	-	as is	
+packages/cli/tests/39-terminal-workspace.test.ts	3	-	as is	
+packages/cli/tests/40-daemon-stale-boot-lock.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
+packages/cli/tests/41-daemon-auth-command-errors.test.ts	3	-	as is	
+packages/cli/tests/42-agent-open.test.ts	3	-	as is	
+packages/cli/tests/42-test-daemon-ephemeral-port.test.ts	1	-	as is	Port 0 as the listen address
+packages/cli/tests/43-agent-follow-closed-stdout.test.ts	1	-	as is	
+packages/cli/tests/44-daemon-status-ssh.test.ts	3	-	as is	
+packages/cli/tests/44-usage.test.ts	3	-	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/cli/tests/45-daemon-terminals-survive.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
+packages/cli/tests/46-daemon-terminal-worker-upgrade.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
+packages/cli/tests/47-hub-run.test.ts	7	-	as is	Hub
+packages/cli/tests/48-cursor-inspect.test.ts	7	-	as is	Cursor
+packages/cli/tests/49-clone.test.ts	3	-	as is	
+packages/cli/tests/49-script-workspace.test.ts	3	-	as is	
+packages/cli/tests/e2e/agent-lifecycle.test.ts	1	-	as is	
+packages/cli/tests/e2e/agent-send.test.ts	1	-	as is	
+packages/cli/tests/e2e/opencode-invalid-model.test.ts	2	-	as is	
+packages/cli/tests/e2e/permissions.test.ts	1	-	as is	
+packages/cli/tests/e2e/plugin-lifecycle.test.ts	7	-	as is	Third-party plugins
+packages/cli/tests/e2e/relay-host.test.ts	3	-	as is	
+packages/cli/tests/e2e/run-output-schema.test.ts	2	-	as is	
+packages/desktop/e2e/app-scheme-code-cache.e2e.mjs	-	out	-	Electron internals
+packages/desktop/e2e/app-scheme-code-cache.spec.ts	-	out	-	Electron internals
+packages/desktop/e2e/appearance-font-size.electron.mjs	-	4	script	
+packages/desktop/e2e/appearance-theme.electron.mjs	-	4	script	
+packages/desktop/e2e/browser-fill.electron.mjs	-	7	script	In-app browser
+packages/desktop/e2e/browser-focus.electron.mjs	-	7	script	In-app browser
+packages/desktop/e2e/browser-permissions.electron.mjs	-	7	script	In-app browser
+packages/desktop/e2e/browser-profiles.electron.mjs	-	7	script	In-app browser
+packages/desktop/e2e/browser-proxy.e2e.mjs	-	7	script	In-app browser
+packages/desktop/e2e/browser-tab-drag.electron.mjs	-	7	script	In-app browser
+packages/desktop/e2e/browser-tabs.e2e.mjs	-	7	script	In-app browser
+packages/desktop/e2e/compact-composer.electron.mjs	-	4	script	
+packages/desktop/e2e/daemon-lifecycle-renderer.electron.mjs	-	4	script	
+packages/desktop/e2e/daemon-lifecycle.e2e.mjs	-	4	script	
+packages/desktop/e2e/explorer-toggle.spec.ts	-	4	script	
+packages/desktop/e2e/keyboard-shortcut-unassign.spec.ts	-	4	script	
+packages/desktop/e2e/linux-artifact-smoke.js	-	out	-	Tests the Electron package. The GPUI app gets its own package test in Phase 4
+packages/desktop/e2e/local-daemon-host.spec.ts	-	4	script	
+packages/desktop/e2e/open-in-editor.spec.ts	-	4	script	
+packages/desktop/e2e/packaged-app-smoke.js	-	out	-	Tests the Electron package. The GPUI app gets its own package test in Phase 4
+packages/desktop/e2e/pair-device-relay.spec.ts	-	4	script	
+packages/desktop/e2e/plugin-links.electron.mjs	-	7	script	Third-party plugins
+packages/desktop/e2e/project-picker.spec.ts	-	4	script	
+packages/desktop/e2e/settings-memory.electron.mjs	-	out	-	Electron internals
+packages/desktop/e2e/settings-scroll.electron.mjs	-	4	script	
+packages/desktop/e2e/settings-sidebar-scroll.spec.ts	-	4	script	
+packages/desktop/e2e/sidebar-nav-drag-region.spec.ts	-	4	script	
+packages/desktop/e2e/startup.spec.ts	-	4	script	
+packages/desktop/e2e/titlebar-drag-scroll.spec.ts	-	4	script	
+packages/desktop/e2e/updates.spec.ts	-	7	script	In-app updates
+packages/desktop/e2e/window-startup.e2e.mjs	-	4	script	
+packages/desktop/e2e/workspace-restart.spec.ts	-	4	script	
+packages/desktop/e2e/workspace-switcher-desktop.spec.ts	-	4	script	
+packages/desktop/e2e/workspace-switcher.electron.mjs	-	4	script	
+packages/desktop/e2e/workspace-tab-relative-navigation.spec.ts	-	4	script	
+packages/relay/src/e2e.test.ts	3	-	as is	Encryption between daemon and client, also in relay-vectors
+packages/relay/src/live-relay.e2e.test.ts	3	-	live	Needs the hosted relay
+packages/server/src/server/agent/agent-mcp.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/agent/agent-response-loop.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/archive-discovery.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/agent/mcp-parity.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/agent/mcp-token-auth.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/agent/model-catalog.e2e.test.ts	2	-	adapter	
+packages/server/src/server/agent/opencode-reasoning.e2e.test.ts	2	-	adapter	
+packages/server/src/server/agent/providers/claude/agent-commands.e2e.test.ts	2	-	adapter	
+packages/server/src/server/agent/providers/claude/agent-commands.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/claude/agent.context-switch.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/claude/agent.context-usage.local.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/agent/providers/claude/agent.event-stream.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/claude/agent.max-effort.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/claude/agent.nested-subagent-ownership.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/claude/agent.plugin-prompt.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/claude/agent.progress-updates.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/claude/agent.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/claude/agent.subagent-handback.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/claude/sdk-behavior.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/codex-app-server-agent.local.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/agent/providers/codex-app-server-agent.real.e2e.test.ts	1	-	live	
+packages/server/src/server/agent/providers/codex-custom-provider-import.local.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/agent/providers/codex-history-lifecycle.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/codex-history-string-limit.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/codex-mcp-agent-commands.e2e.test.ts	2	-	adapter	
+packages/server/src/server/agent/providers/codex-plan-mode.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/copilot-allow-all-mode.real.e2e.test.ts	7	-	live	Copilot
+packages/server/src/server/agent/providers/omp/history.e2e.test.ts	7	-	adapter	OMP
+packages/server/src/server/agent/providers/opencode-agent-commands.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/agent/providers/opencode-agent-commands.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/opencode-agent-custom-command.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/opencode-agent.error-handling.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/opencode-agent.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/opencode-assistant-message.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/opencode-bridge.local.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/agent/providers/opencode-compact-event-dump.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/opencode-reasoning-dedup.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/opencode-retry-timeout.local.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/agent/providers/opencode-v2-pending-approval.local.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/agent/providers/opencode-v2-shared-service.local.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/agent/providers/opencode-v2.local.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/archive/workspace-archive-list.e2e.test.ts	3	-	adapter	
+packages/server/src/server/cli-run-workspace-precedence.e2e.test.ts	2	-	adapter	
+packages/server/src/server/client-activity.e2e.test.ts	1	-	adapter	
+packages/server/src/server/clone-any-host.e2e.test.ts	3	-	adapter	
+packages/server/src/server/connected-clients.e2e.test.ts	1	-	adapter	
+packages/server/src/server/connected-hosts/hosts.e2e.test.ts	7	-	rewrite	Connected hosts and network tunnels
+packages/server/src/server/creation/creation.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/daemon-client.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/daemon-e2e/acp-child-exit-recovery.e2e.test.ts	2	-	adapter	
+packages/server/src/server/daemon-e2e/agent-archive-detach-updates.e2e.test.ts	1	-	adapter	
+packages/server/src/server/daemon-e2e/agent-archive-overlap.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/daemon-e2e/agent-archive.native.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/agent-basics.e2e.test.ts	1	-	adapter	
+packages/server/src/server/daemon-e2e/agent-operations.e2e.test.ts	1	-	adapter	
+packages/server/src/server/daemon-e2e/agent-refresh-rehydrates-timeline.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/daemon-e2e/agent-reload.native.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/agent-rpc-durability.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/daemon-e2e/agent-unarchive.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/daemon-e2e/auto-archive-unrelated-github-merge.real.e2e.test.ts	3	-	live	Needs a GitHub account
+packages/server/src/server/daemon-e2e/background-subagent-action-log.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/change-request-watch.github.real.e2e.test.ts	3	-	live	Needs a GitHub account
+packages/server/src/server/daemon-e2e/checkout-diff-content.e2e.test.ts	3	-	adapter	
+packages/server/src/server/daemon-e2e/checkout-diff-subscription.e2e.test.ts	3	-	adapter	
+packages/server/src/server/daemon-e2e/checkout-pr-merge.e2e.test.ts	3	-	adapter	
+packages/server/src/server/daemon-e2e/checkout-ship.e2e.test.ts	3	-	rewrite	
+packages/server/src/server/daemon-e2e/claude-autonomous-wake-simple.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/claude-autonomous-wake.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/claude-finish-notification-background-wake.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/claude-history-other-project-dir.e2e.test.ts	2	-	adapter	
+packages/server/src/server/daemon-e2e/claude-live-usage.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/daemon-e2e/claude-provider-config-dir-history.e2e.test.ts	2	-	adapter	
+packages/server/src/server/daemon-e2e/claude-rewind.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/claude-session-cron-idle-cleanup.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/claude-settings-mid-turn.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/claude-steer-during-compaction.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/claude-steer-finish.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/claude-thinking-memory.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/cli-logs-follow.e2e.test.ts	3	-	rewrite	
+packages/server/src/server/daemon-e2e/codex-auto-review.local.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/daemon-e2e/codex-catalog-version-timeout.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/codex-custom-provider-archive.local.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/daemon-e2e/codex-goal-mid-turn.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/codex-model-reset.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/codex-rewind.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/codex-steer-starting.real.e2e.test.ts	1	-	live	
+packages/server/src/server/daemon-e2e/concurrent-agent-refresh.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/daemon-e2e/connection-offer.e2e.test.ts	3	-	adapter	
+packages/server/src/server/daemon-e2e/create-agent-mode.e2e.test.ts	2	-	adapter	
+packages/server/src/server/daemon-e2e/creation-status.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/daemon-e2e/daemon-restart-resume.e2e.test.ts	1	-	adapter	
+packages/server/src/server/daemon-e2e/daemon-shutdown.e2e.test.ts	1	-	adapter	
+packages/server/src/server/daemon-e2e/empty-project-persists.e2e.test.ts	3	-	adapter	
+packages/server/src/server/daemon-e2e/file-download.e2e.test.ts	3	-	adapter	
+packages/server/src/server/daemon-e2e/filesystem.e2e.test.ts	3	-	adapter	
+packages/server/src/server/daemon-e2e/fork-background-work.e2e.test.ts	2	-	adapter	
+packages/server/src/server/daemon-e2e/frame-compression.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/daemon-e2e/git-diff-bottleneck.local.e2e.test.ts	3	-	adapter	
+packages/server/src/server/daemon-e2e/git-operations.e2e.test.ts	3	-	rewrite	
+packages/server/src/server/daemon-e2e/images.e2e.test.ts	2	-	adapter	
+packages/server/src/server/daemon-e2e/live-preferences.e2e.test.ts	2	-	adapter	
+packages/server/src/server/daemon-e2e/live-relay.real.e2e.test.ts	3	-	live	Needs the hosted relay
+packages/server/src/server/daemon-e2e/mcp-server.e2e.test.ts	7	-	rewrite	Outside MCP access
+packages/server/src/server/daemon-e2e/mode-switch-propagation.e2e.test.ts	1	-	adapter	
+packages/server/src/server/daemon-e2e/model-resolution-on-init.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/model-runtime-reconcile-claude.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/models.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/daemon-e2e/muse.real.e2e.test.ts	7	-	live	Muse
+packages/server/src/server/daemon-e2e/omp.real.e2e.test.ts	7	-	live	Pi and OMP
+packages/server/src/server/daemon-e2e/open-project-missing-directory.e2e.test.ts	3	-	adapter	
+packages/server/src/server/daemon-e2e/open-project-worktree-reclassification.e2e.test.ts	3	-	adapter	
+packages/server/src/server/daemon-e2e/opencode-custom-agents.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/opencode-draft-features.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/opencode-import-persistence.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/opencode-initial-prompt-wait.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/opencode-invalid-mode.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/opencode-invalid-model.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/opencode-omo-autonomous.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/opencode-plan-and-questions.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/opencode-question-superseded.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/opencode-rewind.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/opencode-send-interrupt.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/opencode-slow-plugin-readiness.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/orchestration.e2e.test.ts	out	-	-	An empty placeholder in Paseo
+packages/server/src/server/daemon-e2e/oversized-message.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/daemon-e2e/oversized-timeline.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/daemon-e2e/permissions-claude.e2e.test.ts	2	-	adapter	
+packages/server/src/server/daemon-e2e/permissions-codex.e2e.test.ts	1	-	adapter	
+packages/server/src/server/daemon-e2e/persisted-creation-caller.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/daemon-e2e/persistence.e2e.test.ts	1	-	adapter	
+packages/server/src/server/daemon-e2e/pi-autonomous-send.real.e2e.test.ts	7	-	live	Pi and OMP
+packages/server/src/server/daemon-e2e/pi-paseo-tools.real.e2e.test.ts	7	-	live	Pi and OMP
+packages/server/src/server/daemon-e2e/pi-rewind.real.e2e.test.ts	7	-	live	Pi and OMP
+packages/server/src/server/daemon-e2e/pi-voice-speak.real.e2e.test.ts	7	-	live	Pi and voice
+packages/server/src/server/daemon-e2e/pi.real.e2e.test.ts	7	-	live	Pi and OMP
+packages/server/src/server/daemon-e2e/project-becomes-git.e2e.test.ts	3	-	adapter	
+packages/server/src/server/daemon-e2e/project-path-spaces.e2e.test.ts	3	-	adapter	
+packages/server/src/server/daemon-e2e/provider-subagent-archive.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/daemon-e2e/relay-transport.e2e.test.ts	3	-	rewrite	
+packages/server/src/server/daemon-e2e/rewind-user-message-dedupe-claude.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/send-during-tool-call-claude.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/send-during-tool-call-codex.real.e2e.test.ts	1	-	live	
+packages/server/src/server/daemon-e2e/send-while-running-stuck-claude.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/send-while-running-stuck.real.e2e.test.ts	1	-	live	
+packages/server/src/server/daemon-e2e/stop-unresponsive-pi-omp.real.e2e.test.ts	7	-	live	Pi and OMP
+packages/server/src/server/daemon-e2e/streaming.e2e.test.ts	1	-	adapter	
+packages/server/src/server/daemon-e2e/terminal-byte-headless-parity.e2e.test.ts	3	-	adapter	
+packages/server/src/server/daemon-e2e/terminal-worker-lifecycle.e2e.test.ts	3	-	rewrite	
+packages/server/src/server/daemon-e2e/terminal-workspace-sdk.e2e.test.ts	3	-	adapter	
+packages/server/src/server/daemon-e2e/terminal.e2e.test.ts	3	-	rewrite	
+packages/server/src/server/daemon-e2e/timeline-reconnect-contract.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/daemon-e2e/timeline-window.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/daemon-e2e/tool-calls.e2e.test.ts	2	-	adapter	
+packages/server/src/server/daemon-e2e/two-cycle-resume.e2e.test.ts	1	-	adapter	
+packages/server/src/server/daemon-e2e/ui-action-stress.real.e2e.test.ts	1	-	live	
+packages/server/src/server/daemon-e2e/user-message-contract.real.e2e.test.ts	1	-	live	
+packages/server/src/server/daemon-e2e/wait-for-idle.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/git-filename-diffs.e2e.test.ts	3	-	rewrite	
+packages/server/src/server/hub/provider-policy.real.e2e.test.ts	7	-	live	Hub
+packages/server/src/server/owned-subscriptions-client.e2e.test.ts	1	-	adapter	
+packages/server/src/server/owned-subscriptions.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/plugins/agent-configuration.e2e.test.ts	7	-	rewrite	Third-party plugins
+packages/server/src/server/plugins/agent-tools.e2e.test.ts	7	-	rewrite	Third-party plugins
+packages/server/src/server/plugins/closed-provider-session.e2e.test.ts	7	-	rewrite	Third-party plugins
+packages/server/src/server/plugins/connection-demand.e2e.test.ts	7	-	rewrite	Third-party plugins
+packages/server/src/server/plugins/internal-seam.e2e.test.ts	3	-	adapter	Built-in plugins only. Without the Claude and Codex meters
+packages/server/src/server/plugins/lifecycle-archive-before.e2e.test.ts	7	-	adapter	Third-party plugins
+packages/server/src/server/plugins/lifecycle-archive.e2e.test.ts	7	-	rewrite	Third-party plugins
+packages/server/src/server/plugins/lifecycle.e2e.test.ts	7	-	rewrite	Third-party plugins
+packages/server/src/server/plugins/lifecycle.real.e2e.test.ts	7	-	live	Third-party plugins
+packages/server/src/server/plugins/managed-update.e2e.test.ts	7	-	adapter	Third-party plugins
+packages/server/src/server/plugins/plugin-notifications.e2e.test.ts	7	-	adapter	Third-party plugins
+packages/server/src/server/plugins/plugin-paseo-api.e2e.test.ts	7	-	rewrite	Third-party plugins
+packages/server/src/server/plugins/plugin-subscriptions.e2e.test.ts	7	-	adapter	Third-party plugins
+packages/server/src/server/plugins/plugin-subscriptions.perf.e2e.test.ts	7	-	adapter	Third-party plugins
+packages/server/src/server/plugins/required.e2e.test.ts	7	-	adapter	Third-party plugins
+packages/server/src/server/plugins/settings.e2e.test.ts	7	-	adapter	Third-party plugins
+packages/server/src/server/plugins/tunnel-provider.e2e.test.ts	7	-	adapter	Tunnel plugins
+packages/server/src/server/plugins/usage-sources.e2e.test.ts	3	-	rewrite	Built-in plugins only. Without the Claude and Codex meters
+packages/server/src/server/plugins/worktree-manager.e2e.test.ts	7	-	adapter	Third-party plugins
+packages/server/src/server/provider-switching.e2e.test.ts	2	-	rewrite	
+packages/server/src/server/relay-transport.latency.e2e.test.ts	3	-	rewrite	
+packages/server/src/server/schedule-run-lifecycle.e2e.test.ts	7	-	adapter	Schedules
+packages/server/src/server/selective-timeline-delivery.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/session.create-agent-worktree-autoarchive.e2e.test.ts	3	-	rewrite	
+packages/server/src/server/speech/providers/local/sherpa/speech-download.e2e.test.ts	7	-	adapter	Voice
+packages/server/src/server/speech/providers/local/worker-process.local.e2e.test.ts	7	-	rewrite	Voice
+packages/server/src/server/voice-local-agent.e2e.test.ts	7	-	rewrite	Voice
+packages/server/src/server/voice-roundtrip.e2e.test.ts	7	-	rewrite	Voice
+packages/server/src/server/websocket-server.file-transfer.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/websocket-server.liveness.e2e.test.ts	1	-	adapter	
+packages/server/src/server/websocket-server.network-tunnel.e2e.test.ts	7	-	adapter	Connected hosts and network tunnels
+packages/server/src/server/workspace-archive-record-scoped.e2e.test.ts	3	-	rewrite	
+packages/server/src/server/workspace-archive-undo.e2e.test.ts	3	-	rewrite	
+packages/server/src/server/workspace-archive/workspace-archive-safety.e2e.test.ts	3	-	adapter	
+packages/server/src/server/workspace-create-errors.e2e.test.ts	3	-	adapter	
+packages/server/src/server/workspace-create-git-fanout.local.e2e.test.ts	3	-	adapter	
+packages/server/src/server/workspace-create-worktree-source.e2e.test.ts	3	-	adapter	
+packages/server/src/server/workspace-git-noop-fetch.local.e2e.test.ts	3	-	rewrite	
+packages/server/src/server/workspace-same-cwd-isolation.e2e.test.ts	3	-	rewrite	
+packages/server/src/terminal/agent-hooks/claude/claude.real.e2e.test.ts	3	-	live	Terminal activity from Claude's own hooks
+packages/website/e2e/agent-icons.spec.ts	out	out	-	Paseo's website
+packages/website/e2e/alternatives.spec.ts	out	out	-	Paseo's website
+packages/website/e2e/changelog.spec.ts	out	out	-	Paseo's website
+packages/website/e2e/contributors.fixture.json	out	out	-	Paseo's website
+packages/website/e2e/docs.spec.ts	out	out	-	Paseo's website
+packages/website/e2e/download-thanks.spec.ts	out	out	-	Paseo's website
+packages/website/e2e/fixtures.ts	out	out	-	Paseo's website
+packages/website/e2e/hub.spec.ts	out	out	-	Paseo's website
+packages/website/e2e/i18n.spec.ts	out	out	-	Paseo's website
+packages/website/e2e/mockups.spec.ts	out	out	-	Paseo's website
+packages/website/e2e/overview.fixture.json	out	out	-	Paseo's website
+packages/website/e2e/plugins.spec.ts	out	out	-	Paseo's website
+packages/website/e2e/registry-server.mjs	out	out	-	Paseo's website
+packages/website/e2e/registry.fixture.json	out	out	-	Paseo's website
+packages/website/e2e/seed-cache.mjs	out	out	-	Paseo's website
+packages/website/e2e/sponsors.spec.ts	out	out	-	Paseo's website
+packages/website/e2e/theming-and-nav.spec.ts	out	out	-	Paseo's website
