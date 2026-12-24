@@ -1,5 +1,6 @@
 //! A provider whose agents get the daemon's own tools.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::future::BoxFuture;
@@ -94,6 +95,10 @@ impl Provider for Equipped {
 
     fn is_slow_to_ask(&self) -> bool {
         self.provider.is_slow_to_ask()
+    }
+
+    fn program(&self) -> Option<PathBuf> {
+        self.provider.program()
     }
 
     fn open(&self, mut opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {

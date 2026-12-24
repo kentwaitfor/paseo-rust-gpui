@@ -1,5 +1,6 @@
 //! What a provider offers to choose from.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::Mode;
@@ -22,7 +23,7 @@ pub struct About {
     pub shown_models: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Catalog {
     pub models: Vec<Model>,
     pub modes: Vec<Mode>,
@@ -76,7 +77,7 @@ impl OwnModel {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     pub id: String,
     /// Earlier names of the same model.
@@ -96,7 +97,7 @@ pub struct Model {
     pub metadata: Map<String, Value>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Thinking {
     pub id: String,
     pub label: String,

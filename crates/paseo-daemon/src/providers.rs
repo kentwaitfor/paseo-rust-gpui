@@ -1,5 +1,6 @@
 //! What the daemon needs from an AI provider. Each provider is an adapter behind this port.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -252,6 +253,11 @@ pub trait Provider: Send + Sync {
     /// Others are asked again from time to time.
     fn is_slow_to_ask(&self) -> bool {
         false
+    }
+
+    /// The vendor's program on this machine, if it is known. Another one can offer something else.
+    fn program(&self) -> Option<PathBuf> {
+        None
     }
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>>;

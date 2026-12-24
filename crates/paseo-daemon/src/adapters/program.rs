@@ -130,6 +130,14 @@ fn can_run(program: &PathBuf) -> bool {
     program.is_file() && rustix::fs::access(program, rustix::fs::Access::EXEC_OK).is_ok()
 }
 
+/// The daemon's environment as a provider's program gets it.
+pub fn environment() -> BTreeMap<OsString, OsString> {
+    let is_own = |name: &OsString| FOREIGN.iter().any(|own| name == own);
+    std::env::vars_os()
+        .filter(|(name, _)| !is_own(name))
+        .collect()
+}
+
 /// A program without the daemon's own variables.
 pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(program);

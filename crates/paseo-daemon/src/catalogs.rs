@@ -9,10 +9,13 @@ use std::time::Duration;
 use futures_util::future::join_all;
 use indexmap::{IndexMap, IndexSet};
 use paseo_core::agents::{About, Catalog};
-use serde_json::Value;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, Semaphore, watch};
 use tokio::time::Instant;
 
+use crate::adapters::catalog_file::{CatalogFile, Saved};
+use crate::adapters::program::environment;
 use crate::providers::Provider;
 use crate::updates::{Update, Updates};
 
@@ -52,20 +55,35 @@ impl Known {
 
     /// Whether `other` has the same provider, so that it offers the same.
     fn has_same(&self, other: &Self, id: &str) -> bool {
-        let asked = |settings: &Value| {
-            let mut settings = settings.clone();
-            if let Some(settings) = settings.as_object_mut() {
-                // This only chooses among what a provider offers.
-                settings.remove("shownModels");
-                settings.retain(|_, value| !value.is_null());
-            }
-            Some(settings)
-                .filter(|settings| settings.as_object().is_some_and(|all| !all.is_empty()))
-        };
-        let same = |id: &str| asked(&self.settings[id]) == asked(&other.settings[id]);
-        let base = other.settings[id]["extends"].as_str();
         let both = self.providers.contains_key(id) && other.providers.contains_key(id);
-        both && same(id) && base.is_none_or(same)
+        both && self.asked_with(id) == other.asked_with(id)
+    }
+
+    /// The settings that can change what the provider offers, with those of the one it extends.
+    fn asked_with(&self, id: &str) -> [Option<Value>; 2] {
+        let asked = |id: &str| {
+            let mut settings = self.settings[id].as_object()?.clone();
+            // This only chooses among what a provider offers.
+            settings.remove("shownModels");
+            settings.retain(|_, value| !value.is_null());
+            Some(Value::from(settings)).filter(|settings| *settings != json!({}))
+        };
+        let base = self.settings[id]["extends"].as_str();
+        [asked(id), base.and_then(asked)]
+    }
+
+    /// The same with the daemon's environment. A hash, because both can have keys in them.
+    fn hash(&self, id: &str) -> String {
+        let mut hash = Sha256::new();
+        hash.update(json!(self.asked_with(id)).to_string());
+        for (name, value) in environment() {
+            for part in [name, value] {
+                hash.update(part.as_encoded_bytes());
+                hash.update([0]);
+            }
+        }
+        let hash = hash.finalize();
+        hash.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 }
 
@@ -164,6 +182,8 @@ pub struct Catalogs {
     updates: Arc<Updates>,
     /// The providers are not as before.
     replaced: Notify,
+    /// For providers that are slow to ask.
+    saved: Option<CatalogFile>,
 }
 
 impl Catalogs {
@@ -183,6 +203,15 @@ impl Catalogs {
             home,
             updates,
             replaced: Notify::new(),
+            saved: None,
+        }
+    }
+
+    /// Also keeps what slow providers offer while the daemon is off.
+    pub fn keeping(self, file: CatalogFile) -> Self {
+        Self {
+            saved: Some(file),
+            ..self
         }
     }
 
@@ -213,6 +242,13 @@ impl Catalogs {
             .into_iter()
             .filter(|id| !state.known.has_same(&next, id));
         let changed: Vec<_> = changed.cloned().collect();
+        let gone = changed.iter().cloned();
+        let gone = gone.filter(|id| !next.providers.contains_key(id));
+        let gone: Vec<_> = gone.collect();
+        if !gone.is_empty() && self.saved.is_some() {
+            let this = Arc::clone(self);
+            tokio::spawn(async move { this.forget(&gone).await });
+        }
         state.found.retain(|(id, _), _| !changed.contains(id));
         for place in state.places.values_mut() {
             place.asked.retain(|id| !changed.contains(id));
@@ -433,19 +469,77 @@ impl Catalogs {
             let lane = lane.or_insert_with(|| Arc::new(Semaphore::new(AT_ONCE)));
             let (lane, limit) = (Arc::clone(lane), state.known.limit);
             let folder = folder.clone().unwrap_or_else(|| self.home.clone());
+            let saves = key.1.is_none() && provider.is_slow_to_ask();
+            let settings = saves.then(|| state.known.hash(id));
             let this = Arc::clone(self);
             tokio::spawn(async move {
                 // Closed at the very end, also after a panic.
                 let _done = sender;
                 let _turn = lane.acquire_owned().await;
                 if this.state().is_asked(&key, number) {
-                    let offered = offered(&*provider, &folder, &about.label, limit).await;
+                    let known = match &settings {
+                        Some(settings) if again != Some(Again::User) => {
+                            this.saved(&key.0, settings, &*provider).await
+                        }
+                        _ => None,
+                    };
+                    let offered = match known {
+                        Some(known) => known,
+                        None => {
+                            let offered = offered(&*provider, &folder, &about.label, limit).await;
+                            if let Some(settings) = settings {
+                                this.save(&key, number, settings, &*provider, &offered)
+                                    .await;
+                            }
+                            offered
+                        }
+                    };
                     this.take(&key, number, again, offered);
                 }
             });
         }
         self.tell(state, std::slice::from_ref(folder));
         waits
+    }
+
+    /// What a slow provider offered before the daemon started, if that still counts.
+    async fn saved(&self, id: &str, settings: &str, provider: &dyn Provider) -> Option<Offered> {
+        let saved = self.saved.as_ref()?.get(id).await?;
+        let is_same = saved.settings == settings && Some(saved.program) == version(provider).await;
+        is_same.then(|| Offered::Ready {
+            catalog: Arc::new(saved.catalog),
+            at: saved.at,
+        })
+    }
+
+    async fn save(
+        &self,
+        key: &Key,
+        number: u64,
+        settings: String,
+        provider: &dyn Provider,
+        offered: &Offered,
+    ) {
+        if let (Some(file), Offered::Ready { catalog, at }) = (&self.saved, offered)
+            && let Some(program) = version(provider).await
+            && self.state().is_asked(key, number)
+        {
+            let saved = Saved {
+                settings,
+                program,
+                at: at.clone(),
+                catalog: Catalog::clone(catalog),
+            };
+            file.set(&key.0, Some(saved)).await;
+        }
+    }
+
+    async fn forget(&self, ids: &[String]) {
+        if let Some(file) = &self.saved {
+            for id in ids {
+                file.set(id, None).await;
+            }
+        }
     }
 
     /// Takes a provider's answer, unless it was asked again in the meantime.
@@ -569,6 +663,14 @@ fn key(id: &str, provider: &dyn Provider, folder: &Folder) -> Key {
     (id.to_owned(), folder)
 }
 
+/// Changes when the provider's program is replaced. `None` if it is not installed.
+async fn version(provider: &dyn Provider) -> Option<String> {
+    let about = tokio::fs::metadata(provider.program()?).await.ok()?;
+    let changed = about.modified().ok()?;
+    let changed = changed.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(format!("{}:{}", changed.as_nanos(), about.len()))
+}
+
 async fn offered(provider: &dyn Provider, folder: &str, label: &str, limit: Duration) -> Offered {
     match tokio::time::timeout(limit, provider.catalog(folder)).await {
         Ok(Ok(Some(catalog))) => Offered::Ready {
@@ -601,6 +703,7 @@ async fn is_gone(folder: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use futures_util::future::BoxFuture;
@@ -624,6 +727,7 @@ mod tests {
         broken: AtomicBool,
         /// Never answers.
         deaf: bool,
+        program: Option<PathBuf>,
     }
 
     impl Provider for Counting {
@@ -666,6 +770,10 @@ mod tests {
 
         fn is_slow_to_ask(&self) -> bool {
             self.slow
+        }
+
+        fn program(&self) -> Option<PathBuf> {
+            self.program.clone()
         }
 
         fn open(&self, _: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
@@ -846,6 +954,44 @@ mod tests {
         assert_eq!(test.asked(), 1);
         test.catalogs.refresh(&None, None).await;
         assert_eq!(test.asked(), 2);
+    }
+
+    #[tokio::test]
+    async fn what_a_slow_provider_offers_outlives_the_daemon() {
+        let folder = TestFolder::new();
+        let program = folder.0.join("program");
+        std::fs::write(&program, "1").unwrap();
+        let counting = Arc::new(Counting {
+            slow: true,
+            everywhere: true,
+            program: Some(program.clone()),
+            ..Counting::default()
+        });
+        let start = |settings: Value| {
+            let known = known(&counting, settings);
+            let catalogs = Catalogs::new(known, "/".into(), Arc::default());
+            Arc::new(catalogs.keeping(CatalogFile::new(folder.0.join("saved"))))
+        };
+        let work = Some("/".to_owned());
+        let offered = async |settings: Value| {
+            let catalogs = start(settings);
+            catalogs.one(&work, "c").await.unwrap().offered
+        };
+        let first = offered(json!({ "shownModels": ["a"] })).await;
+        assert_eq!(offered(Value::Null).await, first);
+        assert_eq!(counting.asked.load(Ordering::SeqCst), 1);
+        // Another program, other settings, or the user's wish.
+        std::fs::write(&program, "22").unwrap();
+        assert_ne!(offered(Value::Null).await, first);
+        assert_eq!(counting.asked.load(Ordering::SeqCst), 2);
+        offered(json!({ "env": { "A": "secret" } })).await;
+        assert_eq!(counting.asked.load(Ordering::SeqCst), 3);
+        let saved = std::fs::read_to_string(folder.0.join("saved")).unwrap();
+        assert!(!saved.contains("secret"));
+        start(json!({ "env": { "A": "secret" } }))
+            .refresh(&None, None)
+            .await;
+        assert_eq!(counting.asked.load(Ordering::SeqCst), 4);
     }
 
     #[tokio::test(start_paused = true)]

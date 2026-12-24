@@ -2,6 +2,7 @@
 
 pub mod acp;
 pub mod antigravity;
+pub mod catalog_file;
 mod child;
 pub mod claude;
 pub mod codex;

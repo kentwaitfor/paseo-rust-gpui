@@ -9,6 +9,7 @@ use axum::Extension;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 
+use crate::adapters::catalog_file::CatalogFile;
 use crate::adapters::equipped::{self, Door};
 use crate::adapters::lock_file::Endpoints;
 use crate::adapters::owner_socket::{self, OwnerSocket};
@@ -80,7 +81,9 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     identity::key_pair(&config.home)?;
     let storage = Storage::open(&config.home)?;
     let user_home = config.user_home.to_string_lossy().into_owned();
-    let catalogs = Arc::new(Catalogs::new(known, user_home, Arc::clone(&updates)));
+    let catalogs = Catalogs::new(known, user_home, Arc::clone(&updates));
+    let saved = config.home.join("cache/provider-catalogs.json");
+    let catalogs = Arc::new(catalogs.keeping(CatalogFile::new(saved)));
     tokio::spawn(Arc::clone(&catalogs).keep_fresh());
     let agents = Arc::new(Agents::load(catalogs, storage, Arc::clone(&updates)).await?);
     older_agents::place(&agents, &workspaces).await?;
