@@ -390,7 +390,8 @@ mod tests {
             Answer::Allow { updated_input, .. } => answers(&form(), updated_input.as_ref()),
             Answer::Deny { .. } => unreachable!(),
         };
-        let given = json!({ "Color": "Red", "q1": "One, two, One", "q2": " 7 ", "q3": "true", "q4": 1 });
+        let given =
+            json!({ "Color": "Red", "q1": "One, two, One", "q2": " 7 ", "q3": "true", "q4": 1 });
         let want = json!({ "q0": "r", "q1": ["b", "a"], "q2": 7, "q3": true });
         assert_eq!(read(given).unwrap(), want);
         let own = json!({ "q0": "Pink", "q1": ["One", "x"], "q2": 3 });

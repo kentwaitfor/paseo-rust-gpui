@@ -37,6 +37,10 @@ impl ProcessGroup {
         }
     }
 
+    pub fn leader(&self) -> Pid {
+        self.leader
+    }
+
     /// Notes whether anything is left in the group.
     fn alive(&self, signaled: rustix::io::Result<()>) -> bool {
         if signaled.is_err() {

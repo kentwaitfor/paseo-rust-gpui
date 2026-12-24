@@ -295,8 +295,10 @@ mod tests {
         };
         let mut timeline = Timeline::default();
         let first = timeline.read(&answer(tool("running", "x"), None));
-        assert!(matches!(&first[..], [Step::Row(Item::ToolCall(call)), Step::Picture(picture)]
-            if call.call_id == "c" && picture.index == 0 && picture.mime == "image/png"));
+        assert!(
+            matches!(&first[..], [Step::Row(Item::ToolCall(call)), Step::Picture(picture)]
+            if call.call_id == "c" && picture.index == 0 && picture.mime == "image/png")
+        );
         assert_eq!(timeline.read(&answer(tool("running", "x"), None)), []);
         let last = timeline.read(&answer(tool("completed", "y"), Some(2)));
         assert!(matches!(&last[..], [Step::Row(Item::ToolCall(_))]));
@@ -315,8 +317,10 @@ mod tests {
         .unwrap();
         let mut timeline = Timeline::default();
         let rows = timeline.read(&messages);
-        assert!(matches!(&rows[0], Step::Row(Item::UserMessage { text, message_id, client_message_id, .. })
-            if text == "Hi" && message_id.as_deref() == Some("u") && client_message_id.as_deref() == Some("mine")));
+        assert!(
+            matches!(&rows[0], Step::Row(Item::UserMessage { text, message_id, client_message_id, .. })
+            if text == "Hi" && message_id.as_deref() == Some("u") && client_message_id.as_deref() == Some("mine"))
+        );
         let statuses = rows[1..].iter().map(|step| match step {
             Step::Row(Item::Other(row)) => row["status"].as_str().unwrap(),
             _ => panic!("not a compaction"),

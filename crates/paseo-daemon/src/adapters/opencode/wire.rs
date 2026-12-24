@@ -380,6 +380,8 @@ pub struct Shell {
 pub struct Event {
     #[serde(rename = "type")]
     pub kind: String,
+    #[serde(default, deserialize_with = "whole")]
+    pub created: u64,
     #[serde(default)]
     pub data: Map<String, Value>,
     pub durable: Option<Durable>,
