@@ -2,7 +2,7 @@
 //! provider sends.
 
 use crate::adapters::uploads::Words;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -67,6 +67,8 @@ pub struct State {
     held: bool,
     /// Requests whose answer is on its way to the provider. The agent no longer shows them.
     answering: HashMap<String, Request>,
+    /// Requests that the agent's tool policy answers. Clients never hear of them.
+    settled: HashSet<String>,
     storage: Arc<Storage>,
     /// The agent as it has to be saved. `None` after the daemon closed it.
     saves: Option<watch::Sender<Save>>,
@@ -120,6 +122,7 @@ impl Live {
                 leaving: vec![],
                 held: false,
                 answering: HashMap::new(),
+                settled: HashSet::new(),
                 storage: Arc::clone(&storage),
                 saves: Some(saves),
                 updates,
@@ -1044,19 +1047,22 @@ impl Live {
                 What::Ended(outcome) => self.end(&turn, outcome).await,
                 What::Asked(request) => {
                     let mut state = self.state.lock().await;
-                    let at = now();
-                    state.flush();
-                    let first = state.agent.requests().is_empty();
-                    state.agent.ask((*request).clone(), &at);
-                    state.publish_agent();
-                    state.publish_news(Some(&turn), at, News::Asked(request));
-                    if first {
-                        state.publish_notice(Reason::Permission, &turn);
+                    let policy = state.agent.config.tool_policy.as_ref();
+                    match policy.and_then(|policy| policy.answer(&request)) {
+                        Some(answer) => {
+                            state.settled.insert(request.id.clone());
+                            // On its own, because the provider may have to send more before it can
+                            // take the answer.
+                            tokio::spawn(Arc::clone(&self).settle(turn, request, answer));
+                        }
+                        None => self.ask(&mut state, &turn, request),
                     }
-                    self.changed.send_replace(());
                 }
                 What::Answered { request, answer } => {
                     let mut state = self.state.lock().await;
+                    if state.settled.remove(&request) {
+                        continue;
+                    }
                     let at = now();
                     state.flush();
                     state.agent.answered(&request, &at);
@@ -1064,6 +1070,44 @@ impl Live {
                     state.publish_news(Some(&turn), at, News::Answered { request, answer });
                 }
             }
+        }
+    }
+
+    /// Shows a request to the user.
+    fn ask(&self, state: &mut State, turn: &str, request: Box<Request>) {
+        let at = now();
+        state.flush();
+        let first = state.agent.requests().is_empty();
+        state.agent.ask((*request).clone(), &at);
+        state.publish_agent();
+        state.publish_news(Some(turn), at, News::Asked(request));
+        if first {
+            state.publish_notice(Reason::Permission, turn);
+        }
+        self.changed.send_replace(());
+    }
+
+    /// Gives the provider the answer of the agent's tool policy. If the provider does not take it,
+    /// the user decides.
+    async fn settle(self: Arc<Self>, turn: String, request: Box<Request>, answer: Answer) {
+        let given = match self.handle() {
+            Some(handle) => handle.answer(&request.id, &answer).await,
+            None => return,
+        };
+        let mut state = self.state.lock().await;
+        let id = &state.agent.id;
+        let Err(error) = given else {
+            tracing::info!(
+                agent = id,
+                request = request.name,
+                "the tool policy answered"
+            );
+            return;
+        };
+        tracing::warn!(agent = id, %error, "a provider did not take the answer of a tool policy");
+        let is_open = state.settled.remove(&request.id);
+        if is_open && state.agent.turn().is_some_and(|now| now.id == turn) {
+            self.ask(&mut state, &turn, request);
         }
     }
 

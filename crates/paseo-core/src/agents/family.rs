@@ -10,11 +10,16 @@ const PARENT_SERVER: &str = "paseo.parent-server-id";
 /// A client's name follows. The client has the agent open in a tab while the value is `true`.
 const OPEN_TAB: &str = "paseo.open-agent-tab.";
 
+/// The agent that one with these labels works for.
+pub fn parent_in(labels: &Map<String, Value>) -> Option<&str> {
+    let parent = labels.get(PARENT)?.as_str()?.trim();
+    Some(parent).filter(|parent| !parent.is_empty())
+}
+
 impl Agent {
     /// The agent that this one works for.
     pub fn parent(&self) -> Option<&str> {
-        let parent = self.labels.get(PARENT)?.as_str()?.trim();
-        Some(parent).filter(|parent| !parent.is_empty())
+        parent_in(&self.labels)
     }
 
     /// Makes the agent stand on its own. `false` if it did already.

@@ -22,6 +22,7 @@ use crate::timeline::Metric;
 pub use background::{Going, Work};
 pub use catalog::{About, Catalog, Command, CommandKind, Earlier, Model, OwnModel, Thinking};
 pub use change::{Change, patch};
+pub use family::parent_in;
 pub use names::{NoAgent, is_full_id, named};
 pub use permissions::{Action, Answer, Request, RequestKind};
 pub use prompt::{Block, Picture, Prompt, written};
