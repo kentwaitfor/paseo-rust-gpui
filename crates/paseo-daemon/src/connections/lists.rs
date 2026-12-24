@@ -681,6 +681,7 @@ pub(super) mod tests {
     use paseo_protocol::SessionInboundMessage as Request;
     use serde_json::{Value, json};
 
+    use super::super::Screens;
     use super::super::outbox::{Inbox, Outgoing};
     use super::super::provider_requests::Form;
     use super::super::workspace_requests::remove_project;
@@ -727,6 +728,7 @@ pub(super) mod tests {
             creations: Creations::new(folder.0.join("creations"), Arc::default()),
             lists: Lists::default(),
             updates,
+            screens: Screens::default(),
             listen: String::new(),
             stopping: Stopping::new(),
         }
@@ -1003,7 +1005,7 @@ pub(super) mod tests {
             "subscribe": {}, "sync": {} });
         client.ask(&daemon, list.clone()).await;
         let events = vec![paseo_protocol::SessionEventSubscription::ProjectUpdate];
-        client.outbox.follow_events("events".into(), events);
+        client.outbox.follow_events("events".into(), events, false);
 
         let ask = |force: bool| {
             serde_json::from_value(json!({ "type": "project.remove.request", "requestId": "r",

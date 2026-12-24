@@ -3,11 +3,12 @@
 
 use crate::adapters::uploads::Words;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex as StdMutex, PoisonError};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use paseo_core::agents::{
-    Agent, Answer, Change, Command, Outcome, Prompt, Request, Session, Status, patch,
+    Agent, Answer, Change, Command, Outcome, Prompt, Reason, Request, Session, Status, Visibility,
+    notices, patch,
 };
 use paseo_core::timeline::{Grouping, History, Item, Metric};
 use serde_json::{Map, Value};
@@ -21,7 +22,7 @@ use super::{
 };
 use crate::adapters::storage::{Listed, ReceiptState, Storage, WAITING_LIMIT, WaitingMessage};
 use crate::providers::{Changed, Event, Handle, Opened, Opening, Provider, ProviderError, What};
-use crate::updates::{News, Stream, Update, Updates};
+use crate::updates::{News, Notice, Stream, Update, Updates};
 
 /// How long a provider may take to stop a turn. After that the turn counts as over.
 const STOP_LIMIT: Duration = Duration::from_secs(2);
@@ -933,9 +934,13 @@ impl Live {
                     let mut state = self.state.lock().await;
                     let at = now();
                     state.flush();
+                    let first = state.agent.requests().is_empty();
                     state.agent.ask((*request).clone(), &at);
                     state.publish_agent();
                     state.publish_news(Some(&turn), at, News::Asked(request));
+                    if first {
+                        state.publish_notice(Reason::Permission, &turn);
+                    }
                     self.changed.send_replace(());
                 }
                 What::Answered { request, answer } => {
@@ -1175,6 +1180,29 @@ impl State {
             next_turn,
         };
         self.publish_news(Some(turn), at, news);
+        let reason = self.agent.attention().map(|attention| attention.reason);
+        if let Some(reason) = reason.filter(|_| !next_turn) {
+            self.publish_notice(reason, turn);
+        }
+    }
+
+    /// Calls the user, unless the agent works for another one or in the background.
+    fn publish_notice(&self, reason: Reason, turn: &str) {
+        let shown = self.agent.visibility == Visibility::Shown && self.agent.parent().is_none();
+        let Some(workspace) = self.agent.workspace_id.clone().filter(|_| shown) else {
+            return;
+        };
+        let history = self.history.as_ref();
+        let message = history.and_then(|history| history.last_message_of(turn));
+        let request = self.agent.requests().last();
+        self.updates.publish(Update::Notice(Box::new(Notice {
+            agent: self.agent.id.clone(),
+            workspace,
+            reason,
+            text: notices::body(reason, message, request),
+            at: now(),
+            notifies: OnceLock::new(),
+        })));
     }
 
     fn set_metrics(&mut self, turn: &str, metrics: Vec<Metric>) {

@@ -1,28 +1,33 @@
 //! Agents and their conversations in the form that clients read.
 
 use paseo_core::agents::{
-    Agent, Capabilities, Going, Mode, Outcome, Reason, Setting, Status, Usage, Visibility,
+    Agent, Capabilities, Going, Mode, Outcome, Reason, Setting, Status, Usage, Visibility, notices,
 };
 use paseo_core::timeline::{Entry, Metric};
 use paseo_protocol::{
-    AgentBackgroundWorkItem, AgentBackgroundWorkSummary, AgentFeature, AgentMetric,
-    AgentMetricTone, AgentMode, AgentPermissionRequestMessage,
-    AgentPermissionRequestMessagePayload, AgentPermissionResolvedMessage,
-    AgentPermissionResolvedMessagePayload, AgentSnapshotPayload, AgentSnapshotPayloadActiveTurn,
-    AgentSnapshotPayloadAttentionReason, AgentSnapshotPayloadCapabilities,
-    AgentSnapshotPayloadLastUsage, AgentSnapshotPayloadRuntimeInfo, AgentStatus,
-    AgentStreamEventPayload, AgentStreamEventPayloadPermissionRequested,
-    AgentStreamEventPayloadPermissionResolved, AgentStreamEventPayloadThreadStarted,
-    AgentStreamEventPayloadTimeline, AgentStreamEventPayloadTurnCanceled,
-    AgentStreamEventPayloadTurnCompleted, AgentStreamEventPayloadTurnFailed,
-    AgentStreamEventPayloadTurnStarted, AgentStreamMessage, AgentStreamMessagePayload,
-    AgentTimelineEntryPayload, Number, ResumeAgentRequestMessageHandle, SessionOutboundMessage,
+    AgentAttentionRequiredMessage, AgentAttentionRequiredMessagePayload,
+    AgentAttentionRequiredMessagePayloadNotification,
+    AgentAttentionRequiredMessagePayloadNotificationData,
+    AgentAttentionRequiredMessagePayloadNotificationDataReason,
+    AgentAttentionRequiredMessagePayloadReason, AgentBackgroundWorkItem,
+    AgentBackgroundWorkSummary, AgentFeature, AgentMetric, AgentMetricTone, AgentMode,
+    AgentPermissionRequestMessage, AgentPermissionRequestMessagePayload,
+    AgentPermissionResolvedMessage, AgentPermissionResolvedMessagePayload, AgentSnapshotPayload,
+    AgentSnapshotPayloadActiveTurn, AgentSnapshotPayloadAttentionReason,
+    AgentSnapshotPayloadCapabilities, AgentSnapshotPayloadLastUsage,
+    AgentSnapshotPayloadRuntimeInfo, AgentStatus, AgentStreamEventPayload,
+    AgentStreamEventPayloadPermissionRequested, AgentStreamEventPayloadPermissionResolved,
+    AgentStreamEventPayloadThreadStarted, AgentStreamEventPayloadTimeline,
+    AgentStreamEventPayloadTurnCanceled, AgentStreamEventPayloadTurnCompleted,
+    AgentStreamEventPayloadTurnFailed, AgentStreamEventPayloadTurnStarted, AgentStreamMessage,
+    AgentStreamMessagePayload, AgentTimelineEntryPayload, Number, ResumeAgentRequestMessageHandle,
+    SessionOutboundMessage,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::updates::{News, Stream};
+use crate::updates::{News, Notice, Stream};
 
 /// What goes on in the background, for a client.
 pub fn background(items: &[Going]) -> Vec<AgentBackgroundWorkItem> {
@@ -372,4 +377,42 @@ pub fn stream(news: &Stream, subscription: &str) -> serde_json::Result<AgentStre
             epoch: place.1,
         },
     })
+}
+
+/// Asks the client to show the user an agent. `notifies` says whether to do more than that.
+pub fn notice(
+    notice: &Notice,
+    subscription: String,
+    notifies: bool,
+    server: &str,
+) -> AgentAttentionRequiredMessage {
+    use AgentAttentionRequiredMessagePayloadNotificationDataReason as Inner;
+    use AgentAttentionRequiredMessagePayloadReason as Outer;
+    let (outer, inner) = match notice.reason {
+        Reason::Finished => (Outer::Finished, Inner::Finished),
+        Reason::Error => (Outer::Error, Inner::Error),
+        Reason::Permission => (Outer::Permission, Inner::Permission),
+    };
+    let notification = AgentAttentionRequiredMessagePayloadNotification {
+        title: notices::title(notice.reason).into(),
+        body: notice.text.clone(),
+        data: AgentAttentionRequiredMessagePayloadNotificationData {
+            server_id: server.into(),
+            workspace_id: Some(notice.workspace.clone()),
+            agent_id: notice.agent.clone(),
+            reason: inner,
+        },
+    };
+    let payload = AgentAttentionRequiredMessagePayload {
+        subscription_id: Some(subscription),
+        agent_id: notice.agent.clone(),
+        reason: outer,
+        timestamp: notice.at.clone(),
+        should_notify: notifies,
+        notification: Some(notification),
+    };
+    AgentAttentionRequiredMessage {
+        r#type: Default::default(),
+        payload,
+    }
 }

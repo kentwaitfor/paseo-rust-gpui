@@ -143,8 +143,7 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
                 None => return,
             }
         }
-        // Says what is on the user's screen. That matters for notifications, which come later.
-        Request::ClientHeartbeat(_) => return,
+        Request::ClientHeartbeat(presence) => return outbox.see(*presence),
         Request::SendAgentMessageRequest(request) => agent_requests::send(daemon, *request).await,
         Request::AgentQueueWithdrawRequest(request) => {
             Ok(queue_requests::withdraw(daemon, *request).await)
@@ -291,7 +290,8 @@ pub async fn subscribe(request: Request, text: &str, outbox: &Outbox) -> Option<
         Request::AgentTimelineSetSubscriptionRequest(request) => List::Timelines(request),
         Request::SessionEventsSetSubscriptionRequest(request) => {
             let id = uuid::Uuid::new_v4().to_string();
-            outbox.follow_events(id.clone(), request.events);
+            let notifies = request.notifications == Some(true);
+            outbox.follow_events(id.clone(), request.events, notifies);
             let answer = SessionEventsSetSubscriptionResponse {
                 r#type: Default::default(),
                 payload: SessionEventsSetSubscriptionResponsePayload {

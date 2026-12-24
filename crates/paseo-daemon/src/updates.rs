@@ -1,10 +1,11 @@
 //! Tells connections what changed, in the order in which it happened.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use paseo_core::agents::{Agent, Answer, Going, Outcome, Request};
+use paseo_core::agents::{Agent, Answer, Going, Outcome, Reason, Request};
 use paseo_core::timeline::{Item, Metric};
 use paseo_protocol::CreationSnapshot;
+use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Update {
@@ -31,8 +32,22 @@ pub enum Update {
     },
     /// The messages that wait for the agent with this id are not as before.
     Queue(String),
+    /// The user should look at an agent.
+    Notice(Box<Notice>),
     /// The creation of a workspace or an agent came further.
     Creation(Box<CreationSnapshot>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Notice {
+    pub agent: String,
+    pub workspace: String,
+    pub reason: Reason,
+    pub text: String,
+    pub at: String,
+    /// The connection that notifies the user. The first one that handles the notice decides, and
+    /// the others go by that.
+    pub notifies: OnceLock<Option<Uuid>>,
 }
 
 /// Something new in an agent's conversation.

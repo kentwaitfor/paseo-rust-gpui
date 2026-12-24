@@ -4,14 +4,15 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use paseo_core::agents::notices::Presence;
 use paseo_core::agents::{Agent, Reach};
 use paseo_protocol::{
     ActivityLogMessage, ActivityLogPayload, ActivityLogPayloadType,
     AgentBackgroundWorkUpdateMessage, AgentBackgroundWorkUpdateMessagePayload, AgentUpdateMessage,
     AgentUpdateMessagePayload, AgentUpdateMessagePayloadRemove, AgentUpdateMessagePayloadUpsert,
-    CreationSnapshotKind, CreationSnapshotWorkspace, DaemonFrame, FetchAgentsRequestMessageFilter,
-    FetchAgentsResponseMessagePayloadEntriesItem as AgentEntry, ProjectUpdateMessage,
-    ProjectUpdateMessagePayload, ProjectUpdateMessagePayloadRemove,
+    ClientHeartbeatMessage, CreationSnapshotKind, CreationSnapshotWorkspace, DaemonFrame,
+    FetchAgentsRequestMessageFilter, FetchAgentsResponseMessagePayloadEntriesItem as AgentEntry,
+    ProjectUpdateMessage, ProjectUpdateMessagePayload, ProjectUpdateMessagePayloadRemove,
     ProjectUpdateMessagePayloadUpsert, SessionEventSubscription as Event, SessionOutboundMessage,
     WorkspaceProjectDescriptorPayload, WorkspaceUpdateMessage, WorkspaceUpdateMessagePayload,
     WorkspaceUpdateMessagePayloadRemove, WorkspaceUpdateMessagePayloadUpsert,
@@ -41,6 +42,8 @@ pub enum Outgoing {
 
 #[derive(Clone)]
 pub struct Outbox {
+    /// The name of this connection.
+    pub id: Uuid,
     /// The name that the client gave itself.
     pub client: Arc<str>,
     /// How it wants lists of providers.
@@ -57,6 +60,10 @@ struct Wanted {
     workspaces: Vec<WantedWorkspaces>,
     queues: Vec<WantedQueue>,
     events: Vec<(String, Vec<Event>)>,
+    /// The subscriptions to notices about agents that may also notify the user.
+    notifying: Vec<String>,
+    /// Where the user is, once the client has said it.
+    presence: Option<Presence>,
     /// Creations, by kind and by the key that the client gave them.
     creations: Vec<(String, CreationSnapshotKind, String)>,
     /// Dropped when the client wants no more news of a file.
@@ -193,6 +200,7 @@ impl Outbox {
             }
         });
         let outbox = Self {
+            id: Uuid::new_v4(),
             client: client.into(),
             form,
             queue,
@@ -270,8 +278,29 @@ impl Outbox {
         });
     }
 
-    pub fn follow_events(&self, subscription: String, events: Vec<Event>) {
-        self.wanted().events.push((subscription, events));
+    pub fn follow_events(&self, subscription: String, events: Vec<Event>, notifies: bool) {
+        let mut wanted = self.wanted();
+        if notifies && events.contains(&Event::AgentAttentionRequired) {
+            wanted.notifying.push(subscription.clone());
+        }
+        wanted.events.push((subscription, events));
+    }
+
+    /// Notes what the client says about its user.
+    pub fn see(&self, seen: ClientHeartbeatMessage) {
+        let at = seen.last_activity_at.parse::<jiff::Timestamp>().ok();
+        self.wanted().presence = Some(Presence {
+            visible: seen.app_visible,
+            agent: seen.focused_agent_id,
+            active_at: at.map(|at| at.as_millisecond()),
+        });
+    }
+
+    /// Where the user is. `None` if this client does not notify them.
+    pub fn presence(&self) -> Option<Presence> {
+        let wanted = self.wanted();
+        let presence = wanted.presence.as_ref();
+        presence.filter(|_| !wanted.notifying.is_empty()).cloned()
     }
 
     pub fn follow_creation(&self, subscription: String, kind: CreationSnapshotKind, key: String) {
@@ -312,6 +341,7 @@ impl Outbox {
         wanted.agents.retain(|one| one.subscription != subscription);
         wanted.queues.retain(|one| one.subscription != subscription);
         wanted.events.retain(|(id, _)| id != subscription);
+        wanted.notifying.retain(|id| id != subscription);
         wanted.creations.retain(|(id, ..)| id != subscription);
         wanted.timelines.retain(|(id, _)| id != subscription);
         wanted.files.retain(|(id, _)| id != subscription);
@@ -357,6 +387,18 @@ impl Outbox {
                     ))
                 };
                 followers.map(message).collect()
+            }
+            Update::Notice(notice) => {
+                let notifies = daemon.screens.notifies(notice) == Some(self.id);
+                let server = &daemon.identity.server_id;
+                let message = |id| {
+                    let message = describe_agent::notice(notice, id, notifies, server);
+                    session(SessionOutboundMessage::AgentAttentionRequired(Box::new(
+                        message,
+                    )))
+                };
+                let followers = self.followers(Event::AgentAttentionRequired);
+                followers.into_iter().map(message).collect()
             }
             Update::Background { agent, items } => {
                 let message = |id| {
@@ -633,11 +675,11 @@ mod tests {
     async fn only_clients_that_ask_for_it_get_the_log() {
         let updates = Updates::default();
         let (outbox, mut inbox) = Outbox::new(&updates, "c".into(), Form::default());
-        outbox.follow_events("other".into(), vec![Event::AgentPermissionRequest]);
+        outbox.follow_events("other".into(), vec![Event::AgentPermissionRequest], false);
         outbox.log("unheard").await;
         assert!(inbox.queue.try_recv().is_err());
 
-        outbox.follow_events("mine".into(), vec![Event::ActivityLog]);
+        outbox.follow_events("mine".into(), vec![Event::ActivityLog], false);
         outbox.log("no such agent").await;
         let Ok(Outgoing::Frame(frame)) = inbox.queue.try_recv() else {
             panic!("nothing was logged");
