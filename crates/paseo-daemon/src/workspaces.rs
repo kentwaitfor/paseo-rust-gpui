@@ -308,6 +308,23 @@ impl Directory {
         Ok(())
     }
 
+    /// Gives a workspace a title of its own, or takes that away. `false` if there is no such
+    /// workspace.
+    pub async fn rename(&self, id: &str, title: Option<String>, at: &str) -> io::Result<bool> {
+        let mut known = self.known.lock().await;
+        let mut next = known.clone();
+        let mut workspaces = next.workspaces.iter_mut();
+        let Some(workspace) = workspaces.find(|one| one.workspace_id == id) else {
+            return Ok(false);
+        };
+        workspace.title = title;
+        workspace.updated_at = at.into();
+        self.save(&mut known, next)?;
+        drop(known);
+        self.publish(Update::Workspace(id.into()));
+        Ok(true)
+    }
+
     /// Puts a workspace away. Its folder stays as it is.
     pub async fn archive(&self, id: &str, at: &str) -> io::Result<()> {
         let mut known = self.known.lock().await;
