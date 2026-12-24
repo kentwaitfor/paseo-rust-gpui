@@ -25,6 +25,7 @@ mod screens;
 mod server_info;
 mod sessions;
 pub mod settings;
+mod voice;
 mod wire;
 mod workspace_requests;
 
