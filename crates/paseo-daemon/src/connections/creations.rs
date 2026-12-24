@@ -1,12 +1,13 @@
 //! Creations on disk, so that a client that asks again after a crash or a lost connection gets
-//! the same agent instead of a second one.
+//! the same workspace or agent instead of a second one.
 
 use std::collections::HashMap;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use paseo_core::agents::{Agent, Plan};
+use paseo_core::agents::Plan;
+use paseo_core::workspaces::Wishes;
 use paseo_protocol::{
     CreationSnapshot, CreationSnapshotFailedStage, CreationSnapshotKind, CreationSnapshotPhase,
 };
@@ -15,10 +16,11 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use super::describe_agent;
+use super::{describe, describe_agent};
 use crate::adapters::files;
 use crate::adapters::storage::digest;
-use crate::agents::{AgentError, Agents, Follow};
+use crate::agents::{AgentError, Agents, When};
+use crate::workspaces::{Directory, OpenError};
 
 pub struct Creations {
     folder: PathBuf,
@@ -26,13 +28,31 @@ pub struct Creations {
     running: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
-/// An agent that is asked for. `key` stays the same when a client asks again.
+/// What is asked for: a workspace, an agent, or both. `key` stays the same when a client asks
+/// again.
 pub struct Order {
     pub key: String,
     /// The request as it came, to recognise another request with the same key.
     pub request: Value,
-    /// Without an id in the plan, the daemon chooses one.
+    pub workspace: Option<NewWorkspace>,
+    pub agent: Option<NewAgent>,
+}
+
+pub struct NewWorkspace {
+    pub path: String,
+    pub wishes: Wishes,
+}
+
+pub struct NewAgent {
+    /// Without an id, the daemon chooses one.
     pub plan: Plan,
+    /// What the agent starts to work on.
+    pub message: Option<FirstMessage>,
+}
+
+pub struct FirstMessage {
+    pub id: String,
+    pub text: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -54,15 +74,33 @@ enum Stage {
 
 #[derive(Debug, thiserror::Error)]
 pub enum CreationError {
-    #[error("agent_request_key_conflict")]
-    KeyConflict,
-    #[error("agent_id_conflict")]
-    TakenId,
-    #[error("Previously created agent no longer exists")]
-    Gone,
+    #[error("{0}_request_key_conflict")]
+    KeyConflict(&'static str),
+    #[error("{0}_id_conflict")]
+    TakenId(&'static str),
+    #[error("Previously created {0} no longer exists")]
+    Gone(&'static str),
     #[error("The creation cannot be saved: {0}")]
     Storage(#[from] io::Error),
 }
+
+/// Why a step failed.
+#[derive(Debug, thiserror::Error)]
+enum StepError {
+    #[error("{0}")]
+    Workspace(#[from] OpenError),
+    #[error("{0}")]
+    Agent(#[from] AgentError),
+    #[error("Agent directory must be inside the workspace source")]
+    Outside,
+    #[error("Workspace {0} not found")]
+    NoWorkspace(String),
+    #[error("{0}")]
+    Storage(#[from] io::Error),
+}
+
+const WORKSPACE: &str = "workspace";
+const AGENT: &str = "agent";
 
 /// Hears about each step of a creation.
 pub type Tell<'a> =
@@ -76,22 +114,22 @@ impl Creations {
         }
     }
 
-    /// Creates an agent, once for each key. The result can be a failure that the client may try
+    /// Does what is asked, once for each key. The result can be a failure that the client may try
     /// again. An error means that nothing was tried.
     pub async fn create(
         &self,
-        agents: &Agents,
+        makers: Makers<'_>,
         order: Order,
         tell: &Tell<'_>,
     ) -> Result<CreationSnapshot, CreationError> {
-        let identity = digest(&json!(["agent", order.key]));
+        let identity = digest(&json!([order.kind(), order.key]));
         let lock = {
             let mut running = self.running.lock().await;
             Arc::clone(running.entry(identity.clone()).or_default())
         };
         let done = {
             let _only_one = lock.lock().await;
-            self.create_once(agents, &identity, order, tell).await
+            self.create_once(makers, &identity, order, tell).await
         };
         let mut running = self.running.lock().await;
         // Two owners are left when nobody else waits: this function and the list.
@@ -103,15 +141,16 @@ impl Creations {
 
     async fn create_once(
         &self,
-        agents: &Agents,
+        makers: Makers<'_>,
         identity: &str,
         order: Order,
         tell: &Tell<'_>,
     ) -> Result<CreationSnapshot, CreationError> {
+        let kind = order.kind();
         let fingerprint = digest(&order.request);
-        let mut record = match self.read(identity)? {
+        let record = match self.read(identity)? {
             Some(record) if record.fingerprint != fingerprint => {
-                return Err(CreationError::KeyConflict);
+                return Err(CreationError::KeyConflict(kind));
             }
             Some(record) => record,
             None => {
@@ -120,96 +159,64 @@ impl Creations {
                 record
             }
         };
-        self.look_after_a_crash(agents, identity, &mut record)
-            .await?;
-        let agent_id = record.snapshot.agent_id.clone().unwrap_or_default();
-        let ended = record.snapshot.phase == CreationSnapshotPhase::Completed;
-        if ended && !agents.exists(&agent_id).await {
-            return Err(CreationError::Gone);
+        let mut run = Run {
+            creations: self,
+            makers,
+            identity,
+            record,
+            tell,
+        };
+        run.look_after_a_crash(&order).await?;
+        let at = &run.record.snapshot;
+        let ended = at.phase == CreationSnapshotPhase::Completed;
+        if ended {
+            for (kind, id) in made(at) {
+                if !makers.have(kind, id).await {
+                    return Err(CreationError::Gone(kind));
+                }
+            }
         }
-        if ended || record.snapshot.outcome_unknown == Some(true) {
-            tell(record.snapshot.clone()).await;
-            return Ok(record.snapshot);
+        if ended || at.outcome_unknown == Some(true) {
+            tell(at.clone()).await;
+            return Ok(run.record.snapshot);
         }
-        self.claim(agents, identity, &agent_id).await?;
-        if record.snapshot.phase == CreationSnapshotPhase::Failed {
-            let at = &mut record.snapshot;
-            at.phase = CreationSnapshotPhase::Accepted;
+        for (kind, id) in wanted(&order, at) {
+            self.claim(makers, identity, kind, id).await?;
+        }
+        if at.phase == CreationSnapshotPhase::Failed {
+            let at = &mut run.record.snapshot;
+            at.phase = match at.workspace {
+                Some(_) => CreationSnapshotPhase::WorkspaceReady,
+                None => CreationSnapshotPhase::Accepted,
+            };
             at.error = None;
             at.error_code = None;
             at.failed_stage = None;
             at.outcome_unknown = None;
             at.revision += 1;
         }
-        tell(record.snapshot.clone()).await;
-        record.in_flight = Some(Stage::Agent);
-        self.write(identity, &record)?;
-
-        let plan = Plan {
-            id: agent_id.clone(),
-            ..order.plan
-        };
-        let mut at_ready = record.snapshot.clone();
-        at_ready.revision += 1;
-        at_ready.phase = CreationSnapshotPhase::AgentReady;
-        let ready: Box<Follow<'_>> = Box::new(|agent| {
-            let snapshot = with_agent(at_ready.clone(), &agent);
-            Box::pin(async move { tell(snapshot).await })
-        });
-        match agents.create(plan, &*ready).await {
-            Ok(agent) => {
-                let mut at = with_agent(at_ready.clone(), &agent);
-                at.revision += 1;
-                at.phase = CreationSnapshotPhase::Completed;
-                record.snapshot = at;
-                record.in_flight = None;
-            }
-            Err(error) => {
-                let unknown =
-                    !matches!(error, AgentError::TakenId) && agents.exists(&agent_id).await;
-                fail(&mut record, error.to_string(), unknown);
-            }
+        tell(run.record.snapshot.clone()).await;
+        if let Err(error) = run.steps(order).await {
+            run.fail(&error).await?;
         }
-        self.write(identity, &record)?;
-        tell(record.snapshot.clone()).await;
-        Ok(record.snapshot)
+        Ok(run.record.snapshot)
     }
 
-    /// An agent that was saved just before the daemon stopped is what the creation made.
-    async fn look_after_a_crash(
+    /// Makes sure that an id belongs to one creation only.
+    async fn claim(
         &self,
-        agents: &Agents,
+        makers: Makers<'_>,
         identity: &str,
-        record: &mut Record,
+        kind: &'static str,
+        id: &str,
     ) -> Result<(), CreationError> {
-        let Some(stage) = record.in_flight else {
-            return Ok(());
-        };
-        let id = record.snapshot.agent_id.clone().unwrap_or_default();
-        match agents.get(&id).await {
-            Ok(agent) if stage == Stage::Agent => {
-                let mut at = with_agent(record.snapshot.clone(), &agent);
-                at.revision += 1;
-                at.phase = CreationSnapshotPhase::Completed;
-                record.snapshot = at;
-                record.in_flight = None;
-            }
-            _ => {
-                fail(record, "agent_request_outcome_unknown".into(), true);
-            }
-        }
-        Ok(self.write(identity, record)?)
-    }
-
-    /// Makes sure that an agent's id belongs to one creation only.
-    async fn claim(&self, agents: &Agents, identity: &str, id: &str) -> Result<(), CreationError> {
         let path = self
             .folder
-            .join(format!("{}.claim", digest(&json!(["agent", id]))));
+            .join(format!("{}.claim", digest(&json!([kind, id]))));
         match files::read_optional(&path)? {
             Some(owner) if owner == identity => Ok(()),
-            None if !agents.exists(id).await => Ok(files::write_private(&path, identity)?),
-            _ => Err(CreationError::TakenId),
+            None if !makers.have(kind, id).await => Ok(files::write_private(&path, identity)?),
+            _ => Err(CreationError::TakenId(kind)),
         }
     }
 
@@ -229,18 +236,245 @@ impl Creations {
     }
 }
 
+/// Those who make what is asked for.
+#[derive(Clone, Copy)]
+pub struct Makers<'a> {
+    pub agents: &'a Agents,
+    pub workspaces: &'a Directory,
+}
+
+impl Makers<'_> {
+    async fn have(&self, kind: &str, id: &str) -> bool {
+        if kind == WORKSPACE {
+            self.workspaces.find(id).await.is_some()
+        } else {
+            self.agents.exists(id).await
+        }
+    }
+}
+
+/// One try of a creation.
+struct Run<'a, 't> {
+    creations: &'a Creations,
+    makers: Makers<'a>,
+    identity: &'a str,
+    record: Record,
+    tell: &'a Tell<'t>,
+}
+
+impl Run<'_, '_> {
+    async fn steps(&mut self, order: Order) -> Result<(), StepError> {
+        if let Some(NewWorkspace { path, mut wishes }) = order.workspace
+            && self.record.snapshot.workspace.is_none()
+        {
+            self.begin(Stage::Workspace)?;
+            wishes.id = self.record.snapshot.workspace_id.clone();
+            let entry = self.makers.workspaces.create(&path, wishes).await?;
+            self.record.in_flight = None;
+            self.reach(CreationSnapshotPhase::WorkspaceReady, |at| {
+                at.workspace_id = Some(entry.workspace.workspace_id.clone());
+                at.workspace = Some(describe::workspace(entry));
+            })
+            .await?;
+        }
+        if let Some(new) = order.agent
+            && self.record.snapshot.agent.is_none()
+        {
+            self.begin(Stage::Agent)?;
+            self.agent(new).await?;
+        }
+        self.record.in_flight = None;
+        self.reach(CreationSnapshotPhase::Completed, |_| ()).await?;
+        Ok(())
+    }
+
+    async fn agent(&mut self, NewAgent { mut plan, message }: NewAgent) -> Result<(), StepError> {
+        let agents = self.makers.agents;
+        let at = &self.record.snapshot;
+        plan.id = at.agent_id.clone().unwrap_or_default();
+        if let Some(workspace) = &at.workspace {
+            // Paths without `..`, so this compares whole folders.
+            let folder = workspace.workspace_directory.as_deref().unwrap_or_default();
+            plan.cwd = self.makers.workspaces.absolute(&plan.cwd);
+            if !Path::new(&plan.cwd).starts_with(folder) {
+                return Err(StepError::Outside);
+            }
+            plan.workspace_id = Some(workspace.id.clone());
+        } else if let Some(id) = &plan.workspace_id
+            && self.makers.workspaces.find(id).await.is_none()
+        {
+            return Err(StepError::NoWorkspace(id.clone()));
+        }
+        let id = plan.id.clone();
+        let agent = agents.create(plan).await?;
+        self.record.in_flight = message.as_ref().map(|_| Stage::Prompt);
+        self.reach(CreationSnapshotPhase::AgentReady, |at| {
+            at.workspace_id = agent.workspace_id.clone().or(at.workspace_id.take());
+            at.agent = Some(describe_agent::agent(&agent));
+        })
+        .await?;
+        let Some(message) = message else {
+            agents.announce(&id).await?;
+            return Ok(());
+        };
+        let started = agents
+            .send(&id, &message.text, Some(&message.id), When::Instead)
+            .await;
+        let agent = describe_agent::agent(&agents.announce(&id).await?);
+        self.record.in_flight = None;
+        match started {
+            Ok(_) => {
+                self.reach(CreationSnapshotPhase::PromptStarted, |at| {
+                    at.agent = Some(agent);
+                })
+                .await?;
+            }
+            // The agent is there and shows what went wrong, so its creation did not fail.
+            Err(error) => {
+                tracing::warn!(%error, agent = id, "the first message was not delivered");
+                self.record.snapshot.agent = Some(agent);
+            }
+        }
+        Ok(())
+    }
+
+    /// Saves what is being done, so that a crash in the middle can be told from one before.
+    fn begin(&mut self, stage: Stage) -> io::Result<()> {
+        self.record.in_flight = Some(stage);
+        self.creations.write(self.identity, &self.record)
+    }
+
+    /// Saves and tells how far the creation came.
+    async fn reach(
+        &mut self,
+        phase: CreationSnapshotPhase,
+        change: impl FnOnce(&mut CreationSnapshot),
+    ) -> io::Result<()> {
+        let at = &mut self.record.snapshot;
+        change(at);
+        at.revision += 1;
+        at.phase = phase;
+        self.creations.write(self.identity, &self.record)?;
+        (self.tell)(self.record.snapshot.clone()).await;
+        Ok(())
+    }
+
+    async fn fail(&mut self, error: &StepError) -> io::Result<()> {
+        let stage = self.record.in_flight.unwrap_or(Stage::Agent);
+        let at = &self.record.snapshot;
+        let no_folder = matches!(error, StepError::Workspace(OpenError::NotFound(_)));
+        let unknown = match stage {
+            Stage::Prompt => true,
+            // Paseo is only sure of this one reason.
+            Stage::Workspace => !no_folder,
+            Stage::Agent => {
+                let id = at.agent_id.as_deref().unwrap_or_default();
+                !matches!(error, StepError::Agent(AgentError::TakenId))
+                    && self.makers.agents.exists(id).await
+            }
+        };
+        if !unknown {
+            self.record.in_flight = None;
+        }
+        let code = if no_folder {
+            "directory_not_found"
+        } else {
+            "unknown"
+        };
+        self.failed(error.to_string(), Some(code), stage, unknown)
+            .await
+    }
+
+    async fn failed(
+        &mut self,
+        error: String,
+        code: Option<&str>,
+        stage: Stage,
+        unknown: bool,
+    ) -> io::Result<()> {
+        self.reach(CreationSnapshotPhase::Failed, |at| {
+            at.error = Some(error);
+            at.error_code = code.map(str::to_owned);
+            at.failed_stage = Some(match stage {
+                Stage::Workspace => CreationSnapshotFailedStage::Workspace,
+                Stage::Agent => CreationSnapshotFailedStage::Agent,
+                Stage::Prompt => CreationSnapshotFailedStage::Prompt,
+            });
+            at.outcome_unknown = Some(unknown);
+        })
+        .await
+    }
+
+    /// An agent that was saved just before the daemon stopped is what the creation made, if
+    /// nothing else was asked for.
+    async fn look_after_a_crash(&mut self, order: &Order) -> io::Result<()> {
+        let Some(stage) = self.record.in_flight else {
+            return Ok(());
+        };
+        let only_agent = order.workspace.is_none()
+            && order
+                .agent
+                .as_ref()
+                .is_some_and(|new| new.message.is_none());
+        let id = self.record.snapshot.agent_id.clone().unwrap_or_default();
+        if stage == Stage::Agent
+            && only_agent
+            && let Ok(agent) = self.makers.agents.get(&id).await
+        {
+            self.record.in_flight = None;
+            return self
+                .reach(CreationSnapshotPhase::Completed, |at| {
+                    at.agent = Some(describe_agent::agent(&agent));
+                    at.error = None;
+                    at.error_code = None;
+                    at.failed_stage = None;
+                    at.outcome_unknown = None;
+                })
+                .await;
+        }
+        if self.record.snapshot.outcome_unknown == Some(true) {
+            return Ok(());
+        }
+        let error = format!("{}_request_outcome_unknown", order.kind());
+        self.failed(error, None, stage, true).await
+    }
+}
+
+impl Order {
+    fn kind(&self) -> &'static str {
+        match self.workspace {
+            Some(_) => WORKSPACE,
+            None => AGENT,
+        }
+    }
+}
+
 fn first(order: &Order, fingerprint: String) -> Record {
-    let chosen = Some(order.plan.id.clone()).filter(|id| !id.is_empty());
+    let chosen = |new: &NewAgent| {
+        let id = Some(new.plan.id.clone()).filter(|id| !id.is_empty());
+        id.unwrap_or_else(|| Uuid::new_v4().to_string())
+    };
+    let agent = order.agent.as_ref();
+    let workspace_id = match &order.workspace {
+        Some(new) => {
+            let id = new.wishes.id.clone();
+            Some(id.unwrap_or_else(|| format!("wks_{:016x}", rand::random::<u64>())))
+        }
+        None => agent.and_then(|new| new.plan.workspace_id.clone()),
+    };
     Record {
         fingerprint,
         in_flight: None,
         snapshot: CreationSnapshot {
-            kind: CreationSnapshotKind::Agent,
+            kind: match order.workspace {
+                Some(_) => CreationSnapshotKind::Workspace,
+                None => CreationSnapshotKind::Agent,
+            },
             idempotency_key: order.key.clone(),
             revision: 0,
             phase: CreationSnapshotPhase::Accepted,
-            workspace_id: order.plan.workspace_id.clone(),
-            agent_id: Some(chosen.unwrap_or_else(|| Uuid::new_v4().to_string())),
+            workspace_id,
+            agent_id: agent.map(chosen),
             workspace: None,
             agent: None,
             error: None,
@@ -252,22 +486,29 @@ fn first(order: &Order, fingerprint: String) -> Record {
     }
 }
 
-fn with_agent(mut at: CreationSnapshot, agent: &Agent) -> CreationSnapshot {
-    at.agent = Some(describe_agent::agent(agent));
-    at.error = None;
-    at
+/// What a finished creation made.
+fn made(at: &CreationSnapshot) -> impl Iterator<Item = (&'static str, &str)> {
+    let workspace = at.workspace.as_ref().and(at.workspace_id.as_deref());
+    let agent = at.agent_id.as_deref();
+    let both = [
+        workspace.map(|id| (WORKSPACE, id)),
+        agent.map(|id| (AGENT, id)),
+    ];
+    both.into_iter().flatten()
 }
 
-fn fail(record: &mut Record, error: String, unknown: bool) {
-    let at = &mut record.snapshot;
-    at.revision += 1;
-    at.phase = CreationSnapshotPhase::Failed;
-    at.error = Some(error);
-    at.failed_stage = Some(CreationSnapshotFailedStage::Agent);
-    at.outcome_unknown = Some(unknown);
-    if !unknown {
-        record.in_flight = None;
-    }
+/// The ids that a creation needs for itself.
+fn wanted<'a>(
+    order: &Order,
+    at: &'a CreationSnapshot,
+) -> impl Iterator<Item = (&'static str, &'a str)> {
+    let workspace = order.workspace.as_ref().and(at.workspace_id.as_deref());
+    let agent = at.agent_id.as_deref();
+    let both = [
+        workspace.map(|id| (WORKSPACE, id)),
+        agent.map(|id| (AGENT, id)),
+    ];
+    both.into_iter().flatten()
 }
 
 #[cfg(test)]
@@ -278,8 +519,27 @@ mod tests {
     use crate::adapters::storage::Storage;
     use crate::providers::Provider;
 
+    fn agent(id: &str, cwd: &str, text: Option<&str>) -> NewAgent {
+        NewAgent {
+            plan: Plan {
+                id: id.into(),
+                provider: "mock".into(),
+                cwd: cwd.into(),
+                ..Plan::default()
+            },
+            message: text.map(|text| FirstMessage {
+                id: "m".into(),
+                text: text.into(),
+            }),
+        }
+    }
+
+    /// Keeps the test provider busy.
+    const HOLD: &str = "hold a running shell tool call for 60000ms";
+
     struct Test {
         agents: Agents,
+        workspaces: Directory,
         creations: Creations,
         folder: TestFolder,
     }
@@ -290,6 +550,8 @@ mod tests {
         let agents = Agents::load([("mock", mock)], storage, Arc::default());
         Test {
             agents: agents.await.unwrap(),
+            workspaces: Directory::load(&folder.0, "s".into(), folder.0.clone(), Arc::default())
+                .unwrap(),
             creations: Creations::new(folder.0.join("creations")),
             folder,
         }
@@ -302,18 +564,37 @@ mod tests {
             id: &str,
             cwd: &str,
         ) -> Result<CreationSnapshot, CreationError> {
+            self.order(key, json!({ "id": id }), None, Some(agent(id, cwd, None)))
+                .await
+        }
+
+        async fn order(
+            &self,
+            key: &str,
+            request: Value,
+            workspace: Option<NewWorkspace>,
+            agent: Option<NewAgent>,
+        ) -> Result<CreationSnapshot, CreationError> {
             let order = Order {
                 key: key.into(),
-                request: json!({ "id": id }),
-                plan: Plan {
-                    id: id.into(),
-                    provider: "mock".into(),
-                    cwd: cwd.into(),
-                    ..Plan::default()
-                },
+                request,
+                workspace,
+                agent,
             };
-            let tell = |_| -> futures_util::future::BoxFuture<'_, ()> { Box::pin(async {}) };
-            self.creations.create(&self.agents, order, &tell).await
+            let makers = Makers {
+                agents: &self.agents,
+                workspaces: &self.workspaces,
+            };
+            let phases = std::sync::Mutex::new(vec![]);
+            let tell = |at: CreationSnapshot| -> futures_util::future::BoxFuture<'_, ()> {
+                phases.lock().unwrap().push(at.phase);
+                Box::pin(async {})
+            };
+            let made = self.creations.create(makers, order, &tell).await;
+            if let Ok(made) = &made {
+                assert_eq!(phases.lock().unwrap().last(), Some(&made.phase));
+            }
+            made
         }
 
         async fn restart(self) -> Self {
@@ -323,7 +604,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn one_key_makes_one_agent_also_after_a_restart() {
         let test = start(TestFolder::new()).await;
         let (first, second) = tokio::join!(test.create("k", "", "/"), test.create("k", "", "/"));
@@ -334,12 +615,12 @@ mod tests {
         assert_eq!(again.agent_id, id);
         assert_eq!(test.agents.all(true).await.len(), 1);
         let other = test.create("k", "x", "/").await;
-        assert!(matches!(other, Err(CreationError::KeyConflict)));
+        assert!(matches!(other, Err(CreationError::KeyConflict(AGENT))));
         let taken = test.create("k2", &id.unwrap(), "/").await;
-        assert!(matches!(taken, Err(CreationError::TakenId)));
+        assert!(matches!(taken, Err(CreationError::TakenId(AGENT))));
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_failure_can_be_tried_again_and_a_crash_finds_what_was_made() {
         let test = start(TestFolder::new()).await;
         let folder = test.folder.0.join("later");
@@ -359,5 +640,37 @@ mod tests {
         let found = test.create("k", "a", &cwd).await.unwrap();
         assert_eq!(found.phase, CreationSnapshotPhase::Completed);
         assert!(found.agent.is_some());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_workspace_comes_with_an_agent_that_works() {
+        let test = start(TestFolder::new()).await;
+        let cwd = test.folder.0.to_string_lossy().into_owned();
+        let place = |path: &str| NewWorkspace {
+            path: path.into(),
+            wishes: Wishes::default(),
+        };
+        let both = |key: &'static str, agent| {
+            let request = json!({ "key": key });
+            test.order(key, request, Some(place(&cwd)), Some(agent))
+        };
+        let made = both("k", agent("a", &cwd, Some(HOLD))).await.unwrap();
+        assert_eq!(made.phase, CreationSnapshotPhase::Completed);
+        let workspace = made.workspace.unwrap().id;
+        let agent_now = test.agents.get("a").await.unwrap();
+        assert_eq!(agent_now.workspace_id, Some(workspace));
+        assert!(agent_now.turn().is_some());
+
+        let outside = both("k2", agent("b", "/", None)).await.unwrap();
+        assert_eq!(
+            outside.failed_stage,
+            Some(CreationSnapshotFailedStage::Agent)
+        );
+        assert_eq!(outside.outcome_unknown, Some(false));
+        let nowhere = test.order("k3", json!({}), Some(place("/no/such")), None);
+        let nowhere = nowhere.await.unwrap();
+        assert_eq!(nowhere.error_code.as_deref(), Some("directory_not_found"));
+        assert_eq!(nowhere.outcome_unknown, Some(false));
+        test.agents.close().await;
     }
 }

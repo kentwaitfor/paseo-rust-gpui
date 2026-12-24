@@ -3,8 +3,9 @@
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use paseo_core::agents::{Agent, Config, Plan};
+use paseo_core::agents::{Agent, Config, Plan, title_from};
 use paseo_core::timeline::Part;
+use paseo_core::workspaces::Wishes;
 use paseo_protocol::{
     AgentActiveTurnBehavior, AgentCreateRequest, AgentCreateResponse, AgentCreateResponsePayload,
     AgentCreationUpdate, AgentPermissionResolvedMessage, AgentPermissionResolvedMessagePayload,
@@ -17,17 +18,20 @@ use paseo_protocol::{
     FetchAgentTimelineResponseMessagePayloadDirection as Direction,
     FetchAgentTimelineResponseMessagePayloadProjection,
     FetchAgentTimelineResponseMessagePayloadWindow, FetchAgentsRequestMessage,
-    FetchAgentsRequestMessageFilter, FetchAgentsResponseMessage, FetchAgentsResponseMessagePayload,
-    FetchAgentsResponseMessagePayloadEntriesItem, FetchAgentsResponseMessagePayloadPageInfo,
-    SendAgentMessageRequest, SendAgentMessageResponseMessage,
-    SendAgentMessageResponseMessagePayload, SessionOutboundMessage, WaitForFinishRequest,
-    WaitForFinishResponseMessage, WaitForFinishResponseMessagePayload,
-    WaitForFinishResponseMessagePayloadStatus, WorkspaceCreationUpdatePayload,
+    FetchAgentsRequestMessageFilter, FetchAgentsRequestMessageOrder, FetchAgentsResponseMessage,
+    FetchAgentsResponseMessagePayload, FetchAgentsResponseMessagePayloadEntriesItem,
+    FetchAgentsResponseMessagePayloadPageInfo, SendAgentMessageRequest,
+    SendAgentMessageResponseMessage, SendAgentMessageResponseMessagePayload,
+    SessionOutboundMessage, WaitForFinishRequest, WaitForFinishResponseMessage,
+    WaitForFinishResponseMessagePayload, WaitForFinishResponseMessagePayloadStatus,
+    WorkspaceCreateRequest, WorkspaceCreateRequestSource, WorkspaceCreateResponse,
+    WorkspaceCreateResponsePayload, WorkspaceCreationUpdate, WorkspaceCreationUpdatePayload,
 };
 use serde_json::Value;
 
-use super::creations::Order;
+use super::creations::{FirstMessage, NewAgent, NewWorkspace, Order};
 use super::describe_agent;
+use super::order::{CursorError, Sorting};
 use super::outbox::{Outbox, placement};
 use super::{Daemon, describe_agent as describe};
 use crate::agents::{When, failure};
@@ -37,6 +41,20 @@ const PAGE: usize = 200;
 
 /// Names a part of a request that the daemon does not have yet.
 pub type Missing = &'static str;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ListError {
+    #[error("This daemon cannot {0} yet")]
+    Missing(Missing),
+    #[error("{0}")]
+    Cursor(#[from] CursorError),
+}
+
+impl From<Missing> for ListError {
+    fn from(missing: Missing) -> Self {
+        Self::Missing(missing)
+    }
+}
 
 fn first_missing(parts: &[(bool, Missing)]) -> Result<(), Missing> {
     match parts.iter().find(|(asked, _)| *asked) {
@@ -49,21 +67,23 @@ pub async fn list(
     daemon: &Daemon,
     request: FetchAgentsRequestMessage,
     subscription: Option<String>,
-) -> Result<SessionOutboundMessage, Missing> {
+) -> Result<SessionOutboundMessage, ListError> {
     let filter = request.filter.as_ref();
+    let sort = request.sort.unwrap_or_default();
+    let sorted = !sort.is_empty();
     first_missing(&[
         (request.sync.is_some(), "send only what changed"),
         (
-            request.sort.is_some_and(|sort| !sort.is_empty()),
-            "sort agents",
+            request.order == Some(FetchAgentsRequestMessageOrder::Attention) && !sorted,
+            "put agents that need the user first",
         ),
-        (request.order.is_some(), "sort agents"),
         (
             request
                 .page
                 .as_ref()
-                .is_some_and(|page| page.cursor.is_some()),
-            "continue a list",
+                .is_some_and(|page| page.cursor.is_some())
+                && !sorted,
+            "continue a list that has no order",
         ),
         (filter.is_some_and(|f| f.query.is_some()), "search agents"),
         (
@@ -86,10 +106,32 @@ pub async fn list(
     if let Some(filter) = filter {
         agents.retain(|agent| wanted(filter, agent));
     }
+    if request.scope.is_some() {
+        let active = daemon.workspaces.active().await;
+        agents.retain(|agent| {
+            agent
+                .workspace_id
+                .as_ref()
+                .is_some_and(|id| active.contains(id))
+        });
+    }
     let total = agents.len();
-    let limit = request
-        .page
-        .map_or(PAGE, |page| usize::try_from(page.limit).unwrap_or(0));
+    let (limit, cursor) = request.page.map_or((PAGE, None), |page| {
+        (usize::try_from(page.limit).unwrap_or(0), page.cursor)
+    });
+    let sorting = Sorting::new(&sort);
+    if sorted {
+        sorting.sort(&mut agents);
+        if let Some(cursor) = cursor {
+            let after = sorting.after(&cursor)?;
+            agents.retain(|agent| after(agent));
+        }
+    }
+    let has_more = agents.len() > limit;
+    let next_cursor = agents[..limit.min(agents.len())]
+        .last()
+        .filter(|_| has_more && sorted)
+        .and_then(|last| sorting.cursor(last));
     let mut entries = vec![];
     for agent in agents.iter().take(limit) {
         entries.push(FetchAgentsResponseMessagePayloadEntriesItem {
@@ -107,9 +149,9 @@ pub async fn list(
                 request_id: request.request_id,
                 subscription_id: subscription.map(Some),
                 page_info: FetchAgentsResponseMessagePayloadPageInfo {
-                    next_cursor: None,
+                    next_cursor,
                     prev_cursor: None,
-                    has_more: total > entries.len(),
+                    has_more,
                     total_count: i64::try_from(total).ok(),
                 },
                 entries,
@@ -138,20 +180,10 @@ fn wanted(filter: &FetchAgentsRequestMessageFilter, agent: &Agent) -> bool {
             .is_none_or(|asks| asks == agent.attention().is_some())
 }
 
-pub async fn create(
-    daemon: &Daemon,
-    request: AgentCreateRequest,
-    outbox: &Outbox,
-) -> Result<SessionOutboundMessage, Missing> {
+/// Names what a new agent needs and the daemon does not have yet.
+fn check_agent(request: &AgentCreateRequest) -> Result<(), Missing> {
     let config = &request.config;
     first_missing(&[
-        (
-            request
-                .initial_prompt
-                .as_ref()
-                .is_some_and(|text| !text.trim().is_empty()),
-            "start an agent with a message",
-        ),
         (
             request
                 .images
@@ -206,11 +238,26 @@ pub async fn create(
                 .is_some_and(|values| !values.is_empty()),
             "set provider features",
         ),
-    ])?;
+    ])
+}
+
+pub async fn create(
+    daemon: &Daemon,
+    request: AgentCreateRequest,
+    outbox: &Outbox,
+) -> Result<SessionOutboundMessage, Missing> {
+    check_agent(&request)?;
     let request_id = request.request_id.clone();
     let follow = request.subscribe == Some(true);
     let key = request.idempotency_key.clone();
-    let order = order(&request, key.unwrap_or_else(|| request_id.clone()));
+    let mut asked = serde_json::to_value(&request).unwrap_or_default();
+    forget_the_try(&mut asked);
+    let order = Order {
+        key: key.unwrap_or_else(|| request_id.clone()),
+        request: asked,
+        workspace: None,
+        agent: Some(new_agent(request)),
+    };
     let tell = |snapshot: CreationSnapshot| -> BoxFuture<'_, ()> {
         Box::pin(async move {
             if follow {
@@ -218,7 +265,7 @@ pub async fn create(
             }
         })
     };
-    let created = daemon.creations.create(&daemon.agents, order, &tell).await;
+    let created = daemon.creations.create(daemon.makers(), order, &tell).await;
     let (agent, error, creation) = match created {
         Ok(at) if at.phase == CreationSnapshotPhase::Completed => {
             (at.agent.clone(), None, Some(at))
@@ -240,72 +287,177 @@ pub async fn create(
     )))
 }
 
-fn order(request: &AgentCreateRequest, key: String) -> Order {
-    let config = &request.config;
-    let mut identity = serde_json::to_value(request).unwrap_or_default();
-    if let Some(fields) = identity.as_object_mut() {
-        // These differ between two tries of the same creation.
+/// Removes what differs between two tries of the same creation.
+pub fn forget_the_try(request: &mut Value) {
+    if let Some(fields) = request.as_object_mut() {
         for name in ["requestId", "subscribe", "idempotencyKey"] {
             fields.remove(name);
         }
     }
-    let title = config.title.clone().flatten();
-    Order {
-        key,
-        request: identity,
+}
+
+fn new_agent(request: AgentCreateRequest) -> NewAgent {
+    let config = request.config;
+    let text = request.initial_prompt.unwrap_or_default().trim().to_owned();
+    let named = config.title.flatten().map(|title| title.trim().to_owned());
+    let title = named.filter(|title| !title.is_empty());
+    NewAgent {
         plan: Plan {
-            id: request.agent_id.clone().unwrap_or_default(),
-            provider: config.provider.clone(),
-            cwd: config.cwd.clone(),
-            workspace_id: request.workspace_id.clone(),
-            title: title
-                .map(|title| title.trim().to_owned())
-                .filter(|title| !title.is_empty()),
+            id: request.agent_id.unwrap_or_default(),
+            provider: config.provider,
+            cwd: config.cwd,
+            workspace_id: request.workspace_id,
+            title: title.or_else(|| title_from(&text)),
             labels: request
                 .labels
-                .iter()
-                .flatten()
-                .map(|(name, value)| (name.clone(), Value::String(value.clone())))
-                .collect(),
-            metadata: request
-                .metadata
-                .clone()
-                .unwrap_or_default()
                 .into_iter()
+                .flatten()
+                .map(|(name, value)| (name, Value::String(value)))
                 .collect(),
+            metadata: request.metadata.unwrap_or_default().into_iter().collect(),
             config: Config {
-                model: config.model.clone(),
-                mode: config.mode_id.clone(),
-                thinking: config.thinking_option_id.clone(),
+                model: config.model,
+                mode: config.mode_id,
+                thinking: config.thinking_option_id,
                 provider_options: config
                     .provider_options
-                    .clone()
                     .map(|options| options.into_iter().collect()),
             },
         },
+        message: (!text.is_empty()).then(|| FirstMessage {
+            id: request
+                .client_message_id
+                .filter(|id| !id.trim().is_empty())
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            text,
+        }),
     }
+}
+
+/// Makes a workspace, and an agent in it if the client wants one.
+pub async fn create_workspace(
+    daemon: &Daemon,
+    request: WorkspaceCreateRequest,
+    outbox: &Outbox,
+) -> Result<SessionOutboundMessage, Missing> {
+    first_missing(&[
+        (
+            request.internal == Some(true),
+            "make workspaces that nobody sees",
+        ),
+        (
+            request.caller_agent_id.is_some(),
+            "let an agent make a workspace",
+        ),
+    ])?;
+    let agent = request.agent.as_ref().map(|agent| {
+        let mut fields = serde_json::to_value(agent)?;
+        fields["type"] = "agent.create.request".into();
+        fields["requestId"] = Value::from(&*request.request_id);
+        // Both messages describe an agent with the same fields.
+        serde_json::from_value::<AgentCreateRequest>(fields)
+    });
+    let agent = agent.transpose().map_err(|error| {
+        tracing::error!(%error, "an agent for a workspace cannot be read");
+        "read this agent"
+    })?;
+    if let Some(agent) = &agent {
+        check_agent(agent)?;
+    }
+    let mut asked = serde_json::to_value(&request).unwrap_or_default();
+    forget_the_try(&mut asked);
+    let source = match request.source {
+        WorkspaceCreateRequestSource::Directory(source) => source,
+        WorkspaceCreateRequestSource::ManagedDirectory(_) => {
+            return Err("make a folder for a workspace");
+        }
+        WorkspaceCreateRequestSource::Worktree(_) => return Err("make a worktree"),
+    };
+    let agent = agent.map(new_agent);
+    let prompt = match &agent {
+        Some(agent) => agent.message.as_ref().map(|message| message.text.clone()),
+        None => request.first_agent_context.and_then(|first| first.prompt),
+    };
+    let named = request.title.map(|title| title.trim().to_owned());
+    let title = named.filter(|title| !title.is_empty());
+    let follow = request.subscribe == Some(true);
+    let order = Order {
+        key: request
+            .idempotency_key
+            .unwrap_or_else(|| request.request_id.clone()),
+        request: asked,
+        workspace: Some(NewWorkspace {
+            path: source.path,
+            wishes: Wishes {
+                id: request.workspace_id,
+                title: title.or_else(|| title_from(prompt.as_deref()?)),
+                project: source.project_id,
+                metadata: request.metadata.unwrap_or_default().into_iter().collect(),
+                background: request.background == Some(true),
+            },
+        }),
+        agent,
+    };
+    let tell = |snapshot: CreationSnapshot| -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            if follow {
+                let update = WorkspaceCreationUpdate {
+                    r#type: Default::default(),
+                    payload: progress(snapshot),
+                };
+                let update = SessionOutboundMessage::WorkspaceCreateUpdate(Box::new(update));
+                outbox.send(update).await;
+            }
+        })
+    };
+    let created = daemon.creations.create(daemon.makers(), order, &tell).await;
+    let (creation, error, error_code) = match created {
+        Ok(at) => (Some(at.clone()), at.error, at.error_code),
+        Err(error) => (None, Some(error.to_string()), Some("unknown".into())),
+    };
+    let made = creation.as_ref();
+    let payload = WorkspaceCreateResponsePayload {
+        agent: made.and_then(|at| at.agent.clone()),
+        workspace: made.and_then(|at| at.workspace.clone()),
+        creation,
+        setup_terminal_id: None,
+        setup_skipped_reason: None,
+        error,
+        error_code,
+        request_id: request.request_id,
+    };
+    Ok(SessionOutboundMessage::WorkspaceCreateResponse(Box::new(
+        WorkspaceCreateResponse {
+            r#type: Default::default(),
+            payload,
+        },
+    )))
 }
 
 fn update(at: CreationSnapshot) -> SessionOutboundMessage {
     SessionOutboundMessage::AgentCreateUpdate(Box::new(AgentCreationUpdate {
         r#type: Default::default(),
-        payload: WorkspaceCreationUpdatePayload {
-            kind: at.kind,
-            idempotency_key: at.idempotency_key,
-            revision: at.revision,
-            phase: at.phase,
-            workspace_id: at.workspace_id,
-            agent_id: at.agent_id,
-            workspace: at.workspace,
-            agent: at.agent,
-            error: at.error,
-            setup_skipped_reason: at.setup_skipped_reason,
-            error_code: at.error_code,
-            failed_stage: at.failed_stage,
-            outcome_unknown: at.outcome_unknown,
-            subscription_id: None,
-        },
+        payload: progress(at),
     }))
+}
+
+fn progress(at: CreationSnapshot) -> WorkspaceCreationUpdatePayload {
+    WorkspaceCreationUpdatePayload {
+        kind: at.kind,
+        idempotency_key: at.idempotency_key,
+        revision: at.revision,
+        phase: at.phase,
+        workspace_id: at.workspace_id,
+        agent_id: at.agent_id,
+        workspace: at.workspace,
+        agent: at.agent,
+        error: at.error,
+        setup_skipped_reason: at.setup_skipped_reason,
+        error_code: at.error_code,
+        failed_stage: at.failed_stage,
+        outcome_unknown: at.outcome_unknown,
+        subscription_id: None,
+    }
 }
 
 pub async fn send(

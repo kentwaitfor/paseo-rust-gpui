@@ -202,6 +202,26 @@ pub struct Surroundings<'a> {
     pub random_id: &'a dyn Fn() -> String,
 }
 
+/// What a client chose for a workspace of its own.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Wishes {
+    /// Without one, the daemon chooses.
+    pub id: Option<String>,
+    pub title: Option<String>,
+    /// Without one, the project at the folder, or a new one.
+    pub project: Option<String>,
+    pub metadata: Map<String, Value>,
+    pub background: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProjectError {
+    #[error("Unknown project: {0}")]
+    Unknown(String),
+    #[error("Project is archived: {0}")]
+    Archived(String),
+}
+
 impl Workspaces {
     pub fn project(&self, id: &str) -> Option<&Project> {
         self.projects
@@ -243,9 +263,40 @@ impl Workspaces {
             }
             return workspace.workspace_id.clone();
         }
+        self.add(folder, project_id, around, Wishes::default())
+    }
+
+    /// Makes a new workspace, also if the folder has one already. Returns its id.
+    pub fn create(
+        &mut self,
+        folder: &Folder,
+        around: &Surroundings,
+        wishes: Wishes,
+    ) -> Result<String, ProjectError> {
+        let project_id = match &wishes.project {
+            Some(id) => match self.project(id) {
+                None => return Err(ProjectError::Unknown(id.clone())),
+                Some(project) if project.archived_at.is_some() => {
+                    return Err(ProjectError::Archived(id.clone()));
+                }
+                Some(_) => id.clone(),
+            },
+            None => self.project_for(folder, around),
+        };
+        Ok(self.add(folder, project_id, around, wishes))
+    }
+
+    fn add(
+        &mut self,
+        folder: &Folder,
+        project_id: String,
+        around: &Surroundings,
+        wishes: Wishes,
+    ) -> String {
         let placement = Placement::of(folder.path, folder.checkout);
+        let new_id = || format!("wks_{}", (around.random_id)());
         let workspace = Workspace {
-            workspace_id: format!("wks_{}", (around.random_id)()),
+            workspace_id: wishes.id.unwrap_or_else(new_id),
             project_id: Some(project_id),
             cwd: folder.path.into(),
             kind: placement.kind,
@@ -253,7 +304,7 @@ impl Workspaces {
                 .branch
                 .clone()
                 .unwrap_or_else(|| last_part(folder.path)),
-            title: None,
+            title: wishes.title,
             branch: placement.branch,
             worktree_root: placement.worktree_root,
             base_branch: None,
@@ -265,8 +316,8 @@ impl Workspaces {
             archived_at: None,
             auto_archived_change_request_url: None,
             pinned_at: None,
-            metadata: Map::new(),
-            background: false,
+            metadata: wishes.metadata,
+            background: wishes.background,
             extra: Map::new(),
         };
         let id = workspace.workspace_id.clone();
@@ -417,6 +468,36 @@ mod tests {
         );
         assert_eq!(open(&mut known, "/link", &git("main"), 2), first);
         assert_eq!((known.projects.len(), known.workspaces.len()), (1, 1));
+    }
+
+    #[test]
+    fn a_folder_can_have_a_second_workspace_in_the_same_project() {
+        let mut known = Workspaces::default();
+        let first = open(&mut known, "/code/repo", &git("main"), 1);
+        let folder = Folder {
+            path: "/code/repo",
+            real_path: "/code/repo",
+            checkout: &git("main"),
+        };
+        let around = Surroundings {
+            server_id: "srv",
+            now: "2026-01-01T00:02:00.000Z",
+            real_path: &str::to_owned,
+            random_id: &|| "new".into(),
+        };
+        let wishes = |project: Option<&str>| Wishes {
+            title: Some("Second".into()),
+            project: project.map(str::to_owned),
+            ..Wishes::default()
+        };
+        let id = known.create(&folder, &around, wishes(None)).unwrap();
+        assert_eq!((id.as_str(), known.projects.len()), ("wks_new", 1));
+        let second = known.workspaces.last().unwrap();
+        assert_eq!(second.project_id, first.project_id);
+        assert_eq!(second.name(), "Second");
+        let unknown = known.create(&folder, &around, wishes(Some("prj_x")));
+        assert_eq!(unknown, Err(ProjectError::Unknown("prj_x".into())));
+        assert_eq!(known.workspaces.len(), 2);
     }
 
     #[test]

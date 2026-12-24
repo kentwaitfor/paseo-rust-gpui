@@ -141,7 +141,7 @@ fn capabilities(can: Capabilities) -> AgentSnapshotPayloadCapabilities {
     }
 }
 
-fn mode(mode: &Mode) -> AgentMode {
+pub fn mode(mode: &Mode) -> AgentMode {
     AgentMode {
         id: mode.id.clone(),
         label: mode.label.clone(),

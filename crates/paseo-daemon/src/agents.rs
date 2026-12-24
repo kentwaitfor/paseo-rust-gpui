@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::future::{BoxFuture, join_all};
+use futures_util::future::join_all;
 use paseo_core::agents::{Agent, Answer, Busy, Plan, Status};
 use paseo_core::timeline::{Entry, History, Item, Part};
 use serde_json::json;
@@ -120,9 +120,6 @@ impl Message {
     }
 }
 
-/// Hears about a new agent before its creation ends.
-pub type Follow<'a> = dyn Fn(Agent) -> BoxFuture<'a, ()> + Send + Sync + 'a;
-
 /// A part of a conversation, and the agent at that moment.
 pub struct Reading {
     pub agent: Agent,
@@ -184,13 +181,19 @@ impl Agents {
         Arc::new(Live::new(agent, history, provider, storage, updates))
     }
 
-    /// Creates an agent. `ready` hears about it before others do.
-    pub async fn create(&self, plan: Plan, ready: &Follow<'_>) -> Result<Agent, AgentError> {
+    /// Creates an agent. Clients hear that it is ready with [`Agents::announce`].
+    pub async fn create(&self, plan: Plan) -> Result<Agent, AgentError> {
         let live = self.open(plan).await?;
         let agent = live.state.lock().await.agent.clone();
-        ready(agent.clone()).await;
-        self.updates.publish(Update::Agent(Box::new(agent.clone())));
         Ok(agent)
+    }
+
+    /// Tells clients about an agent as it is now.
+    pub async fn announce(&self, id: &str) -> Result<Agent, AgentError> {
+        let live = self.find(id).await?;
+        let state = live.state.lock().await;
+        state.publish_agent();
+        Ok(state.agent.clone())
     }
 
     async fn open(&self, plan: Plan) -> Result<Arc<Live>, AgentError> {
@@ -227,8 +230,15 @@ impl Agents {
         Ok(live)
     }
 
-    pub fn providers(&self) -> impl Iterator<Item = &str> {
-        self.providers.keys().copied()
+    /// Every provider with its id, in the order of the ids.
+    pub fn providers(&self) -> Vec<(&'static str, Arc<dyn Provider>)> {
+        let mut providers: Vec<_> = self
+            .providers
+            .iter()
+            .map(|(id, p)| (*id, Arc::clone(p)))
+            .collect();
+        providers.sort_by_key(|(id, _)| *id);
+        providers
     }
 
     pub async fn exists(&self, id: &str) -> bool {
@@ -383,7 +393,9 @@ fn now() -> String {
 mod tests {
     use std::sync::Mutex as StdMutex;
 
-    use paseo_core::agents::{Outcome, Session};
+    use futures_util::future::BoxFuture;
+
+    use paseo_core::agents::{About, Catalog, Outcome, Session};
 
     use tokio::sync::mpsc;
 
@@ -397,6 +409,17 @@ mod tests {
     struct FakeHandle(StdMutex<Option<mpsc::Sender<Event>>>, StdMutex<String>);
 
     impl Provider for Fake {
+        fn about(&self) -> About {
+            About::default()
+        }
+
+        fn catalog<'a>(
+            &'a self,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>> {
+            Box::pin(async { Ok(None) })
+        }
+
         fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
             let (sender, events) = mpsc::channel(8);
             let session = opening.resume.unwrap_or_else(|| Session {
@@ -531,7 +554,7 @@ mod tests {
             cwd: "/".into(),
             ..Plan::default()
         };
-        agents.create(plan, &|_| Box::pin(async {})).await
+        agents.create(plan).await
     }
 
     #[tokio::test]

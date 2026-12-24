@@ -1,11 +1,13 @@
 //! Agents: what one is, and how it moves between waiting, working and done.
 
+mod catalog;
 mod permissions;
 mod standing;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+pub use catalog::{About, Catalog, Model, Thinking};
 pub use permissions::{Action, Answer, Request, RequestKind};
 pub use standing::Standing;
 
@@ -159,6 +161,16 @@ pub struct Plan {
     pub metadata: Map<String, Value>,
     pub config: Config,
 }
+
+/// The title of an agent that nobody named: the start of the first line of its first message.
+pub fn title_from(message: &str) -> Option<String> {
+    let line = message.lines().find(|line| !line.trim().is_empty())?;
+    let words: Vec<_> = line.split_whitespace().collect();
+    let start: String = words.join(" ").chars().take(LONGEST_TITLE).collect();
+    Some(start.trim().to_owned())
+}
+
+const LONGEST_TITLE: usize = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("Agent already has an active run")]

@@ -14,9 +14,10 @@ use paseo_protocol::{
 };
 use serde_json::{Map, Value};
 
+use super::agent_requests::ListError;
 use super::outbox::Outbox;
 use super::server_info::{self, PASEO_VERSION, session, status};
-use super::{Daemon, agent_requests, describe};
+use super::{Daemon, agent_requests, describe, provider_requests};
 use crate::lifecycle::Notice;
 use crate::workspaces::{Filter, OpenError};
 
@@ -25,7 +26,14 @@ use crate::workspaces::{Filter, OpenError};
 pub async fn answer(daemon: &Daemon, task: Task, text: &str, outbox: &Outbox) {
     let answered = match task {
         Task::Agents(request, subscription) => {
-            agent_requests::list(daemon, *request, subscription).await
+            match agent_requests::list(daemon, *request, subscription).await {
+                Ok(list) => Ok(list),
+                Err(ListError::Missing(missing)) => Err(missing),
+                Err(ListError::Cursor(error)) => {
+                    let error = format!("Failed to fetch agents: {error}");
+                    return outbox.frame(failed(text, "invalid_cursor", error)).await;
+                }
+            }
         }
         Task::Workspaces(request, subscription) => fetch_workspaces(daemon, *request, subscription)
             .await
@@ -38,6 +46,18 @@ pub async fn answer(daemon: &Daemon, task: Task, text: &str, outbox: &Outbox) {
             }
             Request::AgentCreateRequest(request) => {
                 agent_requests::create(daemon, *request, outbox).await
+            }
+            Request::WorkspaceCreateRequest(request) => {
+                agent_requests::create_workspace(daemon, *request, outbox).await
+            }
+            Request::ListProviderModelsRequest(request) => {
+                Ok(provider_requests::models(daemon, *request).await)
+            }
+            Request::ListProviderModesRequest(request) => {
+                Ok(provider_requests::modes(daemon, *request).await)
+            }
+            Request::GetProvidersSnapshotRequest(request) => {
+                Ok(provider_requests::list(daemon, *request, outbox.form).await)
             }
             Request::SendAgentMessageRequest(request) => {
                 agent_requests::send(daemon, *request).await

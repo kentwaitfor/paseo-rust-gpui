@@ -925,6 +925,7 @@ dependencies = [
  "bcrypt",
  "crypto_box",
  "futures-util",
+ "indexmap",
  "jiff",
  "paseo-core",
  "paseo-protocol",

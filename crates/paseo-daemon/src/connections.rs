@@ -6,7 +6,9 @@ mod describe;
 mod describe_agent;
 mod guard;
 mod handshake;
+mod order;
 mod outbox;
+mod provider_requests;
 mod requests;
 mod server_info;
 
@@ -28,12 +30,14 @@ use paseo_protocol::{
 use tokio::sync::watch;
 
 use self::outbox::{Outbox, Outgoing};
+use self::provider_requests::Form;
 use crate::agents::Agents;
 use crate::lifecycle::{Stopping, begun};
 use crate::passwords::Passwords;
 use crate::updates::Updates;
 use crate::workspaces::Directory;
 pub use creations::Creations;
+use creations::Makers;
 pub use guard::Peer;
 pub use server_info::ServerIdentity;
 
@@ -50,6 +54,15 @@ pub struct Daemon {
     /// The address that clients reach.
     pub listen: String,
     pub stopping: Stopping,
+}
+
+impl Daemon {
+    fn makers(&self) -> Makers<'_> {
+        Makers {
+            agents: &self.agents,
+            workspaces: &self.workspaces,
+        }
+    }
 }
 
 pub fn routes(daemon: Arc<Daemon>) -> Router {
@@ -175,7 +188,12 @@ async fn serve(
     }
     send(&mut socket, &server_info::message(daemon)).await?;
 
-    let (outbox, mut inbox) = Outbox::new(&daemon.updates, hello.client_id);
+    let able = hello.capabilities.as_ref();
+    let form = Form {
+        compact: able.is_some_and(|able| able.compact_provider_snapshots == Some(true)),
+        references: able.is_some_and(|able| able.provider_snapshot_references == Some(true)),
+    };
+    let (outbox, mut inbox) = Outbox::new(&daemon.updates, hello.client_id, form);
     let mut stop = pin!(begun(stopping));
     loop {
         tokio::select! {

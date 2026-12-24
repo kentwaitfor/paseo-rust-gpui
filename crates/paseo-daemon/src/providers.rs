@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
-use paseo_core::agents::{Answer, Config, Outcome, Request, Session};
+use paseo_core::agents::{About, Answer, Catalog, Config, Outcome, Request, Session};
 use paseo_core::timeline::Item;
 use tokio::sync::mpsc;
 
@@ -50,6 +50,12 @@ pub struct Opening {
 }
 
 pub trait Provider: Send + Sync {
+    fn about(&self) -> About;
+
+    /// What the provider offers in a folder. `None` if it is not installed.
+    fn catalog<'a>(&'a self, cwd: &'a str)
+    -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>>;
+
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>>;
 }
 

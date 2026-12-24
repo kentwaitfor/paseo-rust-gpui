@@ -6,10 +6,11 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
-    Action, Answer, Capabilities, Mode, Outcome, Request, RequestKind, Session, Usage,
+    About, Action, Answer, Capabilities, Catalog, Mode, Model, Outcome, Request, RequestKind,
+    Session, Thinking, Usage,
 };
 use paseo_core::timeline::{Item, Task, ToolCall, ToolStatus};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -25,6 +26,26 @@ const CONTEXT_WINDOW: u64 = 128_000;
 pub struct Mock;
 
 impl Provider for Mock {
+    fn about(&self) -> About {
+        About {
+            label: "Mock Load Test".into(),
+            description: "Development-only provider that emits synthetic agent traffic for \
+                          performance tests"
+                .into(),
+            docs: None,
+            default_mode: Some(DEFAULT_MODE.into()),
+        }
+    }
+
+    fn catalog<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>> {
+        Box::pin(async {
+            Ok(Some(Catalog {
+                models: models(),
+                modes: modes(),
+            }))
+        })
+    }
+
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(async move {
             let Opening {
@@ -104,6 +125,128 @@ fn modes() -> Vec<Mode> {
             "ShieldCheck",
             "safe",
         ),
+    ]
+}
+
+/// Paseo's list, with the paces that its texts promise.
+fn models() -> Vec<Model> {
+    let model =
+        |id: &str, label: &str, description: Option<&str>, length: u64, interval: u64| Model {
+            id: id.into(),
+            label: label.into(),
+            description: description.map(str::to_owned),
+            metadata: Map::from_iter([
+                ("durationMs".into(), length.into()),
+                ("intervalMs".into(), interval.into()),
+            ]),
+            ..Model::default()
+        };
+    let thinks = |model: Model, levels: &[(&str, &str)]| Model {
+        thinking: levels
+            .iter()
+            .map(|(id, label)| Thinking {
+                id: (*id).into(),
+                label: (*label).into(),
+                description: None,
+            })
+            .collect(),
+        default_thinking: levels.first().map(|(id, _)| (*id).into()),
+        ..model
+    };
+    let levels = [("low", "Low"), ("medium", "Medium"), ("high", "High")];
+    let mut bursty = model(
+        "bursty-stream",
+        "Bursty stream",
+        Some(
+            "Emits tokens in uneven bursts separated by idle gaps, reproducing the lumpy arrival \
+             pattern real models produce. Use this to measure streaming smoothness.",
+        ),
+        60_000,
+        0,
+    );
+    for (name, value) in [
+        ("burstMinTokens", 1),
+        ("burstMaxTokens", 40),
+        ("burstGapMs", 90),
+    ] {
+        bursty.metadata.insert(name.into(), value.into());
+    }
+    vec![
+        Model {
+            aliases: vec!["legacy-five-minute-stream".into()],
+            default: true,
+            ..thinks(
+                model(
+                    DEFAULT_MODEL,
+                    "Five minute stream",
+                    Some(
+                        "Realistic agent flow streamed as sub-word tokens for five minutes (good \
+                         for scroll/coalesce debugging).",
+                    ),
+                    300_000,
+                    40,
+                ),
+                &levels,
+            )
+        },
+        model(
+            "thirty-minute-stream",
+            "Thirty minute stream",
+            Some("Long-running realistic stream for extended scroll-anchor debugging."),
+            1_800_000,
+            50,
+        ),
+        Model {
+            retired: true,
+            ..thinks(
+                model(
+                    "legacy-five-minute-stream",
+                    "Legacy five minute stream",
+                    None,
+                    300_000,
+                    40,
+                ),
+                &levels,
+            )
+        },
+        model(
+            "one-minute-stream",
+            "One minute stream",
+            Some("Shorter realistic stream for quick manual checks."),
+            60_000,
+            40,
+        ),
+        bursty,
+        thinks(
+            model(
+                "ten-second-stream",
+                "Ten second stream",
+                Some("Fast realistic stream for tests and smoke checks."),
+                10_000,
+                5,
+            ),
+            &levels,
+        ),
+        thinks(
+            model(
+                "max-only-thinking-stream",
+                "Max-only thinking stream",
+                Some("Fast realistic stream with one supported thinking level."),
+                10_000,
+                5,
+            ),
+            &[("max", "Max")],
+        ),
+        Model {
+            retired: true,
+            ..model(
+                "e2e-fast-stream",
+                "E2E fast stream",
+                Some("Short deterministic stream for browser tests."),
+                2_000,
+                20,
+            )
+        },
     ]
 }
 

@@ -12,6 +12,7 @@ use paseo_protocol::{
 };
 use tokio::sync::{Notify, mpsc};
 
+use super::provider_requests::Form;
 use super::server_info::session;
 use super::{Daemon, describe, describe_agent};
 use crate::updates::{Update, Updates};
@@ -30,6 +31,8 @@ pub enum Outgoing {
 pub struct Outbox {
     /// The name that the client gave itself.
     pub client: Arc<str>,
+    /// How it wants lists of providers.
+    pub form: Form,
     queue: mpsc::Sender<Outgoing>,
     wanted: Arc<Mutex<Wanted>>,
 }
@@ -56,7 +59,7 @@ pub struct Inbox {
 }
 
 impl Outbox {
-    pub fn new(updates: &Updates, client: String) -> (Self, Inbox) {
+    pub fn new(updates: &Updates, client: String, form: Form) -> (Self, Inbox) {
         let (queue, receiver) = mpsc::channel(LIMIT);
         let behind = Arc::new(Notify::new());
         let (listener, late) = (queue.downgrade(), Arc::clone(&behind));
@@ -77,6 +80,7 @@ impl Outbox {
         });
         let outbox = Self {
             client: client.into(),
+            form,
             queue,
             wanted: Arc::default(),
         };

@@ -1,12 +1,14 @@
 //! Opens and lists workspaces, and saves every change before it counts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 
 use futures_util::future::join_all;
-use paseo_core::workspaces::{Folder, Project, Surroundings, Workspace, WorkspaceKind, Workspaces};
+use paseo_core::workspaces::{
+    Folder, Project, ProjectError, Surroundings, Wishes, Workspace, WorkspaceKind, Workspaces,
+};
 use tokio::sync::Mutex;
 
 use crate::adapters::git;
@@ -89,6 +91,8 @@ impl Repositories {
 pub enum OpenError {
     #[error("Directory not found: {0}")]
     NotFound(String),
+    #[error("{0}")]
+    Project(#[from] ProjectError),
     #[error("Failed to save the workspace: {0}")]
     Save(#[from] io::Error),
 }
@@ -114,6 +118,27 @@ impl Directory {
     }
 
     pub async fn open(&self, asked: &str) -> Result<Entry, OpenError> {
+        self.change(
+            asked,
+            |known, folder, around| Ok(known.open(folder, around)),
+        )
+        .await
+    }
+
+    /// Makes a new workspace, also if the folder has one already.
+    pub async fn create(&self, asked: &str, wishes: Wishes) -> Result<Entry, OpenError> {
+        self.change(asked, |known, folder, around| {
+            Ok(known.create(folder, around, wishes)?)
+        })
+        .await
+    }
+
+    /// Looks at a folder, changes what is known, and saves it.
+    async fn change(
+        &self,
+        asked: &str,
+        change: impl FnOnce(&mut Workspaces, &Folder, &Surroundings) -> Result<String, OpenError>,
+    ) -> Result<Entry, OpenError> {
         let path = self.absolute(asked);
         let is_folder = tokio::fs::metadata(&path)
             .await
@@ -125,7 +150,8 @@ impl Directory {
         let real = real_path(&path);
         let mut known = self.known.lock().await;
         let mut next = known.clone();
-        let id = next.open(
+        let id = change(
+            &mut next,
             &Folder {
                 path: &path,
                 real_path: &real,
@@ -137,7 +163,7 @@ impl Directory {
                 real_path: &real_path,
                 random_id: &|| format!("{:016x}", rand::random::<u64>()),
             },
-        );
+        )?;
         if next != *known {
             // The lock is held while saving, so that saves cannot overtake each other.
             tokio::task::block_in_place(|| self.registry.save(&next))?;
@@ -149,6 +175,15 @@ impl Directory {
         self.repositories.updates.publish(Update::Workspace(id));
         // The answer has only what is saved, like Paseo's. Lists and updates have the rest.
         Ok(Entry { git: None, ..entry })
+    }
+
+    /// The ids of all workspaces that are not archived.
+    pub async fn active(&self) -> HashSet<String> {
+        let known = self.known.lock().await;
+        let active = known.listed(true).into_iter();
+        active
+            .map(|workspace| workspace.workspace_id.clone())
+            .collect()
     }
 
     /// A workspace with its project.
@@ -186,7 +221,7 @@ impl Directory {
     }
 
     /// Makes `~` and relative paths absolute, and takes out `.` and `..`.
-    fn absolute(&self, asked: &str) -> String {
+    pub fn absolute(&self, asked: &str) -> String {
         let path = match asked.strip_prefix('~') {
             Some("") => self.user_home.clone(),
             Some(rest) if rest.starts_with('/') => {
