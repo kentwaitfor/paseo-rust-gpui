@@ -74,6 +74,15 @@ impl Launch {
         }
     }
 
+    /// Who chose the program, in Paseo's words.
+    pub fn source(&self) -> &'static str {
+        if self.is_chosen {
+            "override"
+        } else {
+            "default"
+        }
+    }
+
     /// The program as it was given.
     pub fn name(&self) -> &str {
         &self.program

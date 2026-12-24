@@ -1,12 +1,12 @@
 //! What the daemon knows about Antigravity's program before it talks to it.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use paseo_core::agents::Mode;
 use serde_json::Value;
 
 use super::PROGRAM;
+use crate::adapters::installed::{self, Failure};
 use crate::adapters::program::Launch;
 use crate::providers::ProviderError;
 
@@ -14,7 +14,6 @@ use crate::providers::ProviderError;
 const OLDEST: [u64; 3] = [1, 5, 1];
 /// The first one that repeats a whole conversation before it says that it is open.
 const REPEATS_FIRST: [u64; 3] = [1, 5, 15];
-const VERSION_LIMIT: Duration = Duration::from_secs(5);
 
 /// The program to start. `None` if it is not installed. `is_usual` if the user chose no other.
 pub fn find(launch: &Launch, is_usual: bool) -> Option<Launch> {
@@ -36,6 +35,38 @@ pub fn find(launch: &Launch, is_usual: bool) -> Option<Launch> {
     })
 }
 
+/// What the program says about its version. `None` if it says nothing.
+pub async fn said(launch: &Launch) -> Result<Option<String>, Failure> {
+    let mut launch = launch.clone();
+    // The version comes from the program itself, not from the part that speaks the protocol.
+    if let Some(at) = launch.arguments.iter().position(|word| word == PROGRAM[1]) {
+        launch.arguments.truncate(at);
+    }
+    let printed = installed::ask(&launch, &["--version"]).await?;
+    let text = printed.stdout.trim();
+    let line = text.lines().next().unwrap_or_default().trim();
+    let said = version(text).map_or(line, |(_, said)| said);
+    Ok(Some(said.to_owned()).filter(|said| !said.is_empty()))
+}
+
+/// Which sign-in the program uses, which is another one in a session over SSH.
+pub fn sign_in(launch: &Launch) -> [String; 2] {
+    let is_set = |name: &&str| launch.variable(name).is_some_and(|value| !value.is_empty());
+    match ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]
+        .iter()
+        .find(|name| is_set(name))
+    {
+        Some(name) => [
+            format!("SSH session: yes ({name})"),
+            "Sign-in: can differ from agy outside SSH".into(),
+        ],
+        None => [
+            "SSH session: no".into(),
+            "Sign-in: can differ from agy over SSH".into(),
+        ],
+    }
+}
+
 /// Refuses a program that is too old, or that does not say which one it is.
 pub async fn check_version(launch: &Launch) -> Result<(), ProviderError> {
     let oldest = written(OLDEST);
@@ -44,21 +75,8 @@ pub async fn check_version(launch: &Launch) -> Result<(), ProviderError> {
             "Antigravity CLI did not report its version. Install Antigravity {oldest} or later."
         ))
     };
-    let mut launch = launch.clone();
-    // The version comes from the program itself, not from the part that speaks the protocol.
-    if let Some(at) = launch.arguments.iter().position(|word| word == PROGRAM[1]) {
-        launch.arguments.truncate(at);
-    }
-    let mut command = launch.command();
-    command.arg("--version").kill_on_drop(true);
-    let printed = tokio::time::timeout(VERSION_LIMIT, command.output()).await;
-    let printed = printed.map_err(|_| silent())?.map_err(|_| silent())?;
-    let text = String::from_utf8_lossy(&printed.stdout);
-    let text = text.trim();
-    if !printed.status.success() || text.is_empty() {
-        return Err(silent());
-    }
-    match version(text) {
+    let said = said(launch).await.ok().flatten().ok_or_else(silent)?;
+    match version(&said) {
         Some((version, said)) if version < OLDEST => Err(ProviderError(format!(
             "Antigravity CLI {said} is older than {oldest}. Update Antigravity CLI to {oldest} or \
              later (earlier versions restrict model access for ACP clients)."
@@ -69,8 +87,14 @@ pub async fn check_version(launch: &Launch) -> Result<(), ProviderError> {
 
 /// The first version in a text, and how it is written there.
 fn version(text: &str) -> Option<([u64; 3], &str)> {
-    text.split_whitespace().find_map(|word| {
-        let word = word.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let is_part = |c: char| c.is_alphanumeric() || c == '_';
+    let begins = |at: usize| {
+        let (before, rest) = text.split_at(at);
+        rest.starts_with(|c: char| c.is_ascii_digit()) && !before.ends_with(is_part)
+    };
+    let begins = text.char_indices().filter(|(at, _)| begins(*at));
+    begins.into_iter().find_map(|(at, _)| {
+        let word = text[at..].split_whitespace().next()?;
         let mut parts = word.splitn(3, '.');
         let mut whole = || parts.next()?.parse().ok();
         let (first, second) = (whole()?, whole()?);
@@ -137,7 +161,12 @@ mod tests {
     #[test]
     fn a_version_is_found_in_what_the_program_prints() {
         assert_eq!(version("1.5.25"), Some(([1, 5, 25], "1.5.25")));
-        assert_eq!(version("agy v1.5.0-beta.1 x").unwrap().0, [1, 5, 0]);
+        assert_eq!(
+            version("agy (1.5.0-beta.1) x"),
+            Some(([1, 5, 0], "1.5.0-beta.1)"))
+        );
+        // Paseo does not see a version here either.
+        assert_eq!(version("agy v1.5.0"), None);
         assert_eq!(version("agy 1.5"), None);
         assert_eq!(version("unknown"), None);
     }

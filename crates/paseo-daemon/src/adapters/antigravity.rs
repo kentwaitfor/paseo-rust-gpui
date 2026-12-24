@@ -20,8 +20,11 @@ use self::talk::{Start, Talk};
 use super::acp::server::{Errors, Incoming, Refused, Server};
 use super::acp::{Can, servers};
 use super::child::Refusal;
+use super::installed::Report;
 use super::program::{End, How, Launch};
-use crate::providers::{Opened, Opening, Past, Provider, ProviderError, Row, Search};
+use crate::providers::{
+    Installation, Opened, Opening, Pages, Past, Provider, ProviderError, Row, Search,
+};
 
 pub const ID: &str = "antigravity";
 /// The program and what makes it speak the protocol.
@@ -89,6 +92,35 @@ impl Antigravity {
 
     fn installed(&self) -> Option<Launch> {
         setup::find(&self.launch, self.is_usual)
+    }
+
+    async fn described(&self) -> String {
+        let mut report = Report::new(&self.about().label);
+        // The usual program is looked for by its name, also if it is found somewhere else.
+        let configured = Launch {
+            is_chosen: !self.is_usual,
+            ..self.launch.clone()
+        };
+        let name = Some(configured.name()).filter(|name| !name.contains('/'));
+        report.search(&configured, name).await;
+        let Some(launch) = self.installed() else {
+            report.place(&configured);
+            let name = configured.name();
+            report.row("Error", &format!("{name} not found on PATH"));
+            return report.text();
+        };
+        report.place(&launch);
+        let version = match setup::said(&launch).await {
+            Ok(version) => version.unwrap_or_else(|| "unknown".into()),
+            Err(failure) => format!("error: {}", failure.message),
+        };
+        report.row("Version", &version);
+        let sign_in = setup::sign_in(&launch);
+        match setup::check_version(&launch).await {
+            Ok(()) => sign_in.iter().for_each(|line| report.line(line)),
+            Err(error) => report.row("Error", &format!("{error}\n{}", sign_in.join("\n"))),
+        }
+        report.text()
     }
 
     /// Like [`Self::installed`], if there has to be one.
@@ -402,6 +434,28 @@ impl Provider for Antigravity {
         cwd: &'a str,
     ) -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>> {
         Box::pin(self.list(cwd))
+    }
+
+    fn pages(&self) -> Option<Pages> {
+        Some(Pages {
+            install: "https://antigravity.google/docs/getting-started?tab=cli",
+            update: None,
+        })
+    }
+
+    fn inspect(&self) -> BoxFuture<'_, Result<Installation, ProviderError>> {
+        Box::pin(async {
+            let Some(launch) = self.installed() else {
+                return Ok(Installation::Missing);
+            };
+            let said = setup::said(&launch).await;
+            let version = said.map_err(|failure| ProviderError(failure.message))?;
+            Ok(Installation::Present { version })
+        })
+    }
+
+    fn report(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async { Some(self.described().await) })
     }
 
     fn offers_same_everywhere(&self) -> bool {
