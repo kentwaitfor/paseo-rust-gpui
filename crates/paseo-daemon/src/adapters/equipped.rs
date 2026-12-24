@@ -248,6 +248,10 @@ impl Handle for Holding {
         self.handle.stop_work(id)
     }
 
+    fn is_over(&self) -> bool {
+        self.handle.is_over()
+    }
+
     fn close(&self) -> BoxFuture<'_, ()> {
         // Taking it out is one step, so it is whole after a panic.
         let mut key = self.key.lock().unwrap_or_else(PoisonError::into_inner);

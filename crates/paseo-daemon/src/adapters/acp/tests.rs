@@ -13,7 +13,7 @@ use crate::providers::{Event, What};
 
 /// The program. `$1` is a script that says what else it does with a line. `answer` answers the
 /// line's request, and `update` tells something about the conversation.
-const PROGRAM: &str = r#"
+pub const PROGRAM: &str = r#"
 id=
 session='"sessionId":"s"'
 say() { printf '{"jsonrpc":"2.0",%s}\n' "$1"; }
@@ -54,7 +54,7 @@ fn acp(script: &str) -> Acp {
     }
 }
 
-fn opening(config: Config) -> Opening {
+pub fn opening(config: Config) -> Opening {
     Opening {
         agent: "a".into(),
         cwd: std::env::temp_dir().to_str().unwrap().into(),
@@ -84,7 +84,7 @@ async fn next(events: &mut mpsc::Receiver<Event>) -> Event {
 }
 
 /// Everything until the turn ends.
-async fn turn(events: &mut mpsc::Receiver<Event>) -> (Vec<Event>, Outcome) {
+pub async fn turn(events: &mut mpsc::Receiver<Event>) -> (Vec<Event>, Outcome) {
     let mut all = vec![];
     loop {
         let event = next(events).await;
@@ -95,7 +95,7 @@ async fn turn(events: &mut mpsc::Receiver<Event>) -> (Vec<Event>, Outcome) {
     }
 }
 
-fn said(events: &[Event]) -> String {
+pub fn said(events: &[Event]) -> String {
     let text = |event: &Event| match &event.what {
         What::Item(Item::AssistantMessage { text, .. }) => text.clone(),
         _ => String::new(),

@@ -957,9 +957,10 @@ mod tests {
 
     /// Answers "stop" by closing, "no" with an error, "work" only when it is interrupted, "deaf"
     /// never, "stubborn" with an error when it is interrupted, "late" also with an error although
-    /// the turn then ends, and anything else with its own text. "help" comes with two helpers, of
-    /// which "done" ended and "busy" works, and "again" lets "done" work once more. After "own" a turn of the provider's own follows.
-    /// It says "used" three times, and in between how much it used.
+    /// the turn then ends, and anything else with its own text. After "last" is interrupted, the
+    /// conversation is over, too. "help" comes with two helpers, of which "done" ended and "busy"
+    /// works, and "again" lets "done" work once more. After "own" a turn of the provider's own
+    /// follows. It says "used" three times, and in between how much it used.
     #[derive(Default)]
     struct Fake {
         disabled: bool,
@@ -1052,7 +1053,7 @@ mod tests {
                 let text = &*prompt.text();
                 *self.1.lock().unwrap() = text.into();
                 let sender = match text {
-                    "work" | "deaf" | "stubborn" | "late" => return Ok(()),
+                    "work" | "last" | "deaf" | "stubborn" | "late" => return Ok(()),
                     "no" => return Err(ProviderError("refused".into())),
                     "ask" => {
                         let sender = self.0.lock().unwrap().clone().unwrap();
@@ -1133,6 +1134,10 @@ mod tests {
             true
         }
 
+        fn is_over(&self) -> bool {
+            self.0.lock().unwrap().is_none()
+        }
+
         fn steer<'a>(
             &'a self,
             turn: &'a str,
@@ -1183,6 +1188,9 @@ mod tests {
                     })
                     .await
                     .unwrap();
+                if text == "last" {
+                    self.0.lock().unwrap().take();
+                }
                 if text == "late" { refused } else { Ok(()) }
             })
         }
@@ -2046,6 +2054,18 @@ mod tests {
         agents.finish(&id, None).await.unwrap();
         let want = ["> work", "> also", "> not now", "not now"];
         assert_eq!(texts(&agents, &id).await, want);
+    }
+
+    #[tokio::test]
+    async fn a_message_right_after_the_end_of_a_conversation_opens_it_again() {
+        let agents = agents().await;
+        let id = create(&agents, "k", "fake").await.unwrap().id;
+        agents.send(&id, "last", None, When::Instead).await.unwrap();
+        // This stops the turn first, and the provider ends the conversation with it.
+        agents.send(&id, "hi", None, When::Instead).await.unwrap();
+        let agent = agents.finish(&id, None).await.unwrap().agent;
+        assert_eq!(failure(&agent), None);
+        assert_eq!(texts(&agents, &id).await, ["> last", "> hi", "hi"]);
     }
 
     #[tokio::test(start_paused = true)]

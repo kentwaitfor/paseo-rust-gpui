@@ -56,6 +56,8 @@ pub enum What {
         id: String,
         settings: Vec<Setting>,
     },
+    /// What the provider's settings are set to, where the provider decided that.
+    Options(Map<String, Value>),
     /// One of [`Session::facts`]. Clients see it with the next change.
     Fact {
         name: String,
@@ -403,6 +405,12 @@ pub trait Handle: Send + Sync {
     /// Stops one thing that goes on in the background, and waits until it is over.
     fn stop_work<'a>(&'a self, _id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
         Box::pin(async { Err(ProviderError("Background work cannot be stopped".into())) })
+    }
+
+    /// Whether the conversation has ended, so that nothing can be sent any more. The end of its
+    /// events may still be on the way.
+    fn is_over(&self) -> bool {
+        false
     }
 
     /// Ends the conversation in good order, so that the provider can save it.

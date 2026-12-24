@@ -596,6 +596,11 @@ impl Handle for Talk {
         })
     }
 
+    fn is_over(&self) -> bool {
+        // Without a way back, the user keeps reading why nothing works any more.
+        self.can.reopen() && lock(&self.over).is_some()
+    }
+
     fn close(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {
             let was_over = lock(&self.over)
@@ -627,7 +632,7 @@ impl Handle for Talk {
     }
 }
 
-fn block(block: &Block) -> Value {
+pub fn block(block: &Block) -> Value {
     match block {
         Block::Typed(text) => json!({ "type": "text", "text": text }),
         Block::Picture(picture) => {

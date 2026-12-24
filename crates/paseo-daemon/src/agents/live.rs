@@ -194,7 +194,10 @@ impl Live {
     /// held.
     async fn open(self: &Arc<Self>) -> Result<Arc<dyn Handle>, AgentError> {
         if let Some(handle) = self.handle() {
-            return Ok(handle);
+            if !handle.is_over() {
+                return Ok(handle);
+            }
+            self.forgotten().await;
         }
         let handle = self.connect_again().await?;
         self.judge_open_rewind(&*handle).await;
@@ -249,6 +252,18 @@ impl Live {
         state.publish_agent();
         self.connect(Arc::clone(&handle), events);
         Ok(handle)
+    }
+
+    /// Waits until a conversation that ended is noted as such.
+    async fn forgotten(&self) {
+        let mut changed = self.changed.subscribe();
+        let gone = async {
+            // `self` keeps the sender, so waiting for a change cannot fail.
+            while self.handle().is_some() && changed.changed().await.is_ok() {}
+        };
+        if tokio::time::timeout(STOP_LIMIT, gone).await.is_err() {
+            tracing::warn!("a conversation that ended still tells something");
+        }
     }
 
     /// `None` if this daemon does not have the provider.
@@ -1256,6 +1271,13 @@ impl Live {
                 What::Thinking(level) => {
                     let mut state = self.state.lock().await;
                     state.agent.change(&Change::Thinking(level));
+                    state.publish_agent();
+                }
+                What::Options(options) => {
+                    let mut state = self.state.lock().await;
+                    let agent = &mut state.agent;
+                    agent.change(&Change::Options(options.clone()));
+                    agent.options.extend(options);
                     state.publish_agent();
                 }
                 What::Model { id, settings } => {

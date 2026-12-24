@@ -105,6 +105,47 @@ impl Offer {
         choices.map(|one| mode(one.value, one.about)).collect()
     }
 
+    /// The agent changed the mode.
+    pub fn set_mode(&mut self, mode: &str) {
+        let is_it = |option: &&mut Value| option["type"] == "select" && option["category"] == MODE;
+        if let Some(option) = self.options.iter_mut().find(is_it) {
+            option["currentValue"] = mode.into();
+        }
+        if self.modes.is_object() {
+            self.modes["currentModeId"] = mode.into();
+        }
+    }
+
+    /// The options that are neither the mode, the model nor how hard it thinks.
+    pub fn others(&self) -> impl Iterator<Item = &Value> {
+        let known = [MODE, MODEL].map(|category| self.option(category, None));
+        let is_known = move |option: &Value| {
+            let mut known = known.iter().flatten();
+            option["category"] == THINKING || known.any(|known| std::ptr::eq(*known, option))
+        };
+        self.options.iter().filter(move |option| !is_known(option))
+    }
+
+    /// Where the option with this name is in the agent's list.
+    pub fn position(&self, id: &str) -> Option<usize> {
+        self.options.iter().position(|option| option["id"] == id)
+    }
+
+    /// What an option takes, each with its name for people.
+    pub fn choices_of(option: &Value) -> Vec<(String, String)> {
+        let choices = choices(option).into_iter();
+        let choices = choices.map(|one| (one.value.into(), some(&one.about["name"])));
+        choices
+            .map(|(value, name)| (value, name.unwrap_or_default()))
+            .collect()
+    }
+
+    /// How hard the model of the conversation can think, and how hard it does.
+    pub fn model_levels(&self) -> (Vec<Thinking>, Option<String>) {
+        let levels = self.levels();
+        (levels.all, levels.usual)
+    }
+
     /// The mode that the agent began with.
     pub fn first_mode(&self) -> Option<&str> {
         match self.lists_modes() {

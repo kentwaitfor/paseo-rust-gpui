@@ -1,0 +1,139 @@
+//! What the daemon knows about Antigravity's program before it talks to it.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use paseo_core::agents::Mode;
+use serde_json::Value;
+
+use super::PROGRAM;
+use crate::adapters::program::Launch;
+use crate::providers::ProviderError;
+
+/// Older ones keep models from programs that use this protocol.
+const OLDEST: [u64; 3] = [1, 5, 1];
+/// The first one that repeats a whole conversation before it says that it is open.
+const REPEATS_FIRST: [u64; 3] = [1, 5, 15];
+const VERSION_LIMIT: Duration = Duration::from_secs(5);
+
+/// The program to start. `None` if it is not installed. `is_usual` if the user chose no other.
+pub fn find(launch: &Launch, is_usual: bool) -> Option<Launch> {
+    if launch.find().is_some() {
+        return Some(launch.clone());
+    }
+    if !is_usual || launch.environment.contains_key("PATH") {
+        return None;
+    }
+    // Its installer puts it here, which is not always in `PATH`.
+    let own = launch.variable("XDG_BIN_HOME").map(PathBuf::from);
+    let home = launch.variable("HOME").map(PathBuf::from);
+    let folders = [own, home.map(|home| home.join(".local/bin"))];
+    folders.into_iter().flatten().find_map(|folder| {
+        let program = folder.join(PROGRAM[0]).to_str()?.to_owned();
+        let command = [vec![program], launch.arguments.clone()].concat();
+        let found = Launch::new("", Some(command), launch.environment.clone());
+        found.find().map(|_| found)
+    })
+}
+
+/// Refuses a program that is too old, or that does not say which one it is.
+pub async fn check_version(launch: &Launch) -> Result<(), ProviderError> {
+    let oldest = written(OLDEST);
+    let silent = || {
+        ProviderError(format!(
+            "Antigravity CLI did not report its version. Install Antigravity {oldest} or later."
+        ))
+    };
+    let mut launch = launch.clone();
+    // The version comes from the program itself, not from the part that speaks the protocol.
+    if let Some(at) = launch.arguments.iter().position(|word| word == PROGRAM[1]) {
+        launch.arguments.truncate(at);
+    }
+    let mut command = launch.command();
+    command.arg("--version").kill_on_drop(true);
+    let printed = tokio::time::timeout(VERSION_LIMIT, command.output()).await;
+    let printed = printed.map_err(|_| silent())?.map_err(|_| silent())?;
+    let text = String::from_utf8_lossy(&printed.stdout);
+    let text = text.trim();
+    if !printed.status.success() || text.is_empty() {
+        return Err(silent());
+    }
+    match version(text) {
+        Some((version, said)) if version < OLDEST => Err(ProviderError(format!(
+            "Antigravity CLI {said} is older than {oldest}. Update Antigravity CLI to {oldest} or \
+             later (earlier versions restrict model access for ACP clients)."
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// The first version in a text, and how it is written there.
+fn version(text: &str) -> Option<([u64; 3], &str)> {
+    text.split_whitespace().find_map(|word| {
+        let word = word.trim_start_matches(|c: char| !c.is_ascii_digit());
+        let mut parts = word.splitn(3, '.');
+        let mut whole = || parts.next()?.parse().ok();
+        let (first, second) = (whole()?, whole()?);
+        let last = parts.next()?;
+        let end = last.find(|c: char| !c.is_ascii_digit());
+        let third = last[..end.unwrap_or(last.len())].parse().ok()?;
+        Some(([first, second, third], word))
+    })
+}
+
+fn written(version: [u64; 3]) -> String {
+    version.map(|part| part.to_string()).join(".")
+}
+
+/// Whether the program repeats an earlier conversation before it says that it is open. `about` is
+/// how it introduced itself.
+pub fn repeats_first(about: &Value) -> bool {
+    let version = about["version"].as_str().and_then(version);
+    about["name"] == "Antigravity ACP Server"
+        && version.is_some_and(|(version, _)| version >= REPEATS_FIRST)
+}
+
+/// Adds to the program's modes what it does not say about them.
+pub fn decorated(mut modes: Vec<Mode>) -> Vec<Mode> {
+    for mode in &mut modes {
+        // None of them is safe to leave alone. "auto" also writes outside of the folder.
+        let (icon, tier) = match &*mode.id {
+            "default" => ("Shield", "safe"),
+            "plan" => ("ShieldEllipsis", "safe"),
+            "accept-edits" => ("ShieldPlus", "moderate"),
+            "auto" => ("ShieldAlert", "dangerous"),
+            _ => continue,
+        };
+        mode.icon = Some(icon.into());
+        mode.permission_tier = Some(tier.into());
+    }
+    modes
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_version_is_found_in_what_the_program_prints() {
+        assert_eq!(version("1.5.25"), Some(([1, 5, 25], "1.5.25")));
+        assert_eq!(version("agy v1.5.0-beta.1 x").unwrap().0, [1, 5, 0]);
+        assert_eq!(version("agy 1.5"), None);
+        assert_eq!(version("unknown"), None);
+    }
+
+    #[test]
+    fn only_newer_ones_repeat_a_conversation_first() {
+        let about = |name: &str, version: &str| {
+            let about = json!({ "name": name, "version": version });
+            repeats_first(&about)
+        };
+        assert!(about("Antigravity ACP Server", "1.5.15"));
+        assert!(about("Antigravity ACP Server", "2.0.0-beta.1"));
+        assert!(!about("Antigravity ACP Server", "1.5.14"));
+        assert!(!about("Other", "1.5.15"));
+        assert!(!repeats_first(&Value::Null));
+    }
+}

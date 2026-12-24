@@ -8,7 +8,7 @@ use paseo_core::agents::{About, Catalog, Earlier, OwnModel, Session, Thinking};
 use serde_json::{Map, Value};
 
 use super::program::Launch;
-use super::{acp, claude, codex, mock};
+use super::{acp, antigravity, claude, codex, mock};
 use crate::config::{ModelSettings, ProviderSettings};
 use crate::providers::{
     Installation, Levels, Opened, Opening, Pages, Past, Provider, ProviderError, Search,
@@ -24,7 +24,8 @@ pub fn providers(
     let mut providers = IndexMap::new();
     let mut changes = IndexMap::new();
     let test = development.then_some(mock::ID);
-    for id in [claude::ID, codex::ID].into_iter().chain(test) {
+    let own = [claude::ID, codex::ID].into_iter().chain(test);
+    for id in own.chain([antigravity::ID]) {
         let change = settings.shift_remove(id).unwrap_or_default();
         let made = Configured::make(id, id, change.clone(), instructions);
         providers.extend(made.map(|new| (id.into(), new)));
@@ -85,7 +86,8 @@ impl Configured {
         instructions: &str,
     ) -> Option<Arc<dyn Provider>> {
         let command = settings.command.take();
-        let launch = Launch::new(base, command, settings.env.take().unwrap_or_default());
+        let environment = settings.env.take().unwrap_or_default();
+        let launch = Launch::new(base, command.clone(), environment.clone());
         let provider: Box<dyn Provider> = match base {
             claude::ID => Box::new(claude::Claude {
                 launch,
@@ -96,6 +98,11 @@ impl Configured {
                 launch,
                 instructions: instructions.into(),
             }),
+            antigravity::ID if id == base => Box::new(antigravity::Antigravity::new(
+                command,
+                environment,
+                instructions,
+            )),
             acp::ID => Box::new(acp::Acp {
                 id: id.into(),
                 launch,
@@ -161,7 +168,7 @@ impl Provider for Configured {
         About {
             label: settings.label.clone().unwrap_or(about.label),
             description: settings.description.clone().unwrap_or(about.description),
-            custom: self.custom,
+            custom: self.custom || about.custom,
             disabled: settings.enabled == Some(false),
             shown_models,
             ..about
@@ -348,7 +355,7 @@ mod tests {
         }));
         assert_eq!(
             providers.keys().collect::<Vec<_>>(),
-            ["claude", "codex", "work"]
+            ["claude", "codex", "antigravity", "work"]
         );
         let about = |id: &str| providers[id].about();
         assert_eq!((about("work").custom, about("work").disabled), (true, true));
