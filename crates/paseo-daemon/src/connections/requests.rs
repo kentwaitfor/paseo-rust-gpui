@@ -209,7 +209,7 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
             Ok(file_requests::unfollowed(*request))
         }
         Request::DirectorySuggestionsRequest(request) => {
-            Ok(file_requests::suggest(daemon, *request).await)
+            Ok(file_requests::suggest(daemon, *request, outbox).await)
         }
         Request::Ping(request) => Ok(server_info::pong(*request)),
         Request::DaemonGetStatusRequest(request) => {
@@ -261,7 +261,7 @@ fn noted(
     reason: Option<(&str, String)>,
     outbox: &Outbox,
 ) -> DaemonFrame {
-    let client = ("clientId", outbox.client.to_string());
+    let client = ("clientId", outbox.session.client.clone());
     let fields = [Some(client), reason, Some(("requestId", request_id))];
     let fields = fields.into_iter().flatten();
     status(
@@ -455,6 +455,15 @@ fn broken(text: &str, error: &AgentError) -> DaemonFrame {
 
 fn failed(text: &str, code: &str, error: String) -> DaemonFrame {
     let (request_id, request_type) = request_of(text).unwrap_or_default();
+    rpc_error(request_id, request_type, code, error)
+}
+
+fn rpc_error(
+    request_id: String,
+    request_type: Option<String>,
+    code: &str,
+    error: String,
+) -> DaemonFrame {
     session(SessionOutboundMessage::RpcError(Box::new(
         RpcErrorMessage {
             r#type: Default::default(),
@@ -466,6 +475,20 @@ fn failed(text: &str, code: &str, error: String) -> DaemonFrame {
             },
         },
     )))
+}
+
+/// The answer to a request that the client has no right to make. `None` for messages that have no
+/// answer.
+pub fn denied(request: &Request) -> Option<DaemonFrame> {
+    let request = serde_json::to_value(request).ok()?;
+    let request_id = request.get("requestId")?.as_str()?;
+    let kind = request.get("type")?.as_str()?;
+    let code = match kind.starts_with("hosts.") {
+        true => "permission_denied",
+        false => "access_denied",
+    };
+    let error = format!("Session is not authorized for {kind}");
+    Some(rpc_error(request_id.into(), Some(kind.into()), code, error))
 }
 
 /// The id and type of a request, even if the rest of it cannot be read.

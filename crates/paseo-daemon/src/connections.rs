@@ -18,8 +18,10 @@ mod provider_requests;
 mod queue_requests;
 mod receiving;
 mod requests;
+mod rights;
 mod screens;
 mod server_info;
+mod sessions;
 pub mod settings;
 mod workspace_requests;
 
@@ -36,14 +38,15 @@ use axum::routing::{any, get};
 use axum::{Extension, Router};
 use futures_util::future::BoxFuture;
 use paseo_protocol::{
-    ClientFrame, DaemonFrame, DecodeError, MutableDaemonConfig, SessionInboundMessage,
-    WSPongMessage, decode, encode,
+    ClientFrame, DaemonFrame, DaemonPermission as Permission, DecodeError, MutableDaemonConfig,
+    SessionInboundMessage, WSPongMessage, decode, encode,
 };
 use tokio::sync::watch;
 
 use self::outbox::{Outbox, Outgoing};
 use self::provider_requests::Form;
 use self::receiving::Receiving;
+use self::rights::Rights;
 use crate::agents::Agents;
 use crate::lifecycle::{Stopping, begun};
 use crate::passwords::Passwords;
@@ -55,6 +58,7 @@ pub use guard::Peer;
 pub use lists::Lists;
 pub use screens::Screens;
 pub use server_info::ServerIdentity;
+pub use sessions::Sessions;
 
 const HELLO_LIMIT: Duration = Duration::from_secs(15);
 
@@ -78,6 +82,7 @@ pub struct Daemon {
     pub lists: Lists,
     pub updates: Arc<Updates>,
     pub screens: Screens,
+    pub sessions: Sessions,
     /// The address that clients reach.
     pub listen: String,
     pub stopping: Stopping,
@@ -153,7 +158,7 @@ async fn welcome(
         }
         trusted = true;
     }
-    serve(daemon, socket, trusted, stopping).await
+    serve(daemon, socket, peer, trusted, stopping).await
 }
 
 /// Why the daemon ends a connection.
@@ -206,6 +211,7 @@ impl Default for Silence {
 async fn serve(
     daemon: &Arc<Daemon>,
     mut socket: WebSocket,
+    peer: Peer,
     trusted: bool,
     stopping: watch::Receiver<bool>,
 ) -> Result<(), axum::Error> {
@@ -225,7 +231,13 @@ async fn serve(
     if hello.client_id.trim().is_empty() {
         return close(socket, Goodbye::INVALID_HELLO).await;
     }
-    send(&mut socket, &server_info::message(daemon)).await?;
+    let mut rights = Rights::owner();
+    if let Some(asked) = &hello.session_permissions {
+        rights = rights.limited_to(asked);
+    }
+    let session = daemon.sessions.join(hello.client_id, peer, rights);
+    // Everybody hears who the daemon is.
+    send(&mut socket, &server_info::message(daemon, &session)).await?;
 
     let able = hello.capabilities.as_ref();
     let form = Form {
@@ -234,7 +246,7 @@ async fn serve(
         warnings: able.is_some_and(|able| able.workspace_archive_warnings == Some(true)),
         background: able.is_some_and(|able| able.background_agents == Some(true)),
     };
-    let (outbox, mut inbox) = Outbox::new(&daemon.updates, hello.client_id, form);
+    let (outbox, mut inbox) = Outbox::new(&daemon.updates, session, form);
     let _screen = daemon.screens.open(&outbox);
     let mut receiving = Receiving::default();
     let mut stop = pin!(begun(stopping));
@@ -245,6 +257,12 @@ async fn serve(
                 let Some(message) = message else { return Ok(()) };
                 silence = Silence::default();
                 let text = match message? {
+                    // Only files come this way.
+                    Message::Binary(_)
+                        if !outbox.session.rights().has(Permission::WorkspaceWrite) =>
+                    {
+                        continue;
+                    }
                     Message::Binary(bytes) => {
                         receiving.take(&bytes).await;
                         continue;
@@ -257,14 +275,14 @@ async fn serve(
                 }
             }
             outgoing = inbox.queue.recv() => match outgoing {
-                Some(Outgoing::Frame(frame)) => send(&mut socket, &frame).await?,
+                Some(Outgoing::Frame(frame)) => tell(&mut socket, &outbox, &frame).await?,
                 Some(Outgoing::List(list, text)) => {
                     let answer = requests::list(daemon, *list, &text, &outbox).await;
-                    send(&mut socket, &answer).await?;
+                    tell(&mut socket, &outbox, &answer).await?;
                 }
                 Some(Outgoing::Update(update)) => {
                     for frame in outbox.messages(&update, daemon).await {
-                        send(&mut socket, &frame).await?;
+                        tell(&mut socket, &outbox, &frame).await?;
                     }
                 }
                 Some(Outgoing::Bytes(bytes, out)) => {
@@ -277,13 +295,13 @@ async fn serve(
             () = &mut stop => {
                 // The client may still wait for the answer to its own request to stop.
                 while let Ok(Outgoing::Frame(frame)) = inbox.queue.try_recv() {
-                    send(&mut socket, &frame).await?;
+                    tell(&mut socket, &outbox, &frame).await?;
                 }
                 return end(socket, None).await;
             }
             () = tokio::time::sleep_until(silence.until) => {
                 if silence.noticed {
-                    tracing::warn!(client = &*outbox.client, "a silent client is cut off");
+                    tracing::warn!(client = &*outbox.session.client, "a silent client is cut off");
                     return Ok(());
                 }
                 silence = Silence { until: silence.until + LAST_CHANCE, noticed: true };
@@ -321,6 +339,12 @@ async fn read(
             return Ok(());
         }
     };
+    if !outbox.session.rights().allow_request(&request) {
+        if let Some(refusal) = requests::denied(&request) {
+            outbox.frame(refusal).await;
+        }
+        return Ok(());
+    }
     if let SessionInboundMessage::FileUploadRequest(request) = request {
         receiving.begin(daemon.agents.uploads(), *request, outbox);
         return Ok(());
@@ -376,6 +400,20 @@ fn text_of(message: Message) -> Option<String> {
         Message::Text(text) => Some(text.as_str().to_owned()),
         _ => None,
     }
+}
+
+/// Sends a message, unless the client has no right to hear it.
+async fn tell(
+    socket: &mut WebSocket,
+    outbox: &Outbox,
+    frame: &DaemonFrame,
+) -> Result<(), axum::Error> {
+    if let DaemonFrame::Session(session) = frame
+        && !outbox.session.rights().allow_answer(&session.message)
+    {
+        return Ok(());
+    }
+    send(socket, frame).await
 }
 
 async fn send(socket: &mut WebSocket, message: &DaemonFrame) -> Result<(), axum::Error> {
