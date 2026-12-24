@@ -265,7 +265,7 @@ test.each(["create_agent_request", "agent.create.request"] as const)(
   60000,
 );
 
-test("legacy keyed creation preserves checkout error codes", async () => {
+test("legacy keyed creation preserves checkout error codes (phase 3)", async () => {
   const directory = await mkdtemp(join(tmpdir(), "creation-checkout-error-"));
   execFileSync("git", ["init", "-b", "main", directory], { stdio: "pipe" });
   execFileSync(
@@ -665,7 +665,7 @@ test("creation clamps image attachments before provider dispatch and later turns
 }, 60000);
 
 test.each([
-  ["create_agent_request", ""],
+  ["create_agent_request", " (phase 3)"],
   ["agent.create.request", " (phase 3)"],
   ["directory", ""],
   ["worktree", " (phase 3)"],
@@ -748,7 +748,7 @@ async function initializeSetupRepository(directory: string): Promise<void> {
   );
 }
 
-test("Hub-shaped keyed agent worktree creation uses workspace setup and preserves resource identity", async () => {
+test("Hub-shaped keyed agent worktree creation uses workspace setup and preserves resource identity (phase 3)", async () => {
   const directory = await mkdtemp(join(tmpdir(), "keyed-agent-workspace-setup-"));
   const daemon = await createCreationDaemon();
   const client = new DaemonClient({ url: daemon.url });
