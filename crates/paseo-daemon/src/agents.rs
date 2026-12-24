@@ -16,7 +16,7 @@ use futures_util::future::join_all;
 use indexmap::IndexMap;
 use paseo_core::agents::{
     Agent, Answer, Busy, Change, Command, Config, NoAgent, Plan, Session, Status, ToolPolicy,
-    Visibility,
+    Visibility, parent_in,
 };
 use paseo_core::timeline::{Entry, History, Item, Part};
 use serde_json::json;
@@ -300,6 +300,13 @@ impl Agents {
         check_folder(&plan.cwd).await?;
         if self.live.read().await.contains_key(&plan.id) {
             return Err(AgentError::TakenId);
+        }
+        if let Some(parent) = parent_in(&plan.labels)
+            && let Ok(parent) = self.find(parent).await
+        {
+            let parent = parent.state.lock().await;
+            let policy = parent.agent.config.tool_policy.as_ref();
+            plan.config.tool_policy = ToolPolicy::under(plan.config.tool_policy.take(), policy);
         }
         let options = plan.config.provider_options.clone().unwrap_or_default();
         provider.check(&options).map_err(AgentError::BadOptions)?;
@@ -823,6 +830,18 @@ mod tests {
                 let sender = match text {
                     "work" | "deaf" | "stubborn" | "late" => return Ok(()),
                     "no" => return Err(ProviderError("refused".into())),
+                    "ask" => {
+                        let sender = self.0.lock().unwrap().clone().unwrap();
+                        for name in ["fine", "broken"] {
+                            let request = json!({
+                                "id": name, "provider": "fake", "name": name, "kind": "tool",
+                            });
+                            let what = What::Asked(serde_json::from_value(request).unwrap());
+                            let turn = turn.into();
+                            sender.send(Event { turn, what }).await.unwrap();
+                        }
+                        return Ok(());
+                    }
                     "stop" => {
                         self.0.lock().unwrap().take();
                         return Ok(());
@@ -893,10 +912,22 @@ mod tests {
 
         fn answer<'a>(
             &'a self,
-            _: &'a str,
-            _: &'a Answer,
+            request: &'a str,
+            answer: &'a Answer,
         ) -> BoxFuture<'a, Result<(), ProviderError>> {
-            Box::pin(async { Err(ProviderError("nothing was asked".into())) })
+            Box::pin(async move {
+                if request != "fine" {
+                    return Err(ProviderError("refused".into()));
+                }
+                let sender = self.0.lock().unwrap().clone().unwrap();
+                let what = What::Answered {
+                    request: request.into(),
+                    answer: answer.clone(),
+                };
+                let turn = String::new();
+                sender.send(Event { turn, what }).await.unwrap();
+                Ok(())
+            })
         }
 
         /// Refuses the mode "no", and says every option that it gets as a fact.
@@ -1013,6 +1044,42 @@ mod tests {
             (paseo_core::agents::Reason::Finished, "hi")
         );
         assert!(notices.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn clients_hear_nothing_of_what_a_tool_policy_answers() {
+        let agents = agents().await;
+        let (sender, news) = std::sync::mpsc::channel();
+        agents.updates.listen(move |update| {
+            if let Update::Stream(stream) = &**update
+                && let crate::updates::News::Asked(request) = &stream.news
+            {
+                sender.send(request.id.clone()).unwrap();
+            }
+            true
+        });
+        let policy = json!({ "preapproved": [], "unmatched": "deny" });
+        let parent = json!({ "paseo.parent-agent-id": "k" });
+        for (id, policy, labels) in [("k", policy, json!({})), ("helper", json!(null), parent)] {
+            let plan = Plan {
+                id: id.into(),
+                provider: "fake".into(),
+                cwd: "/".into(),
+                labels: serde_json::from_value(labels).unwrap(),
+                config: Config {
+                    tool_policy: serde_json::from_value(policy).unwrap(),
+                    ..Config::default()
+                },
+                ..Plan::default()
+            };
+            agents.create(plan).await.unwrap();
+            agents.send(id, "ask", None, When::Now).await.unwrap();
+            let agent = agents.finish(id, None).await.unwrap().agent;
+            // The provider did not take the answer to the second one, so the user decides.
+            let open: Vec<_> = agent.requests().iter().map(|one| &*one.id).collect();
+            assert_eq!(open, ["broken"]);
+            assert_eq!(news.try_iter().collect::<Vec<_>>(), ["broken"]);
+        }
     }
 
     #[tokio::test]
