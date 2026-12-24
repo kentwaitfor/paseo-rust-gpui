@@ -118,10 +118,10 @@ const commands = {
     }
     void passOn();
   },
-  prompt({ uuid, text, priority }) {
+  prompt({ uuid, content, priority }) {
     messages.push({
       type: "user",
-      message: { role: "user", content: [{ type: "text", text }] },
+      message: { role: "user", content },
       parent_tool_use_id: null,
       uuid,
       ...(priority ? { priority } : {}),

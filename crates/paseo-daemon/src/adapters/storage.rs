@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 
+use super::uploads::Uploads;
 pub use conversations::Conversations;
 pub use database::Database;
 pub use receipts::{Receipts, State as ReceiptState, digest};
@@ -22,6 +23,7 @@ pub struct Storage {
     pub conversations: Conversations,
     pub waiting: Waiting,
     pub receipts: Receipts,
+    pub uploads: Uploads,
 }
 
 impl Storage {
@@ -38,6 +40,7 @@ impl Storage {
             conversations: Conversations::new(Arc::clone(&database)),
             waiting: Waiting::new(database),
             receipts: Receipts::new(home.join("agent-requests")),
+            uploads: Uploads::new(home),
         }
     }
 }

@@ -16,3 +16,4 @@ pub mod owner_socket;
 pub mod program;
 pub mod registry;
 pub mod storage;
+pub mod uploads;

@@ -191,6 +191,7 @@ fn said(content: &Value, message_id: Option<String>) -> Option<Item> {
         text,
         message_id,
         client_message_id: None,
+        images: vec![],
     })
 }
 
@@ -256,6 +257,7 @@ mod tests {
             text: text.into(),
             message_id: Some(id.into()),
             client_message_id: None,
+            images: vec![],
         };
         assert_eq!(rows[0].item, user("Hi", "u1"));
         assert_eq!(rows[1].item, Item::Reasoning { text: "Hm".into() });

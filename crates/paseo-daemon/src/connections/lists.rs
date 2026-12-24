@@ -544,7 +544,7 @@ fn delta(update: Update<Waiting>) -> AgentQueueSyncResponseMessagePayloadDelta {
                         seq: message.seq,
                         enqueued_at: message.since,
                         text: message.text,
-                        attachments: None,
+                        attachments: agent_requests::attachments(message.attached),
                         sender: QueuedMessageSender::User(Box::new(QueuedMessageSenderUser {
                             kind: Default::default(),
                         })),

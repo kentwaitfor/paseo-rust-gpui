@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 use self::live::Live;
 use crate::adapters::storage::{Listed, Storage, digest};
+use crate::adapters::uploads::{Content, UploadError, Uploads, Words};
 use crate::providers::{Opened, Opening, Provider, ProviderError};
 use crate::updates::{Update, Updates};
 
@@ -79,6 +80,8 @@ pub enum AgentError {
     Storage(String),
     #[error("{0}")]
     Busy(#[from] Busy),
+    #[error("{0}")]
+    Upload(#[from] UploadError),
     #[error("{0}")]
     Provider(#[from] ProviderError),
 }
@@ -137,7 +140,7 @@ pub struct Queued {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Message {
     id: String,
-    text: String,
+    content: Arc<Content>,
     /// Tells a repeated request from another one with the same id. Without an id from the client
     /// there is none, and the conversation does not show the id.
     fingerprint: Option<String>,
@@ -147,20 +150,35 @@ impl Message {
     fn item(&self) -> Item {
         let id = self.fingerprint.is_some().then(|| self.id.clone());
         Item::UserMessage {
-            text: self.text.clone(),
+            text: self.content.prompt.typed(),
             message_id: id.clone(),
             client_message_id: id,
+            images: self.content.pictures.clone(),
         }
     }
 
     /// The row of a message that began no turn. Nobody can go back to it.
     fn item_beside_turns(&self) -> Item {
         Item::UserMessage {
-            text: self.text.clone(),
+            text: self.content.prompt.typed(),
             message_id: None,
             client_message_id: self.fingerprint.is_some().then(|| self.id.clone()),
+            images: self.content.pictures.clone(),
         }
     }
+}
+
+/// Tells a message from another one, as Paseo does.
+fn fingerprint(content: &Content, when: When) -> String {
+    let mut message = json!({
+        "prompt": content.prompt.plain(),
+        "activeTurnBehavior": when.name(),
+    });
+    let uploaded = &content.pictures[content.inline..];
+    if !uploaded.is_empty() {
+        message["uploadedImages"] = uploaded.into();
+    }
+    digest(&message)
 }
 
 /// A part of a conversation, and the agent at that moment.
@@ -315,19 +333,43 @@ impl Agents {
         join_all(live.iter().map(|live| live.close())).await;
     }
 
+    /// The files that clients send for their messages.
+    pub fn uploads(&self) -> &Uploads {
+        &self.storage.uploads
+    }
+
+    /// Reads the pictures of a message.
+    pub async fn read_words(&self, words: Words) -> Result<Content, AgentError> {
+        let storage = Arc::clone(&self.storage);
+        let read = in_background(move || Ok(storage.uploads.read(words)));
+        Ok(read.await??)
+    }
+
     /// Takes a message, once for each message id. `Some` if it waits for the next turn.
     pub async fn send(
         &self,
         id: &str,
-        text: &str,
+        words: impl Into<Words>,
+        message: Option<&str>,
+        when: When,
+    ) -> Result<Option<Queued>, AgentError> {
+        self.find(id).await?;
+        let content = self.read_words(words.into()).await?;
+        self.give(id, content, message, when).await
+    }
+
+    /// Like [`Agents::send`], for a message whose pictures are read.
+    pub async fn give(
+        &self,
+        id: &str,
+        content: Content,
         message: Option<&str>,
         when: When,
     ) -> Result<Option<Queued>, AgentError> {
         let message = Message {
             id: message.map_or_else(|| Uuid::new_v4().to_string(), str::to_owned),
-            text: text.into(),
-            fingerprint: message
-                .map(|_| digest(&json!({ "prompt": text, "activeTurnBehavior": when.name() }))),
+            fingerprint: message.map(|_| fingerprint(&content, when)),
+            content: Arc::new(content),
         };
         self.find(id).await?.send(message, when).await
     }
@@ -591,6 +633,7 @@ mod tests {
     use super::*;
     use crate::adapters::files::TestFolder;
     use paseo_core::agents::Earlier;
+    use paseo_core::agents::Prompt;
 
     use crate::providers::{Changed, Event, Handle, Past, Row, Search, What};
     use serde_json::{Map, Value};
@@ -663,6 +706,7 @@ mod tests {
                 text: "hello\nthere".into(),
                 message_id: None,
                 client_message_id: None,
+                images: vec![],
             };
             let answered = Item::AssistantMessage {
                 text: "hi".into(),
@@ -682,9 +726,10 @@ mod tests {
         fn prompt<'a>(
             &'a self,
             turn: &'a str,
-            text: &'a str,
+            prompt: &'a Prompt,
         ) -> BoxFuture<'a, Result<(), ProviderError>> {
             Box::pin(async move {
+                let text = &*prompt.text();
                 *self.1.lock().unwrap() = text.into();
                 let sender = match text {
                     "work" | "deaf" => return Ok(()),
@@ -728,9 +773,9 @@ mod tests {
         fn steer<'a>(
             &'a self,
             _: &'a str,
-            text: &'a str,
+            prompt: &'a Prompt,
         ) -> BoxFuture<'a, Result<bool, ProviderError>> {
-            Box::pin(async move { Ok(text != "not now") })
+            Box::pin(async move { Ok(prompt.text() != "not now") })
         }
 
         fn interrupt<'a>(&'a self, turn: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {

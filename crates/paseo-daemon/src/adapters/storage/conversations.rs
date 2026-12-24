@@ -369,6 +369,7 @@ mod tests {
                 text: "hi".into(),
                 message_id: Some("u".into()),
                 client_message_id: Some("u".into()),
+                images: vec![],
             },
             text("one \"two\""),
             text("\nthree 🙂"),

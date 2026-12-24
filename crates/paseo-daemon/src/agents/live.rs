@@ -1,12 +1,13 @@
 //! One agent with an open conversation: its turns, the messages that wait for them, and what the
 //! provider sends.
 
+use crate::adapters::uploads::Words;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use paseo_core::agents::{
-    Agent, Answer, Change, Command, Outcome, Request, Session, Status, patch,
+    Agent, Answer, Change, Command, Outcome, Prompt, Request, Session, Status, patch,
 };
 use paseo_core::timeline::{Grouping, History, Item, Metric};
 use serde_json::{Map, Value};
@@ -404,9 +405,22 @@ impl Live {
                 }
                 self.storage.waiting.deliver(&id, &[&message.id], None)?;
             }
+            let words = Words {
+                text: message.text,
+                pictures: vec![],
+                attached: message.attached,
+            };
+            let content = match self.storage.uploads.read(words) {
+                Ok(content) => Arc::new(content),
+                Err(error) => {
+                    tracing::warn!(%error, agent = id, "a waiting message cannot be delivered");
+                    self.storage.waiting.remove(&id, &[&message.id])?;
+                    continue;
+                }
+            };
             state.queue.push(Message {
                 id: message.id,
-                text: message.text,
+                content,
                 fingerprint: message.fingerprint,
             });
         }
@@ -424,7 +438,7 @@ impl Live {
     ) -> Result<Option<Queued>, AgentError> {
         {
             let mut state = self.state.lock().await;
-            if state.agent.name_after(&message.text) {
+            if state.agent.name_after(&message.content.text) {
                 state.publish_agent();
             }
         }
@@ -469,11 +483,11 @@ impl Live {
     /// a turn. Only called with the lane held.
     async fn aside(self: &Arc<Self>, message: &Message) -> Result<bool, AgentError> {
         let away = self.state.lock().await.agent.archived_at.is_some();
-        if away || !is_command(&message.text) {
+        if away || !is_command(&message.content.text) {
             return Ok(false);
         }
         let handle = self.open().await?;
-        let Some(text) = handle.aside(&message.text).await else {
+        let Some(text) = handle.aside(&message.content.text).await else {
             return Ok(false);
         };
         {
@@ -494,7 +508,7 @@ impl Live {
             return Ok(false);
         };
         self.note(message, ReceiptState::Pending).await?;
-        let taken = handle.steer(turn, &message.text).await?;
+        let taken = handle.steer(turn, &message.content.prompt).await?;
         if taken {
             self.note_completed(message).await;
         }
@@ -551,7 +565,8 @@ impl Live {
             }
             let saved = WaitingMessage {
                 id: message.id.clone(),
-                text: message.text.clone(),
+                text: message.content.text.clone(),
+                attached: message.content.attached.clone(),
                 fingerprint: message.fingerprint.clone(),
                 held: false,
                 interrupted: false,
@@ -638,12 +653,12 @@ impl Live {
             state.publish_news(Some(&turn), at, News::Started);
             state.publish_agent();
         }
-        let texts: Vec<_> = messages.iter().map(|message| &*message.text).collect();
+        let prompt = Prompt::joined(messages.iter().map(|message| &message.content.prompt));
         let given = async {
             for message in &messages {
                 self.note(message, ReceiptState::Pending).await?;
             }
-            Ok::<_, AgentError>(handle.prompt(&turn, &texts.join("\n\n")).await?)
+            Ok::<_, AgentError>(handle.prompt(&turn, &prompt).await?)
         };
         if let Err(error) = given.await {
             let error_text = error.to_string();

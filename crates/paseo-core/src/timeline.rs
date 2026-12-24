@@ -23,6 +23,9 @@ pub enum Item {
             skip_serializing_if = "Option::is_none"
         )]
         client_message_id: Option<String>,
+        /// The pictures in it, each as a file on the daemon's machine.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<Value>,
     },
     AssistantMessage {
         text: String,

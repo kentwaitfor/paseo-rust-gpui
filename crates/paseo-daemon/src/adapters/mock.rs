@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
-    About, Answer, Capabilities, Catalog, Change, Command, CommandKind, Outcome, Session,
+    About, Answer, Capabilities, Catalog, Change, Command, CommandKind, Outcome, Prompt, Session,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, mpsc};
@@ -169,9 +169,10 @@ impl Handle for Conversation {
     fn prompt<'a>(
         &'a self,
         turn: &'a str,
-        text: &'a str,
+        prompt: &'a Prompt,
     ) -> BoxFuture<'a, Result<(), ProviderError>> {
         Box::pin(async move {
+            let text = &*prompt.text();
             let mut state = self.state.lock().await;
             if state.refused > 0 {
                 state.refused -= 1;
@@ -201,7 +202,7 @@ impl Handle for Conversation {
     fn steer<'a>(
         &'a self,
         turn: &'a str,
-        _text: &'a str,
+        _prompt: &'a Prompt,
     ) -> BoxFuture<'a, Result<bool, ProviderError>> {
         Box::pin(async move {
             let mut state = self.state.lock().await;

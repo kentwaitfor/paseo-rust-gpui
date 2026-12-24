@@ -1,6 +1,7 @@
 //! Creations on disk, so that a client that asks again after a crash or a lost connection gets
 //! the same workspace or agent instead of a second one.
 
+use crate::adapters::uploads::Words;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -52,7 +53,7 @@ pub struct NewAgent {
 
 pub struct FirstMessage {
     pub id: String,
-    pub text: String,
+    pub words: Words,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -306,6 +307,11 @@ impl Run<'_, '_> {
             return Err(StepError::NoWorkspace(id.clone()));
         }
         let id = plan.id.clone();
+        // A picture that cannot be used is found before there is an agent.
+        let message = match message {
+            Some(FirstMessage { id, words }) => Some((id, agents.read_words(words).await?)),
+            None => None,
+        };
         let agent = agents.create(plan).await?;
         self.record.in_flight = message.as_ref().map(|_| Stage::Prompt);
         self.reach(CreationSnapshotPhase::AgentReady, |at| {
@@ -313,12 +319,12 @@ impl Run<'_, '_> {
             at.agent = Some(describe_agent::agent(&agent));
         })
         .await?;
-        let Some(message) = message else {
+        let Some((message, content)) = message else {
             agents.announce(&id).await?;
             return Ok(());
         };
         let started = agents
-            .send(&id, &message.text, Some(&message.id), When::Instead)
+            .give(&id, content, Some(&message), When::Instead)
             .await;
         let agent = describe_agent::agent(&agents.announce(&id).await?);
         self.record.in_flight = None;
@@ -529,7 +535,7 @@ mod tests {
             },
             message: text.map(|text| FirstMessage {
                 id: "m".into(),
-                text: text.into(),
+                words: text.into(),
             }),
         }
     }
