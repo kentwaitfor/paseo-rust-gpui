@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use super::setup::{ASKS, FULL_ACCESS, decorated};
 use super::tools::Tool;
 use super::{ID, failure};
+use crate::adapters::acp::form::{self, Form};
 use crate::adapters::acp::offer::{MODEL, Offer, THINKING};
 use crate::adapters::acp::requests::chosen;
 use crate::adapters::child::Refusal;
@@ -98,9 +99,15 @@ struct Shown {
 /// A request that the user has not answered.
 struct Asked {
     id: Value,
-    options: Value,
+    about: About,
     /// Empty if it came between turns.
     turn: String,
+}
+
+enum About {
+    /// Whether a tool may run, with the answers that the agent takes.
+    Tool(Value),
+    Form(Form),
 }
 
 /// The message that the agent writes piece by piece.
@@ -130,6 +137,8 @@ pub struct Conversation {
     canceled: HashSet<String>,
     compacting: HashSet<String>,
     asked: IndexMap<String, Asked>,
+    /// How many forms the agent asked the user to fill in.
+    forms: u64,
     message: Option<Message>,
     /// How many messages the daemon named.
     messages: u64,
@@ -465,7 +474,7 @@ impl Conversation {
         let id = update["toolCallId"].as_str().unwrap_or_default();
         if matches!(update["status"].as_str(), Some("completed" | "failed")) {
             // The agent does not need an answer any more.
-            self.settle_request(&request_id(id), None, taken_back());
+            self.take_back(&request_id(id));
         }
         if is_new {
             self.canceled.remove(id);
@@ -546,7 +555,7 @@ impl Conversation {
         let tool = Tool::new(tool_id, asked, before).shown(&self.servers);
         let name = request_id(tool_id);
         // The agent asks again, so nobody can answer the request before.
-        self.settle_request(&name, None, taken_back());
+        self.take_back(&name);
         let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
         let action = |option: &Value| Action {
             id: text(&option["optionId"]),
@@ -571,10 +580,53 @@ impl Conversation {
         };
         let asked = Asked {
             id,
-            options: options.clone(),
+            about: About::Tool(options.clone()),
             turn: self.turn().unwrap_or_default().into(),
         };
         self.asked.insert(name, asked);
+        self.say(What::Asked(Box::new(request)));
+        self.schedule(now);
+    }
+
+    /// `elicitation/create`: questions for the user. `id` is the agent's own name for the request.
+    pub fn ask_form(&mut self, id: Value, params: &Value, now: Instant) {
+        if self.turn.as_ref().is_some_and(|turn| turn.stopping) {
+            self.happened.answers.push((id, form::canceled()));
+            return;
+        }
+        let is_own = !self.session.is_empty() && params["sessionId"] == *self.session;
+        // Outside of a turn nobody would see it.
+        let turn = self.turn().filter(|_| is_own).map(str::to_owned);
+        let Some((turn, form)) = turn.zip(Form::read(params)) else {
+            self.happened.answers.push((id, form::declined()));
+            return;
+        };
+        self.forms += 1;
+        let number = self.forms;
+        let tool_id = params["toolCallId"].as_str();
+        let tool = tool_id.and_then(|id| self.tools.get(id));
+        let tool = tool.map(|one| one.tool.shown(&self.servers).name);
+        let name = match tool_id {
+            Some(tool) => format!("elicitation:{tool}:{number}"),
+            None => format!("elicitation:{number}"),
+        };
+        let questions = Value::from(form.questions.clone());
+        let request = Request {
+            id: name.clone(),
+            provider: ID.into(),
+            name: tool.unwrap_or_else(|| "Question".into()),
+            mcp: None,
+            kind: RequestKind::Question,
+            title: Some(form.title.clone()),
+            description: form.message.clone(),
+            input: Some(Map::from_iter([("questions".into(), questions)])),
+            detail: None,
+            suggestions: None,
+            actions: None,
+            metadata: None,
+        };
+        let about = About::Form(form);
+        self.asked.insert(name, Asked { id, about, turn });
         self.say(What::Asked(Box::new(request)));
         self.schedule(now);
     }
@@ -588,6 +640,15 @@ impl Conversation {
         let missing =
             || ProviderError(format!("No pending permission request with id '{request}'"));
         let asked = self.asked.get(request).ok_or_else(missing)?;
+        let options = match &asked.about {
+            About::Tool(options) => options,
+            About::Form(form) => {
+                let reply = form.reply(answer);
+                self.settle_with(request, reply, answer.clone());
+                self.schedule(now);
+                return Ok(());
+            }
+        };
         let (action, yes) = match answer {
             Answer::Allow {
                 selected_action_id, ..
@@ -598,7 +659,7 @@ impl Conversation {
         };
         let option = match action {
             Some(action) => {
-                let option = chosen(&asked.options, answer);
+                let option = chosen(options, answer);
                 let behavior = if yes { "allow" } else { "deny" };
                 Some(option.ok_or_else(|| {
                     ProviderError(format!(
@@ -608,20 +669,29 @@ impl Conversation {
                 })?)
             }
             None => {
-                let option = list(&asked.options).find(|option| allows(option) == yes);
+                let option = list(options).find(|option| allows(option) == yes);
                 option.and_then(|option| option["optionId"].as_str().map(Into::into))
             }
         };
-        self.settle_request(request, option.as_deref(), answer.clone());
+        self.settle_with(request, selected(option.as_deref()), answer.clone());
         self.schedule(now);
         Ok(())
     }
 
-    fn settle_request(&mut self, request: &str, option: Option<&str>, answer: Answer) {
+    /// Nobody can answer the request any more.
+    fn take_back(&mut self, request: &str) {
+        let reply = match self.asked.get(request).map(|asked| &asked.about) {
+            Some(About::Form(_)) => form::canceled(),
+            _ => selected(None),
+        };
+        self.settle_with(request, reply, Answer::too_late("Resolved by provider"));
+    }
+
+    fn settle_with(&mut self, request: &str, reply: Value, answer: Answer) {
         let Some(asked) = self.asked.shift_remove(request) else {
             return;
         };
-        self.happened.answers.push((asked.id, selected(option)));
+        self.happened.answers.push((asked.id, reply));
         self.happened.events.push(Event {
             turn: asked.turn,
             what: What::Answered {
@@ -637,7 +707,7 @@ impl Conversation {
         let all = all.filter(|(_, asked)| turn.is_none_or(|turn| asked.turn == turn));
         let all: Vec<_> = all.map(|(request, _)| request.clone()).collect();
         for request in all {
-            self.settle_request(&request, None, taken_back());
+            self.take_back(&request);
         }
     }
 
@@ -887,10 +957,6 @@ impl Conversation {
 
 fn request_id(tool: &str) -> String {
     format!("permission:{tool}")
-}
-
-fn taken_back() -> Answer {
-    Answer::too_late("Resolved by provider")
 }
 
 fn list(value: &Value) -> impl Iterator<Item = &Value> {

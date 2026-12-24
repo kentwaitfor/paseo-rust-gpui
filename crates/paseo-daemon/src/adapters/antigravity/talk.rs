@@ -358,6 +358,9 @@ impl Talk {
             Incoming::Request { id, method, params } if method == "session/request_permission" => {
                 lock(&self.conversation).ask(id, &params, now);
             }
+            Incoming::Request { id, method, params } if method == "elicitation/create" => {
+                lock(&self.conversation).ask_form(id, &params, now);
+            }
             Incoming::Request { id, method, .. } => {
                 self.server.answer(&id, Err(Refused::Unknown(method)));
             }

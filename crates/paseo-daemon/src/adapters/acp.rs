@@ -3,6 +3,7 @@
 
 mod commands;
 mod conversation;
+pub mod form;
 pub mod offer;
 pub mod requests;
 pub mod server;

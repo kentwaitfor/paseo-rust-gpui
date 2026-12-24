@@ -451,3 +451,74 @@ fn full_access_ends_when_the_agent_changes_the_mode() {
     assert_eq!(mode("plan"), "plan");
     assert_eq!(mode("default"), "default");
 }
+
+fn a_form(session: &str) -> Value {
+    json!({
+        "sessionId": session, "mode": "form", "message": "Which one?", "toolCallId": "a",
+        "requestedSchema": {
+            "type": "object",
+            "properties": { "q": { "type": "string", "title": "Pick", "enum": ["A", "B"] } },
+        },
+    })
+}
+
+#[test]
+fn a_form_is_a_question_for_the_user() {
+    let mut told = Told::new();
+    // Full access is about tools, not about questions.
+    told.conversation.allow_all(true);
+    told.runs("a", json!({}));
+    told.conversation.take();
+    told.conversation
+        .ask_form(json!("f"), &a_form("s"), told.now);
+    let happened = told.conversation.take();
+    assert_eq!(happened.answers, []);
+    let What::Asked(request) = &happened.events[0].what else {
+        panic!("{happened:?}");
+    };
+    assert_eq!(request.id, "elicitation:a:1");
+    assert_eq!(
+        (request.kind, &*request.name),
+        (RequestKind::Question, "run_command")
+    );
+    assert_eq!(request.title.as_deref(), Some("Pick"));
+    assert_eq!(request.description.as_deref(), Some("Which one?"));
+    // The end of the tool does not end the question.
+    told.ran("a");
+    assert_eq!(told.conversation.take().answers, []);
+
+    let input = json!({ "answers": { "Question": "B" } });
+    let answer = Answer::Allow {
+        selected_action_id: None,
+        updated_input: input.as_object().cloned(),
+        updated_permissions: None,
+    };
+    let answered = told
+        .conversation
+        .answer("elicitation:a:1", &answer, told.now);
+    answered.unwrap();
+    let reply = json!({ "action": "accept", "content": { "q": "B" } });
+    assert_eq!(told.conversation.take().answers, [(json!("f"), reply)]);
+}
+
+#[test]
+fn a_form_that_nobody_can_answer_is_refused() {
+    let mut told = Told::new();
+    let ask = |told: &mut Told, params: &Value| {
+        told.conversation.ask_form(json!("f"), params, told.now);
+        let mut answers = told.conversation.take().answers;
+        answers.pop().map(|(_, answer)| answer)
+    };
+    let other = json!({ "sessionId": "s", "mode": "url" });
+    assert_eq!(ask(&mut told, &a_form("other")), Some(form::declined()));
+    assert_eq!(ask(&mut told, &other), Some(form::declined()));
+    assert_eq!(ask(&mut told, &a_form("s")), None);
+    // It ends with its turn.
+    told.answers(1, "end_turn");
+    let answers = told.conversation.take().answers;
+    assert_eq!(answers, [(json!("f"), form::canceled())]);
+    assert_eq!(ask(&mut told, &a_form("s")), Some(form::declined()));
+    told.conversation.begin("2", 2);
+    told.conversation.stop();
+    assert_eq!(ask(&mut told, &a_form("s")), Some(form::canceled()));
+}
