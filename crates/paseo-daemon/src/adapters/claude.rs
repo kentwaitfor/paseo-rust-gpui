@@ -44,10 +44,11 @@ use self::helper::{Helper, Incoming};
 use self::instructions::Instructions;
 use self::requests::Ask;
 use self::setup::Version;
+use super::installed::{self, Printed};
 use super::program::{self, Launch};
 use crate::providers::{
-    Changed, Event, Handle, Levels, Opened, Opening, Past, Provider, ProviderError, Search,
-    THINKING_LATER,
+    Changed, Event, Handle, Installation, Levels, Opened, Opening, Pages, Past, Provider,
+    ProviderError, Search, THINKING_LATER,
 };
 
 /// How long Claude Code has to stop something in the background.
@@ -56,6 +57,10 @@ const WORK_STOP_LIMIT: Duration = Duration::from_secs(15);
 const STOPPED: &str = "stopped";
 pub const ID: &str = "claude";
 const NAME: &str = "Claude Code";
+const PAGES: Pages = Pages {
+    install: "https://code.claude.com/docs/en/setup#install-claude-code",
+    update: Some("https://code.claude.com/docs/en/setup#update-claude-code"),
+};
 
 const CAPABILITIES: Capabilities = Capabilities {
     streaming: true,
@@ -119,6 +124,18 @@ impl Provider for Claude {
 
     fn offers_same_everywhere(&self) -> bool {
         true
+    }
+
+    fn pages(&self) -> Option<Pages> {
+        Some(PAGES)
+    }
+
+    fn inspect(&self) -> BoxFuture<'_, Result<Installation, ProviderError>> {
+        Box::pin(self.look())
+    }
+
+    fn report(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async { Some(installed::report(NAME, "claude", &self.launch).await) })
     }
 
     fn check(&self, options: &Map<String, Value>) -> Result<(), ProviderError> {
@@ -206,6 +223,18 @@ impl Installed {
 }
 
 impl Claude {
+    async fn look(&self) -> Result<Installation, ProviderError> {
+        if self.launch.find().is_none() {
+            return Ok(Installation::Missing);
+        }
+        let printed = installed::ask(&self.launch, &["--version"]).await;
+        let Printed { stdout, stderr } =
+            printed.map_err(|failure| ProviderError(failure.message))?;
+        let version = Version::of_claude_itself(&format!("{stdout}\n{stderr}"));
+        let version = version.map(|version| version.to_string());
+        Ok(Installation::Present { version })
+    }
+
     /// Looks at what Claude Code saved, which can take a while.
     async fn in_files<T: Send + 'static>(
         &self,

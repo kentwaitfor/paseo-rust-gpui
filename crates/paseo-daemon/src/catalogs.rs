@@ -299,6 +299,21 @@ impl Catalogs {
         ended(waits).await;
     }
 
+    /// Asks one provider again for what belongs to no folder.
+    pub async fn ask_again(self: &Arc<Self>, id: &str) -> Option<Offered> {
+        let ids = [id.to_owned()];
+        let waits = {
+            let mut state = self.state();
+            state.note_time(&ids);
+            self.ask(&mut state, &None, &ids, Some(Again::User), false)
+        };
+        ended(waits).await;
+        let mut state = self.state();
+        let mut told = state.place(&None).told.iter();
+        told.find(|entry| entry.provider == id)
+            .map(|entry| entry.offered.clone())
+    }
+
     async fn refresh_everywhere(self: &Arc<Self>, ids: &[String], again: Again) {
         let waits = {
             let mut state = self.state();

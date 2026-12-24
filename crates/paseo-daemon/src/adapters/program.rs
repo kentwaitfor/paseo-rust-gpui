@@ -33,7 +33,9 @@ const FOREIGN: [&str; 8] = [
 /// How to start a provider's program: as usual, or as the user's settings say.
 #[derive(Debug, Clone, Default)]
 pub struct Launch {
-    program: String,
+    pub program: String,
+    /// Whether the user chose the program.
+    pub is_chosen: bool,
     /// Before the arguments that the daemon adds.
     pub arguments: Vec<String>,
     pub environment: BTreeMap<String, String>,
@@ -61,8 +63,9 @@ impl Launch {
         mut environment: BTreeMap<String, String>,
     ) -> Self {
         environment.retain(|name, _| !FOREIGN.contains(&name.as_str()));
-        let mut chosen = chosen.into_iter().flatten();
+        let mut chosen = chosen.into_iter().flatten().peekable();
         Self {
+            is_chosen: chosen.peek().is_some(),
             program: chosen.next().unwrap_or_else(|| usual.into()),
             arguments: chosen.collect(),
             environment,
@@ -71,15 +74,32 @@ impl Launch {
 
     /// The program's whole path. `None` if it is not installed.
     pub fn find(&self) -> Option<PathBuf> {
-        let can_run = |program: &PathBuf| {
-            program.is_file() && rustix::fs::access(program, rustix::fs::Access::EXEC_OK).is_ok()
-        };
         if self.program.contains('/') {
             return Some(PathBuf::from(&self.program)).filter(can_run);
         }
+        self.find_all().next()
+    }
+
+    /// All programs with this name that a shell could find.
+    pub fn find_all(&self) -> impl Iterator<Item = PathBuf> {
         let folders = std::env::var_os("PATH").unwrap_or_default();
-        let mut programs = std::env::split_paths(&folders).map(|folder| folder.join(&self.program));
-        programs.find(can_run)
+        let folders: Vec<_> = std::env::split_paths(&folders).collect();
+        let programs = folders.into_iter().map(|folder| folder.join(&self.program));
+        programs.filter(can_run)
+    }
+
+    /// The program as it is started.
+    pub fn path(&self) -> String {
+        let found = self.find();
+        found.map_or_else(|| self.program.clone(), |path| path.display().to_string())
+    }
+
+    /// The same without what the user's settings add to the environment.
+    pub fn without_environment(&self) -> Self {
+        Self {
+            environment: BTreeMap::new(),
+            ..self.clone()
+        }
     }
 
     pub fn command(&self) -> Command {
@@ -97,6 +117,10 @@ impl Launch {
         let own = self.environment.get(name).map(OsString::from);
         own.or_else(|| std::env::var_os(name))
     }
+}
+
+fn can_run(program: &PathBuf) -> bool {
+    program.is_file() && rustix::fs::access(program, rustix::fs::Access::EXEC_OK).is_ok()
 }
 
 /// A program without the daemon's own variables.

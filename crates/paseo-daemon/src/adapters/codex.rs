@@ -35,10 +35,11 @@ pub use self::options::rename_speed;
 use self::server::{Incoming, Server, TURN_LIMIT};
 use self::setup::{Defaults, Offer, Preset, Version, some_choice};
 use super::child::{Refusal, lock};
+use super::installed;
 use super::program::Launch;
 use crate::providers::{
-    Changed, Event, Handle, Opened, Opening, Past, Provider, ProviderError, Search, THINKING_LATER,
-    What,
+    Changed, Event, Handle, Installation, Opened, Opening, Pages, Past, Provider, ProviderError,
+    Search, THINKING_LATER, What,
 };
 
 pub const ID: &str = "codex";
@@ -63,6 +64,11 @@ const CAPABILITIES: Capabilities = Capabilities {
     rewind_files: false,
     rewind_both: false,
     added_instructions: Some(true),
+};
+
+const PAGES: Pages = Pages {
+    install: "https://developers.openai.com/codex/cli",
+    update: Some("https://developers.openai.com/codex/cli"),
 };
 
 pub struct Codex {
@@ -94,6 +100,18 @@ impl Provider for Codex {
 
     fn offers_same_everywhere(&self) -> bool {
         true
+    }
+
+    fn pages(&self) -> Option<Pages> {
+        Some(PAGES)
+    }
+
+    fn inspect(&self) -> BoxFuture<'_, Result<Installation, ProviderError>> {
+        Box::pin(self.look())
+    }
+
+    fn report(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async { Some(installed::report("Codex", "codex", &self.launch).await) })
     }
 
     fn check(&self, options: &Map<String, Value>) -> Result<(), ProviderError> {
@@ -243,6 +261,21 @@ struct Installed {
 }
 
 impl Codex {
+    async fn look(&self) -> Result<Installation, ProviderError> {
+        if self.launch.find().is_none() {
+            return Ok(Installation::Missing);
+        }
+        let printed = installed::version(&self.launch).await;
+        let printed = printed.map_err(|failure| ProviderError(failure.message))?;
+        let line = printed.lines().next().unwrap_or_default().trim();
+        let version = match line.split_once(char::is_whitespace) {
+            Some((name, version)) if name.eq_ignore_ascii_case("codex-cli") => version.trim(),
+            _ => line,
+        };
+        let version = Some(version.to_owned()).filter(|version| !version.is_empty());
+        Ok(Installation::Present { version })
+    }
+
     /// `None` if Codex is not installed.
     async fn version(&self) -> Result<Option<Installed>, ProviderError> {
         let printed = self.launch.command().arg("--version").output();

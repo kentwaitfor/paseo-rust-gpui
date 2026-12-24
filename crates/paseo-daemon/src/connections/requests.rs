@@ -170,6 +170,12 @@ pub async fn answer(daemon: &Arc<Daemon>, request: Request, text: &str, outbox: 
         Request::RefreshProvidersSnapshotRequest(request) => {
             Ok(provider_requests::refresh(daemon, *request).await)
         }
+        Request::ProviderInstallationInspectRequest(request) => {
+            Ok(provider_requests::inspect(daemon, *request).await)
+        }
+        Request::ProviderDiagnosticRequest(request) => {
+            Ok(provider_requests::report(daemon, *request).await)
+        }
         Request::AgentTimelineListPromptsRequest(request) => {
             Ok(agent_requests::prompts(daemon, *request, outbox.form.rewinds).await)
         }
