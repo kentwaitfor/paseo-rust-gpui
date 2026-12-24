@@ -310,6 +310,23 @@ impl Outbox {
         self.wanted().creations.push((subscription, kind, key));
     }
 
+    /// How many subscriptions the client has, and to how many kinds of things.
+    pub fn followed(&self) -> (usize, usize) {
+        let wanted = self.wanted();
+        let kinds = [
+            wanted.agents.len(),
+            wanted.timelines.len(),
+            wanted.workspaces.len(),
+            wanted.queues.len(),
+            wanted.events.len(),
+            wanted.creations.len(),
+            wanted.clients.len(),
+            wanted.files.len(),
+        ];
+        let used = kinds.iter().filter(|count| **count > 0);
+        (kinds.iter().sum(), used.count())
+    }
+
     pub fn follow_clients(&self, subscription: String, programs: bool) {
         self.wanted().clients.push((subscription, programs));
     }

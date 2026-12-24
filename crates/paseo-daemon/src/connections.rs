@@ -6,6 +6,7 @@ mod creations;
 mod describe;
 mod describe_agent;
 mod describe_client;
+mod diagnostics;
 mod file_requests;
 mod frames;
 mod guard;

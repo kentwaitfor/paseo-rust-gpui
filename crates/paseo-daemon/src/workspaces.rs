@@ -450,6 +450,19 @@ impl Directory {
         hidden.map(|one| one.workspace_id.clone()).collect()
     }
 
+    /// How many projects and workspaces are not archived, and how many there are in all.
+    pub async fn counts(&self) -> ((usize, usize), (usize, usize)) {
+        let known = self.known.lock().await;
+        let projects = known.projects.iter();
+        let active = projects.filter(|project| project.archived_at.is_none());
+        let workspaces = known.workspaces.iter();
+        let in_use = workspaces.filter(|workspace| workspace.archived_at.is_none());
+        (
+            (active.count(), known.projects.len()),
+            (in_use.count(), known.workspaces.len()),
+        )
+    }
+
     /// Every project that is not archived.
     pub async fn projects(&self) -> Vec<Project> {
         let known = self.known.lock().await;
