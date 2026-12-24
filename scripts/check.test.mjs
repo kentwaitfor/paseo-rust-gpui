@@ -15,6 +15,10 @@ test("documents need no other check", () => {
   assert.deepEqual(names(["docs/port-plan.md", "README.md", "parity/README.md"]), []);
 });
 
+test("a decision record is checked for its form", () => {
+  assert.deepEqual(names(["docs/adr/2026-12-24-keep-it-simple.md"]), ["decisions"]);
+});
+
 test("saved pictures and speed results need no other check", () => {
   assert.deepEqual(names(["parity/screens/a.png", "parity/speed/a.json"]), []);
 });

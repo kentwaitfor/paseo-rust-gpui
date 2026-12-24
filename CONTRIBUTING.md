@@ -24,6 +24,8 @@ These need the maintainer's agreement in the issue before you change them:
 - `.github` and `scripts`
 - new dependencies
 
+A lasting choice about how the port is built also gets [a decision record](docs/adr/README.md).
+
 ## Before you open a pull request
 
 ```sh
@@ -57,7 +59,7 @@ that fails without it.
 ## Work done with AI
 
 It is welcome. You are responsible for it: read all of it, run the checks, and be able to explain it. Coding
-agents should read [AGENTS.md](AGENTS.md).
+agents should read [AGENTS.md](AGENTS.md), which also names the skills they should use here.
 
 ## License
 
