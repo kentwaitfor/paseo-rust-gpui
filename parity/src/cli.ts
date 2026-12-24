@@ -2,6 +2,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { unexplained } from "./allowances.ts";
 import { compare, describe } from "./compare.ts";
 import { captureFolder, type DaemonProgram, originalDaemon } from "./daemon.ts";
 import { normalize, type Normalized } from "./normalize.ts";
@@ -38,9 +39,11 @@ async function capture(scenario: Scenario): Promise<string | undefined> {
 }
 
 async function check(program: DaemonProgram, scenario: Scenario): Promise<string | undefined> {
-  const file = path.join(CAPTURES, scenario.name, "expected.json");
-  const expected = JSON.parse(await readFile(file, "utf8")) as Normalized;
-  const differences = compare(expected, normalize(await record(program, scenario, "check")));
+  const saved = async (folder: string) =>
+    JSON.parse(await readFile(path.join(folder, scenario.name, "expected.json"), "utf8")) as Normalized;
+  const other = captureFolder(process.platform === "darwin" ? "linux" : "darwin");
+  const got = normalize(await record(program, scenario, "check"));
+  const differences = unexplained(await saved(CAPTURES), got, await saved(other));
   if (differences.length === 0) return undefined;
   return `${differences.length} differences\n${describe(differences)}`;
 }

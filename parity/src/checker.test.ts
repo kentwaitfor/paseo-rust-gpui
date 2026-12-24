@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { unexplained } from "./allowances.ts";
 import { compare, describe } from "./compare.ts";
 import { captureFolder } from "./daemon.ts";
 import { type Frame, innerMessage, isObject } from "./frames.ts";
@@ -160,4 +161,67 @@ test("every masked field is one the recordings need", () => {
   for (const name of names) visit(load<Recording>(name, "recording-1.json"), "");
   const unused = MASK_RULES.flatMap((rule) => rule.fields.map((field) => `${rule.name} ${field}`));
   assert.deepEqual(unused.filter((entry) => !seen.has(entry)), []);
+});
+
+/** What a check of this scenario on `system` reports once `change` was made to its recording. */
+function reported(system: "linux" | "darwin", scenario: string, change: (frames: Frame[]) => void): string[] {
+  const at = (platform: NodeJS.Platform) => path.join(path.basename(captureFolder(platform)), scenario);
+  const recording = load<Recording>(at(system), "recording-1.json");
+  change(recording.frames);
+  const [wanted, other] = [system, system === "linux" ? "darwin" : "linux"].map((platform) =>
+    load<Normalized>(at(platform as NodeJS.Platform), "expected.json"),
+  );
+  return unexplained(wanted!, normalize(recording), other!).map(({ where }) => where.split(".").at(-1)!);
+}
+
+test("allows another kind of machine, but only one that Paseo knows", () => {
+  const as = (kind: unknown) => (frames: Frame[]) => {
+    daemonMessages(frames, "status")[0]!.payload.machineKind = kind;
+  };
+  for (const system of ["linux", "darwin"] as const) {
+    assert.deepEqual(reported(system, "01-connect", as("cloud")), []);
+    assert.deepEqual(reported(system, "01-connect", as("toaster")), ["machineKind"]);
+    assert.deepEqual(reported(system, "01-connect", as(null)), ["machineKind"]);
+  }
+});
+
+test("allows Git details that the recording was too early for, but only the right ones", () => {
+  const git = {
+    currentBranch: "main",
+    remoteUrl: null,
+    isPaseoOwnedWorktree: false,
+    isDirty: false,
+    aheadBehind: null,
+    aheadOfOrigin: null,
+    behindOfOrigin: null,
+  };
+  const github = { featuresEnabled: false, pullRequest: null, error: null };
+  const listed = (frames: Frame[]) =>
+    daemonMessages(frames, "fetch_workspaces_response")[0]!.payload.entries as Record<string, unknown>[];
+  const repo = (frames: Frame[]) => listed(frames).find(({ projectKind }) => projectKind === "git")!;
+  const plain = (frames: Frame[]) => listed(frames).find(({ projectKind }) => projectKind !== "git")!;
+  const add = (gitRuntime: unknown, githubRuntime: unknown) => (frames: Frame[]) =>
+    void Object.assign(repo(frames), { gitRuntime, githubRuntime });
+  const { isDirty: _, ...incomplete } = git;
+
+  assert.deepEqual(reported("linux", "02-open-project", add(git, github)), []);
+  assert.deepEqual(reported("linux", "02-open-project", add({ ...git, isDirty: true }, github)), ["gitRuntime"]);
+  assert.deepEqual(reported("linux", "02-open-project", add(incomplete, github)), ["gitRuntime"]);
+  assert.deepEqual(reported("linux", "02-open-project", add(git, null)), ["githubRuntime"]);
+  // A folder without Git has none on either system.
+  const misplaced = (frames: Frame[]) => void Object.assign(plain(frames), { gitRuntime: git });
+  assert.deepEqual(reported("linux", "02-open-project", misplaced), ["gitRuntime"]);
+});
+
+test("still notices missing Git details wherever the recording has them", () => {
+  const drop = (value: unknown): void => {
+    if (Array.isArray(value)) value.forEach(drop);
+    if (!isObject(value)) return;
+    delete value.gitRuntime;
+    Object.values(value).forEach(drop);
+  };
+  const dropAll = (frames: Frame[]) => daemonMessages(frames).forEach(drop);
+  assert.deepEqual(reported("darwin", "02-open-project", dropAll), ["gitRuntime"]);
+  assert.equal(reported("darwin", "11-worktree", dropAll).length, 5);
+  assert.equal(reported("linux", "11-worktree", dropAll).length, 5);
 });

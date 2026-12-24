@@ -55,6 +55,8 @@ the machine it was taken on, so compare only with numbers from the same machine.
   up in the same places.
 - Messages about one agent, one terminal or one request must keep their order. Order between those
   groups is not compared, because the original itself varies there.
+- `src/allowances.ts` lets two differences pass, because the original has them on some machines: the kind of
+  machine, and Git details in a list of workspaces that the recording was too early for.
 - Streamed text and terminal output are joined first, because where they are cut depends on timing.
   Their timeline numbers are adjusted to match in `src/sequence.ts`. A missing piece still shows.
 
