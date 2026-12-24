@@ -72,6 +72,11 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
                 }
             }
         }
+        Request::ResumeAgentRequest(request) => {
+            let resumed = import_requests::resume(daemon, *request, outbox).await;
+            let frame = resumed.unwrap_or_else(|e| failed(text, "agent_resume_failed", e));
+            return outbox.frame(frame).await;
+        }
         Request::ImportAgentRequest(request) => {
             return import_requests::import(daemon, *request, outbox).await;
         }

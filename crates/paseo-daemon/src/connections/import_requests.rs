@@ -1,21 +1,22 @@
 //! Answers to requests about conversations that a provider has from before.
 
-use paseo_core::agents::{Agent, Earlier, Plan};
+use paseo_core::agents::{Agent, Config, Earlier, Plan, Session};
 use paseo_core::workspaces::Wishes;
 use paseo_protocol::{
-    FetchRecentProviderSessionsRequestMessage, FetchRecentProviderSessionsResponseMessage,
-    FetchRecentProviderSessionsResponseMessagePayload,
+    DaemonFrame, FetchRecentProviderSessionsRequestMessage,
+    FetchRecentProviderSessionsResponseMessage, FetchRecentProviderSessionsResponseMessagePayload,
     FetchRecentProviderSessionsResponseMessagePayloadProviderErrorsItem, ImportAgentRequestMessage,
-    RecentProviderSessionDescriptorPayload, SessionOutboundMessage,
+    RecentProviderSessionDescriptorPayload, ResumeAgentRequestMessage, SessionOutboundMessage,
 };
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use super::agent_requests::options;
 use super::outbox::Outbox;
 use super::server_info::status;
 use super::{Daemon, describe_agent};
 use crate::adapters::files::same_folder;
-use crate::agents::AgentError;
+use crate::agents::{AgentError, Resumption};
 use crate::workspaces::OpenError;
 
 /// Entries in a list when the client does not say.
@@ -101,6 +102,66 @@ enum ImportError {
     Workspace(#[from] OpenError),
 }
 
+/// Makes an agent that goes on with a conversation of another one, and says how that went.
+pub async fn resume(
+    daemon: &Daemon,
+    request: ResumeAgentRequestMessage,
+    outbox: &Outbox,
+) -> Result<DaemonFrame, String> {
+    let Some(handle) = request.handle else {
+        let error = "Unable to resume agent: missing persistence handle";
+        outbox.log(error).await;
+        return Err(error.into());
+    };
+    let metadata = handle.metadata.unwrap_or_default().into_iter().collect();
+    let session = Session {
+        id: handle.session_id,
+        native_handle: handle.native_handle.map(Value::from),
+        metadata,
+        ..Session::default()
+    };
+    let mut asked = Resumption {
+        provider: handle.provider,
+        session,
+        cwd: None,
+        title: None,
+        config: Config::default(),
+    };
+    if let Some(wanted) = request.overrides {
+        asked.cwd = wanted.cwd;
+        asked.title = wanted.title.flatten();
+        asked.config = Config {
+            model: wanted.model,
+            mode: wanted.mode_id,
+            thinking: wanted.thinking_option_id,
+            provider_options: options(wanted.feature_values, wanted.provider_options),
+        };
+    }
+    match daemon.agents.resume(asked).await {
+        Ok((agent, rows)) => {
+            let mut fields = Map::from_iter([("requestId".into(), request.request_id.into())]);
+            fields.extend(resumed(agent, rows).map(|(name, value)| (name.into(), value)));
+            Ok(status("agent_resumed", fields))
+        }
+        Err(error) => {
+            let error = error.to_string();
+            outbox
+                .log(&format!("Failed to resume agent: {error}"))
+                .await;
+            Err(error)
+        }
+    }
+}
+
+fn resumed(agent: Agent, rows: usize) -> [(&'static str, Value); 3] {
+    let shown = serde_json::to_value(describe_agent::agent(&agent));
+    [
+        ("agentId", agent.id.into()),
+        ("timelineSize", rows.into()),
+        ("agent", shown.unwrap_or_default()),
+    ]
+}
+
 /// Makes an agent of a conversation, and says how that went.
 pub async fn import(daemon: &Daemon, request: ImportAgentRequestMessage, outbox: &Outbox) {
     let request_id = Value::from(request.request_id.as_str());
@@ -112,12 +173,7 @@ pub async fn import(daemon: &Daemon, request: ImportAgentRequestMessage, outbox:
     };
     match make(daemon, request).await {
         Ok((agent, rows)) => {
-            let shown = serde_json::to_value(describe_agent::agent(&agent));
-            let fields = vec![
-                ("agentId", agent.id.into()),
-                ("timelineSize", rows.into()),
-                ("agent", shown.unwrap_or_default()),
-            ];
+            let fields = resumed(agent, rows).into();
             outbox.frame(answer("agent_resumed", fields)).await;
         }
         Err(error) => {

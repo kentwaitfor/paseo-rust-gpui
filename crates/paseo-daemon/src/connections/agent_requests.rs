@@ -646,7 +646,7 @@ pub fn attachments(attached: Vec<Value>) -> Option<Vec<AgentAttachment>> {
 
 /// Older clients name some of the options in another field. What `own` says about the same option
 /// wins.
-fn options(
+pub fn options(
     older: Option<IndexMap<String, Value>>,
     own: Option<IndexMap<String, Value>>,
 ) -> Option<Map<String, Value>> {

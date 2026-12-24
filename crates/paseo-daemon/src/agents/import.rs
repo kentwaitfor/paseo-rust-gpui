@@ -1,15 +1,19 @@
 //! Goes on with conversations that a provider has from before.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use futures_util::future::join_all;
-use paseo_core::agents::{Earlier, Visibility, title_from};
+use paseo_core::agents::{Config, Earlier, Session, Visibility, title_from};
 use paseo_core::timeline::Item;
+use serde_json::{Map, Value};
 use tokio::sync::MutexGuard;
+use uuid::Uuid;
 
+use super::live::Live;
 use super::{Agent, AgentError, Agents, Plan, check_folder, now};
 use crate::adapters::files::same_folder;
-use crate::providers::{Past, Search};
+use crate::providers::{Past, Provider, Search};
 
 /// How many conversations to look at for a search.
 const SEARCHED: usize = 500;
@@ -25,6 +29,10 @@ pub struct Found {
     pub errors: Vec<(String, String)>,
 }
 
+fn saved_options(metadata: &Map<String, Value>) -> Option<Map<String, Value>> {
+    metadata.get("providerOptions")?.as_object().cloned()
+}
+
 /// A conversation that is about to become an agent. Nobody else can import one until this is
 /// used or dropped.
 pub struct Import<'a> {
@@ -37,7 +45,97 @@ pub struct Import<'a> {
     _importing: MutexGuard<'a, ()>,
 }
 
+/// A conversation that a client got from an agent, to go on with it in a new one.
+pub struct Resumption {
+    pub provider: String,
+    pub session: Session,
+    /// What the client wants to be different now.
+    pub cwd: Option<String>,
+    pub title: Option<String>,
+    pub config: Config,
+}
+
 impl Agents {
+    /// Makes an agent that goes on with a conversation, also if another agent has it. That one
+    /// comes back if it is archived. Returns the new one with the number of its rows.
+    pub async fn resume(&self, asked: Resumption) -> Result<(Agent, usize), AgentError> {
+        let known = self.provider(&asked.provider)?;
+        let live: Vec<_> = self.live.read().await.values().cloned().collect();
+        let mut owner: Option<(Arc<Live>, Agent)> = None;
+        for live in live {
+            let agent = live.state.lock().await.agent.clone();
+            let handle = agent.session.native_handle.as_ref().and_then(Value::as_str);
+            let same = [Some(&*agent.session.id), handle].contains(&Some(&*asked.session.id));
+            let newer = |(_, other): &(_, Agent)| agent.updated_at > other.updated_at;
+            if same && agent.provider == asked.provider && owner.as_ref().is_none_or(newer) {
+                owner = Some((live, agent));
+            }
+        }
+        if let Some((live, _)) = &owner {
+            live.unarchive().await?;
+        }
+        let made = self.take_over(known, asked, owner.as_ref().map(|(_, agent)| agent));
+        let made = made.await;
+        if made.is_err()
+            && let Some((live, agent)) = &owner
+            && let Some(since) = &agent.archived_at
+        {
+            live.archive(since).await;
+        }
+        made
+    }
+
+    async fn take_over(
+        &self,
+        provider: &Arc<dyn Provider>,
+        asked: Resumption,
+        owner: Option<&Agent>,
+    ) -> Result<(Agent, usize), AgentError> {
+        let saved = |name: &str| asked.session.metadata.get(name).and_then(Value::as_str);
+        let saved = |name: &str| saved(name).map(str::to_owned);
+        let before = owner.map(|agent| agent.config.clone()).unwrap_or_default();
+        let mode = owner.and_then(|agent| agent.session.mode.clone());
+        let options = saved_options(&asked.session.metadata);
+        let config = Config {
+            model: asked
+                .config
+                .model
+                .or(before.model)
+                .or_else(|| saved("model")),
+            mode: (asked.config.mode.or(mode).or(before.mode)).or_else(|| saved("modeId")),
+            thinking: (asked.config.thinking.or(before.thinking))
+                .or_else(|| saved("thinkingOptionId")),
+            provider_options: (asked.config.provider_options.or(before.provider_options))
+                .or(options),
+        };
+        let cwd = asked.cwd.or_else(|| owner.map(|agent| agent.cwd.clone()));
+        let cwd = cwd.or_else(|| saved("cwd")).unwrap_or_default();
+        check_folder(&cwd).await?;
+        let past = provider.past(&asked.session.id, &cwd).await?;
+        let now = now();
+        let rows = past.map(|past| past.rows).unwrap_or_default().into_iter();
+        let rows = rows.map(|row| (row.item, row.at.unwrap_or_else(|| now.clone())));
+        let plan = Plan {
+            id: Uuid::new_v4().to_string(),
+            provider: asked.provider,
+            workspace_id: owner.and_then(|agent| agent.workspace_id.clone()),
+            title: asked.title.or_else(|| saved("title")),
+            visibility: match owner.map(|agent| agent.visibility) {
+                Some(Visibility::Internal) => Visibility::Internal,
+                _ => Visibility::Shown,
+            },
+            cwd,
+            config,
+            ..Plan::default()
+        };
+        let live = self
+            .open(plan, Some((asked.session, rows.collect())))
+            .await?;
+        let mut state = live.state.lock().await;
+        let rows = state.history()?.entries().len();
+        Ok((state.agent.clone(), rows))
+    }
+
     /// The conversations of these providers, or of all, that no agent has yet.
     pub async fn earlier(
         &self,
@@ -179,7 +277,7 @@ impl Agents {
         if let Some(title) = import.past.title {
             metadata.insert("title".into(), title.into());
         }
-        let session = paseo_core::agents::Session {
+        let session = Session {
             native_handle: Some(import.session.as_str().into()),
             id: import.session,
             metadata,
