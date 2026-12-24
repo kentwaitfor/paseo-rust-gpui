@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use paseo_core::agents::{Reach, Visibility};
+use paseo_core::agents::{Reach, Status, Visibility};
 use paseo_core::copies::{Tracked, Update, Whole};
 use paseo_core::workspaces::ProjectKind;
 use paseo_protocol::{
@@ -656,7 +656,9 @@ async fn timelines(
             let current = daemon.agents.look(&id, |agent, history| {
                 let last = number(history.next_seq() - 1);
                 let current = (&cursor.epoch, cursor.seq) == (&history.epoch, last);
-                current.then(|| describe_agent::agent(agent))
+                // As in Paseo, a closed agent is not compared, so the client reads it again.
+                let open = agent.status() != Status::Closed;
+                (open && current).then(|| describe_agent::agent(agent))
             });
             let freshness = match current.await {
                 Ok(Some(agent)) => {
@@ -1002,12 +1004,17 @@ pub(super) mod tests {
         }
         let ask = json!({ "type": "agent.timeline.set_subscription.request", "requestId": "r",
             "agentIds": ["b", "a"], "cursors": cursors });
-        let answer = Client::new(&daemon).ask(&daemon, ask).await;
+        let answer = Client::new(&daemon).ask(&daemon, ask.clone()).await;
         assert_eq!(
             answer["timelines"],
             json!({ "a": "current", "b": "behind" })
         );
         assert!(answer["agents"].get("a").is_some() && answer["agents"].get("b").is_none());
+
+        daemon.agents.close().await;
+        let answer = Client::new(&daemon).ask(&daemon, ask).await;
+        assert_eq!(answer["timelines"]["a"], "behind");
+        assert_eq!(answer["agents"], json!({}));
     }
 
     #[tokio::test(flavor = "multi_thread")]
