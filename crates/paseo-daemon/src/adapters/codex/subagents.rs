@@ -47,17 +47,25 @@ struct Card {
 
 /// The helper that made a call.
 #[derive(Clone)]
-struct Maker {
-    card: String,
-    thread: String,
+pub struct Maker {
+    pub card: String,
+    pub thread: String,
 }
 
 /// What a finished call says about a helper.
-struct Outcome {
-    thread: String,
-    status: ToolStatus,
+pub struct Outcome {
+    pub thread: String,
+    pub status: ToolStatus,
     /// The helper only ended, which does not change how its work went.
     keeps_end: bool,
+}
+
+impl Outcome {
+    /// Whether it counts for a helper whose status was `before`.
+    pub fn changes(&self, before: ToolStatus) -> bool {
+        let stays = self.keeps_end || self.status == ToolStatus::Running;
+        self.status != before && !(is_over(before) && stays)
+    }
 }
 
 impl Subagents {
@@ -229,22 +237,10 @@ impl Subagents {
         let Some(id) = text(&item["id"]) else {
             return vec![];
         };
-        if !self.asked.insert((thread.into(), id.clone())) {
+        if !self.asked.insert((thread.into(), id)) {
             return vec![];
         }
-        let parts = item["content"].as_array().into_iter().flatten();
-        let parts = parts.filter(|part| part["type"] == "text");
-        let parts: Vec<_> = parts.filter_map(|part| part["text"].as_str()).collect();
-        let client = ["clientId", "client_id", "clientUserMessageId"];
-        let client = client.iter().map(|name| &item[*name]);
-        let client = client.into_iter().find(|id| !id.is_null());
-        let message = Item::UserMessage {
-            text: parts.join("\n"),
-            message_id: Some(id),
-            client_message_id: client.and_then(text),
-            images: vec![],
-        };
-        let mut news = vec![said(thread, message)];
+        let mut news = vec![said(thread, asked(item))];
         news.extend(self.works(card));
         news
     }
@@ -260,21 +256,13 @@ impl Subagents {
     fn follow(&mut self, item: &Value) -> (bool, Vec<What>) {
         if let Some((threads, outcomes)) = outcomes(item) {
             let mut news = vec![];
-            for Outcome {
-                thread,
-                status,
-                keeps_end,
-            } in outcomes
-            {
-                let Some(id) = self.owners.get(&thread).cloned() else {
+            for outcome in outcomes {
+                let Some(id) = self.owners.get(&outcome.thread).cloned() else {
                     continue;
                 };
-                let Some(before) = self.cards.get(&id).map(|card| card.call.status) else {
-                    continue;
-                };
-                let stays = keeps_end || status == ToolStatus::Running;
-                if status != before && !(is_over(before) && stays) {
-                    news.extend(self.changed(&id, Some(status), None));
+                let before = self.cards.get(&id).map(|card| card.call.status);
+                if before.is_some_and(|before| outcome.changes(before)) {
+                    news.extend(self.changed(&id, Some(outcome.status), None));
                 }
             }
             // If its start has a card, its end belongs there too.
@@ -320,6 +308,30 @@ impl Subagents {
         if !is_about_helpers(item) {
             return (vec![], vec![]);
         }
+        let mut threads = spawned(item);
+        threads.retain(|thread| *thread != self.root);
+        let threads: Vec<_> = threads.into_iter().collect();
+        self.enter(call, threads.iter().cloned(), maker);
+        let mut news = vec![];
+        if let Some(card) = self.cards.get_mut(&call.call_id) {
+            if activity(item).is_some() {
+                card.told_by.extend(text(&item["id"]));
+            }
+            let own = threads
+                .iter()
+                .filter(|thread| card.threads.contains(*thread));
+            news.extend(own.map(|thread| card.describe(thread)));
+        }
+        (threads, news)
+    }
+
+    /// Notes a card and the threads that belong to it. A thread stays with its first card.
+    pub fn enter(
+        &mut self,
+        call: &ToolCall,
+        threads: impl IntoIterator<Item = String>,
+        maker: Option<Maker>,
+    ) {
         let id = &call.call_id;
         let card = self.cards.entry(id.clone()).or_insert_with(|| Card {
             call: call.clone(),
@@ -331,20 +343,41 @@ impl Subagents {
         if card.maker.is_none() {
             card.maker = maker;
         }
-        if activity(item).is_some() {
-            card.told_by.extend(text(&item["id"]));
-        }
-        let mut threads = spawned(item);
-        threads.retain(|thread| *thread != self.root);
-        let mut news = vec![];
-        for thread in &threads {
+        for thread in threads {
             let owner = self.owners.entry(thread.clone()).or_insert(id.clone());
             if owner == id {
-                card.threads.insert(thread.clone());
-                news.push(card.describe(thread));
+                card.threads.insert(thread);
             }
         }
-        (threads.into_iter().collect(), news)
+    }
+
+    pub fn has(&self, card: &str, thread: &str) -> bool {
+        self.owners.get(thread).is_some_and(|owner| owner == card)
+    }
+
+    pub fn card(&self, id: &str) -> Option<&ToolCall> {
+        self.cards.get(id).map(|card| &card.call)
+    }
+
+    pub fn settle(&mut self, card: &str, status: ToolStatus) {
+        if let Some(card) = self.cards.get_mut(card) {
+            items::settle_helper(&mut card.call, status);
+        }
+    }
+
+    /// What is known about one of a card's helpers.
+    pub fn described(&self, card: &str, thread: &str) -> Option<Change> {
+        Some(self.cards.get(card)?.description(thread))
+    }
+
+    /// Adds the helpers from before the conversation was opened again.
+    pub fn remember(&mut self, earlier: Self) {
+        for (id, card) in earlier.cards {
+            self.cards.entry(id).or_insert(card);
+        }
+        for (thread, card) in earlier.owners {
+            self.owners.entry(thread).or_insert(card);
+        }
     }
 
     /// The helper does something, which does not wake up one that is over.
@@ -393,10 +426,14 @@ impl Subagents {
 
 impl Card {
     fn describe(&self, thread: &str) -> What {
+        What::Subagent(self.description(thread))
+    }
+
+    fn description(&self, thread: &str) -> Change {
         let detail = &self.call.detail;
         let title = detail["subAgentType"].as_str().unwrap_or("Codex subagent");
         let maker = self.maker.as_ref().map(|maker| maker.thread.clone());
-        What::Subagent(Change::Described(Box::new(Description {
+        Change::Described(Box::new(Description {
             id: thread.into(),
             title: Some(Some(title.into())),
             description: Some(detail["description"].as_str().map(str::to_owned)),
@@ -409,7 +446,7 @@ impl Card {
             tool_call_id: Some(Some(self.call.call_id.clone())),
             parent_subagent_id: Some(maker),
             ..Description::default()
-        })))
+        }))
     }
 }
 
@@ -430,11 +467,40 @@ fn is_about_helpers(item: &Value) -> bool {
 }
 
 /// The thread of the helper that an item tells about.
-fn activity(item: &Value) -> Option<&str> {
+pub fn activity(item: &Value) -> Option<&str> {
     let kinds = ["started", "interacted", "interrupted"];
     let kind = item["kind"].as_str()?;
     let thread = item["agentThreadId"].as_str()?;
     (item["type"] == "subAgentActivity" && kinds.contains(&kind)).then_some(thread)
+}
+
+/// The message in an item.
+pub fn asked(item: &Value) -> Item {
+    let parts = item["content"].as_array().into_iter().flatten();
+    let parts = parts.filter(|part| part["type"] == "text");
+    let parts: Vec<_> = parts.filter_map(|part| part["text"].as_str()).collect();
+    let client = ["clientId", "client_id", "clientUserMessageId"];
+    let client = client.iter().map(|name| &item[*name]);
+    let client = client.into_iter().find(|id| !id.is_null());
+    Item::UserMessage {
+        text: parts.join("\n"),
+        message_id: text(&item["id"]),
+        client_message_id: client.and_then(text),
+        images: vec![],
+    }
+}
+
+/// The threads that got another message from the agent.
+pub fn asked_again(item: &Value) -> IndexSet<String> {
+    let sent = item["type"] == "collabAgentToolCall"
+        && item["tool"] == "sendInput"
+        && item["status"] == "completed"
+        && item["error"].is_null();
+    if sent {
+        receivers(item)
+    } else {
+        IndexSet::new()
+    }
 }
 
 fn receivers(item: &Value) -> IndexSet<String> {
@@ -443,7 +509,7 @@ fn receivers(item: &Value) -> IndexSet<String> {
 }
 
 /// The threads that an item started.
-fn spawned(item: &Value) -> IndexSet<String> {
+pub fn spawned(item: &Value) -> IndexSet<String> {
     if let Some(thread) = activity(item) {
         let started = (item["kind"] == "started").then(|| thread.to_owned());
         return started.into_iter().collect();
@@ -457,7 +523,7 @@ fn spawned(item: &Value) -> IndexSet<String> {
 }
 
 /// If the agent waited for helpers or ended them: which ones, and how their work went.
-fn outcomes(item: &Value) -> Option<(IndexSet<String>, Vec<Outcome>)> {
+pub fn outcomes(item: &Value) -> Option<(IndexSet<String>, Vec<Outcome>)> {
     let tool = item["tool"].as_str()?;
     if item["type"] != "collabAgentToolCall" || !["wait", "closeAgent"].contains(&tool) {
         return None;

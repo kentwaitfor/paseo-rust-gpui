@@ -134,6 +134,10 @@ pub struct Past {
     pub title: Option<String>,
     /// See [`Session::metadata`].
     pub metadata: Map<String, Value>,
+    /// What it was used with, if the provider says so.
+    pub model: Option<String>,
+    pub thinking: Option<String>,
+    pub options: Map<String, Value>,
     pub rows: Vec<Row>,
     /// What is known about the helpers in it, in order.
     pub subagents: Vec<subagents::Change>,
@@ -264,6 +268,15 @@ pub trait Provider: Send + Sync {
         _cwd: &'a str,
     ) -> BoxFuture<'a, Result<Option<Past>, ProviderError>> {
         Box::pin(async { Ok(None) })
+    }
+
+    /// Reads what a conversation holds that was just opened again.
+    fn replay<'a>(
+        &'a self,
+        session: &'a str,
+        cwd: &'a str,
+    ) -> BoxFuture<'a, Result<Past, ProviderError>> {
+        Box::pin(async move { Ok(self.past(session, cwd).await?.unwrap_or_default()) })
     }
 
     /// Puts a closed conversation away in the provider's own lists, or brings it back.

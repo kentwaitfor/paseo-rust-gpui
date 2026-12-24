@@ -411,7 +411,7 @@ impl Agents {
     async fn open(
         &self,
         mut plan: Plan,
-        past: Option<(Session, Past)>,
+        past: Option<(Session, Option<Past>)>,
     ) -> Result<Arc<Live>, AgentError> {
         let provider = self.provider(&plan.provider)?;
         check_folder(&plan.cwd).await?;
@@ -462,6 +462,15 @@ impl Agents {
             events,
             handle,
         } = provider.open(opening).await?;
+        let past = match past {
+            // Read now, because only an open conversation is sure to be there.
+            Some(None) => {
+                let mut past = provider.replay(&session.id, &plan.cwd).await?;
+                past.rows = import::each_letter(past.rows);
+                Some(past)
+            }
+            past => past.flatten(),
+        };
         let mut agent = Agent::new(plan, session, &now());
         agent.options = provider.options(std::mem::take(&mut agent.options));
         let id = agent.id.clone();

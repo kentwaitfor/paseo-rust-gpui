@@ -194,6 +194,26 @@ pub struct Defaults {
     pub effort: Option<String>,
 }
 
+impl Defaults {
+    /// Fills what is not chosen from the user's settings, and then from what Codex offers.
+    pub async fn filled(mut self, server: &Server, models: &[Offered]) -> Self {
+        if self.model.is_none() || self.effort.is_none() {
+            let saved = defaults(server).await;
+            self.model = self.model.or(saved.model);
+            self.effort = self.effort.or(saved.effort);
+        }
+        let own = models
+            .iter()
+            .find(|offered| Some(&offered.id) == self.model.as_ref());
+        if let Some(offered) = own.or_else(|| default_model(models)) {
+            let effort = || some_choice(offered.default_reasoning_effort.as_deref());
+            self.effort = self.effort.or_else(effort);
+            self.model = self.model.or_else(|| Some(offered.id.clone()));
+        }
+        self
+    }
+}
+
 pub async fn defaults(server: &Server) -> Defaults {
     let saved = chosen(
         server.ask("getUserSavedConfig", json!({})).await,

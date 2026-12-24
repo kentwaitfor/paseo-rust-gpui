@@ -164,6 +164,7 @@ impl Provider for Claude {
                     title: transcripts::given_name(&file)?,
                     rows,
                     subagents,
+                    ..Past::default()
                 })
             };
             read().map(Some).map_err(unreadable)
