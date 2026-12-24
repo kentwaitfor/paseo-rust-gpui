@@ -6,8 +6,8 @@ use axum::Json;
 use axum::extract::State;
 use paseo_protocol::{
     DaemonFrame, DaemonGetStatusResponse, DaemonGetStatusResponsePayload,
-    DaemonGetStatusResponsePayloadProvidersItem, SessionOutboundMessage, StatusMessage,
-    StatusMessagePayload, WSSessionOutbound,
+    DaemonGetStatusResponsePayloadProvidersItem, PingMessage, PongMessage, PongMessagePayload,
+    SessionOutboundMessage, StatusMessage, StatusMessagePayload, WSSessionOutbound,
 };
 use serde_json::{Map, Value, json};
 
@@ -94,6 +94,21 @@ pub fn session(message: SessionOutboundMessage) -> DaemonFrame {
 fn features() -> Value {
     // The file is part of the program, and a test reads it.
     serde_json::from_str(FEATURES).unwrap_or_default()
+}
+
+/// Lets the client measure how long a message takes.
+pub fn pong(ping: PingMessage) -> SessionOutboundMessage {
+    let now = jiff::Timestamp::now().as_millisecond();
+    let payload = PongMessagePayload {
+        request_id: ping.request_id,
+        client_sent_at: ping.client_sent_at,
+        server_received_at: now,
+        server_sent_at: now,
+    };
+    SessionOutboundMessage::Pong(Box::new(PongMessage {
+        r#type: Default::default(),
+        payload,
+    }))
 }
 
 /// The short form for programs that do not open a connection.

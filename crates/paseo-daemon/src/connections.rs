@@ -58,6 +58,12 @@ pub use server_info::ServerIdentity;
 
 const HELLO_LIMIT: Duration = Duration::from_secs(15);
 
+/// Clients send something every 10 seconds. One that is silent for this long is gone, even if the
+/// network has not noticed.
+const SILENCE_LIMIT: Duration = Duration::from_secs(45);
+/// How long a silent client gets on top. Its messages can wait while a large answer goes out.
+const LAST_CHANCE: Duration = Duration::from_secs(5);
+
 /// Everything a connection can reach.
 pub struct Daemon {
     pub identity: ServerIdentity,
@@ -174,15 +180,27 @@ impl Goodbye {
         code: 4002,
         reason: "Unexpected hello",
     };
-    const SHUTDOWN: Self = Self {
-        code: 1001,
-        reason: "Server shutting down",
-    };
     /// 1013 means "try again later".
     const TOO_SLOW: Self = Self {
         code: 1013,
         reason: "Too many messages waiting",
     };
+}
+
+/// How long the daemon waits for the client's next message.
+struct Silence {
+    until: tokio::time::Instant,
+    /// The time was up once already.
+    noticed: bool,
+}
+
+impl Default for Silence {
+    fn default() -> Self {
+        Self {
+            until: tokio::time::Instant::now() + SILENCE_LIMIT,
+            noticed: false,
+        }
+    }
 }
 
 async fn serve(
@@ -220,10 +238,12 @@ async fn serve(
     let _screen = daemon.screens.open(&outbox);
     let mut receiving = Receiving::default();
     let mut stop = pin!(begun(stopping));
+    let mut silence = Silence::default();
     loop {
         tokio::select! {
             message = socket.recv() => {
                 let Some(message) = message else { return Ok(()) };
+                silence = Silence::default();
                 let text = match message? {
                     Message::Binary(bytes) => {
                         receiving.take(&bytes).await;
@@ -259,7 +279,14 @@ async fn serve(
                 while let Ok(Outgoing::Frame(frame)) = inbox.queue.try_recv() {
                     send(&mut socket, &frame).await?;
                 }
-                return close(socket, Goodbye::SHUTDOWN).await;
+                return end(socket, None).await;
+            }
+            () = tokio::time::sleep_until(silence.until) => {
+                if silence.noticed {
+                    tracing::warn!(client = &*outbox.client, "a silent client is cut off");
+                    return Ok(());
+                }
+                silence = Silence { until: silence.until + LAST_CHANCE, noticed: true };
             }
             () = inbox.behind.notified() => return close(socket, Goodbye::TOO_SLOW).await,
         }
@@ -356,14 +383,15 @@ async fn send(socket: &mut WebSocket, message: &DaemonFrame) -> Result<(), axum:
     socket.send(Message::Text(text.into())).await
 }
 
-async fn close(mut socket: WebSocket, goodbye: Goodbye) -> Result<(), axum::Error> {
+async fn close(socket: WebSocket, goodbye: Goodbye) -> Result<(), axum::Error> {
     let Goodbye { code, reason } = goodbye;
-    socket
-        .send(Message::Close(Some(CloseFrame {
-            code,
-            reason: reason.into(),
-        })))
-        .await?;
+    let reason = reason.into();
+    end(socket, Some(CloseFrame { code, reason })).await
+}
+
+/// Ends the connection. An ordinary end has no frame.
+async fn end(mut socket: WebSocket, frame: Option<CloseFrame>) -> Result<(), axum::Error> {
+    socket.send(Message::Close(frame)).await?;
     // The client answers with a close of its own. Without this the last message can be cut off.
     let _ = tokio::time::timeout(Duration::from_secs(1), async {
         while let Some(Ok(_)) = socket.recv().await {}
