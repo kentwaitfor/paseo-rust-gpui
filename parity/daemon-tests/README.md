@@ -1,4 +1,46 @@
-# Stand-ins for daemon tests
+# Paseo's daemon tests
+
+These are Paseo 0.22.4's own end-to-end tests of its daemon. There they start the daemon inside the test's process.
+Here the daemon is a separate program, so the same test can check the original and the Rust daemon.
+
+The tests are the ones with daemon phase 1 and `adapter` or `rewrite` in [the scope list](../../docs/scope/README.md).
+They are moved here step by step.
+
+## Run
+
+Node 22.18 or later is needed. `parity` has the original daemon and its client, so install both folders.
+
+```sh
+(cd .. && npm ci)
+npm ci
+cargo build --locked -p paseo-daemon --manifest-path ../../Cargo.toml
+npm test                                  # both daemons, and a list of what fails on each
+npm test -- agent-basics                  # only the files with this in their path
+npm test -- --original                    # only the original, to check the tests themselves
+npm test -- --daemon <program>            # another daemon
+```
+
+A test that fails on the original is a fault in the test. The command ends with 1 if any test failed on either daemon.
+`PARITY_KEEP=1 npx vitest run` runs only the original and keeps each daemon's folder, with its log and everything that the
+stand-ins were asked. Set `PARITY_DAEMON` to a program to do that with another daemon.
+
+## What the daemon gets
+
+- A home folder, a data folder and a port of its own, all temporary. Your own Paseo is not touched.
+- A `PATH` with stand-ins for the provider programs in front of the system's folders. Your own `codex` and `claude` are
+  hidden, so no test can use a sign-in or a paid model. A provider without a stand-in is not installed for the daemon.
+
+| Stand-in | Speaks | Replies |
+| --- | --- | --- |
+| `stand-ins/codex.ts` | `codex app-server` messages | Those of Paseo's own fake provider, in `stand-ins/replies.ts` |
+
+## Rules for moving a test
+
+- Keep the scenario and every assertion. Change only the setup, and say at the top of the file what changed.
+- A test that needs something the Rust daemon lacks stays and fails.
+- If a test fails on 0.22.4 in Paseo's own setup too, say so at the top and change only what 0.22.4 itself requires.
+
+## The real programs with a scripted model
 
 These let a test run the real `claude` and `codex` programs through a daemon, without an account and without a live model.
 
@@ -11,7 +53,7 @@ These let a test run the real `claude` and `codex` programs through a daemon, wi
 
 To start a daemon, use `Daemon` in [`../src/daemon.ts`](../src/daemon.ts), or `World` in [`../src/world.ts`](../src/world.ts), which adds an empty home and a Git repository. `originalDaemon()` is Paseo 0.22.4. Any other program is `{ name, command, args, cwd }`.
 
-## Try it
+### Try it
 
 ```sh
 cd parity && npm ci
@@ -25,7 +67,7 @@ node sandbox.mjs "$(which node)" try.mjs claude "$claude" ../../target/debug/pas
 
 For Codex, give `try.mjs codex` the path of a `codex` program. Version 0.180.0 was tried.
 
-## Limits
+### Limits
 
 - Codex puts each command in a sandbox of its own, which macOS does not allow inside another one. So under `sandbox.mjs` its commands fail with code 71 unless they run with full access. Everything else works.
 - `sandbox.mjs` stops writes to the home folder, so build first, and keep test folders in the system's folder for temporary files.

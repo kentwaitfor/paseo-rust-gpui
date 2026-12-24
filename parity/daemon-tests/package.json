@@ -1,0 +1,16 @@
+{
+  "name": "paseo-daemon-tests",
+  "private": true,
+  "type": "module",
+  "description": "Paseo 0.22.4's own daemon tests, run against a daemon that is a separate program.",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node run.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "vitest": "4.1.12"
+  }
+}
