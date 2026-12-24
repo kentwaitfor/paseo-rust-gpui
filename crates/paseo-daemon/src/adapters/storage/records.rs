@@ -518,6 +518,7 @@ mod tests {
         let outcome = Outcome::Failed {
             error: "e".into(),
             code: None,
+            details: None,
         };
         agent.end("t", &outcome, "2026-01-01T00:00:03.000Z");
         agent.metrics = vec![Metric::new("Cost", "$1")];

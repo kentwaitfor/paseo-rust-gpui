@@ -326,6 +326,36 @@ fn an_end_in_the_middle_of_a_turn_is_a_failure() {
 }
 
 #[test]
+fn the_last_words_of_the_program_are_details_and_not_the_error() {
+    let ended = "Claude Code process exited with code 1";
+    let sign = "No conversation found with session ID: s1";
+    let failure = |words: &str| {
+        let mut conversation = running();
+        conversation.message(&result(json!({})));
+        conversation.begin("b");
+        let mut events = conversation.lost(Some(ended), words);
+        let Some(What::Ended(Outcome::Failed {
+            error,
+            code,
+            details,
+        })) = events.pop().map(|event| event.what)
+        else {
+            panic!("it did not fail");
+        };
+        assert_eq!(code.as_deref(), Some("1"));
+        (error, details)
+    };
+    let details = Some("Not available".into());
+    assert_eq!(failure(" Not available\n"), (ended.into(), details));
+    assert_eq!(failure(""), (ended.into(), None));
+    let (error, details) = failure(sign);
+    assert!(error.starts_with(&format!("{sign} (Claude config dir: ")));
+    assert_eq!(details, None);
+    let (_, details) = failure(&format!("A warning\n{sign}\n"));
+    assert_eq!(details.as_deref(), Some("A warning"));
+}
+
+#[test]
 fn a_helpers_work_and_repeated_messages_are_left_out() {
     let mut conversation = running();
     let mut inside = says("m1", "Inside");

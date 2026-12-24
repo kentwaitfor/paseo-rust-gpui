@@ -271,6 +271,7 @@ impl Conversation {
             Outcome::Failed {
                 error: text(&error["message"]).unwrap_or_else(|| "Codex turn failed".into()),
                 code: text(kind).or_else(|| only(kind.as_object()?)),
+                details: None,
             }
         } else if ended["status"] == "interrupted" {
             Outcome::Canceled {
@@ -290,6 +291,7 @@ impl Conversation {
         self.end(Outcome::Failed {
             error: why.into(),
             code: None,
+            details: None,
         })
     }
 
@@ -799,7 +801,7 @@ mod tests {
         let ended = finish(&mut codex, turn);
         let [
             What::Item(Item::ToolCall(retry)),
-            What::Ended(Outcome::Failed { error, code }),
+            What::Ended(Outcome::Failed { error, code, .. }),
         ] = &ended[..]
         else {
             panic!("{ended:?}");

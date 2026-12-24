@@ -924,6 +924,7 @@ impl Live {
                 Outcome::Failed {
                     error: error_text,
                     code: None,
+                    details: None,
                 },
             )
             .await;
@@ -1158,7 +1159,14 @@ impl Live {
         state.hold(true);
         if let Some(turn) = state.agent.turn().map(|turn| turn.id.clone()) {
             let error = "The provider stopped before it finished".into();
-            state.end(&turn, Outcome::Failed { error, code: None });
+            state.end(
+                &turn,
+                Outcome::Failed {
+                    error,
+                    code: None,
+                    details: None,
+                },
+            );
         }
         self.changed.send_replace(());
     }
@@ -1370,12 +1378,12 @@ impl State {
                 }
                 self.set_metrics(turn, metrics.clone());
             }
-            Outcome::Failed { error, code } => {
-                let error = Some(error.trim()).filter(|error| !error.is_empty());
-                let mut text = format!("[System Error] {}", error.unwrap_or("Provider run failed"));
-                if let Some(code) = code {
-                    text.push_str(&format!("\n\ncode: {code}"));
-                }
+            Outcome::Failed {
+                error,
+                code,
+                details,
+            } => {
+                let text = failure(error, code.as_deref(), details.as_deref());
                 let message_id = None;
                 self.record(Item::AssistantMessage { text, message_id }, None);
             }
@@ -1506,9 +1514,35 @@ fn guidance(running: bool, can_steer: bool) -> String {
     )
 }
 
+/// What a conversation says about a failed turn.
+fn failure(error: &str, code: Option<&str>, details: Option<&str>) -> String {
+    let error = Some(error.trim()).filter(|error| !error.is_empty());
+    let mut text = format!("[System Error] {}", error.unwrap_or("Provider run failed"));
+    if let Some(code) = code {
+        text.push_str(&format!("\n\ncode: {code}"));
+    }
+    let details = details.map(str::trim).filter(|text| !text.is_empty());
+    if let Some(details) = details.filter(|details| Some(*details) != error) {
+        text.push_str(&format!("\n\n{details}"));
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_command;
+    use super::{failure, is_command};
+
+    #[test]
+    fn a_failure_is_told_with_what_helps_to_find_the_reason() {
+        let all = failure("It broke", Some("7"), Some(" No key\n"));
+        assert_eq!(all, "[System Error] It broke\n\ncode: 7\n\nNo key");
+        let twice = failure("No key", None, Some("No key"));
+        assert_eq!(twice, "[System Error] No key");
+        assert_eq!(
+            failure(" ", None, None),
+            "[System Error] Provider run failed"
+        );
+    }
 
     #[test]
     fn a_path_is_no_command() {

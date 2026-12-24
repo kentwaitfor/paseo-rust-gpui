@@ -125,6 +125,24 @@ pub struct Usage {
     pub context_window_used_tokens: Option<u64>,
 }
 
+impl Usage {
+    /// This usage, with what it does not say taken from an older one.
+    pub fn or(self, old: Self) -> Self {
+        Self {
+            input_tokens: self.input_tokens.or(old.input_tokens),
+            cached_input_tokens: self.cached_input_tokens.or(old.cached_input_tokens),
+            output_tokens: self.output_tokens.or(old.output_tokens),
+            total_cost_usd: self.total_cost_usd.or(old.total_cost_usd),
+            context_window_max_tokens: self
+                .context_window_max_tokens
+                .or(old.context_window_max_tokens),
+            context_window_used_tokens: self
+                .context_window_used_tokens
+                .or(old.context_window_used_tokens),
+        }
+    }
+}
+
 /// The provider's own conversation behind an agent.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Session {
@@ -178,6 +196,8 @@ pub enum Outcome {
         error: String,
         /// The provider's own name for the kind of error.
         code: Option<String>,
+        /// What helps to find the reason.
+        details: Option<String>,
     },
     Canceled {
         reason: String,
@@ -454,7 +474,10 @@ impl Agent {
         }
         let reason = match outcome {
             Outcome::Completed { usage, .. } => {
-                self.usage = usage.or(self.usage);
+                self.usage = match (*usage, self.usage) {
+                    (Some(new), Some(old)) => Some(new.or(old)),
+                    (new, old) => new.or(old),
+                };
                 Reason::Finished
             }
             Outcome::Canceled { .. } => Reason::Finished,
@@ -548,9 +571,28 @@ mod tests {
         let outcome = Outcome::Failed {
             error: "e".into(),
             code: None,
+            details: None,
         };
         agent.end("t", &outcome, "3");
         assert_eq!((agent.status(), agent.attention()), (Status::Error, None));
+    }
+
+    #[test]
+    fn usage_keeps_what_the_provider_does_not_say_again() {
+        let window = Usage {
+            input_tokens: Some(1),
+            context_window_max_tokens: Some(100),
+            ..Usage::default()
+        };
+        let turn = Usage {
+            input_tokens: Some(2),
+            ..Usage::default()
+        };
+        let both = Usage {
+            input_tokens: Some(2),
+            ..window
+        };
+        assert_eq!(turn.or(window), both);
     }
 
     #[test]
@@ -601,6 +643,7 @@ mod tests {
             &Outcome::Failed {
                 error: "late".into(),
                 code: None,
+                details: None,
             },
             "3"
         ));
@@ -616,6 +659,7 @@ mod tests {
             &Outcome::Failed {
                 error: "no".into(),
                 code: None,
+                details: None,
             },
             "3",
         );
@@ -636,6 +680,7 @@ mod tests {
         let failed = Outcome::Failed {
             error: "gone".into(),
             code: None,
+            details: None,
         };
         assert!(agent.end("", &failed, "2"));
         assert_eq!((agent.status(), agent.last_turn()), (Status::Error, None));
@@ -736,6 +781,7 @@ mod tests {
             &Outcome::Failed {
                 error: "e".into(),
                 code: None,
+                details: None,
             },
             "3",
         );
