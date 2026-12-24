@@ -312,6 +312,8 @@ async fn serve(
         warnings: says(|able| able.workspace_archive_warnings),
         background: says(|able| able.background_agents),
         projectless: says(|able| able.projectless_workspaces),
+        rewinds: says(|able| able.timeline_rewind_operations),
+        replacements: says(|able| able.timeline_replacement_invalidation),
         rows: Rows {
             notifications: says(|able| able.timeline_notifications),
             plugins: says(|able| able.plugin_timeline_items),

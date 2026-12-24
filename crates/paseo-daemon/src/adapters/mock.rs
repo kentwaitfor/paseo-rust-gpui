@@ -7,7 +7,8 @@ mod requests;
 mod script;
 mod texts;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -15,6 +16,7 @@ use paseo_core::agents::{
     About, Answer, Capabilities, Catalog, Change, Command, CommandKind, Earlier, Outcome, Prompt,
     Session,
 };
+use paseo_core::timeline::Cut;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
@@ -24,8 +26,8 @@ use self::catalog::{DEFAULT_MODE, DEFAULT_MODEL, models, modes, pace};
 use self::play::{Out, play};
 use self::script::{Replies, Script, delay};
 use crate::providers::{
-    Changed, Event, Handle, Opened, Opening, Past, Provider, ProviderError, Search, What,
-    refuse_fixed_options,
+    Changed, Event, Extent, Handle, Opened, Opening, Past, Provider, ProviderError, Rewound,
+    Search, What, refuse_fixed_options,
 };
 
 pub const ID: &str = "mock";
@@ -33,7 +35,13 @@ const DEFAULT_PAUSE: Duration = Duration::from_millis(40);
 /// Where its commands say that they run.
 const FOLDER: &str = "/tmp/paseo-mock-load";
 
-pub struct Mock;
+#[derive(Default)]
+pub struct Mock {
+    /// The names of the user's messages in each conversation, as long as the daemon runs.
+    said: StdMutex<HashMap<String, Said>>,
+}
+
+type Said = Arc<StdMutex<Vec<String>>>;
 
 impl Provider for Mock {
     fn about(&self) -> About {
@@ -70,10 +78,12 @@ impl Provider for Mock {
             let mode = config.mode.unwrap_or_else(|| DEFAULT_MODE.into());
             let metadata = json!({ "model": model, "modeId": mode, "cwd": cwd });
             let id = resume.map(|session| session.id);
+            let id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
+            let said = Arc::clone(lock(&self.said).entry(id.clone()).or_default());
             let (sender, events) = mpsc::channel(256);
             Ok(Opened {
                 session: Session {
-                    id: id.unwrap_or_else(|| Uuid::new_v4().to_string()),
+                    id,
                     mode: Some(mode),
                     modes: modes(),
                     capabilities: CAPABILITIES,
@@ -87,6 +97,7 @@ impl Provider for Mock {
                 handle: Arc::new(Conversation {
                     events: sender,
                     state: Mutex::new(state),
+                    said,
                 }),
             })
         })
@@ -128,6 +139,11 @@ const CAPABILITIES: Capabilities = Capabilities {
 struct Conversation {
     events: mpsc::Sender<Event>,
     state: Mutex<State>,
+    said: Said,
+}
+
+fn lock<T>(shared: &StdMutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 struct State {
@@ -139,6 +155,8 @@ struct State {
     refused: u64,
     /// How many of the next additions to a turn fail.
     unsteered: u64,
+    /// Why it never goes back to an earlier message.
+    stays: Option<String>,
     turn: Option<Running>,
 }
 
@@ -164,6 +182,7 @@ impl State {
                 }),
             refused: count("mockPromptRejections").unwrap_or_default(),
             unsteered: count("mockSteerAmbiguousFailures").unwrap_or_default(),
+            stays: text("mockRewindError"),
             turn: None,
         }
     }
@@ -206,8 +225,14 @@ impl Handle for Conversation {
             let out = Out::new(self.events.clone(), turn);
             let (copy, wait) = (out.clone(), delay(text));
             let (pace, pause) = (pace(&state.model), state.pause);
+            let (said, messages) = (Arc::clone(&self.said), prompt.ids.clone());
             let task = tokio::spawn(async move {
                 tokio::time::sleep(wait).await;
+                if script != Script::Silence {
+                    let name = Uuid::new_v4().to_string();
+                    lock(&said).push(name.clone());
+                    copy.send(What::Named { messages, name }).await;
+                }
                 play(copy, script, pace, pause).await;
             });
             state.turn = Some(Running { out, task, request });
@@ -275,6 +300,37 @@ impl Handle for Conversation {
         })
     }
 
+    fn rewind<'a>(
+        &'a self,
+        message: &'a str,
+        extent: Extent,
+    ) -> BoxFuture<'a, Result<Rewound, ProviderError>> {
+        Box::pin(async move {
+            if let Some(error) = &self.state.lock().await.stays {
+                return Err(ProviderError(error.clone()));
+            }
+            let mut said = lock(&self.said);
+            let Some(place) = said.iter().position(|name| name == message) else {
+                return Err(ProviderError(format!(
+                    "Mock rewind target {message} was not found in session history"
+                )));
+            };
+            if extent == Extent::Files {
+                return Ok(Rewound::default());
+            }
+            said.truncate(place);
+            Ok(Rewound {
+                cut: Some(Cut::AtTarget),
+                saved: None,
+            })
+        })
+    }
+
+    fn messages(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>> {
+        let said = lock(&self.said).clone();
+        Box::pin(async move { Ok(said) })
+    }
+
     fn commands(&self) -> BoxFuture<'_, Result<Option<Vec<Command>>, ProviderError>> {
         let command = Command {
             name: "mock".into(),
@@ -312,9 +368,10 @@ mod tests {
 
     #[tokio::test]
     async fn any_conversation_can_be_imported_and_none_is_listed() {
-        let past = Mock.past("saved", "/").await.unwrap();
+        let mock = Mock::default();
+        let past = mock.past("saved", "/").await.unwrap();
         assert_eq!(past, Some(Past::default()));
-        let listed = Mock.earlier(Search::default()).await.unwrap();
+        let listed = mock.earlier(Search::default()).await.unwrap();
         assert_eq!(listed, Some(vec![]));
     }
 }

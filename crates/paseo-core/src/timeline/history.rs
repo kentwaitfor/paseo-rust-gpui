@@ -1,6 +1,8 @@
 //! The conversation as numbered rows. A reader that was away asks for what came after a number,
 //! so no number is ever used twice.
 
+use std::collections::{BTreeSet, HashSet};
+
 use serde::{Deserialize, Serialize};
 
 use super::{Item, append_text, same_text};
@@ -50,6 +52,29 @@ pub struct Entry {
     pub turn_id: Option<String>,
     /// How rows were joined: `assistant_merge`, `reasoning_merge` or `tool_lifecycle`.
     pub collapsed: Vec<String>,
+    /// The provider's name for a message of the user that Paseo passed on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_message_id: Option<String>,
+}
+
+/// The user went back to an earlier message, so the entries that began in the rows from
+/// `retire_from_seq` up to `seq` left the conversation. It has a number of its own, `seq`, so that
+/// readers learn of it in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Retirement {
+    pub seq: u64,
+    pub retire_from_seq: u64,
+}
+
+/// What left a conversation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Retired {
+    /// In order.
+    pub retirements: Vec<Retirement>,
+    /// Turns that have no entry left.
+    pub turns: HashSet<String>,
+    pub tool_calls: HashSet<String>,
 }
 
 /// Which part of a conversation to read. The numbers are of rows the reader has.
@@ -68,6 +93,8 @@ pub struct Page<'a> {
     pub end_seq: Option<u64>,
     pub has_older: bool,
     pub has_newer: bool,
+    /// Those with a number in this part. Neighbors with nothing left between them are one.
+    pub retirements: Vec<Retirement>,
 }
 
 /// What a new row did to a conversation.
@@ -87,6 +114,7 @@ pub struct History {
     pub epoch: String,
     entries: Vec<Entry>,
     next_seq: u64,
+    retired: Retired,
 }
 
 impl History {
@@ -95,15 +123,17 @@ impl History {
             epoch,
             entries: vec![],
             next_seq: 1,
+            retired: Retired::default(),
         }
     }
 
     /// A conversation that was saved. `next_seq` can be past the last entry.
-    pub fn restore(epoch: String, entries: Vec<Entry>, next_seq: u64) -> Self {
+    pub fn restore(epoch: String, entries: Vec<Entry>, next_seq: u64, retired: Retired) -> Self {
         Self {
             epoch,
             entries,
             next_seq,
+            retired,
         }
     }
 
@@ -114,6 +144,95 @@ impl History {
     /// The number that the next row gets.
     pub fn next_seq(&self) -> u64 {
         self.next_seq
+    }
+
+    /// The numbering as a reader knows it. For one who does not know that the user can go back, a
+    /// new one begins each time.
+    pub fn epoch_for(&self, rewinds: bool) -> String {
+        epoch_for(&self.epoch, self.retirements(), rewinds)
+    }
+
+    /// How often the user went back to an earlier message.
+    pub fn retirements(&self) -> usize {
+        self.retired.retirements.len()
+    }
+
+    /// Takes the entries that begin at `from` or later out of the conversation, and returns them.
+    pub fn retire(&mut self, from: u64) -> (Retirement, Vec<Entry>) {
+        let retirement = Retirement {
+            seq: self.next_seq,
+            retire_from_seq: from,
+        };
+        self.next_seq += 1;
+        let left = self.entries.split_off(self.first_from(from));
+        for entry in &left {
+            if let Item::ToolCall(call) = &entry.item {
+                self.retired.tool_calls.insert(call.call_id.clone());
+            }
+            if let Some(turn) = &entry.turn_id
+                && !self
+                    .entries
+                    .iter()
+                    .any(|kept| kept.turn_id.as_ref() == Some(turn))
+            {
+                self.retired.turns.insert(turn.clone());
+            }
+        }
+        self.retired.retirements.push(retirement);
+        (retirement, left)
+    }
+
+    /// Whether a new row comes too late, because its turn or its tool call left the conversation.
+    pub fn is_retired(&self, item: &Item, turn: Option<&str>) -> bool {
+        if turn.is_some_and(|turn| self.retired.turns.contains(turn)) {
+            return true;
+        }
+        let Item::ToolCall(later) = item else {
+            return false;
+        };
+        self.retired.tool_calls.contains(&later.call_id) && self.tool_call(&later.call_id).is_none()
+    }
+
+    pub fn retired(&self) -> &Retired {
+        &self.retired
+    }
+
+    /// Remembers what the provider calls a message that the user sent as `message`. Returns the
+    /// entry if it did not have this name yet.
+    pub fn name_message(&mut self, message: &str, name: &str) -> Option<&Entry> {
+        let entry = self.entries.iter_mut().find(|entry| {
+            matches!(&entry.item, Item::UserMessage { client_message_id: Some(id), .. } if id == message)
+        })?;
+        if entry.provider_message_id.as_deref() == Some(name) {
+            return None;
+        }
+        entry.provider_message_id = Some(name.into());
+        Some(entry)
+    }
+
+    /// The first entry that begins at this number or later.
+    fn first_from(&self, seq: u64) -> usize {
+        self.entries.partition_point(|entry| entry.seq_start < seq)
+    }
+
+    /// The retirements in a part of the conversation.
+    fn retirements_in(&self, start: u64, end: u64) -> Vec<Retirement> {
+        let mut found: Vec<Retirement> = vec![];
+        let all = self.retired.retirements.iter();
+        for next in all.filter(|retirement| (start..=end).contains(&retirement.seq)) {
+            let last = found.last_mut().filter(|last| {
+                let between = self.entries.get(self.first_from(last.seq));
+                between.is_none_or(|entry| entry.seq_start >= next.retire_from_seq)
+            });
+            match last {
+                Some(last) => {
+                    last.seq = next.seq;
+                    last.retire_from_seq = last.retire_from_seq.min(next.retire_from_seq);
+                }
+                None => found.push(*next),
+            }
+        }
+        found
     }
 
     /// Adds a row. Text joins the message right before it, and an update
@@ -161,6 +280,7 @@ impl History {
                 turn_metrics: None,
                 turn_id: turn.map(Into::into),
                 collapsed: vec![],
+                provider_message_id: None,
             });
         }
         Appended {
@@ -242,42 +362,35 @@ impl History {
             end_seq: None,
             has_older,
             has_newer,
+            retirements: vec![],
         };
         match part {
-            _ if count == 0 => empty(false, false),
+            Part::Latest if max == 0 => empty(false, false),
+            Part::Latest if count == 0 => Page {
+                start_seq: Some(1),
+                end_seq: Some(max),
+                retirements: self.retirements_in(1, max),
+                ..empty(false, false)
+            },
+            Part::Before(seq) if count == 0 => empty(seq > max.min(1), seq <= max),
             Part::Latest => {
                 let mut start = self.covered_from(count.saturating_sub(limit));
                 if whole_turns {
                     start = self.turn_from(start);
                 }
+                let start_seq = self.entries[start].seq_start;
                 Page {
                     entries: self.entries[start..].iter().collect(),
-                    start_seq: Some(self.entries[start].seq_start),
+                    start_seq: Some(start_seq),
                     end_seq: Some(max),
                     has_older: start > 0,
                     has_newer: false,
+                    retirements: self.retirements_in(start_seq, max),
                 }
             }
             Part::After(seq) if seq >= max => empty(true, false),
             Part::After(seq) => {
-                let mut pieces: Vec<(Range, usize)> = vec![];
-                for (index, entry) in self.entries.iter().enumerate() {
-                    let newer = entry
-                        .source_seq_ranges
-                        .iter()
-                        .filter(|range| range.end_seq > seq);
-                    pieces.extend(newer.map(|range| (*range, index)));
-                }
-                pieces.sort_unstable_by_key(|(range, _)| range.start_seq);
-                let mut shown = std::collections::BTreeSet::new();
-                let mut end = seq;
-                for (range, index) in pieces {
-                    if shown.len() >= limit && !shown.contains(&index) {
-                        break;
-                    }
-                    shown.insert(index);
-                    end = range.end_seq;
-                }
+                let (shown, end) = self.after(seq, max, limit);
                 Page {
                     entries: shown
                         .into_iter()
@@ -287,6 +400,7 @@ impl History {
                     end_seq: Some(end),
                     has_older: seq > 0,
                     has_newer: end < max,
+                    retirements: self.retirements_in(seq + 1, end),
                 }
             }
             Part::Before(seq) => {
@@ -307,15 +421,61 @@ impl History {
                         .get(after)
                         .map_or(max, |next| next.seq_start - 1);
                 }
+                let start_seq = self.entries[start].seq_start;
                 Page {
                     entries: self.entries[start..after].iter().collect(),
-                    start_seq: Some(self.entries[start].seq_start),
+                    start_seq: Some(start_seq),
                     end_seq: Some(end),
                     has_older: start > 0,
                     has_newer: end < max,
+                    retirements: self.retirements_in(start_seq, end),
                 }
             }
         }
+    }
+
+    /// The entries with rows after `seq`, and the last row that they cover without a gap. Rows that
+    /// left the conversation count as covered. Each retirement counts as an entry, so that a part
+    /// stays small however many it passes.
+    fn after(&self, seq: u64, max: u64, limit: usize) -> (BTreeSet<usize>, u64) {
+        let mut pieces: Vec<(Range, usize)> = vec![];
+        for (index, entry) in self.entries.iter().enumerate() {
+            let newer = entry
+                .source_seq_ranges
+                .iter()
+                .filter(|range| range.end_seq > seq);
+            pieces.extend(newer.map(|range| (*range, index)));
+        }
+        pieces.sort_unstable_by_key(|(range, _)| range.start_seq);
+        let retired = self.retired.retirements.iter().map(|own| own.seq);
+        let mut retired = retired.filter(|number| *number > seq).peekable();
+        let mut pieces = pieces.into_iter().peekable();
+        let mut shown = BTreeSet::new();
+        let mut passed = 0;
+        let mut end = seq;
+        while end < max {
+            let full = shown.len() + passed >= limit;
+            match pieces.peek() {
+                Some((range, index)) if range.start_seq <= end + 1 => {
+                    if full && !shown.contains(index) {
+                        break;
+                    }
+                    shown.insert(*index);
+                    end = range.end_seq;
+                    pieces.next();
+                }
+                next => {
+                    if full {
+                        break;
+                    }
+                    let next = next.map_or(max, |(range, _)| range.start_seq - 1);
+                    let retirement = retired.next_if(|number| *number <= next);
+                    passed += usize::from(retirement.is_some());
+                    end = retirement.unwrap_or(next);
+                }
+            }
+        }
+        (shown, end)
     }
 
     /// Where a part has to start to cover every row after it. An entry further up can have rows
@@ -351,11 +511,16 @@ impl History {
         }
     }
 
+    /// The latest entry of a tool call.
+    fn tool_call(&self, id: &str) -> Option<usize> {
+        self.entries
+            .iter()
+            .rposition(|entry| matches!(&entry.item, Item::ToolCall(call) if call.call_id == id))
+    }
+
     fn joins(&self, item: &Item, turn: Option<&str>, seq: u64) -> Option<(usize, &'static str)> {
         if let Item::ToolCall(later) = item {
-            let earlier = self.entries.iter().rposition(
-                |entry| matches!(&entry.item, Item::ToolCall(call) if call.call_id == later.call_id),
-            )?;
+            let earlier = self.tool_call(&later.call_id)?;
             let same_turn = self.entries[earlier].turn_id.as_deref() == turn;
             return same_turn.then_some((earlier, "tool_lifecycle"));
         }
@@ -369,6 +534,15 @@ impl History {
         let next = last.seq_end + 1 == seq;
         (next && last.turn_id.as_deref() == turn && same_text(&last.item, item))
             .then_some((index, how))
+    }
+}
+
+/// See [`History::epoch_for`].
+pub fn epoch_for(epoch: &str, retirements: usize, rewinds: bool) -> String {
+    if rewinds || retirements == 0 {
+        epoch.into()
+    } else {
+        format!("{epoch}.r{retirements}")
     }
 }
 
@@ -416,6 +590,29 @@ mod tests {
             history.append("mock", item, Some("t"), "now");
         }
         history
+    }
+
+    #[test]
+    fn what_a_rewind_took_away_stays_away() {
+        let mut history = history(vec![text("a"), tool(ToolStatus::Running), text("b")]);
+        let (retirement, left) = history.retire(2);
+        assert_eq!((retirement.seq, retirement.retire_from_seq), (4, 2));
+        assert_eq!((left.len(), history.entries().len()), (2, 1));
+        assert_eq!(history.next_seq(), 5);
+        // Its end arrives late, and must not bring it back.
+        assert!(history.is_retired(&tool(ToolStatus::Completed), None));
+        // The first message of the turn is still there.
+        assert!(!history.is_retired(&text("c"), Some("t")));
+
+        // A reader who saw everything hears what went away, and one from later does not.
+        let page = history.page(Part::After(3), 0, false);
+        assert_eq!(
+            (page.retirements, page.entries.len()),
+            (vec![retirement], 0)
+        );
+        assert_eq!(history.page(Part::After(4), 0, false).retirements, []);
+        assert_eq!(history.epoch_for(true), "e");
+        assert_eq!(history.epoch_for(false), "e.r1");
     }
 
     #[test]

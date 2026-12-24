@@ -29,13 +29,15 @@ pub struct Prompt {
     pub blocks: Vec<Block>,
     /// The JSON Schema that the answer must fit, if the provider can see to that.
     pub form: Option<Value>,
+    /// The ids of the user's messages in it.
+    pub ids: Vec<String>,
 }
 
 impl From<&str> for Prompt {
     fn from(text: &str) -> Self {
         Self {
             blocks: vec![Block::Typed(text.into())],
-            form: None,
+            ..Self::default()
         }
     }
 }
@@ -53,7 +55,10 @@ impl Prompt {
         blocks.extend(typed.map(|text| Block::Typed(text.into())));
         blocks.extend(pictures.into_iter().map(Block::Picture));
         blocks.extend(others.into_iter().map(Block::Attached));
-        Self { blocks, form: None }
+        Self {
+            blocks,
+            ..Self::default()
+        }
     }
 
     /// One prompt for messages that waited together.
@@ -71,7 +76,7 @@ impl Prompt {
                     .iter()
                     .flat_map(|prompt| prompt.blocks.clone())
                     .collect(),
-                form: None,
+                ..Self::default()
             },
         };
         Self { form, ..joined }

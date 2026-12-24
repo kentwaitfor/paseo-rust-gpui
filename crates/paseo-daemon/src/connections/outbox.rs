@@ -7,9 +7,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use paseo_core::agents::notices::Presence;
 use paseo_core::agents::{Agent, Reach};
+use paseo_core::timeline::epoch_for;
 use paseo_protocol::{
     ActivityLogMessage, ActivityLogPayload, ActivityLogPayloadType,
-    AgentBackgroundWorkUpdateMessage, AgentBackgroundWorkUpdateMessagePayload, AgentUpdateMessage,
+    AgentBackgroundWorkUpdateMessage, AgentBackgroundWorkUpdateMessagePayload,
+    AgentTimelineReplacementMessage, AgentTimelineReplacementMessagePayload,
+    AgentTimelineRewindMessage, AgentTimelineRewindMessagePayload, AgentUpdateMessage,
     AgentUpdateMessagePayload, AgentUpdateMessagePayloadRemove, AgentUpdateMessagePayloadUpsert,
     ClientHeartbeatMessage, CreationSnapshotKind, CreationSnapshotWorkspace, DaemonClientsChanged,
     DaemonClientsChangedPayload, DaemonFrame, DaemonSessionSummary,
@@ -31,7 +34,7 @@ use super::{
     Daemon, agent_requests, describe_agent, describe_client, projectless, provider_requests,
     settings,
 };
-use crate::updates::{News, Notice, Stream, Update, Updates};
+use crate::updates::{News, Notice, Retired, Stream, Update, Updates};
 use crate::workspaces::{Directory, Filter};
 
 /// Messages a slow client may be behind. After that it is cut off, and reads the conversation
@@ -504,6 +507,7 @@ impl Outbox {
                 wanted.map(changed).map(session).collect()
             }
             Update::Mark(_) => Vec::new(),
+            Update::Retired(retired) => self.retired(retired, daemon).await,
             Update::Clients => {
                 let wanted = self.wanted().clients.clone();
                 let message = |(subscription_id, programs)| {
@@ -567,7 +571,7 @@ impl Outbox {
                 if wanted.is_empty() && unasked {
                     wanted.push(None);
                 }
-                let message = |id| match describe_agent::stream(news, id) {
+                let message = |id| match describe_agent::stream(news, id, self.form.rewinds) {
                     Ok(message) => Some(session(SessionOutboundMessage::AgentStream(Box::new(
                         message,
                     )))),
@@ -583,6 +587,77 @@ impl Outbox {
                     .collect()
             }
         }
+    }
+
+    /// A client that does not know this hears that the numbering is a new one, or gets the whole
+    /// conversation again.
+    async fn retired(&self, retired: &Retired, daemon: &Daemon) -> Vec<DaemonFrame> {
+        let agent_id = &retired.agent;
+        let is_old = self.form.old.is_some();
+        let epoch = epoch_for(&retired.epoch, retired.count, self.form.rewinds);
+        let followers: Vec<_> = {
+            let wanted = self.wanted();
+            let timelines = wanted.timelines.iter();
+            let followers = timelines.filter(|(_, ids)| ids.contains(agent_id));
+            followers.map(|(id, _)| Some(id.clone())).collect()
+        };
+        if self.form.rewinds {
+            let number = |seq| i64::try_from(seq).unwrap_or(i64::MAX);
+            let rewind = |subscription_id| {
+                let payload = AgentTimelineRewindMessagePayload {
+                    subscription_id,
+                    agent_id: agent_id.clone(),
+                    epoch: epoch.clone(),
+                    seq: number(retired.retirement.seq),
+                    retire_from_seq: number(retired.retirement.retire_from_seq),
+                };
+                session(SessionOutboundMessage::AgentTimelineRewind(Box::new(
+                    AgentTimelineRewindMessage {
+                        r#type: Default::default(),
+                        payload,
+                    },
+                )))
+            };
+            return followers.into_iter().map(rewind).collect();
+        }
+        // An old client that went back itself reads the conversation again by itself.
+        let hears = self.form.replacements && retired.by != Some(self.id);
+        if !is_old || self.form.replacements {
+            let replacement = |subscription_id| {
+                let payload = AgentTimelineReplacementMessagePayload {
+                    subscription_id,
+                    agent_id: agent_id.clone(),
+                    epoch: epoch.clone(),
+                };
+                session(SessionOutboundMessage::AgentTimelineReplacement(Box::new(
+                    AgentTimelineReplacementMessage {
+                        r#type: Default::default(),
+                        payload,
+                    },
+                )))
+            };
+            let followers = followers.into_iter().filter(|_| !is_old || hears);
+            return followers.map(replacement).collect();
+        }
+        let rows = daemon.agents.look(agent_id, |agent, history| {
+            let news = history.entries().iter().map(|entry| Stream {
+                agent: agent.id.clone(),
+                provider: entry.provider.clone(),
+                turn: entry.turn_id.clone(),
+                at: entry.timestamp.clone(),
+                news: News::Row {
+                    item: entry.item.clone(),
+                    seq: entry.seq_end,
+                    epoch: retired.epoch.clone(),
+                    retirements: retired.count,
+                },
+            });
+            news.collect::<Vec<_>>()
+        });
+        let rows = rows.await.unwrap_or_default().into_iter();
+        rows.filter_map(|row| describe_agent::stream(&row, None, false).ok())
+            .map(|row| session(SessionOutboundMessage::AgentStream(Box::new(row))))
+            .collect()
     }
 
     async fn agent(&self, agent: &Agent, daemon: &Daemon) -> Vec<DaemonFrame> {

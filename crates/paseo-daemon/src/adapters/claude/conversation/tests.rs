@@ -69,6 +69,7 @@ fn short(events: &[Event]) -> Vec<String> {
             What::Saved(saved) => format!("saved {}", saved.id),
             What::Item(Item::AssistantMessage { text, .. }) => format!("says {text}"),
             What::Item(Item::UserMessage { text, .. }) => format!("user {text}"),
+            What::Named { name, .. } => format!("named {name}"),
             What::Item(Item::ToolCall(call)) => format!("{} {:?}", call.name, call.status),
             What::Item(item) => item.kind().into(),
             What::Used(_) => "used".into(),

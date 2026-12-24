@@ -20,9 +20,10 @@ use paseo_protocol::{
     AgentCreateResponsePayload, AgentCreationUpdate, AgentForkContextRequestMessage,
     AgentForkContextResponseMessage, AgentForkContextResponseMessagePayload,
     AgentPermissionResolvedMessage, AgentPermissionResolvedMessagePayload,
-    AgentPermissionResponseMessage, AgentSnapshotPayload, AgentTimelineCursor,
-    AgentTimelineListPromptsRequestMessage, AgentTimelineListPromptsResponseMessage,
-    AgentTimelineListPromptsResponseMessagePayload,
+    AgentPermissionResponseMessage, AgentRewindMode, AgentRewindRequestMessage,
+    AgentRewindResponseMessage, AgentRewindResponseMessagePayload, AgentSnapshotPayload,
+    AgentTimelineCursor, AgentTimelineListPromptsRequestMessage,
+    AgentTimelineListPromptsResponseMessage, AgentTimelineListPromptsResponseMessagePayload,
     AgentTimelineListPromptsResponseMessagePayloadPromptsItem, AgentTimelineSearchRequestMessage,
     AgentTimelineSearchResponseMessage, AgentTimelineSearchResponseMessagePayload,
     AgentTimelineSearchResponseMessagePayloadLocationsItem as Place,
@@ -51,6 +52,7 @@ use paseo_protocol::{
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
 use super::creations::{FirstMessage, NewAgent, NewWorkspace, Order, Said};
 use super::describe_agent;
@@ -61,6 +63,7 @@ use super::provider_requests::Form;
 use super::server_info::status;
 use super::{Daemon, describe_agent as describe};
 use crate::agents::{AgentError, When, failure};
+use crate::providers::Extent;
 use crate::workspaces::Entry;
 
 /// Entries in a page when the client does not say.
@@ -941,6 +944,31 @@ pub async fn cancel(
     )))
 }
 
+/// `by` is the connection that asks.
+pub async fn rewind(
+    daemon: &Daemon,
+    request: AgentRewindRequestMessage,
+    by: Uuid,
+) -> SessionOutboundMessage {
+    let extent = match request.mode {
+        AgentRewindMode::Conversation => Extent::Conversation,
+        AgentRewindMode::Files => Extent::Files,
+        AgentRewindMode::Both => Extent::Both,
+    };
+    let agents = &daemon.agents;
+    let done = agents.rewind(&request.agent_id, &request.message_id, extent, Some(by));
+    let error = done.await.err().map(|error| error.to_string());
+    SessionOutboundMessage::AgentRewindResponse(Box::new(AgentRewindResponseMessage {
+        r#type: Default::default(),
+        payload: AgentRewindResponseMessagePayload {
+            request_id: request.request_id,
+            agent_id: request.agent_id,
+            ok: error.is_none(),
+            error,
+        },
+    }))
+}
+
 pub async fn answer(
     daemon: &Daemon,
     request: AgentPermissionResponseMessage,
@@ -1045,6 +1073,7 @@ pub async fn fetch(daemon: &Daemon, request: FetchAgentRequestMessage) -> Sessio
 pub async fn prompts(
     daemon: &Daemon,
     request: AgentTimelineListPromptsRequestMessage,
+    rewinds: bool,
 ) -> SessionOutboundMessage {
     let found = daemon.agents.look(&request.agent_id, |_, history| {
         let prompts = history.prompts().into_iter();
@@ -1055,7 +1084,7 @@ pub async fn prompts(
                 preview,
             }
         });
-        (history.epoch.clone(), prompts.collect())
+        (history.epoch_for(rewinds), prompts.collect())
     });
     let ((epoch, prompts), error) = match found.await {
         Ok(found) => (found, None),
@@ -1082,6 +1111,7 @@ const MOST_PLACES: usize = 200;
 pub async fn search(
     daemon: &Daemon,
     request: AgentTimelineSearchRequestMessage,
+    rewinds: bool,
 ) -> SessionOutboundMessage {
     let after = request.cursor.unwrap_or(0);
     // Copied, so that the agent can go on during a long search.
@@ -1094,7 +1124,7 @@ pub async fn search(
             );
             (is_message && seq > after).then(|| (seq, entry.item.clone()))
         });
-        (history.epoch.clone(), messages.collect::<Vec<_>>())
+        (history.epoch_for(rewinds), messages.collect::<Vec<_>>())
     });
     let found = match (messages.await, Finder::new(&request.query)) {
         (Ok((epoch, messages)), Some(finder)) => {
@@ -1131,6 +1161,7 @@ pub async fn search(
 pub async fn copy_history(
     daemon: &Daemon,
     request: AgentForkContextRequestMessage,
+    rewinds: bool,
 ) -> SessionOutboundMessage {
     let message = request.boundary_message_id.as_deref().map(str::trim);
     let message = message.filter(|id| !id.is_empty());
@@ -1138,7 +1169,9 @@ pub async fn copy_history(
     let copied = daemon.agents.look(&request.agent_id, |agent, history| {
         const GONE: &str = "Selected timeline position is no longer available.";
         let (end, missing) = match (cursor, message) {
-            (Some(cursor), _) if cursor.epoch != history.epoch => return Err(GONE.into()),
+            (Some(cursor), _) if cursor.epoch != history.epoch_for(rewinds) => {
+                return Err(GONE.into());
+            }
             (Some(cursor), _) => (
                 End::Row(u64::try_from(cursor.seq).map_err(|_| GONE.to_owned())?),
                 GONE,
@@ -1238,6 +1271,7 @@ pub async fn seen(
 pub async fn timeline(
     daemon: &Daemon,
     request: FetchAgentTimelineRequestMessage,
+    rewinds: bool,
 ) -> Result<SessionOutboundMessage, Missing> {
     let seq = request
         .cursor
@@ -1290,6 +1324,7 @@ pub async fn timeline(
             epoch,
             limit,
             request.whole_turns == Some(true),
+            rewinds,
         )
         .await
     {
@@ -1316,8 +1351,8 @@ pub async fn timeline(
             payload.end_cursor = cursor(found.end_seq);
             payload.has_older = found.has_older;
             payload.has_newer = found.has_newer;
-            // Nothing is rewound yet.
-            payload.retirements = Some(vec![]);
+            let retirements = found.retirements.iter().map(describe_agent::same_form);
+            payload.retirements = rewinds.then(|| retirements.filter_map(Result::ok).collect());
             payload.active_segment_start_seq = Some(0);
             match found.entries.iter().map(describe_agent::entry).collect() {
                 Ok(entries) => payload.entries = entries,

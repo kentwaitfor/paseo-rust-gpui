@@ -22,16 +22,16 @@ use paseo_core::agents::{
     Agent, Answer, Busy, Change, Command, Config, NoAgent, Plan, Prompt, Session, Status,
     ToolPolicy, Visibility, parent_in,
 };
-use paseo_core::timeline::{Entry, History, Item, Part};
+use paseo_core::timeline::{Entry, History, Item, Part, Retirement};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
-use self::live::Live;
+use self::live::{Live, RewindError};
 use crate::adapters::storage::{Listed, Storage, digest};
 use crate::adapters::uploads::{Content, UploadError, Uploads, Words};
-use crate::providers::{Opened, Opening, Provider, ProviderError};
+use crate::providers::{Extent, Opened, Opening, Provider, ProviderError};
 use crate::updates::{Update, Updates};
 pub use asking::Question;
 pub use import::Resumption;
@@ -115,6 +115,8 @@ pub enum AgentError {
     BadOptions(ProviderError),
     #[error("{0}")]
     Provider(#[from] ProviderError),
+    #[error("{0}")]
+    Rewind(#[from] RewindError),
 }
 
 impl From<rusqlite::Error> for AgentError {
@@ -249,7 +251,9 @@ fn together(messages: &[Message]) -> (Prompt, Vec<Item>) {
         shown(item, text_digest)
     });
     let rows = rows.collect();
-    (Prompt::joined(&prompts), rows)
+    let ids = messages.iter().map(|message| message.id.clone()).collect();
+    let prompt = Prompt::joined(&prompts);
+    (Prompt { ids, ..prompt }, rows)
 }
 
 /// The name of a message without one, as Paseo makes it.
@@ -297,6 +301,7 @@ pub struct Reading {
     pub end_seq: Option<u64>,
     pub has_older: bool,
     pub has_newer: bool,
+    pub retirements: Vec<Retirement>,
 }
 
 /// How waiting for an agent ended.
@@ -560,6 +565,17 @@ impl Agents {
         self.find(id).await?.cancel("stop").await
     }
 
+    /// Goes back to before a message. `by` is the client that asked for it.
+    pub async fn rewind(
+        &self,
+        id: &str,
+        message: &str,
+        extent: Extent,
+        by: Option<Uuid>,
+    ) -> Result<(), AgentError> {
+        self.find(id).await?.rewind(message, extent, by).await
+    }
+
     /// Answers something that the agent asked.
     pub async fn answer(&self, id: &str, request: &str, answer: &Answer) -> Result<(), AgentError> {
         self.find(id).await?.answer(request, answer).await
@@ -713,7 +729,8 @@ impl Agents {
         live.state.lock().await.look(read)
     }
 
-    /// `epoch` is the numbering that the reader's place belongs to.
+    /// `epoch` is the numbering that the reader's place belongs to. `rewinds` tells whether the
+    /// reader knows that a conversation can lose its end.
     pub async fn read(
         &self,
         id: &str,
@@ -721,18 +738,19 @@ impl Agents {
         epoch: Option<&str>,
         limit: usize,
         whole_turns: bool,
+        rewinds: bool,
     ) -> Result<Reading, AgentError> {
         let live = self.find(id).await?;
         let mut state = live.state.lock().await;
         let agent = state.agent.clone();
         let history = state.history()?;
-        let stale = epoch.is_some_and(|epoch| epoch != history.epoch);
+        let stale = epoch.is_some_and(|epoch| epoch != history.epoch_for(rewinds));
         let gap = !stale && matches!(part, Part::After(seq) if seq >= history.next_seq());
         let part = if stale || gap { Part::Latest } else { part };
         let page = history.page(part, limit, whole_turns);
         Ok(Reading {
             agent,
-            epoch: history.epoch.clone(),
+            epoch: history.epoch_for(rewinds),
             next_seq: history.next_seq(),
             stale,
             gap,
@@ -741,6 +759,7 @@ impl Agents {
             end_seq: page.end_seq,
             has_older: page.has_older,
             has_newer: page.has_newer,
+            retirements: page.retirements,
         })
     }
 
@@ -1269,7 +1288,7 @@ mod tests {
             .unwrap();
         agents.finish("k", None).await.unwrap();
         let before = agents
-            .read("k", Part::Latest, None, 0, false)
+            .read("k", Part::Latest, None, 0, false, true)
             .await
             .unwrap();
 
@@ -1278,7 +1297,7 @@ mod tests {
         assert_eq!(closed.status(), Status::Closed);
         assert_eq!(closed.attention(), before.agent.attention());
         let after = agents
-            .read("k", Part::Latest, None, 0, false)
+            .read("k", Part::Latest, None, 0, false, true)
             .await
             .unwrap();
         assert_eq!((after.epoch, after.entries), (before.epoch, before.entries));
@@ -1432,7 +1451,7 @@ mod tests {
         }
         assert_eq!(
             agents
-                .read(&id, Part::Latest, None, 0, false)
+                .read(&id, Part::Latest, None, 0, false, true)
                 .await
                 .unwrap()
                 .entries
@@ -1482,24 +1501,27 @@ mod tests {
         agents.send(&id, "hi", None, When::Instead).await.unwrap();
         agents.finish(&id, None).await.unwrap();
         let old = agents
-            .read(&id, Part::After(1), Some("old"), 0, false)
+            .read(&id, Part::After(1), Some("old"), 0, false, true)
             .await
             .unwrap();
         assert!(old.stale && old.entries.len() == 2);
         let ahead = agents
-            .read(&id, Part::After(9), None, 0, false)
+            .read(&id, Part::After(9), None, 0, false, true)
             .await
             .unwrap();
         assert!(ahead.gap && ahead.entries.len() == 2);
         let next = agents
-            .read(&id, Part::After(1), Some(&old.epoch), 0, false)
+            .read(&id, Part::After(1), Some(&old.epoch), 0, false, true)
             .await
             .unwrap();
         assert!(!next.stale && !next.gap && next.entries.len() == 1);
     }
 
     async fn texts(agents: &Agents, id: &str) -> Vec<String> {
-        let reading = agents.read(id, Part::Latest, None, 0, false).await.unwrap();
+        let reading = agents
+            .read(id, Part::Latest, None, 0, false, true)
+            .await
+            .unwrap();
         let text = |entry: Entry| match entry.item {
             Item::UserMessage { text, .. } => format!("> {text}"),
             Item::AssistantMessage { text, .. } => text,
@@ -1578,7 +1600,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         agents.finish(&id, None).await.unwrap();
-        let reading = agents.read(&id, Part::Latest, None, 0, false).await;
+        let reading = agents.read(&id, Part::Latest, None, 0, false, true).await;
         let rows: Vec<_> = reading.unwrap().entries.into_iter().collect();
         let rows = rows.iter().map(|row| match &row.item {
             Item::ToolCall(call) => {
@@ -1959,7 +1981,7 @@ mod tests {
             let workspaces = ["w".to_owned()].into();
             agents.go_on(chosen, &workspaces).await;
             let written = async || {
-                let read = agents.read("k", Part::Latest, None, 0, false).await;
+                let read = agents.read("k", Part::Latest, None, 0, false, true).await;
                 let rows = read.unwrap().entries.into_iter();
                 let users = rows.filter_map(|entry| match entry.item {
                     Item::UserMessage { text, .. } => Some(text),
