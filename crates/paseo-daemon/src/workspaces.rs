@@ -94,6 +94,16 @@ impl Directory {
             .ok_or(OpenError::NotFound(path))
     }
 
+    /// A workspace with its project, as they were last saved.
+    pub async fn find(&self, id: &str) -> Option<Entry> {
+        let known = self.known.lock().await;
+        let found = known
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.workspace_id == id);
+        found.map(|workspace| entry(&known, workspace))
+    }
+
     /// Workspaces that pass `wanted`, the newest first, and how many passed.
     pub async fn list(
         &self,

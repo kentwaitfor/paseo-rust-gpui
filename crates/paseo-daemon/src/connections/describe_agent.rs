@@ -1,0 +1,271 @@
+//! Agents and their conversations in the form that clients read.
+
+use paseo_core::agents::{Agent, Capabilities, Mode, Outcome, Reason, Status, Usage};
+use paseo_core::timeline::{Entry, Metric};
+use paseo_protocol::{
+    AgentMetric, AgentMode, AgentSnapshotPayload, AgentSnapshotPayloadActiveTurn,
+    AgentSnapshotPayloadAttentionReason, AgentSnapshotPayloadCapabilities,
+    AgentSnapshotPayloadLastUsage, AgentSnapshotPayloadRuntimeInfo, AgentStatus,
+    AgentStreamEventPayload, AgentStreamEventPayloadPermissionRequested,
+    AgentStreamEventPayloadPermissionResolved, AgentStreamEventPayloadTimeline,
+    AgentStreamEventPayloadTurnCanceled, AgentStreamEventPayloadTurnCompleted,
+    AgentStreamEventPayloadTurnFailed, AgentStreamEventPayloadTurnStarted, AgentStreamMessage,
+    AgentStreamMessagePayload, AgentTimelineEntryPayload, Number, ResumeAgentRequestMessageHandle,
+};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::updates::{News, Stream};
+
+pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
+    let requests = agent.requests().iter().filter_map(|request| {
+        same_form(request)
+            .inspect_err(|error| tracing::error!(%error, "a request does not fit the protocol"))
+            .ok()
+    });
+    let session = &agent.session;
+    let attention = agent.attention();
+    let metadata = [
+        ("model", session.model.clone().map(Value::String)),
+        ("modeId", session.mode.clone().map(Value::String)),
+        ("cwd", Some(Value::String(agent.cwd.clone()))),
+    ];
+    let metadata = metadata
+        .into_iter()
+        .filter_map(|(name, value)| Some((name.to_owned(), value?)));
+    let starting = agent.status() == Status::Initializing;
+    AgentSnapshotPayload {
+        id: agent.id.clone(),
+        provider: agent.provider.clone(),
+        cwd: agent.cwd.clone(),
+        workspace_id: agent.workspace_id.clone(),
+        model: agent.config.model.clone(),
+        features: Some(vec![]),
+        options: Some(
+            agent
+                .config
+                .provider_options
+                .clone()
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+        ),
+        controls: Some(vec![]),
+        thinking_option_id: Some(agent.config.thinking.clone()),
+        effective_thinking_option_id: Some(agent.config.thinking.clone()),
+        created_at: agent.created_at.clone(),
+        updated_at: agent.updated_at.clone(),
+        last_user_message_at: agent.last_user_message_at.clone(),
+        status: match agent.status() {
+            Status::Initializing => AgentStatus::Initializing,
+            Status::Idle => AgentStatus::Idle,
+            Status::Running => AgentStatus::Running,
+            Status::Error => AgentStatus::Error,
+            Status::Closed => AgentStatus::Closed,
+        },
+        background_work: None,
+        waiting_on: Some(0),
+        local_waiting_on: Some(0),
+        active_turn: Some(agent.turn().map(|turn| AgentSnapshotPayloadActiveTurn {
+            turn_id: turn.id.clone(),
+            started_at: Some(turn.started_at.clone()),
+        })),
+        next_turn_pending: agent.next_turn().then_some(true),
+        capabilities: capabilities(session.capabilities),
+        // The provider's modes are only known once it is ready.
+        current_mode_id: session.mode.clone().filter(|_| !starting),
+        available_modes: if starting {
+            vec![]
+        } else {
+            session.modes.iter().map(mode).collect()
+        },
+        pending_permissions: requests.collect(),
+        persistence: Some(Some(ResumeAgentRequestMessageHandle {
+            provider: agent.provider.clone(),
+            session_id: session.id.clone(),
+            native_handle: None,
+            metadata: Some(metadata.collect()),
+        })),
+        runtime_info: Some(AgentSnapshotPayloadRuntimeInfo {
+            provider: agent.provider.clone(),
+            session_id: Some(session.id.clone()),
+            model: Some(session.model.clone()),
+            thinking_option_id: None,
+            mode_id: Some(session.mode.clone()),
+            extra: None,
+        }),
+        usage_scope_key: session.usage_scope.clone(),
+        last_usage: agent.usage.map(usage),
+        session_metrics: None,
+        last_error: agent.last_error.clone(),
+        title: agent.title.clone(),
+        labels: Some(
+            agent
+                .labels
+                .iter()
+                .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned())))
+                .collect(),
+        ),
+        metadata: Some(agent.metadata.clone().into_iter().collect()),
+        requires_attention: Some(attention.is_some()),
+        attention_reason: Some(attention.map(|attention| match attention.reason {
+            Reason::Finished => AgentSnapshotPayloadAttentionReason::Finished,
+            Reason::Error => AgentSnapshotPayloadAttentionReason::Error,
+            Reason::Permission => AgentSnapshotPayloadAttentionReason::Permission,
+        })),
+        attention_timestamp: Some(attention.map(|attention| attention.since.clone())),
+        archived_at: Some(None),
+        provider_unavailable: None,
+        internal: None,
+        background: None,
+    }
+}
+
+fn capabilities(can: Capabilities) -> AgentSnapshotPayloadCapabilities {
+    AgentSnapshotPayloadCapabilities {
+        supports_streaming: can.streaming,
+        supports_session_persistence: can.saved_sessions,
+        supports_session_listing: Some(can.session_list),
+        supports_dynamic_modes: can.changing_modes,
+        supports_mcp_servers: can.mcp_servers,
+        supports_reasoning_stream: can.reasoning,
+        supports_tool_invocations: can.tools,
+        supports_rewind_conversation: Some(can.rewind_conversation),
+        supports_rewind_files: Some(can.rewind_files),
+        supports_rewind_both: Some(can.rewind_both),
+        extra: Default::default(),
+    }
+}
+
+fn mode(mode: &Mode) -> AgentMode {
+    AgentMode {
+        id: mode.id.clone(),
+        label: mode.label.clone(),
+        description: mode.description.clone(),
+        icon: mode.icon.clone(),
+        color_tier: mode.color_tier.clone(),
+        is_unattended: None,
+        permission_tier: mode.permission_tier.clone().map(Value::String),
+    }
+}
+
+fn usage(usage: Usage) -> AgentSnapshotPayloadLastUsage {
+    // Token counts are far below the size where a float loses whole numbers.
+    let count = |count: Option<u64>| count.map(|count| Number::from(count as f64));
+    AgentSnapshotPayloadLastUsage {
+        input_tokens: count(usage.input_tokens),
+        cached_input_tokens: count(usage.cached_input_tokens),
+        output_tokens: count(usage.output_tokens),
+        total_cost_usd: usage.total_cost_usd.map(Number::from),
+        context_window_max_tokens: count(usage.context_window_max_tokens),
+        context_window_used_tokens: count(usage.context_window_used_tokens),
+    }
+}
+
+fn metrics(metrics: &[Metric]) -> Vec<AgentMetric> {
+    let metric = |metric: &Metric| AgentMetric {
+        label: metric.label.clone(),
+        value: metric.value.clone(),
+        tone: None,
+    };
+    metrics.iter().map(metric).collect()
+}
+
+/// An entry of a conversation.
+pub fn entry(entry: &Entry) -> serde_json::Result<AgentTimelineEntryPayload> {
+    same_form(entry)
+}
+
+/// Some of the core's types have the form that is sent. This only fails if the core and the
+/// protocol disagree.
+pub fn same_form<T: DeserializeOwned>(value: &impl Serialize) -> serde_json::Result<T> {
+    serde_json::from_value(serde_json::to_value(value)?)
+}
+
+/// News for one subscription.
+pub fn stream(news: &Stream, subscription: &str) -> serde_json::Result<AgentStreamMessage> {
+    let provider = news.provider.clone();
+    let turn_id = news.turn.clone();
+    let mut place = (None, None);
+    let event = match &news.news {
+        News::Started => {
+            AgentStreamEventPayload::TurnStarted(Box::new(AgentStreamEventPayloadTurnStarted {
+                r#type: Default::default(),
+                provider,
+                turn_id,
+            }))
+        }
+        News::Row { item, seq, epoch } => {
+            place = (i64::try_from(*seq).ok(), Some(epoch.clone()));
+            AgentStreamEventPayload::Timeline(Box::new(AgentStreamEventPayloadTimeline {
+                r#type: Default::default(),
+                provider,
+                item: same_form(item)?,
+                turn_id,
+                turn_metrics: None,
+            }))
+        }
+        News::Asked(request) => AgentStreamEventPayload::PermissionRequested(Box::new(
+            AgentStreamEventPayloadPermissionRequested {
+                r#type: Default::default(),
+                provider,
+                request: same_form(request)?,
+            },
+        )),
+        News::Answered { request, answer } => AgentStreamEventPayload::PermissionResolved(
+            Box::new(AgentStreamEventPayloadPermissionResolved {
+                r#type: Default::default(),
+                provider,
+                request_id: request.clone(),
+                resolution: same_form(answer)?,
+            }),
+        ),
+        News::Ended {
+            outcome,
+            metrics: facts,
+            next_turn,
+        } => match outcome {
+            Outcome::Completed { usage: used } => AgentStreamEventPayload::TurnCompleted(Box::new(
+                AgentStreamEventPayloadTurnCompleted {
+                    r#type: Default::default(),
+                    provider,
+                    turn_id,
+                    usage: used.map(usage),
+                    metrics: (!facts.is_empty()).then(|| metrics(facts)),
+                    next_turn_pending: next_turn.then_some(true),
+                },
+            )),
+            Outcome::Failed { error } => {
+                AgentStreamEventPayload::TurnFailed(Box::new(AgentStreamEventPayloadTurnFailed {
+                    r#type: Default::default(),
+                    provider,
+                    turn_id,
+                    error: error.clone(),
+                    code: None,
+                    diagnostic: None,
+                }))
+            }
+            Outcome::Canceled { reason } => AgentStreamEventPayload::TurnCanceled(Box::new(
+                AgentStreamEventPayloadTurnCanceled {
+                    r#type: Default::default(),
+                    provider,
+                    turn_id,
+                    reason: reason.clone(),
+                    next_turn_pending: next_turn.then_some(true),
+                },
+            )),
+        },
+    };
+    Ok(AgentStreamMessage {
+        r#type: Default::default(),
+        payload: AgentStreamMessagePayload {
+            subscription_id: Some(subscription.to_owned()),
+            agent_id: news.agent.clone(),
+            event,
+            timestamp: news.at.clone(),
+            seq: place.0,
+            epoch: place.1,
+        },
+    })
+}

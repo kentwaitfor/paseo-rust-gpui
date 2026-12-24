@@ -3,4 +3,6 @@
 //! Nothing here opens a socket, a file or a process, or reads the clock. Callers pass in the time.
 
 pub mod access;
+pub mod agents;
+pub mod timeline;
 pub mod workspaces;

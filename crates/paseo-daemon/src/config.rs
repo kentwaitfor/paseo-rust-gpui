@@ -19,6 +19,8 @@ pub struct Config {
     pub listen: String,
     pub server_id: Option<String>,
     pub password: Password,
+    /// Offers the test provider.
+    pub development: bool,
 }
 
 /// The password that clients need, and where it was set.
@@ -69,6 +71,7 @@ impl Config {
             listen,
             server_id: variable("PASEO_SERVER_ID"),
             password,
+            development: variable("PASEO_NODE_ENV").as_deref() == Some("development"),
         })
     }
 }

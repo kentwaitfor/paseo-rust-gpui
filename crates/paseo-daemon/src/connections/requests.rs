@@ -1,67 +1,143 @@
 //! Answers to requests.
 
+use std::collections::BTreeSet;
+
 use paseo_protocol::{
-    DaemonFrame, DecodeError, FetchAgentsRequestMessage, FetchAgentsResponseMessage,
-    FetchAgentsResponseMessagePayload, FetchAgentsResponseMessagePayloadPageInfo,
-    FetchWorkspacesRequestMessage, FetchWorkspacesResponseMessage,
-    FetchWorkspacesResponseMessagePayload, FetchWorkspacesResponseMessagePayloadPageInfo,
-    OpenProjectRequest, OpenProjectResponseMessage, OpenProjectResponseMessagePayload,
-    OpenProjectResponseMessagePayloadErrorCode, RpcErrorMessage, RpcErrorMessagePayload,
-    SessionInboundMessage, SessionOutboundMessage,
+    DaemonFrame, DecodeError, FetchAgentsRequestMessage, FetchWorkspacesRequestMessage,
+    FetchWorkspacesResponseMessage, FetchWorkspacesResponseMessagePayload,
+    FetchWorkspacesResponseMessagePayloadPageInfo, OpenProjectRequest, OpenProjectResponseMessage,
+    OpenProjectResponseMessagePayload, OpenProjectResponseMessagePayloadErrorCode, RpcErrorMessage,
+    RpcErrorMessagePayload, SessionInboundMessage as Request, SessionOutboundMessage,
+    SetAgentTimelineSubscriptionResponseMessage,
+    SetAgentTimelineSubscriptionResponseMessagePayload, SubscriptionReleaseResponse,
+    SubscriptionReleaseResponsePayload,
 };
 use serde_json::{Map, Value};
 
+use super::outbox::Outbox;
 use super::server_info::{PASEO_VERSION, session, status};
-use super::{Daemon, describe};
+use super::{Daemon, agent_requests, describe};
 use crate::workspaces::OpenError;
 
-/// `text` is the request as it came, for the answer to one the daemon cannot do.
-pub async fn answer(daemon: &Daemon, request: SessionInboundMessage, text: &str) -> DaemonFrame {
-    match request {
-        SessionInboundMessage::OpenProjectRequest(request) => {
-            session(SessionOutboundMessage::OpenProjectResponse(Box::new(
-                open_project(daemon, *request).await,
-            )))
+/// Answers one request into `outbox`. `text` is the request as it came, for the answer to one
+/// that the daemon cannot do.
+pub async fn answer(daemon: &Daemon, task: Task, text: &str, outbox: &Outbox) {
+    let answered = match task {
+        Task::Agents(request, subscription) => {
+            agent_requests::list(daemon, *request, subscription).await
         }
-        SessionInboundMessage::FetchWorkspacesRequest(request) => {
-            match fetch_workspaces(daemon, *request).await {
-                Ok(found) => session(SessionOutboundMessage::FetchWorkspacesResponse(Box::new(
-                    found,
-                ))),
-                Err(missing) => failed(
-                    text,
-                    "unsupported",
-                    format!("This daemon cannot {missing} yet"),
-                ),
+        Task::Other(request) => match request {
+            Request::OpenProjectRequest(request) => {
+                Ok(SessionOutboundMessage::OpenProjectResponse(Box::new(
+                    open_project(daemon, *request).await,
+                )))
             }
+            Request::FetchWorkspacesRequest(request) => fetch_workspaces(daemon, *request)
+                .await
+                .map(|found| SessionOutboundMessage::FetchWorkspacesResponse(Box::new(found))),
+            Request::AgentCreateRequest(request) => {
+                agent_requests::create(daemon, *request, outbox).await
+            }
+            Request::SendAgentMessageRequest(request) => {
+                agent_requests::send(daemon, *request).await
+            }
+            Request::CancelAgentRequest(request) => {
+                match agent_requests::cancel(daemon, *request).await {
+                    Some(answer) => Ok(answer),
+                    None => return,
+                }
+            }
+            Request::AgentPermissionResponse(request) => {
+                match agent_requests::answer(daemon, *request).await {
+                    Ok(answer) => Ok(answer),
+                    Err(error) => {
+                        return outbox.frame(failed(text, "handler_error", error)).await;
+                    }
+                }
+            }
+            Request::WaitForFinishRequest(request) => {
+                Ok(agent_requests::finish(daemon, *request).await)
+            }
+            Request::FetchAgentRequest(request) => {
+                Ok(agent_requests::fetch(daemon, *request).await)
+            }
+            Request::FetchAgentTimelineRequest(request) => {
+                agent_requests::timeline(daemon, *request).await
+            }
+            _ => return outbox.frame(unknown(text)).await,
+        },
+    };
+    match answered {
+        Ok(answer) => outbox.send(answer).await,
+        Err(missing) => {
+            let error = format!("This daemon cannot {missing} yet");
+            outbox.frame(failed(text, "unsupported", error)).await;
         }
-        SessionInboundMessage::FetchAgentsRequest(request) => session(
-            SessionOutboundMessage::FetchAgentsResponse(Box::new(fetch_agents(*request))),
-        ),
-        _ => unknown(text),
     }
 }
 
-fn fetch_agents(request: FetchAgentsRequestMessage) -> FetchAgentsResponseMessage {
-    let subscription = request.subscribe.map(|wanted| {
-        wanted
-            .subscription_id
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
-    });
-    FetchAgentsResponseMessage {
-        r#type: Default::default(),
-        payload: FetchAgentsResponseMessagePayload {
-            request_id: request.request_id,
-            subscription_id: subscription.map(Some),
-            entries: vec![],
-            page_info: FetchAgentsResponseMessagePayloadPageInfo {
-                next_cursor: None,
-                prev_cursor: None,
-                has_more: false,
-                total_count: Some(0),
-            },
-            sync: None,
-        },
+/// A request that is left after its subscription is in place.
+pub enum Task {
+    Agents(Box<FetchAgentsRequestMessage>, Option<String>),
+    Other(Request),
+}
+
+/// Changes what the client hears about. This happens before the next message is read, so a client
+/// may ask to follow an agent and give it work without waiting in between.
+///
+/// Subscriptions start before the answer is made: something that changes in between is told twice
+/// at worst, and never lost.
+pub async fn subscribe(request: Request, outbox: &Outbox) -> Option<Task> {
+    let new_id = || uuid::Uuid::new_v4().to_string();
+    match request {
+        Request::FetchAgentsRequest(request) => {
+            let wanted = request.subscribe.as_ref();
+            let id = wanted.map(|wanted| wanted.subscription_id.clone().unwrap_or_else(new_id));
+            if let Some(id) = &id {
+                outbox.follow_agents(id.clone());
+            }
+            Some(Task::Agents(request, id))
+        }
+        Request::AgentTimelineSetSubscriptionRequest(request) if request.cursors.is_none() => {
+            let agents: BTreeSet<String> = request.agent_ids.into_iter().collect();
+            let id = new_id();
+            outbox.follow_timelines(id.clone(), agents.iter().cloned().collect());
+            let payload = SetAgentTimelineSubscriptionResponseMessagePayload {
+                subscription_id: Some(id),
+                agent_ids: agents.into_iter().collect(),
+                request_id: request.request_id,
+                timelines: None,
+                agents: None,
+            };
+            let answer = SetAgentTimelineSubscriptionResponseMessage {
+                r#type: Default::default(),
+                payload,
+            };
+            outbox
+                .send(
+                    SessionOutboundMessage::AgentTimelineSetSubscriptionResponse(Box::new(answer)),
+                )
+                .await;
+            None
+        }
+        Request::SubscriptionReleaseRequest(request) => {
+            outbox.release(&request.subscription_id);
+            let payload = SubscriptionReleaseResponsePayload {
+                request_id: request.request_id,
+                subscription_id: request.subscription_id,
+            };
+            let answer = SubscriptionReleaseResponse {
+                r#type: Default::default(),
+                payload,
+            };
+            outbox
+                .send(SessionOutboundMessage::SubscriptionReleaseResponse(
+                    Box::new(answer),
+                ))
+                .await;
+            None
+        }
+        request => Some(Task::Other(request)),
     }
 }
 

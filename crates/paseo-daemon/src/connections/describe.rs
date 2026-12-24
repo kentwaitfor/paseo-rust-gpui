@@ -1,6 +1,6 @@
 //! Workspaces in the form that clients read.
 
-use paseo_core::workspaces::{ProjectKind, Workspace, WorkspaceKind};
+use paseo_core::workspaces::{Project, ProjectKind, Workspace, WorkspaceKind};
 use paseo_protocol::{
     CreationSnapshotWorkspace, CreationSnapshotWorkspaceGitRuntime,
     CreationSnapshotWorkspaceGithubRuntime, CreationSnapshotWorkspaceProjectKind,
@@ -30,12 +30,7 @@ pub fn workspace(entry: Entry) -> CreationSnapshotWorkspace {
         .as_ref()
         .and_then(|git| git.branch.clone())
         .or(workspace.branch.clone());
-    let placement = project.as_ref().map(|project| ProjectPlacementPayload {
-        project_key: project.project_id.clone(),
-        project_name: project.name().into(),
-        workspace_name: Some(Some(workspace.name().into())),
-        checkout: checkout(&workspace),
-    });
+    let placement = project.as_ref().map(|project| place(&workspace, project));
     let project = project.as_ref();
     CreationSnapshotWorkspace {
         parent_workspace_id: None,
@@ -85,6 +80,21 @@ pub fn workspace(entry: Entry) -> CreationSnapshotWorkspace {
         forge_web: None,
         project: placement,
         sync_seq: None,
+    }
+}
+
+/// Where a workspace belongs, as shown beside its agents.
+pub fn placement(entry: &Entry) -> Option<ProjectPlacementPayload> {
+    let project = entry.project.as_ref()?;
+    Some(place(&entry.workspace, project))
+}
+
+fn place(workspace: &Workspace, project: &Project) -> ProjectPlacementPayload {
+    ProjectPlacementPayload {
+        project_key: project.project_id.clone(),
+        project_name: project.name().into(),
+        workspace_name: Some(Some(workspace.name().into())),
+        checkout: checkout(workspace),
     }
 }
 

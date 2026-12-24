@@ -1,9 +1,12 @@
 //! A Paseo daemon in Rust. It speaks the protocol of Paseo 0.22.4.
 
 mod adapters;
+mod agents;
 mod config;
 mod connections;
 mod passwords;
+mod providers;
+mod updates;
 mod workspaces;
 
 use std::sync::Arc;
@@ -12,10 +15,13 @@ use anyhow::Context;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 
-use crate::adapters::{identity, machine};
+use crate::adapters::{identity, machine, mock};
+use crate::agents::Agents;
 use crate::config::Config;
 use crate::connections::{Daemon, ServerIdentity};
 use crate::passwords::Passwords;
+use crate::providers::Provider;
+use crate::updates::Updates;
 use crate::workspaces::Directory;
 
 #[tokio::main]
@@ -32,7 +38,14 @@ async fn main() -> anyhow::Result<()> {
     };
     let passwords = Passwords::new(config.password)?;
     let workspaces = Directory::load(&config.home, identity.server_id.clone(), config.user_home)?;
+    let mut providers: Vec<(&'static str, Box<dyn Provider>)> = vec![];
+    if config.development {
+        providers.push((mock::ID, Box::new(mock::Mock)));
+    }
+    let updates = Arc::new(Updates::default());
     let daemon = Arc::new(Daemon {
+        agents: Agents::new(providers, Arc::clone(&updates)),
+        updates,
         identity,
         passwords,
         workspaces,

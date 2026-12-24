@@ -4,4 +4,5 @@ pub mod files;
 pub mod git;
 pub mod identity;
 pub mod machine;
+pub mod mock;
 pub mod registry;

@@ -1,8 +1,11 @@
 //! WebSocket connections: the first message, then requests and their answers.
 
+mod agent_requests;
 mod describe;
+mod describe_agent;
 mod guard;
 mod handshake;
+mod outbox;
 mod requests;
 mod server_info;
 
@@ -14,9 +17,15 @@ use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use axum::routing::{any, get};
-use paseo_protocol::{ClientFrame, DaemonFrame, DecodeError, WSPongMessage, decode, encode};
+use futures_util::future::BoxFuture;
+use paseo_protocol::{
+    ClientFrame, DaemonFrame, DecodeError, SessionInboundMessage, WSPongMessage, decode, encode,
+};
 
+use self::outbox::{Outbox, Outgoing};
+use crate::agents::Agents;
 use crate::passwords::Passwords;
+use crate::updates::Updates;
 use crate::workspaces::Directory;
 pub use server_info::ServerIdentity;
 
@@ -27,6 +36,8 @@ pub struct Daemon {
     pub identity: ServerIdentity,
     pub passwords: Passwords,
     pub workspaces: Directory,
+    pub agents: Agents,
+    pub updates: Arc<Updates>,
 }
 
 pub fn routes(daemon: Arc<Daemon>) -> Router {
@@ -70,9 +81,14 @@ impl Goodbye {
         code: 4002,
         reason: "Unexpected hello",
     };
+    /// 1013 means "try again later".
+    const TOO_SLOW: Self = Self {
+        code: 1013,
+        reason: "Too many messages waiting",
+    };
 }
 
-async fn serve(daemon: &Daemon, mut socket: WebSocket) -> Result<(), axum::Error> {
+async fn serve(daemon: &Arc<Daemon>, mut socket: WebSocket) -> Result<(), axum::Error> {
     let welcome = tokio::time::timeout(HELLO_LIMIT, first_message(&mut socket)).await;
     let hello = match welcome {
         Err(_) => return close(socket, Goodbye::HELLO_TIMEOUT).await,
@@ -91,27 +107,71 @@ async fn serve(daemon: &Daemon, mut socket: WebSocket) -> Result<(), axum::Error
     }
     send(&mut socket, &server_info::message(daemon)).await?;
 
-    while let Some(message) = socket.recv().await {
-        let Some(text) = text_of(message?) else {
-            continue;
-        };
-        let reply = match decode::<ClientFrame>(&text) {
-            Ok(decoded) => match decoded.message {
-                ClientFrame::Ping(_) => Some(DaemonFrame::Pong(Box::new(WSPongMessage {
-                    r#type: Default::default(),
-                }))),
-                ClientFrame::Hello(_) | ClientFrame::TunnelHello(_) => {
-                    return close(socket, Goodbye::SECOND_HELLO).await;
+    let (outbox, mut inbox) = Outbox::new(&daemon.updates);
+    loop {
+        tokio::select! {
+            message = socket.recv() => {
+                let Some(message) = message else { return Ok(()) };
+                let Some(text) = text_of(message?) else { continue };
+                if let Err(goodbye) = read(daemon, text, &outbox).await {
+                    return close(socket, goodbye).await;
                 }
-                ClientFrame::RecordingState(_) => None,
-                ClientFrame::Session(request) => {
-                    Some(requests::answer(daemon, request.message, &text).await)
+            }
+            outgoing = inbox.queue.recv() => match outgoing {
+                Some(Outgoing::Frame(frame)) => send(&mut socket, &frame).await?,
+                Some(Outgoing::Update(update)) => {
+                    for frame in outbox.messages(&update, &daemon.workspaces).await {
+                        send(&mut socket, &frame).await?;
+                    }
                 }
+                // This function holds a sender, so the queue stays open.
+                None => return Ok(()),
             },
-            Err(error) => Some(requests::refuse(&text, &error)),
-        };
-        if let Some(reply) = reply {
-            send(&mut socket, &reply).await?;
+            () = inbox.behind.notified() => return close(socket, Goodbye::TOO_SLOW).await,
+        }
+    }
+}
+
+/// Takes one message from the client. Requests are answered at the same time as others, so a slow
+/// one holds nothing up.
+async fn read(daemon: &Arc<Daemon>, text: String, outbox: &Outbox) -> Result<(), Goodbye> {
+    let request = match decode::<ClientFrame>(&text) {
+        Ok(decoded) => match decoded.message {
+            ClientFrame::Ping(_) => {
+                let pong = WSPongMessage {
+                    r#type: Default::default(),
+                };
+                outbox.frame(DaemonFrame::Pong(Box::new(pong))).await;
+                return Ok(());
+            }
+            ClientFrame::Hello(_) | ClientFrame::TunnelHello(_) => {
+                return Err(Goodbye::SECOND_HELLO);
+            }
+            ClientFrame::RecordingState(_) => return Ok(()),
+            ClientFrame::Session(request) => request.message,
+        },
+        Err(error) => {
+            outbox.frame(requests::refuse(&text, &error)).await;
+            return Ok(());
+        }
+    };
+    let stops_with_client = matches!(request, SessionInboundMessage::WaitForFinishRequest(_));
+    if let Some(task) = requests::subscribe(request, outbox).await {
+        let (daemon, outbox) = (Arc::clone(daemon), outbox.clone());
+        let mut work: BoxFuture<'static, ()> = Box::pin(async move {
+            let answer = requests::answer(&daemon, task, &text, &outbox);
+            if stops_with_client {
+                tokio::select! { () = answer => {}, () = outbox.gone() => {} }
+            } else {
+                answer.await;
+            }
+        });
+        // Requests begin in the order in which they came, up to the first point where they wait.
+        // A client may answer an agent's question and wait for the agent, without a pause.
+        //
+        // The work goes on without the client, so that a lost connection leaves nothing half done.
+        if futures_util::poll!(&mut work).is_pending() {
+            tokio::spawn(work);
         }
     }
     Ok(())

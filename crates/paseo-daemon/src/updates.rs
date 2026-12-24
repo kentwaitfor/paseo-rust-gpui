@@ -1,0 +1,70 @@
+//! Tells connections what changed, in the order in which it happened.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use paseo_core::agents::{Agent, Answer, Outcome, Request};
+use paseo_core::timeline::{Item, Metric};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Update {
+    Agent(Box<Agent>),
+    Stream(Box<Stream>),
+}
+
+/// Something new in an agent's conversation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stream {
+    pub agent: String,
+    pub provider: String,
+    /// Rows that the daemon adds itself belong to no turn.
+    pub turn: Option<String>,
+    pub at: String,
+    pub news: News,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum News {
+    Started,
+    Row {
+        item: Item,
+        seq: u64,
+        epoch: String,
+    },
+    Ended {
+        outcome: Outcome,
+        metrics: Vec<Metric>,
+        /// Another turn follows at once.
+        next_turn: bool,
+    },
+    Asked(Request),
+    Answered {
+        request: String,
+        answer: Answer,
+    },
+}
+
+/// Takes an update without waiting. `false` means that it takes no more.
+type Listener = Box<dyn Fn(&Arc<Update>) -> bool + Send>;
+
+#[derive(Default)]
+pub struct Updates {
+    listeners: Mutex<Vec<Listener>>,
+}
+
+impl Updates {
+    pub fn listen(&self, listener: impl Fn(&Arc<Update>) -> bool + Send + 'static) {
+        self.lock().push(Box::new(listener));
+    }
+
+    pub fn publish(&self, update: Update) {
+        let update = Arc::new(update);
+        self.lock().retain(|listener| listener(&update));
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Listener>> {
+        // A listener that panicked leaves the list whole.
+        self.listeners
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
