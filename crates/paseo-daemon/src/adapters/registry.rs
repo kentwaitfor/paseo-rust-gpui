@@ -35,6 +35,12 @@ impl Registry {
         })
     }
 
+    /// Whether projects and workspaces were saved before.
+    pub fn is_complete(&self) -> bool {
+        let there = |name| self.folder.join(name).exists();
+        there("projects.json") && (there("workspaces.v2.json") || there("workspaces.json"))
+    }
+
     fn read<T: DeserializeOwned>(&self, name: &str) -> anyhow::Result<Option<Vec<T>>> {
         let path = self.folder.join(name);
         let text = match std::fs::read_to_string(&path) {

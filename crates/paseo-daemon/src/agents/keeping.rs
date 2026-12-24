@@ -44,6 +44,15 @@ impl Agents {
         Ok(())
     }
 
+    /// Gives an agent its first workspace. For the user nothing happened to the agent.
+    pub async fn move_in(&self, id: &str, workspace: String) -> Result<(), AgentError> {
+        let live = self.find(id).await?;
+        let mut state = live.state.lock().await;
+        state.agent.workspace_id = Some(workspace);
+        state.publish_agent();
+        Ok(())
+    }
+
     /// Makes an agent independent of the one that it works for.
     pub async fn detach(&self, id: &str) -> Result<(), AgentError> {
         let live = self.find(id).await?;

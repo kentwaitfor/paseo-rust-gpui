@@ -413,13 +413,19 @@ impl Agents {
 
     /// Every agent that is not hidden, the last changed first.
     pub async fn all(&self, archived: bool) -> Vec<Agent> {
+        let mut agents = self.also_hidden().await;
+        agents.retain(|agent| !agent.hidden && (archived || agent.archived_at.is_none()));
+        agents.sort_by(|a, b| (&b.updated_at, &a.id).cmp(&(&a.updated_at, &b.id)));
+        agents
+    }
+
+    /// Every agent, in no order.
+    pub async fn also_hidden(&self) -> Vec<Agent> {
         let live: Vec<_> = self.live.read().await.values().cloned().collect();
         let mut agents = Vec::with_capacity(live.len());
         for live in live {
             agents.push(live.state.lock().await.agent.clone());
         }
-        agents.retain(|agent| !agent.hidden && (archived || agent.archived_at.is_none()));
-        agents.sort_by(|a, b| (&b.updated_at, &a.id).cmp(&(&a.updated_at, &b.id)));
         agents
     }
 

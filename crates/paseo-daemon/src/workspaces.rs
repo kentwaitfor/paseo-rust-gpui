@@ -6,8 +6,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 
 use futures_util::future::join_all;
+use indexmap::IndexMap;
 use paseo_core::workspaces::{
-    Folder, Project, ProjectError, Surroundings, Wishes, Workspace, WorkspaceKind, Workspaces,
+    Folder, Project, ProjectError, Resident, Surroundings, Wishes, Workspace, WorkspaceKind,
+    Workspaces,
 };
 use tokio::sync::Mutex;
 
@@ -21,6 +23,8 @@ const READS_AT_ONCE: usize = 8;
 pub struct Directory {
     known: Mutex<Workspaces>,
     registry: Registry,
+    /// The folder in which Paseo makes workspaces itself.
+    managed: PathBuf,
     server_id: String,
     user_home: PathBuf,
     repositories: Arc<Repositories>,
@@ -107,6 +111,7 @@ impl Directory {
         let registry = Registry::new(home);
         Ok(Self {
             known: Mutex::new(registry.load()?),
+            managed: home.join("workspaces"),
             registry,
             server_id,
             user_home,
@@ -180,10 +185,8 @@ impl Directory {
                 checkout: &checkout,
             },
             &Surroundings {
-                server_id: &self.server_id,
                 now: &format!("{:.3}", jiff::Timestamp::now()),
-                real_path: &real_path,
-                random_id: &|| format!("{:016x}", rand::random::<u64>()),
+                ..self.around()
             },
         )?;
         if next != *known {
@@ -197,6 +200,63 @@ impl Directory {
         self.repositories.updates.publish(Update::Workspace(id));
         // The answer has only what is saved, like Paseo's. Lists and updates have the rest.
         Ok(Entry { git: None, ..entry })
+    }
+
+    fn around(&self) -> Surroundings<'_> {
+        Surroundings {
+            server_id: &self.server_id,
+            now: "",
+            real_path: &real_path,
+            random_id: &|| format!("{:016x}", rand::random::<u64>()),
+        }
+    }
+
+    /// Makes workspaces and projects for the folders of agents, if the files with those are not
+    /// there yet. Folders that are gone get none.
+    pub async fn make_first(&self, residents: &[Resident]) -> Result<(), OpenError> {
+        if self.registry.is_complete() {
+            return Ok(());
+        }
+        let mut known = self.known.lock().await;
+        let mut next = known.clone();
+        let managed = real_path(&self.managed.to_string_lossy());
+        // From when to when agents worked in each folder.
+        let mut folders: IndexMap<String, (&Resident, &str, &str)> = IndexMap::new();
+        for one in residents {
+            let real = real_path(&one.cwd);
+            let inside = |managed: &Path| Path::new(&one.cwd).starts_with(managed);
+            if !known.wants_place(one)
+                || inside(&self.managed)
+                || Path::new(&real).starts_with(&managed)
+                || !Path::new(&real).is_dir()
+            {
+                continue;
+            }
+            let (created, updated) = (one.created_at.as_str(), one.updated_at.as_str());
+            let (_, since, until) = folders.entry(real).or_insert((one, created, updated));
+            *since = created.min(since);
+            *until = updated.max(until);
+        }
+        for (real, (one, since, until)) in &folders {
+            let folder = Folder {
+                path: &one.cwd,
+                real_path: real,
+                checkout: &git::checkout(&one.cwd).await,
+            };
+            next.place(&folder, since, until, &self.around());
+        }
+        if next != *known {
+            tokio::task::block_in_place(|| self.registry.save(&next))?;
+            *known = next;
+        }
+        Ok(())
+    }
+
+    /// The workspace of an agent that does not name one.
+    pub async fn owner(&self, resident: &Resident) -> Option<String> {
+        let known = self.known.lock().await;
+        let owner = known.owner(resident, &self.user_home.to_string_lossy());
+        owner.map(str::to_owned)
     }
 
     /// The ids of all workspaces that are not archived.

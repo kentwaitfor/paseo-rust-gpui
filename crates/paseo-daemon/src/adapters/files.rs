@@ -2,7 +2,7 @@
 
 use std::fs::{self, DirBuilder, OpenOptions, Permissions};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 pub fn private_folder(path: &Path) -> io::Result<()> {
@@ -54,6 +54,12 @@ pub fn write_private(path: &Path, text: &str) -> io::Result<()> {
 pub fn same_folder(a: &str, b: &str) -> bool {
     let real = |path: &str| fs::canonicalize(path).unwrap_or_else(|_| path.into());
     a == b || real(a) == real(b)
+}
+
+/// Whether two paths are the same entry on disk, such as two spellings that differ in case.
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    let entry = |path| fs::symlink_metadata(path).map(|found| (found.dev(), found.ino()));
+    a == b || matches!((entry(a), entry(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// A folder that is deleted at the end of a test.

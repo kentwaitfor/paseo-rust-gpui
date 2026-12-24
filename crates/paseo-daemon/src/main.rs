@@ -7,6 +7,7 @@ mod agents;
 mod config;
 mod connections;
 mod lifecycle;
+mod older_agents;
 mod passwords;
 mod providers;
 mod supervisor;

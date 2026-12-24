@@ -17,8 +17,15 @@ pub struct Records {
     known: Mutex<Known>,
 }
 
-/// Where each agent is saved, and what was saved last, with the fields that only Paseo knows.
-type Known = HashMap<String, (PathBuf, Map<String, Value>)>;
+type Known = HashMap<String, File>;
+
+#[derive(Default)]
+struct File {
+    /// More than one if a crash or an older version left another copy. The last one counts.
+    paths: Vec<PathBuf>,
+    /// What was saved last, with the fields that only Paseo knows.
+    fields: Map<String, Value>,
+}
 
 /// The parts of a saved agent that this daemon uses.
 #[derive(Deserialize)]
@@ -111,53 +118,65 @@ impl Records {
 
     /// Every saved agent. One that cannot be read is left alone and stays out of the lists.
     pub fn load(&self) -> io::Result<Vec<Agent>> {
-        let mut agents = vec![];
-        for folder in entries(&self.folder)? {
-            if !folder.is_dir() {
-                continue;
-            }
-            for path in entries(&folder)? {
-                if path.extension().is_none_or(|kind| kind != "json") {
-                    continue;
+        // Older versions did not use folders.
+        let (folders, mut paths): (Vec<_>, Vec<_>) = entries(&self.folder)?
+            .into_iter()
+            .partition(|path| path.is_dir());
+        for folder in folders {
+            paths.extend(entries(&folder)?);
+        }
+        paths.retain(|path| path.extension().is_some_and(|kind| kind == "json"));
+        let mut agents = HashMap::new();
+        for path in paths {
+            match read(&path) {
+                Ok((agent, fields)) => {
+                    let mut known = self.known();
+                    let file = known.entry(agent.id.clone()).or_default();
+                    file.paths.push(path);
+                    file.fields = fields;
+                    agents.insert(agent.id.clone(), agent);
                 }
-                match read(&path) {
-                    Ok((agent, fields)) => {
-                        self.known().insert(agent.id.clone(), (path, fields));
-                        agents.push(agent);
-                    }
-                    Err(error) => {
-                        tracing::error!(%error, path = %path.display(), "a saved agent cannot be read");
-                    }
+                Err(error) => {
+                    tracing::error!(%error, path = %path.display(), "a saved agent cannot be read");
                 }
             }
         }
-        Ok(agents)
+        Ok(agents.into_values().collect())
     }
 
     /// Saves an agent over its earlier form, and keeps fields that this daemon does not know.
     pub fn save(&self, agent: &Agent) -> io::Result<()> {
         // Held while writing, so that saves cannot overtake each other.
         let mut known = self.known();
-        let (path, fields) = known.entry(agent.id.clone()).or_insert_with(|| {
-            let folder = self.folder.join(folder_name(&agent.cwd));
-            (folder.join(format!("{}.json", agent.id)), Map::new())
-        });
-        write_fields(agent, fields);
-        if let Some(folder) = path.parent() {
-            files::private_folder(folder)?;
+        let file = known.entry(agent.id.clone()).or_default();
+        write_fields(agent, &mut file.fields);
+        let folder = self.folder.join(folder_name(&agent.cwd));
+        files::private_folder(&folder)?;
+        let path = folder.join(format!("{}.json", agent.id));
+        files::write_private(&path, &serde_json::to_string_pretty(&file.fields)?)?;
+        for old in std::mem::replace(&mut file.paths, vec![path.clone()]) {
+            // Two spellings can be the same file.
+            if !files::same_file(&old, &path)
+                && let Err(error) = std::fs::remove_file(&old)
+            {
+                tracing::warn!(%error, path = %old.display(), "an old copy of an agent stays");
+                file.paths.insert(0, old);
+            }
         }
-        files::write_private(path, &serde_json::to_string_pretty(fields)?)
+        Ok(())
     }
 
     /// Forgets an agent.
     pub fn delete(&self, id: &str) -> io::Result<()> {
         let mut known = self.known();
-        let Some((path, _)) = known.get(id) else {
+        let Some(file) = known.get(id) else {
             return Ok(());
         };
-        match std::fs::remove_file(path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
+        for path in &file.paths {
+            match std::fs::remove_file(path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
         }
         known.remove(id);
         Ok(())
@@ -188,7 +207,10 @@ fn folder_name(cwd: &str) -> String {
 }
 
 fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
-    let fields: Map<String, Value> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    let mut fields: Map<String, Value> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    if let Some(Value::Object(config)) = fields.get_mut("config") {
+        rename_options(config);
+    }
     let record: Record = serde_json::from_value(Value::Object(fields.clone()))?;
     let config = record.config.unwrap_or_default();
     let saved = record.persistence;
@@ -249,6 +271,19 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
         agent.restore(attention, record.last_settled_turn_id),
         fields,
     ))
+}
+
+/// Until version 0.15 the options of a provider were called `featureValues`.
+fn rename_options(config: &mut Map<String, Value>) {
+    let Some(Value::Object(mut options)) = config.remove("featureValues") else {
+        return;
+    };
+    if let Some(Value::Object(newer)) = config.remove("providerOptions") {
+        options.extend(newer);
+    }
+    if !options.is_empty() {
+        config.insert("providerOptions".into(), Value::Object(options));
+    }
 }
 
 fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
@@ -454,5 +489,33 @@ mod tests {
         assert_eq!(again["config"], saved["config"]);
         assert_eq!(again["runtimeInfo"], saved["runtimeInfo"]);
         assert_eq!(std::fs::read_to_string(broken).unwrap(), "{");
+    }
+
+    #[test]
+    fn a_file_of_an_older_version_moves_when_it_is_saved() {
+        let folder = TestFolder::new();
+        let first = Records::new(folder.0.clone());
+        first.save(&agent()).unwrap();
+        let (new, old) = (folder.0.join("x-y z/a.json"), folder.0.join("a.json"));
+        let mut saved: Value =
+            serde_json::from_str(&std::fs::read_to_string(&new).unwrap()).unwrap();
+        saved["config"] =
+            json!({ "featureValues": { "a": 1, "b": 1 }, "providerOptions": { "a": 2 } });
+        std::fs::write(&old, saved.to_string()).unwrap();
+        std::fs::remove_file(&new).unwrap();
+
+        let records = Records::new(folder.0.clone());
+        let agents = records.load().unwrap();
+        let options = agents[0].config.provider_options.clone();
+        assert_eq!(options.map(Value::Object), Some(json!({ "a": 2, "b": 1 })));
+        records.save(&agents[0]).unwrap();
+        assert!(new.exists() && !old.exists());
+
+        // A crash before the old file was removed.
+        std::fs::copy(&new, &old).unwrap();
+        let records = Records::new(folder.0.clone());
+        assert_eq!(records.load().unwrap().len(), 1);
+        records.delete("a").unwrap();
+        assert!(!new.exists() && !old.exists());
     }
 }

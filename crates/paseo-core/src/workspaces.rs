@@ -2,11 +2,13 @@
 //!
 //! Times are text such as `2026-12-24T04:12:40.123Z`, as Paseo saves them, so they sort as text.
 
+mod older;
 mod remote;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+pub use older::Resident;
 pub use remote::project_key;
 
 /// What Git says about a folder.

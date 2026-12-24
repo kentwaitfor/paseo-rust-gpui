@@ -16,6 +16,7 @@ use crate::agents::Agents;
 use crate::config::Config;
 use crate::connections::{self, Creations, Daemon, Lists, Peer, ServerIdentity};
 use crate::lifecycle::{Notice, Stopping, begun};
+use crate::older_agents;
 use crate::passwords::Passwords;
 use crate::updates::Updates;
 use crate::workspaces::Directory;
@@ -48,6 +49,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     identity::key_pair(&config.home)?;
     let storage = Storage::open(&config.home)?;
     let agents = Agents::load(providers, storage, Arc::clone(&updates)).await?;
+    older_agents::place(&agents, &workspaces).await?;
 
     let network = TcpListener::bind(&config.listen)
         .await

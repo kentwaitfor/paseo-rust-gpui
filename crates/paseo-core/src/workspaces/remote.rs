@@ -3,7 +3,7 @@
 use percent_encoding::percent_decode_str;
 use url::Url;
 
-use super::Checkout;
+use super::{Checkout, Folder, last_part};
 
 const GITHUB: [&str; 2] = ["github.com", "ssh.github.com"];
 
@@ -33,8 +33,49 @@ pub fn project_key(real_path: &str, checkout: &Checkout, server_id: &str) -> Str
     }
 }
 
+/// The owner and name of a repository at an address, or else the folder's name.
+pub(super) fn project_name(folder: &Folder) -> String {
+    let own = || last_part(folder.path);
+    let Checkout::Git {
+        root,
+        remote: Some(remote),
+        ..
+    } = folder.checkout
+    else {
+        return own();
+    };
+    let Some(place) = place(remote).filter(|_| folder.real_path == root) else {
+        return own();
+    };
+    let mut parts: Vec<_> = place
+        .path
+        .rsplit('/')
+        .filter(|part| !part.is_empty())
+        .take(2)
+        .collect();
+    parts.reverse();
+    parts.join("/")
+}
+
 /// `remote:host/path` for an address Git can clone from.
 fn remote_key(address: &str) -> Option<String> {
+    let Place { host, port, path } = place(address)?;
+    let path = if GITHUB.contains(&host.as_str()) {
+        path.to_lowercase()
+    } else {
+        path
+    };
+    let port = port.map(|port| format!(":{port}")).unwrap_or_default();
+    Some(format!("remote:{host}{port}/{path}"))
+}
+
+struct Place {
+    host: String,
+    port: Option<u16>,
+    path: String,
+}
+
+fn place(address: &str) -> Option<Place> {
     let address = address.trim();
     let (host, port, path) = if address.contains("://") {
         let url = Url::parse(address).ok()?;
@@ -64,13 +105,8 @@ fn remote_key(address: &str) -> Option<String> {
     if path.is_empty() || !(host.starts_with('[') || is_host(&host)) {
         return None;
     }
-    let path = if GITHUB.contains(&host.as_str()) {
-        path.to_lowercase()
-    } else {
-        path.into()
-    };
-    let port = port.map(|port| format!(":{port}")).unwrap_or_default();
-    Some(format!("remote:{host}{port}/{path}"))
+    let path = path.into();
+    Some(Place { host, port, path })
 }
 
 fn is_host(host: &str) -> bool {
