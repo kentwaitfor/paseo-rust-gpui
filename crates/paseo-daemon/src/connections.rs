@@ -5,6 +5,8 @@ mod change_requests;
 mod creations;
 mod describe;
 mod describe_agent;
+mod file_requests;
+mod frames;
 mod guard;
 mod handshake;
 mod import_requests;
@@ -224,6 +226,10 @@ async fn serve(
                     for frame in outbox.messages(&update, daemon).await {
                         send(&mut socket, &frame).await?;
                     }
+                }
+                Some(Outgoing::Bytes(bytes, out)) => {
+                    socket.send(Message::Binary(bytes.into())).await?;
+                    let _ = out.send(());
                 }
                 // This function holds a sender, so the queue stays open.
                 None => return Ok(()),

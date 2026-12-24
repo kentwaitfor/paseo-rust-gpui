@@ -15,8 +15,8 @@ use super::lists::{self, List};
 use super::outbox::Outbox;
 use super::server_info::{self, PASEO_VERSION, session, status};
 use super::{
-    Daemon, agent_requests, change_requests, describe, import_requests, keeping_requests,
-    provider_requests, workspace_requests,
+    Daemon, agent_requests, change_requests, describe, file_requests, import_requests,
+    keeping_requests, provider_requests, workspace_requests,
 };
 use crate::agents::AgentError;
 use crate::lifecycle::Notice;
@@ -157,6 +157,12 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
         }
         Request::FetchAgentTimelineRequest(request) => {
             agent_requests::timeline(daemon, *request).await
+        }
+        Request::FileExplorerRequest(request) => {
+            match file_requests::explore(daemon, *request, outbox).await {
+                Some(answer) => Ok(answer),
+                None => return,
+            }
         }
         Request::DaemonGetStatusRequest(request) => {
             let providers = request.include_providers != Some(false);

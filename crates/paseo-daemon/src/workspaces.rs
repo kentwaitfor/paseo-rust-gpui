@@ -26,6 +26,7 @@ pub struct Directory {
     /// The folder in which Paseo makes workspaces itself.
     managed: PathBuf,
     server_id: String,
+    home: PathBuf,
     user_home: PathBuf,
     repositories: Arc<Repositories>,
     /// The workspaces that are being put away, by id, and since when.
@@ -120,6 +121,7 @@ impl Directory {
             managed: home.join("workspaces"),
             registry,
             server_id,
+            home: home.to_owned(),
             user_home,
             repositories: Arc::new(Repositories {
                 seen: StdMutex::default(),
@@ -430,14 +432,24 @@ impl Directory {
         })
     }
 
+    /// The daemon's own folder.
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
     /// Makes `~` and relative paths absolute, and takes out `.` and `..`.
     pub fn absolute(&self, asked: &str) -> String {
+        self.within(Path::new("."), asked)
+    }
+
+    /// Like `absolute`, for a path that starts at `base`.
+    pub fn within(&self, base: &Path, asked: &str) -> String {
         let path = match asked.strip_prefix('~') {
             Some("") => self.user_home.clone(),
             Some(rest) if rest.starts_with('/') => {
                 self.user_home.join(rest.trim_start_matches('/'))
             }
-            _ => std::path::absolute(asked).unwrap_or_else(|_| asked.into()),
+            _ => std::path::absolute(base.join(asked)).unwrap_or_else(|_| asked.into()),
         };
         let mut plain = PathBuf::new();
         for part in path.components() {

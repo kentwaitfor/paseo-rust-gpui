@@ -1,5 +1,6 @@
 //! Files only the user can read, replaced in one step so that a crash never leaves half of one.
 
+use std::cmp::Ordering;
 use std::fs::{self, DirBuilder, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -48,6 +49,14 @@ pub fn write_private(path: &Path, text: &str) -> io::Result<()> {
         let _ = fs::remove_file(&draft);
     }
     written
+}
+
+/// The order of JavaScript's `localeCompare` for names of plain letters and digits: case only
+/// counts between names that are otherwise equal, and then the small letter comes first.
+pub fn by_language(a: &str, b: &str) -> Ordering {
+    a.to_lowercase()
+        .cmp(&b.to_lowercase())
+        .then_with(|| b.cmp(a))
 }
 
 /// Whether two paths lead to the same folder.

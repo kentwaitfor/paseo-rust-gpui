@@ -16,7 +16,7 @@ use paseo_protocol::{
     WorkspaceProjectDescriptorPayload, WorkspaceUpdateMessage, WorkspaceUpdateMessagePayload,
     WorkspaceUpdateMessagePayloadRemove, WorkspaceUpdateMessagePayloadUpsert,
 };
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, oneshot};
 use uuid::Uuid;
 
 use super::lists::{self, List};
@@ -33,6 +33,8 @@ const LIMIT: usize = 4096;
 pub enum Outgoing {
     Frame(Box<DaemonFrame>),
     Update(Arc<Update>),
+    /// Bytes, and whom to tell when they are out.
+    Bytes(Vec<u8>, oneshot::Sender<()>),
     /// Answered when its turn comes, with the text of the request.
     List(Box<List>, String),
 }
@@ -209,6 +211,13 @@ impl Outbox {
 
     pub async fn frame(&self, frame: DaemonFrame) {
         let _ = self.queue.send(Outgoing::Frame(Box::new(frame))).await;
+    }
+
+    /// Returns when the bytes are out, or `false` if the client is gone.
+    pub async fn bytes(&self, bytes: Vec<u8>) -> bool {
+        let (sender, out) = oneshot::channel();
+        let sent = self.queue.send(Outgoing::Bytes(bytes, sender)).await;
+        sent.is_ok() && out.await.is_ok()
     }
 
     /// Tells a client that asked for it about an error, beside the answer to its request.

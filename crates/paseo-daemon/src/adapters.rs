@@ -5,6 +5,7 @@ pub mod claude;
 pub mod codex;
 pub mod configured;
 pub mod files;
+pub mod folder;
 pub mod git;
 pub mod identity;
 pub mod lock_file;
