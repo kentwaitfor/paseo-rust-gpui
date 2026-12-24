@@ -19,7 +19,7 @@ use super::outbox::Outbox;
 use super::server_info::{self, PASEO_VERSION, session, status};
 use super::{
     Daemon, agent_requests, change_requests, describe, diagnostics, file_requests, import_requests,
-    keeping_requests, provider_requests, queue_requests, settings, workspace_requests,
+    keeping_requests, provider_requests, queue_requests, settings, voice, workspace_requests,
 };
 use crate::agents::AgentError;
 use crate::lifecycle::Notice;
@@ -232,6 +232,10 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
         Request::DirectorySuggestionsRequest(request) => {
             Ok(file_requests::suggest(daemon, *request, outbox).await)
         }
+        Request::SetVoiceMode(request) => match voice::switch(*request) {
+            Some(answer) => Ok(answer),
+            None => return,
+        },
         Request::Ping(request) => Ok(server_info::pong(*request)),
         Request::DaemonGetStatusRequest(request) => {
             let providers = request.include_providers != Some(false);
