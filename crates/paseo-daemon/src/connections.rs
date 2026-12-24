@@ -58,7 +58,7 @@ use self::provider_requests::{Form, Old, Rows};
 use self::receiving::Receiving;
 use self::rights::Rights;
 use self::wire::{Incoming, Malformed, Wire};
-use crate::agents::Agents;
+use crate::agents::{Agents, Providers};
 use crate::config::Settings;
 use crate::lifecycle::{Stopping, begun};
 use crate::passwords::Passwords;
@@ -84,6 +84,8 @@ const SILENCE_LIMIT: Duration = Duration::from_secs(45);
 const LAST_CHANCE: Duration = Duration::from_secs(5);
 
 /// Everything a connection can reach.
+type MakeProviders = Box<dyn Fn(&Settings) -> anyhow::Result<Providers> + Send + Sync>;
+
 pub struct Daemon {
     pub identity: ServerIdentity,
     pub passwords: Passwords,
@@ -91,6 +93,8 @@ pub struct Daemon {
     pub origins: Vec<String>,
     /// What clients can see and change.
     pub settings: Settings,
+    /// Makes the providers that the settings ask for.
+    pub providers: MakeProviders,
     pub workspaces: Directory,
     pub agents: Agents,
     pub creations: Creations,

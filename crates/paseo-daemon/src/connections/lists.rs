@@ -715,7 +715,7 @@ pub(super) mod tests {
     use crate::adapters::files::TestFolder;
     use crate::adapters::mock::Mock;
     use crate::adapters::storage::Storage;
-    use crate::agents::{Agents, When};
+    use crate::agents::{Agents, Providers, When};
     use crate::config::{Password, Settings};
     use crate::connections::provider_requests::Old;
     use crate::lifecycle::Stopping;
@@ -750,6 +750,7 @@ pub(super) mod tests {
             passwords: Passwords::new(Password::None).unwrap(),
             origins: Vec::new(),
             settings: Settings::default(),
+            providers: Box::new(|_| Ok(Providers::new())),
             workspaces: workspaces.unwrap(),
             agents: agents.await.unwrap(),
             creations: Creations::new(folder.0.join("creations"), Arc::default()),

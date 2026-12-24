@@ -10,8 +10,8 @@ mod live;
 mod restart;
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError, RwLock as StdRwLock};
 use std::time::Duration;
 
 use futures_util::future::join_all;
@@ -49,6 +49,8 @@ pub enum AgentError {
     NoSession(String),
     #[error("Provider {0} is not configured")]
     NoProvider(String),
+    #[error("No client registered for provider '{0}'")]
+    NoClient(String),
     #[error("Provider '{0}' is disabled")]
     Disabled(String),
     #[error("Working directory does not exist: {0}")]
@@ -124,8 +126,25 @@ impl From<std::io::Error> for AgentError {
     }
 }
 
+/// Every provider with its id. The user's own come last.
+pub type Providers = IndexMap<String, Arc<dyn Provider>>;
+
+/// The providers as the settings make them now.
+pub struct Known(StdRwLock<Arc<Providers>>);
+
+impl Known {
+    fn all(&self) -> Arc<Providers> {
+        // They are replaced in one step, so they are whole after a panic.
+        Arc::clone(&self.0.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn get(&self, id: &str) -> Option<Arc<dyn Provider>> {
+        self.all().get(id).cloned()
+    }
+}
+
 pub struct Agents {
-    providers: IndexMap<String, Arc<dyn Provider>>,
+    providers: Arc<Known>,
     live: RwLock<HashMap<String, Arc<Live>>>,
     /// Held while a conversation is imported, so that nobody imports it twice.
     importing: Mutex<()>,
@@ -244,12 +263,12 @@ impl Agents {
     /// Brings back the saved agents. Messages that waited are delivered now, unless the user had
     /// stopped their agent. Those for an interrupted agent wait for [`Agents::go_on`].
     pub async fn load(
-        providers: IndexMap<String, Arc<dyn Provider>>,
+        providers: Providers,
         storage: Storage,
         updates: Arc<Updates>,
     ) -> Result<Self, AgentError> {
         let agents = Self {
-            providers,
+            providers: Arc::new(Known(StdRwLock::new(Arc::new(providers)))),
             live: RwLock::default(),
             importing: Mutex::default(),
             storage: Arc::new(storage),
@@ -258,13 +277,13 @@ impl Agents {
         };
         let mut waiting = agents.storage.waiting.all()?;
         for mut agent in agents.storage.records.load()? {
-            let provider = agents.providers.get(agent.provider.as_str()).cloned();
+            let provider = agents.providers.get(&agent.provider);
             agent.provider_missing = provider.is_none();
             if let Some(provider) = &provider {
                 agent.options = provider.options(std::mem::take(&mut agent.options));
             }
             let id = agent.id.clone();
-            let live = agents.watch(agent, None, provider);
+            let live = agents.watch(agent, None);
             if let Some(messages) = waiting.remove(&id) {
                 live.restore(messages).await?;
             }
@@ -273,14 +292,10 @@ impl Agents {
         Ok(agents)
     }
 
-    fn watch(
-        &self,
-        agent: Agent,
-        history: Option<History>,
-        provider: Option<Arc<dyn Provider>>,
-    ) -> Arc<Live> {
+    fn watch(&self, agent: Agent, history: Option<History>) -> Arc<Live> {
+        let providers = Arc::clone(&self.providers);
         let (storage, updates) = (Arc::clone(&self.storage), Arc::clone(&self.updates));
-        Arc::new(Live::new(agent, history, provider, storage, updates))
+        Arc::new(Live::new(agent, history, providers, storage, updates))
     }
 
     /// Creates an agent. Clients hear that it is ready with [`Agents::announce`].
@@ -338,7 +353,7 @@ impl Agents {
         let unchosen = model.is_none_or(|model| model.is_empty() || model == "default");
         // An earlier conversation goes on with its own model.
         if unchosen && resume.is_none() {
-            plan.config.model = default_model(&**provider, &plan.cwd).await;
+            plan.config.model = default_model(&*provider, &plan.cwd).await;
         }
         let opening = Opening {
             agent: plan.id.clone(),
@@ -366,7 +381,7 @@ impl Agents {
         in_background(move || storage.records.save(&first)).await?;
         self.updates.publish(Update::Agent(Box::new(agent.clone())));
         agent.ready(&now());
-        let live = self.watch(agent, Some(history), Some(Arc::clone(provider)));
+        let live = self.watch(agent, Some(history));
         live.connect(handle, events);
         live.state.lock().await.publish_agent();
         {
@@ -382,16 +397,36 @@ impl Agents {
         Err(AgentError::Closing)
     }
 
-    /// Every provider with its id. The user's own come last.
-    pub fn providers(&self) -> &IndexMap<String, Arc<dyn Provider>> {
-        &self.providers
+    pub fn providers(&self) -> Arc<Providers> {
+        self.providers.all()
+    }
+
+    /// Takes other providers, because the settings changed. Conversations that are open go on as
+    /// they are, and use the new provider when they are opened again.
+    pub async fn replace_providers<E>(
+        &self,
+        make: impl FnOnce() -> Result<Providers, E>,
+    ) -> Result<(), E> {
+        {
+            // Nothing comes between reading the settings and this, so the last change counts.
+            let mut known = self.providers.0.write();
+            let known = known
+                .as_mut()
+                .map_or_else(|broken| &mut **broken.get_mut(), |known| known);
+            *known = Arc::new(make()?);
+        }
+        let live: Vec<_> = self.live.read().await.values().cloned().collect();
+        for live in live {
+            live.note_provider().await;
+        }
+        Ok(())
     }
 
     /// A provider that can be used.
-    fn provider(&self, id: &str) -> Result<&Arc<dyn Provider>, AgentError> {
+    fn provider(&self, id: &str) -> Result<Arc<dyn Provider>, AgentError> {
         let provider = self.providers.get(id);
         let provider = provider.ok_or_else(|| AgentError::NoProvider(id.into()))?;
-        check_enabled(id, &**provider)?;
+        check_enabled(id, &*provider)?;
         Ok(provider)
     }
 
@@ -1458,6 +1493,51 @@ mod tests {
                 .iter()
                 .all(|(provider, _)| provider == "fake")
         );
+    }
+
+    #[tokio::test]
+    async fn new_settings_count_for_agents_that_are_already_there() {
+        let agents = agents().await;
+        create(&agents, "a", "fake").await.unwrap();
+        let replace = async |known: Providers| {
+            let made = Ok::<_, AgentError>(known);
+            agents.replace_providers(|| made).await.unwrap();
+        };
+        let fake = |disabled| -> Arc<dyn Provider> { Arc::new(Fake { disabled }) };
+        let missing = async || {
+            agents
+                .find("a")
+                .await
+                .unwrap()
+                .state
+                .lock()
+                .await
+                .agent
+                .provider_missing
+        };
+
+        // Its conversation is open, so it goes on, also without a provider that could open it again.
+        for known in [
+            Providers::new(),
+            IndexMap::from([("fake".into(), fake(true))]),
+        ] {
+            replace(known).await;
+            assert!(!missing().await);
+            agents.send("a", "hi", None, When::Next).await.unwrap();
+            agents.finish("a", None).await.unwrap();
+            let error = agents.refresh("a").await.unwrap_err();
+            assert!(matches!(error, AgentError::NoClient(_)), "{error}");
+            let error = create(&agents, "b", "fake").await.unwrap_err();
+            let refused = matches!(error, AgentError::NoProvider(_) | AgentError::Disabled(_));
+            assert!(refused, "{error}");
+        }
+
+        agents.archive("a").await.unwrap();
+        replace(Providers::new()).await;
+        assert!(missing().await);
+        replace(IndexMap::from([("fake".into(), fake(false))])).await;
+        assert!(!missing().await);
+        agents.refresh("a").await.unwrap();
     }
 
     #[tokio::test]

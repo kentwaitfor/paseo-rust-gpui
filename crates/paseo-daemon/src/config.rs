@@ -7,7 +7,6 @@ mod settings;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
-use indexmap::IndexMap;
 use serde_json::{Value, json};
 
 pub use self::providers::{ModelSettings, ProviderSettings};
@@ -61,10 +60,6 @@ pub struct Config {
     pub development: bool,
     /// Paseo's desktop app started this daemon.
     pub desktop: bool,
-    /// What the user changed about the providers, and providers of their own.
-    pub providers: IndexMap<String, ProviderSettings>,
-    /// The user's own instructions for every agent. Empty if there are none.
-    pub instructions: String,
     /// What clients can see and change.
     pub settings: Settings,
 }
@@ -100,7 +95,7 @@ impl Config {
             Some(text) => Password::Environment(text.trim().into()),
             None => saved_password(&saved),
         };
-        let providers = providers::read(saved.pointer("/agents/providers"))
+        providers::read(saved.pointer("/agents/providers"))
             .context("config.json: agents.providers")?;
         let app = variable("PASEO_APP_BASE_URL")
             .or_else(|| text_at(&saved, "/app/baseUrl"))
@@ -108,10 +103,6 @@ impl Config {
         let origins = origins(&saved, variable("PASEO_CORS_ORIGINS"));
         Ok(Self {
             settings: Settings::new(home.join(FILE), &saved, app, origins.clone()),
-            providers,
-            instructions: text_at(&saved, "/daemon/appendSystemPrompt")
-                .map(|text| text.trim().to_owned())
-                .unwrap_or_default(),
             user_home,
             home,
             listen,
@@ -206,9 +197,12 @@ mod tests {
 
     #[test]
     fn instructions_for_every_agent_come_from_the_file() {
-        assert_eq!(load(&[], None).unwrap().instructions, "");
+        assert_eq!(load(&[], None).unwrap().settings.instructions(), "");
         let saved = r#"{"daemon":{"appendSystemPrompt":" Be brief.\n"}}"#;
-        assert_eq!(load(&[], Some(saved)).unwrap().instructions, "Be brief.");
+        assert_eq!(
+            load(&[], Some(saved)).unwrap().settings.instructions(),
+            "Be brief."
+        );
     }
 
     #[test]

@@ -132,12 +132,8 @@ pub fn details(daemon: &Daemon, request_id: String, providers: bool) -> DaemonGe
         error: Some(None),
     };
     let providers = if providers {
-        daemon
-            .agents
-            .providers()
-            .iter()
-            .map(|(id, _)| available(id))
-            .collect()
+        let known = daemon.agents.providers();
+        known.keys().map(|id| available(id)).collect()
     } else {
         vec![]
     };

@@ -14,7 +14,7 @@ use crate::adapters::owner_socket::{self, OwnerSocket};
 use crate::adapters::storage::Storage;
 use crate::adapters::{configured, identity, machine};
 use crate::agents::Agents;
-use crate::config::Config;
+use crate::config::{Config, Settings};
 use crate::connections::{
     self, Creations, Daemon, Lists, Peer, Screens, ServerIdentity, Sessions, settings,
 };
@@ -48,8 +48,13 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         config.user_home,
         Arc::clone(&updates),
     )?;
-    let providers =
-        configured::providers(config.providers, config.development, &config.instructions);
+    let development = config.development;
+    let make = move |settings: &Settings| {
+        let instructions = settings.instructions();
+        let settings = settings.providers()?;
+        Ok(configured::providers(settings, development, &instructions))
+    };
+    let providers = make(&config.settings).context("config.json: agents.providers")?;
     identity::key_pair(&config.home)?;
     let storage = Storage::open(&config.home)?;
     let agents = Agents::load(providers, storage, Arc::clone(&updates)).await?;
@@ -78,6 +83,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         identity,
         passwords,
         settings: config.settings,
+        providers: Box::new(make),
         origins: config.origins,
         workspaces,
         listen: listen.clone(),

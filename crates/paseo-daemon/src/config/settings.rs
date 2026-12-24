@@ -4,9 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 
-use super::{RESUME, open_file, profiles, providers};
+use super::{ProviderSettings, RESUME, open_file, profiles, providers};
 use crate::adapters::files;
 
 /// What clients can change, by the part of `config.json` that it is in. It has the same names
@@ -110,6 +111,18 @@ impl Settings {
         let on = chosen.get("resumeOnStartup") == Some(&Value::Bool(true));
         let prompt = chosen.get("resumePrompt").and_then(Value::as_str);
         prompt.filter(|_| on).map(str::to_owned)
+    }
+
+    /// What the user changed about the providers, and providers of their own.
+    pub fn providers(&self) -> anyhow::Result<IndexMap<String, ProviderSettings>> {
+        providers::read(self.lock().get(PROVIDERS))
+    }
+
+    /// The user's own instructions for every agent. Empty if there are none.
+    pub fn instructions(&self) -> String {
+        let chosen = self.lock();
+        let text = chosen.get("appendSystemPrompt").and_then(Value::as_str);
+        text.unwrap_or_default().trim().to_owned()
     }
 
     /// Takes over the fields of `patch`, and keeps the rest. `false` if nothing is different then.

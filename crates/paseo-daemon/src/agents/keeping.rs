@@ -190,8 +190,7 @@ impl Agents {
             storage.records.delete(&gone)
         });
         if let Err(error) = deleted.await {
-            let provider = self.providers.get(agent.provider.as_str()).cloned();
-            let again = self.watch(agent, None, provider);
+            let again = self.watch(agent, None);
             self.live.write().await.insert(id.into(), again);
             return Err(error.into());
         }

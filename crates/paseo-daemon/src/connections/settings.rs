@@ -75,6 +75,9 @@ pub async fn change(
     let patch = patch.as_object().cloned().unwrap_or_default();
     let changed = daemon.settings.change(patch).await;
     if changed.map_err(|error| error.to_string())? {
+        let make = || (daemon.providers)(&daemon.settings);
+        let replaced = daemon.agents.replace_providers(make).await;
+        replaced.map_err(|error| format!("{error:#}"))?;
         daemon.updates.publish(Update::Settings);
     }
     let payload = SetDaemonConfigResponseMessagePayload {

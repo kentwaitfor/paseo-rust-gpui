@@ -29,7 +29,8 @@ pub struct Question<'a, T> {
 impl Agents {
     /// The providers that are switched on, with their models.
     pub async fn offers(&self, cwd: &str) -> Vec<Offer> {
-        let on = self.providers.iter();
+        let known = self.providers();
+        let on = known.iter();
         let on = on.filter(|(_, provider)| !provider.about().disabled);
         let offers = on.map(async |(id, provider)| {
             let catalog = provider.catalog(cwd).await.ok().flatten();
