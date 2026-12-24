@@ -81,6 +81,9 @@ impl Told {
             let what = match event.what {
                 What::Item(Item::AssistantMessage { text, .. }) => format!("says {text}"),
                 What::Item(Item::ToolCall(call)) => format!("{} {:?}", call.call_id, call.status),
+                What::Item(Item::Other(row)) if row["type"] == "notification" => {
+                    format!("{} {}", row["level"], row["message"])
+                }
                 What::Item(item) => item.kind().into(),
                 What::Used(_) => return None,
                 What::Asked(_) => "asked".into(),
@@ -231,15 +234,31 @@ fn more_messages_go_to_the_agent_one_after_another() {
     assert_eq!(told.conversation.take().next, Some((2, json!("b"))));
     // The turn goes on without the message that the agent refused.
     told.refuses(2);
-    assert_eq!(told.conversation.take().next, Some((3, json!("c"))));
+    let happened = told.conversation.take();
+    assert_eq!(happened.next, Some((3, json!("c"))));
+    told.conversation.happened.events = happened.events;
     told.ran("a");
     told.later(QUIET * 2);
-    assert_eq!(told.news(), ["1: a Completed"]);
+    let refused = r#"1: "error" "Follow-up prompt failed\nBroken""#;
+    assert_eq!(told.news(), [refused, "1: a Completed"]);
     told.says("All");
     told.used();
     told.answers(3, "end_turn");
     told.later(QUIET);
     assert_eq!(told.news(), ["1: says All", "1: completed"]);
+}
+
+#[test]
+fn a_message_that_failed_does_not_end_a_turn_that_has_more() {
+    let mut told = background();
+    told.conversation.add(2, json!("b"), told.now);
+    told.conversation.add(3, json!("c"), told.now);
+    told.says("agent executor error: full");
+    told.news();
+    told.answers(2, "end_turn");
+    let failed = r#"1: "error" "Follow-up prompt failed\nagent executor error: full""#;
+    assert_eq!(told.news(), [failed]);
+    assert_eq!(told.conversation.turn(), Some("1"));
 }
 
 #[test]
