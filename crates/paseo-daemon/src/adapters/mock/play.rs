@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
-use paseo_core::agents::{Outcome, Usage};
+use paseo_core::agents::{Outcome, Usage, Work};
 use paseo_core::timeline::{Item, Task, ToolCall, ToolStatus};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -117,6 +117,20 @@ pub async fn play(out: Out, script: Script, pace: Pace, pause: Duration) {
             out.say("Held command completed.").await;
             out.complete(0, 0, 0).await;
         }
+        Script::Background(time) => {
+            let command = sleep_command(time);
+            out.send(What::Background(vec![Work {
+                id: format!("{}:background-shell", out.turn),
+                kind: "shell".into(),
+                description: Some(command.clone()),
+                command: Some(command),
+            }]))
+            .await;
+            out.say("Started a background shell command.").await;
+            out.end(None).await;
+            sleep(time).await;
+            out.send(What::Background(vec![])).await;
+        }
         Script::Replay { speaks_first } => {
             if speaks_first {
                 out.say("Running the foreground command.").await;
@@ -167,10 +181,14 @@ pub async fn play(out: Out, script: Script, pace: Pace, pause: Duration) {
     }
 }
 
+fn sleep_command(time: Duration) -> String {
+    format!("sleep {}", time.as_millis().div_ceil(1_000))
+}
+
 async fn command(out: &Out, id: &str, time: Duration) {
     let mut detail = json!({
         "type": "shell",
-        "command": format!("sleep {}", time.as_millis().div_ceil(1_000)),
+        "command": sleep_command(time),
         "cwd": FOLDER,
     });
     out.tool(id, "bash", ToolStatus::Running, detail.clone())

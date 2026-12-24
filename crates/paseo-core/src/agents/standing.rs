@@ -8,6 +8,8 @@ pub enum Standing {
     NeedsInput,
     Failed,
     Running,
+    /// Between turns, while something that it started goes on.
+    Waiting,
     /// Finished, and nobody has looked yet.
     Attention,
     Done,
@@ -22,6 +24,8 @@ impl Agent {
             Standing::Failed
         } else if self.status() == Status::Running {
             Standing::Running
+        } else if self.waits_for() > 0 {
+            Standing::Waiting
         } else if reason.is_some() {
             Standing::Attention
         } else {

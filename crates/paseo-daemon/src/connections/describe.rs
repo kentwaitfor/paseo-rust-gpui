@@ -117,6 +117,7 @@ pub fn listed(entry: Entry, agents: &[Agent]) -> CreationSnapshotWorkspace {
         Standing::NeedsInput => CreationSnapshotWorkspaceStatus::NeedsInput,
         Standing::Failed => CreationSnapshotWorkspaceStatus::Failed,
         Standing::Running => CreationSnapshotWorkspaceStatus::Running,
+        Standing::Waiting => CreationSnapshotWorkspaceStatus::Waiting,
         Standing::Attention => CreationSnapshotWorkspaceStatus::Attention,
         Standing::Done => CreationSnapshotWorkspaceStatus::Done,
     };
@@ -124,9 +125,10 @@ pub fn listed(entry: Entry, agents: &[Agent]) -> CreationSnapshotWorkspace {
         Some(since) => Some(Some(since.to_owned())),
         None => Some(described.created_at.clone()),
     };
+    let waits_for: usize = own.clone().map(Agent::waits_for).sum();
     let last_message = own.filter_map(|agent| agent.last_user_message_at.clone());
     described.last_user_message_at = Some(last_message.max());
-    described.waiting_on = Some(0);
+    described.waiting_on = i64::try_from(waits_for).ok();
     described.heartbeat_count = Some(0);
     described
 }

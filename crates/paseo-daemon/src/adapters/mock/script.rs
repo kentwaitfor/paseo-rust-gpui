@@ -15,6 +15,8 @@ pub enum Script {
     Think,
     /// A command that runs for a while.
     Hold(Duration),
+    /// A command that goes on for a while after the turn.
+    Background(Duration),
     /// A command that runs while the user adds something.
     Replay {
         speaks_first: bool,
@@ -94,9 +96,12 @@ impl Script {
         if prompt == "Stream separate Thinking paragraphs." {
             return Self::Think;
         }
+        const LONGEST: Duration = Duration::from_secs(30 * 60);
         if let Some(time) = time_after(&plain, "hold a running shell tool call for ") {
-            const LONGEST: Duration = Duration::from_secs(30 * 60);
             return Self::Hold(time.min(LONGEST));
+        }
+        if let Some(time) = time_after(&plain, "start a background shell command for ") {
+            return Self::Background(time.min(LONGEST));
         }
         for (name, speaks_first) in [("claude", false), ("codex", true)] {
             if plain.contains(&format!(

@@ -11,7 +11,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use paseo_core::agents::{About, Answer, Capabilities, Catalog, Change, Outcome, Session};
+use paseo_core::agents::{
+    About, Answer, Capabilities, Catalog, Change, Command, CommandKind, Outcome, Session,
+};
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
@@ -250,6 +252,21 @@ impl Handle for Conversation {
             out.send(What::Answered { request, answer }).await;
             Ok(())
         })
+    }
+
+    fn commands(&self) -> BoxFuture<'_, Result<Option<Vec<Command>>, ProviderError>> {
+        let command = Command {
+            name: "mock".into(),
+            description: "Reply without starting a turn".into(),
+            argument_hint: "handled-command".into(),
+            kind: Some(CommandKind::Command),
+        };
+        Box::pin(async { Ok(Some(vec![command])) })
+    }
+
+    fn aside<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Option<String>> {
+        let answers = text == "/mock handled-command";
+        Box::pin(async move { answers.then(|| "Mock command handled".into()) })
     }
 
     /// Takes any mode, model and thinking level, as Paseo's does.
