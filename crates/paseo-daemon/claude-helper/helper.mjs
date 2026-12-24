@@ -151,6 +151,7 @@ const commands = {
     for (const { cancel } of requests.values()) cancel();
     return conversation.interrupt();
   },
+  stop_task: ({ task }) => conversation.stopTask(task),
   commands: () => conversation.supportedCommands(),
   set_mode: ({ mode }) => conversation.setPermissionMode(mode),
   set_model: ({ model }) => conversation.setModel(model ?? undefined),

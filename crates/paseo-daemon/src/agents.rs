@@ -51,6 +51,10 @@ pub enum AgentError {
     NoId,
     #[error("Provider subagent not found")]
     NoSubagent,
+    #[error("Background work cannot be stopped")]
+    NoStop,
+    #[error("Background work is no longer available to stop")]
+    WorkIsOver,
     #[error("Unknown agent '{0}'")]
     UnknownAgent(String),
     #[error("Agent {agent} references unavailable provider '{provider}'")]
@@ -660,6 +664,13 @@ impl Agents {
         by: Option<Uuid>,
     ) -> Result<(), AgentError> {
         self.find(id).await?.rewind(message, extent, by).await
+    }
+
+    /// Stops one thing that goes on in the background of an agent. `token` is from its list.
+    pub async fn stop_work(&self, id: &str, work: &str, token: &str) -> Result<(), AgentError> {
+        let live = self.find(id).await;
+        let live = live.map_err(|_| AgentError::UnknownAgent(id.into()))?;
+        live.stop_work(work, token).await
     }
 
     /// Answers something that the agent asked.

@@ -129,6 +129,7 @@ pub async fn play(out: Out, script: Script, pace: Pace, pause: Duration) {
                 kind: "shell".into(),
                 description: Some(command.clone()),
                 command: Some(command),
+                can_stop: false,
             }])))
             .await;
             out.say("Started a background shell command.").await;

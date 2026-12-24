@@ -825,6 +825,10 @@ impl Handle for Talk {
         Box::pin(async move { self.change_settings(change) })
     }
 
+    fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
+        Box::pin(self.background.stop(&self.server, id))
+    }
+
     fn close(&self) -> BoxFuture<'_, ()> {
         Box::pin(self.server.close())
     }

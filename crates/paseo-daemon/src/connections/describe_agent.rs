@@ -34,14 +34,14 @@ use crate::updates::{News, Notice, Stream};
 
 /// What goes on in the background, for a client.
 pub fn background(items: &[Going]) -> Vec<AgentBackgroundWorkItem> {
-    let item = |Going { work, since }: &Going| AgentBackgroundWorkItem {
+    let item = |Going { work, since, stop }: &Going| AgentBackgroundWorkItem {
         id: work.id.clone(),
         kind: work.kind.clone(),
         description: work.description.clone(),
         command: work.command.clone(),
         started_at: since.clone(),
-        can_stop: None,
-        stop_token: None,
+        can_stop: work.can_stop.then_some(true),
+        stop_token: stop.clone(),
     };
     items.iter().map(item).collect()
 }

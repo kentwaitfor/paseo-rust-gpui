@@ -11,12 +11,15 @@ use tokio::sync::watch;
 
 use super::Talk;
 use super::conversation::text;
+use super::server::Server;
 use crate::adapters::child::{Refusal, lock};
-use crate::providers::{Event, What};
+use crate::providers::{Event, ProviderError, What};
 
 /// How soon Codex is asked again while something runs, or after it could not say.
 const AGAIN: Duration = Duration::from_secs(5);
 const ANSWER_LIMIT: Duration = Duration::from_secs(10);
+/// How long a command may take to go away after Codex ended it.
+const CONFIRM_LIMIT: Duration = Duration::from_secs(15);
 /// An older Codex does not know the question.
 const METHOD_NOT_FOUND: i64 = -32601;
 
@@ -33,6 +36,8 @@ pub struct Background {
     own: Mutex<Own>,
     /// Says that the list can be different now.
     changed: watch::Sender<()>,
+    /// The ids of what goes on, as last told.
+    listed: watch::Sender<Vec<String>>,
 }
 
 impl Background {
@@ -41,6 +46,7 @@ impl Background {
             thread,
             own: Mutex::default(),
             changed: watch::Sender::new(()),
+            listed: watch::Sender::default(),
         }
     }
 
@@ -84,6 +90,29 @@ impl Background {
         is_in(&own.items, "itemId") || is_in(&own.processes, "processId")
     }
 
+    /// Ends a command, and waits until Codex no longer lists it.
+    pub async fn stop(&self, server: &Server, id: &str) -> Result<(), ProviderError> {
+        let error = |text: &str| Err(ProviderError(format!("Background terminal {text}")));
+        let mut listed = self.listed.subscribe();
+        let origin: Result<[String; 2], _> = serde_json::from_str(id);
+        let is_there = listed.borrow_and_update().iter().any(|known| known == id);
+        let ([thread, process], true) = (origin.unwrap_or_default(), is_there) else {
+            return error("is no longer available");
+        };
+        let params = json!({ "threadId": thread, "processId": process });
+        let method = "thread/backgroundTerminals/terminate";
+        let ended = server.ask_within(ANSWER_LIMIT, method, params).await?;
+        if ended["terminated"] != true {
+            return error("was not terminated");
+        }
+        self.change();
+        let gone = listed.wait_for(|all| !all.iter().any(|known| known == id));
+        match tokio::time::timeout(CONFIRM_LIMIT, gone).await {
+            Ok(_) => Ok(()),
+            Err(_) => error("confirmation timed out"),
+        }
+    }
+
     /// Asks for everything that goes on without a turn.
     async fn read(&self, talk: &Talk) -> Result<Vec<Work>, Refusal> {
         let mut all = vec![];
@@ -103,6 +132,7 @@ impl Background {
                 kind: "shell".into(),
                 description: None,
                 command: text(&terminal["command"]),
+                can_stop: true,
             }));
             cursor = page["nextCursor"].take();
             if !cursor.is_string() {
@@ -140,9 +170,11 @@ pub async fn watch(talk: Weak<Talk>, mut changed: watch::Receiver<()>) {
                 Ok(_) if changed.has_changed().unwrap_or(false) => continue,
                 Ok(work) => {
                     again = !work.is_empty();
+                    let ids = work.iter().map(|work| work.id.clone()).collect();
                     let what = What::Background(Some(work));
                     let turn = String::new();
                     talk.publish(vec![Event { turn, what }]).await;
+                    talk.background.listed.send_replace(ids);
                     false
                 }
                 Err(
