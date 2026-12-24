@@ -25,3 +25,4 @@ packages/app/e2e/browser/turn-collapse.spec.ts	opening a turn keeps the received
 packages/app/e2e/browser/turn-collapse.spec.ts	folds work before a plugin-rendered reply and reopens it	7	Plugin screens
 packages/app/e2e/browser/turn-collapse.spec.ts	a scheduled heartbeat opens a separate turn without reopening the previous response	7	Schedules
 packages/app/e2e/browser/workspace-waiting-status.spec.ts	a lead waiting on agents in other workspaces shows waiting and a count that drops as each reports	2	Messages between agents
+packages/server/src/server/connected-clients.e2e.test.ts	reports outbound host scopes/version on A and flat servesHostLink + via sessions on B	7	Connected hosts
