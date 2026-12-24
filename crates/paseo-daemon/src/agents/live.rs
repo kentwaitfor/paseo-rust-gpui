@@ -1121,6 +1121,7 @@ impl State {
     }
 
     fn record(&mut self, item: Item, turn: Option<&str>) {
+        let item = item.limited();
         let at = now();
         let agent = self.agent.id.clone();
         let provider = self.agent.provider.clone();
