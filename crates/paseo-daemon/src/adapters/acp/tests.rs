@@ -48,6 +48,7 @@ fn acp(script: &str) -> Acp {
     let command = ["/bin/sh", "-c", PROGRAM, "agent", script];
     let command = command.map(str::to_owned).to_vec();
     Acp {
+        label: Some("Own".into()),
         id: "own".into(),
         launch: Launch::new("", Some(command), BTreeMap::new()),
         models: vec![],
@@ -168,6 +169,7 @@ async fn a_program_that_cannot_start_says_why() {
     let catalog = acp(script).catalog("/").await;
     assert_eq!(catalog, Err(ProviderError(want.into())));
     let nowhere = Acp {
+        label: Some("Own".into()),
         id: "own".into(),
         launch: Launch::new("", Some(vec!["/nowhere/x".into()]), BTreeMap::new()),
         models: vec![],

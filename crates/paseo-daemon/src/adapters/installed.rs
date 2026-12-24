@@ -269,7 +269,8 @@ async fn search(command: Command, shown: &str) -> String {
     }
 }
 
-fn shortened(text: &str) -> String {
+/// The beginning of a text that is too long for a report.
+pub fn shortened(text: &str) -> String {
     let text = text.trim();
     match text.char_indices().nth(SHOWN) {
         Some((end, _)) => format!("{}…(truncated)", &text[..end]),
