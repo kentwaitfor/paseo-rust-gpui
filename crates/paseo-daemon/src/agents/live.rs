@@ -456,10 +456,48 @@ impl Live {
                 fingerprint: message.fingerprint,
             });
         }
-        if !state.queue.is_empty() && !state.held {
+        if !state.queue.is_empty() && !state.held && !state.agent.interrupted {
             self.start_queued_soon();
         }
         Ok(())
+    }
+
+    /// Decides whether an interrupted agent goes on, and starts what waits for it otherwise.
+    pub async fn settle_interrupted(self: &Arc<Self>, goes_on: bool) {
+        let mut state = self.state.lock().await;
+        if !state.agent.interrupted || goes_on {
+            return;
+        }
+        state.agent.interrupted = false;
+        state.publish_agent();
+        if !state.queue.is_empty() && !state.held {
+            self.start_queued_soon();
+        }
+    }
+
+    /// Goes on with the turn that the end of the daemon cut short. Messages that wait come after
+    /// it, and those that the user holds back stay.
+    pub async fn resume(self: &Arc<Self>, message: Message) -> Result<(), AgentError> {
+        let _lane = self.lane.lock().await;
+        let held = {
+            let mut state = self.state.lock().await;
+            // First, so that an agent that ends the daemon is not started again and again.
+            state.agent.interrupted = false;
+            state.publish_agent();
+            if state.agent.turn().is_some() || state.saves.is_none() {
+                return Ok(());
+            }
+            state.history()?;
+            state.held
+        };
+        let started = self.start(vec![message]).await;
+        let mut state = self.state.lock().await;
+        if held {
+            state.hold(true);
+        } else if started.is_err() && !state.queue.is_empty() {
+            self.start_queued_soon();
+        }
+        started
     }
 
     /// Takes a message. A message that was accepted before is not delivered again.
