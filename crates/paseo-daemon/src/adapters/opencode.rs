@@ -3,7 +3,9 @@
 //! reads the sign-ins.
 
 mod catalog;
+mod details;
 mod http;
+mod images;
 mod options;
 mod prompt;
 mod wire;
