@@ -1,6 +1,7 @@
 //! OpenAI's Codex. The daemon starts the user's own `codex` program, which keeps the sign-in and
 //! the conversations. This module never reads either.
 
+mod background;
 mod conversation;
 mod form;
 mod history;
@@ -26,6 +27,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use uuid::Uuid;
 
+use self::background::Background;
 use self::conversation::{Conversation, Response};
 use self::history::{Told, Used};
 use self::instructions::Instructions;
@@ -376,6 +378,7 @@ impl Codex {
         };
 
         let (sender, events) = mpsc::channel(256);
+        let background = Background::new(thread.clone());
         let talk = Arc::new(Talk {
             conversation: Mutex::new(Conversation::new(
                 thread.clone(),
@@ -392,7 +395,9 @@ impl Codex {
             events: sender.downgrade(),
             ending: AsyncMutex::default(),
             unread: AsyncMutex::new(resume.is_some()),
+            background,
         });
+        let is_resumed = resume.is_some();
         if let Some(resumed) = resume {
             talk.load().await?;
             let Talk { server, thread, .. } = &*talk;
@@ -401,7 +406,12 @@ impl Codex {
                 .renew(server, version, thread, &resumed.metadata)
                 .await?;
         }
+        let changes = talk.background.changes();
         tokio::spawn(listen(Arc::downgrade(&talk), incoming, sender));
+        tokio::spawn(background::watch(Arc::downgrade(&talk), changes));
+        if is_resumed {
+            talk.background.change();
+        }
         Ok(Opened {
             session,
             events,
@@ -490,6 +500,7 @@ struct Talk {
     ending: AsyncMutex<()>,
     /// The conversation is from before, and nobody looked for its helpers yet.
     unread: AsyncMutex<bool>,
+    background: Background,
 }
 
 /// Takes over what the server says until it ends or nobody needs the conversation any more.
@@ -504,6 +515,7 @@ async fn listen(
         };
         let happened = match message {
             Incoming::Notice { method, params } => {
+                talk.background.notice(&method, &params);
                 let (happened, late, stopped) = {
                     let mut conversation = lock(&talk.conversation);
                     let happened = conversation.notice(&method, &params);
