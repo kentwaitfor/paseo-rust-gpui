@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use paseo_core::agents::{Agent, Answer, Going, Outcome, Request};
 use paseo_core::timeline::{Item, Metric};
+use paseo_protocol::CreationSnapshot;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Update {
@@ -30,6 +31,8 @@ pub enum Update {
     },
     /// The messages that wait for the agent with this id are not as before.
     Queue(String),
+    /// The creation of a workspace or an agent came further.
+    Creation(Box<CreationSnapshot>),
 }
 
 /// Something new in an agent's conversation.

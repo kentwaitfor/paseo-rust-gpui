@@ -21,12 +21,14 @@ use super::{describe, describe_agent};
 use crate::adapters::files;
 use crate::adapters::storage::digest;
 use crate::agents::{AgentError, Agents, When};
+use crate::updates::{Update, Updates};
 use crate::workspaces::{Directory, OpenError};
 
 pub struct Creations {
     folder: PathBuf,
     /// One lock for each creation that somebody works on.
     running: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    updates: Arc<Updates>,
 }
 
 /// What is asked for: a workspace, an agent, or both. `key` stays the same when a client asks
@@ -120,11 +122,46 @@ pub type Tell<'a> =
     dyn Fn(CreationSnapshot) -> futures_util::future::BoxFuture<'a, ()> + Send + Sync + 'a;
 
 impl Creations {
-    pub fn new(folder: PathBuf) -> Self {
+    pub fn new(folder: PathBuf, updates: Arc<Updates>) -> Self {
         Self {
             folder,
             running: Mutex::default(),
+            updates,
         }
+    }
+
+    /// How far a creation came. `None` if nobody asked for it yet.
+    pub async fn find(
+        &self,
+        makers: Makers<'_>,
+        kind: CreationSnapshotKind,
+        key: &str,
+    ) -> Result<Option<CreationSnapshot>, CreationError> {
+        let kind = match kind {
+            CreationSnapshotKind::Workspace => WORKSPACE,
+            CreationSnapshotKind::Agent => AGENT,
+        };
+        let identity = digest(&json!([kind, key]));
+        // While this is locked, nobody starts to work on it.
+        let running = self.running.lock().await;
+        let Some(mut record) = self.read(&identity)? else {
+            return Ok(None);
+        };
+        if let Some(stage) = record.in_flight
+            && !running.contains_key(&identity)
+        {
+            // The daemon stopped in the middle.
+            let at = &mut record.snapshot;
+            mark_failed(at, outcome_unknown(kind), None, stage, true);
+            at.phase = CreationSnapshotPhase::Failed;
+            at.revision += 1;
+            self.publish(&identity, &record)?;
+        }
+        drop(running);
+        if record.snapshot.phase == CreationSnapshotPhase::Completed {
+            makers.check(&record.snapshot).await?;
+        }
+        Ok(Some(record.snapshot))
     }
 
     /// Does what is asked, once for each key. The result can be a failure that the client may try
@@ -183,11 +220,7 @@ impl Creations {
         let at = &run.record.snapshot;
         let ended = at.phase == CreationSnapshotPhase::Completed;
         if ended {
-            for (kind, id) in made(at) {
-                if !makers.have(kind, id).await {
-                    return Err(CreationError::Gone(kind));
-                }
-            }
+            makers.check(at).await?;
         }
         if ended || at.outcome_unknown == Some(true) {
             tell(at.clone()).await;
@@ -207,6 +240,7 @@ impl Creations {
             at.failed_stage = None;
             at.outcome_unknown = None;
             at.revision += 1;
+            self.publish(identity, &run.record)?;
         }
         tell(run.record.snapshot.clone()).await;
         if let Err(error) = run.steps(order).await {
@@ -244,6 +278,14 @@ impl Creations {
         files::write_private(&self.path(identity), &text)
     }
 
+    /// Saves how far a creation came, and tells those who follow it.
+    fn publish(&self, identity: &str, record: &Record) -> io::Result<()> {
+        self.write(identity, record)?;
+        let at = Box::new(record.snapshot.clone());
+        self.updates.publish(Update::Creation(at));
+        Ok(())
+    }
+
     fn path(&self, identity: &str) -> PathBuf {
         self.folder.join(format!("{identity}.json"))
     }
@@ -257,6 +299,16 @@ pub struct Makers<'a> {
 }
 
 impl Makers<'_> {
+    /// Whether everything that a creation made is still there.
+    async fn check(&self, at: &CreationSnapshot) -> Result<(), CreationError> {
+        for (kind, id) in made(at) {
+            if !self.have(kind, id).await {
+                return Err(CreationError::Gone(kind));
+            }
+        }
+        Ok(())
+    }
+
     async fn have(&self, kind: &str, id: &str) -> bool {
         if kind == WORKSPACE {
             self.workspaces.find(id).await.is_some()
@@ -389,7 +441,7 @@ impl Run<'_, '_> {
         change(at);
         at.revision += 1;
         at.phase = phase;
-        self.creations.write(self.identity, &self.record)?;
+        self.creations.publish(self.identity, &self.record)?;
         (self.tell)(self.record.snapshot.clone()).await;
         Ok(())
     }
@@ -428,14 +480,7 @@ impl Run<'_, '_> {
         unknown: bool,
     ) -> io::Result<()> {
         self.reach(CreationSnapshotPhase::Failed, |at| {
-            at.error = Some(error);
-            at.error_code = code.map(str::to_owned);
-            at.failed_stage = Some(match stage {
-                Stage::Workspace => CreationSnapshotFailedStage::Workspace,
-                Stage::Agent => CreationSnapshotFailedStage::Agent,
-                Stage::Prompt => CreationSnapshotFailedStage::Prompt,
-            });
-            at.outcome_unknown = Some(unknown);
+            mark_failed(at, error, code, stage, unknown);
         })
         .await
     }
@@ -470,9 +515,31 @@ impl Run<'_, '_> {
         if self.record.snapshot.outcome_unknown == Some(true) {
             return Ok(());
         }
-        let error = format!("{}_request_outcome_unknown", order.kind());
+        let error = outcome_unknown(order.kind());
         self.failed(error, None, stage, true).await
     }
+}
+
+fn mark_failed(
+    at: &mut CreationSnapshot,
+    error: String,
+    code: Option<&str>,
+    stage: Stage,
+    unknown: bool,
+) {
+    at.error = Some(error);
+    at.error_code = code.map(str::to_owned);
+    at.failed_stage = Some(match stage {
+        Stage::Workspace => CreationSnapshotFailedStage::Workspace,
+        Stage::Agent => CreationSnapshotFailedStage::Agent,
+        Stage::Prompt => CreationSnapshotFailedStage::Prompt,
+    });
+    at.outcome_unknown = Some(unknown);
+}
+
+/// The daemon stopped in the middle, so nobody knows how far it came.
+fn outcome_unknown(kind: &str) -> String {
+    format!("{kind}_request_outcome_unknown")
 }
 
 impl Order {
@@ -591,7 +658,7 @@ mod tests {
             agents: agents.await.unwrap(),
             workspaces: Directory::load(&folder.0, "s".into(), folder.0.clone(), Arc::default())
                 .unwrap(),
-            creations: Creations::new(folder.0.join("creations")),
+            creations: Creations::new(folder.0.join("creations"), Arc::default()),
             folder,
         }
     }
@@ -676,6 +743,20 @@ mod tests {
         record.snapshot.phase = CreationSnapshotPhase::Accepted;
         record.snapshot.agent = None;
         test.creations.write(&identity, &record).unwrap();
+        // Whoever only looks is not told what happened, because nobody can know.
+        let find = |key: &'static str| {
+            let makers = Makers {
+                agents: &test.agents,
+                workspaces: &test.workspaces,
+            };
+            test.creations
+                .find(makers, CreationSnapshotKind::Agent, key)
+        };
+        let seen = find("k").await.unwrap().unwrap();
+        assert_eq!(seen.error.as_deref(), Some("agent_request_outcome_unknown"));
+        assert_eq!(seen.outcome_unknown, Some(true));
+        assert!(find("other").await.unwrap().is_none());
+
         let found = test.create("k", "a", &cwd).await.unwrap();
         assert_eq!(found.phase, CreationSnapshotPhase::Completed);
         assert!(found.agent.is_some());

@@ -62,7 +62,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let notice = owner_socket::Notice::write(&config.home, &socket, &server_id)?;
     let daemon = Arc::new(Daemon {
         agents,
-        creations: Creations::new(config.home.join("creations")),
+        creations: Creations::new(config.home.join("creations"), Arc::clone(&updates)),
         lists: Lists::default(),
         updates,
         identity,

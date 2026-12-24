@@ -306,6 +306,7 @@ pub async fn subscribe(request: Request, text: &str, outbox: &Outbox) -> Option<
                 .await;
             return None;
         }
+        Request::CreationSubscribeRequest(request) => List::Creation(request),
         Request::SubscriptionReleaseRequest(request) => List::Release(request),
         request => return Some(request),
     };

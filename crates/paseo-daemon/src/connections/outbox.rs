@@ -9,7 +9,7 @@ use paseo_protocol::{
     ActivityLogMessage, ActivityLogPayload, ActivityLogPayloadType,
     AgentBackgroundWorkUpdateMessage, AgentBackgroundWorkUpdateMessagePayload, AgentUpdateMessage,
     AgentUpdateMessagePayload, AgentUpdateMessagePayloadRemove, AgentUpdateMessagePayloadUpsert,
-    CreationSnapshotWorkspace, DaemonFrame, FetchAgentsRequestMessageFilter,
+    CreationSnapshotKind, CreationSnapshotWorkspace, DaemonFrame, FetchAgentsRequestMessageFilter,
     FetchAgentsResponseMessagePayloadEntriesItem as AgentEntry, ProjectUpdateMessage,
     ProjectUpdateMessagePayload, ProjectUpdateMessagePayloadRemove,
     ProjectUpdateMessagePayloadUpsert, SessionEventSubscription as Event, SessionOutboundMessage,
@@ -57,6 +57,8 @@ struct Wanted {
     workspaces: Vec<WantedWorkspaces>,
     queues: Vec<WantedQueue>,
     events: Vec<(String, Vec<Event>)>,
+    /// Creations, by kind and by the key that the client gave them.
+    creations: Vec<(String, CreationSnapshotKind, String)>,
     /// Dropped when the client wants no more news of a file.
     files: Vec<(String, oneshot::Sender<()>)>,
 }
@@ -272,6 +274,10 @@ impl Outbox {
         self.wanted().events.push((subscription, events));
     }
 
+    pub fn follow_creation(&self, subscription: String, kind: CreationSnapshotKind, key: String) {
+        self.wanted().creations.push((subscription, kind, key));
+    }
+
     /// What it returns ends when the client wants no more news under this name.
     pub fn follow_file(&self, subscription: String) -> oneshot::Receiver<()> {
         let (wanted, ended) = oneshot::channel();
@@ -306,6 +312,7 @@ impl Outbox {
         wanted.agents.retain(|one| one.subscription != subscription);
         wanted.queues.retain(|one| one.subscription != subscription);
         wanted.events.retain(|(id, _)| id != subscription);
+        wanted.creations.retain(|(id, ..)| id != subscription);
         wanted.timelines.retain(|(id, _)| id != subscription);
         wanted.files.retain(|(id, _)| id != subscription);
         wanted
@@ -338,6 +345,19 @@ impl Outbox {
                 workspaces,
             } => self.removed_project(project, workspaces, daemon).await,
             Update::Queue(agent) => self.queue(agent, daemon).await,
+            Update::Creation(at) => {
+                let wanted = self.wanted();
+                let creations = wanted.creations.iter();
+                let followers = creations
+                    .filter(|(_, kind, key)| (*kind, key) == (at.kind, &at.idempotency_key));
+                let message = |(id, ..): &(String, _, _)| {
+                    session(agent_requests::creation_update(
+                        (**at).clone(),
+                        Some(id.clone()),
+                    ))
+                };
+                followers.map(message).collect()
+            }
             Update::Background { agent, items } => {
                 let message = |id| {
                     let payload = AgentBackgroundWorkUpdateMessagePayload {
