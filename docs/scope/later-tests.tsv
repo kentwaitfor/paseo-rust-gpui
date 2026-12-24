@@ -35,6 +35,7 @@ packages/server/src/server/connected-clients.e2e.test.ts	reports outbound host s
 packages/server/src/server/creation/creation.e2e.test.ts	combined worktree and agent creation owns setup on the workspace and replays one identity	3	Worktrees
 packages/server/src/server/creation/creation.e2e.test.ts	automatic workspace naming uses the draft model before any agent has focus (workspace.create, worktree)	3	Worktrees
 packages/server/src/server/creation/creation.e2e.test.ts	automatic workspace naming uses the draft model before any agent has focus (agent.create, worktree)	3	Worktrees
+packages/server/src/server/creation/creation.e2e.test.ts	directory creation rejects oversized image attachments before provisioning resources	3	Worktrees
 packages/server/src/server/creation/creation.e2e.test.ts	worktree creation rejects oversized image attachments before provisioning resources	3	Worktrees
 packages/server/src/server/creation/creation.e2e.test.ts	agent.create.request creation rejects oversized image attachments before provisioning resources	3	Worktrees
 packages/server/src/server/creation/creation.e2e.test.ts	Hub-shaped keyed agent worktree creation uses workspace setup and preserves resource identity	3	Worktrees
@@ -57,6 +58,7 @@ packages/server/src/server/owned-subscriptions.e2e.test.ts	terminal output has s
 packages/server/src/server/owned-subscriptions.e2e.test.ts	terminal output has separate server IDs and binary slots, including in a shared session (chunked=true)	3	Terminals
 packages/server/src/server/owned-subscriptions.e2e.test.ts	checkout diff reads are snapshots and identical observers release independently	3	Git diffs
 packages/server/src/server/owned-subscriptions.e2e.test.ts	label lists are pure and label observers have independent lifetimes	3	Workspace labels
+packages/server/src/server/owned-subscriptions.e2e.test.ts	browser capability advertisement is passive and explicit hosts own command delivery	7	The in-app browser
 packages/server/src/server/owned-subscriptions.e2e.test.ts	dictation failure belongs only to its requesting source and releases speech demand	7	Voice
 packages/server/src/server/owned-subscriptions.e2e.test.ts	Hub bootstrap sends its server ID before the producer's synchronous snapshot	7	Hub
 packages/server/src/server/selective-timeline-delivery.e2e.test.ts	a rewind reaches each client in the shape it can apply	2	Rewinding an agent
