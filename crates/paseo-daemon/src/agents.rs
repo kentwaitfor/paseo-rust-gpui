@@ -41,7 +41,7 @@ pub enum AgentError {
     ProviderGone { agent: String, provider: String },
     #[error("Agent {0} cannot be refreshed because it lacks persistence")]
     NoSession(String),
-    #[error("Unknown provider: {0}")]
+    #[error("Provider {0} is not configured")]
     NoProvider(String),
     #[error("Provider '{0}' is disabled")]
     Disabled(String),
