@@ -351,16 +351,16 @@ pub struct Question {
     pub description: Option<String>,
     #[serde(rename = "type")]
     pub kind: String,
-    #[serde(default)]
-    pub options: Vec<Choice>,
+    pub options: Option<Vec<Choice>>,
     #[serde(default)]
     pub custom: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Choice {
     pub value: String,
     pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
 

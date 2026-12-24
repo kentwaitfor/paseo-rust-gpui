@@ -10,6 +10,8 @@ mod images;
 mod metrics;
 mod options;
 mod prompt;
+mod requests;
+mod timeline;
 mod wire;
 
 pub const ID: &str = "opencode";
