@@ -732,6 +732,11 @@ impl Conversation {
         self.event(What::Item(Item::Other(row)))
     }
 
+    /// Tells the user something that Claude does not know.
+    pub fn warn(&self, message: String) -> Event {
+        self.other(json!({ "type": "notification", "level": "warning", "message": message }))
+    }
+
     /// Shows what Claude said about an error, now that the turn goes on.
     fn release(&mut self, events: &mut Vec<Event>) {
         let withheld = std::mem::take(&mut self.withheld);

@@ -11,6 +11,7 @@ mod helper;
 mod instructions;
 mod models;
 mod options;
+mod own_tools;
 mod partial_json;
 mod replay;
 mod requests;
@@ -110,6 +111,14 @@ impl Provider for Claude {
 
     fn check(&self, options: &Map<String, Value>) -> Result<(), ProviderError> {
         options::check(options)
+    }
+
+    fn takes_tool_servers(&self) -> bool {
+        true
+    }
+
+    fn takes_instructions(&self) -> bool {
+        true
     }
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
@@ -235,7 +244,9 @@ impl Claude {
             ..Session::default()
         };
         let saved = resume.as_ref().map(|resume| resume.metadata.clone());
-        let instructions = Instructions::new(&self.instructions, &saved.unwrap_or_default());
+        let own = config.instructions.as_deref().unwrap_or_default();
+        let instructions = [own, &self.instructions];
+        let instructions = Instructions::new(instructions, &saved.unwrap_or_default());
         let earlier = resume.map(|resume| {
             session.id.clone_from(&resume.id);
             session.native_handle = resume.native_handle;
@@ -263,6 +274,7 @@ impl Claude {
             state: Mutex::new(State {
                 config,
                 outdated: false,
+                warned: false,
                 conversation,
                 helper: None,
                 helpers: 0,
@@ -304,6 +316,8 @@ struct State {
     config: Config,
     /// The helper started with settings that no longer fit, so the next message needs a new one.
     outdated: bool,
+    /// The user knows that Claude Code is too old for the agent's tool servers.
+    warned: bool,
     helper: Option<Arc<Helper>>,
     /// How many there were, so that the last words of an earlier one are not taken for new.
     helpers: u64,
@@ -434,6 +448,12 @@ impl Talk {
             let (prompt, events) = state.conversation.system_prompt();
             options["systemPrompt"] = prompt;
             self.publish(events).await;
+            let skipped = own_tools::add(&mut options, &state.config, self.version);
+            if let Some(skipped) = skipped.filter(|_| !state.warned) {
+                let warning = skipped.to_string();
+                state.warned = true;
+                self.publish(vec![state.conversation.warn(warning)]).await;
+            }
             flags = setup::flags(&state.config, self.version);
             options["pathToClaudeCodeExecutable"] = json!(self.program);
             if !self.disallowed_tools.is_empty() {
