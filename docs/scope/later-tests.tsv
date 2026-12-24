@@ -1,0 +1,27 @@
+file	test	daemon	needs
+packages/app/e2e/browser/chat-find.spec.ts	finds text in a prompt a timeline plugin draws	7	Plugin screens
+packages/app/e2e/browser/chat-outline.spec.ts	jumps to prompts a timeline plugin draws	7	Plugin screens
+packages/app/e2e/browser/chat-outline.spec.ts	jumps to a loaded virtualized prompt a timeline plugin draws without fetching	7	Plugin screens
+packages/app/e2e/browser/creation-idempotency.spec.ts	reopening a pending new-workspace draft creates one workspace and one agent	3	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	new workspace navigation and optimistic prompt precede agent initialization	3	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	retrying failed agent initialization preserves its workspace	3	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	an edited prompt after failed agent initialization starts the agent in its workspace	3	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	retrying failed agent initialization preserves its workspace after remount	3	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	an edited prompt after failed agent initialization starts the agent in its workspace after remount	3	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	retrying failed agent initialization keeps the plugin metadata set on New workspace	3	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	an edited agent draft starts after its first start failed	3	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	switching only the launch target after a failed New workspace creation starts a new workspace	3	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	failing New workspace creation after switching workspaces shows an error toast	3	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	agent draft becomes an agent tab when the first prompt is rejected	3	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	new workspace becomes an agent tab when the first prompt is rejected	3	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	repeated Create clicks before a render create only one worktree workspace	3	Git worktrees
+packages/app/e2e/browser/creation-idempotency.spec.ts	editing a failed New workspace submission starts without a request key conflict	3	Git worktrees
+packages/app/e2e/browser/streaming-markdown.spec.ts	ACP plugin chunks preserve Markdown and separate turns at 1100px	3	The Node host for plugins
+packages/app/e2e/browser/streaming-markdown.spec.ts	ACP plugin chunks preserve Markdown and separate turns at 390px	3	The Node host for plugins
+packages/app/e2e/browser/turn-collapse.spec.ts	received messages show their sender and open that agent	2	Messages between agents
+packages/app/e2e/browser/turn-collapse.spec.ts	a delegated child holds its compact finish notice until its own delegate settles	2	Messages between agents
+packages/app/e2e/browser/turn-collapse.spec.ts	long sender attribution stays on one line in compact chat	2	Messages between agents
+packages/app/e2e/browser/turn-collapse.spec.ts	opening a turn keeps the received message above it clipped on every frame	2	Messages between agents
+packages/app/e2e/browser/turn-collapse.spec.ts	folds work before a plugin-rendered reply and reopens it	7	Plugin screens
+packages/app/e2e/browser/turn-collapse.spec.ts	a scheduled heartbeat opens a separate turn without reopening the previous response	7	Schedules
+packages/app/e2e/browser/workspace-waiting-status.spec.ts	a lead waiting on agents in other workspaces shows waiting and a count that drops as each reports	2	Messages between agents
