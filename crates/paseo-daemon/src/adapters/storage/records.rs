@@ -397,8 +397,10 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
         set("internal", json!(false));
     }
     set("resumeOnStartup", json!(agent.interrupted));
-    // An agent that never reached its provider has no session to go back to.
-    if !session.id.is_empty() {
+    // Without a turn there is no conversation to go back to.
+    if session.id.is_empty() {
+        set("persistence", Value::Null);
+    } else {
         let mut persistence = json!({ "provider": agent.provider, "sessionId": session.id });
         if let Some(native) = &session.native_handle {
             persistence["nativeHandle"] = native.clone();
@@ -540,7 +542,9 @@ mod tests {
         Records::new(folder.0.clone()).save(&agent).unwrap();
         let text = std::fs::read_to_string(folder.0.join("x-y z/a.json")).unwrap();
         let saved: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(saved.get("persistence"), None);
+        assert_eq!(saved.get("persistence"), Some(&Value::Null));
+        let loaded = Records::new(folder.0.clone()).load().unwrap();
+        assert_eq!(loaded[0].session.id, "");
     }
 
     #[test]
