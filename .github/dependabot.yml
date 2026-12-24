@@ -19,6 +19,10 @@ updates:
     ignore:
       - dependency-name: "@getpaseo/*"
       - dependency-name: zod
+      # Large steps are made by hand: Node's types must fit the oldest Node we support, and TypeScript moves together
+      # with parity.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       tools:
         patterns: ["*"]
