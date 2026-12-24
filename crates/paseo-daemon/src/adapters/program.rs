@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::io::ErrorKind;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -256,7 +257,7 @@ async fn read_lines<T>(
                 return;
             }
         };
-        let message = match serde_json::from_str(&line) {
+        let message = match read_line(&line) {
             Ok(message) => message,
             Err(error) => {
                 tracing::warn!(%error, name, "a provider sent an unreadable line");
@@ -270,6 +271,52 @@ async fn read_lines<T>(
             Line::Unknown => tracing::debug!(name, "a provider sent an unknown message"),
         }
     }
+}
+
+/// JavaScript can cut a pair of surrogates in half and write the half down. Paseo passes it on, but
+/// Rust has no such text, so the half becomes U+FFFD.
+fn read_line(line: &str) -> serde_json::Result<Value> {
+    serde_json::from_str(line).or_else(|error| match without_halves(line) {
+        Some(whole) => serde_json::from_str(&whole),
+        None => Err(error),
+    })
+}
+
+/// `None` if every pair is complete.
+fn without_halves(line: &str) -> Option<String> {
+    const HIGH: RangeInclusive<u32> = 0xd800..=0xdbff;
+    const LOW: RangeInclusive<u32> = 0xdc00..=0xdfff;
+    // The number of an escape such as `\ud83d` at this place.
+    let escape = |at: usize| {
+        let digits = line.get(at..at + 6)?.strip_prefix("\\u")?;
+        let hex = digits.bytes().all(|digit| digit.is_ascii_hexdigit());
+        u32::from_str_radix(digits, 16).ok().filter(|_| hex)
+    };
+    let mut whole = String::with_capacity(line.len());
+    let (mut copied, mut at) = (0, 0);
+    while let Some(found) = line[at..].find('\\') {
+        at += found;
+        at += match (escape(at), escape(at + 6)) {
+            (Some(high), Some(low)) if HIGH.contains(&high) && LOW.contains(&low) => 12,
+            (Some(half), _) if HIGH.contains(&half) || LOW.contains(&half) => {
+                whole.push_str(&line[copied..at]);
+                whole.push_str("\\ufffd");
+                copied = at + 6;
+                6
+            }
+            (Some(_), _) => 6,
+            // An escaped backslash does not begin another escape.
+            (None, _) => {
+                let next = line[at + 1..].chars().next();
+                1 + next.map_or(0, char::len_utf8)
+            }
+        };
+    }
+    if copied == 0 {
+        return None;
+    }
+    whole.push_str(&line[copied..]);
+    Some(whole)
 }
 
 /// Keeps the end of what the program writes for people, for when it fails.
@@ -295,4 +342,30 @@ async fn reason(name: &str, mut child: Child, words: String) -> String {
     format!("{name} ended ({how})\n{words}")
         .trim_end()
         .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn half_a_pair_of_surrogates_does_not_lose_the_line() {
+        let read = |text: &str| {
+            let line = format!(r#"{{"a":"{text}"}}"#);
+            read_line(&line).unwrap()["a"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(read(r"a\ud83d b"), "a\u{fffd} b");
+        assert_eq!(read(r"\ude42\ud83d\ude42\ud83d"), "\u{fffd}🙂\u{fffd}");
+        assert_eq!(read(r"\ud83d\ud83d\ude42"), "\u{fffd}🙂");
+        // The first is only text about an escape.
+        assert_eq!(read(r"\\ud83d \\\ud83d"), "\\ud83d \\\u{fffd}");
+        assert_eq!(read(r"é\nü\ud83d"), "é\nü\u{fffd}");
+    }
+
+    #[test]
+    fn a_line_that_is_no_json_is_still_refused() {
+        for line in ["", "\\", r"\ud83d", r#"{"a":"\ud83d}"#, "\\é", r#""\ud83"#] {
+            assert!(read_line(line).is_err(), "{line}");
+        }
+    }
 }
