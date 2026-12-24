@@ -6,9 +6,14 @@ use std::sync::Arc;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use paseo_core::files::Kind;
+use paseo_core::suggestions::Area;
 use paseo_protocol::{
-    FileExplorerRequest, FileExplorerRequestMode, FileExplorerResponse,
-    FileExplorerResponsePayload, FileExplorerResponsePayloadDirectory as Listed,
+    DirectorySuggestionsRequest, DirectorySuggestionsRequestMatchMode,
+    DirectorySuggestionsResponse, DirectorySuggestionsResponsePayload,
+    DirectorySuggestionsResponsePayloadEntriesItem as Suggestion,
+    DirectorySuggestionsResponsePayloadEntriesItemKind as SuggestionKind, FileExplorerRequest,
+    FileExplorerRequestMode, FileExplorerResponse, FileExplorerResponsePayload,
+    FileExplorerResponsePayloadDirectory as Listed,
     FileExplorerResponsePayloadDirectoryEntriesItem as Item,
     FileExplorerResponsePayloadDirectoryEntriesItemKind as ItemKind,
     FileExplorerResponsePayloadFile as Content,
@@ -21,6 +26,7 @@ use super::Daemon;
 use super::frames::{self, Begin, Encoding, Part};
 use super::outbox::Outbox;
 use crate::adapters::folder::{self, About, FolderError, Open, Place};
+use crate::adapters::suggest::{self, Asked, Found};
 
 /// Why a client does not get a file.
 #[derive(Debug, thiserror::Error)]
@@ -102,6 +108,54 @@ pub async fn explore(
     Some(SessionOutboundMessage::FileExplorerResponse(Box::new(
         answer,
     )))
+}
+
+/// Files and folders for what somebody types.
+pub async fn suggest(
+    daemon: &Daemon,
+    request: DirectorySuggestionsRequest,
+) -> SessionOutboundMessage {
+    let folder = request.cwd.as_deref().map(str::trim);
+    let folder = folder.filter(|folder| !folder.is_empty());
+    let asked = Asked {
+        folder: daemon.workspaces.absolute(folder.unwrap_or("~")),
+        typed: request.query,
+        area: match folder {
+            Some(_) => Area::Workspace,
+            None => Area::Home,
+        },
+        files: request.include_files == Some(true),
+        folders: request.include_directories != Some(false),
+        by_end: request.match_mode == Some(DirectorySuggestionsRequestMatchMode::Suffix),
+        limit: request.limit.map_or(30, |limit| {
+            usize::try_from(limit).unwrap_or(1).clamp(1, 100)
+        }),
+    };
+    let base = PathBuf::from(&asked.folder);
+    let mut found = suggest::search(asked).await;
+    found.retain(|one| !folder::is_secret(daemon.workspaces.home(), &base.join(&one.path)));
+    let folders = found.iter().filter(|one| one.is_folder);
+    let payload = DirectorySuggestionsResponsePayload {
+        directories: folders.map(|one| one.path.clone()).collect(),
+        entries: Some(found.into_iter().map(suggestion).collect()),
+        error: None,
+        request_id: request.request_id,
+    };
+    let answer = DirectorySuggestionsResponse {
+        r#type: Default::default(),
+        payload,
+    };
+    SessionOutboundMessage::DirectorySuggestionsResponse(Box::new(answer))
+}
+
+fn suggestion(found: Found) -> Suggestion {
+    Suggestion {
+        path: found.path,
+        kind: match found.is_folder {
+            true => SuggestionKind::Directory,
+            false => SuggestionKind::File,
+        },
+    }
 }
 
 enum Answer {

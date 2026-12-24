@@ -164,6 +164,9 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
                 None => return,
             }
         }
+        Request::DirectorySuggestionsRequest(request) => {
+            Ok(file_requests::suggest(daemon, *request).await)
+        }
         Request::DaemonGetStatusRequest(request) => {
             let providers = request.include_providers != Some(false);
             let details = server_info::details(daemon, request.request_id, providers);
