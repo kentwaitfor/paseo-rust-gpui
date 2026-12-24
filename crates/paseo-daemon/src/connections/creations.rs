@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use paseo_core::agents::Plan;
+use paseo_core::agents::{Plan, Visibility, title_from};
 use paseo_core::workspaces::Wishes;
 use paseo_protocol::{
     CreationSnapshot, CreationSnapshotFailedStage, CreationSnapshotKind, CreationSnapshotPhase,
@@ -96,8 +96,20 @@ enum StepError {
     Outside,
     #[error("Workspace {0} not found")]
     NoWorkspace(String),
+    #[error("Working directory does not exist or is not a directory: {0}")]
+    NoFolder(String),
     #[error("{0}")]
     Storage(#[from] io::Error),
+}
+
+impl StepError {
+    /// Why an agent did not get a workspace of its own.
+    fn of_an_agent(error: OpenError) -> Self {
+        match error {
+            OpenError::NotFound(path) => Self::NoFolder(path),
+            other => Self::Workspace(other),
+        }
+    }
 }
 
 const WORKSPACE: &str = "workspace";
@@ -301,10 +313,14 @@ impl Run<'_, '_> {
                 return Err(StepError::Outside);
             }
             plan.workspace_id = Some(workspace.id.clone());
-        } else if let Some(id) = &plan.workspace_id
-            && self.makers.workspaces.find(id).await.is_none()
-        {
-            return Err(StepError::NoWorkspace(id.clone()));
+        } else if let Some(id) = &plan.workspace_id {
+            // The agent works in the folder of its workspace, whatever else was asked for.
+            let entry = self.makers.workspaces.find(id).await;
+            let entry = entry.filter(|entry| entry.workspace.archived_at.is_none());
+            let Some(entry) = entry else {
+                return Err(StepError::NoWorkspace(id.clone()));
+            };
+            plan.cwd = entry.workspace.cwd;
         }
         let id = plan.id.clone();
         // A picture that cannot be used is found before there is an agent.
@@ -312,6 +328,19 @@ impl Run<'_, '_> {
             Some(FirstMessage { id, words }) => Some((id, agents.read_words(words).await?)),
             None => None,
         };
+        if plan.workspace_id.is_none() {
+            let wishes = Wishes {
+                title: message
+                    .as_ref()
+                    .and_then(|(_, content)| title_from(&content.text)),
+                background: plan.visibility == Visibility::Background,
+                ..Wishes::default()
+            };
+            let made = self.makers.workspaces.create(&plan.cwd, wishes).await;
+            let workspace = made.map_err(StepError::of_an_agent)?.workspace;
+            plan.cwd = workspace.cwd;
+            plan.workspace_id = Some(workspace.workspace_id);
+        }
         let agent = agents.create(plan).await?;
         self.record.in_flight = message.as_ref().map(|_| Stage::Prompt);
         self.reach(CreationSnapshotPhase::AgentReady, |at| {
@@ -650,6 +679,25 @@ mod tests {
         let found = test.create("k", "a", &cwd).await.unwrap();
         assert_eq!(found.phase, CreationSnapshotPhase::Completed);
         assert!(found.agent.is_some());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agent_gets_a_workspace_or_works_in_the_folder_of_its_own() {
+        let test = start(TestFolder::new()).await;
+        let cwd = test.folder.0.to_string_lossy().into_owned();
+        let new = agent("a", &cwd, Some("Do it\nnow"));
+        let made = test.order("k", json!(1), None, Some(new)).await.unwrap();
+        let id = made.workspace_id.unwrap();
+        let entry = test.workspaces.find(&id).await.unwrap();
+        assert_eq!(entry.workspace.title.as_deref(), Some("Do it"));
+
+        let mut second = agent("b", "/", None);
+        second.plan.workspace_id = Some(id.clone());
+        let made = test.order("k2", json!(2), None, Some(second)).await;
+        assert_eq!(made.unwrap().workspace_id, Some(id));
+        let agent = test.agents.get("b").await.unwrap();
+        assert_eq!(agent.cwd, entry.workspace.cwd);
+        test.agents.close().await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
