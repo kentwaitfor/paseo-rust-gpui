@@ -5,6 +5,7 @@ mod commands;
 mod conversation;
 pub mod form;
 pub mod offer;
+mod report;
 pub mod requests;
 pub mod server;
 pub mod talk;
@@ -73,6 +74,8 @@ const CAPABILITIES: Capabilities = Capabilities {
 pub struct Acp {
     /// The user's name for it.
     pub id: String,
+    /// What the user calls it in lists.
+    pub label: Option<String>,
     pub launch: Launch,
     /// Models that the user named in the settings.
     pub models: Vec<String>,
@@ -123,34 +126,21 @@ impl Provider for Acp {
             if self.launch.find().is_none() {
                 return Ok(None);
             }
-            let mut launch = self.launch.clone();
-            // Nobody asked for a sign-in page.
-            launch
-                .environment
-                .insert("NO_BROWSER".into(), "true".into());
+            let launch = self.asked();
             let abilities = abilities(&Map::new());
             let started = Server::start(&launch, cwd, abilities, Errors::Explained);
             let (server, mut incoming, about) = started.await?;
-            let number = server.next_number();
-            let params = json!({ "cwd": cwd, "mcpServers": [] });
-            let sent = server.ask_in_order(number, "session/new", &params);
-            let opened = match sent {
-                Ok(()) => first_answer(&server, &mut incoming, number).await,
-                Err(error) => Err(failed(error)),
-            };
-            if let Ok(opened) = &opened
-                && Can::new(&about[CAN]).close
-            {
-                let about = json!({ "sessionId": opened["sessionId"] });
-                let limit = std::time::Duration::from_secs(2);
-                let closed = server.ask_within(limit, "session/close", about).await;
-                if let Err(error) = closed {
-                    tracing::debug!(%error, "an ACP agent did not close its conversation");
-                }
+            let opened = opened(&server, &mut incoming, cwd).await;
+            if let Ok(opened) = &opened {
+                leave(&server, &about, opened).await;
             }
             server.close().await;
             Ok(Some(Offer::new(&opened?).catalog()))
         })
+    }
+
+    fn report(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async { Some(self.described().await) })
     }
 
     fn check(&self, options: &Map<String, Value>) -> Result<(), ProviderError> {
@@ -183,6 +173,15 @@ impl Provider for Acp {
 }
 
 impl Acp {
+    /// How the program is started when it is only asked something.
+    fn asked(&self) -> Launch {
+        let mut launch = self.launch.clone();
+        // Nobody asked for a sign-in page.
+        let no_browser = ("NO_BROWSER".into(), "true".into());
+        launch.environment.extend([no_browser]);
+        launch
+    }
+
     /// A new conversation can only begin in a mode that the agent has.
     fn check_mode(&self, mode: &str, talk: &Talk) -> Result<(), ProviderError> {
         let modes = talk.look(|conversation| conversation.offer.modes());
@@ -381,6 +380,31 @@ pub fn servers(servers: &ToolServers, can: Can) -> Vec<Value> {
 }
 
 /// Waits for the answer to a request from a program that is only asked what it offers.
+/// Opens a conversation that nobody uses.
+async fn opened(
+    server: &Server,
+    incoming: &mut tokio::sync::mpsc::UnboundedReceiver<Incoming>,
+    cwd: &str,
+) -> Result<Value, ProviderError> {
+    let number = server.next_number();
+    let params = json!({ "cwd": cwd, "mcpServers": [] });
+    let sent = server.ask_in_order(number, "session/new", &params);
+    sent.map_err(failed)?;
+    first_answer(server, incoming, number).await
+}
+
+/// Closes such a conversation, if the agent can do that. `about` is how it introduced itself.
+async fn leave(server: &Server, about: &Value, opened: &Value) {
+    if !Can::new(&about[CAN]).close {
+        return;
+    }
+    let about = json!({ "sessionId": opened["sessionId"] });
+    let limit = std::time::Duration::from_secs(2);
+    if let Err(error) = server.ask_within(limit, "session/close", about).await {
+        tracing::debug!(%error, "an ACP agent did not close its conversation");
+    }
+}
+
 async fn first_answer(
     server: &Server,
     incoming: &mut tokio::sync::mpsc::UnboundedReceiver<Incoming>,

@@ -106,6 +106,7 @@ impl Configured {
             )),
             acp::ID => Box::new(acp::Acp {
                 id: id.into(),
+                label: settings.label.clone(),
                 launch,
                 models: settings
                     .models

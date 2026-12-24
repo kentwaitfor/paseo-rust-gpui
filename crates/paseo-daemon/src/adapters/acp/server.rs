@@ -70,6 +70,17 @@ impl Server {
         capabilities: Value,
         errors: Errors,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Incoming>, Value), ProviderError> {
+        let (server, mut incoming) = Self::spawn(launch, cwd, errors)?;
+        let about = server.introduce(&mut incoming, capabilities).await?;
+        Ok((server, incoming, about))
+    }
+
+    /// Only starts the program.
+    pub fn spawn(
+        launch: &Launch,
+        cwd: &str,
+        errors: Errors,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<Incoming>), ProviderError> {
         let mut command = launch.command();
         command.current_dir(cwd);
         let language = Language {
@@ -83,11 +94,20 @@ impl Server {
         // The folder is there, so what is missing is the program.
         let started = Program::start(command, language)?;
         let missing = || ProviderError(format!("acp command '{}' not found", launch.name()));
-        let (program, mut incoming) = started.ok_or_else(missing)?;
+        let (program, incoming) = started.ok_or_else(missing)?;
         let server = Self {
             program,
             in_order: AtomicU64::new(IN_ORDER),
         };
+        Ok((server, incoming))
+    }
+
+    /// Introduces the port to the program. Gives how the program introduces itself.
+    pub async fn introduce(
+        &self,
+        incoming: &mut mpsc::UnboundedReceiver<Incoming>,
+        capabilities: Value,
+    ) -> Result<Value, ProviderError> {
         let introduction = json!({
             "protocolVersion": 1,
             "clientCapabilities": capabilities,
@@ -97,8 +117,8 @@ impl Server {
                 "version": env!("CARGO_PKG_VERSION"),
             },
         });
-        match server.ask("initialize", introduction).await {
-            Ok(about) => Ok((server, incoming, about)),
+        match self.ask("initialize", introduction).await {
+            Ok(about) => Ok(about),
             Err(Refusal::Ended) => loop {
                 match incoming.recv().await {
                     Some(Incoming::Ended(end)) => return Err(ended_early(&end)),
