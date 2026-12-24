@@ -1,7 +1,6 @@
 //! Notes about messages that went to a provider, so that a client can safely ask again after a
 //! crash or a lost connection.
 
-use std::cmp::Ordering;
 use std::io;
 use std::path::PathBuf;
 
@@ -76,20 +75,12 @@ fn sorted(value: &Value) -> Value {
         Value::Array(items) => items.iter().map(sorted).collect(),
         Value::Object(fields) => {
             let mut fields: Vec<_> = fields.iter().collect();
-            fields.sort_by(|(a, _), (b, _)| by_language(a, b));
+            fields.sort_by(|(a, _), (b, _)| files::by_language(a, b));
             let field = |(name, value): (&String, &Value)| (name.clone(), sorted(value));
             Value::Object(fields.into_iter().map(field).collect())
         }
         other => other.clone(),
     }
-}
-
-/// The order of JavaScript's `localeCompare` for names of plain letters and digits: case only
-/// counts between names that are otherwise equal, and then the small letter comes first.
-fn by_language(a: &str, b: &str) -> Ordering {
-    a.to_lowercase()
-        .cmp(&b.to_lowercase())
-        .then_with(|| b.cmp(a))
 }
 
 #[cfg(test)]

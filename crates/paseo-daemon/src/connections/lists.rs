@@ -723,7 +723,7 @@ mod tests {
                         let answered = serde_json::to_value(answered).unwrap();
                         return answered["payload"].clone();
                     }
-                    Outgoing::Frame(_) => panic!("not a list"),
+                    Outgoing::Frame(_) | Outgoing::Bytes(..) => panic!("not a list"),
                 }
             }
         }
