@@ -26,8 +26,8 @@ use crate::workspaces::Directory;
 
 /// How long the end may take. The supervisor is about to use force then.
 const LIMIT: Duration = Duration::from_secs(10);
-/// How long clients have to take their last messages.
-const GOODBYES: Duration = Duration::from_secs(2);
+/// How long clients have to take their last messages. Longer than they wait for answers.
+const GOODBYES: Duration = Duration::from_secs(4);
 
 pub async fn run(config: Config) -> anyhow::Result<()> {
     let stopping = Stopping::new();
@@ -106,6 +106,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 
     begun(stopping.follow()).await;
     tracing::info!("stopping");
+    daemon.agents.refuse_new();
     let end = async {
         // A client that does not listen must not keep the others' agents from being saved.
         if tokio::time::timeout(GOODBYES, stopping.all_done())

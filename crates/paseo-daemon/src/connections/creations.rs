@@ -519,6 +519,8 @@ impl Run<'_, '_> {
             Stage::Prompt => true,
             // Paseo is only sure of this one reason.
             Stage::Workspace => !no_folder,
+            // It was saved, so it is there after the restart.
+            Stage::Agent if matches!(error, StepError::Agent(AgentError::Closing)) => true,
             Stage::Agent => {
                 let id = at.agent_id.as_deref().unwrap_or_default();
                 !matches!(error, StepError::Agent(AgentError::TakenId))
