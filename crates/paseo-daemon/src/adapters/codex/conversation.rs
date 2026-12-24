@@ -41,6 +41,8 @@ struct Turn {
     refused: HashMap<String, Value>,
     /// The process of each command that runs, by its call.
     processes: HashMap<String, String>,
+    /// Processes that started after the turn was told to stop.
+    late: Vec<String>,
     /// The tool calls that ended.
     ended: HashSet<String>,
     retry: Option<Retry>,
@@ -132,6 +134,12 @@ impl Conversation {
         current.is_some_and(|current| current.stopping)
     }
 
+    /// The commands that started after their turn was told to stop, since the last call.
+    pub fn late_processes(&mut self) -> Vec<String> {
+        let turns = self.turn.iter_mut().chain(&mut self.over);
+        turns.flat_map(|turn| turn.late.drain(..)).collect()
+    }
+
     /// The commands that the turn runs now. Codex leaves them running when the turn stops.
     pub fn processes(&self, turn: &str) -> Vec<String> {
         let current = self.turn.iter().filter(|current| current.id == turn);
@@ -165,6 +173,9 @@ impl Conversation {
         if native.is_some()
             && let Some(over) = self.over.as_mut().filter(|over| over.is(native))
         {
+            if method == "item/started" {
+                over.note_late(&params["item"]);
+            }
             // A command that was stopped with its turn ends a moment after it.
             let ended = method == "item/completed" && over.runs(&params["item"]);
             let last = ended.then(|| over.item(&params["item"], false, &self.cwd));
@@ -190,6 +201,9 @@ impl Conversation {
             "item/started" | "item/completed" => {
                 turn.resumed(&mut out);
                 let started = method == "item/started";
+                if started {
+                    turn.note_late(item);
+                }
                 out.extend(turn.item(item, started, &self.cwd).map(What::Item));
             }
             "turn/plan/updated" if !self.plans_only => {
@@ -384,6 +398,13 @@ impl Turn {
 
     fn is(&self, native: Option<&str>) -> bool {
         self.native.as_deref() == native
+    }
+
+    /// Remembers a command that starts although the turn was told to stop.
+    fn note_late(&mut self, item: &Value) {
+        if self.stopping && item["type"] == "commandExecution" {
+            self.late.extend(text(&item["processId"]));
+        }
     }
 
     /// Whether the tool call started and did not end.
@@ -725,6 +746,19 @@ mod tests {
             [What::Answered { .. }, What::Ended(Outcome::Canceled { .. })]
         ));
         assert!(codex.waiting().is_empty());
+    }
+
+    #[test]
+    fn a_command_that_starts_after_the_stop_is_named_once() {
+        let mut codex = conversation();
+        codex.stopping("t1");
+        assert!(codex.late_processes().is_empty());
+        say(&mut codex, "item/started", run());
+        assert_eq!(codex.late_processes(), ["77"]);
+        assert!(codex.late_processes().is_empty());
+        finish(&mut codex, json!({ "id": "n1", "status": "interrupted" }));
+        say(&mut codex, "item/started", run());
+        assert_eq!(codex.late_processes(), ["77"]);
     }
 
     #[test]
