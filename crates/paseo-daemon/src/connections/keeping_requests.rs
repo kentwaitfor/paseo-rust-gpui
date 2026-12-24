@@ -158,13 +158,45 @@ fn outcome(request_id: String, agent_id: String, error: Option<String>) -> Paylo
     }
 }
 
+/// Clients before 0.1.105 have no request of their own to bring a workspace back. They ask for one
+/// of its agents.
+async fn restore(daemon: &Daemon, agent: &str, outbox: &Outbox) -> Result<(), AgentError> {
+    let (visit, _) = outbox.session.seen();
+    if !visit
+        .app_version
+        .is_some_and(|version| is_older(&version, [0, 1, 105]))
+    {
+        return Ok(());
+    }
+    let Ok(Some(workspace)) = daemon.agents.get(agent).await.map(|one| one.workspace_id) else {
+        return Ok(());
+    };
+    let back = daemon.workspaces.bring_back(&workspace).await;
+    if let Some(since) = back.map_err(std::io::Error::other)? {
+        daemon.agents.unarchive_all(&workspace, &since).await;
+    }
+    Ok(())
+}
+
+/// Whether a version such as "0.1.104-beta.2" comes before another. The part after "-" does not
+/// count.
+fn is_older(version: &str, than: [u64; 3]) -> bool {
+    let numbers = version.split('-').next().unwrap_or_default().split('.');
+    let mut numbers = numbers.map(|number| number.parse().unwrap_or(0));
+    than.map(|_| numbers.next().unwrap_or(0)) < than
+}
+
 /// Opens an agent's conversation anew.
 pub async fn refresh(
     daemon: &Daemon,
     request: RefreshAgentRequestMessage,
     outbox: &Outbox,
 ) -> Result<DaemonFrame, String> {
-    match daemon.agents.refresh(&request.agent_id).await {
+    let refreshed = match restore(daemon, &request.agent_id, outbox).await {
+        Ok(()) => daemon.agents.refresh(&request.agent_id).await,
+        Err(error) => Err(error),
+    };
+    match refreshed {
         Ok(rows) => {
             let fields: [(&str, Value); 3] = [
                 ("agentId", request.agent_id.into()),
@@ -181,5 +213,17 @@ pub async fn refresh(
                 .await;
             Err(error)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_are_compared_by_their_numbers() {
+        let older = |version| is_older(version, [0, 1, 105]);
+        assert!(older("0.1.104") && older("0.1.104-beta.2") && older("0.1") && older("0.0.200"));
+        assert!(!older("0.1.105-beta.1") && !older("0.1.105") && !older("0.2") && !older("1"));
     }
 }

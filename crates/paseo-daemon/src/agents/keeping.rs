@@ -141,6 +141,31 @@ impl Agents {
         live.unarchive().await
     }
 
+    /// Brings back the agents that were archived with their workspace.
+    pub async fn unarchive_all(&self, workspace: &str, since: &str) {
+        let agents = self.also_internal().await.into_iter();
+        let here: Vec<_> = agents
+            .filter(|agent| agent.workspace_id.as_deref() == Some(workspace))
+            .filter_map(|agent| Some((agent.id, agent.archived_at?)))
+            .collect();
+        let mut chosen: Vec<_> = here.iter().filter(|(_, at)| at == since).collect();
+        if chosen.is_empty() {
+            // Older versions archived the agents first, each at its own time.
+            let time = |text: &str| text.parse::<jiff::Timestamp>().ok();
+            let shortly_before = |at: &str| {
+                let away = time(since).zip(time(at));
+                away.is_some_and(|(since, at)| {
+                    (0..=60_000).contains(&since.duration_since(at).as_millis())
+                })
+            };
+            chosen = here.iter().filter(|(_, at)| shortly_before(at)).collect();
+        }
+        let back = chosen.into_iter().map(|(id, _)| self.unarchive(id));
+        for error in join_all(back).await.into_iter().filter_map(Result::err) {
+            tracing::warn!(%error, workspace, "an agent did not come back with its workspace");
+        }
+    }
+
     /// Opens an agent's conversation anew. Returns the number of its rows.
     pub async fn refresh(&self, id: &str) -> Result<usize, AgentError> {
         self.find(id).await?.refresh().await

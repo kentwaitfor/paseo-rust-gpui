@@ -337,6 +337,30 @@ impl Directory {
         Ok(())
     }
 
+    /// Brings an archived workspace back if its folder is still there. Returns since when it was
+    /// away, or `None` if nothing changed.
+    pub async fn bring_back(&self, id: &str) -> Result<Option<String>, OpenError> {
+        let folder = {
+            let known = self.known.lock().await;
+            let mut workspaces = known.workspaces.iter();
+            let found = workspaces.find(|one| one.workspace_id == id);
+            match found.filter(|one| one.archived_at.is_some()) {
+                Some(workspace) => workspace.cwd.clone(),
+                None => return Ok(None),
+            }
+        };
+        let mut since = None;
+        let changed = self.change(&folder, |known, folder, around| {
+            since = known.bring_back(id, folder, around);
+            Ok(id.into())
+        });
+        match changed.await {
+            Ok(_) => Ok(since),
+            Err(OpenError::NotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Shows to clients that these workspaces are being put away, since `at`, or no longer.
     pub fn show_archiving(&self, ids: &[String], at: Option<&str>) {
         {
