@@ -14,7 +14,7 @@ use super::commands::Runner;
 use super::conversation::{Conversation, Happened};
 use super::offer::{MODE, MODEL, THINKING, names};
 use super::server::{INVALID_PARAMS, Incoming, Refused, Server, disconnected, failed};
-use super::{ACCEPT, Can, ID, NO_ACCEPT, check};
+use super::{ACCEPT, Can, ID, check, settings};
 use crate::adapters::child::{Refusal, lock};
 use crate::providers::{Changed, Event, Handle, ProviderError, What, refuse_fixed_options};
 
@@ -549,9 +549,8 @@ impl Handle for Talk {
                     refuse_fixed_options(ID, fixed.map(|(name, _)| name))?;
                     paseo_core::agents::patch(&mut options, new);
                     check(&options)?;
-                    if value(&options, ACCEPT) == true {
-                        return Err(ProviderError(NO_ACCEPT.into()));
-                    }
+                    let accepts = value(&options, ACCEPT) == true;
+                    lock(&self.conversation).accepts = accepts;
                     *lock(&self.options) = options;
                 }
             }
@@ -576,6 +575,7 @@ impl Handle for Talk {
             }
             Ok(Changed {
                 besides,
+                settings: settings(),
                 ..Changed::default()
             })
         })

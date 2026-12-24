@@ -412,7 +412,7 @@ async fn a_request_between_turns_waits_for_the_user() {
 }
 
 #[tokio::test]
-async fn the_user_is_asked_whatever_the_options_say() {
+async fn the_user_can_let_the_daemon_say_yes() {
     let script = format!(
         "{ASKING}case $method in session/prompt) ask perm t1; answer '{{}}'; continue ;; esac"
     );
@@ -422,18 +422,17 @@ async fn the_user_is_asked_whatever_the_options_say() {
         ..Config::default()
     };
     let Opened {
-        session,
-        mut events,
-        handle,
+        mut events, handle, ..
     } = open(&script, config).await;
-    assert_eq!(session.settings, []);
     handle.prompt("1", &"x".into()).await.unwrap();
-    assert_eq!(requests(&turn(&mut events).await.0).len(), 1);
-
-    let Opened { handle, .. } = open(&script, Config::default()).await;
-    let accept = Change::Options(accept.as_object().unwrap().clone());
-    let refused = handle.change(&accept).await;
-    assert_eq!(refused, Err(ProviderError(NO_ACCEPT.into())));
+    assert_eq!(requests(&turn(&mut events).await.0).len(), 0);
+    let off = json!({ "auto_accept": false });
+    let off = Change::Options(off.as_object().unwrap().clone());
+    handle.change(&off).await.unwrap();
+    handle.prompt("2", &"x".into()).await.unwrap();
+    let (happened, _) = turn(&mut events).await;
+    let got = "{jsonrpc:2.0,id:perm,result:{outcome:{outcome:selected,optionId:yes}}}";
+    assert_eq!(said(&happened), got);
 }
 
 #[tokio::test]
