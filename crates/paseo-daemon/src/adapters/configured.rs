@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use indexmap::IndexMap;
-use paseo_core::agents::{About, Catalog, Earlier, OwnModel, Thinking};
+use paseo_core::agents::{About, Catalog, Earlier, OwnModel, Session, Thinking};
 use serde_json::{Map, Value};
 
 use super::program::Launch;
@@ -206,6 +206,14 @@ impl Provider for Configured {
     ) -> BoxFuture<'a, Result<Option<Past>, ProviderError>> {
         self.provider.past(session, cwd)
     }
+
+    fn put_away<'a>(
+        &'a self,
+        session: &'a Session,
+        away: bool,
+    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+        self.provider.put_away(session, away)
+    }
 }
 
 /// Puts the agent's own options over the provider's.
@@ -225,6 +233,51 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// Refuses to put a conversation away, and tells which one it was.
+    struct Archive;
+
+    impl Provider for Archive {
+        fn about(&self) -> About {
+            About::default()
+        }
+
+        fn catalog<'a>(
+            &'a self,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn open(&self, _: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
+            Box::pin(async { Err(ProviderError("closed".into())) })
+        }
+
+        fn put_away<'a>(
+            &'a self,
+            session: &'a Session,
+            away: bool,
+        ) -> BoxFuture<'a, Result<(), ProviderError>> {
+            Box::pin(async move { Err(ProviderError(format!("{} {away}", session.id))) })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_provider_itself_puts_a_conversation_away() {
+        let configured = Configured {
+            provider: Box::new(Archive),
+            settings: ProviderSettings::default(),
+            custom: false,
+        };
+        let session = Session {
+            id: "thread".into(),
+            ..Session::default()
+        };
+        for away in [true, false] {
+            let put = configured.put_away(&session, away).await;
+            assert_eq!(put, Err(ProviderError(format!("thread {away}"))));
+        }
+    }
 
     fn configured(settings: Value) -> IndexMap<String, Arc<dyn Provider>> {
         providers(serde_json::from_value(settings).unwrap(), false, "")
