@@ -47,9 +47,15 @@ impl Agent {
         self.background.take().is_some()
     }
 
-    /// How many things the agent waits for.
+    /// Sets how many other agents this one follows until they finish. `false` if it is the same
+    /// as before.
+    pub fn awaits(&mut self, others: usize) -> bool {
+        std::mem::replace(&mut self.awaited, others) != others
+    }
+
+    /// How many things the agent waits for: its work in the background, and other agents.
     pub fn waits_for(&self) -> usize {
-        self.background.as_ref().map_or(0, Vec::len)
+        self.background.as_ref().map_or(0, Vec::len) + self.awaited
     }
 }
 
@@ -85,5 +91,23 @@ mod tests {
         assert_eq!((agent.waits_for(), agent.background()), (0, Some(&[][..])));
         assert!(agent.stops_background());
         assert!(!agent.stops_background());
+    }
+
+    #[test]
+    fn an_agent_waits_for_the_agents_that_it_follows() {
+        let mut agent = Agent::new(Plan::default(), Session::default(), "1");
+        agent.ready("1");
+        assert!(!agent.awaits(0));
+        assert!(agent.awaits(2));
+        assert!(!agent.awaits(2));
+        assert_eq!(
+            (agent.waits_for(), agent.background(), agent.standing()),
+            (2, None, Standing::Waiting)
+        );
+        // What it follows is saved, so it stays when its provider stops.
+        agent.close();
+        assert_eq!(agent.waits_for(), 2);
+        assert!(agent.awaits(0));
+        assert_eq!(agent.standing(), Standing::Done);
     }
 }
