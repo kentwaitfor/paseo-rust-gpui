@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use tokio::time::timeout;
 
 use super::bridge::{Bound, Bridge, Scope, Tools};
-use super::http::Api;
+use super::http::{Api, Failure};
 use super::{catalog, wire};
 use crate::providers::ProviderError;
 
@@ -119,9 +119,14 @@ impl Binding {
 
     /// Gives the server the agent's variables, which it forgets when it ends.
     pub async fn equip(&self) -> Result<(), ProviderError> {
-        let path = format!("/api/session/{}/environment", self.session);
+        Ok(self.equip_other(&self.session).await?)
+    }
+
+    /// The same for the conversation of a helper.
+    pub async fn equip_other(&self, session: &str) -> Result<(), Failure> {
+        let path = format!("/api/session/{session}/environment");
         let variables = json!({ "variables": self.environment });
-        Ok(self.link.api.tell(Method::PUT, &path, &variables).await?)
+        self.link.api.tell(Method::PUT, &path, &variables).await
     }
 
     /// The conversation is over for the daemon.

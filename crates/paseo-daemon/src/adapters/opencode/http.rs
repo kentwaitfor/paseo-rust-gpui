@@ -36,7 +36,12 @@ const EVENT_LIMIT: usize = 16 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Failure {
     #[error("OpenCode {path} failed (HTTP {status})")]
-    Refused { path: String, status: u16 },
+    Refused {
+        path: String,
+        status: u16,
+        /// OpenCode's name for the reason. Empty if it gives none.
+        reason: String,
+    },
     #[error(
         "OpenCode {path} returned HTML instead of JSON; incompatible OpenCode API (HTTP {status})"
     )]
@@ -56,6 +61,17 @@ impl Failure {
     /// What was asked for does not exist, or not any more.
     pub fn is_missing(&self) -> bool {
         matches!(self, Self::Refused { status: 404, .. })
+    }
+
+    /// The conversation does not exist any more.
+    pub fn is_missing_session(&self) -> bool {
+        matches!(self, Self::Refused { reason, .. } if reason == "SessionNotFoundError")
+    }
+
+    /// The conversation is there, but not the folder that it works in.
+    pub fn is_missing_folder(&self) -> bool {
+        matches!(self, Self::Refused { status: 404, reason, .. }
+            if reason == "LocationNotFoundError")
     }
 }
 
@@ -303,7 +319,13 @@ fn accept(path: &str, status: StatusCode, page: bool, answer: Vec<u8>) -> Result
         return Ok(answer);
     }
     let status = status.as_u16();
-    Err(Failure::Refused { path, status })
+    let answer: Value = serde_json::from_slice(&answer).unwrap_or_default();
+    let reason = answer["_tag"].as_str().unwrap_or_default().to_owned();
+    Err(Failure::Refused {
+        path,
+        status,
+        reason,
+    })
 }
 
 async fn next_piece(body: &mut Incoming) -> Option<hyper::Result<Bytes>> {

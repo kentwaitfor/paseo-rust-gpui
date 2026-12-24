@@ -5,6 +5,7 @@
 mod background;
 mod bridge;
 mod catalog;
+mod children;
 mod details;
 mod follower;
 mod history;
@@ -50,10 +51,11 @@ use self::service::{Choice, Surroundings};
 use self::talk::{State, Talk};
 use self::timeline::{Step, Timeline};
 use super::child::lock;
+use super::installed as program_text;
 use super::program::{Launch, installed};
 use crate::providers::{
-    Changed, Event, Extent, Handle, Opened, Opening, Past, Provider, ProviderError, Rewound, Row,
-    Search,
+    Changed, Event, Extent, Handle, Installation, Opened, Opening, Pages, Past, Provider,
+    ProviderError, Rewound, Row, Search,
 };
 
 pub const ID: &str = "opencode";
@@ -68,6 +70,11 @@ const INSTRUCTIONS: &str = "/instructions/entries/paseo";
 /// OpenCode lists no more conversations at once.
 const PAGE: usize = 50;
 const SCAN_LIMIT: usize = 500;
+
+const PAGES: Pages = Pages {
+    install: "https://opencode.ai/docs/",
+    update: None,
+};
 
 const CAPABILITIES: Capabilities = Capabilities {
     streaming: true,
@@ -126,6 +133,61 @@ impl Default for Shared {
 }
 
 impl OpenCode {
+    async fn look(&self) -> Result<Installation, ProviderError> {
+        if self.launch.find().is_none() {
+            return Ok(Installation::Missing);
+        }
+        let printed = program_text::version(&self.launch).await;
+        let printed = printed.map_err(|failure| ProviderError(failure.message))?;
+        let line = printed.lines().next().unwrap_or_default().trim();
+        let version = match line.split_once(char::is_whitespace) {
+            Some((name, version)) if name.eq_ignore_ascii_case("opencode") => version.trim(),
+            _ => line,
+        };
+        let version = Some(version.to_owned()).filter(|version| !version.is_empty());
+        Ok(Installation::Present { version })
+    }
+
+    /// For people who look for a fault.
+    async fn describe(&self) -> String {
+        match service::choose(&self.surroundings()).await {
+            Ok(Choice::Own) => {}
+            Ok(Choice::Named(place) | Choice::Found(place)) => {
+                return format!("OpenCode server: {}", place.url);
+            }
+            Err(error) => return format!("OpenCode\n  Error: {error}"),
+        }
+        let mut report = program_text::report("OpenCode", "opencode", &self.launch).await;
+        let signed_in = if self.launch.find().is_none() {
+            "Not checked".into()
+        } else {
+            // What OpenCode itself tells anybody who asks. It names providers, but no secrets.
+            let launch = self.launch.without_environment();
+            match program_text::ask(&launch, &["auth", "list"]).await {
+                Ok(printed) => {
+                    let text = match printed.stdout.trim() {
+                        "" => printed.stderr.trim(),
+                        text => text,
+                    };
+                    match text {
+                        "" => "(empty)".into(),
+                        text => format!("\n    {}", text.replace('\n', "\n    ")),
+                    }
+                }
+                Err(failure) => format!("Error - {}", failure.message),
+            }
+        };
+        report.push_str(&format!("\n  Auth: {signed_in}"));
+        report
+    }
+
+    fn surroundings(&self) -> Surroundings {
+        Surroundings {
+            settings: self.launch.environment.clone(),
+            inherited: self.server.inherited,
+        }
+    }
+
     /// Refuses versions that work in another way. `None` if OpenCode is not installed.
     async fn version(&self) -> Result<Option<()>, ProviderError> {
         let printed = self.launch.command().arg("--version").output();
@@ -140,10 +202,7 @@ impl OpenCode {
     /// The shared server. `None` if OpenCode is not installed. A `fresh` one knows the sign-ins
     /// that the user made since the last one started.
     async fn server(&self, fresh: bool) -> Result<Option<Arc<Server>>, ProviderError> {
-        let around = Surroundings {
-            settings: self.launch.environment.clone(),
-            inherited: self.server.inherited,
-        };
+        let around = self.surroundings();
         let choice = service::choose(&around);
         let choice = self.server.choice.get_or_try_init(|| choice).await?;
         let mut shared = self.server.current.lock().await;
@@ -638,6 +697,18 @@ impl Provider for OpenCode {
         Box::pin(self.converse(opening))
     }
 
+    fn pages(&self) -> Option<Pages> {
+        Some(PAGES)
+    }
+
+    fn inspect(&self) -> BoxFuture<'_, Result<Installation, ProviderError>> {
+        Box::pin(self.look())
+    }
+
+    fn report(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async { Some(self.describe().await) })
+    }
+
     fn check(&self, options: &Map<String, Value>) -> Result<(), ProviderError> {
         options::check(options)
     }
@@ -734,6 +805,13 @@ impl Handle for Conversation {
         Box::pin(self.talk.messages())
     }
 
+    fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
+        let Talk {
+            api, cwd, shells, ..
+        } = &*self.talk;
+        Box::pin(shells.stop(api, cwd, id))
+    }
+
     fn close(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {
             self.following.abort();
@@ -757,6 +835,7 @@ mod tests {
     use crate::adapters::files::TestFolder;
     use crate::providers::What;
     use paseo_core::agents::Outcome;
+    use paseo_core::agents::subagents::{Change as Subagent, Status};
 
     /// OpenCode's stand-in with an open conversation.
     struct Scene {
@@ -1088,5 +1167,121 @@ mod tests {
         assert!(error("1.4.0").contains("OpenCode 1"));
         assert!(error("3.0.0").contains("major version 3"));
         assert!(error("nightly").contains("does not say"));
+    }
+
+    /// Short words for what is told about helpers.
+    fn helpers(events: &[Event]) -> Vec<String> {
+        let changes = events.iter().filter_map(|event| match &event.what {
+            What::Subagent(change) => Some(match change {
+                Subagent::Described(about) => {
+                    format!("{} {:?}", about.id, about.status.unwrap())
+                }
+                Subagent::Item { id, item, at } => match item {
+                    Item::AssistantMessage { text, .. } => {
+                        format!("{id} says {text:?}{}", at.as_deref().unwrap_or_default())
+                    }
+                    _ => unreachable!(),
+                },
+                Subagent::Removed { id } => format!("{id} is gone"),
+            }),
+            _ => None,
+        });
+        changes.collect()
+    }
+
+    fn is_done(what: &What) -> bool {
+        matches!(what, What::Subagent(Subagent::Described(about))
+            if about.status == Some(Status::Completed))
+    }
+
+    #[tokio::test]
+    async fn a_helper_says_every_word_once_also_when_the_connection_breaks() {
+        let mut scene = Scene::open(json!({})).await;
+        scene.server.start_helper("ses_helper1", "ses_1");
+        scene.server.helper_says("ses_helper1", &["One ", "two "]);
+        let says = |what: &What| matches!(what, What::Subagent(Subagent::Item { .. }));
+        let mut events = scene.until(says).await;
+        scene.server.start_helper("ses_helper2", "ses_helper1");
+        events.extend(scene.until(|what| matches!(what, What::Subagent(_))).await);
+        scene.server.break_connections();
+        scene.server.finish_helper("ses_helper1", "One two three");
+        events.extend(scene.until(is_done).await);
+        events.extend(scene.until(says).await);
+        assert_eq!(
+            helpers(&events),
+            [
+                "ses_helper1 Running",
+                "ses_helper1 says \"One two \"",
+                "ses_helper2 Running",
+                "ses_helper1 Completed",
+                "ses_helper1 says \"three\"1970-01-01T00:00:02.000Z",
+            ]
+        );
+        // Those that a helper started go with it.
+        scene.server.delete_helper("ses_helper1");
+        scene.server.start_helper("ses_helper3", "ses_1");
+        let events = scene
+            .until(|what| matches!(what, What::Subagent(Subagent::Described(_))))
+            .await;
+        assert_eq!(
+            helpers(&events),
+            [
+                "ses_helper2 is gone",
+                "ses_helper1 is gone",
+                "ses_helper3 Running"
+            ]
+        );
+        let path = "PUT /api/session/ses_helper1/environment";
+        assert_eq!(scene.server.asked_for(path).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_helper_asks_the_user_and_a_no_does_not_end_the_turn_of_the_agent() {
+        let mut scene = Scene::open(json!({})).await;
+        scene.say("1", "LONG").await;
+        scene.server.start_helper("ses_helper1", "ses_1");
+        scene.server.helper_asks("ses_helper1");
+        let id = scene.asked().await;
+        assert_eq!(id, "per_helper");
+        let no = Answer::too_late("No");
+        scene.opened.handle.answer(&id, &no).await.unwrap();
+        let path = "POST /api/session/ses_helper1/permission/per_helper/reply";
+        assert_eq!(scene.server.asked_for(path)[0]["decision"], "reject");
+        scene.server.finish_answer();
+        assert!(matches!(scene.end().await, Outcome::Completed { .. }));
+    }
+
+    #[tokio::test]
+    async fn a_command_in_the_background_can_be_stopped() {
+        let mut scene = Scene::open(json!({})).await;
+        scene.server.leave_running("sh_1");
+        let shown = |what: &What| matches!(what, What::Background(Some(all)) if all.len() == 1);
+        scene.until(shown).await;
+        let handle = Arc::clone(&scene.opened.handle);
+        let error = handle.stop_work("sh_2").await.unwrap_err().0;
+        assert_eq!(error, "Background shell is no longer available");
+        handle.stop_work("sh_1").await.unwrap();
+        let gone = |what: &What| *what == What::Background(Some(vec![]));
+        scene.until(gone).await;
+    }
+
+    #[tokio::test]
+    async fn the_version_and_a_joined_service_are_told() {
+        let scene = Scene::open(json!({})).await;
+        let version = Some("2.6.7".into());
+        let found = scene.opencode.inspect().await.unwrap();
+        assert_eq!(found, Installation::Present { version });
+        let server = StandIn::start().await;
+        let launch = server.as_service();
+        let scene = Scene::with(server, launch, json!({})).await;
+        let report = scene.opencode.report().await.unwrap();
+        assert!(
+            report.starts_with("OpenCode server: http://127.0.0.1:"),
+            "{report}"
+        );
+        assert_eq!(
+            scene.opencode.inspect().await.unwrap(),
+            Installation::Missing
+        );
     }
 }

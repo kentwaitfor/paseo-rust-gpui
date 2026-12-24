@@ -86,6 +86,26 @@ pub async fn sync(
     Ok((all(api, session).await?, 0))
 }
 
+/// The messages since the newest one of `known`, and some before it. All of them if none is known.
+pub async fn since(api: &Api, session: &str, known: &[String]) -> Result<Vec<Message>, Failure> {
+    if known.is_empty() {
+        return all(api, session).await;
+    }
+    let mut read: Vec<Message> = vec![];
+    let mut cursor = None;
+    for _ in 0..TAIL_PAGES {
+        let page = page(api, session, cursor.as_deref(), "desc", TAIL).await?;
+        read.extend(page.data);
+        cursor = page.cursor.next;
+        let found = read.last().is_some_and(|oldest| known.contains(&oldest.id));
+        if found || cursor.is_none() {
+            read.reverse();
+            return Ok(read);
+        }
+    }
+    all(api, session).await
+}
+
 /// What is kept until the next look: the last turn, and enough to find the way back.
 pub fn keep(messages: &[Message]) -> Vec<Message> {
     let Some((last, before)) = messages.split_last() else {

@@ -16,15 +16,17 @@ use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc, watch};
 
 use super::super::child::lock;
+use super::background::Shells;
 use super::catalog::{self, USUAL};
 use super::history;
 use super::http::{Api, Failure};
+use super::images;
 use super::link::Binding;
 use super::options::{self, AUTO_ACCEPT};
 use super::prompt::{Prepared, prepare};
 use super::requests::{Reply, Requests, dropped};
-use super::timeline::CLIENT_ID;
-use super::wire::{Answer as Data, End, Kind, ModelRef, Problem, Session};
+use super::timeline::{CLIENT_ID, Step};
+use super::wire::{Answer as Data, End, Form, Kind, ModelRef, Permission, Problem, Session};
 use crate::providers::{Changed, Event, ProviderError, Rewound, What, refuse_fixed_options};
 
 /// How long a stopped turn may go on.
@@ -41,6 +43,8 @@ pub struct Talk {
     /// The conversation as Paseo's plugin knows it.
     pub binding: Binding,
     pub state: Mutex<State>,
+    /// The commands in the background.
+    pub shells: Shells,
     /// The turn has to be looked at.
     pub nudge: Notify,
     /// Something about the turn is not as before.
@@ -229,6 +233,7 @@ impl Talk {
             home,
             binding,
             state: Mutex::new(state),
+            shells: Shells::default(),
             nudge: Notify::new(),
             turned: watch::Sender::new(()),
         }
@@ -241,6 +246,17 @@ impl Talk {
     pub async fn read_session(&self) -> Result<Session, Failure> {
         let answer: Data<Session> = self.api.get(&self.path(""), &[]).await?;
         Ok(answer.data)
+    }
+
+    /// The row for something new. A picture is saved first.
+    pub async fn row(&self, step: Step) -> Item {
+        match step {
+            Step::Row(item) => item,
+            Step::Picture(picture) => {
+                let (uri, mime) = (&picture.uri, &picture.mime);
+                images::shown(&self.home, uri, mime, &picture.call, picture.index).await
+            }
+        }
     }
 
     async fn ask(&self, what: &str, body: &Value) -> Result<(), Failure> {
@@ -305,6 +321,7 @@ impl Talk {
         let mut state = lock(&self.state);
         state.tell(What::Background(None));
         state.out = None;
+        self.shells.lose_sight();
     }
 
     pub async fn start(&self, turn: &str, prompt: &Prompt) -> Result<(), ProviderError> {
@@ -455,9 +472,14 @@ impl Talk {
         let reply = lock(&self.state).requests.answer(id, answer)?;
         // Whoever asked may give up in the middle.
         let reopen = Reopen { talk: self, id };
-        let form = self.path(&format!("/form/{id}"));
+        let owner = lock(&self.state).requests.owner(id).map(str::to_owned);
+        let owner = owner.as_deref().unwrap_or(&self.id);
+        let form = format!("/api/session/{owner}/form/{id}");
         let sent = match reply {
-            Reply::Permission(body) => self.ask(&format!("/permission/{id}/reply"), &body).await,
+            Reply::Permission(body) => {
+                let path = format!("/api/session/{owner}/permission/{id}/reply");
+                self.api.tell(Method::POST, &path, &body).await
+            }
             Reply::Form(body) => {
                 let path = format!("{form}/reply");
                 self.api.tell(Method::POST, &path, &body).await
@@ -474,13 +496,60 @@ impl Talk {
         Ok(())
     }
 
+    /// Asks the user what a conversation asks now, and takes back what it no longer asks.
+    pub async fn compare_requests(&self, session: &str) -> Result<(), Failure> {
+        let path = |what: &str| format!("/api/session/{session}/{what}");
+        let (permissions, forms) = (path("permission"), path("form"));
+        let (permissions, forms) = tokio::try_join!(
+            self.api.get::<Data<Vec<Permission>>>(&permissions, &[]),
+            self.api.get::<Data<Vec<Form>>>(&forms, &[]),
+        )?;
+        self.take_requests(session, permissions.data, forms.data)
+            .await;
+        Ok(())
+    }
+
+    pub async fn take_requests(
+        &self,
+        session: &str,
+        permissions: Vec<Permission>,
+        forms: Vec<Form>,
+    ) {
+        let mut agreed = vec![];
+        {
+            let mut state = lock(&self.state);
+            let (new, gone) =
+                state
+                    .requests
+                    .compare(session, permissions, forms, &self.binding.tools);
+            for request in gone {
+                let answer = dropped();
+                state.tell(What::Answered { request, answer });
+            }
+            for request in new {
+                if request.kind == RequestKind::Tool && state.accepts_all() {
+                    agreed.push(request);
+                } else {
+                    state.tell(What::Asked(Box::new(request)));
+                }
+            }
+        }
+        for request in agreed {
+            if let Err(error) = self.answer(&request.id, &yes()).await {
+                tracing::warn!(%error, "OpenCode did not take a permission, so the user is asked");
+                lock(&self.state).tell(What::Asked(Box::new(request)));
+            }
+        }
+    }
+
     /// The answer to a request took effect.
     fn settle(&self, id: &str, answer: Answer) {
         let mut state = lock(&self.state);
+        let own = state.requests.owner(id) == Some(&self.id);
         if !state.requests.settle(id) {
             return;
         }
-        let denied = matches!(answer, Answer::Deny { .. });
+        let denied = own && matches!(answer, Answer::Deny { .. });
         state.tell(What::Answered {
             request: id.into(),
             answer,

@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use indexmap::IndexMap;
 use paseo_core::timeline::Item;
 use serde_json::json;
 
@@ -48,7 +49,7 @@ pub struct Picture {
 #[derive(Default)]
 pub struct Timeline {
     /// Answers that can still change.
-    answers: HashMap<String, Shown>,
+    answers: IndexMap<String, Shown>,
     settled: HashSet<String>,
     users: HashSet<String>,
     /// Whether it is over.
@@ -62,7 +63,9 @@ pub struct Timeline {
 struct Shown {
     said: HashMap<(Voice, usize), String>,
     /// Pieces that arrive in parts, if their beginning arrived too.
-    heard: HashMap<(Voice, usize), String>,
+    heard: IndexMap<(Voice, usize), String>,
+    /// Whether it was among the messages, and not only heard.
+    read: bool,
     tools: HashMap<usize, ToolUse>,
     pictures: HashSet<(usize, usize)>,
 }
@@ -98,6 +101,44 @@ impl Timeline {
         answer.say(place, &text)
     }
 
+    /// Whether the words that arrive for this piece can be shown at once.
+    pub fn follows(&self, place: Place) -> bool {
+        let answer = self.answers.get(place.message);
+        answer.is_some_and(|answer| {
+            answer.read && answer.heard.contains_key(&(place.voice, place.number))
+        })
+    }
+
+    /// Keeps words for [`Self::catch_up`].
+    pub fn holds(&mut self, place: Place, words: &str) {
+        let answer = self.answers.get_mut(place.message);
+        let heard = answer.and_then(|answer| answer.heard.get_mut(&(place.voice, place.number)));
+        if let Some(heard) = heard {
+            heard.push_str(words);
+        }
+    }
+
+    /// The rows for words that were kept, as far as their answers were read meanwhile.
+    pub fn catch_up(&mut self) -> Vec<Item> {
+        let mut rows = vec![];
+        for (message, answer) in self.answers.iter_mut().filter(|(_, answer)| answer.read) {
+            for ((voice, number), text) in answer.heard.clone() {
+                let place = Place {
+                    message,
+                    voice,
+                    number,
+                };
+                rows.extend(answer.say(place, &text));
+            }
+        }
+        rows
+    }
+
+    /// Whether an answer that was read can still change.
+    pub fn is_open(&self) -> bool {
+        self.answers.values().any(|answer| answer.read)
+    }
+
     /// The rows for what is new in these messages.
     pub fn read(&mut self, messages: &[Message]) -> Vec<Step> {
         let mut steps = vec![];
@@ -122,9 +163,10 @@ impl Timeline {
             }
             Kind::Assistant(answer) if !self.settled.contains(&message.id) => {
                 let shown = self.answers.entry(message.id.clone()).or_default();
+                shown.read = true;
                 shown.read(&message.id, answer, self.tools.as_deref(), steps);
                 if is_settled(message) {
-                    self.answers.remove(&message.id);
+                    self.answers.shift_remove(&message.id);
                     self.settled.insert(message.id.clone());
                 }
             }

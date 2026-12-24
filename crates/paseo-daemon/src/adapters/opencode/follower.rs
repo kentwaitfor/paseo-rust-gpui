@@ -8,18 +8,19 @@ use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
-use paseo_core::agents::{Answer, Outcome, RequestKind, Usage};
+use paseo_core::agents::{Answer, Outcome, Usage};
 use paseo_core::timeline::Metric;
 use serde_json::Value;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 use super::super::child::lock;
 use super::background::Background;
+use super::children::Children;
 use super::http::{Events, Failure};
 use super::talk::{Ending, Talk, Turn, yes};
-use super::timeline::{Place, Step, Timeline, Voice};
+use super::timeline::{Place, Timeline, Voice};
 use super::wire::{self, End, Event, Kind, Message, ModelRef, Problem, Tokens};
-use super::{catalog, history, images, metrics};
+use super::{catalog, history, metrics};
 use crate::providers::{ProviderError, What};
 
 /// How long the first connection may take.
@@ -44,6 +45,7 @@ pub struct Follower {
     last_answer: Option<Tokens>,
     measured: Vec<Metric>,
     background: Background,
+    children: Children,
     /// How much each model can read, by its name.
     limits: HashMap<String, Option<u64>>,
     /// The answer that is being written, and its model.
@@ -65,6 +67,15 @@ async fn at(time: Option<Instant>) {
     }
 }
 
+/// Which piece of an answer an event is about.
+pub fn place(event: &Event, voice: Voice) -> Place<'_> {
+    Place {
+        message: event.text("assistantMessageID"),
+        voice,
+        number: event.part("ordinal").unwrap_or_default(),
+    }
+}
+
 impl Follower {
     /// Reads the conversation so far. Its rows are not told, because the daemon knows them.
     pub async fn new(talk: Arc<Talk>) -> Result<Self, ProviderError> {
@@ -80,6 +91,7 @@ impl Follower {
             timeline,
             measured: vec![],
             background,
+            children: Children::default(),
             limits: HashMap::new(),
             step: None,
             sequence: 0,
@@ -110,6 +122,10 @@ impl Follower {
             loop {
                 let failure = self.listen(&mut events).await;
                 tracing::warn!(%failure, "the events of OpenCode were interrupted");
+                if let Some(work) = self.background.lose_sight() {
+                    lock(&talk.state).tell(What::Background(Some(work)));
+                }
+                talk.shells.lose_sight();
                 events = loop {
                     sleep(CONNECT_AGAIN).await;
                     match self.connect().await {
@@ -137,6 +153,7 @@ impl Follower {
             return Err(ProviderError(why.into()));
         }
         self.timeline.stop_hearing();
+        self.children.stop_hearing();
         Ok(events)
     }
 
@@ -145,7 +162,9 @@ impl Follower {
         let talk = Arc::clone(&self.talk);
         talk.binding.renew().await?;
         talk.binding.equip().await?;
+        self.children.equip(&talk).await?;
         self.look(None).await?;
+        self.children.look_at_all(&talk).await?;
         self.look_at_turn().await?;
         self.look_at_shells().await;
         Ok(())
@@ -171,7 +190,15 @@ impl Follower {
                     }
                     false
                 }
+                () = at(self.children.look_at) => {
+                    self.children.look(&talk).await;
+                    false
+                }
                 () = at(self.shells_at) => {
+                    self.look_at_shells().await;
+                    false
+                }
+                () = talk.shells.doubted.notified() => {
                     self.look_at_shells().await;
                     false
                 }
@@ -212,6 +239,7 @@ impl Follower {
                 return false;
             }
         };
+        self.children.hear(&self.talk, &event);
         if event.kind.starts_with("shell.") {
             self.shells_at = Some(Instant::now());
             return false;
@@ -250,11 +278,7 @@ impl Follower {
     }
 
     fn hear_words(&mut self, event: &Event, voice: Voice, begins: bool) -> bool {
-        let place = Place {
-            message: event.text("assistantMessageID"),
-            voice,
-            number: event.part("ordinal").unwrap_or_default(),
-        };
+        let place = place(event, voice);
         if begins {
             self.timeline.begins(place);
         } else if let Some(item) = self.timeline.hears(place, event.text("delta")) {
@@ -394,13 +418,7 @@ impl Follower {
         lock(&talk.state).renew(session, choices);
         let new = messages.get(start..).unwrap_or_default();
         for step in self.timeline.read(new) {
-            let item = match step {
-                Step::Row(item) => item,
-                Step::Picture(picture) => {
-                    let (uri, mime) = (&picture.uri, &picture.mime);
-                    images::shown(&talk.home, uri, mime, &picture.call, picture.index).await
-                }
-            };
+            let item = talk.row(step).await;
             lock(&talk.state).show(item);
         }
         if self.background.read(new) {
@@ -409,7 +427,8 @@ impl Follower {
         self.last_answer = metrics::last_answer(&messages).or(self.last_answer);
         self.history = history::keep(&messages);
         self.measure();
-        self.compare_requests(permissions.data, forms.data).await;
+        talk.take_requests(&talk.id, permissions.data, forms.data)
+            .await;
         Ok(())
     }
 
@@ -422,33 +441,6 @@ impl Follower {
         }
     }
 
-    async fn compare_requests(&self, permissions: Vec<wire::Permission>, forms: Vec<wire::Form>) {
-        let mut agreed = vec![];
-        {
-            let mut state = lock(&self.talk.state);
-            let (new, gone) = state
-                .requests
-                .compare(permissions, forms, &self.talk.binding.tools);
-            for request in gone {
-                let answer = super::requests::dropped();
-                state.tell(What::Answered { request, answer });
-            }
-            for request in new {
-                if request.kind == RequestKind::Tool && state.accepts_all() {
-                    agreed.push(request);
-                } else {
-                    state.tell(What::Asked(Box::new(request)));
-                }
-            }
-        }
-        for request in agreed {
-            if let Err(error) = self.talk.answer(&request.id, &yes()).await {
-                tracing::warn!(%error, "OpenCode did not take a permission, so the user is asked");
-                lock(&self.talk.state).tell(What::Asked(Box::new(request)));
-            }
-        }
-    }
-
     async fn look_at_shells(&mut self) {
         self.shells_at = None;
         let Talk { api, id, cwd, .. } = &*self.talk;
@@ -457,6 +449,7 @@ impl Follower {
         match shells.await {
             Ok(shells) => {
                 if let Some(work) = self.background.compare(shells.data, id) {
+                    self.talk.shells.list(&work);
                     lock(&self.talk.state).tell(What::Background(Some(work)));
                 }
                 if !self.background.goes_on() {

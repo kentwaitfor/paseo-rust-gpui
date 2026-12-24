@@ -28,6 +28,8 @@ pub struct Requests {
 
 #[derive(Debug)]
 struct Open {
+    /// The conversation that asks: the agent's, or the one of a helper.
+    session: String,
     request: Request,
     /// If it is a question.
     form: Option<Form>,
@@ -49,10 +51,19 @@ impl Requests {
         self.open.values().map(|open| &open.request)
     }
 
-    /// Compares with what OpenCode waits for now. Returns what is new, and the ids of those that
+    pub fn owner(&self, id: &str) -> Option<&str> {
+        self.open.get(id).map(|open| open.session.as_str())
+    }
+
+    pub fn has_any_of(&self, session: &str) -> bool {
+        self.open.values().any(|open| open.session == session)
+    }
+
+    /// Compares with what OpenCode waits for in one conversation now. Returns what is new, and the ids of those that
     /// are gone.
     pub fn compare(
         &mut self,
+        session: &str,
         permissions: Vec<Permission>,
         forms: Vec<Form>,
         tools: &Tools,
@@ -61,7 +72,9 @@ impl Requests {
         let ids = ids.chain(forms.iter().map(|form| &form.id));
         let there: HashSet<_> = ids.cloned().collect();
         let gone = self.open.iter();
-        let gone = gone.filter(|(id, open)| !open.answering && !there.contains(*id));
+        let gone = gone.filter(|(id, open)| {
+            open.session == session && !open.answering && !there.contains(*id)
+        });
         let gone: Vec<_> = gone.map(|(id, _)| id.clone()).collect();
         for id in &gone {
             self.settle(id);
@@ -75,6 +88,7 @@ impl Requests {
             }
             new.push(request.clone());
             let open = Open {
+                session: session.into(),
                 request,
                 form,
                 answering: false,
@@ -336,7 +350,7 @@ mod tests {
     #[test]
     fn a_permission_has_three_answers() {
         let mut requests = Requests::default();
-        let (new, gone) = requests.compare(vec![permission("p")], vec![], &Tools::default());
+        let (new, gone) = requests.compare("s", vec![permission("p")], vec![], &Tools::default());
         assert_eq!((new.len(), gone.len()), (1, 0));
         assert_eq!(new[0].description.as_deref(), Some("ls\npwd"));
         let yes = |action: Option<&str>| Answer::Allow {
@@ -358,18 +372,20 @@ mod tests {
     fn a_request_that_opencode_dropped_is_gone_unless_its_answer_is_on_its_way() {
         let mut requests = Requests::default();
         requests.compare(
+            "s",
             vec![permission("a"), permission("b")],
             vec![form()],
             &Tools::default(),
         );
         requests.answer("a", &allow(json!({}))).unwrap();
         assert!(!requests.settle_unasked("a"));
-        let (new, gone) = requests.compare(vec![], vec![form()], &Tools::default());
+        let (new, gone) = requests.compare("s", vec![], vec![form()], &Tools::default());
         assert!(new.is_empty());
         assert_eq!(gone, ["b"]);
         assert!(requests.settle("a") && !requests.settle("a"));
         // An old list still has it.
-        let (new, _) = requests.compare(vec![permission("a")], vec![form()], &Tools::default());
+        let (new, _) =
+            requests.compare("s", vec![permission("a")], vec![form()], &Tools::default());
         assert!(new.is_empty());
         assert!(requests.settle_unasked("f"));
         assert_eq!(requests.all().count(), 0);
@@ -378,7 +394,7 @@ mod tests {
     #[test]
     fn a_question_shows_its_choices() {
         let mut requests = Requests::default();
-        let (new, _) = requests.compare(vec![], vec![form()], &Tools::default());
+        let (new, _) = requests.compare("s", vec![], vec![form()], &Tools::default());
         let questions = &new[0].input.as_ref().unwrap()["questions"];
         let first = json!({
             "header": "Color", "question": "Color", "multiSelect": false, "allowOther": true,

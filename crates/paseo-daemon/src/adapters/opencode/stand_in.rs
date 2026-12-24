@@ -8,7 +8,8 @@ use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use serde_json::{Value, json};
+use indexmap::IndexMap;
+use serde_json::{Map, Value, json};
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
@@ -42,11 +43,111 @@ struct Conversation {
     outcome: Option<&'static str>,
     idle: u64,
     permission: Option<String>,
+    helpers: IndexMap<String, Helper>,
+    /// The commands in the background.
+    shells: Vec<Value>,
     /// Counts the events about turns, and the names.
     sequence: u64,
 }
 
+#[derive(Default)]
+struct Helper {
+    parent: String,
+    works: bool,
+    updated: u64,
+    messages: Vec<Value>,
+    asks: bool,
+}
+
+impl Helper {
+    fn session(&self, id: &str) -> Value {
+        json!({
+            "id": id, "parentID": self.parent, "agent": "explore", "title": "Look around",
+            "tokens": { "input": 5, "output": 0, "reasoning": 0,
+                        "cache": { "read": 0, "write": 0 } },
+            "outcome": (!self.works).then_some("succeeded"),
+            "location": { "directory": "/top/work" }, "time": { "updated": self.updated },
+        })
+    }
+}
+
 impl StandIn {
+    /// The agent, or one of its helpers, starts a helper.
+    pub fn start_helper(&self, id: &str, parent: &str) {
+        let helper = Helper {
+            parent: parent.into(),
+            works: true,
+            updated: 1000,
+            ..Helper::default()
+        };
+        lock(&self.fake.state).helpers.insert(id.into(), helper);
+        let about = json!({ "parentID": parent });
+        self.fake.tell_of(id, "session.created", about);
+    }
+
+    /// The helper begins an answer, with an event for the beginning and one for each word.
+    pub fn helper_says(&self, id: &str, words: &[&str]) {
+        let place = json!({ "assistantMessageID": format!("msg_{id}"), "ordinal": 0 });
+        if let Some(helper) = lock(&self.fake.state).helpers.get_mut(id) {
+            helper.messages = vec![json!({
+                "id": format!("msg_{id}"), "type": "assistant", "time": { "created": 2000 },
+                "content": [{ "type": "text", "text": "" }],
+            })];
+        }
+        self.fake.tell_of(id, "session.text.started", place.clone());
+        for word in words {
+            let mut delta = place.clone();
+            delta["delta"] = (*word).into();
+            self.fake.tell_of(id, "session.text.delta", delta);
+        }
+    }
+
+    pub fn helper_asks(&self, id: &str) {
+        lock(&self.fake.state).helpers[id].asks = true;
+        let about = json!({ "id": "per_helper" });
+        self.fake.tell_of(id, "permission.asked", about);
+    }
+
+    pub fn finish_helper(&self, id: &str, text: &str) {
+        {
+            let mut state = lock(&self.fake.state);
+            let helper = &mut state.helpers[id];
+            helper.works = false;
+            helper.updated = 3000;
+            helper.messages[0]["content"][0]["text"] = text.into();
+            helper.messages[0]["time"]["completed"] = 3000.into();
+        }
+        self.fake
+            .tell_of(id, "session.execution.succeeded", json!({}));
+    }
+
+    pub fn delete_helper(&self, id: &str) {
+        lock(&self.fake.state).helpers.shift_remove(id);
+        self.fake.tell_of(id, "session.deleted", json!({}));
+    }
+
+    /// The agent leaves a command running.
+    pub fn leave_running(&self, id: &str) {
+        let tool = json!({
+            "type": "tool", "id": "call", "name": "shell", "state": {
+                "status": "completed", "input": { "description": "Serve" },
+                "metadata": { "status": "running", "shellID": id },
+            }
+        });
+        {
+            let mut state = lock(&self.fake.state);
+            state.messages.push(json!({
+                "id": "msg_shell", "type": "assistant", "content": [tool],
+                "time": { "created": 1, "completed": 2 },
+            }));
+            state.shells.push(json!({
+                "id": id, "status": "running", "command": "serve",
+                "metadata": { "sessionID": "ses_1" },
+            }));
+        }
+        self.fake.tell("session.tool.success", json!({}));
+    }
+
     pub async fn start() -> Self {
         let fake = Arc::new(Fake {
             state: Mutex::default(),
@@ -152,8 +253,12 @@ fn now() -> u64 {
 }
 
 impl Fake {
-    fn tell(&self, kind: &str, mut data: Value) {
-        data["sessionID"] = "ses_1".into();
+    fn tell(&self, kind: &str, data: Value) {
+        self.tell_of("ses_1", kind, data);
+    }
+
+    fn tell_of(&self, session: &str, kind: &str, mut data: Value) {
+        data["sessionID"] = session.into();
         let mut event = json!({ "id": "evt", "type": kind, "created": now(), "data": data });
         if kind.starts_with("session.execution.") {
             let mut state = lock(&self.state);
@@ -288,6 +393,41 @@ impl Fake {
         json!({ "data": request.collect::<Vec<_>>() })
     }
 
+    /// What is asked about helpers. `None` if it is about something else.
+    fn of_helper(&self, method: &str, uri: &Uri) -> Option<Response> {
+        let mut state = lock(&self.state);
+        let (path, query) = (uri.path(), uri.query().unwrap_or_default());
+        let data = if (method, path) == ("GET", "/api/session") {
+            let parent = query
+                .split('&')
+                .find_map(|part| part.strip_prefix("parentID="))?;
+            let all = state.helpers.iter();
+            let own = all.filter(|(_, helper)| helper.parent == parent);
+            own.map(|(id, helper)| helper.session(id)).collect()
+        } else {
+            let rest = path.strip_prefix("/api/session/ses_helper")?;
+            let (number, what) = rest.split_once('/').unwrap_or((rest, ""));
+            let id = format!("ses_helper{number}");
+            let Some(helper) = state.helpers.get_mut(&id) else {
+                let gone = json!({ "_tag": "SessionNotFoundError" }).to_string();
+                return Some((StatusCode::NOT_FOUND, gone).into_response());
+            };
+            match (method, what) {
+                ("GET", "") => helper.session(&id),
+                ("GET", "message") => helper.messages.iter().rev().cloned().collect(),
+                ("GET", "permission") if helper.asks => {
+                    json!([{ "id": "per_helper", "action": "shell", "resources": ["ls"] }])
+                }
+                ("GET", _) => json!([]),
+                _ => {
+                    helper.asks &= !what.ends_with("/reply");
+                    return Some(StatusCode::NO_CONTENT.into_response());
+                }
+            }
+        };
+        Some(axum::Json(json!({ "data": data, "cursor": {} })).into_response())
+    }
+
     fn listen(&self) -> Response {
         let hello = json!({ "type": "server.connected", "data": {} });
         let hello = Some(format!("data: {hello}\n\n"));
@@ -312,6 +452,9 @@ async fn serve(State(fake): State<Arc<Fake>>, method: Method, uri: Uri, body: By
     let body: Value = serde_json::from_slice(&body).unwrap_or_default();
     let asked = format!("{method} {path}");
     lock(&fake.state).asked.push((asked.clone(), body.clone()));
+    if let Some(answer) = fake.of_helper(method.as_str(), &uri) {
+        return answer;
+    }
     let own = path.strip_prefix("/api/session/ses_1").unwrap_or_default();
     let answer = match (method.as_str(), path, own) {
         ("GET", "/api/event", _) => return fake.listen(),
@@ -323,10 +466,21 @@ async fn serve(State(fake): State<Arc<Fake>>, method: Method, uri: Uri, body: By
         ("GET", "/api/plugin", _) => {
             json!({ "data": [{ "id": "paseo", "state": { "status": "active" } }] })
         }
-        ("GET", "/api/session/active", _) => match lock(&fake.state).works {
-            true => json!({ "data": { "ses_1": { "type": "running" } } }),
-            false => json!({ "data": {} }),
-        },
+        ("GET", "/api/session/active", _) => {
+            let state = lock(&fake.state);
+            let helpers = state.helpers.iter().filter(|(_, helper)| helper.works);
+            let own = state.works.then_some("ses_1");
+            let all = helpers.map(|(id, _)| id.as_str()).chain(own);
+            let all = all.map(|id| (id.to_owned(), json!({ "type": "running" })));
+            json!({ "data": all.collect::<Map<_, _>>() })
+        }
+        ("GET", "/api/shell", _) => json!({ "data": lock(&fake.state).shells }),
+        ("DELETE", path, _) if path.starts_with("/api/shell/") => {
+            lock(&fake.state)
+                .shells
+                .retain(|shell| !path.ends_with(shell["id"].as_str().unwrap()));
+            return StatusCode::NO_CONTENT.into_response();
+        }
         ("POST", "/api/session", _) => {
             lock(&fake.state).title = body["title"].clone();
             fake.session()
