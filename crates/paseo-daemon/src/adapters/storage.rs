@@ -1,0 +1,43 @@
+//! What agents leave on disk, in the files and tables that Paseo uses.
+
+mod conversations;
+mod database;
+mod receipts;
+mod records;
+mod waiting;
+
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::Context;
+
+pub use conversations::Conversations;
+pub use database::Database;
+pub use receipts::{Receipts, State as ReceiptState, digest};
+pub use records::Records;
+pub use waiting::{LIMIT as WAITING_LIMIT, Waiting, WaitingMessage};
+
+pub struct Storage {
+    pub records: Records,
+    pub conversations: Conversations,
+    pub waiting: Waiting,
+    pub receipts: Receipts,
+}
+
+impl Storage {
+    pub fn open(home: &Path) -> anyhow::Result<Self> {
+        let path = home.join("paseo.db");
+        let database = Database::open(&path)
+            .with_context(|| format!("cannot open the database at {}", path.display()))?;
+        Ok(Self::with(Arc::new(database), home))
+    }
+
+    fn with(database: Arc<Database>, home: &Path) -> Self {
+        Self {
+            records: Records::new(home.join("agents")),
+            conversations: Conversations::new(Arc::clone(&database)),
+            waiting: Waiting::new(database),
+            receipts: Receipts::new(home.join("agent-requests")),
+        }
+    }
+}

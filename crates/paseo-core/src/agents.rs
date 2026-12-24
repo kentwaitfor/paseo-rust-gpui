@@ -1,11 +1,13 @@
 //! Agents: what one is, and how it moves between waiting, working and done.
 
 mod permissions;
+mod standing;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 pub use permissions::{Action, Answer, Request, RequestKind};
+pub use standing::Standing;
 
 /// What the user chose when creating the agent.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -87,7 +89,7 @@ pub struct Usage {
 }
 
 /// The provider's own conversation behind an agent.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Session {
     pub id: String,
     pub model: Option<String>,
@@ -96,6 +98,10 @@ pub struct Session {
     pub capabilities: Capabilities,
     /// Names whose account the usage counts against.
     pub usage_scope: Option<String>,
+    /// The provider's own name for the conversation, if it is not `id`.
+    pub native_handle: Option<Value>,
+    /// What the provider needs to open the conversation again.
+    pub metadata: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,11 +134,17 @@ pub struct Agent {
     pub last_user_message_at: Option<String>,
     pub usage: Option<Usage>,
     pub last_error: Option<String>,
+    pub archived_at: Option<String>,
+    /// Works for another agent or for the daemon, so lists leave it out.
+    pub hidden: bool,
+    /// Its provider is not there, so it can be read but not used.
+    pub provider_missing: bool,
     status: Status,
     turn: Option<Turn>,
     attention: Option<Attention>,
     requests: Vec<Request>,
     next_turn: bool,
+    last_turn: Option<String>,
 }
 
 /// The parts of a new agent that are decided before its provider starts.
@@ -169,12 +181,44 @@ impl Agent {
             last_user_message_at: None,
             usage: None,
             last_error: None,
+            archived_at: None,
+            hidden: false,
+            provider_missing: false,
             status: Status::Initializing,
             turn: None,
             attention: None,
             requests: vec![],
             next_turn: false,
+            last_turn: None,
         }
+    }
+
+    /// An agent that was saved. Its provider only starts with the next message.
+    pub fn restore(mut self, attention: Option<Attention>, last_turn: Option<String>) -> Self {
+        self.status = Status::Closed;
+        self.attention = attention;
+        self.last_turn = last_turn;
+        self
+    }
+
+    /// Leaves the agent as it is saved when the daemon stops.
+    pub fn close(&mut self) {
+        self.status = Status::Closed;
+        self.turn = None;
+        self.next_turn = false;
+        self.requests.clear();
+    }
+
+    /// Takes over the provider's conversation after it was opened again.
+    pub fn reopen(&mut self, session: Session, now: &str) {
+        self.session = session;
+        self.status = Status::Initializing;
+        self.updated_at = now.into();
+    }
+
+    /// The last turn that ended.
+    pub fn last_turn(&self) -> Option<&str> {
+        self.last_turn.as_deref()
     }
 
     pub fn status(&self) -> Status {
@@ -269,6 +313,7 @@ impl Agent {
             return false;
         }
         self.turn = None;
+        self.last_turn = Some(turn.into());
         let reason = match outcome {
             Outcome::Completed { usage } => {
                 self.usage = usage.or(self.usage);
@@ -318,7 +363,7 @@ mod tests {
             mode: None,
             modes: vec![],
             capabilities: Capabilities::default(),
-            usage_scope: None,
+            ..Session::default()
         };
         let mut agent = Agent::new(Plan::default(), session, "0");
         agent.ready("1");
@@ -430,5 +475,34 @@ mod tests {
             late,
             serde_json::json!({"behavior": "deny", "message": "Interrupted"})
         );
+    }
+
+    #[test]
+    fn the_most_urgent_agent_speaks_for_its_workspace_also_after_a_restart() {
+        let quiet = agent();
+        let mut runs = agent();
+        runs.start("t".into(), "2").unwrap();
+        let mut failed = runs.clone();
+        failed.end("t", &Outcome::Failed { error: "e".into() }, "3");
+        assert_eq!(quiet.standing(), Standing::Done);
+        assert_eq!(runs.standing(), Standing::Running);
+        assert_eq!(failed.standing(), Standing::Failed);
+        assert_eq!(failed.standing_since(), "3");
+        let all = [&quiet, &runs, &failed];
+        assert_eq!(
+            all.map(Agent::standing).iter().min(),
+            Some(&Standing::Failed)
+        );
+
+        runs.close();
+        assert_eq!((runs.turn(), runs.status()), (None, Status::Closed));
+        assert_eq!(runs.standing(), Standing::Done);
+        let attention = failed.attention().cloned();
+        let mut back = agent().restore(attention, Some("t".into()));
+        assert_eq!(back.standing(), Standing::Failed);
+        back.reopen(Session::default(), "4");
+        back.ready("4");
+        assert_eq!((back.status(), back.last_turn()), (Status::Idle, Some("t")));
+        assert_eq!(back.standing(), Standing::Failed);
     }
 }

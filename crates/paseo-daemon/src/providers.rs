@@ -1,5 +1,7 @@
 //! What the daemon needs from an AI provider. Each provider is an adapter behind this port.
 
+use std::sync::Arc;
+
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{Answer, Config, Outcome, Request, Session};
 use paseo_core::timeline::Item;
@@ -35,11 +37,20 @@ pub enum What {
 pub struct Opened {
     pub session: Session,
     pub events: mpsc::Receiver<Event>,
-    pub handle: Box<dyn Handle>,
+    pub handle: Arc<dyn Handle>,
+}
+
+/// What a conversation is opened with.
+#[derive(Debug, Clone, Default)]
+pub struct Opening {
+    pub cwd: String,
+    pub config: Config,
+    /// An earlier conversation to go on with.
+    pub resume: Option<Session>,
 }
 
 pub trait Provider: Send + Sync {
-    fn open(&self, cwd: String, config: Config) -> BoxFuture<'_, Result<Opened, ProviderError>>;
+    fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>>;
 }
 
 /// Controls an open conversation. Dropping it ends the provider's process or task.

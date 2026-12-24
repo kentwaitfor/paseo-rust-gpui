@@ -15,10 +15,11 @@ use anyhow::Context;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 
+use crate::adapters::storage::Storage;
 use crate::adapters::{identity, machine, mock};
 use crate::agents::Agents;
 use crate::config::Config;
-use crate::connections::{Daemon, ServerIdentity};
+use crate::connections::{Creations, Daemon, ServerIdentity};
 use crate::passwords::Passwords;
 use crate::providers::Provider;
 use crate::updates::Updates;
@@ -37,14 +38,22 @@ async fn main() -> anyhow::Result<()> {
         machine_kind: machine::kind().await,
     };
     let passwords = Passwords::new(config.password)?;
-    let workspaces = Directory::load(&config.home, identity.server_id.clone(), config.user_home)?;
-    let mut providers: Vec<(&'static str, Box<dyn Provider>)> = vec![];
-    if config.development {
-        providers.push((mock::ID, Box::new(mock::Mock)));
-    }
     let updates = Arc::new(Updates::default());
+    let workspaces = Directory::load(
+        &config.home,
+        identity.server_id.clone(),
+        config.user_home,
+        Arc::clone(&updates),
+    )?;
+    let mut providers: Vec<(&'static str, Arc<dyn Provider>)> = vec![];
+    if config.development {
+        providers.push((mock::ID, Arc::new(mock::Mock)));
+    }
+    identity::key_pair(&config.home)?;
+    let storage = Storage::open(&config.home)?;
     let daemon = Arc::new(Daemon {
-        agents: Agents::new(providers, Arc::clone(&updates)),
+        agents: Agents::load(providers, storage, Arc::clone(&updates)).await?,
+        creations: Creations::new(config.home.join("creations")),
         updates,
         identity,
         passwords,
@@ -55,9 +64,10 @@ async fn main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("cannot listen on {}", config.listen))?;
     tracing::info!(listen = %listener.local_addr()?, home = %config.home.display(), "ready");
-    axum::serve(listener, connections::routes(daemon))
+    axum::serve(listener, connections::routes(Arc::clone(&daemon)))
         .with_graceful_shutdown(asked_to_stop()?)
         .await?;
+    daemon.agents.close().await;
     Ok(())
 }
 

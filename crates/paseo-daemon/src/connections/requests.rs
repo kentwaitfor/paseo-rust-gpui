@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 use super::outbox::Outbox;
 use super::server_info::{PASEO_VERSION, session, status};
 use super::{Daemon, agent_requests, describe};
-use crate::workspaces::OpenError;
+use crate::workspaces::{Filter, OpenError};
 
 /// Answers one request into `outbox`. `text` is the request as it came, for the answer to one
 /// that the daemon cannot do.
@@ -26,15 +26,15 @@ pub async fn answer(daemon: &Daemon, task: Task, text: &str, outbox: &Outbox) {
         Task::Agents(request, subscription) => {
             agent_requests::list(daemon, *request, subscription).await
         }
+        Task::Workspaces(request, subscription) => fetch_workspaces(daemon, *request, subscription)
+            .await
+            .map(|found| SessionOutboundMessage::FetchWorkspacesResponse(Box::new(found))),
         Task::Other(request) => match request {
             Request::OpenProjectRequest(request) => {
                 Ok(SessionOutboundMessage::OpenProjectResponse(Box::new(
                     open_project(daemon, *request).await,
                 )))
             }
-            Request::FetchWorkspacesRequest(request) => fetch_workspaces(daemon, *request)
-                .await
-                .map(|found| SessionOutboundMessage::FetchWorkspacesResponse(Box::new(found))),
             Request::AgentCreateRequest(request) => {
                 agent_requests::create(daemon, *request, outbox).await
             }
@@ -79,6 +79,7 @@ pub async fn answer(daemon: &Daemon, task: Task, text: &str, outbox: &Outbox) {
 /// A request that is left after its subscription is in place.
 pub enum Task {
     Agents(Box<FetchAgentsRequestMessage>, Option<String>),
+    Workspaces(Box<FetchWorkspacesRequestMessage>, Option<String>),
     Other(Request),
 }
 
@@ -97,6 +98,14 @@ pub async fn subscribe(request: Request, outbox: &Outbox) -> Option<Task> {
                 outbox.follow_agents(id.clone());
             }
             Some(Task::Agents(request, id))
+        }
+        Request::FetchWorkspacesRequest(request) => {
+            let follow = request.subscribe.as_ref();
+            let id = follow.map(|follow| follow.subscription_id.clone().unwrap_or_else(new_id));
+            if let Some(id) = &id {
+                outbox.follow_workspaces(id.clone(), wanted(&request));
+            }
+            Some(Task::Workspaces(request, id))
         }
         Request::AgentTimelineSetSubscriptionRequest(request) if request.cursors.is_none() => {
             let agents: BTreeSet<String> = request.agent_ids.into_iter().collect();
@@ -162,10 +171,25 @@ async fn open_project(daemon: &Daemon, request: OpenProjectRequest) -> OpenProje
     }
 }
 
+fn wanted(request: &FetchWorkspacesRequestMessage) -> Filter {
+    let filter = request.filter.as_ref();
+    let background = request
+        .include_background
+        .or(filter.and_then(|filter| filter.include_background));
+    Filter {
+        project: filter.and_then(|filter| filter.project_id.clone()),
+        prefix: filter
+            .and_then(|filter| filter.id_prefix.clone())
+            .unwrap_or_default(),
+        background: background == Some(true),
+    }
+}
+
 /// `Err` names a part of the request that the daemon does not have yet.
 async fn fetch_workspaces(
     daemon: &Daemon,
     request: FetchWorkspacesRequestMessage,
+    subscription: Option<String>,
 ) -> Result<FetchWorkspacesResponseMessage, &'static str> {
     let filter = request.filter.as_ref();
     let missing = [
@@ -189,31 +213,10 @@ async fn fetch_workspaces(
     if let Some((_, name)) = missing.iter().find(|(asked, _)| *asked) {
         return Err(name);
     }
-    let project = filter.and_then(|filter| filter.project_id.as_deref());
-    let prefix = filter
-        .and_then(|filter| filter.id_prefix.as_deref())
-        .unwrap_or_default();
-    let background = request
-        .include_background
-        .or(filter.and_then(|f| f.include_background));
     let limit = request.page.as_ref().map_or(200, |page| page.limit);
-    let (entries, total) = daemon
-        .workspaces
-        .list(
-            background == Some(true),
-            usize::try_from(limit).unwrap_or(0),
-            |workspace| {
-                workspace.workspace_id.starts_with(prefix)
-                    && project
-                        .is_none_or(|project| workspace.project_id.as_deref() == Some(project))
-            },
-        )
-        .await;
-    let subscription = request.subscribe.map(|wanted| {
-        wanted
-            .subscription_id
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
-    });
+    let limit = usize::try_from(limit).unwrap_or(0);
+    let (entries, total) = daemon.workspaces.list(&wanted(&request), limit).await;
+    let agents = daemon.agents.all(false).await;
     Ok(FetchWorkspacesResponseMessage {
         r#type: Default::default(),
         payload: FetchWorkspacesResponseMessagePayload {
@@ -225,7 +228,10 @@ async fn fetch_workspaces(
                 has_more: total > entries.len(),
                 total_count: i64::try_from(total).ok(),
             },
-            entries: entries.into_iter().map(describe::listed).collect(),
+            entries: entries
+                .into_iter()
+                .map(|entry| describe::listed(entry, &agents))
+                .collect(),
             empty_projects: Some(vec![]),
             sync: None,
         },

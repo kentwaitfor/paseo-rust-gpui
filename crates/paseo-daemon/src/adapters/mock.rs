@@ -1,11 +1,12 @@
 //! Paseo's own test provider. It answers without an AI service, so tests cost nothing and give
 //! the same result every time. It is only there when `PASEO_NODE_ENV` is `development`.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
-    Action, Answer, Capabilities, Config, Mode, Outcome, Request, RequestKind, Session, Usage,
+    Action, Answer, Capabilities, Mode, Outcome, Request, RequestKind, Session, Usage,
 };
 use paseo_core::timeline::{Item, Task, ToolCall, ToolStatus};
 use serde_json::{Value, json};
@@ -13,7 +14,7 @@ use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::providers::{Event, Handle, Opened, Provider, ProviderError, What};
+use crate::providers::{Event, Handle, Opened, Opening, Provider, ProviderError, What};
 
 pub const ID: &str = "mock";
 const DEFAULT_MODEL: &str = "five-minute-stream";
@@ -24,8 +25,13 @@ const CONTEXT_WINDOW: u64 = 128_000;
 pub struct Mock;
 
 impl Provider for Mock {
-    fn open(&self, _cwd: String, config: Config) -> BoxFuture<'_, Result<Opened, ProviderError>> {
+    fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(async move {
+            let Opening {
+                cwd,
+                config,
+                resume,
+            } = opening;
             let model = config.model.unwrap_or_else(|| DEFAULT_MODEL.into());
             let options = config.provider_options.unwrap_or_default();
             let text = |name: &str| options.get(name).and_then(Value::as_str).map(str::to_owned);
@@ -34,18 +40,23 @@ impl Provider for Mock {
                 .and_then(Value::as_u64)
                 .filter(|pace| *pace >= 1)
                 .map_or(DEFAULT_PACE, |pace| Duration::from_millis(pace.min(1_000)));
+            let mode = config.mode.unwrap_or_else(|| DEFAULT_MODE.into());
+            let metadata = json!({ "model": model, "modeId": mode, "cwd": cwd });
+            let id = resume.map(|session| session.id);
             let (sender, events) = mpsc::channel(256);
             Ok(Opened {
                 session: Session {
-                    id: Uuid::new_v4().to_string(),
-                    mode: Some(config.mode.unwrap_or_else(|| DEFAULT_MODE.into())),
+                    id: id.unwrap_or_else(|| Uuid::new_v4().to_string()),
+                    mode: Some(mode),
                     modes: modes(),
                     capabilities: CAPABILITIES,
                     usage_scope: Some(format!("{}:{model}", Uuid::new_v4())),
                     model: Some(model),
+                    native_handle: None,
+                    metadata: metadata.as_object().cloned().unwrap_or_default(),
                 },
                 events,
-                handle: Box::new(Conversation {
+                handle: Arc::new(Conversation {
                     reply: text("mockStreamingAssistantResponse"),
                     pace,
                     events: sender,

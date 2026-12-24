@@ -9,6 +9,8 @@ use paseo_core::timeline::{Item, Metric};
 pub enum Update {
     Agent(Box<Agent>),
     Stream(Box<Stream>),
+    /// The workspace with this id was opened, or its repository changed.
+    Workspace(String),
 }
 
 /// Something new in an agent's conversation.

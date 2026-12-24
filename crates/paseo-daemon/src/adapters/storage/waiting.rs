@@ -1,0 +1,187 @@
+//! Messages that wait for an agent's next turn, in the database.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use rusqlite::params;
+use serde_json::json;
+
+use super::Database;
+
+/// How many messages can wait for one agent.
+pub const LIMIT: usize = 100;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitingMessage {
+    pub id: String,
+    pub text: String,
+    /// Tells a repeated request from another one with the same id. `None` if the client chose
+    /// no id.
+    pub fingerprint: Option<String>,
+    /// The user stopped the agent, so it waits for their next message.
+    pub held: bool,
+    /// The daemon stopped while it gave this message to the provider.
+    pub interrupted: bool,
+}
+
+pub struct Waiting {
+    database: Arc<Database>,
+}
+
+impl Waiting {
+    pub fn new(database: Arc<Database>) -> Self {
+        Self { database }
+    }
+
+    /// The messages of all agents, by agent and in order. Messages with parts that this daemon
+    /// cannot deliver stay in the database.
+    pub fn all(&self) -> rusqlite::Result<BTreeMap<String, Vec<WaitingMessage>>> {
+        self.database.read(|sql| {
+            let mut rows = sql.prepare(
+                "SELECT recipient_id, id_json, text_json, fingerprint_json, held, \
+                 state = 'dispatching', attachments_json = '[]' AND source_json IS NULL \
+                 AND session_mode_json IS NULL AND provider_switch_json IS NULL \
+                 FROM agent_message_queue_items ORDER BY recipient_id, seq",
+            )?;
+            let mut rows = rows.query([])?;
+            let mut found: BTreeMap<String, Vec<_>> = BTreeMap::new();
+            while let Some(row) = rows.next()? {
+                let agent: String = row.get(0)?;
+                let text = |index| {
+                    let text: Option<String> = row.get(index)?;
+                    Ok::<_, rusqlite::Error>(text.and_then(|text| serde_json::from_str(&text).ok()))
+                };
+                let (Some(id), Some(message), true) = (text(1)?, text(2)?, row.get(6)?) else {
+                    tracing::warn!(
+                        agent,
+                        "a waiting message cannot be delivered by this daemon"
+                    );
+                    continue;
+                };
+                found.entry(agent).or_default().push(WaitingMessage {
+                    id,
+                    text: message,
+                    fingerprint: text(3)?,
+                    held: row.get(4)?,
+                    interrupted: row.get(5)?,
+                });
+            }
+            Ok(found)
+        })
+    }
+
+    pub fn add(&self, agent: &str, message: &WaitingMessage, now: &str) -> rusqlite::Result<()> {
+        self.database.write(|sql| {
+            // The numbers go on after messages are gone, so that none is used twice.
+            let seq: i64 = sql.query_row(
+                "INSERT INTO agent_message_queue_recipients (recipient_id, next_seq) VALUES (?, 2) \
+                 ON CONFLICT (recipient_id) DO UPDATE SET next_seq = next_seq + 1 \
+                 RETURNING next_seq - 1",
+                [agent],
+                |row| row.get(0),
+            )?;
+            sql.execute(
+                "INSERT INTO agent_message_queue_items (recipient_id, id_json, seq, enqueued_at, \
+                 text_json, attachments_json, unarchive, clear_pending_permissions, held, state, \
+                 fingerprint_json) VALUES (?, ?, ?, ?, ?, '[]', 0, 0, ?, 'queued', ?)",
+                params![
+                    agent,
+                    json!(message.id).to_string(),
+                    seq,
+                    now,
+                    json!(message.text).to_string(),
+                    message.held,
+                    message
+                        .fingerprint
+                        .as_ref()
+                        .map(|print| json!(print).to_string()),
+                ],
+            )
+            .map(drop)
+        })
+    }
+
+    pub fn hold(&self, agent: &str, held: bool) -> rusqlite::Result<()> {
+        self.database.write(|sql| {
+            sql.execute(
+                "UPDATE agent_message_queue_items SET held = ?2, \
+                 urgency = CASE ?2 WHEN 1 THEN NULL ELSE urgency END WHERE recipient_id = ?1",
+                params![agent, held],
+            )
+            .map(drop)
+        })
+    }
+
+    /// The messages are on their way to the provider since `now`, or came back with `None`.
+    pub fn deliver(&self, agent: &str, ids: &[&str], now: Option<&str>) -> rusqlite::Result<()> {
+        self.each(
+            agent,
+            ids,
+            "UPDATE agent_message_queue_items SET dispatch_attempted_at = ?3, \
+             state = CASE WHEN ?3 IS NULL THEN 'queued' ELSE 'dispatching' END \
+             WHERE recipient_id = ?1 AND id_json = ?2",
+            now,
+        )
+    }
+
+    pub fn remove(&self, agent: &str, ids: &[&str]) -> rusqlite::Result<()> {
+        self.each(
+            agent,
+            ids,
+            "DELETE FROM agent_message_queue_items \
+             WHERE recipient_id = ?1 AND id_json = ?2 AND ?3 IS NULL",
+            None,
+        )
+    }
+
+    fn each(
+        &self,
+        agent: &str,
+        ids: &[&str],
+        change: &str,
+        now: Option<&str>,
+    ) -> rusqlite::Result<()> {
+        self.database.write(|sql| {
+            let mut change = sql.prepare(change)?;
+            for id in ids {
+                change.execute(params![agent, json!(id).to_string(), now])?;
+            }
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapters::files::TestFolder;
+
+    #[test]
+    fn messages_keep_their_order_and_what_happened_to_them() {
+        let folder = TestFolder::new();
+        let database = Database::open(&folder.0.join("paseo.db")).unwrap();
+        let waiting = Waiting::new(Arc::new(database));
+        let message = |id: &str| WaitingMessage {
+            id: id.into(),
+            text: format!("text of {id}"),
+            fingerprint: (id != "b").then(|| "f".into()),
+            held: false,
+            interrupted: false,
+        };
+        for id in ["b", "a", "c"] {
+            waiting.add("x", &message(id), "now").unwrap();
+        }
+        waiting.hold("x", true).unwrap();
+        waiting.deliver("x", &["a", "c"], Some("now")).unwrap();
+        waiting.deliver("x", &["c"], None).unwrap();
+        waiting.remove("x", &["b"]).unwrap();
+        let mut want = [message("a"), message("c")];
+        want[0].interrupted = true;
+        for message in &mut want {
+            message.held = true;
+        }
+        assert_eq!(waiting.all().unwrap()["x"], want);
+        waiting.add("x", &message("d"), "now").unwrap();
+        assert_eq!(waiting.all().unwrap()["x"].len(), 3);
+    }
+}

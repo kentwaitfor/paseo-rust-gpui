@@ -1,5 +1,6 @@
 //! Workspaces in the form that clients read.
 
+use paseo_core::agents::{Agent, Standing};
 use paseo_core::workspaces::{Project, ProjectKind, Workspace, WorkspaceKind};
 use paseo_protocol::{
     CreationSnapshotWorkspace, CreationSnapshotWorkspaceGitRuntime,
@@ -98,11 +99,31 @@ fn place(workspace: &Workspace, project: &Project) -> ProjectPlacementPayload {
     }
 }
 
-/// A workspace in a list, which also says what its agents are doing. There are no agents yet.
-pub fn listed(entry: Entry) -> CreationSnapshotWorkspace {
+/// A workspace in a list, which also says what its agents are doing.
+pub fn listed(entry: Entry, agents: &[Agent]) -> CreationSnapshotWorkspace {
     let mut described = workspace(entry);
-    described.status_entered_at = Some(described.created_at.clone());
-    described.last_user_message_at = Some(None);
+    let own = agents
+        .iter()
+        .filter(|agent| agent.workspace_id.as_ref() == Some(&described.id));
+    let standing = own.clone().map(Agent::standing).min();
+    let since = own
+        .clone()
+        .filter(|agent| Some(agent.standing()) == standing)
+        .map(Agent::standing_since)
+        .max();
+    described.status = match standing.unwrap_or(Standing::Done) {
+        Standing::NeedsInput => CreationSnapshotWorkspaceStatus::NeedsInput,
+        Standing::Failed => CreationSnapshotWorkspaceStatus::Failed,
+        Standing::Running => CreationSnapshotWorkspaceStatus::Running,
+        Standing::Attention => CreationSnapshotWorkspaceStatus::Attention,
+        Standing::Done => CreationSnapshotWorkspaceStatus::Done,
+    };
+    described.status_entered_at = match since {
+        Some(since) => Some(Some(since.to_owned())),
+        None => Some(described.created_at.clone()),
+    };
+    let last_message = own.filter_map(|agent| agent.last_user_message_at.clone());
+    described.last_user_message_at = Some(last_message.max());
     described.waiting_on = Some(0);
     described.heartbeat_count = Some(0);
     described

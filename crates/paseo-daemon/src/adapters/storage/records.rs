@@ -1,0 +1,402 @@
+//! Agents on disk, one file each, in a folder named after the folder they work in.
+
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+use paseo_core::agents::{Agent, Attention, Capabilities, Config, Plan, Reason, Session};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use crate::adapters::files;
+
+pub struct Records {
+    folder: PathBuf,
+    known: Mutex<Known>,
+}
+
+/// Where each agent is saved, and what was saved last, with the fields that only Paseo knows.
+type Known = HashMap<String, (PathBuf, Map<String, Value>)>;
+
+/// The parts of a saved agent that this daemon uses.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Record {
+    id: String,
+    provider: String,
+    cwd: String,
+    workspace_id: Option<String>,
+    created_at: String,
+    updated_at: String,
+    last_activity_at: Option<String>,
+    last_user_message_at: Option<String>,
+    title: Option<String>,
+    #[serde(default)]
+    labels: Map<String, Value>,
+    #[serde(default)]
+    metadata: Map<String, Value>,
+    last_mode_id: Option<String>,
+    config: Option<SavedConfig>,
+    runtime_info: Option<Runtime>,
+    persistence: Option<Persistence>,
+    last_error: Option<String>,
+    last_settled_turn_id: Option<String>,
+    #[serde(default)]
+    requires_attention: bool,
+    attention_reason: Option<Reason>,
+    attention_timestamp: Option<String>,
+    #[serde(default)]
+    internal: bool,
+    #[serde(default)]
+    background: bool,
+    archived_at: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedConfig {
+    mode_id: Option<String>,
+    model: Option<String>,
+    thinking_option_id: Option<String>,
+    provider_options: Option<Map<String, Value>>,
+}
+
+#[derive(Deserialize)]
+struct Runtime {
+    model: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Persistence {
+    session_id: String,
+    native_handle: Option<Value>,
+    #[serde(default)]
+    metadata: Map<String, Value>,
+}
+
+/// What Paseo says about any agent whose provider is not open.
+const CLOSED: Capabilities = Capabilities {
+    streaming: false,
+    saved_sessions: true,
+    session_list: false,
+    changing_modes: false,
+    mcp_servers: false,
+    reasoning: false,
+    tools: true,
+    rewind_conversation: false,
+    rewind_files: false,
+    rewind_both: false,
+};
+
+impl Records {
+    pub fn new(folder: PathBuf) -> Self {
+        Self {
+            folder,
+            known: Mutex::default(),
+        }
+    }
+
+    /// Every saved agent. One that cannot be read is left alone and stays out of the lists.
+    pub fn load(&self) -> io::Result<Vec<Agent>> {
+        let mut agents = vec![];
+        for folder in entries(&self.folder)? {
+            if !folder.is_dir() {
+                continue;
+            }
+            for path in entries(&folder)? {
+                if path.extension().is_none_or(|kind| kind != "json") {
+                    continue;
+                }
+                match read(&path) {
+                    Ok((agent, fields)) => {
+                        self.known().insert(agent.id.clone(), (path, fields));
+                        agents.push(agent);
+                    }
+                    Err(error) => {
+                        tracing::error!(%error, path = %path.display(), "a saved agent cannot be read");
+                    }
+                }
+            }
+        }
+        Ok(agents)
+    }
+
+    /// Saves an agent over its earlier form, and keeps fields that this daemon does not know.
+    pub fn save(&self, agent: &Agent) -> io::Result<()> {
+        // Held while writing, so that saves cannot overtake each other.
+        let mut known = self.known();
+        let (path, fields) = known.entry(agent.id.clone()).or_insert_with(|| {
+            let folder = self.folder.join(folder_name(&agent.cwd));
+            (folder.join(format!("{}.json", agent.id)), Map::new())
+        });
+        write_fields(agent, fields);
+        if let Some(folder) = path.parent() {
+            files::private_folder(folder)?;
+        }
+        files::write_private(path, &serde_json::to_string_pretty(fields)?)
+    }
+
+    fn known(&self) -> std::sync::MutexGuard<'_, Known> {
+        // Fields are only a copy of what the agent has, and the next save writes them all again.
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn entries(folder: &Path) -> io::Result<Vec<PathBuf>> {
+    match std::fs::read_dir(folder) {
+        Ok(entries) => entries.map(|entry| Ok(entry?.path())).collect(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(vec![]),
+        Err(error) => Err(error),
+    }
+}
+
+/// `/a/b c` becomes `a-b c`.
+fn folder_name(cwd: &str) -> String {
+    let parts: Vec<_> = cwd.split('/').filter(|part| !part.is_empty()).collect();
+    if parts.is_empty() {
+        "root".into()
+    } else {
+        parts.join("-")
+    }
+}
+
+fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
+    let fields: Map<String, Value> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    let record: Record = serde_json::from_value(Value::Object(fields.clone()))?;
+    let config = record.config.unwrap_or_default();
+    let saved = record.persistence;
+    let session = Session {
+        id: saved
+            .as_ref()
+            .map(|saved| saved.session_id.clone())
+            .unwrap_or_default(),
+        model: record.runtime_info.and_then(|runtime| runtime.model),
+        mode: record.last_mode_id,
+        modes: vec![],
+        capabilities: CLOSED,
+        usage_scope: None,
+        native_handle: saved.as_ref().and_then(|saved| saved.native_handle.clone()),
+        metadata: saved.map(|saved| saved.metadata).unwrap_or_default(),
+    };
+    let plan = Plan {
+        id: record.id,
+        provider: record.provider,
+        cwd: record.cwd,
+        workspace_id: record.workspace_id,
+        title: record.title,
+        labels: record.labels,
+        metadata: record.metadata,
+        config: Config {
+            model: config.model,
+            mode: config.mode_id,
+            thinking: config.thinking_option_id,
+            provider_options: config.provider_options,
+        },
+    };
+    let since = record.attention_timestamp.unwrap_or_default();
+    let attention = record
+        .attention_reason
+        .filter(|_| record.requires_attention)
+        .map(|reason| Attention { reason, since });
+    let mut agent = Agent::new(plan, session, &record.created_at);
+    // Times of one form and time zone, so the later one is also the larger text.
+    agent.updated_at = record
+        .last_activity_at
+        .map_or(record.updated_at.clone(), |at| at.max(record.updated_at));
+    agent.last_user_message_at = record.last_user_message_at;
+    agent.last_error = record.last_error;
+    agent.archived_at = record.archived_at;
+    agent.hidden = record.internal || record.background;
+    Ok((
+        agent.restore(attention, record.last_settled_turn_id),
+        fields,
+    ))
+}
+
+fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
+    let session = &agent.session;
+    let attention = agent.attention();
+    let new = fields.is_empty();
+    let mut set = |name: &str, value: Value| {
+        fields.insert(name.into(), value);
+    };
+    set("id", json!(agent.id));
+    set("provider", json!(agent.provider));
+    set("cwd", json!(agent.cwd));
+    if let Some(workspace) = &agent.workspace_id {
+        set("workspaceId", json!(workspace));
+    }
+    set("createdAt", json!(agent.created_at));
+    set("updatedAt", json!(agent.updated_at));
+    set("lastActivityAt", json!(agent.updated_at));
+    set("lastUserMessageAt", json!(agent.last_user_message_at));
+    set("title", json!(agent.title));
+    set("labels", json!(agent.labels));
+    set("metadata", json!(agent.metadata));
+    set("lastStatus", json!(agent.status()));
+    set(
+        "lastModeId",
+        json!(session.mode.as_ref().or(agent.config.mode.as_ref())),
+    );
+    let mut config = match fields.remove("config") {
+        Some(Value::Object(config)) => config,
+        _ => Map::new(),
+    };
+    for (name, value) in [
+        ("modeId", json!(agent.config.mode)),
+        ("model", json!(agent.config.model)),
+        ("thinkingOptionId", json!(agent.config.thinking)),
+        ("providerOptions", json!(agent.config.provider_options)),
+    ] {
+        if !value.is_null() {
+            config.insert(name.into(), value);
+        }
+    }
+    let mut set = |name: &str, value: Value| {
+        fields.insert(name.into(), value);
+    };
+    set("config", Value::Object(config));
+    if !session.id.is_empty() {
+        // Paseo also keeps facts here that only some providers have.
+        let mut runtime = match fields.remove("runtimeInfo") {
+            Some(Value::Object(runtime)) => runtime,
+            _ => Map::new(),
+        };
+        for (name, value) in [
+            ("provider", json!(agent.provider)),
+            ("sessionId", json!(session.id)),
+            ("model", json!(session.model)),
+            ("modeId", json!(session.mode)),
+        ] {
+            runtime.insert(name.into(), value);
+        }
+        fields.insert("runtimeInfo".into(), Value::Object(runtime));
+    }
+    let mut set = |name: &str, value: Value| {
+        fields.insert(name.into(), value);
+    };
+    if new {
+        set("controls", json!([]));
+        set("internal", json!(false));
+        set("resumeOnStartup", json!(false));
+    }
+    // An agent that never reached its provider has no session to go back to.
+    if !session.id.is_empty() {
+        let mut persistence = json!({ "provider": agent.provider, "sessionId": session.id });
+        if let Some(native) = &session.native_handle {
+            persistence["nativeHandle"] = native.clone();
+        }
+        persistence["metadata"] = json!(session.metadata);
+        set("persistence", persistence);
+    }
+    if let Some(turn) = agent.last_turn() {
+        set("lastSettledTurnId", json!(turn));
+    }
+    set("requiresAttention", json!(attention.is_some()));
+    set(
+        "attentionReason",
+        json!(attention.map(|attention| attention.reason)),
+    );
+    set(
+        "attentionTimestamp",
+        json!(attention.map(|attention| &attention.since)),
+    );
+    match &agent.last_error {
+        Some(error) => set("lastError", json!(error)),
+        None => {
+            fields.remove("lastError");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use paseo_core::agents::{Outcome, Status};
+
+    use super::*;
+    use crate::adapters::files::TestFolder;
+
+    fn agent() -> Agent {
+        let plan = Plan {
+            id: "a".into(),
+            provider: "p".into(),
+            cwd: "/x/y z".into(),
+            config: Config {
+                mode: Some("m".into()),
+                ..Config::default()
+            },
+            ..Plan::default()
+        };
+        let session = Session {
+            id: "s".into(),
+            mode: Some("m".into()),
+            metadata: Map::from_iter([("k".into(), json!(1))]),
+            ..Session::default()
+        };
+        Agent::new(plan, session, "2026-01-01T00:00:00.000Z")
+    }
+
+    #[test]
+    fn an_agent_comes_back_closed_with_its_result_and_its_session() {
+        let folder = TestFolder::new();
+        let mut agent = agent();
+        agent.ready("2026-01-01T00:00:01.000Z");
+        agent.start("t".into(), "2026-01-01T00:00:02.000Z").unwrap();
+        let outcome = Outcome::Failed { error: "e".into() };
+        agent.end("t", &outcome, "2026-01-01T00:00:03.000Z");
+        Records::new(folder.0.clone()).save(&agent).unwrap();
+        assert!(folder.0.join("x-y z/a.json").exists());
+
+        let loaded = Records::new(folder.0.clone()).load().unwrap();
+        let [loaded] = loaded.as_slice() else {
+            panic!("one agent was saved");
+        };
+        assert_eq!(loaded.status(), Status::Closed);
+        assert_eq!(loaded.attention(), agent.attention());
+        assert_eq!(loaded.last_turn(), Some("t"));
+        assert_eq!(loaded.last_error.as_deref(), Some("e"));
+        assert_eq!(loaded.updated_at, agent.updated_at);
+        assert_eq!(loaded.session.id, "s");
+        assert_eq!(loaded.session.metadata, agent.session.metadata);
+        assert_eq!(loaded.config, agent.config);
+    }
+
+    #[test]
+    fn an_agent_without_a_session_gets_none_from_saving() {
+        let folder = TestFolder::new();
+        let mut agent = agent();
+        agent.session = Session::default();
+        Records::new(folder.0.clone()).save(&agent).unwrap();
+        let text = std::fs::read_to_string(folder.0.join("x-y z/a.json")).unwrap();
+        let saved: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(saved.get("persistence"), None);
+    }
+
+    #[test]
+    fn saving_keeps_fields_that_only_paseo_knows_and_a_broken_file_stays() {
+        let folder = TestFolder::new();
+        let first = Records::new(folder.0.clone());
+        first.save(&agent()).unwrap();
+        let path = folder.0.join("x-y z/a.json");
+        let mut saved: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        saved["owner"] = json!({ "kind": "daemon" });
+        saved["config"]["systemPrompt"] = json!("be brief");
+        saved["runtimeInfo"]["extra"] = json!({ "k": 1 });
+        std::fs::write(&path, saved.to_string()).unwrap();
+        let broken = folder.0.join("x-y z/b.json");
+        std::fs::write(&broken, "{").unwrap();
+
+        let records = Records::new(folder.0.clone());
+        let agents = records.load().unwrap();
+        assert_eq!(agents.len(), 1);
+        records.save(&agents[0]).unwrap();
+        let again: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(again["owner"], saved["owner"]);
+        assert_eq!(again["config"], saved["config"]);
+        assert_eq!(again["runtimeInfo"], saved["runtimeInfo"]);
+        assert_eq!(std::fs::read_to_string(broken).unwrap(), "{");
+    }
+}

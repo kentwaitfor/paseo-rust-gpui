@@ -1,19 +1,21 @@
 //! The one queue of messages to a client. Answers and updates share it, so that they arrive in
 //! the order in which they happened.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use paseo_core::agents::Agent;
 use paseo_protocol::{
-    AgentUpdateMessage, AgentUpdateMessagePayload, AgentUpdateMessagePayloadUpsert, DaemonFrame,
-    SessionOutboundMessage,
+    AgentUpdateMessage, AgentUpdateMessagePayload, AgentUpdateMessagePayloadUpsert,
+    CreationSnapshotWorkspace, DaemonFrame, SessionOutboundMessage, WorkspaceUpdateMessage,
+    WorkspaceUpdateMessagePayload, WorkspaceUpdateMessagePayloadUpsert,
 };
 use tokio::sync::{Notify, mpsc};
 
-use super::describe_agent;
 use super::server_info::session;
+use super::{Daemon, describe, describe_agent};
 use crate::updates::{Update, Updates};
-use crate::workspaces::Directory;
+use crate::workspaces::{Directory, Filter};
 
 /// Messages a slow client may be behind. After that it is cut off, and reads the conversation
 /// again when it comes back, so that it cannot fill the daemon's memory.
@@ -35,6 +37,14 @@ pub struct Outbox {
 struct Wanted {
     agents: Vec<String>,
     timelines: Vec<(String, HashSet<String>)>,
+    workspaces: Vec<WantedWorkspaces>,
+}
+
+struct WantedWorkspaces {
+    subscription: String,
+    filter: Filter,
+    /// What the client heard last, so that it hears only about changes.
+    told: HashMap<String, CreationSnapshotWorkspace>,
 }
 
 pub struct Inbox {
@@ -98,40 +108,35 @@ impl Outbox {
         self.wanted().timelines.push((subscription, agents));
     }
 
+    pub fn follow_workspaces(&self, subscription: String, filter: Filter) {
+        self.wanted().workspaces.push(WantedWorkspaces {
+            subscription,
+            filter,
+            told: HashMap::new(),
+        });
+    }
+
     pub fn release(&self, subscription: &str) {
         let mut wanted = self.wanted();
         wanted.agents.retain(|id| id != subscription);
         wanted.timelines.retain(|(id, _)| id != subscription);
+        wanted
+            .workspaces
+            .retain(|wanted| wanted.subscription != subscription);
     }
 
     /// The messages an update becomes for this client, one for each subscription.
-    pub async fn messages(&self, update: &Update, workspaces: &Directory) -> Vec<DaemonFrame> {
+    pub async fn messages(&self, update: &Update, daemon: &Daemon) -> Vec<DaemonFrame> {
         match update {
             Update::Agent(agent) => {
-                let subscriptions = self.wanted().agents.clone();
-                if subscriptions.is_empty() {
-                    return vec![];
+                let mut messages = self.agent(agent, &daemon.workspaces).await;
+                // A workspace shows what its agents do.
+                if let Some(workspace) = &agent.workspace_id {
+                    messages.extend(self.workspace(workspace, daemon).await);
                 }
-                let place = placement(workspaces, agent.workspace_id.as_deref()).await;
-                let described = describe_agent::agent(agent);
-                let message = |id| {
-                    let upsert = AgentUpdateMessagePayloadUpsert {
-                        subscription_id: Some(id),
-                        kind: Default::default(),
-                        agent: described.clone(),
-                        project: Some(place.clone()),
-                        generation: None,
-                        seq: None,
-                    };
-                    session(SessionOutboundMessage::AgentUpdate(Box::new(
-                        AgentUpdateMessage {
-                            r#type: Default::default(),
-                            payload: AgentUpdateMessagePayload::Upsert(Box::new(upsert)),
-                        },
-                    )))
-                };
-                subscriptions.into_iter().map(message).collect()
+                messages
             }
+            Update::Workspace(id) => self.workspace(id, daemon).await,
             Update::Stream(news) => {
                 let wanted = self.wanted();
                 let wanted = wanted
@@ -150,6 +155,64 @@ impl Outbox {
                 wanted.filter_map(message).collect()
             }
         }
+    }
+
+    async fn agent(&self, agent: &Agent, workspaces: &Directory) -> Vec<DaemonFrame> {
+        let subscriptions = self.wanted().agents.clone();
+        if subscriptions.is_empty() {
+            return vec![];
+        }
+        let place = placement(workspaces, agent.workspace_id.as_deref()).await;
+        let described = describe_agent::agent(agent);
+        let message = |id| {
+            let upsert = AgentUpdateMessagePayloadUpsert {
+                subscription_id: Some(id),
+                kind: Default::default(),
+                agent: described.clone(),
+                project: Some(place.clone()),
+                generation: None,
+                seq: None,
+            };
+            session(SessionOutboundMessage::AgentUpdate(Box::new(
+                AgentUpdateMessage {
+                    r#type: Default::default(),
+                    payload: AgentUpdateMessagePayload::Upsert(Box::new(upsert)),
+                },
+            )))
+        };
+        subscriptions.into_iter().map(message).collect()
+    }
+
+    async fn workspace(&self, id: &str, daemon: &Daemon) -> Vec<DaemonFrame> {
+        if self.wanted().workspaces.is_empty() {
+            return vec![];
+        }
+        let Some(entry) = daemon.workspaces.find(id).await else {
+            return vec![];
+        };
+        let saved = entry.workspace.clone();
+        let described = describe::listed(entry, &daemon.agents.all(false).await);
+        let mut messages = vec![];
+        for wanted in &mut self.wanted().workspaces {
+            if !wanted.filter.fits(&saved) || wanted.told.get(id) == Some(&described) {
+                continue;
+            }
+            wanted.told.insert(id.to_owned(), described.clone());
+            let upsert = WorkspaceUpdateMessagePayloadUpsert {
+                subscription_id: Some(wanted.subscription.clone()),
+                kind: Default::default(),
+                workspace: described.clone(),
+                generation: None,
+                seq: None,
+            };
+            messages.push(session(SessionOutboundMessage::WorkspaceUpdate(Box::new(
+                WorkspaceUpdateMessage {
+                    r#type: Default::default(),
+                    payload: WorkspaceUpdateMessagePayload::Upsert(Box::new(upsert)),
+                },
+            ))));
+        }
+        messages
     }
 
     fn wanted(&self) -> std::sync::MutexGuard<'_, Wanted> {

@@ -1,0 +1,440 @@
+//! Conversations in the database. A streamed message keeps its pieces apart, so that a new piece
+//! never rewrites the message.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::Arc;
+
+use paseo_core::timeline::{Appended, Entry, History, Item, ToolCall};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::Deserialize;
+use serde::de::{Deserializer, Visitor};
+use serde_json::{Map, Value, json};
+
+use super::Database;
+
+const SCOPE: &str = "SELECT id FROM timeline_scopes WHERE agent_id = ? AND subagent_id IS NULL";
+
+pub struct Conversations {
+    database: Arc<Database>,
+}
+
+impl Conversations {
+    pub fn new(database: Arc<Database>) -> Self {
+        Self { database }
+    }
+
+    /// Starts the conversation of a new agent.
+    pub fn create(&self, agent: &str, epoch: &str) -> rusqlite::Result<()> {
+        self.database.write(|sql| {
+            sql.execute(
+                "INSERT INTO timeline_scopes (agent_id, epoch, next_seq, min_seq, active_count, \
+                 active_max_seq_end, retirement_count) VALUES (?, ?, 1, 0, 0, 0, 0)",
+                [agent, epoch],
+            )
+            .map(drop)
+        })
+    }
+
+    /// `provider` is for old rows that do not name theirs.
+    pub fn load(&self, agent: &str, provider: &str) -> rusqlite::Result<Option<History>> {
+        self.database.read(|sql| {
+            let scope = sql
+                .query_row(
+                    "SELECT id, epoch, next_seq FROM timeline_scopes \
+                     WHERE agent_id = ? AND subagent_id IS NULL",
+                    [agent],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            let Some((id, epoch, next_seq)) = scope else {
+                return Ok(None);
+            };
+            let mut texts = texts(sql, id)?;
+            let mut rows = sql.prepare(
+                "SELECT seq_start, row FROM timeline_rows \
+                 WHERE scope_id = ? AND retired_by IS NULL ORDER BY seq_start",
+            )?;
+            let rows = rows.query_map([id], |row| {
+                Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut entries = vec![];
+            for row in rows {
+                let (seq, row) = row?;
+                match entry(&row, texts.remove(&seq), provider) {
+                    Ok(entry) => entries.push(entry),
+                    // The rest of the conversation is worth more than none of it.
+                    Err(error) => tracing::error!(%error, agent, seq, "a row cannot be read"),
+                }
+            }
+            Ok(Some(History::restore(epoch, entries, next_seq)))
+        })
+    }
+
+    /// Saves a row that was added. `piece` is the row itself, without what it was joined to.
+    pub fn add(&self, agent: &str, added: &Appended, piece: &Item) -> rusqlite::Result<()> {
+        let Appended { seq, entry, joined } = *added;
+        self.database.write(|sql| {
+            let scope: i64 = sql.query_row(SCOPE, [agent], |row| row.get(0))?;
+            if joined {
+                save(sql, scope, entry)?;
+                sql.execute(
+                    "UPDATE timeline_rows SET span_start = 0 WHERE scope_id = ? \
+                     AND retired_by IS NULL AND span_start = 1 AND seq_start > ? AND seq_start <= ?",
+                    params![scope, entry.seq_start, entry.seq_end],
+                )?;
+            } else {
+                insert(sql, scope, entry)?;
+            }
+            if let Some(text) = piece.streamed_text() {
+                sql.execute(
+                    "INSERT INTO timeline_text (scope_id, seq_start, seq, text_json) \
+                     VALUES (?, ?, ?, ?)",
+                    params![scope, entry.seq_start, seq, json!(text).to_string()],
+                )?;
+            }
+            cover(sql, scope, seq, entry.seq_start)?;
+            sql.execute(
+                "UPDATE timeline_scopes SET next_seq = ?2 + 1, \
+                 min_seq = CASE min_seq WHEN 0 THEN ?2 ELSE min_seq END, \
+                 active_count = active_count + ?3, \
+                 active_max_seq_end = MAX(active_max_seq_end, ?2) WHERE id = ?1",
+                params![scope, seq, !joined],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Saves an entry that changed without a new row.
+    pub fn update(&self, agent: &str, entry: &Entry) -> rusqlite::Result<()> {
+        self.database.write(|sql| {
+            let scope: i64 = sql.query_row(SCOPE, [agent], |row| row.get(0))?;
+            save(sql, scope, entry)
+        })
+    }
+}
+
+fn insert(sql: &Transaction, scope: i64, entry: &Entry) -> rusqlite::Result<()> {
+    let identity = match &entry.item {
+        Item::ToolCall(call) => Some(&call.call_id),
+        _ => None,
+    };
+    if let Some(identity) = identity {
+        sql.execute(
+            "UPDATE timeline_rows SET identity_live = 0 \
+             WHERE scope_id = ? AND identity = ? AND identity_live = 1",
+            params![scope, identity],
+        )?;
+    }
+    let mut row = fields(entry);
+    let mut client_message = None;
+    if let Item::UserMessage {
+        text,
+        client_message_id,
+        ..
+    } = &entry.item
+    {
+        row.insert("providerPromptText".into(), json!(text));
+        client_message = client_message_id.as_ref();
+    }
+    sql.execute(
+        "INSERT INTO timeline_rows (scope_id, seq_start, seq_end, retired_by, span_start, \
+         identity, identity_live, turn_id, turn_trigger, item_type, client_message_id, row) \
+         VALUES (?1, ?2, ?3, NULL, \
+         (SELECT active_max_seq_end < ?2 FROM timeline_scopes WHERE id = ?1), \
+         ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            scope,
+            entry.seq_start,
+            entry.seq_end,
+            identity,
+            identity.is_some(),
+            entry.turn_id,
+            starts_turn(&entry.item),
+            entry.item.kind(),
+            client_message,
+            Value::Object(row).to_string(),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Writes an entry over its earlier form, and keeps fields that this daemon does not know.
+fn save(sql: &Transaction, scope: i64, entry: &Entry) -> rusqlite::Result<()> {
+    let place = params![scope, entry.seq_start];
+    let known: String = sql.query_row(
+        "SELECT row FROM timeline_rows WHERE scope_id = ? AND seq_start = ?",
+        place,
+        |row| row.get(0),
+    )?;
+    let mut row: Map<String, Value> = serde_json::from_str(&known).unwrap_or_default();
+    row.extend(fields(entry));
+    sql.execute(
+        "UPDATE timeline_rows SET seq_end = ?, turn_id = ?, turn_trigger = ?, row = ? \
+         WHERE scope_id = ? AND seq_start = ?",
+        params![
+            entry.seq_end,
+            entry.turn_id,
+            starts_turn(&entry.item),
+            Value::Object(row).to_string(),
+            scope,
+            entry.seq_start,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Remembers which entry a row went into.
+fn cover(sql: &Transaction, scope: i64, seq: u64, entry: u64) -> rusqlite::Result<()> {
+    let longer = sql.execute(
+        "UPDATE timeline_source_ranges SET end_seq = ?2 WHERE scope_id = ?1 AND row_seq_start = ?3 \
+         AND end_seq + 1 = ?2 AND start_seq = \
+         (SELECT MAX(start_seq) FROM timeline_source_ranges WHERE scope_id = ?1)",
+        params![scope, seq, entry],
+    )?;
+    if longer == 0 {
+        sql.execute(
+            "INSERT INTO timeline_source_ranges (scope_id, start_seq, end_seq, row_seq_start) \
+             VALUES (?1, ?2, ?2, ?3)",
+            params![scope, seq, entry],
+        )?;
+    }
+    Ok(())
+}
+
+/// The names under which messages from other agents and from the daemon show up as tool calls.
+const DELIVERED: [&str; 6] = [
+    "heartbeat",
+    "agent_message",
+    "agent_finished",
+    "agent_errored",
+    "agent_needs_permission",
+    "agent_closed",
+];
+
+fn starts_turn(item: &Item) -> bool {
+    match item {
+        Item::UserMessage { .. } => true,
+        Item::ToolCall(ToolCall { name, .. }) => DELIVERED.contains(&name.as_str()),
+        item => matches!(item.kind(), "user_message" | "provider_switch"),
+    }
+}
+
+/// The saved form of an entry. Its streamed text has a table of its own.
+fn fields(entry: &Entry) -> Map<String, Value> {
+    let mut row = match json!(entry) {
+        Value::Object(row) => row,
+        _ => Map::new(),
+    };
+    if entry.item.streamed_text().is_some() {
+        row["item"]["text"] = "".into();
+    }
+    row.insert("seq".into(), entry.seq_end.into());
+    row
+}
+
+fn entry(row: &str, text: Option<String>, provider: &str) -> serde_json::Result<Entry> {
+    let mut row: Value = serde_json::from_str(row)?;
+    if let Some(text) = text {
+        row["item"]["text"] = text.into();
+    }
+    if row["provider"].is_null() {
+        row["provider"] = provider.into();
+    }
+    let item = row["item"].clone();
+    let mut entry: Entry = serde_json::from_value(row)?;
+    if let Value::Object(fields) = item
+        && json!(entry.item) != Value::Object(fields.clone())
+    {
+        // The daemon's own form would lose something, such as pictures in a message.
+        entry.item = Item::Other(fields);
+    }
+    Ok(entry)
+}
+
+/// Streamed text by the first row of its message.
+fn texts(sql: &Connection, scope: i64) -> rusqlite::Result<HashMap<u64, String>> {
+    let mut rows = sql.prepare(
+        "SELECT seq_start, text_json FROM timeline_text WHERE scope_id = ? ORDER BY seq_start, seq",
+    )?;
+    let rows = rows.query_map([scope], |row| {
+        Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut joined: HashMap<u64, String> = HashMap::new();
+    for row in rows {
+        let (seq, piece) = row?;
+        // Joined before reading, because a piece can end in the middle of an emoji.
+        let inside = piece
+            .strip_prefix('"')
+            .and_then(|piece| piece.strip_suffix('"'));
+        joined
+            .entry(seq)
+            .or_default()
+            .push_str(inside.unwrap_or_default());
+    }
+    let read = |(seq, inside)| {
+        let text = serde_json::from_str::<Lossy>(&format!("\"{inside}\""));
+        let text = text.map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
+        Ok((seq, text.0))
+    };
+    joined.into_iter().map(read).collect()
+}
+
+/// Text in which half an emoji becomes a replacement character instead of an error.
+struct Lossy(String);
+
+impl<'de> Deserialize<'de> for Lossy {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Bytes;
+        impl Visitor<'_> for Bytes {
+            type Value = Lossy;
+
+            fn expecting(&self, out: &mut fmt::Formatter) -> fmt::Result {
+                out.write_str("text")
+            }
+
+            fn visit_bytes<E>(self, bytes: &[u8]) -> Result<Lossy, E> {
+                Ok(Lossy(String::from_utf8_lossy(bytes).into_owned()))
+            }
+        }
+        deserializer.deserialize_bytes(Bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use paseo_core::timeline::{Metric, ToolStatus};
+
+    use super::*;
+    use crate::adapters::files::TestFolder;
+
+    fn store() -> (TestFolder, Conversations) {
+        let folder = TestFolder::new();
+        let database = Database::open(&folder.0.join("paseo.db")).unwrap();
+        (folder, Conversations::new(Arc::new(database)))
+    }
+
+    fn tool(status: ToolStatus) -> Item {
+        Item::ToolCall(ToolCall {
+            call_id: "c".into(),
+            name: "Bash".into(),
+            status,
+            error: None,
+            detail: json!({ "type": "shell" }),
+            metadata: None,
+        })
+    }
+
+    #[test]
+    fn a_conversation_reads_back_as_it_was() {
+        let (_folder, store) = store();
+        let text = |text: &str| Item::AssistantMessage {
+            text: text.into(),
+            message_id: Some("m".into()),
+        };
+        let mut history = History::new("e".into());
+        store.create("a", "e").unwrap();
+        let rows = [
+            Item::UserMessage {
+                text: "hi".into(),
+                message_id: Some("u".into()),
+                client_message_id: Some("u".into()),
+            },
+            text("one \"two\""),
+            text("\nthree 🙂"),
+            tool(ToolStatus::Running),
+            text("four"),
+            tool(ToolStatus::Completed),
+        ];
+        for item in rows {
+            let added = history.append("p", item.clone(), Some("t"), "now");
+            store.add("a", &added, &item).unwrap();
+        }
+        let facts = vec![Metric {
+            label: "Model".into(),
+            value: "x".into(),
+        }];
+        let entry = history.set_metrics("t", facts).unwrap();
+        store.update("a", entry).unwrap();
+        assert_eq!(store.load("a", "p").unwrap(), Some(history));
+        assert_eq!(store.load("b", "p").unwrap(), None);
+    }
+
+    /// The values follow from the code that writes these tables in Paseo.
+    #[test]
+    fn keeps_the_counts_and_ranges_that_paseo_reads() {
+        let (_folder, store) = store();
+        let mut history = History::new("e".into());
+        store.create("a", "e").unwrap();
+        for item in [
+            tool(ToolStatus::Running),
+            Item::Reasoning { text: "x".into() },
+            tool(ToolStatus::Completed),
+        ] {
+            let added = history.append("p", item.clone(), None, "now");
+            store.add("a", &added, &item).unwrap();
+        }
+        let list = |query: &str| {
+            store.database.read(|sql| {
+                sql.prepare(query)?
+                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                    .collect::<rusqlite::Result<Vec<(i64, i64, i64)>>>()
+            })
+        };
+        let scope = list("SELECT next_seq, active_count, active_max_seq_end FROM timeline_scopes");
+        assert_eq!(scope.unwrap(), [(4, 2, 3)]);
+        let rows = list("SELECT seq_start, seq_end, span_start FROM timeline_rows");
+        assert_eq!(rows.unwrap(), [(1, 3, 1), (2, 2, 0)]);
+        let ranges = list("SELECT start_seq, end_seq, row_seq_start FROM timeline_source_ranges");
+        assert_eq!(ranges.unwrap(), [(1, 1, 1), (2, 2, 2), (3, 3, 1)]);
+    }
+
+    #[test]
+    fn keeps_what_it_does_not_know_and_mends_text_that_was_cut_in_an_emoji() {
+        let (_folder, store) = store();
+        store.create("a", "e").unwrap();
+        let picture = json!({ "type": "user_message", "text": "look", "images": [1] });
+        let row = |item: &Value, seq: u64| {
+            let ranges = json!([{ "startSeq": seq, "endSeq": seq }]);
+            json!({ "item": item, "timestamp": "0", "seqStart": seq, "seqEnd": seq,
+                "sourceSeqRanges": ranges, "collapsed": [], "future": true })
+            .to_string()
+        };
+        let reply = json!({ "type": "assistant_message", "text": "" });
+        store
+            .database
+            .write(|sql| {
+                for (seq, item, kind) in [
+                    (1, &picture, "user_message"),
+                    (2, &reply, "assistant_message"),
+                ] {
+                    sql.execute(
+                        "INSERT INTO timeline_rows VALUES (1, ?1, ?1, NULL, 1, NULL, 0, NULL, 0, ?2, NULL, ?3)",
+                        params![seq, kind, row(item, seq)],
+                    )?;
+                }
+                sql.execute(
+                    r#"INSERT INTO timeline_text VALUES (1, 2, 2, '"a\ud83d"'), (1, 2, 3, '"\ude42b\ud83d"')"#,
+                    [],
+                )
+            })
+            .unwrap();
+        let history = store.load("a", "p").unwrap().unwrap();
+        let items: Vec<_> = history.entries().iter().map(|entry| &entry.item).collect();
+        assert_eq!(json!(items[0]), picture);
+        let text = items[1].streamed_text().unwrap();
+        assert!(text.starts_with("a🙂b") && text.contains('\u{fffd}'));
+        store.update("a", &history.entries()[1]).unwrap();
+        let saved: String = store
+            .database
+            .read(|sql| {
+                sql.query_row(
+                    "SELECT row FROM timeline_rows WHERE seq_start = 2",
+                    [],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap();
+        assert!(saved.contains(r#""future":true"#));
+    }
+}

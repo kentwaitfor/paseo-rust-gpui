@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 pub use grouping::{Grouping, WINDOW};
-pub use history::{Entry, History, Metric, Page, Part, Range};
+pub use history::{Appended, Entry, History, Metric, Page, Part, Range};
 
 /// One thing in a conversation, in the form that Paseo saves and sends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -39,6 +39,35 @@ pub enum Item {
     Error {
         message: String,
     },
+    /// A kind that this daemon does not make itself, kept as it was saved.
+    #[serde(untagged)]
+    Other(Map<String, Value>),
+}
+
+impl Item {
+    /// The name of its kind.
+    pub fn kind(&self) -> &str {
+        match self {
+            Self::UserMessage { .. } => "user_message",
+            Self::AssistantMessage { .. } => "assistant_message",
+            Self::Reasoning { .. } => "reasoning",
+            Self::ToolCall(_) => "tool_call",
+            Self::Todo { .. } => "todo",
+            Self::Error { .. } => "error",
+            Self::Other(fields) => fields
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The text of a message that arrives in pieces.
+    pub fn streamed_text(&self) -> Option<&str> {
+        match self {
+            Self::AssistantMessage { text, .. } | Self::Reasoning { text } => Some(text),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

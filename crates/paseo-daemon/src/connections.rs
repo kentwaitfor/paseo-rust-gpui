@@ -1,6 +1,7 @@
 //! WebSocket connections: the first message, then requests and their answers.
 
 mod agent_requests;
+mod creations;
 mod describe;
 mod describe_agent;
 mod guard;
@@ -27,6 +28,7 @@ use crate::agents::Agents;
 use crate::passwords::Passwords;
 use crate::updates::Updates;
 use crate::workspaces::Directory;
+pub use creations::Creations;
 pub use server_info::ServerIdentity;
 
 const HELLO_LIMIT: Duration = Duration::from_secs(15);
@@ -37,6 +39,7 @@ pub struct Daemon {
     pub passwords: Passwords,
     pub workspaces: Directory,
     pub agents: Agents,
+    pub creations: Creations,
     pub updates: Arc<Updates>,
 }
 
@@ -120,7 +123,7 @@ async fn serve(daemon: &Arc<Daemon>, mut socket: WebSocket) -> Result<(), axum::
             outgoing = inbox.queue.recv() => match outgoing {
                 Some(Outgoing::Frame(frame)) => send(&mut socket, &frame).await?,
                 Some(Outgoing::Update(update)) => {
-                    for frame in outbox.messages(&update, &daemon.workspaces).await {
+                    for frame in outbox.messages(&update, daemon).await {
                         send(&mut socket, &frame).await?;
                     }
                 }

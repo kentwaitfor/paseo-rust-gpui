@@ -1,10 +1,14 @@
-//! The daemon's own lasting id, kept in `server-id`.
+//! What tells this daemon from others: its lasting id in `server-id`, and its keys for connections
+//! through a relay in `daemon-keypair.json`.
 
 use std::io;
 use std::path::Path;
 
+use anyhow::ensure;
 use base64::Engine;
-use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
+use crypto_box::SecretKey;
+use serde::{Deserialize, Serialize};
 
 use super::files;
 
@@ -31,6 +35,47 @@ pub fn server_id(home: &Path, chosen: Option<&str>) -> io::Result<String> {
     Ok(id)
 }
 
+/// Makes the keys if there are none. Like Paseo, it also replaces keys that cannot be read, and
+/// then clients have to pair again.
+pub fn key_pair(home: &Path) -> io::Result<()> {
+    let path = home.join("daemon-keypair.json");
+    if let Some(text) = files::read_optional(&path)? {
+        match check_keys(&text) {
+            Ok(()) => return files::private_file(&path),
+            Err(error) => tracing::warn!(%error, "the daemon's keys are broken and are replaced"),
+        }
+    }
+    let secret = SecretKey::from(rand::random::<[u8; 32]>());
+    let keys = SavedKeys {
+        v: 2,
+        public_key_b64: BASE64_STANDARD.encode(secret.public_key().as_bytes()),
+        secret_key_b64: BASE64_STANDARD.encode(secret.to_bytes()),
+    };
+    let text = format!("{}\n", serde_json::to_string_pretty(&keys)?);
+    files::write_private(&path, &text)
+}
+
+fn check_keys(text: &str) -> anyhow::Result<()> {
+    let saved: SavedKeys = serde_json::from_str(text)?;
+    for key in [&saved.public_key_b64, &saved.secret_key_b64] {
+        ensure!(
+            BASE64_STANDARD.decode(key)?.len() == 32,
+            "a key has the wrong length"
+        );
+    }
+    ensure!(saved.v == 2, "the version is unknown");
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedKeys {
+    v: u8,
+    #[serde(rename = "publicKeyB64")]
+    public_key_b64: String,
+    #[serde(rename = "secretKeyB64")]
+    secret_key_b64: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -44,5 +89,18 @@ mod tests {
         assert_eq!(server_id(&home, Some("srv_test")).unwrap(), "srv_test");
         assert_eq!(server_id(&home, None).unwrap(), first);
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn keys_stay_the_same_and_only_broken_ones_are_replaced() {
+        let folder = files::TestFolder::new();
+        let path = folder.0.join("daemon-keypair.json");
+        key_pair(&folder.0).unwrap();
+        let first = std::fs::read_to_string(&path).unwrap();
+        key_pair(&folder.0).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), first);
+        std::fs::write(&path, "{}").unwrap();
+        key_pair(&folder.0).unwrap();
+        check_keys(&std::fs::read_to_string(&path).unwrap()).unwrap();
     }
 }

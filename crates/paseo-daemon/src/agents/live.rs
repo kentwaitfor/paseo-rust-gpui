@@ -2,16 +2,18 @@
 //! provider sends.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use paseo_core::agents::{Agent, Answer, Outcome, Request};
 use paseo_core::timeline::{Grouping, History, Item, Metric};
 use tokio::sync::{Mutex, mpsc, watch};
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use super::{AgentError, Message, Queued, When, now};
-use crate::providers::{Event, Handle, What};
+use super::{AgentError, Message, Queued, When, check_folder, in_background, now};
+use crate::adapters::storage::{ReceiptState, Storage, WAITING_LIMIT, WaitingMessage};
+use crate::providers::{Event, Handle, Opened, Opening, Provider, ProviderError, What};
 use crate::updates::{News, Stream, Update, Updates};
 
 /// How long a provider may take to stop a turn. After that the turn counts as over.
@@ -20,51 +22,172 @@ const STOP_LIMIT: Duration = Duration::from_secs(2);
 pub struct Live {
     /// Changes are published while this is locked, so that all listeners see one order.
     pub state: Mutex<State>,
-    pub handle: Box<dyn Handle>,
     /// Told when a turn ends or the agent asks something.
     pub changed: watch::Sender<()>,
     /// Held while a message goes to the provider, so that messages keep their order.
     lane: Mutex<()>,
+    /// `None` if this daemon does not have the provider.
+    provider: Option<Arc<dyn Provider>>,
+    /// The provider's conversation, while it is open.
+    handle: StdMutex<Option<Arc<dyn Handle>>>,
+    storage: Arc<Storage>,
+    saver: StdMutex<Option<JoinHandle<()>>>,
 }
 
 pub struct State {
     pub agent: Agent,
-    pub history: History,
+    /// Read when somebody needs it for the first time.
+    history: Option<History>,
     grouping: Grouping,
-    /// Messages that were accepted, by the id the client gave them.
-    accepted: HashMap<String, Accepted>,
     /// Messages for the next turn.
     queue: Vec<Message>,
+    /// Messages from the queue that are on their way to the provider.
+    leaving: Vec<Message>,
     /// The user stopped the agent, so the queue waits for their next message.
     held: bool,
     /// Requests whose answer is on its way to the provider. The agent no longer shows them.
     answering: HashMap<String, Request>,
+    storage: Arc<Storage>,
+    /// The agent as it has to be saved. `None` after the daemon closed it.
+    saves: Option<watch::Sender<Agent>>,
     updates: Arc<Updates>,
 }
 
-struct Accepted {
-    message: Message,
-    when: When,
-    queued: Option<Queued>,
-}
-
 impl Live {
-    pub fn new(agent: Agent, handle: Box<dyn Handle>, updates: Arc<Updates>) -> Self {
+    pub fn new(
+        agent: Agent,
+        history: Option<History>,
+        provider: Option<Arc<dyn Provider>>,
+        storage: Arc<Storage>,
+        updates: Arc<Updates>,
+    ) -> Self {
+        let (saves, changes) = watch::channel(agent.clone());
+        let saver = tokio::spawn(save(Arc::clone(&storage), changes));
         Self {
             state: Mutex::new(State {
                 agent,
-                history: History::new(Uuid::new_v4().to_string()),
+                history,
                 grouping: Grouping::default(),
-                accepted: HashMap::new(),
                 queue: vec![],
+                leaving: vec![],
                 held: false,
                 answering: HashMap::new(),
+                storage: Arc::clone(&storage),
+                saves: Some(saves),
                 updates,
             }),
-            handle,
             changed: watch::Sender::new(()),
             lane: Mutex::default(),
+            provider,
+            handle: StdMutex::default(),
+            storage,
+            saver: StdMutex::new(Some(saver)),
         }
+    }
+
+    /// Uses an open conversation until it closes.
+    pub fn connect(self: &Arc<Self>, handle: Arc<dyn Handle>, events: mpsc::Receiver<Event>) {
+        *lock(&self.handle) = Some(handle);
+        tokio::spawn(Arc::clone(self).follow(events));
+    }
+
+    fn handle(&self) -> Option<Arc<dyn Handle>> {
+        lock(&self.handle).clone()
+    }
+
+    fn can_steer(&self) -> bool {
+        self.handle().is_some_and(|handle| handle.can_steer())
+    }
+
+    /// The provider's conversation. Opens it again if it is closed. Only called with the lane
+    /// held.
+    async fn open(self: &Arc<Self>) -> Result<Arc<dyn Handle>, AgentError> {
+        if let Some(handle) = self.handle() {
+            return Ok(handle);
+        }
+        let agent = self.state.lock().await.agent.clone();
+        let provider = self
+            .provider
+            .as_ref()
+            .ok_or_else(|| AgentError::NoProvider(agent.provider.clone()))?;
+        check_folder(&agent.cwd).await?;
+        let opening = Opening {
+            cwd: agent.cwd,
+            config: agent.config,
+            resume: Some(agent.session).filter(|session| !session.id.is_empty()),
+        };
+        let Opened {
+            session,
+            events,
+            handle,
+        } = provider.open(opening).await?;
+        let mut state = self.state.lock().await;
+        if state.saves.is_none() {
+            return Err(AgentError::Storage("the daemon is stopping".into()));
+        }
+        state.agent.reopen(session, &now());
+        state.publish_agent();
+        state.agent.ready(&now());
+        state.publish_agent();
+        self.connect(Arc::clone(&handle), events);
+        Ok(handle)
+    }
+
+    /// Ends the provider's conversation and saves the agent for the last time.
+    pub async fn close(&self) {
+        {
+            let mut state = self.state.lock().await;
+            state.flush();
+            state.agent.close();
+            state.publish_agent();
+            state.saves = None;
+        }
+        *lock(&self.handle) = None;
+        let saver = lock(&self.saver).take();
+        if let Some(saver) = saver
+            && let Err(error) = saver.await
+        {
+            tracing::error!(%error, "an agent was not saved");
+        }
+    }
+
+    /// Brings back messages that waited when the daemon stopped.
+    pub async fn restore(
+        self: &Arc<Self>,
+        messages: Vec<WaitingMessage>,
+    ) -> Result<(), AgentError> {
+        let mut state = self.state.lock().await;
+        let id = state.agent.id.clone();
+        state.held = messages.iter().all(|message| message.held);
+        for message in messages {
+            if message.interrupted {
+                let mut entries = state.history()?.entries().iter();
+                let arrived = entries.any(|entry| {
+                    matches!(&entry.item, Item::UserMessage { client_message_id: Some(known), .. }
+                        if *known == message.id)
+                });
+                if arrived {
+                    if let Some(print) = &message.fingerprint {
+                        let completed = ReceiptState::Completed;
+                        self.storage
+                            .receipts
+                            .save(&id, &message.id, print, completed)?;
+                    }
+                    self.storage.waiting.remove(&id, &[&message.id])?;
+                    continue;
+                }
+                self.storage.waiting.deliver(&id, &[&message.id], None)?;
+            }
+            state.queue.push(Message {
+                id: message.id,
+                text: message.text,
+                fingerprint: message.fingerprint,
+            });
+        }
+        if !state.queue.is_empty() && !state.held {
+            self.start_queued_soon();
+        }
+        Ok(())
     }
 
     /// Takes a message. A message that was accepted before is not delivered again.
@@ -78,8 +201,9 @@ impl Live {
         }
         let _lane = self.lane.lock().await;
         let running = {
-            let state = self.state.lock().await;
-            if let Some(known) = state.accepted_before(&message, when)? {
+            let mut state = self.state.lock().await;
+            state.history()?;
+            if let Some(known) = state.accepted_before(&message, self.can_steer())? {
                 return Ok(known);
             }
             state.agent.turn().map(|turn| turn.id.clone())
@@ -87,8 +211,7 @@ impl Live {
         if let Some(turn) = running {
             if when == When::Now && self.steer(&turn, &message).await? {
                 let mut state = self.state.lock().await;
-                state.accept(&message, when, None);
-                state.held = false;
+                state.hold(false);
                 state.flush();
                 state.record(message.item(), Some(&turn));
                 state.publish_agent();
@@ -97,17 +220,38 @@ impl Live {
             }
             self.make_room(&turn).await?;
         }
-        {
-            let mut state = self.state.lock().await;
-            state.accept(&message, when, None);
-            state.held = false;
-        }
         self.start(vec![message]).await?;
         Ok(None)
     }
 
     async fn steer(&self, turn: &str, message: &Message) -> Result<bool, AgentError> {
-        Ok(self.handle.can_steer() && self.handle.steer(turn, &message.text).await?)
+        let Some(handle) = self.handle().filter(|handle| handle.can_steer()) else {
+            return Ok(false);
+        };
+        self.note(message, ReceiptState::Pending).await?;
+        let taken = handle.steer(turn, &message.text).await?;
+        if taken {
+            self.note_completed(message).await;
+        }
+        Ok(taken)
+    }
+
+    /// Remembers how far a message came, if its client can ask for it again.
+    async fn note(&self, message: &Message, at: ReceiptState) -> Result<(), AgentError> {
+        let Some(fingerprint) = message.fingerprint.clone() else {
+            return Ok(());
+        };
+        let agent = self.state.lock().await.agent.id.clone();
+        let (storage, id) = (Arc::clone(&self.storage), message.id.clone());
+        let save = move || storage.receipts.save(&agent, &id, &fingerprint, at);
+        Ok(in_background(save).await?)
+    }
+
+    async fn note_completed(&self, message: &Message) {
+        // The provider has the message, so this is no reason to tell the client that it failed.
+        if let Err(error) = self.note(message, ReceiptState::Completed).await {
+            tracing::error!(%error, "a delivered message was not noted");
+        }
     }
 
     /// Stops the turn for the message that takes its place.
@@ -130,16 +274,27 @@ impl Live {
     async fn queue(self: &Arc<Self>, message: Message) -> Result<Option<Queued>, AgentError> {
         let queued = {
             let mut state = self.state.lock().await;
-            if let Some(known) = state.accepted_before(&message, When::Next)? {
+            let can_steer = self.can_steer();
+            state.history()?;
+            if let Some(known) = state.accepted_before(&message, can_steer)? {
                 return Ok(known);
             }
-            let queued = Queued {
-                message_id: message.id.clone(),
-                guidance: guidance(state.agent.works(), self.handle.can_steer()),
+            let agent = state.agent.id.clone();
+            if state.queue.len() >= WAITING_LIMIT {
+                let limit = WAITING_LIMIT;
+                return Err(AgentError::TooMany { agent, limit });
+            }
+            let saved = WaitingMessage {
+                id: message.id.clone(),
+                text: message.text.clone(),
+                fingerprint: message.fingerprint.clone(),
+                held: false,
+                interrupted: false,
             };
-            state.accept(&message, When::Next, Some(queued.clone()));
+            self.storage.waiting.add(&agent, &saved, &now())?;
+            let queued = state.queued(&message, can_steer);
             state.queue.push(message);
-            state.held = false;
+            state.hold(false);
             queued
         };
         self.start_queued_soon();
@@ -155,31 +310,56 @@ impl Live {
     /// that turn comes back here.
     async fn start_queued(self: Arc<Self>) {
         let _lane = self.lane.lock().await;
-        let messages = {
+        {
             let mut state = self.state.lock().await;
             if state.agent.turn().is_some() {
                 return;
             }
-            if state.held || state.queue.is_empty() {
+            if state.held || state.queue.is_empty() || state.saves.is_none() {
                 state.expect_no_turn();
                 self.changed.send_replace(());
                 return;
             }
-            std::mem::take(&mut state.queue)
+        }
+        if let Err(error) = self.open().await {
+            tracing::warn!(%error, "waiting messages stay until the user's next message");
+            let mut state = self.state.lock().await;
+            state.hold(true);
+            state.expect_no_turn();
+            self.changed.send_replace(());
+            return;
+        }
+        let messages = {
+            let mut state = self.state.lock().await;
+            state.leaving = std::mem::take(&mut state.queue);
+            state.leaving.clone()
         };
-        if let Err(error) = self.start(messages).await {
+        let agent = self.state.lock().await.agent.id.clone();
+        let ids: Vec<_> = messages.iter().map(|message| &*message.id).collect();
+        let waiting = &self.storage.waiting;
+        let sent = match waiting.deliver(&agent, &ids, Some(&now())) {
+            Ok(()) => self.start(messages.clone()).await,
+            Err(error) => Err(error.into()),
+        };
+        if let Err(error) = sent {
             // The agent shows the error, and nobody waits for this answer.
             tracing::warn!(%error, "a queued message was not delivered");
         }
+        if let Err(error) = waiting.remove(&agent, &ids) {
+            tracing::error!(%error, "a delivered message is still in the queue");
+        }
+        self.state.lock().await.leaving.clear();
     }
 
     /// Starts a turn. Only called with the lane held and no turn running.
     async fn start(self: &Arc<Self>, messages: Vec<Message>) -> Result<(), AgentError> {
+        let handle = self.open().await?;
         let turn = Uuid::new_v4().to_string();
         {
             let mut state = self.state.lock().await;
             let at = now();
             state.agent.start(turn.clone(), &at)?;
+            state.hold(false);
             for message in &messages {
                 state.record(message.item(), Some(&turn));
             }
@@ -188,10 +368,19 @@ impl Live {
             state.publish_agent();
         }
         let texts: Vec<_> = messages.iter().map(|message| &*message.text).collect();
-        if let Err(error) = self.handle.prompt(&turn, &texts.join("\n\n")).await {
+        let given = async {
+            for message in &messages {
+                self.note(message, ReceiptState::Pending).await?;
+            }
+            Ok::<_, AgentError>(handle.prompt(&turn, &texts.join("\n\n")).await?)
+        };
+        if let Err(error) = given.await {
             let error_text = error.to_string();
             self.end(&turn, Outcome::Failed { error: error_text }).await;
-            return Err(error.into());
+            return Err(error);
+        }
+        for message in &messages {
+            self.note_completed(message).await;
         }
         Ok(())
     }
@@ -200,7 +389,8 @@ impl Live {
     pub async fn cancel(&self) -> Result<(), AgentError> {
         let turn = {
             let mut state = self.state.lock().await;
-            state.held = !state.queue.is_empty();
+            let waits = !state.queue.is_empty();
+            state.hold(waits);
             state.agent.turn().map(|turn| turn.id.clone())
         };
         match turn {
@@ -211,7 +401,9 @@ impl Live {
 
     async fn stop(&self, turn: &str) -> Result<(), AgentError> {
         let mut changed = self.changed.subscribe();
-        self.handle.interrupt(turn).await?;
+        if let Some(handle) = self.handle() {
+            handle.interrupt(turn).await?;
+        }
         let over = async {
             // `self` keeps the sender, so waiting for a change cannot fail.
             while self.runs(turn).await && changed.changed().await.is_ok() {}
@@ -245,7 +437,10 @@ impl Live {
             state.answering.insert(request.into(), asked);
         }
         // Clients hear about the answer with the provider's own event.
-        let passed = self.handle.answer(request, answer).await;
+        let passed = match self.handle() {
+            Some(handle) => handle.answer(request, answer).await,
+            None => Err(ProviderError("The provider is not running".into())),
+        };
         let mut state = self.state.lock().await;
         let asked = state.answering.remove(request);
         if let (Err(_), Some(asked), Some(_)) = (&passed, asked, state.agent.turn()) {
@@ -298,7 +493,13 @@ impl Live {
     /// A provider that stops in the middle of a turn must not look busy forever.
     async fn closed(&self) {
         let mut state = self.state.lock().await;
-        state.held = true;
+        if state.saves.is_none() {
+            // The daemon closed it.
+            return;
+        }
+        // The next message opens the conversation again.
+        *lock(&self.handle) = None;
+        state.hold(true);
         if let Some(turn) = state.agent.turn().map(|turn| turn.id.clone()) {
             let error = "The provider stopped before it finished".into();
             state.end(&turn, Outcome::Failed { error });
@@ -318,6 +519,22 @@ impl Live {
     }
 }
 
+/// Saves an agent after each change, until the daemon closes it.
+async fn save(storage: Arc<Storage>, mut changes: watch::Receiver<Agent>) {
+    while changes.changed().await.is_ok() {
+        let (storage, agent) = (Arc::clone(&storage), changes.borrow_and_update().clone());
+        let id = agent.id.clone();
+        if let Err(error) = in_background(move || storage.records.save(&agent)).await {
+            tracing::error!(%error, agent = id, "an agent was not saved");
+        }
+    }
+}
+
+fn lock<T>(shared: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
+    // Every change is a single step, so the value is whole after a panic.
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 async fn wait_until(due: Option<Instant>) {
     match due {
         Some(due) => tokio::time::sleep_until(due.into()).await,
@@ -326,28 +543,68 @@ async fn wait_until(due: Option<Instant>) {
 }
 
 impl State {
+    /// The conversation, read from the disk at the first time.
+    pub fn history(&mut self) -> Result<&mut History, AgentError> {
+        let history = match self.history.take() {
+            Some(history) => history,
+            None => {
+                let conversations = &self.storage.conversations;
+                let Agent { id, provider, .. } = &self.agent;
+                match conversations.load(id, provider)? {
+                    Some(history) => history,
+                    None => {
+                        let history = History::new(Uuid::new_v4().to_string());
+                        conversations.create(id, &history.epoch)?;
+                        history
+                    }
+                }
+            }
+        };
+        Ok(self.history.insert(history))
+    }
+
     /// What was said about a message that came before, if it did.
     fn accepted_before(
         &self,
         message: &Message,
-        when: When,
+        can_steer: bool,
     ) -> Result<Option<Option<Queued>>, AgentError> {
-        match self.accepted.get(&message.id) {
-            Some(known) if known.message == *message && known.when == when => {
-                Ok(Some(known.queued.clone()))
-            }
-            Some(_) => Err(AgentError::KeyConflict),
+        let Some(fingerprint) = &message.fingerprint else {
+            return Ok(None);
+        };
+        let mut waiting = self.queue.iter().chain(&self.leaving);
+        if let Some(known) = waiting.find(|known| known.id == message.id) {
+            return if known == message {
+                Ok(Some(Some(self.queued(message, can_steer))))
+            } else {
+                Err(AgentError::KeyConflict)
+            };
+        }
+        match self.storage.receipts.find(&self.agent.id, &message.id)? {
             None => Ok(None),
+            Some(receipt) if receipt.fingerprint != *fingerprint => Err(AgentError::KeyConflict),
+            Some(receipt) if receipt.state == ReceiptState::Pending => Err(AgentError::Unknown),
+            Some(_) => Ok(Some(None)),
         }
     }
 
-    fn accept(&mut self, message: &Message, when: When, queued: Option<Queued>) {
-        let accepted = Accepted {
-            message: message.clone(),
-            when,
-            queued,
-        };
-        self.accepted.insert(message.id.clone(), accepted);
+    fn queued(&self, message: &Message, can_steer: bool) -> Queued {
+        Queued {
+            message_id: message.id.clone(),
+            guidance: guidance(self.agent.works(), can_steer),
+        }
+    }
+
+    fn hold(&mut self, held: bool) {
+        if self.held == held {
+            return;
+        }
+        self.held = held;
+        if !self.queue.is_empty()
+            && let Err(error) = self.storage.waiting.hold(&self.agent.id, held)
+        {
+            tracing::error!(%error, "a stop was not saved");
+        }
     }
 
     fn group(&mut self, item: Item, turn: String) {
@@ -364,10 +621,23 @@ impl State {
 
     fn record(&mut self, item: Item, turn: Option<&str>) {
         let at = now();
-        let seq = self
-            .history
-            .append(&self.agent.provider, item.clone(), turn, &at);
-        let epoch = self.history.epoch.clone();
+        let agent = self.agent.id.clone();
+        let provider = self.agent.provider.clone();
+        let storage = Arc::clone(&self.storage);
+        let history = match self.history() {
+            Ok(history) => history,
+            Err(error) => {
+                tracing::error!(%error, agent, "a row was lost");
+                return;
+            }
+        };
+        let added = history.append(&provider, item.clone(), turn, &at);
+        if let Err(error) = storage.conversations.add(&agent, &added, &item) {
+            // Clients still get the row, so the user sees it until the daemon stops.
+            tracing::error!(%error, agent, "a row was not saved");
+        }
+        let seq = added.seq;
+        let epoch = history.epoch.clone();
         self.publish_news(turn, at, News::Row { item, seq, epoch });
     }
 
@@ -399,7 +669,7 @@ impl State {
                     label: "Model".into(),
                     value: model.into(),
                 }));
-                self.history.set_metrics(turn, metrics.clone());
+                self.set_metrics(turn, metrics.clone());
             }
             Outcome::Failed { error } => {
                 let error = Some(error.trim()).filter(|error| !error.is_empty());
@@ -422,13 +692,30 @@ impl State {
         self.publish_news(Some(turn), at, news);
     }
 
+    fn set_metrics(&mut self, turn: &str, metrics: Vec<Metric>) {
+        let Some(entry) = self
+            .history
+            .as_mut()
+            .and_then(|history| history.set_metrics(turn, metrics))
+        else {
+            return;
+        };
+        if let Err(error) = self.storage.conversations.update(&self.agent.id, entry) {
+            tracing::error!(%error, "the facts of a turn were not saved");
+        }
+    }
+
     fn expect_no_turn(&mut self) {
         if self.agent.expect_no_turn(&now()) {
             self.publish_agent();
         }
     }
 
+    /// Tells clients about the agent and saves it. Changes that come fast are saved together.
     pub fn publish_agent(&self) {
+        if let Some(saves) = &self.saves {
+            saves.send_replace(self.agent.clone());
+        }
         self.updates
             .publish(Update::Agent(Box::new(self.agent.clone())));
     }

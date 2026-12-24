@@ -1,7 +1,9 @@
 //! Opens and lists workspaces, and saves every change before it counts.
 
+use std::collections::HashMap;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 
 use futures_util::future::join_all;
 use paseo_core::workspaces::{Folder, Project, Surroundings, Workspace, WorkspaceKind, Workspaces};
@@ -9,8 +11,9 @@ use tokio::sync::Mutex;
 
 use crate::adapters::git;
 use crate::adapters::registry::Registry;
+use crate::updates::{Update, Updates};
 
-/// Git commands to run at the same time for a list.
+/// Repositories to read at the same time.
 const READS_AT_ONCE: usize = 8;
 
 pub struct Directory {
@@ -18,21 +21,67 @@ pub struct Directory {
     registry: Registry,
     server_id: String,
     user_home: PathBuf,
+    repositories: Arc<Repositories>,
+}
+
+/// What the repository of each workspace, by id, looked like when it was last read.
+struct Repositories {
+    seen: StdMutex<HashMap<String, git::State>>,
+    updates: Arc<Updates>,
+}
+
+/// The workspaces that a client wants to see.
+#[derive(Debug, Clone, Default)]
+pub struct Filter {
+    pub project: Option<String>,
+    pub prefix: String,
+    pub background: bool,
+}
+
+impl Filter {
+    pub fn fits(&self, workspace: &Workspace) -> bool {
+        let project = &self.project;
+        (self.background || !workspace.background)
+            && workspace.workspace_id.starts_with(&self.prefix)
+            && (project.is_none() || workspace.project_id == *project)
+    }
 }
 
 /// A workspace with its project, as they are now.
 pub struct Entry {
     pub workspace: Workspace,
     pub project: Option<Project>,
-    /// Only in lists, and only for repositories.
+    /// Only for repositories that were read since the daemon started.
     pub git: Option<git::State>,
 }
 
-impl Entry {
-    async fn read_git(&mut self) {
-        if self.workspace.kind != WorkspaceKind::Directory {
-            self.git = git::state(&self.workspace.cwd).await;
+impl Repositories {
+    /// Reads a repository, and tells clients if it is not as before.
+    async fn read(&self, workspace: &Workspace) {
+        if workspace.kind == WorkspaceKind::Directory {
+            return;
         }
+        let Some(state) = git::state(&workspace.cwd).await else {
+            return;
+        };
+        let before = self
+            .seen()
+            .insert(workspace.workspace_id.clone(), state.clone());
+        if before.as_ref() != Some(&state) {
+            let id = workspace.workspace_id.clone();
+            self.updates.publish(Update::Workspace(id));
+        }
+    }
+
+    async fn read_all(&self, workspaces: &[Workspace]) {
+        for some in workspaces.chunks(READS_AT_ONCE) {
+            join_all(some.iter().map(|workspace| self.read(workspace))).await;
+        }
+    }
+
+    fn seen(&self) -> std::sync::MutexGuard<'_, HashMap<String, git::State>> {
+        // Every change is a single step, so the map is whole after a panic.
+        self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -45,13 +94,22 @@ pub enum OpenError {
 }
 
 impl Directory {
-    pub fn load(home: &Path, server_id: String, user_home: PathBuf) -> anyhow::Result<Self> {
+    pub fn load(
+        home: &Path,
+        server_id: String,
+        user_home: PathBuf,
+        updates: Arc<Updates>,
+    ) -> anyhow::Result<Self> {
         let registry = Registry::new(home);
         Ok(Self {
             known: Mutex::new(registry.load()?),
             registry,
             server_id,
             user_home,
+            repositories: Arc::new(Repositories {
+                seen: StdMutex::default(),
+                updates,
+            }),
         })
     }
 
@@ -85,50 +143,46 @@ impl Directory {
             tokio::task::block_in_place(|| self.registry.save(&next))?;
             *known = next;
         }
-        let found = known
-            .workspaces
-            .iter()
-            .find(|workspace| workspace.workspace_id == id);
-        found
-            .map(|workspace| entry(&known, workspace))
-            .ok_or(OpenError::NotFound(path))
+        let entry = self.entry(&known, &id).ok_or(OpenError::NotFound(path))?;
+        drop(known);
+        self.repositories.read(&entry.workspace).await;
+        self.repositories.updates.publish(Update::Workspace(id));
+        // The answer has only what is saved, like Paseo's. Lists and updates have the rest.
+        Ok(Entry { git: None, ..entry })
     }
 
-    /// A workspace with its project, as they were last saved.
+    /// A workspace with its project.
     pub async fn find(&self, id: &str) -> Option<Entry> {
-        let known = self.known.lock().await;
-        let found = known
-            .workspaces
-            .iter()
-            .find(|workspace| workspace.workspace_id == id);
-        found.map(|workspace| entry(&known, workspace))
+        self.entry(&*self.known.lock().await, id)
     }
 
-    /// Workspaces that pass `wanted`, the newest first, and how many passed.
-    pub async fn list(
-        &self,
-        background: bool,
-        limit: usize,
-        wanted: impl Fn(&Workspace) -> bool,
-    ) -> (Vec<Entry>, usize) {
-        let (mut entries, total) = {
-            let known = self.known.lock().await;
-            let mut found = known.listed(background);
-            found.retain(|workspace| wanted(workspace));
-            let shown = found
-                .iter()
-                .take(limit)
-                .map(|workspace| entry(&known, workspace));
-            (shown.collect::<Vec<_>>(), found.len())
-        };
-        for some in entries.chunks_mut(READS_AT_ONCE) {
-            let mut reads = Vec::new();
-            for entry in some {
-                reads.push(entry.read_git());
-            }
-            join_all(reads).await;
-        }
+    /// Workspaces that pass the filter, the newest first, and how many passed. Their repositories
+    /// are read afterwards, so that a list never waits for Git.
+    pub async fn list(&self, filter: &Filter, limit: usize) -> (Vec<Entry>, usize) {
+        let known = self.known.lock().await;
+        let mut found = known.listed(filter.background);
+        found.retain(|workspace| filter.fits(workspace));
+        let total = found.len();
+        found.truncate(limit);
+        let entries = found
+            .iter()
+            .filter_map(|workspace| self.entry(&known, &workspace.workspace_id))
+            .collect();
+        let shown: Vec<_> = found.into_iter().cloned().collect();
+        let repositories = Arc::clone(&self.repositories);
+        tokio::spawn(async move { repositories.read_all(&shown).await });
         (entries, total)
+    }
+
+    fn entry(&self, known: &Workspaces, id: &str) -> Option<Entry> {
+        let mut workspaces = known.workspaces.iter();
+        let workspace = workspaces.find(|workspace| workspace.workspace_id == id)?;
+        let project = workspace.project_id.as_deref();
+        Some(Entry {
+            workspace: workspace.clone(),
+            project: project.and_then(|id| known.project(id)).cloned(),
+            git: self.repositories.seen().get(id).cloned(),
+        })
     }
 
     /// Makes `~` and relative paths absolute, and takes out `.` and `..`.
@@ -154,18 +208,6 @@ impl Directory {
     }
 }
 
-fn entry(known: &Workspaces, workspace: &Workspace) -> Entry {
-    let project = workspace
-        .project_id
-        .as_deref()
-        .and_then(|id| known.project(id));
-    Entry {
-        workspace: workspace.clone(),
-        project: project.cloned(),
-        git: None,
-    }
-}
-
 fn real_path(path: &str) -> String {
     let real = std::fs::canonicalize(path);
     real.map_or_else(|_| path.into(), |real| real.to_string_lossy().into_owned())
@@ -174,24 +216,54 @@ fn real_path(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adapters::files::TestFolder;
+
+    fn load(base: &TestFolder) -> (Directory, tokio::sync::mpsc::UnboundedReceiver<Update>) {
+        let updates = Arc::new(Updates::default());
+        let (sender, heard) = tokio::sync::mpsc::unbounded_channel();
+        updates.listen(move |update| sender.send(Update::clone(update)).is_ok());
+        let home = base.0.join("home");
+        let directory = Directory::load(&home, "srv".into(), base.0.clone(), updates);
+        (directory.unwrap(), heard)
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn an_opened_folder_is_still_known_after_a_restart() {
-        let base = std::env::temp_dir().join(format!("paseo-directory-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(base.join("plain")).unwrap();
-        let load = || Directory::load(&base.join("home"), "srv".into(), base.clone()).unwrap();
-        let first = load().open("~/plain/../plain/").await.unwrap();
-        assert!(
-            first.workspace.cwd.ends_with("/plain"),
-            "{}",
-            first.workspace.cwd
-        );
-        let again = load();
-        let (listed, total) = again.list(false, 10, |_| true).await;
+        let base = TestFolder::new();
+        std::fs::create_dir_all(base.0.join("plain")).unwrap();
+        let first = load(&base).0.open("~/plain/../plain/").await.unwrap();
+        let cwd = &first.workspace.cwd;
+        assert!(cwd.ends_with("/plain"), "{cwd}");
+        let (again, _) = load(&base);
+        let all = Filter::default();
+        let (listed, total) = again.list(&all, 10).await;
         assert_eq!((total, &listed[0].workspace), (1, &first.workspace));
-        assert_eq!(again.list(false, 0, |_| true).await.0.len(), 0);
+        assert_eq!(again.list(&all, 0).await.0.len(), 0);
         let missing = again.open("~/missing").await;
         assert!(matches!(missing, Err(OpenError::NotFound(path)) if path.ends_with("/missing")));
-        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_list_does_not_wait_for_git_and_clients_hear_what_it_says() {
+        let base = TestFolder::new();
+        let repo = base.0.join("repo").to_string_lossy().into_owned();
+        let made = std::process::Command::new("git")
+            .args(["init", "--quiet", "--initial-branch", "work", &repo])
+            .status();
+        assert!(made.unwrap().success());
+        let id = load(&base).0.open(&repo).await.unwrap();
+        let id = id.workspace.workspace_id;
+
+        let (again, mut heard) = load(&base);
+        let (listed, _) = again.list(&Filter::default(), 10).await;
+        assert_eq!(listed[0].git, None);
+        assert_eq!(heard.recv().await, Some(Update::Workspace(id.clone())));
+        let git = again.find(&id).await.unwrap().git.unwrap();
+        assert_eq!((git.branch.as_deref(), git.dirty), (Some("work"), false));
+
+        std::fs::write(base.0.join("repo/new"), "").unwrap();
+        again.list(&Filter::default(), 10).await;
+        heard.recv().await.unwrap();
+        assert!(again.find(&id).await.unwrap().git.unwrap().dirty);
     }
 }

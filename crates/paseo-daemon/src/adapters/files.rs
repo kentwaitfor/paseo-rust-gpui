@@ -10,6 +10,25 @@ pub fn private_folder(path: &Path) -> io::Result<()> {
     fs::set_permissions(path, Permissions::from_mode(0o700))
 }
 
+/// Makes the file if it is not there, and closes it to others if it is.
+pub fn private_file(path: &Path) -> io::Result<()> {
+    OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .open(path)?;
+    fs::set_permissions(path, Permissions::from_mode(0o600))
+}
+
+/// The text of a file, or `None` if there is no such file.
+pub fn read_optional(path: &Path) -> io::Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 pub fn write_private(path: &Path, text: &str) -> io::Result<()> {
     // Renaming onto a link would replace the link, so write to the file it points at.
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
@@ -29,4 +48,25 @@ pub fn write_private(path: &Path, text: &str) -> io::Result<()> {
         let _ = fs::remove_file(&draft);
     }
     written
+}
+
+/// A folder that is deleted at the end of a test.
+#[cfg(test)]
+pub struct TestFolder(pub std::path::PathBuf);
+
+#[cfg(test)]
+impl TestFolder {
+    pub fn new() -> Self {
+        let name = format!("paseo-test-{}", uuid::Uuid::new_v4());
+        let path = std::env::temp_dir().join(name);
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestFolder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }

@@ -26,15 +26,8 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
     });
     let session = &agent.session;
     let attention = agent.attention();
-    let metadata = [
-        ("model", session.model.clone().map(Value::String)),
-        ("modeId", session.mode.clone().map(Value::String)),
-        ("cwd", Some(Value::String(agent.cwd.clone()))),
-    ];
-    let metadata = metadata
-        .into_iter()
-        .filter_map(|(name, value)| Some((name.to_owned(), value?)));
     let starting = agent.status() == Status::Initializing;
+    let closed = agent.status() == Status::Closed;
     AgentSnapshotPayload {
         id: agent.id.clone(),
         provider: agent.provider.clone(),
@@ -67,12 +60,18 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
         background_work: None,
         waiting_on: Some(0),
         local_waiting_on: Some(0),
-        active_turn: Some(agent.turn().map(|turn| AgentSnapshotPayloadActiveTurn {
-            turn_id: turn.id.clone(),
-            started_at: Some(turn.started_at.clone()),
-        })),
+        active_turn: (!closed).then(|| {
+            agent.turn().map(|turn| AgentSnapshotPayloadActiveTurn {
+                turn_id: turn.id.clone(),
+                started_at: Some(turn.started_at.clone()),
+            })
+        }),
         next_turn_pending: agent.next_turn().then_some(true),
-        capabilities: capabilities(session.capabilities),
+        capabilities: AgentSnapshotPayloadCapabilities {
+            // Nobody can say this while the provider is closed.
+            supports_session_listing: (!closed).then_some(session.capabilities.session_list),
+            ..capabilities(session.capabilities)
+        },
         // The provider's modes are only known once it is ready.
         current_mode_id: session.mode.clone().filter(|_| !starting),
         available_modes: if starting {
@@ -84,8 +83,12 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
         persistence: Some(Some(ResumeAgentRequestMessageHandle {
             provider: agent.provider.clone(),
             session_id: session.id.clone(),
-            native_handle: None,
-            metadata: Some(metadata.collect()),
+            native_handle: session
+                .native_handle
+                .as_ref()
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            metadata: Some(session.metadata.clone().into_iter().collect()),
         })),
         runtime_info: Some(AgentSnapshotPayloadRuntimeInfo {
             provider: agent.provider.clone(),
@@ -115,8 +118,8 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
             Reason::Permission => AgentSnapshotPayloadAttentionReason::Permission,
         })),
         attention_timestamp: Some(attention.map(|attention| attention.since.clone())),
-        archived_at: Some(None),
-        provider_unavailable: None,
+        archived_at: Some(agent.archived_at.clone()),
+        provider_unavailable: agent.provider_missing.then_some(true),
         internal: None,
         background: None,
     }

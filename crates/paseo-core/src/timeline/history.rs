@@ -57,6 +57,16 @@ pub struct Page<'a> {
     pub has_newer: bool,
 }
 
+/// What a new row did to a conversation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Appended<'a> {
+    pub seq: u64,
+    /// The entry that the row is in now.
+    pub entry: &'a Entry,
+    /// The row became part of an entry that was there before.
+    pub joined: bool,
+}
+
 /// The conversation of one agent.
 #[derive(Debug, Clone, PartialEq)]
 pub struct History {
@@ -75,6 +85,15 @@ impl History {
         }
     }
 
+    /// A conversation that was saved. `next_seq` can be past the last entry.
+    pub fn restore(epoch: String, entries: Vec<Entry>, next_seq: u64) -> Self {
+        Self {
+            epoch,
+            entries,
+            next_seq,
+        }
+    }
+
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }
@@ -84,12 +103,20 @@ impl History {
         self.next_seq
     }
 
-    /// Adds a row and returns its number. Text joins the message right before it, and an update
+    /// Adds a row. Text joins the message right before it, and an update
     /// of a tool call joins the call.
-    pub fn append(&mut self, provider: &str, item: Item, turn: Option<&str>, now: &str) -> u64 {
+    pub fn append(
+        &mut self,
+        provider: &str,
+        item: Item,
+        turn: Option<&str>,
+        now: &str,
+    ) -> Appended<'_> {
         let seq = self.next_seq;
         self.next_seq += 1;
-        if let Some((index, how)) = self.joins(&item, turn, seq) {
+        let joins = self.joins(&item, turn, seq);
+        let index = joins.map_or(self.entries.len(), |(index, _)| index);
+        if let Some((_, how)) = joins {
             let entry = &mut self.entries[index];
             match (&mut entry.item, item) {
                 (Item::ToolCall(call), Item::ToolCall(later)) => call.update(later),
@@ -123,12 +150,16 @@ impl History {
                 collapsed: vec![],
             });
         }
-        seq
+        Appended {
+            seq,
+            entry: &self.entries[index],
+            joined: joins.is_some(),
+        }
     }
 
     /// Puts a turn's facts on its last message from the agent. Without one, they go on its last row
-    /// that is not the user's.
-    pub fn set_metrics(&mut self, turn: &str, metrics: Vec<Metric>) {
+    /// that is not the user's. Returns the entry that has them now.
+    pub fn set_metrics(&mut self, turn: &str, metrics: Vec<Metric>) -> Option<&Entry> {
         let mut footer = None;
         for entry in self.entries.iter_mut().rev() {
             if entry.turn_id.as_deref() != Some(turn) {
@@ -144,9 +175,9 @@ impl History {
                 _ => {}
             }
         }
-        if let Some(entry) = footer {
-            entry.turn_metrics = Some(metrics);
-        }
+        let entry = footer?;
+        entry.turn_metrics = Some(metrics);
+        Some(entry)
     }
 
     /// The text of the agent's last message.

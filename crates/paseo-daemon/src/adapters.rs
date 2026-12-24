@@ -6,3 +6,4 @@ pub mod identity;
 pub mod machine;
 pub mod mock;
 pub mod registry;
+pub mod storage;

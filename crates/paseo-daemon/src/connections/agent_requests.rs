@@ -10,10 +10,10 @@ use paseo_protocol::{
     AgentCreationUpdate, AgentPermissionResolvedMessage, AgentPermissionResolvedMessagePayload,
     AgentPermissionResponseMessage, AgentTimelineCursor, CancelAgentRequestMessage,
     CancelAgentResponseMessage, CancelAgentResponseMessagePayload, CreationSnapshot,
-    CreationSnapshotFailedStage, CreationSnapshotKind, CreationSnapshotPhase,
-    FetchAgentRequestMessage, FetchAgentResponseMessage, FetchAgentResponseMessagePayload,
-    FetchAgentTimelineRequestMessage, FetchAgentTimelineRequestMessageDirection as Asked,
-    FetchAgentTimelineResponseMessage, FetchAgentTimelineResponseMessagePayload,
+    CreationSnapshotPhase, FetchAgentRequestMessage, FetchAgentResponseMessage,
+    FetchAgentResponseMessagePayload, FetchAgentTimelineRequestMessage,
+    FetchAgentTimelineRequestMessageDirection as Asked, FetchAgentTimelineResponseMessage,
+    FetchAgentTimelineResponseMessagePayload,
     FetchAgentTimelineResponseMessagePayloadDirection as Direction,
     FetchAgentTimelineResponseMessagePayloadProjection,
     FetchAgentTimelineResponseMessagePayloadWindow, FetchAgentsRequestMessage,
@@ -26,10 +26,11 @@ use paseo_protocol::{
 };
 use serde_json::Value;
 
+use super::creations::Order;
 use super::describe_agent;
 use super::outbox::{Outbox, placement};
 use super::{Daemon, describe_agent as describe};
-use crate::agents::{Order, Step, When, failure};
+use crate::agents::{When, failure};
 
 /// Entries in a page when the client does not say.
 const PAGE: usize = 200;
@@ -78,7 +79,10 @@ pub async fn list(
             "archive agents",
         ),
     ])?;
-    let mut agents = daemon.agents.all().await;
+    let mut agents = {
+        let archived = filter.and_then(|filter| filter.include_archived);
+        daemon.agents.all(archived == Some(true)).await
+    };
     if let Some(filter) = filter {
         agents.retain(|agent| wanted(filter, agent));
     }
@@ -205,58 +209,24 @@ pub async fn create(
     ])?;
     let request_id = request.request_id.clone();
     let follow = request.subscribe == Some(true);
-    let progress = Progress {
-        key: request
-            .idempotency_key
-            .clone()
-            .unwrap_or_else(|| request_id.clone()),
-        workspace_id: request.workspace_id.clone(),
-    };
-    let order = order(&request, progress.key.clone());
-    let created_id = std::sync::OnceLock::new();
-    let step = |step: Step| -> BoxFuture<'_, ()> {
-        let snapshot = match step {
-            Step::Accepted { agent_id } => {
-                let _ = created_id.set(agent_id.clone());
-                progress.at(CreationSnapshotPhase::Accepted, agent_id, None)
-            }
-            Step::Ready(agent) => progress.at(
-                CreationSnapshotPhase::AgentReady,
-                agent.id.clone(),
-                Some(&agent),
-            ),
-        };
+    let key = request.idempotency_key.clone();
+    let order = order(&request, key.unwrap_or_else(|| request_id.clone()));
+    let tell = |snapshot: CreationSnapshot| -> BoxFuture<'_, ()> {
         Box::pin(async move {
             if follow {
                 outbox.send(update(snapshot)).await;
             }
         })
     };
-    let created = daemon.agents.create(order, &step).await;
+    let created = daemon.creations.create(&daemon.agents, order, &tell).await;
     let (agent, error, creation) = match created {
-        Ok(agent) => {
-            let done = progress.at(
-                CreationSnapshotPhase::Completed,
-                agent.id.clone(),
-                Some(&agent),
-            );
-            (Some(describe::agent(&agent)), None, Some(done))
+        Ok(at) if at.phase == CreationSnapshotPhase::Completed => {
+            (at.agent.clone(), None, Some(at))
         }
-        Err(error) => {
-            // Without an id the request was turned down before anything was created.
-            let failed = created_id.get().cloned().map(|id| {
-                let mut failed = progress.at(CreationSnapshotPhase::Failed, id, None);
-                failed.error = Some(error.to_string());
-                failed.failed_stage = Some(CreationSnapshotFailedStage::Agent);
-                failed.outcome_unknown = Some(false);
-                failed
-            });
-            (None, Some(error.to_string()), failed)
-        }
+        Ok(at) => (None, at.error.clone(), Some(at)),
+        // The request was turned down before anything was tried.
+        Err(error) => (None, Some(error.to_string()), None),
     };
-    if let Some(creation) = creation.clone().filter(|_| follow) {
-        outbox.send(update(creation)).await;
-    }
     Ok(SessionOutboundMessage::AgentCreateResponse(Box::new(
         AgentCreateResponse {
             r#type: Default::default(),
@@ -313,40 +283,6 @@ fn order(request: &AgentCreateRequest, key: String) -> Order {
                     .map(|options| options.into_iter().collect()),
             },
         },
-    }
-}
-
-struct Progress {
-    key: String,
-    workspace_id: Option<String>,
-}
-
-impl Progress {
-    fn at(
-        &self,
-        phase: CreationSnapshotPhase,
-        id: String,
-        agent: Option<&Agent>,
-    ) -> CreationSnapshot {
-        CreationSnapshot {
-            kind: CreationSnapshotKind::Agent,
-            idempotency_key: self.key.clone(),
-            revision: match phase {
-                CreationSnapshotPhase::Accepted => 0,
-                CreationSnapshotPhase::Completed => 2,
-                _ => 1,
-            },
-            phase,
-            workspace_id: self.workspace_id.clone(),
-            agent_id: Some(id),
-            workspace: None,
-            agent: agent.map(describe::agent),
-            error: None,
-            setup_skipped_reason: None,
-            error_code: None,
-            failed_stage: None,
-            outcome_unknown: None,
-        }
     }
 }
 

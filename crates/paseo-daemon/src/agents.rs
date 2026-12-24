@@ -1,7 +1,7 @@
 //! Creates agents, gives them messages, and keeps what they answer.
 //!
-//! Agents are kept in memory only. Saving them is the next step, so they do not outlive the
-//! daemon yet.
+//! Every row of a conversation is saved before clients hear about it. After a restart the agents
+//! are there again, but their providers only start with the next message.
 
 mod live;
 
@@ -9,15 +9,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::future::BoxFuture;
+use futures_util::future::{BoxFuture, join_all};
 use paseo_core::agents::{Agent, Answer, Busy, Plan, Status};
-use paseo_core::timeline::{Entry, Item, Part};
-use serde_json::Value;
-use tokio::sync::{Mutex, OnceCell, RwLock};
+use paseo_core::timeline::{Entry, History, Item, Part};
+use serde_json::json;
+use tokio::sync::RwLock;
 use uuid::Uuid;
 
 use self::live::Live;
-use crate::providers::{Opened, Provider, ProviderError};
+use crate::adapters::storage::{Storage, digest};
+use crate::providers::{Opened, Opening, Provider, ProviderError};
 use crate::updates::{Update, Updates};
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -37,39 +38,36 @@ pub enum AgentError {
     NoRequest(String),
     #[error("A response to this permission request is already being submitted")]
     AlreadyAnswered,
+    /// The daemon stopped while a provider was given this message.
+    #[error("agent_request_outcome_unknown")]
+    Unknown,
+    #[error("Agent {agent} already has {limit} queued messages")]
+    TooMany { agent: String, limit: usize },
+    #[error("Agent data cannot be read or saved: {0}")]
+    Storage(String),
     #[error("{0}")]
     Busy(#[from] Busy),
     #[error("{0}")]
     Provider(#[from] ProviderError),
 }
 
+impl From<rusqlite::Error> for AgentError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Storage(error.to_string())
+    }
+}
+
+impl From<std::io::Error> for AgentError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Storage(error.to_string())
+    }
+}
+
 pub struct Agents {
-    providers: HashMap<&'static str, Box<dyn Provider>>,
+    providers: HashMap<&'static str, Arc<dyn Provider>>,
     live: RwLock<HashMap<String, Arc<Live>>>,
-    /// Creations by key, so that a client that asks again gets the same agent.
-    creations: Mutex<HashMap<String, Arc<Creation>>>,
+    storage: Arc<Storage>,
     updates: Arc<Updates>,
-}
-
-struct Creation {
-    request: Value,
-    agent_id: String,
-    done: OnceCell<Agent>,
-}
-
-/// An agent that is asked for. `key` stays the same when a client asks again.
-pub struct Order {
-    pub key: String,
-    /// The request as it came, to recognise another request with the same key.
-    pub request: Value,
-    /// Without an id in the plan, the daemon chooses one.
-    pub plan: Plan,
-}
-
-/// Steps of a creation that a client can follow.
-pub enum Step {
-    Accepted { agent_id: String },
-    Ready(Box<Agent>),
 }
 
 /// When a message reaches an agent that is in the middle of a turn. Without a turn, each of them
@@ -84,6 +82,17 @@ pub enum When {
     Next,
 }
 
+impl When {
+    /// The protocol's name, which is part of a message's fingerprint.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Now => "steer",
+            Self::Instead => "interrupt",
+            Self::Next => "queue",
+        }
+    }
+}
+
 /// What a client hears about a message that waits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Queued {
@@ -94,14 +103,15 @@ pub struct Queued {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Message {
     id: String,
-    /// Whether the client chose the id. Otherwise the conversation does not show it.
-    named: bool,
     text: String,
+    /// Tells a repeated request from another one with the same id. Without an id from the client
+    /// there is none, and the conversation does not show the id.
+    fingerprint: Option<String>,
 }
 
 impl Message {
     fn item(&self) -> Item {
-        let id = self.named.then(|| self.id.clone());
+        let id = self.fingerprint.is_some().then(|| self.id.clone());
         Item::UserMessage {
             text: self.text.clone(),
             message_id: id.clone(),
@@ -110,8 +120,8 @@ impl Message {
     }
 }
 
-/// Hears about the steps of a creation, one after the other.
-pub type Follow<'a> = dyn Fn(Step) -> BoxFuture<'a, ()> + Send + Sync + 'a;
+/// Hears about a new agent before its creation ends.
+pub type Follow<'a> = dyn Fn(Agent) -> BoxFuture<'a, ()> + Send + Sync + 'a;
 
 /// A part of a conversation, and the agent at that moment.
 pub struct Reading {
@@ -137,54 +147,50 @@ pub struct Finish {
 }
 
 impl Agents {
-    pub fn new(
-        providers: impl IntoIterator<Item = (&'static str, Box<dyn Provider>)>,
+    /// Brings back the saved agents. Messages that waited are delivered now, unless the user had
+    /// stopped their agent.
+    pub async fn load(
+        providers: impl IntoIterator<Item = (&'static str, Arc<dyn Provider>)>,
+        storage: Storage,
         updates: Arc<Updates>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, AgentError> {
+        let agents = Self {
             providers: providers.into_iter().collect(),
             live: RwLock::default(),
-            creations: Mutex::default(),
+            storage: Arc::new(storage),
             updates,
+        };
+        let mut waiting = agents.storage.waiting.all()?;
+        for mut agent in agents.storage.records.load()? {
+            let provider = agents.providers.get(agent.provider.as_str()).cloned();
+            agent.provider_missing = provider.is_none();
+            let id = agent.id.clone();
+            let live = agents.watch(agent, None, provider);
+            if let Some(messages) = waiting.remove(&id) {
+                live.restore(messages).await?;
+            }
+            agents.live.write().await.insert(id, live);
         }
+        Ok(agents)
     }
 
-    /// Creates an agent, once for each key. `follow` hears about the steps in order.
-    pub async fn create(&self, order: Order, follow: &Follow<'_>) -> Result<Agent, AgentError> {
-        let Order {
-            key,
-            request,
-            mut plan,
-        } = order;
-        let creation = {
-            let mut creations = self.creations.lock().await;
-            let known = creations.entry(key).or_insert_with(|| {
-                let chosen = Some(plan.id.clone()).filter(|id| !id.is_empty());
-                Arc::new(Creation {
-                    request: request.clone(),
-                    agent_id: chosen.unwrap_or_else(|| Uuid::new_v4().to_string()),
-                    done: OnceCell::new(),
-                })
-            });
-            if known.request != request {
-                return Err(AgentError::KeyConflict);
-            }
-            Arc::clone(known)
-        };
-        plan.id.clone_from(&creation.agent_id);
-        follow(Step::Accepted {
-            agent_id: creation.agent_id.clone(),
-        })
-        .await;
-        let open = async {
-            let live = self.open(plan).await?;
-            let agent = live.state.lock().await.agent.clone();
-            follow(Step::Ready(Box::new(agent.clone()))).await;
-            self.updates.publish(Update::Agent(Box::new(agent.clone())));
-            Ok::<_, AgentError>(agent)
-        };
-        // A failed creation leaves the cell empty, so that the next request tries again.
-        creation.done.get_or_try_init(|| open).await.cloned()
+    fn watch(
+        &self,
+        agent: Agent,
+        history: Option<History>,
+        provider: Option<Arc<dyn Provider>>,
+    ) -> Arc<Live> {
+        let (storage, updates) = (Arc::clone(&self.storage), Arc::clone(&self.updates));
+        Arc::new(Live::new(agent, history, provider, storage, updates))
+    }
+
+    /// Creates an agent. `ready` hears about it before others do.
+    pub async fn create(&self, plan: Plan, ready: &Follow<'_>) -> Result<Agent, AgentError> {
+        let live = self.open(plan).await?;
+        let agent = live.state.lock().await.agent.clone();
+        ready(agent.clone()).await;
+        self.updates.publish(Update::Agent(Box::new(agent.clone())));
+        Ok(agent)
     }
 
     async fn open(&self, plan: Plan) -> Result<Arc<Live>, AgentError> {
@@ -192,30 +198,43 @@ impl Agents {
             .providers
             .get(plan.provider.as_str())
             .ok_or_else(|| AgentError::NoProvider(plan.provider.clone()))?;
-        let folder = tokio::fs::metadata(&plan.cwd).await;
-        if !folder.is_ok_and(|found| found.is_dir()) {
-            return Err(AgentError::NoFolder(plan.cwd));
-        }
+        check_folder(&plan.cwd).await?;
         if self.live.read().await.contains_key(&plan.id) {
             return Err(AgentError::TakenId);
         }
+        let opening = Opening {
+            cwd: plan.cwd.clone(),
+            config: plan.config.clone(),
+            resume: None,
+        };
         let Opened {
             session,
             events,
             handle,
-        } = provider.open(plan.cwd.clone(), plan.config.clone()).await?;
-        let agent = Agent::new(plan, session, &now());
+        } = provider.open(opening).await?;
+        let mut agent = Agent::new(plan, session, &now());
         let id = agent.id.clone();
-        let live = Arc::new(Live::new(agent, handle, Arc::clone(&self.updates)));
+        let history = History::new(Uuid::new_v4().to_string());
+        self.storage.conversations.create(&id, &history.epoch)?;
+        let (storage, first) = (Arc::clone(&self.storage), agent.clone());
+        in_background(move || storage.records.save(&first)).await?;
+        self.updates.publish(Update::Agent(Box::new(agent.clone())));
+        agent.ready(&now());
+        let live = self.watch(agent, Some(history), Some(Arc::clone(provider)));
+        live.connect(handle, events);
+        live.state.lock().await.publish_agent();
         self.live.write().await.insert(id, Arc::clone(&live));
-        {
-            let mut state = live.state.lock().await;
-            state.publish_agent();
-            state.agent.ready(&now());
-            state.publish_agent();
-        }
-        tokio::spawn(Arc::clone(&live).follow(events));
         Ok(live)
+    }
+
+    pub async fn exists(&self, id: &str) -> bool {
+        self.live.read().await.contains_key(id)
+    }
+
+    /// Ends every provider and saves the agents. Nothing they do afterwards counts.
+    pub async fn close(&self) {
+        let live: Vec<_> = self.live.read().await.values().cloned().collect();
+        join_all(live.iter().map(|live| live.close())).await;
     }
 
     /// Takes a message, once for each message id. `Some` if it waits for the next turn.
@@ -228,8 +247,9 @@ impl Agents {
     ) -> Result<Option<Queued>, AgentError> {
         let message = Message {
             id: message.map_or_else(|| Uuid::new_v4().to_string(), str::to_owned),
-            named: message.is_some(),
             text: text.into(),
+            fingerprint: message
+                .map(|_| digest(&json!({ "prompt": text, "activeTurnBehavior": when.name() }))),
         };
         self.find(id).await?.send(message, when).await
     }
@@ -259,10 +279,10 @@ impl Agents {
                 false
             }
         };
-        let state = live.state.lock().await;
+        let mut state = live.state.lock().await;
         Ok(Finish {
             agent: state.agent.clone(),
-            last_message: state.history.last_message().map(str::to_owned),
+            last_message: state.history()?.last_message().map(str::to_owned),
             timed_out,
         })
     }
@@ -271,13 +291,14 @@ impl Agents {
         Ok(self.find(id).await?.state.lock().await.agent.clone())
     }
 
-    /// Every agent, the last changed first.
-    pub async fn all(&self) -> Vec<Agent> {
+    /// Every agent that is not hidden, the last changed first.
+    pub async fn all(&self, archived: bool) -> Vec<Agent> {
         let live: Vec<_> = self.live.read().await.values().cloned().collect();
         let mut agents = Vec::with_capacity(live.len());
         for live in live {
             agents.push(live.state.lock().await.agent.clone());
         }
+        agents.retain(|agent| !agent.hidden && (archived || agent.archived_at.is_none()));
         agents.sort_by(|a, b| (&b.updated_at, &a.id).cmp(&(&a.updated_at, &b.id)));
         agents
     }
@@ -291,13 +312,14 @@ impl Agents {
         limit: usize,
     ) -> Result<Reading, AgentError> {
         let live = self.find(id).await?;
-        let state = live.state.lock().await;
-        let history = &state.history;
+        let mut state = live.state.lock().await;
+        let agent = state.agent.clone();
+        let history = state.history()?;
         let stale = epoch.is_some_and(|epoch| epoch != history.epoch);
         let gap = !stale && matches!(part, Part::After(seq) if seq >= history.next_seq());
         let page = history.page(if stale || gap { Part::Latest } else { part }, limit);
         Ok(Reading {
-            agent: state.agent.clone(),
+            agent,
             epoch: history.epoch.clone(),
             next_seq: history.next_seq(),
             stale,
@@ -314,6 +336,24 @@ impl Agents {
         let live = self.live.read().await.get(id).cloned();
         live.ok_or_else(|| AgentError::NotFound(id.into()))
     }
+}
+
+async fn check_folder(path: &str) -> Result<(), AgentError> {
+    let folder = tokio::fs::metadata(path).await;
+    if folder.is_ok_and(|found| found.is_dir()) {
+        Ok(())
+    } else {
+        Err(AgentError::NoFolder(path.into()))
+    }
+}
+
+/// Runs work that waits for the disk.
+async fn in_background<T: Send + 'static>(
+    work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> std::io::Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|error| Err(std::io::Error::other(error)))
 }
 
 fn busy(agent: &Agent) -> bool {
@@ -339,11 +379,12 @@ fn now() -> String {
 mod tests {
     use std::sync::Mutex as StdMutex;
 
-    use paseo_core::agents::{Capabilities, Config, Outcome, Session};
+    use paseo_core::agents::{Outcome, Session};
 
     use tokio::sync::mpsc;
 
     use super::*;
+    use crate::adapters::files::TestFolder;
     use crate::providers::{Event, Handle, What};
 
     /// Answers "stop" by closing, "no" with an error, "work" only when it is interrupted, "deaf"
@@ -352,17 +393,13 @@ mod tests {
     struct FakeHandle(StdMutex<Option<mpsc::Sender<Event>>>, StdMutex<String>);
 
     impl Provider for Fake {
-        fn open(&self, _: String, _: Config) -> BoxFuture<'_, Result<Opened, ProviderError>> {
+        fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
             let (sender, events) = mpsc::channel(8);
-            let session = Session {
-                id: "s".into(),
-                model: None,
-                mode: None,
-                modes: vec![],
-                capabilities: Capabilities::default(),
-                usage_scope: None,
-            };
-            let handle = Box::new(FakeHandle(StdMutex::new(Some(sender)), StdMutex::default()));
+            let session = opening.resume.unwrap_or_else(|| Session {
+                id: Uuid::new_v4().to_string(),
+                ..Session::default()
+            });
+            let handle = Arc::new(FakeHandle(StdMutex::new(Some(sender)), StdMutex::default()));
             Box::pin(async {
                 Ok(Opened {
                     session,
@@ -451,46 +488,144 @@ mod tests {
         }
     }
 
-    fn agents() -> Agents {
-        let fake: Box<dyn Provider> = Box::new(Fake);
-        Agents::new([("fake", fake)], Arc::default())
+    /// Agents in a folder of their own, which goes away with them.
+    struct Test(Agents, TestFolder);
+
+    impl std::ops::Deref for Test {
+        type Target = Agents;
+        fn deref(&self) -> &Agents {
+            &self.0
+        }
     }
 
-    fn order(key: &str, provider: &str) -> Order {
+    async fn load(folder: &TestFolder) -> Agents {
+        let fake: Arc<dyn Provider> = Arc::new(Fake);
+        let storage = Storage::open(&folder.0).unwrap();
+        Agents::load([("fake", fake)], storage, Arc::default())
+            .await
+            .unwrap()
+    }
+
+    async fn agents() -> Test {
+        let folder = TestFolder::new();
+        Test(load(&folder).await, folder)
+    }
+
+    impl Test {
+        async fn restart(self) -> Self {
+            let Self(agents, folder) = self;
+            agents.close().await;
+            drop(agents);
+            Self(load(&folder).await, folder)
+        }
+    }
+
+    async fn create(agents: &Agents, id: &str, provider: &str) -> Result<Agent, AgentError> {
         let plan = Plan {
+            id: id.into(),
             provider: provider.into(),
             cwd: "/".into(),
             ..Plan::default()
         };
-        Order {
-            key: key.into(),
-            request: provider.into(),
-            plan,
-        }
-    }
-
-    async fn create(agents: &Agents, key: &str, provider: &str) -> Result<Agent, AgentError> {
-        agents
-            .create(order(key, provider), &|_| Box::pin(async {}))
-            .await
+        agents.create(plan, &|_| Box::pin(async {})).await
     }
 
     #[tokio::test]
-    async fn asking_twice_with_one_key_makes_one_agent() {
-        let agents = agents();
-        let (first, second) =
-            tokio::join!(create(&agents, "k", "fake"), create(&agents, "k", "fake"));
-        assert_eq!(first.unwrap().id, second.unwrap().id);
-        assert_eq!(agents.all().await.len(), 1);
-        let other = create(&agents, "k", "other").await;
-        assert!(matches!(other, Err(AgentError::KeyConflict)));
+    async fn an_id_belongs_to_one_agent() {
+        let agents = agents().await;
+        create(&agents, "k", "fake").await.unwrap();
+        let again = create(&agents, "k", "fake").await;
+        assert!(matches!(again, Err(AgentError::TakenId)));
         let unknown = create(&agents, "k2", "other").await;
         assert!(matches!(unknown, Err(AgentError::NoProvider(_))));
+        assert_eq!(agents.all(true).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn after_a_restart_the_same_conversation_goes_on() {
+        let agents = agents().await;
+        let first = create(&agents, "k", "fake").await.unwrap();
+        agents
+            .send("k", "hi", Some("m1"), When::Instead)
+            .await
+            .unwrap();
+        agents.finish("k", None).await.unwrap();
+        let before = agents.read("k", Part::Latest, None, 0).await.unwrap();
+
+        let agents = agents.restart().await;
+        let closed = agents.get("k").await.unwrap();
+        assert_eq!(closed.status(), Status::Closed);
+        assert_eq!(closed.attention(), before.agent.attention());
+        let after = agents.read("k", Part::Latest, None, 0).await.unwrap();
+        assert_eq!((after.epoch, after.entries), (before.epoch, before.entries));
+
+        // The message was delivered before the restart, so asking again does nothing.
+        agents
+            .send("k", "hi", Some("m1"), When::Instead)
+            .await
+            .unwrap();
+        assert_eq!(agents.get("k").await.unwrap().status(), Status::Closed);
+        agents
+            .send("k", "more", Some("m2"), When::Instead)
+            .await
+            .unwrap();
+        let agent = agents.finish("k", None).await.unwrap().agent;
+        assert_eq!(agent.session.id, first.session.id);
+        assert_eq!(texts(&agents, "k").await, ["> hi", "hi", "> more", "more"]);
+    }
+
+    #[tokio::test]
+    async fn messages_that_wait_outlive_a_restart_and_a_stop_still_holds_them() {
+        let agents = agents().await;
+        for id in ["runs", "stopped"] {
+            create(&agents, id, "fake").await.unwrap();
+            agents.send(id, "work", None, When::Instead).await.unwrap();
+            agents
+                .send(id, "later", Some("m"), When::Next)
+                .await
+                .unwrap();
+        }
+        agents.cancel("stopped").await.unwrap();
+
+        let agents = agents.restart().await;
+        while agents
+            .finish("runs", None)
+            .await
+            .unwrap()
+            .last_message
+            .is_none()
+        {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(texts(&agents, "runs").await, ["> work", "> later", "later"]);
+        assert_eq!(texts(&agents, "stopped").await, ["> work"]);
+        agents
+            .send("stopped", "go", None, When::Instead)
+            .await
+            .unwrap();
+        agents.finish("stopped", None).await.unwrap();
+        let want = ["> work", "> go", "go", "> later", "later"];
+        assert_eq!(texts(&agents, "stopped").await, want);
+        // The queue is cleared after the turn may already be over.
+        while !agents.storage.waiting.all().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_is_not_repeated_when_nobody_knows_if_it_arrived() {
+        let agents = agents().await;
+        create(&agents, "k", "fake").await.unwrap();
+        let refused = agents.send("k", "no", Some("m"), When::Instead).await;
+        assert!(matches!(refused, Err(AgentError::Provider(_))));
+        let again = agents.restart().await;
+        let again = again.send("k", "no", Some("m"), When::Instead).await;
+        assert!(matches!(again, Err(AgentError::Unknown)));
     }
 
     #[tokio::test]
     async fn a_message_sent_again_is_not_delivered_again() {
-        let agents = agents();
+        let agents = agents().await;
         let id = create(&agents, "k", "fake").await.unwrap().id;
         for _ in 0..2 {
             agents
@@ -515,7 +650,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_provider_that_refuses_or_stops_leaves_the_agent_failed_and_not_busy() {
-        let agents = agents();
+        let agents = agents().await;
         let id = create(&agents, "k", "fake").await.unwrap().id;
         assert!(agents.send(&id, "no", None, When::Instead).await.is_err());
         let agent = agents.finish(&id, None).await.unwrap().agent;
@@ -528,7 +663,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_reader_with_an_old_or_impossible_place_gets_the_latest_part() {
-        let agents = agents();
+        let agents = agents().await;
         let id = create(&agents, "k", "fake").await.unwrap().id;
         agents.send(&id, "hi", None, When::Instead).await.unwrap();
         agents.finish(&id, None).await.unwrap();
@@ -558,7 +693,7 @@ mod tests {
 
     #[tokio::test]
     async fn queued_messages_share_the_next_turn() {
-        let agents = agents();
+        let agents = agents().await;
         let id = create(&agents, "k", "fake").await.unwrap().id;
         agents.send(&id, "work", None, When::Instead).await.unwrap();
         for text in ["a", "b"] {
@@ -578,7 +713,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_stop_holds_the_queue_until_the_next_message() {
-        let agents = agents();
+        let agents = agents().await;
         let id = create(&agents, "k", "fake").await.unwrap().id;
         agents.send(&id, "work", None, When::Instead).await.unwrap();
         agents.send(&id, "later", None, When::Next).await.unwrap();
@@ -594,7 +729,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_message_joins_the_turn_or_replaces_it() {
-        let agents = agents();
+        let agents = agents().await;
         let id = create(&agents, "k", "fake").await.unwrap().id;
         agents.send(&id, "work", None, When::Now).await.unwrap();
         agents.send(&id, "also", None, When::Now).await.unwrap();
@@ -607,7 +742,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_provider_that_ignores_a_stop_does_not_keep_the_agent_busy() {
-        let agents = agents();
+        let agents = agents().await;
         let id = create(&agents, "k", "fake").await.unwrap().id;
         agents.send(&id, "deaf", None, When::Instead).await.unwrap();
         agents.cancel(&id).await.unwrap();
