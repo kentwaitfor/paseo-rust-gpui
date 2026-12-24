@@ -12,7 +12,8 @@ use crate::agent_keys::{AgentKey, AgentKeys, Holder};
 use crate::agent_tools::{Rules, are_served};
 use crate::agents::Providers;
 use crate::providers::{
-    Changed, Handle, Levels, Opened, Opening, Past, Provider, ProviderError, Search,
+    Changed, Extent, Handle, Levels, Opened, Opening, Past, Provider, ProviderError, Rewound,
+    Search,
 };
 
 /// The name that agents know the daemon's tools by.
@@ -203,10 +204,96 @@ impl Handle for Holding {
         self.handle.aside(text)
     }
 
+    fn rewind<'a>(
+        &'a self,
+        message: &'a str,
+        extent: Extent,
+    ) -> BoxFuture<'a, Result<Rewound, ProviderError>> {
+        self.handle.rewind(message, extent)
+    }
+
+    fn messages(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>> {
+        self.handle.messages()
+    }
+
     fn close(&self) -> BoxFuture<'_, ()> {
         // Taking it out is one step, so it is whole after a panic.
         let mut key = self.key.lock().unwrap_or_else(PoisonError::into_inner);
         drop(key.take());
         self.handle.close()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Names what it was asked to go back to.
+    struct Inner;
+
+    impl Handle for Inner {
+        fn prompt<'a>(
+            &'a self,
+            _turn: &'a str,
+            _prompt: &'a Prompt,
+        ) -> BoxFuture<'a, Result<(), ProviderError>> {
+            unreachable!()
+        }
+
+        fn can_steer(&self) -> bool {
+            false
+        }
+
+        fn steer<'a>(
+            &'a self,
+            _turn: &'a str,
+            _prompt: &'a Prompt,
+        ) -> BoxFuture<'a, Result<bool, ProviderError>> {
+            unreachable!()
+        }
+
+        fn interrupt<'a>(&'a self, _turn: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
+            unreachable!()
+        }
+
+        fn answer<'a>(
+            &'a self,
+            _request: &'a str,
+            _answer: &'a Answer,
+        ) -> BoxFuture<'a, Result<(), ProviderError>> {
+            unreachable!()
+        }
+
+        fn change<'a>(
+            &'a self,
+            _change: &'a Change,
+        ) -> BoxFuture<'a, Result<Changed, ProviderError>> {
+            unreachable!()
+        }
+
+        fn rewind<'a>(
+            &'a self,
+            message: &'a str,
+            _extent: Extent,
+        ) -> BoxFuture<'a, Result<Rewound, ProviderError>> {
+            Box::pin(async move { Err(ProviderError(format!("asked for {message}"))) })
+        }
+
+        fn messages(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>> {
+            Box::pin(async { Ok(vec!["m1".into()]) })
+        }
+    }
+
+    #[tokio::test]
+    async fn an_agent_with_the_tools_can_go_back() {
+        let holding = Holding {
+            handle: Arc::new(Inner),
+            key: Mutex::new(None),
+        };
+        assert_eq!(holding.messages().await.unwrap(), ["m1"]);
+        let Err(error) = holding.rewind("m1", Extent::Conversation).await else {
+            panic!("the inner conversation was not asked");
+        };
+        assert_eq!(error.0, "asked for m1");
     }
 }
