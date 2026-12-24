@@ -1,4 +1,4 @@
-//! The user's own instructions for every agent. Claude Code records them with the first message
+//! The user's own instructions for an agent. Claude Code records them with the first message
 //! of a conversation and goes on with its record, so a receipt remembers what is in there.
 
 use serde::{Deserialize, Serialize};
@@ -31,11 +31,14 @@ enum Has {
 }
 
 impl Instructions {
-    /// With what is saved about an earlier conversation.
-    pub fn new(text: &str, saved: &Map<String, Value>) -> Self {
+    /// `parts` are the ones of the agent and the ones for all agents. Each can be empty. `saved`
+    /// is what is saved about an earlier conversation.
+    pub fn new(parts: [&str; 2], saved: &Map<String, Value>) -> Self {
+        let parts = parts.map(str::trim).into_iter();
+        let parts: Vec<_> = parts.filter(|part| !part.is_empty()).collect();
         let receipt = saved.get(RECEIPT);
         Self {
-            text: text.trim().into(),
+            text: parts.join("\n\n"),
             receipt: receipt.and_then(|receipt| Receipt::deserialize(receipt).ok()),
         }
     }
@@ -96,7 +99,7 @@ mod tests {
 
     #[test]
     fn a_conversation_keeps_its_record_while_the_instructions_stay_the_same() {
-        let mut first = Instructions::new(" be brief\n", &Map::new());
+        let mut first = Instructions::new(["", " be brief\n"], &Map::new());
         let prompt = json!({ "type": "preset", "preset": "claude_code", "append": "be brief" });
         assert_eq!(first.system_prompt(None), prompt);
         assert_eq!(saved(&first, "s"), Map::new());
@@ -106,17 +109,17 @@ mod tests {
         let hash = "b0d336336bae9756708102764ccc977778d8c408df38d7050d69f9e4d22c9a43";
         assert_eq!(known[RECEIPT]["sessionId"], "s");
         assert_eq!(known[RECEIPT]["appendHash"], hash);
-        let mut later = Instructions::new("be brief", &known);
+        let mut later = Instructions::new(["", "be brief"], &known);
         assert_eq!(later.system_prompt(Some("s")), prompt);
         assert_eq!(saved(&later, "s"), known);
     }
 
     #[test]
     fn a_conversation_with_other_instructions_never_uses_its_record_again() {
-        let mut first = Instructions::new("be brief", &Map::new());
+        let mut first = Instructions::new(["", "be brief"], &Map::new());
         first.recorded("s");
         let known = saved(&first, "s");
-        let mut changed = Instructions::new("", &known);
+        let mut changed = Instructions::new(["", ""], &known);
         let prompt = json!({ "type": "preset", "preset": "claude_code", "append": "",
             "snapshot": false });
         assert_eq!(changed.system_prompt(Some("s")), prompt);
@@ -125,10 +128,10 @@ mod tests {
             detached[RECEIPT],
             json!({ "sessionId": "s", "detached": true })
         );
-        let mut back = Instructions::new("be brief", &detached);
+        let mut back = Instructions::new(["", "be brief"], &detached);
         assert_eq!(back.system_prompt(Some("s"))["snapshot"], false);
         // Nothing is known about a conversation from outside Paseo.
-        let mut unknown = Instructions::new("be brief", &known);
+        let mut unknown = Instructions::new(["", "be brief"], &known);
         assert_eq!(unknown.system_prompt(Some("other"))["snapshot"], false);
     }
 }

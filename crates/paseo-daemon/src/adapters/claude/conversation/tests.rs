@@ -14,7 +14,7 @@ fn with_model(model: &str) -> Conversation {
         version: None,
         folder: "/c".into(),
         metadata: Conversation::metadata("/w", "claude-opus-5-6", None),
-        instructions: Instructions::new("", &Map::new()),
+        instructions: Instructions::new(["", ""], &Map::new()),
         session: None,
     })
 }

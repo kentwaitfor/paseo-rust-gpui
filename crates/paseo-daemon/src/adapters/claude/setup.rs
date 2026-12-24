@@ -1,5 +1,6 @@
 //! What Claude Code offers to choose from, and what each choice means in its own words.
 
+use std::fmt;
 use std::path::PathBuf;
 
 use paseo_core::agents::{Config, Mode, Setting};
@@ -54,6 +55,12 @@ const MODES: [(&str, &str, &str, &str, &str); 5] = [
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version(pub u32, pub u32, pub u32);
+
+impl fmt::Display for Version {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(to, "{}.{}.{}", self.0, self.1, self.2)
+    }
+}
 
 impl Version {
     /// Reads what `claude --version` prints, such as "2.1.354 (Claude Code)".
