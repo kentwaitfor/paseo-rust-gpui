@@ -53,6 +53,8 @@ impl Agent {
     pub fn archive(&mut self, at: &str) {
         self.archived_at.get_or_insert_with(|| at.into());
         self.attention = None;
+        // Only the open conversation knows it.
+        self.usage = None;
         if self.updated_at.as_str() < at {
             self.updated_at = at.into();
         }
@@ -131,5 +133,13 @@ mod tests {
         assert_eq!(agent.updated_at, "3");
         agent.archive("1");
         assert_eq!(agent.updated_at, "3");
+    }
+
+    #[test]
+    fn an_archived_agent_forgets_how_full_its_conversation_is() {
+        let mut agent = agent("w", json!({}));
+        agent.usage = Some(crate::agents::Usage::default());
+        agent.archive("2");
+        assert_eq!(agent.usage, None);
     }
 }
