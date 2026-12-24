@@ -1,6 +1,6 @@
 // From Paseo 0.22.4, packages/server/src/server/test-utils/daemon-test-context.ts. The daemon is a program here.
 import { DaemonClient } from "./daemon-client.ts";
-import { TestDaemon } from "./daemon-program.ts";
+import { TestDaemon, type TestDaemonOptions } from "./daemon-program.ts";
 
 export interface DaemonTestContext {
   daemon: TestDaemon;
@@ -8,8 +8,10 @@ export interface DaemonTestContext {
   cleanup: () => Promise<void>;
 }
 
-export async function createDaemonTestContext(): Promise<DaemonTestContext> {
-  const daemon = await TestDaemon.start();
+export async function createDaemonTestContext(
+  options?: TestDaemonOptions,
+): Promise<DaemonTestContext> {
+  const daemon = await TestDaemon.start(options);
   const client = new DaemonClient({ url: daemon.url });
   try {
     await client.connect();

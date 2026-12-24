@@ -18,6 +18,9 @@ export function daemonUnderTest(): DaemonProgram {
 export interface TestDaemonOptions {
   /** Whether agents get the daemon's own tools. They do by default. */
   mcpEnabled?: boolean;
+  /** A home folder and a folder for the agents that the test keeps and removes itself. */
+  paseoHomeRoot?: string;
+  workDir?: string;
 }
 
 /** A daemon with a home folder, a port and provider programs of its own. */
@@ -28,20 +31,21 @@ export class TestDaemon {
   readonly #root: string;
   readonly #daemon: Daemon;
 
-  private constructor(root: string, daemon: Daemon) {
+  private constructor(root: string, userHome: string, workDir: string, daemon: Daemon) {
     this.#root = root;
-    this.userHome = path.join(root, "home");
-    this.workDir = path.join(root, "work");
+    this.userHome = userHome;
+    this.workDir = workDir;
     this.#daemon = daemon;
   }
 
   static async start(options: TestDaemonOptions = {}): Promise<TestDaemon> {
     const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "paseo-daemon-tests-")));
-    const userHome = path.join(root, "home");
+    const userHome = options.paseoHomeRoot ?? path.join(root, "home");
+    const workDir = options.workDir ?? path.join(root, "work");
     try {
       const programs = await installStandIns(root);
       await mkdir(path.join(userHome, ".paseo"), { recursive: true });
-      await mkdir(path.join(root, "work"));
+      await mkdir(workDir, { recursive: true });
       if (options.mcpEnabled === false) {
         const config = { version: 1, daemon: { mcp: { enabled: false } } };
         await writeFile(path.join(userHome, ".paseo", "config.json"), JSON.stringify(config));
@@ -55,7 +59,7 @@ export class TestDaemon {
           PASEO_SERVER_ID: `srv_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
         },
       });
-      return new TestDaemon(root, daemon);
+      return new TestDaemon(root, userHome, workDir, daemon);
     } catch (error) {
       if (!process.env.PARITY_KEEP) await rm(root, { recursive: true, force: true });
       throw error;
