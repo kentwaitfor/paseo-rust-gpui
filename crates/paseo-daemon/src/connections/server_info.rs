@@ -31,7 +31,7 @@ pub struct ServerIdentity {
     pub started_at: String,
 }
 
-pub fn message(daemon: &Daemon, session: &Session) -> DaemonFrame {
+pub fn message(daemon: &Daemon, session: &Session, subscription: Option<String>) -> DaemonFrame {
     let mut info = json!({
         "protocolVersion": paseo_core::access::PROTOCOL_VERSION,
         "serverId": daemon.identity.server_id,
@@ -60,6 +60,7 @@ pub fn message(daemon: &Daemon, session: &Session) -> DaemonFrame {
     if let Some(kind) = daemon.identity.machine_kind {
         extra.insert("machineKind".into(), kind.into());
     }
+    extra.extend(subscription.map(|id| ("subscriptionId".into(), id.into())));
     status("server_info", extra)
 }
 

@@ -181,6 +181,14 @@ impl Settings {
         Ok(changed)
     }
 
+    /// Keeps the hash of the password that clients need, or takes it away.
+    pub async fn save_password(&self, hash: Option<String>) -> Result<(), SettingsError> {
+        let _one = self.changing.lock().await;
+        let file = self.file.clone();
+        let saved = tokio::task::spawn_blocking(move || save_password(&file, hash));
+        Ok(saved.await.map_err(anyhow::Error::from)??)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Map<String, Value>> {
         // The settings are replaced in one step, so they are whole after a panic.
         self.chosen.lock().unwrap_or_else(PoisonError::into_inner)
@@ -234,6 +242,24 @@ fn save(path: &Path, patch: Map<String, Value>, removed: &[String]) -> anyhow::R
         path,
         format!("{:#}\n", Value::Object(file)),
     )?)
+}
+
+fn save_password(path: &Path, hash: Option<String>) -> anyhow::Result<()> {
+    let mut file = object(open_file(path)?.unwrap_or_default());
+    let mut daemon = object(file.remove("daemon").unwrap_or_default());
+    let mut auth = object(daemon.remove("auth").unwrap_or_default());
+    match hash {
+        Some(hash) => auth.insert("password".into(), hash.into()),
+        None => auth.shift_remove("password"),
+    };
+    if !auth.is_empty() {
+        daemon.insert("auth".into(), auth.into());
+    }
+    if !daemon.is_empty() {
+        file.insert("daemon".into(), daemon.into());
+    }
+    let text = format!("{:#}\n", Value::Object(file));
+    Ok(files::write_private(path, text)?)
 }
 
 /// Two switches for the daemon's tools had other names before. The present ones count if the file

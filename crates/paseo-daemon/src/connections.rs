@@ -17,6 +17,7 @@ mod lists;
 mod naming;
 mod order;
 mod outbox;
+mod password_requests;
 mod projectless;
 mod provider_requests;
 mod queue_requests;
@@ -47,6 +48,7 @@ use axum::{Extension, Router};
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 use futures_util::stream::SplitSink;
+use paseo_core::access::Refusal;
 use paseo_protocol::{
     ClientFrame, DaemonFrame, DaemonPermission as Permission, DecodeError, SessionInboundMessage,
     WSHelloMessageCapabilities, WSPongMessage, decode, encode,
@@ -61,7 +63,7 @@ use self::wire::{Incoming, Malformed, Wire};
 use crate::agents::{Agents, Providers};
 use crate::config::Settings;
 use crate::lifecycle::{Stopping, begun};
-use crate::passwords::Passwords;
+use crate::passwords::{Cut, Passwords};
 use crate::updates::Updates;
 use crate::workspaces::Directory;
 pub use creations::Creations;
@@ -150,6 +152,8 @@ async fn open(
     if *stopping.borrow() {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
+    // The password can change from here on.
+    let cut = CutOff::new(&daemon, peer);
     let protocol = guard::bearer_protocol(&headers).map(str::to_owned);
     let password = guard::bearer(&headers).or_else(|| {
         let protocol = protocol.as_ref()?.strip_prefix(guard::BEARER_PROTOCOL)?;
@@ -167,7 +171,7 @@ async fn open(
         .max_frame_size(wire::LARGEST)
         .on_upgrade(move |socket| async move {
             // An error here means the client is gone, which is an ordinary end.
-            if let Err(error) = welcome(&daemon, socket, origin, password, stopping).await {
+            if let Err(error) = welcome(&daemon, socket, origin, password, cut, stopping).await {
                 tracing::debug!(%error, "connection lost");
             }
         })
@@ -187,6 +191,7 @@ async fn welcome(
     socket: WebSocket,
     origin: Origin,
     password: Option<String>,
+    cut: CutOff,
     stopping: watch::Receiver<bool>,
 ) -> Result<(), axum::Error> {
     let mut proof = (origin.peer == Peer::Owner).then_some(Proof::OwnerSocket);
@@ -196,7 +201,33 @@ async fn welcome(
         }
         proof = Some(Proof::Header);
     }
-    serve(daemon, socket, origin, proof, stopping).await
+    serve(daemon, socket, origin, proof, cut, stopping).await
+}
+
+/// Ends a connection that came in without the password that counts now.
+struct CutOff(Option<watch::Receiver<Option<Cut>>>);
+
+impl CutOff {
+    /// Nobody has to know the password on the user's own socket.
+    fn new(daemon: &Daemon, peer: Peer) -> Self {
+        Self((peer != Peer::Owner).then(|| daemon.passwords.cuts()))
+    }
+
+    /// Returns when the connection has to end. `session` is `None` before the client is known.
+    async fn comes(&mut self, session: Option<&str>) -> Goodbye {
+        while let Some(cuts) = &mut self.0
+            && cuts.changed().await.is_ok()
+        {
+            let cut = cuts.borrow_and_update().clone();
+            if let Some(cut) = cut.filter(|cut| Some(&*cut.except) != session) {
+                return handshake::goodbye(match cut.had_one {
+                    true => Refusal::IncorrectPassword,
+                    false => Refusal::PasswordRequired,
+                });
+            }
+        }
+        std::future::pending().await
+    }
 }
 
 /// Why the daemon ends a connection.
@@ -255,9 +286,13 @@ async fn serve(
     mut socket: WebSocket,
     origin: Origin,
     proof: Option<Proof>,
+    mut cut: CutOff,
     stopping: watch::Receiver<bool>,
 ) -> Result<(), axum::Error> {
-    let welcome = tokio::time::timeout(HELLO_LIMIT, first_message(&mut socket)).await;
+    let welcome = tokio::select! {
+        goodbye = cut.comes(None) => Ok(Err(goodbye)),
+        welcome = tokio::time::timeout(HELLO_LIMIT, first_message(&mut socket)) => welcome,
+    };
     let hello = match welcome {
         Err(_) => return close(socket, Goodbye::HELLO_TIMEOUT).await,
         Ok(Err(goodbye)) => return close(socket, goodbye).await,
@@ -293,7 +328,7 @@ async fn serve(
         .sessions
         .join(hello.client_id.trim().into(), origin.peer, visit);
     // Everybody hears who the daemon is.
-    send(&mut socket, &server_info::message(daemon, &session)).await?;
+    send(&mut socket, &server_info::message(daemon, &session, None)).await?;
 
     let able = hello.capabilities.as_ref();
     let says =
@@ -389,6 +424,7 @@ async fn serve(
                     }
                     silence = Silence { until: silence.until + LAST_CHANCE, noticed: true };
                 }
+                goodbye = cut.comes(Some(&outbox.session.id)) => break Some(goodbye),
                 () = inbox.behind.notified() => break Some(Goodbye::TOO_SLOW),
             }
         }

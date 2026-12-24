@@ -171,6 +171,18 @@ impl Sessions {
         lock(&self.0.all).clone()
     }
 
+    /// Takes everybody off the list who came over a network, except the client with this session.
+    /// Returns how many there were.
+    pub fn cut_off(&self, except: &str) -> usize {
+        let mut all = lock(&self.0.all);
+        let before = all.len();
+        all.retain(|session| session.is_local() || session.id == except);
+        let gone = before - all.len();
+        drop(all);
+        self.tell();
+        gone
+    }
+
     /// Tells everybody soon that the list is not as before.
     fn tell(&self) {
         let mut telling = lock(&self.0.telling);
@@ -267,6 +279,20 @@ mod tests {
         );
         let (seen, connections) = first.seen();
         assert_eq!((seen.app_version.as_deref(), connections), (Some("1"), 2));
+    }
+
+    #[tokio::test]
+    async fn a_new_password_leaves_the_user_and_whoever_set_it() {
+        let sessions = Sessions::new(Arc::default());
+        let join = |name: &str, peer| sessions.join(name.into(), peer, Visit::of_owner());
+        let _local = join("a", Peer::Owner);
+        let setter = join("a", Peer::Network);
+        let other = join("b", Peer::Network);
+        drop(join("c", Peer::Network));
+        assert_eq!(sessions.cut_off(&setter.id), 2);
+        assert_eq!(sessions.all().len(), 2);
+        // It is a new client when it comes back.
+        assert_ne!(join("b", Peer::Network).id, other.id);
     }
 
     #[tokio::test(start_paused = true)]
