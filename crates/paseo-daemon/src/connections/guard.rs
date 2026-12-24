@@ -2,33 +2,111 @@
 //! the daemon only answers to its own names, and only to pages it knows.
 
 use std::net::IpAddr;
+use std::sync::Arc;
 
-use axum::Json;
-use axum::extract::Request;
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use paseo_core::access::Refusal;
 use serde_json::json;
 use url::Url;
+
+use super::Daemon;
 
 /// Pages of the original's web app and desktop app.
 const KNOWN_ORIGINS: [&str; 2] = ["https://app.paseo.sh", "paseo://app"];
 
-pub async fn check(request: Request, next: Next) -> Response {
+/// Which door a request came through. Nothing that a client sends can change it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Peer {
+    Network,
+    /// The socket that only the user can open.
+    Owner,
+}
+
+/// These check for themselves who may use them, or tell nothing.
+const OPEN_ROUTES: [&str; 3] = ["/ws", "/api/health", "/api/files/download"];
+
+pub async fn check(
+    State(daemon): State<Arc<Daemon>>,
+    Extension(peer): Extension<Peer>,
+    request: Request,
+    next: Next,
+) -> Response {
     let headers = request.headers();
     let host = headers
         .get(header::HOST)
         .and_then(|host| host.to_str().ok())
         .unwrap_or_default();
-    if !is_own_name(host) {
-        let error = Json(json!({ "error": "Invalid Host header" }));
-        return (StatusCode::FORBIDDEN, error).into_response();
+    if peer == Peer::Network && !is_own_name(host) {
+        return refuse(StatusCode::FORBIDDEN, "Invalid Host header");
     }
-    if !is_known_origin(headers, host) {
-        return StatusCode::FORBIDDEN.into_response();
+    let path = request.uri().path();
+    let known = is_known_origin(headers, host);
+    if path == "/ws" && !known {
+        return refuse(StatusCode::FORBIDDEN, "Origin not allowed");
     }
-    next.run(request).await
+    // The browser keeps answers without these headers from pages of others.
+    let allowed = headers.get(header::ORIGIN).filter(|_| known).cloned();
+    let open = peer == Peer::Owner || OPEN_ROUTES.contains(&path) || !daemon.passwords.is_set();
+    let mut response = if request.method() == Method::OPTIONS {
+        StatusCode::NO_CONTENT.into_response()
+    } else if open {
+        next.run(request).await
+    } else {
+        let right = match bearer(headers) {
+            Some(password) => daemon.passwords.check(password).await,
+            None => Err(Refusal::PasswordRequired),
+        };
+        match right {
+            Ok(()) => next.run(request).await,
+            Err(Refusal::Throttled) => refuse(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many authentication attempts",
+            ),
+            Err(_) => refuse(StatusCode::UNAUTHORIZED, "Unauthorized"),
+        }
+    };
+    if let Some(origin) = allowed {
+        let methods = HeaderValue::from_static("GET, POST, DELETE, OPTIONS");
+        let names = HeaderValue::from_static("Content-Type, Authorization");
+        let headers = response.headers_mut();
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        headers.insert(header::ACCESS_CONTROL_ALLOW_METHODS, methods);
+        headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, names);
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+            HeaderValue::from_static("true"),
+        );
+    }
+    response
 }
+
+pub fn refuse(status: StatusCode, error: &str) -> Response {
+    (status, Json(json!({ "error": error }))).into_response()
+}
+
+/// The password from the `Authorization` header.
+pub fn bearer(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let mut words = value.split_whitespace();
+    let (Some("Bearer"), Some(password), None) = (words.next(), words.next(), words.next()) else {
+        return None;
+    };
+    Some(password.to_owned())
+}
+
+/// The first `paseo.bearer.<password>` among the protocols that a WebSocket client offers.
+/// Browsers cannot send the other header.
+pub fn bearer_protocol(headers: &HeaderMap) -> Option<&str> {
+    let offered = headers.get(header::SEC_WEBSOCKET_PROTOCOL)?.to_str().ok()?;
+    let mut offered = offered.split(',').map(str::trim);
+    offered.find(|name| name.starts_with(BEARER_PROTOCOL))
+}
+
+pub const BEARER_PROTOCOL: &str = "paseo.bearer.";
 
 /// An IP address is safe: a page can only point a name it owns at this machine.
 fn is_own_name(host: &str) -> bool {
@@ -102,6 +180,19 @@ mod tests {
         for host in ["", "evil.example:6869", "localhost.evil.example"] {
             assert!(!is_own_name(host), "{host}");
         }
+    }
+
+    #[test]
+    fn a_password_is_found_in_both_places() {
+        let with = |name, value: &str| HeaderMap::from_iter([(name, value.parse().unwrap())]);
+        let sent = |value| bearer(&with(header::AUTHORIZATION, value));
+        assert_eq!(sent(" Bearer  a.b "), Some("a.b".into()));
+        for value in ["Bearer", "Bearer a b", "Basic a", "bearer a"] {
+            assert_eq!(sent(value), None, "{value}");
+        }
+        let offered = with(header::SEC_WEBSOCKET_PROTOCOL, "x, paseo.bearer.a.b");
+        assert_eq!(bearer_protocol(&offered), Some("paseo.bearer.a.b"));
+        assert_eq!(bearer_protocol(&HeaderMap::new()), None);
     }
 
     #[test]

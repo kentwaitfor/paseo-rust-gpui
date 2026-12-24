@@ -5,7 +5,9 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::State;
 use paseo_protocol::{
-    DaemonFrame, SessionOutboundMessage, StatusMessage, StatusMessagePayload, WSSessionOutbound,
+    DaemonFrame, DaemonGetStatusResponse, DaemonGetStatusResponsePayload,
+    DaemonGetStatusResponsePayloadProvidersItem, SessionOutboundMessage, StatusMessage,
+    StatusMessagePayload, WSSessionOutbound,
 };
 use serde_json::{Map, Value, json};
 
@@ -35,6 +37,9 @@ pub struct ServerIdentity {
     pub server_id: String,
     pub host_name: String,
     pub machine_kind: Option<&'static str>,
+    /// Paseo's desktop app started the daemon.
+    pub desktop: bool,
+    pub started_at: String,
 }
 
 pub fn message(daemon: &Daemon) -> DaemonFrame {
@@ -45,7 +50,7 @@ pub fn message(daemon: &Daemon) -> DaemonFrame {
         "version": PASEO_VERSION,
         "sourceId": "owner",
         "permissions": OWNER_PERMISSIONS,
-        "desktopManaged": false,
+        "desktopManaged": daemon.identity.desktop,
         "passwordConfigured": daemon.passwords.is_set(),
         "passwordManagedByEnv": daemon.passwords.set_by_environment(),
         "localCredentialAuth": false,
@@ -89,6 +94,60 @@ pub fn session(message: SessionOutboundMessage) -> DaemonFrame {
 fn features() -> Value {
     // The file is part of the program, and a test reads it.
     serde_json::from_str(FEATURES).unwrap_or_default()
+}
+
+/// The short form for programs that do not open a connection.
+pub async fn http_status(State(daemon): State<Arc<Daemon>>) -> Json<Value> {
+    let mut info = json!({
+        "status": "server_info",
+        "serverId": daemon.identity.server_id,
+        "hostname": daemon.identity.host_name,
+        "version": PASEO_VERSION,
+        "listen": daemon.listen,
+        "passwordConfigured": daemon.passwords.is_set(),
+        "passwordManagedByEnv": daemon.passwords.set_by_environment(),
+    });
+    if let Some(kind) = daemon.identity.machine_kind {
+        info["machineKind"] = kind.into();
+    }
+    Json(info)
+}
+
+/// What `paseo daemon status` shows.
+pub fn details(daemon: &Daemon, request_id: String, providers: bool) -> DaemonGetStatusResponse {
+    let program = std::env::current_exe().unwrap_or_default();
+    let available = |provider: &str| DaemonGetStatusResponsePayloadProvidersItem {
+        provider: provider.into(),
+        available: true,
+        error: Some(None),
+    };
+    let providers = if providers {
+        daemon.agents.providers().map(available).collect()
+    } else {
+        vec![]
+    };
+    DaemonGetStatusResponse {
+        r#type: Default::default(),
+        payload: DaemonGetStatusResponsePayload {
+            request_id,
+            server_id: daemon.identity.server_id.clone(),
+            version: Some(Some(PASEO_VERSION.into())),
+            pid: f64::from(std::process::id()).into(),
+            node_path: program.to_string_lossy().into_owned(),
+            started_at: Some(Some(daemon.identity.started_at.clone())),
+            listen: Some(daemon.listen.clone()),
+            tailscale: None,
+            extra_listeners: None,
+            // There is no relay connection yet.
+            relay: Some(None),
+            providers,
+            terminal_cleanup_unconfirmed: Some(vec![]),
+            terminals_unavailable: None,
+            password_configured: Some(daemon.passwords.is_set()),
+            password_managed_by_env: Some(daemon.passwords.set_by_environment()),
+            extra: Map::new(),
+        },
+    }
 }
 
 pub async fn health(State(_): State<Arc<Daemon>>) -> Json<Value> {

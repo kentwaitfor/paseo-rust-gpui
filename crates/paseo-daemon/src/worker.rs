@@ -1,0 +1,122 @@
+//! The process that does the work: it opens the data folder, listens, and ends in good order.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use axum::Extension;
+use tokio::net::TcpListener;
+use tokio::signal::unix::{SignalKind, signal};
+
+use crate::adapters::lock_file::Endpoints;
+use crate::adapters::owner_socket::{self, OwnerSocket};
+use crate::adapters::storage::Storage;
+use crate::adapters::{identity, machine, mock};
+use crate::agents::Agents;
+use crate::config::Config;
+use crate::connections::{self, Creations, Daemon, Peer, ServerIdentity};
+use crate::lifecycle::{Notice, Stopping, begun};
+use crate::passwords::Passwords;
+use crate::providers::Provider;
+use crate::updates::Updates;
+use crate::workspaces::Directory;
+
+/// How long the end may take. The supervisor is about to use force then.
+const LIMIT: Duration = Duration::from_secs(10);
+/// How long clients have to take their last messages.
+const GOODBYES: Duration = Duration::from_secs(2);
+
+pub async fn run(config: Config) -> anyhow::Result<()> {
+    let stopping = Stopping::new();
+    stopping.obey_supervisor();
+    let identity = ServerIdentity {
+        server_id: identity::server_id(&config.home, config.server_id.as_deref())?,
+        host_name: machine::host_name().await,
+        machine_kind: machine::kind().await,
+        desktop: config.desktop,
+        started_at: format!("{:.3}", jiff::Timestamp::now()),
+    };
+    let server_id = identity.server_id.clone();
+    let passwords = Passwords::new(config.password)?;
+    let updates = Arc::new(Updates::default());
+    let workspaces = Directory::load(
+        &config.home,
+        identity.server_id.clone(),
+        config.user_home,
+        Arc::clone(&updates),
+    )?;
+    let mut providers: Vec<(&'static str, Arc<dyn Provider>)> = vec![];
+    if config.development {
+        providers.push((mock::ID, Arc::new(mock::Mock)));
+    }
+    identity::key_pair(&config.home)?;
+    let storage = Storage::open(&config.home)?;
+    let agents = Agents::load(providers, storage, Arc::clone(&updates)).await?;
+
+    let network = TcpListener::bind(&config.listen)
+        .await
+        .with_context(|| format!("cannot listen on {}", config.listen))?;
+    let listen = network.local_addr()?.to_string();
+    let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
+    let (socket, local) =
+        tokio::task::block_in_place(|| OwnerSocket::bind(&config.home, runtime.as_deref()))
+            .context("cannot open the owner socket")?;
+    let notice = owner_socket::Notice::write(&config.home, &socket, &server_id)?;
+    let daemon = Arc::new(Daemon {
+        agents,
+        creations: Creations::new(config.home.join("creations")),
+        updates,
+        identity,
+        passwords,
+        workspaces,
+        listen: listen.clone(),
+        stopping: stopping.clone(),
+    });
+    let routes = connections::routes(Arc::clone(&daemon));
+    let strangers = axum::serve(network, routes.clone().layer(Extension(Peer::Network)))
+        .with_graceful_shutdown(begun(stopping.follow()));
+    let owner = axum::serve(local, routes.layer(Extension(Peer::Owner)))
+        .with_graceful_shutdown(begun(stopping.follow()));
+    let servers = tokio::spawn(async { tokio::try_join!(strangers, owner) });
+    stop_on_signals(stopping.clone())?;
+    tracing::info!(listen, home = %config.home.display(), "ready");
+    Notice::ready(Endpoints {
+        listen,
+        server_id,
+        owner: socket.path.to_string_lossy().into_owned(),
+    })
+    .send();
+
+    begun(stopping.follow()).await;
+    tracing::info!("stopping");
+    let end = async {
+        // A client that does not listen must not keep the others' agents from being saved.
+        if tokio::time::timeout(GOODBYES, stopping.all_done())
+            .await
+            .is_err()
+        {
+            tracing::warn!("some clients did not take their last messages");
+            servers.abort();
+        }
+        daemon.agents.close().await;
+    };
+    let ended = tokio::time::timeout(LIMIT, end).await;
+    drop((notice, socket));
+    if ended.is_err() {
+        bail!("the daemon did not end in time");
+    }
+    Ok(())
+}
+
+fn stop_on_signals(stopping: Stopping) -> anyhow::Result<()> {
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+        stopping.begin();
+    });
+    Ok(())
+}

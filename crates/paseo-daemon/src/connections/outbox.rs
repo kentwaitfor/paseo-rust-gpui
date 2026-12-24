@@ -28,6 +28,8 @@ pub enum Outgoing {
 
 #[derive(Clone)]
 pub struct Outbox {
+    /// The name that the client gave itself.
+    pub client: Arc<str>,
     queue: mpsc::Sender<Outgoing>,
     wanted: Arc<Mutex<Wanted>>,
 }
@@ -54,7 +56,7 @@ pub struct Inbox {
 }
 
 impl Outbox {
-    pub fn new(updates: &Updates) -> (Self, Inbox) {
+    pub fn new(updates: &Updates, client: String) -> (Self, Inbox) {
         let (queue, receiver) = mpsc::channel(LIMIT);
         let behind = Arc::new(Notify::new());
         let (listener, late) = (queue.downgrade(), Arc::clone(&behind));
@@ -74,6 +76,7 @@ impl Outbox {
             }
         });
         let outbox = Self {
+            client: client.into(),
             queue,
             wanted: Arc::default(),
         };

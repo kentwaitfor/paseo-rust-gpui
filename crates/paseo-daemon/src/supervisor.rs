@@ -1,0 +1,312 @@
+//! The process that owns the data folder. It starts the worker, which does the work, and starts it
+//! again after a crash.
+
+use std::io::Write;
+use std::path::Path;
+use std::process::{ExitStatus, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use anyhow::Context;
+use rustix::process::{Pid, Signal, kill_process_group};
+use serde_json::json;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::signal::unix::{Signal as Incoming, SignalKind, signal};
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep_until, timeout};
+
+use crate::adapters::lock_file::{Endpoints, LockFile};
+use crate::adapters::log_file::LogFile;
+use crate::adapters::{files, machine};
+use crate::lifecycle::{Notice, STOP};
+
+/// The first argument of the worker.
+pub const WORKER: &str = "worker";
+
+const REFRESH: Duration = Duration::from_secs(30);
+/// How long the worker may take to end after it was asked.
+const GRACE: Duration = Duration::from_secs(10);
+
+/// How the worker ended, and what follows from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Next {
+    Again,
+    Exit(u8),
+}
+
+/// What the worker was asked to end for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    Restart,
+    Stop,
+}
+
+/// Runs until the daemon ends, and returns the exit code.
+pub async fn run(home: &Path, desktop: bool) -> anyhow::Result<u8> {
+    let mut signals = Signals {
+        terminate: signal(SignalKind::terminate())?,
+        interrupt: signal(SignalKind::interrupt())?,
+    };
+    files::private_folder(home)?;
+    let name = machine::host_name().await;
+    let lock = tokio::task::block_in_place(|| LockFile::acquire(home, &name, desktop))?;
+    let log = Log::new(home);
+    let program = std::env::current_exe().context("cannot find this program")?;
+    loop {
+        log.say("Starting the worker");
+        let worker = Worker::start(&program, &log)?;
+        match worker.watch(&lock, &log, &mut signals).await {
+            Next::Again => log.say("Starting a new worker"),
+            Next::Exit(code) => return Ok(code),
+        }
+    }
+}
+
+/// Writes why the start failed to both places where the user can look.
+pub fn report_failure(home: Option<&Path>, error: &anyhow::Error) {
+    let message = format!("{error:#}");
+    let _ = writeln!(std::io::stderr(), "{message}");
+    if let Some(home) = home {
+        LogFile::new(home).write(&log_line("fatal", &message));
+    }
+}
+
+struct Signals {
+    terminate: Incoming,
+    interrupt: Incoming,
+}
+
+impl Signals {
+    async fn any(&mut self) {
+        tokio::select! {
+            _ = self.terminate.recv() => {}
+            _ = self.interrupt.recv() => {}
+        }
+    }
+}
+
+struct Worker {
+    child: Child,
+    input: Option<ChildStdin>,
+    notices: Option<Lines<BufReader<ChildStdout>>>,
+    copying: JoinHandle<()>,
+}
+
+impl Worker {
+    fn start(program: &Path, log: &Log) -> anyhow::Result<Self> {
+        let mut child = Command::new(program)
+            .arg0("Paseo Daemon")
+            .arg(WORKER)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            // A Ctrl-C in the terminal then only reaches the supervisor, which stops the worker in
+            // good order.
+            .process_group(0)
+            .spawn()
+            .context("cannot start the worker")?;
+        let errors = child.stderr.take();
+        Ok(Self {
+            input: child.stdin.take(),
+            notices: child.stdout.take().map(|out| BufReader::new(out).lines()),
+            copying: tokio::spawn(copy(errors, log.clone())),
+            child,
+        })
+    }
+
+    async fn watch(mut self, lock: &LockFile, log: &Log, signals: &mut Signals) -> Next {
+        let mut ready = false;
+        let mut asked = None;
+        let mut failed = false;
+        let mut deadline = None;
+        let mut refresh = tokio::time::interval(REFRESH);
+        let status = loop {
+            let ask = tokio::select! {
+                // What the worker said last counts before its end.
+                biased;
+                notice = next_notice(&mut self.notices) => match notice {
+                    Notice::Ready { listen, server_id, owner } => {
+                        ready = true;
+                        log.say(&format!("The worker listens on {listen}"));
+                        let at = Endpoints { listen, server_id, owner };
+                        match tokio::task::block_in_place(|| lock.publish(Some(&at))) {
+                            Ok(()) => continue,
+                            Err(error) => {
+                                log.say(&format!("Cannot say where the daemon listens: {error}"));
+                                failed = true;
+                                Asked::Stop
+                            }
+                        }
+                    }
+                    Notice::Restart => Asked::Restart,
+                    Notice::Stop => Asked::Stop,
+                },
+                () = signals.any() => Asked::Stop,
+                status = self.child.wait() => break status,
+                _ = refresh.tick() => match tokio::task::block_in_place(|| lock.refresh()) {
+                    Ok(()) => continue,
+                    Err(error) => {
+                        log.say(&format!("The data folder is no longer ours: {error}"));
+                        Asked::Stop
+                    }
+                },
+                () = until(deadline) => {
+                    log.say("The worker did not end in time");
+                    deadline = None;
+                    self.kill();
+                    continue;
+                }
+            };
+            if asked == Some(Asked::Stop) || asked == Some(ask) {
+                continue;
+            }
+            log.say(match ask {
+                Asked::Restart => "Stopping the worker for a restart",
+                Asked::Stop => "Stopping",
+            });
+            if asked.is_none() {
+                self.ask_to_stop().await;
+                deadline = Some(Instant::now() + GRACE);
+            }
+            asked = Some(ask);
+        };
+        // The last lines of the log are still on their way. A program that the worker left can
+        // hold its output open for longer.
+        let _ = timeout(Duration::from_secs(1), self.copying).await;
+        if let Err(error) = tokio::task::block_in_place(|| lock.publish(None)) {
+            log.say(&format!("Cannot say that the worker ended: {error}"));
+            failed = true;
+        }
+        let status = status.ok();
+        let shown = status.map_or("unknown".into(), |status| status.to_string());
+        log.say(&format!("The worker ended ({shown})"));
+        after(asked, ready, failed, status)
+    }
+
+    async fn ask_to_stop(&mut self) {
+        if let Some(input) = &mut self.input {
+            // If the worker cannot be reached, it is stopped by force later.
+            let _ = input.write_all(format!("{STOP}\n").as_bytes()).await;
+        }
+    }
+
+    /// Ends the worker and what it started in its group.
+    fn kill(&self) {
+        let pid = self.child.id().and_then(|pid| i32::try_from(pid).ok());
+        if let Some(pid) = pid.and_then(Pid::from_raw) {
+            // An error means that all of them are gone.
+            let _ = kill_process_group(pid, Signal::KILL);
+        }
+    }
+}
+
+fn after(asked: Option<Asked>, ready: bool, failed: bool, status: Option<ExitStatus>) -> Next {
+    use std::os::unix::process::ExitStatusExt;
+
+    let code = status.and_then(|status| status.code());
+    let ended_by = status.and_then(|status| status.signal());
+    match asked {
+        _ if failed => Next::Exit(1),
+        Some(Asked::Stop) => Next::Exit(0),
+        Some(Asked::Restart) => Next::Again,
+        // Trying again would fail in the same way.
+        None if !ready => Next::Exit(1),
+        None if code == Some(0) => Next::Exit(0),
+        // Somebody ended the worker on purpose.
+        None if ended_by == Some(Signal::TERM.as_raw()) => Next::Exit(1),
+        None => Next::Again,
+    }
+}
+
+/// Waits for ever once the worker says nothing more.
+async fn next_notice(notices: &mut Option<Lines<BufReader<ChildStdout>>>) -> Notice {
+    while let Some(lines) = notices {
+        match lines.next_line().await {
+            Ok(Some(line)) => {
+                if let Ok(notice) = serde_json::from_str(&line) {
+                    return notice;
+                }
+            }
+            Ok(None) | Err(_) => *notices = None,
+        }
+    }
+    std::future::pending().await
+}
+
+async fn until(deadline: Option<Instant>) {
+    match deadline {
+        Some(at) => sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn copy(from: Option<ChildStderr>, log: Log) {
+    let Some(mut from) = from else { return };
+    let mut some = vec![0; 16 * 1024];
+    while let Ok(length @ 1..) = from.read(&mut some).await {
+        log.write(&some[..length]);
+    }
+}
+
+/// Goes to `daemon.log` and to the terminal, if there is one.
+#[derive(Clone)]
+struct Log(Arc<Mutex<LogFile>>);
+
+impl Log {
+    fn new(home: &Path) -> Self {
+        Self(Arc::new(Mutex::new(LogFile::new(home))))
+    }
+
+    fn say(&self, message: &str) {
+        self.write(&log_line("info", message));
+    }
+
+    fn write(&self, lines: &[u8]) {
+        // The program that started the daemon can close its end. The file still has everything.
+        let _ = std::io::stderr().write_all(lines);
+        let mut file = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        file.write(lines);
+    }
+}
+
+fn log_line(level: &str, message: &str) -> Vec<u8> {
+    let line = json!({
+        "level": level,
+        "time": format!("{:.3}", jiff::Timestamp::now()),
+        "pid": std::process::id(),
+        "name": "supervisor",
+        "msg": message,
+    });
+    format!("{line}\n").into_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt;
+
+    use super::*;
+
+    #[test]
+    fn only_a_crash_or_a_request_brings_a_new_worker() {
+        let code = |code: i32| Some(ExitStatus::from_raw(code << 8));
+        let killed = |signal: i32| Some(ExitStatus::from_raw(signal));
+        let cases = [
+            (None, true, false, code(3), Next::Again),
+            (None, true, false, killed(9), Next::Again),
+            (None, true, false, killed(15), Next::Exit(1)),
+            (None, true, false, code(0), Next::Exit(0)),
+            (None, false, false, code(1), Next::Exit(1)),
+            (Some(Asked::Restart), true, false, killed(9), Next::Again),
+            (Some(Asked::Stop), true, false, killed(9), Next::Exit(0)),
+            (Some(Asked::Stop), true, true, code(0), Next::Exit(1)),
+        ];
+        for (asked, ready, failed, status, next) in cases {
+            assert_eq!(
+                after(asked, ready, failed, status),
+                next,
+                "{asked:?} {status:?}"
+            );
+        }
+    }
+}

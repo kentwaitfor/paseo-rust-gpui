@@ -15,8 +15,9 @@ use paseo_protocol::{
 use serde_json::{Map, Value};
 
 use super::outbox::Outbox;
-use super::server_info::{PASEO_VERSION, session, status};
+use super::server_info::{self, PASEO_VERSION, session, status};
 use super::{Daemon, agent_requests, describe};
+use crate::lifecycle::Notice;
 use crate::workspaces::{Filter, OpenError};
 
 /// Answers one request into `outbox`. `text` is the request as it came, for the answer to one
@@ -64,6 +65,37 @@ pub async fn answer(daemon: &Daemon, task: Task, text: &str, outbox: &Outbox) {
             Request::FetchAgentTimelineRequest(request) => {
                 agent_requests::timeline(daemon, *request).await
             }
+            Request::DaemonGetStatusRequest(request) => {
+                let providers = request.include_providers != Some(false);
+                let details = server_info::details(daemon, request.request_id, providers);
+                Ok(SessionOutboundMessage::DaemonGetStatusResponse(Box::new(
+                    details,
+                )))
+            }
+            Request::RestartServerRequest(request) => {
+                let reason = request.reason.filter(|reason| !reason.trim().is_empty());
+                let reason = reason.map(|reason| ("reason", reason));
+                outbox
+                    .frame(noted(
+                        "restart_requested",
+                        request.request_id,
+                        reason,
+                        outbox,
+                    ))
+                    .await;
+                return Notice::Restart.send();
+            }
+            Request::ShutdownServerRequest(request) => {
+                outbox
+                    .frame(noted(
+                        "shutdown_requested",
+                        request.request_id,
+                        None,
+                        outbox,
+                    ))
+                    .await;
+                return Notice::Stop.send();
+            }
             _ => return outbox.frame(unknown(text)).await,
         },
     };
@@ -74,6 +106,24 @@ pub async fn answer(daemon: &Daemon, task: Task, text: &str, outbox: &Outbox) {
             outbox.frame(failed(text, "unsupported", error)).await;
         }
     }
+}
+
+/// Tells the client that its request about the daemon itself was heard.
+fn noted(
+    what: &str,
+    request_id: String,
+    reason: Option<(&str, String)>,
+    outbox: &Outbox,
+) -> DaemonFrame {
+    let client = ("clientId", outbox.client.to_string());
+    let fields = [Some(client), reason, Some(("requestId", request_id))];
+    let fields = fields.into_iter().flatten();
+    status(
+        what,
+        fields
+            .map(|(name, value)| (name.into(), value.into()))
+            .collect(),
+    )
 }
 
 /// A request that is left after its subscription is in place.

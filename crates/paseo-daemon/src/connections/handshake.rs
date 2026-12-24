@@ -6,12 +6,21 @@ use paseo_protocol::{WSHelloMessage, WSHelloMessageAuth, WSHelloRejectedMessage}
 use super::Goodbye;
 use crate::passwords::Passwords;
 
-pub async fn check(hello: &WSHelloMessage, passwords: &Passwords) -> Result<(), Refusal> {
+/// `trusted` clients already showed who they are.
+pub async fn check(
+    hello: &WSHelloMessage,
+    passwords: &Passwords,
+    trusted: bool,
+) -> Result<(), Refusal> {
     let credential = hello.auth.as_ref().map(|auth| match auth {
         WSHelloMessageAuth::Password(auth) => Credential::Password(auth.password.clone()),
         WSHelloMessageAuth::LocalCredential(_) => Credential::Other,
     });
-    match admit(hello.protocol_version, credential, passwords.is_set()) {
+    match admit(
+        hello.protocol_version,
+        credential,
+        passwords.is_set() && !trusted,
+    ) {
         Admission::Admit => Ok(()),
         Admission::Refuse(refusal) => Err(refusal),
         Admission::CheckPassword(password) => passwords.check(password).await,

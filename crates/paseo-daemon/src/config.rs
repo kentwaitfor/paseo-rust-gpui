@@ -11,6 +11,30 @@ const DEFAULT_LISTEN: &str = "127.0.0.1:6869";
 /// Where an installed Paseo listens. Two daemons never share an address or a data folder.
 const PASEO_PORT: &str = "6767";
 
+/// The folders that everything else is found from.
+#[derive(Debug)]
+pub struct Places {
+    /// The user's own folder, for paths that start with `~`.
+    pub user_home: PathBuf,
+    /// The data folder.
+    pub home: PathBuf,
+}
+
+impl Places {
+    /// `variable` reads one environment variable.
+    pub fn find(variable: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
+        let user_home = PathBuf::from(variable("HOME").context("HOME is not set")?);
+        let home = match variable("PASEO_HOME") {
+            Some(path) => match path.strip_prefix("~/") {
+                Some(rest) => user_home.join(rest),
+                None => std::path::absolute(path)?,
+            },
+            None => user_home.join(".paseo-rust"),
+        };
+        Ok(Self { user_home, home })
+    }
+}
+
 #[derive(Debug)]
 pub struct Config {
     /// The user's own folder, for paths that start with `~`.
@@ -21,6 +45,8 @@ pub struct Config {
     pub password: Password,
     /// Offers the test provider.
     pub development: bool,
+    /// Paseo's desktop app started this daemon.
+    pub desktop: bool,
 }
 
 /// The password that clients need, and where it was set.
@@ -36,18 +62,7 @@ pub enum Password {
 impl Config {
     /// `variable` reads one environment variable.
     pub fn load(variable: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
-        let user_home = PathBuf::from(variable("HOME").context("HOME is not set")?);
-        let home = match variable("PASEO_HOME") {
-            Some(path) => match path.strip_prefix("~/") {
-                Some(rest) => user_home.join(rest),
-                None => PathBuf::from(path),
-            },
-            None => user_home.join(".paseo-rust"),
-        };
-        // This daemon writes no lock file yet, so one that is there belongs to a Paseo daemon.
-        if home.join("paseo.pid").exists() {
-            bail!("{} is in use by another Paseo daemon", home.display());
-        }
+        let Places { user_home, home } = Places::find(&variable)?;
         files::private_folder(&home)?;
         let saved = saved_settings(&home)?;
 
@@ -71,6 +86,7 @@ impl Config {
             listen,
             server_id: variable("PASEO_SERVER_ID"),
             password,
+            desktop: variable("PASEO_DESKTOP_MANAGED").as_deref() == Some("1"),
             development: variable("PASEO_NODE_ENV").as_deref() == Some("development"),
         })
     }

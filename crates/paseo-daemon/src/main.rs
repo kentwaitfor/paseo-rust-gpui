@@ -1,84 +1,67 @@
 //! A Paseo daemon in Rust. It speaks the protocol of Paseo 0.22.4.
+//!
+//! The program runs as two processes: a supervisor, and a worker that the supervisor starts.
 
 mod adapters;
 mod agents;
 mod config;
 mod connections;
+mod lifecycle;
 mod passwords;
 mod providers;
+mod supervisor;
 mod updates;
+mod worker;
 mod workspaces;
 
-use std::sync::Arc;
+use std::process::ExitCode;
 
-use anyhow::Context;
-use tokio::net::TcpListener;
-use tokio::signal::unix::{SignalKind, signal};
+use anyhow::bail;
 
-use crate::adapters::storage::Storage;
-use crate::adapters::{identity, machine, mock};
-use crate::agents::Agents;
-use crate::config::Config;
-use crate::connections::{Creations, Daemon, ServerIdentity};
-use crate::passwords::Passwords;
-use crate::providers::Provider;
-use crate::updates::Updates;
-use crate::workspaces::Directory;
+use crate::config::{Config, Places};
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .json()
-        .with_writer(std::io::stderr)
-        .init();
-    let config = Config::load(|name| std::env::var(name).ok())?;
-    let identity = ServerIdentity {
-        server_id: identity::server_id(&config.home, config.server_id.as_deref())?,
-        host_name: machine::host_name().await,
-        machine_kind: machine::kind().await,
-    };
-    let passwords = Passwords::new(config.password)?;
-    let updates = Arc::new(Updates::default());
-    let workspaces = Directory::load(
-        &config.home,
-        identity.server_id.clone(),
-        config.user_home,
-        Arc::clone(&updates),
-    )?;
-    let mut providers: Vec<(&'static str, Arc<dyn Provider>)> = vec![];
-    if config.development {
-        providers.push((mock::ID, Arc::new(mock::Mock)));
+fn main() -> ExitCode {
+    let variable = |name: &str| std::env::var(name).ok();
+    let argument = std::env::args().nth(1);
+    if argument.as_deref() == Some(supervisor::WORKER) {
+        tracing_subscriber::fmt()
+            .json()
+            .with_writer(std::io::stderr)
+            .init();
+        let ended = Config::load(variable).and_then(work);
+        // Threads that wait for the disk or for input must not hold up the end.
+        std::process::exit(match ended {
+            Ok(()) => 0,
+            Err(error) => {
+                tracing::error!("{error:#}");
+                1
+            }
+        });
     }
-    identity::key_pair(&config.home)?;
-    let storage = Storage::open(&config.home)?;
-    let daemon = Arc::new(Daemon {
-        agents: Agents::load(providers, storage, Arc::clone(&updates)).await?,
-        creations: Creations::new(config.home.join("creations")),
-        updates,
-        identity,
-        passwords,
-        workspaces,
+    let places = Places::find(variable);
+    let home = places.as_ref().ok().map(|places| places.home.clone());
+    let ended = places.and_then(|places| match argument {
+        Some(argument) => bail!("unknown option: {argument}"),
+        None => supervise(
+            &places,
+            variable("PASEO_DESKTOP_MANAGED").as_deref() == Some("1"),
+        ),
     });
-
-    let listener = TcpListener::bind(&config.listen)
-        .await
-        .with_context(|| format!("cannot listen on {}", config.listen))?;
-    tracing::info!(listen = %listener.local_addr()?, home = %config.home.display(), "ready");
-    axum::serve(listener, connections::routes(Arc::clone(&daemon)))
-        .with_graceful_shutdown(asked_to_stop()?)
-        .await?;
-    daemon.agents.close().await;
-    Ok(())
+    match ended {
+        Ok(code) => code.into(),
+        Err(error) => {
+            supervisor::report_failure(home.as_deref(), &error);
+            ExitCode::FAILURE
+        }
+    }
 }
 
-fn asked_to_stop() -> anyhow::Result<impl Future<Output = ()>> {
-    let mut terminate = signal(SignalKind::terminate())?;
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    Ok(async move {
-        tokio::select! {
-            _ = terminate.recv() => {}
-            _ = interrupt.recv() => {}
-        }
-        tracing::info!("stopping");
-    })
+#[tokio::main]
+async fn supervise(places: &Places, desktop: bool) -> anyhow::Result<u8> {
+    supervisor::run(&places.home, desktop).await
+}
+
+#[tokio::main]
+async fn work(config: Config) -> anyhow::Result<()> {
+    worker::run(config).await
 }

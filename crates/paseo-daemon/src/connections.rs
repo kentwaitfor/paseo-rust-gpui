@@ -10,25 +10,31 @@ mod outbox;
 mod requests;
 mod server_info;
 
+use std::collections::HashMap;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::response::Response;
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
+use axum::{Extension, Router};
 use futures_util::future::BoxFuture;
 use paseo_protocol::{
     ClientFrame, DaemonFrame, DecodeError, SessionInboundMessage, WSPongMessage, decode, encode,
 };
+use tokio::sync::watch;
 
 use self::outbox::{Outbox, Outgoing};
 use crate::agents::Agents;
+use crate::lifecycle::{Stopping, begun};
 use crate::passwords::Passwords;
 use crate::updates::Updates;
 use crate::workspaces::Directory;
 pub use creations::Creations;
+pub use guard::Peer;
 pub use server_info::ServerIdentity;
 
 const HELLO_LIMIT: Duration = Duration::from_secs(15);
@@ -41,23 +47,73 @@ pub struct Daemon {
     pub agents: Agents,
     pub creations: Creations,
     pub updates: Arc<Updates>,
+    /// The address that clients reach.
+    pub listen: String,
+    pub stopping: Stopping,
 }
 
 pub fn routes(daemon: Arc<Daemon>) -> Router {
     Router::new()
         .route("/ws", any(open))
         .route("/api/health", get(server_info::health))
-        .layer(axum::middleware::from_fn(guard::check))
+        .route("/api/status", get(server_info::http_status))
+        .route("/api/files/download", get(download))
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::clone(&daemon),
+            guard::check,
+        ))
         .with_state(daemon)
 }
 
-async fn open(State(daemon): State<Arc<Daemon>>, upgrade: WebSocketUpgrade) -> Response {
-    upgrade.on_upgrade(move |socket| async move {
-        // An error here means the client is gone, which is an ordinary end.
-        if let Err(error) = serve(&daemon, socket).await {
-            tracing::debug!(%error, "connection lost");
+/// No file has been offered for download yet, so no token is right.
+async fn download(Query(query): Query<HashMap<String, String>>) -> Response {
+    match query.get("token").map(|token| token.trim()) {
+        None | Some("") => guard::refuse(StatusCode::BAD_REQUEST, "Missing download token"),
+        Some(_) => guard::refuse(StatusCode::FORBIDDEN, "Invalid or expired token"),
+    }
+}
+
+async fn open(
+    State(daemon): State<Arc<Daemon>>,
+    Extension(peer): Extension<Peer>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    let stopping = daemon.stopping.follow();
+    if *stopping.borrow() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let protocol = guard::bearer_protocol(&headers).map(str::to_owned);
+    let password = guard::bearer(&headers).or_else(|| {
+        let protocol = protocol.as_ref()?.strip_prefix(guard::BEARER_PROTOCOL)?;
+        Some(protocol.to_owned())
+    });
+    upgrade
+        .protocols(protocol)
+        .on_upgrade(move |socket| async move {
+            // An error here means the client is gone, which is an ordinary end.
+            if let Err(error) = welcome(&daemon, socket, peer, password, stopping).await {
+                tracing::debug!(%error, "connection lost");
+            }
+        })
+}
+
+/// Checks a password that came before the first message.
+async fn welcome(
+    daemon: &Arc<Daemon>,
+    socket: WebSocket,
+    peer: Peer,
+    password: Option<String>,
+    stopping: watch::Receiver<bool>,
+) -> Result<(), axum::Error> {
+    let mut trusted = peer == Peer::Owner;
+    if let Some(password) = password.filter(|_| !trusted && daemon.passwords.is_set()) {
+        if let Err(refusal) = daemon.passwords.check(password).await {
+            return close(socket, handshake::goodbye(refusal)).await;
         }
-    })
+        trusted = true;
+    }
+    serve(daemon, socket, trusted, stopping).await
 }
 
 /// Why the daemon ends a connection.
@@ -84,6 +140,10 @@ impl Goodbye {
         code: 4002,
         reason: "Unexpected hello",
     };
+    const SHUTDOWN: Self = Self {
+        code: 1001,
+        reason: "Server shutting down",
+    };
     /// 1013 means "try again later".
     const TOO_SLOW: Self = Self {
         code: 1013,
@@ -91,7 +151,12 @@ impl Goodbye {
     };
 }
 
-async fn serve(daemon: &Arc<Daemon>, mut socket: WebSocket) -> Result<(), axum::Error> {
+async fn serve(
+    daemon: &Arc<Daemon>,
+    mut socket: WebSocket,
+    trusted: bool,
+    stopping: watch::Receiver<bool>,
+) -> Result<(), axum::Error> {
     let welcome = tokio::time::timeout(HELLO_LIMIT, first_message(&mut socket)).await;
     let hello = match welcome {
         Err(_) => return close(socket, Goodbye::HELLO_TIMEOUT).await,
@@ -99,7 +164,7 @@ async fn serve(daemon: &Arc<Daemon>, mut socket: WebSocket) -> Result<(), axum::
         Ok(Ok(None)) => return Ok(()),
         Ok(Ok(Some(hello))) => hello,
     };
-    if let Err(refusal) = handshake::check(&hello, &daemon.passwords).await {
+    if let Err(refusal) = handshake::check(&hello, &daemon.passwords, trusted).await {
         if let Some(notice) = handshake::notice(&hello, refusal) {
             send(&mut socket, &DaemonFrame::HelloRejected(Box::new(notice))).await?;
         }
@@ -110,7 +175,8 @@ async fn serve(daemon: &Arc<Daemon>, mut socket: WebSocket) -> Result<(), axum::
     }
     send(&mut socket, &server_info::message(daemon)).await?;
 
-    let (outbox, mut inbox) = Outbox::new(&daemon.updates);
+    let (outbox, mut inbox) = Outbox::new(&daemon.updates, hello.client_id);
+    let mut stop = pin!(begun(stopping));
     loop {
         tokio::select! {
             message = socket.recv() => {
@@ -130,6 +196,13 @@ async fn serve(daemon: &Arc<Daemon>, mut socket: WebSocket) -> Result<(), axum::
                 // This function holds a sender, so the queue stays open.
                 None => return Ok(()),
             },
+            () = &mut stop => {
+                // The client may still wait for the answer to its own request to stop.
+                while let Ok(Outgoing::Frame(frame)) = inbox.queue.try_recv() {
+                    send(&mut socket, &frame).await?;
+                }
+                return close(socket, Goodbye::SHUTDOWN).await;
+            }
             () = inbox.behind.notified() => return close(socket, Goodbye::TOO_SLOW).await,
         }
     }

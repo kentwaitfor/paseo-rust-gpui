@@ -227,6 +227,10 @@ impl Agents {
         Ok(live)
     }
 
+    pub fn providers(&self) -> impl Iterator<Item = &str> {
+        self.providers.keys().copied()
+    }
+
     pub async fn exists(&self, id: &str) -> bool {
         self.live.read().await.contains_key(id)
     }
