@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use indexmap::IndexMap;
-use paseo_core::agents::{Answer, Command, CommandKind, Mode, Outcome, Saved, Usage};
+use paseo_core::agents::{Answer, Command, CommandKind, Mode, Outcome, Prompt, Saved, Usage};
 use paseo_core::timeline::{Item, Task, ToolStatus};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -14,7 +14,7 @@ use super::server::ended_in_turn;
 use super::tools::{Commands, Tool, plain};
 use crate::adapters::child::Refusal;
 use crate::adapters::program::End;
-use crate::providers::{Event, ProviderError, What};
+use crate::providers::{Event, ProviderError, What, own_names};
 
 /// What follows from a message.
 #[derive(Debug, Default, PartialEq)]
@@ -71,6 +71,8 @@ pub struct Conversation {
     early: Vec<Value>,
     /// The agent repeats an earlier conversation, which the daemon has already.
     pub replaying: bool,
+    /// What it repeats.
+    repeated: Vec<Item>,
     /// The names of the agent's tool servers.
     servers: Vec<String>,
     /// Requests are answered with yes at once.
@@ -119,9 +121,15 @@ impl Conversation {
     }
 
     fn show(&mut self, item: Item) {
-        if !self.replaying {
+        if self.replaying {
+            self.repeated.push(item);
+        } else {
             self.say(What::Item(item));
         }
+    }
+
+    pub fn repeated(&mut self) -> Vec<Item> {
+        std::mem::take(&mut self.repeated)
     }
 
     /// The agent goes on with this conversation. It may repeat it first.
@@ -455,13 +463,17 @@ impl Conversation {
     }
 
     /// A turn that ends with the answer to the request with this number.
-    pub fn begin(&mut self, turn: &str, number: u64) {
+    pub fn begin(&mut self, turn: &str, number: u64, prompt: &Prompt) {
         self.end_user_message();
         self.message = None;
+        self.repeated.clear();
         let id = turn.into();
         self.turn = Some(Turn { id, number });
         if let Some(saved) = self.saved.take() {
             self.say(What::Saved(saved));
+        }
+        for named in own_names(prompt) {
+            self.say(named);
         }
     }
 

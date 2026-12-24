@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 use super::Daemon;
 use super::outbox::Outbox;
 use super::server_info::status;
-use crate::agents::AgentError;
+use crate::agents::{AgentError, Refreshed};
 
 /// Agents that one request archives at the same time.
 const AT_ONCE: usize = 5;
@@ -197,14 +197,16 @@ pub async fn refresh(
         Err(error) => Err(error),
     };
     match refreshed {
-        Ok(rows) => {
+        Ok(Refreshed { rows, diverged }) => {
             let fields: [(&str, Value); 3] = [
                 ("agentId", request.agent_id.into()),
                 ("requestId", request.request_id.into()),
                 ("timelineSize", rows.into()),
             ];
+            let diverged = diverged.then(|| ("historyDiverged", true.into()));
+            let fields = fields.into_iter().chain(diverged);
             let fields = fields.map(|(name, value)| (name.to_owned(), value));
-            Ok(status("agent_refreshed", fields.into_iter().collect()))
+            Ok(status("agent_refreshed", fields.collect()))
         }
         Err(error) => {
             let error = error.to_string();

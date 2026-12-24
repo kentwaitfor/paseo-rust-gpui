@@ -17,13 +17,14 @@ use paseo_core::agents::{
     Agent, Answer, Change, Command, Outcome, Reason, Request, Session, Status, Visibility, notices,
     patch,
 };
-use paseo_core::timeline::{Grouping, History, Item, Metric};
+use paseo_core::timeline::{Difference, Grouping, History, Item, Metric};
 use serde_json::{Map, Value};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use super::subagents::Subagents;
+use super::import::each_letter;
+use super::subagents::{Subagents, keep_subagents};
 use super::{
     AgentError, Message, NotWaiting, Queued, When, check_enabled, check_folder, in_background,
     is_command, now, now_after, text_digest, together,
@@ -31,7 +32,9 @@ use super::{
 use crate::adapters::storage::{Listed, ReceiptState, Storage, WAITING_LIMIT, WaitingMessage};
 use crate::catalogs::Catalogs;
 use crate::followers::Seen;
-use crate::providers::{Changed, Event, Handle, Opened, Opening, Provider, ProviderError, What};
+use crate::providers::{
+    Changed, Event, Handle, Opened, Opening, Past, Provider, ProviderError, Row, What,
+};
 use crate::updates::{Departure, News, Notice, Stream, Update, Updates};
 
 pub use rewind::RewindError;
@@ -65,9 +68,18 @@ pub struct Live {
 }
 
 /// Told when the follower waits. It goes on when the other end is gone.
+/// How a conversation is after it was opened anew.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refreshed {
+    /// How many rows it has.
+    pub rows: usize,
+    /// The provider has another conversation than the one here, which stays as it is.
+    pub diverged: bool,
+}
+
 type Pause = oneshot::Sender<oneshot::Receiver<()>>;
 
-type Refreshing = Shared<BoxFuture<'static, Result<usize, AgentError>>>;
+type Refreshing = Shared<BoxFuture<'static, Result<Refreshed, AgentError>>>;
 
 pub struct State {
     pub agent: Agent,
@@ -441,14 +453,13 @@ impl Live {
         at.into()
     }
 
-    /// Opens the conversation anew, and brings the agent back if it is archived. Returns the
-    /// number of its rows.
-    pub async fn refresh(self: &Arc<Self>) -> Result<usize, AgentError> {
+    /// Opens the conversation anew, and brings the agent back if it is archived.
+    pub async fn refresh(self: &Arc<Self>) -> Result<Refreshed, AgentError> {
         let live = Arc::clone(self);
         let work = async move {
-            let rows = live.refresh_alone().await;
+            let refreshed = live.refresh_alone().await;
             *lock(&live.refreshing) = None;
-            rows
+            refreshed
         };
         let work = lock(&self.refreshing)
             .get_or_insert_with(|| work.boxed().shared())
@@ -456,7 +467,7 @@ impl Live {
         work.await
     }
 
-    async fn refresh_alone(self: &Arc<Self>) -> Result<usize, AgentError> {
+    async fn refresh_alone(self: &Arc<Self>) -> Result<Refreshed, AgentError> {
         self.cancel("reload").await?;
         let _lane = self.lane.lock().await;
         self.bring_back(|_| {}).await?;
@@ -477,9 +488,55 @@ impl Live {
         }
         self.shut().await;
         self.open().await?;
+        let diverged = !self.catch_up().await?;
         let mut state = self.state.lock().await;
         state.publish_agent();
-        Ok(state.history()?.entries().len())
+        let rows = state.history()?.entries().len();
+        Ok(Refreshed { rows, diverged })
+    }
+
+    /// Adds what was said in the provider's conversation outside Paseo. What is here stays as it
+    /// is. `false` if the two are not the same conversation any more.
+    async fn catch_up(&self) -> Result<bool, AgentError> {
+        if self.open_intent().await?.is_some() {
+            return Ok(true);
+        }
+        let repeated = self.handle().and_then(|handle| handle.repeated());
+        let agent = self.state.lock().await.agent.clone();
+        let provider = self.catalogs.provider(&agent.provider);
+        let provider = provider.ok_or(AgentError::NoClient(agent.provider))?;
+        let past = match repeated {
+            Some(items) => Past {
+                rows: items
+                    .into_iter()
+                    .map(|item| Row { item, at: None })
+                    .collect(),
+                ..Past::default()
+            },
+            None if agent.session.id.is_empty() => Past::default(),
+            None => provider.replay(&agent.session.id, &agent.cwd).await?,
+        };
+        let rows = each_letter(past.rows);
+        let mut state = self.state.lock().await;
+        let items = rows.iter().map(|row| &row.item);
+        let first = match state.history()?.compare(items) {
+            Difference::None => return Ok(true),
+            Difference::Diverged(why) => {
+                tracing::warn!(agent = state.agent.id, why, "the histories differ");
+                return Ok(false);
+            }
+            Difference::More(first) => first,
+        };
+        for row in rows.into_iter().skip(first) {
+            state.record_at(row.item, None, row.at.unwrap_or_else(now));
+        }
+        let agent = &state.agent;
+        let news = keep_subagents(&self.storage, agent, &agent.provider, past.subagents)?;
+        for (id, news) in news {
+            state.publish_subagent(id, news);
+        }
+        state.agent.updated_at = now_after(&state.agent.updated_at);
+        Ok(true)
     }
 
     /// Closes the provider's conversation. The next message opens it again. Only called with the
@@ -1660,8 +1717,11 @@ impl State {
     }
 
     fn record(&mut self, item: Item, turn: Option<&str>) {
+        self.record_at(item, turn, now());
+    }
+
+    fn record_at(&mut self, item: Item, turn: Option<&str>, at: String) {
         let item = item.limited();
-        let at = now();
         let agent = self.agent.id.clone();
         let provider = self.agent.provider.clone();
         let storage = Arc::clone(&self.storage);
@@ -1717,6 +1777,9 @@ impl State {
             else {
                 continue;
             };
+            if !messages.contains(&message) {
+                continue;
+            }
             let Some(entry) = history.name_message(&message, turn, name, &text) else {
                 continue;
             };

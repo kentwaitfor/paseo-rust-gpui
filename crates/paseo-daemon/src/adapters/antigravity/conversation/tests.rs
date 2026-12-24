@@ -11,7 +11,7 @@ impl Told {
     fn new() -> Self {
         let mut conversation = Conversation::new(vec![]);
         conversation.opened(&json!({ "sessionId": "s" }), true);
-        conversation.begin("1", 1);
+        conversation.begin("1", 1, &"Hi".into());
         let now = Instant::now();
         Self { conversation, now }
     }
@@ -264,7 +264,7 @@ fn a_message_that_failed_does_not_end_a_turn_that_has_more() {
 #[test]
 fn a_new_turn_leaves_the_commands_of_the_last_one_running() {
     let mut told = background();
-    told.conversation.begin("2", 2);
+    told.conversation.begin("2", 2, &"Hi".into());
     assert_eq!(told.news(), ["1: completed"]);
     told.answers(2, "end_turn");
     told.ran("a");
@@ -382,7 +382,7 @@ fn an_earlier_conversation_is_only_repeated_to_who_reads_it() {
     assert_eq!(kinds, ["user_message", "assistant_message", "tool_call"]);
     assert_eq!(items[1].streamed_text(), Some("ab"));
     let mut told = load(false);
-    told.conversation.begin("1", 1);
+    told.conversation.begin("1", 1, &"Hi".into());
     told.says("new");
     assert_eq!(told.news(), ["1: says new"]);
 }
@@ -537,7 +537,7 @@ fn a_form_that_nobody_can_answer_is_refused() {
     let answers = told.conversation.take().answers;
     assert_eq!(answers, [(json!("f"), form::canceled())]);
     assert_eq!(ask(&mut told, &a_form("s")), Some(form::declined()));
-    told.conversation.begin("2", 2);
+    told.conversation.begin("2", 2, &"Hi".into());
     told.conversation.stop();
     assert_eq!(ask(&mut told, &a_form("s")), Some(form::canceled()));
 }

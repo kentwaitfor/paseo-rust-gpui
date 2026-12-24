@@ -6,8 +6,8 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use paseo_core::agents::subagents;
 use paseo_core::agents::{
-    About, Answer, Catalog, Change, Command, Config, Earlier, Mode, Outcome, Prompt, Request,
-    Saved, Session, Setting, Thinking, Usage, Work,
+    About, Answer, Block, Catalog, Change, Command, Config, Earlier, Mode, Outcome, Prompt,
+    Request, Saved, Session, Setting, Thinking, Usage, Work,
 };
 use paseo_core::timeline::{Cut, Item, Metric};
 use serde_json::{Map, Value};
@@ -344,6 +344,26 @@ pub trait Provider: Send + Sync {
     }
 }
 
+/// The names of the messages in a prompt for a provider that has none of its own: they keep those
+/// that the app gave them.
+pub fn own_names(prompt: &Prompt) -> Vec<What> {
+    let texts = prompt.blocks.iter().filter_map(|block| match block {
+        Block::Typed(text) => Some(&**text),
+        Block::Attached(attached) if attached["type"] == "text" => attached["text"].as_str(),
+        _ => None,
+    });
+    let text: String = texts.collect();
+    if text.trim().is_empty() {
+        return vec![];
+    }
+    let named = |id: &String| What::Named {
+        messages: vec![id.clone()],
+        name: id.clone(),
+        text: text.clone(),
+    };
+    prompt.ids.iter().map(named).collect()
+}
+
 /// Controls an open conversation. Dropping it ends the provider's process or task at once.
 pub trait Handle: Send + Sync {
     /// Gives the message to the provider. The turn's events follow, ending with [`What::Ended`].
@@ -402,6 +422,12 @@ pub trait Handle: Send + Sync {
                 "Provider does not support rewinding {what}"
             )))
         })
+    }
+
+    /// What the provider repeated when it opened the conversation again. It tells that only once.
+    /// `None` if [`Provider::replay`] knows it.
+    fn repeated(&self) -> Option<Vec<Item>> {
+        None
     }
 
     /// The names of all messages of the user in the conversation, in order.

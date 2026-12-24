@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
 use paseo_core::agents::{
-    Action, Answer, Choice, Command, CommandKind, Mode, Outcome, Request, RequestKind, Setting,
-    Thinking, Usage,
+    Action, Answer, Choice, Command, CommandKind, Mode, Outcome, Prompt, Request, RequestKind,
+    Setting, Thinking, Usage,
 };
 use paseo_core::timeline::{Item, Task, ToolStatus};
 use serde_json::{Map, Value, json};
@@ -19,7 +19,7 @@ use crate::adapters::acp::form::{self, Form};
 use crate::adapters::acp::offer::{MODEL, Offer, THINKING};
 use crate::adapters::acp::requests::chosen;
 use crate::adapters::child::Refusal;
-use crate::providers::{Event, ProviderError, What};
+use crate::providers::{Event, ProviderError, What, own_names};
 
 /// How long after its last words a turn is over that went on in the background.
 const SETTLED: Duration = Duration::from_millis(500);
@@ -755,7 +755,7 @@ impl Conversation {
     }
 
     /// A turn that begins with the message in the request with this number.
-    pub fn begin(&mut self, turn: &str, number: u64) {
+    pub fn begin(&mut self, turn: &str, number: u64, prompt: &Prompt) {
         if self.turn.is_some() {
             // Only its tools still ran, and they go on.
             self.complete(true);
@@ -771,6 +771,14 @@ impl Conversation {
             reply: Reply::Nothing,
             last: None,
         });
+        self.name(prompt);
+    }
+
+    /// Antigravity has the message.
+    pub fn name(&mut self, prompt: &Prompt) {
+        for named in own_names(prompt) {
+            self.say(named);
+        }
     }
 
     /// The agent never got the turn's message.
