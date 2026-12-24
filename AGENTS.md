@@ -45,8 +45,9 @@ home is `~/.paseo-rust`, at `127.0.0.1:6869`. Tests use temporary folders and po
 
 ## Merging
 
-Every merge is a squash merge. Its message is the pull request's title, plus a line written by hand when the reason
-matters. Before you merge, show the maintainer the exact title and message. A yes covers only that text.
+Every merge is a squash merge through GitHub's merge queue, and its message is only the pull request's title. Before
+you add a pull request to the queue, show the maintainer the exact title. A yes covers only that title and that change.
+Never go around the queue.
 
 ## Before you say it is done
 

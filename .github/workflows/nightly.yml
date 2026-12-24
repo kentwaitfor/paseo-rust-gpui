@@ -120,5 +120,5 @@ jobs:
           if [[ -n $issue ]]; then
             gh issue comment "$issue" --body-file body.md
           else
-            gh issue create --title "$title" --body-file body.md --assignee "$GITHUB_REPOSITORY_OWNER"
+            gh issue create --title "$title" --body-file body.md --assignee kentwait
           fi

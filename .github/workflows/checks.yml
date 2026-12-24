@@ -1,10 +1,12 @@
-# Runs on pull requests, and on main when the merged files are not the ones a pull request tested.
+# Runs on pull requests, in the merge queue, and on main when the merged files are not the ones the queue tested.
 # docs/checks.md explains the whole setup.
 name: Checks
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, edited]
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
 
@@ -15,18 +17,19 @@ concurrency:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 
 jobs:
   # main requires this name. The workflow has no path filter, because a required check that never
   # reports blocks the merge.
   pr-ok:
     name: pr-ok
-    if: github.event_name == 'push' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       # On a pull request this is GitHub's trial merge with main, so its files are those a squash
-      # merge gives as long as main has not moved.
+      # merge gives as long as main has not moved. In the queue it is the commit that main will get.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # All commits, because their messages are searched too.
@@ -41,6 +44,20 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.body || '' }}
         run: node scripts/private-details.mjs --base 'HEAD^1'
+
+      - name: Require the maintainer's approval of somebody else's change
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+        run: node scripts/queue-approval.mjs
+
+      # The queue writes the message itself, so this is the last look at it before main has it.
+      - name: Search the queue's commits for private details
+        if: github.event_name == 'merge_group'
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+        run: node scripts/private-details.mjs --base "$BASE"
 
       - name: Look for a passed run on the same files
         id: tested
@@ -64,7 +81,7 @@ jobs:
       - name: Check what changed
         if: steps.tested.outputs.passed != 'true'
         env:
-          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+          BASE: ${{ github.event_name == 'push' && github.event.before || github.event.merge_group.base_sha || 'HEAD^1' }}
         run: node scripts/check.mjs changed --base "$BASE"
 
       - name: Save the build cache

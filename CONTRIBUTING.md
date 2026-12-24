@@ -8,9 +8,9 @@ Thank you for your interest. The project is early and one person maintains it, s
 2. **Wait for the `accepted` label.** Only the maintainer adds it. A pull request without an accepted issue is
    normally closed unread, however good it is.
 3. **Open a pull request** that links the issue and makes that one change. There is no size limit.
-4. **The maintainer approves the test run, reviews and decides.** Nothing is merged without that approval. Every
-   merge is a squash merge, and `main` keeps only the pull request's title, plus a line from the maintainer when the
-   reason matters.
+4. **The maintainer approves the test run, reviews and decides.** No change from anybody else is
+   merged without that approval. Every
+   merge is a squash merge through the merge queue, and `main` keeps only the pull request's title.
 
 ## What fits
 

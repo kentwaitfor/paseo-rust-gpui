@@ -6,7 +6,8 @@ Each place tests something the others don't.
 | --- | --- |
 | Your machine, before opening a pull request | `node scripts/check.mjs`: the checks that the changed files call for |
 | Pull request, on Linux | The same script. Drafts wait until they are marked ready, and a new push cancels the old run |
-| `main`, after a merge | Nothing, if a pull request run passed on exactly the same files. Otherwise the same as a pull request |
+| Merge queue | The same script, on the pull request together with the latest `main` and everything ahead of it in the queue. Nothing, if exactly those files passed before |
+| `main`, after a merge | Nothing, if a run passed on exactly the same files, as the queue's does. Otherwise the same as a pull request |
 | Every night at 03:17 in Japan, if `main` changed since the last good run | Every check on Linux x86-64, and the Rust tests on Linux arm64 |
 
 Run the script yourself before opening a pull request. There is no Git hook, so unfinished work can be pushed
@@ -37,11 +38,23 @@ It needs Node 22.18 or later and Rust. `git fetch origin main` first, so that it
 
 ## When the nightly run fails
 
-It opens an issue named "Nightly checks are failing", assigned to the repository's owner, with the failed parts and what was
+It opens an issue named "Nightly checks are failing", assigned to the maintainer, with the failed parts and what was
 merged since the last good run. The next good run closes it. Fix or undo the cause before merging unrelated work.
 
 GitHub can drop a scheduled run, so a merge starts one if the last is over three days old. It can also be started
 by hand from the repository's Actions page.
+
+## The merge queue
+
+`main` only takes changes from GitHub's merge queue. Once the maintainer has approved a pull request's title,
+`gh pr merge <number>` adds it. The queue merges in order. A pull request that fails or conflicts drops out, and the
+next ones are tested again without it.
+
+The maintainer's own pull requests need no review. Everybody else's need the maintainer's approval of their newest
+commit, members of the organization and Dependabot included. `scripts/queue-approval.mjs` checks that in the queue, so
+it holds even when the maintainer's own sign-in adds the pull request.
+
+The queue writes the message on `main` itself: the pull request's title and nothing else. It ignores any other text.
 
 ## How `main` knows what was tested
 

@@ -32,7 +32,7 @@ export const CHECKS_IN_ORDER = [
     name: "check-script",
     needs: "scripts/check.test.mjs",
     when: CHECKS,
-    commands: () => [["node", "--test", "scripts/check.test.mjs", "scripts/private-details.test.mjs"]],
+    commands: () => [["node", "--test", "scripts/check.test.mjs", "scripts/private-details.test.mjs", "scripts/queue-approval.test.mjs"]],
   },
   {
     name: "private-details",
