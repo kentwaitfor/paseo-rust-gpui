@@ -13,12 +13,16 @@ Node 22.18 or later is needed. `parity` has the original daemon and its client, 
 ```sh
 (cd .. && npm ci)
 npm ci
+(cd ../../crates/paseo-daemon/claude-helper && npm ci)
 cargo build --locked -p paseo-daemon --manifest-path ../../Cargo.toml
 npm test                                  # both daemons, and a list of what fails on each
 npm test -- agent-basics                  # only the files with this in their path
 npm test -- --original                    # only the original, to check the tests themselves
 npm test -- --daemon <program>            # another daemon
 ```
+
+On a Mac, `npm test` runs everything in `sandbox.mjs`: the tests reach nothing but localhost, and not your own Paseo or
+provider sign-ins.
 
 A test that fails on the original is a fault in the test. The command ends with 1 if any test failed on either daemon.
 `PARITY_KEEP=1 npx vitest run` runs only the original and keeps each daemon's folder, with its log and everything that the
@@ -30,11 +34,15 @@ stand-ins were asked. Set `PARITY_DAEMON` to a program to do that with another d
 - A `PATH` with stand-ins for the provider programs in front of the system's folders. Your own `codex` and `claude` are
   hidden, so no test can use a sign-in or a paid model. A provider without a stand-in is not installed for the daemon.
 
-| Stand-in | Speaks | Replies |
+| Provider | Program | Replies |
 | --- | --- | --- |
-| `stand-ins/codex.ts` | `codex app-server` messages | Those of Paseo's own fake provider, in `stand-ins/replies.ts` |
+| Codex | `stand-ins/codex.ts`, which speaks `codex app-server` messages | Those of Paseo's own fake provider, in `stand-ins/replies.ts` |
+| Claude, if a test asks for it | The real `claude` from the Agent SDK, with the scripted model below | The same |
 
-The stand-in asks for approval, runs the command that a prompt names, and keeps its conversations in the daemon's home
+`stand-ins/push-service.mjs` records the push messages of a daemon that runs in Node. The Rust daemon sends none yet. When
+it does, it needs a way of its own to send them to a test.
+
+The stand-in for Codex asks for approval, runs the command that a prompt names, and keeps its conversations in the daemon's home
 folder, so that a daemon can resume them after a restart. It has no sandbox of its own: a test may only name commands
 that stay in its own folders.
 
@@ -42,6 +50,8 @@ that stay in its own folders.
 
 - Keep the scenario and every assertion. Change only the setup, and say at the top of the file what changed.
 - A test that needs something the Rust daemon lacks stays and fails.
+- If the maintainer moves such a test to a later phase, its title ends with that phase, as in `(phase 7)`. It still runs.
+  A failure on the Rust daemon is listed, but does not count.
 - If a test fails on 0.22.4 in Paseo's own setup too, say so at the top and change only what 0.22.4 itself requires.
 
 ## The real programs with a scripted model

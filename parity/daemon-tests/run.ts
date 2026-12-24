@@ -7,6 +7,8 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 const HERE = import.meta.dirname;
+/** The end of a test's title, if a later phase of the port builds what it needs. The maintainer decides that. */
+const LATER = /\(phase \d+\)$/;
 const USAGE = `Usage: npm test -- [--daemon <program>] [--original] [name...]
 
   --daemon <program>   the daemon to test. Without it: target/debug/paseo-daemon
@@ -58,12 +60,16 @@ async function run(program: string | undefined, folder: string, names: string[])
   return results;
 }
 
-function report(name: string, results: Map<string, Outcome>): boolean {
-  const failed = [...results].filter(([, { status }]) => status === "failed");
+function report(name: string, results: Map<string, Outcome>, original: boolean): boolean {
+  const allFailed = [...results].filter(([, { status }]) => status === "failed");
+  // The original has to pass every test.
+  const later = original ? [] : allFailed.filter(([test]) => LATER.test(test));
+  const failed = allFailed.filter((result) => !later.includes(result));
   const passed = [...results.values()].filter(({ status }) => status === "passed").length;
-  const skipped = results.size - passed - failed.length;
+  const skipped = results.size - passed - allFailed.length;
   console.log(`\n${name}: ${passed} passed, ${failed.length} failed, ${skipped} skipped`);
   for (const [test, { why }] of failed) console.log(`  FAIL ${test}\n       ${why.split("\n")[0]}`);
+  for (const [test, { why }] of later) console.log(`  FAILS UNTIL A LATER PHASE ${test}\n       ${why.split("\n")[0]}`);
   return failed.length === 0;
 }
 
@@ -84,9 +90,9 @@ async function main(): Promise<void> {
       run(undefined, folder, positionals),
       program ? run(program, folder, positionals) : undefined,
     ]);
-    const good = [report("Original", original)];
+    const good = [report("Original", original, true)];
     if (program && other) {
-      good.push(report(path.basename(program), other));
+      good.push(report(path.basename(program), other, false));
       const missing = [...original.keys()].filter((test) => !other.has(test));
       for (const test of missing) console.log(`  DID NOT RUN ${test}`);
       good.push(missing.length === 0);
