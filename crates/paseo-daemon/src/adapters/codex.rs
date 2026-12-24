@@ -3,6 +3,7 @@
 
 mod conversation;
 mod form;
+mod history;
 mod instructions;
 mod items;
 mod options;
@@ -18,22 +19,24 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
-    About, Answer, Block, Capabilities, Catalog, Change, Mode, Outcome, Prompt, Saved, Session,
-    ToolPolicy, ToolServers, patch, written,
+    About, Answer, Block, Capabilities, Catalog, Change, Earlier, Mode, Outcome, Prompt, Saved,
+    Session, ToolPolicy, ToolServers, patch, written,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use uuid::Uuid;
 
 use self::conversation::{Conversation, Response};
+use self::history::{Told, Used};
 use self::instructions::Instructions;
 pub use self::options::rename_speed;
 use self::server::{Incoming, Server, TURN_LIMIT};
-use self::setup::{Offer, Preset, Version, some_choice};
+use self::setup::{Defaults, Offer, Preset, Version, some_choice};
 use super::child::{Refusal, lock};
 use super::program::Launch;
 use crate::providers::{
-    Changed, Event, Handle, Opened, Opening, Provider, ProviderError, THINKING_LATER, What,
+    Changed, Event, Handle, Opened, Opening, Past, Provider, ProviderError, Search, THINKING_LATER,
+    What,
 };
 
 pub const ID: &str = "codex";
@@ -112,6 +115,78 @@ impl Provider for Codex {
         true
     }
 
+    fn earlier(
+        &self,
+        search: Search,
+    ) -> BoxFuture<'_, Result<Option<Vec<Earlier>>, ProviderError>> {
+        Box::pin(async move {
+            let Some((server, _)) = Server::start(&self.launch, &[]).await? else {
+                return Ok(None);
+            };
+            let listed = history::list(&server, &search).await;
+            server.close().await;
+            Ok(Some(listed?))
+        })
+    }
+
+    fn past<'a>(
+        &'a self,
+        session: &'a str,
+        cwd: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Past>, ProviderError>> {
+        Box::pin(async move {
+            let Some((server, _)) = Server::start(&self.launch, &[]).await? else {
+                return Err(missing());
+            };
+            let read = async {
+                let params = json!({ "threadId": session, "cwd": cwd, "excludeTurns": true });
+                let used = Used::from(&resume(&server, session, params).await?);
+                let chosen = Defaults {
+                    model: some_choice(used.model.as_deref()),
+                    effort: some_choice(used.thinking.as_deref()),
+                };
+                let models = setup::models(&server).await?;
+                let chosen = chosen.filled(&server, &models).await;
+                let told = history::read(&server, session, cwd).await?;
+                let metadata = json!({ "provider": ID, "cwd": cwd });
+                Ok(Some(Past {
+                    title: used.name,
+                    metadata: metadata.as_object().cloned().unwrap_or_default(),
+                    model: chosen.model,
+                    thinking: chosen.effort,
+                    options: used.options,
+                    rows: told.rows,
+                    subagents: told.subagents,
+                }))
+            };
+            let read = read.await;
+            server.close().await;
+            read
+        })
+    }
+
+    fn replay<'a>(
+        &'a self,
+        session: &'a str,
+        cwd: &'a str,
+    ) -> BoxFuture<'a, Result<Past, ProviderError>> {
+        Box::pin(async move {
+            let Some((server, _)) = Server::start(&self.launch, &[]).await? else {
+                return Err(missing());
+            };
+            let told = history::read(&server, session, cwd).await;
+            server.close().await;
+            let Told {
+                rows, subagents, ..
+            } = told?;
+            Ok(Past {
+                rows,
+                subagents,
+                ..Past::default()
+            })
+        })
+    }
+
     fn put_away<'a>(
         &'a self,
         session: &'a Session,
@@ -126,6 +201,10 @@ impl Provider for Codex {
             Ok(done?)
         })
     }
+}
+
+fn missing() -> ProviderError {
+    ProviderError("Codex is not installed".into())
 }
 
 /// The options under their present names, if Codex has them all.
@@ -196,7 +275,6 @@ impl Codex {
             passing,
             ..
         } = opening;
-        let missing = || ProviderError("Codex is not installed".into());
         // A saved agent goes on in the mode that its user saw, chosen or not.
         let shown = resume.as_ref().and_then(|session| session.mode.clone());
         let mode = config.mode.or(shown);
@@ -221,23 +299,17 @@ impl Codex {
                 vec![]
             }
         };
-        let mut model = some_choice(config.model.as_deref());
-        let mut effort = some_choice(config.thinking.as_deref());
-        if model.is_none() || effort.is_none() {
-            let defaults = setup::defaults(&server).await;
-            model = model.or(defaults.model);
-            effort = effort.or(defaults.effort);
-        }
+        let chosen = Defaults {
+            model: some_choice(config.model.as_deref()),
+            effort: some_choice(config.thinking.as_deref()),
+        };
+        let Defaults { model, effort } = chosen.filled(&server, &models).await;
+        let model = model.ok_or_else(|| ProviderError("Codex offers no models".into()))?;
         let offer = Offer {
             version,
             models,
             styles,
         };
-        let offered = offer.model(model.as_deref()).or_else(|| offer.model(None));
-        let model = model.or_else(|| offered.map(|model| model.id.clone()));
-        let model = model.ok_or_else(|| ProviderError("Codex offers no models".into()))?;
-        let effort = effort
-            .or_else(|| some_choice(offered.and_then(|m| m.default_reasoning_effort.as_deref())));
 
         let plans = setup::plans(&options);
         let turn = TurnSettings {
@@ -319,6 +391,7 @@ impl Codex {
             turn: Mutex::new(turn),
             events: sender.downgrade(),
             ending: AsyncMutex::default(),
+            unread: AsyncMutex::new(resume.is_some()),
         });
         if let Some(resumed) = resume {
             talk.load().await?;
@@ -361,6 +434,24 @@ impl TurnSettings {
     }
 }
 
+/// Opens a saved thread, also if it is archived.
+async fn resume(server: &Server, thread: &str, params: Value) -> Result<Value, ProviderError> {
+    let resumed = server.ask("thread/resume", params.clone()).await;
+    let archived = format!("session {thread} is archived.");
+    let resumed = match resumed {
+        Err(Refusal::Refused { message, .. }) if message.starts_with(&archived) => {
+            let unarchive = json!({ "threadId": thread });
+            server.ask("thread/unarchive", unarchive).await?;
+            server.ask("thread/resume", params).await
+        }
+        other => other,
+    };
+    resumed.map_err(|error| {
+        let error = ProviderError::from(error);
+        ProviderError(format!("Failed to resume Codex thread {thread}: {error}"))
+    })
+}
+
 async fn new_thread(
     server: &Server,
     cwd: &str,
@@ -397,6 +488,8 @@ struct Talk {
     events: mpsc::WeakSender<Event>,
     /// Held while a stopped turn's commands end. The next turn waits for it.
     ending: AsyncMutex<()>,
+    /// The conversation is from before, and nobody looked for its helpers yet.
+    unread: AsyncMutex<bool>,
 }
 
 /// Takes over what the server says until it ends or nobody needs the conversation any more.
@@ -478,30 +571,26 @@ impl Talk {
         let mut params = json!({ "threadId": thread, "cwd": self.cwd, "excludeTurns": true });
         self.instructions.add_to(&mut params);
         lock(&self.turn).configure(&mut params);
-        let resumed = self.server.ask("thread/resume", params.clone()).await;
-        let archived = format!("session {thread} is archived.");
-        let resumed = match resumed {
-            Err(Refusal::Refused { message, .. }) if message.starts_with(&archived) => {
-                let unarchive = json!({ "threadId": thread });
-                self.server.ask("thread/unarchive", unarchive).await?;
-                self.server.ask("thread/resume", params).await
-            }
-            other => other,
-        };
-        match resumed {
-            Ok(_) => Ok(()),
-            Err(error) => {
-                let error = ProviderError::from(error);
-                let error = format!("Failed to resume Codex thread {thread}: {error}");
-                Err(ProviderError(error))
-            }
+        resume(&self.server, thread, params).await.map(drop)
+    }
+
+    /// Codex starts helpers that outlive a daemon. Before the first new turn, this finds out which
+    /// ones there are.
+    async fn know_helpers(&self) -> Result<(), ProviderError> {
+        let mut unread = self.unread.lock().await;
+        if *unread {
+            let told = history::read(&self.server, &self.thread, &self.cwd).await?;
+            lock(&self.conversation).remember(told.known);
+            *unread = false;
         }
+        Ok(())
     }
 
     async fn start(&self, turn: &str, prompt: &Prompt) -> Result<(), ProviderError> {
         // An interrupted turn's commands must be over first.
         drop(self.ending.lock().await);
         self.load().await?;
+        self.know_helpers().await?;
         let settings = lock(&self.turn).clone();
         let model = settings.model.as_deref();
         let mut params = json!({

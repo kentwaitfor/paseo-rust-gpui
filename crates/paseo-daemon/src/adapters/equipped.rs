@@ -148,6 +148,14 @@ impl Provider for Equipped {
         self.provider.past(session, cwd)
     }
 
+    fn replay<'a>(
+        &'a self,
+        session: &'a str,
+        cwd: &'a str,
+    ) -> BoxFuture<'a, Result<Past, ProviderError>> {
+        self.provider.replay(session, cwd)
+    }
+
     fn put_away<'a>(
         &'a self,
         session: &'a Session,

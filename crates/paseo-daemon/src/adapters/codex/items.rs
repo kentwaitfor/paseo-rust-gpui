@@ -174,6 +174,12 @@ pub fn helper_failed() -> Value {
     json!({ "message": HELPER_FAILED })
 }
 
+/// Notes how a helper's work went.
+pub fn settle_helper(card: &mut ToolCall, status: ToolStatus) {
+    card.status = status;
+    card.error = (status == ToolStatus::Failed).then(helper_failed);
+}
+
 fn helper(kind: &str, description: Option<String>) -> Value {
     let mut detail = json!({ "type": "sub_agent", "subAgentType": kind });
     if let Some(description) = description {

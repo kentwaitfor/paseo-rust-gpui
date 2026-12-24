@@ -15,7 +15,7 @@ use super::live::Live;
 use super::subagents::keep_subagents;
 use super::{Agent, AgentError, Agents, Plan, check_folder, text_digest};
 use crate::adapters::files::same_folder;
-use crate::providers::{Past, Provider, Row, Search};
+use crate::providers::{Past, Row, Search};
 
 /// How many conversations to look at for a search.
 const SEARCHED: usize = 500;
@@ -61,7 +61,7 @@ impl Agents {
     /// Makes an agent that goes on with a conversation, also if another agent has it. That one
     /// comes back if it is archived. Returns the new one with the number of its rows.
     pub async fn resume(&self, asked: Resumption) -> Result<(Agent, usize), AgentError> {
-        let known = self.provider(&asked.provider)?;
+        self.provider(&asked.provider)?;
         let live: Vec<_> = self.live.read().await.values().cloned().collect();
         let mut owner: Option<(Arc<Live>, Agent)> = None;
         for live in live {
@@ -76,7 +76,7 @@ impl Agents {
         if let Some((live, _)) = &owner {
             live.unarchive().await?;
         }
-        let made = self.take_over(&known, asked, owner.as_ref().map(|(_, agent)| agent));
+        let made = self.take_over(asked, owner.as_ref().map(|(_, agent)| agent));
         let made = made.await;
         if made.is_err()
             && let Some((live, agent)) = &owner
@@ -89,7 +89,6 @@ impl Agents {
 
     async fn take_over(
         &self,
-        provider: &Arc<dyn Provider>,
         asked: Resumption,
         owner: Option<&Agent>,
     ) -> Result<(Agent, usize), AgentError> {
@@ -122,9 +121,6 @@ impl Agents {
         let cwd = asked.cwd.or_else(|| owner.map(|agent| agent.cwd.clone()));
         let cwd = cwd.or_else(|| saved("cwd")).unwrap_or_default();
         check_folder(&cwd).await?;
-        let past = provider.past(&asked.session.id, &cwd).await?;
-        let mut past = past.unwrap_or_default();
-        past.rows = each_letter(past.rows);
         let plan = Plan {
             id: Uuid::new_v4().to_string(),
             provider: asked.provider,
@@ -138,7 +134,7 @@ impl Agents {
             config,
             ..Plan::default()
         };
-        let live = self.open(plan, Some((asked.session, past))).await?;
+        let live = self.open(plan, Some((asked.session, None))).await?;
         let mut state = live.state.lock().await;
         let rows = state.history()?.entries().len();
         Ok((state.agent.clone(), rows))
@@ -287,6 +283,13 @@ impl Agents {
         if let Some(title) = past.title.take() {
             metadata.insert("title".into(), title.into());
         }
+        let config = &mut plan.config;
+        config.model = config.model.take().or(past.model.take());
+        config.thinking = config.thinking.take().or(past.thinking.take());
+        if !past.options.is_empty() {
+            let options = config.provider_options.get_or_insert_default();
+            options.append(&mut past.options);
+        }
         let session = Session {
             native_handle: Some(import.session.as_str().into()),
             id: import.session,
@@ -297,7 +300,7 @@ impl Agents {
         let provider = session.metadata.get("provider").and_then(Value::as_str);
         let provider = provider.unwrap_or(&import.provider).to_owned();
         let helpers = std::mem::take(&mut past.subagents);
-        let live = self.open(plan, Some((session, past))).await?;
+        let live = self.open(plan, Some((session, Some(past)))).await?;
         let mut state = live.state.lock().await;
         for (id, news) in keep_subagents(&self.storage, &state.agent, &provider, helpers)? {
             state.publish_subagent(id, news);
@@ -308,7 +311,7 @@ impl Agents {
 }
 
 /// The rows of an earlier conversation, with one for each message in a marked text.
-fn each_letter(rows: Vec<Row>) -> Vec<Row> {
+pub fn each_letter(rows: Vec<Row>) -> Vec<Row> {
     let rows = rows.into_iter().flat_map(|Row { item, at }| {
         let rows = shown(item, text_digest).into_iter();
         rows.map(move |item| Row {

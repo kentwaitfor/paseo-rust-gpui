@@ -83,6 +83,11 @@ impl Conversation {
         }
     }
 
+    /// Knows the helpers again that worked before the conversation was opened.
+    pub fn remember(&mut self, helpers: Subagents) {
+        self.subagents.remember(helpers);
+    }
+
     /// Takes over a change that counts from the next turn.
     pub fn change(&mut self, change: &Change, plans_only: bool) {
         if let Some(unsaved) = &mut self.unsaved {
