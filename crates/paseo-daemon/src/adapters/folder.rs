@@ -87,6 +87,17 @@ pub fn find(folder: &Path, asked: &Path) -> Result<Place, FolderError> {
     })
 }
 
+/// Another value after every change of the file. `None` if it cannot be looked at.
+pub fn state(asked: &Path) -> Option<String> {
+    fs::metadata(asked).ok().map(|stat| revision(&stat))
+}
+
+impl FolderError {
+    pub fn is_missing(&self) -> bool {
+        matches!(self, Self::Io { error, .. } if is_missing(error))
+    }
+}
+
 fn is_missing(error: &io::Error) -> bool {
     use rustix::io::Errno;
     let error = error.raw_os_error().map(Errno::from_raw_os_error);

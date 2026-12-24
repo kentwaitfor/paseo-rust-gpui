@@ -167,6 +167,13 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
                 None => return,
             }
         }
+        Request::FsFileSubscribeRequest(request) => {
+            return file_requests::follow(daemon, *request, outbox).await;
+        }
+        Request::FsFileUnsubscribeRequest(request) => {
+            outbox.release(&request.subscription_id);
+            Ok(file_requests::unfollowed(*request))
+        }
         Request::DirectorySuggestionsRequest(request) => {
             Ok(file_requests::suggest(daemon, *request).await)
         }

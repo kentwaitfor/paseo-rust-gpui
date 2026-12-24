@@ -639,7 +639,7 @@ pub fn project(project: &paseo_core::workspaces::Project) -> Project {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::Arc;
 
     use paseo_core::agents::Plan;
@@ -666,7 +666,7 @@ mod tests {
     /// Keeps the test provider busy.
     const HOLD: &str = "hold a running shell tool call for 60000ms";
 
-    async fn daemon(folder: &TestFolder) -> Daemon {
+    pub async fn daemon(folder: &TestFolder) -> Daemon {
         let updates = Arc::new(Updates::default());
         let mock: Arc<dyn Provider> = Arc::new(Mock);
         let storage = Storage::open(&folder.0).unwrap();
