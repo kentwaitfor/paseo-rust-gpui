@@ -12,7 +12,8 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
-    About, Answer, Capabilities, Catalog, Change, Command, CommandKind, Outcome, Prompt, Session,
+    About, Answer, Capabilities, Catalog, Change, Command, CommandKind, Earlier, Outcome, Prompt,
+    Session,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, mpsc};
@@ -23,7 +24,8 @@ use self::catalog::{DEFAULT_MODE, DEFAULT_MODEL, models, modes, pace};
 use self::play::{Out, play};
 use self::script::{Replies, Script, delay};
 use crate::providers::{
-    Changed, Event, Handle, Opened, Opening, Provider, ProviderError, What, refuse_fixed_options,
+    Changed, Event, Handle, Opened, Opening, Past, Provider, ProviderError, Search, What,
+    refuse_fixed_options,
 };
 
 pub const ID: &str = "mock";
@@ -93,6 +95,19 @@ impl Provider for Mock {
     /// It does not read them, and neither does Paseo's.
     fn takes_instructions(&self) -> bool {
         true
+    }
+
+    fn earlier(&self, _: Search) -> BoxFuture<'_, Result<Option<Vec<Earlier>>, ProviderError>> {
+        Box::pin(async { Ok(Some(vec![])) })
+    }
+
+    /// Any name will do, and nothing was said in the conversation yet.
+    fn past<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Past>, ProviderError>> {
+        Box::pin(async { Ok(Some(Past::default())) })
     }
 }
 
@@ -288,5 +303,18 @@ impl Handle for Conversation {
             }
             Ok(Changed::default())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn any_conversation_can_be_imported_and_none_is_listed() {
+        let past = Mock.past("saved", "/").await.unwrap();
+        assert_eq!(past, Some(Past::default()));
+        let listed = Mock.earlier(Search::default()).await.unwrap();
+        assert_eq!(listed, Some(vec![]));
     }
 }
