@@ -8,10 +8,12 @@
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
+use serde_json::{Value, json};
 use url::Url;
 
 use super::prompt::{Block, Prompt};
 use crate::timeline::plain_text::is_space;
+use crate::timeline::{Item, ToolCall, ToolStatus};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Letter {
@@ -62,6 +64,16 @@ impl Event {
             Self::Failed => "errored",
             Self::NeedsPermission => "permission-required",
             Self::Closed => "closed",
+        }
+    }
+
+    /// The tool that a conversation shows it as.
+    fn tool(self) -> &'static str {
+        match self {
+            Self::Finished => "agent_finished",
+            Self::Failed => "agent_errored",
+            Self::NeedsPermission => "agent_needs_permission",
+            Self::Closed => "agent_closed",
         }
     }
 }
@@ -321,6 +333,107 @@ pub fn only_notices(letters: &[Letter]) -> Option<BTreeSet<&str>> {
     about.collect()
 }
 
+/// What the names of rows begin with that show a letter.
+const FROM_AGENT: &str = "paseo-agent-message:";
+const FROM_CHANGE_REQUEST: &str = "paseo-change-request:";
+const FROM_SCHEDULE: &str = "paseo-system:";
+
+/// The rows that a conversation shows for one of its rows. A message with letters becomes a row
+/// for each: the user's stay messages, and the others look like finished calls of a tool.
+pub fn shown(item: Item, digest: impl FnOnce(&str) -> String) -> Vec<Item> {
+    let Item::UserMessage { text, .. } = &item else {
+        return vec![item];
+    };
+    match letters(text, digest) {
+        Some(letters) => letters.into_iter().map(|one| one.shown(&item)).collect(),
+        None => vec![item],
+    }
+}
+
+/// The messages that a row stands for, by the names that they were sent with.
+pub fn delivered(item: &Item) -> impl Iterator<Item = &str> {
+    let names = match item {
+        Item::UserMessage {
+            message_id,
+            client_message_id,
+            ..
+        } => [client_message_id.as_deref(), message_id.as_deref()],
+        Item::ToolCall(call) => {
+            let mut starts = [FROM_AGENT, FROM_CHANGE_REQUEST].into_iter();
+            [
+                starts.find_map(|start| call.call_id.strip_prefix(start)),
+                None,
+            ]
+        }
+        _ => [None, None],
+    };
+    names.into_iter().flatten()
+}
+
+impl Letter {
+    /// `item` is the message that it came in.
+    fn shown(self, item: &Item) -> Item {
+        let Self { id, sender, text } = self;
+        let Some(sender) = sender else {
+            let mut item = item.clone();
+            if let Item::UserMessage {
+                text: old,
+                client_message_id,
+                ..
+            } = &mut item
+            {
+                (*old, *client_message_id) = (text, Some(id));
+            }
+            return item;
+        };
+        let (start, name, detail) = match &sender {
+            Sender::Agent(_) => {
+                let detail = json!({ "type": "plain_text", "text": text, "icon": "bot" });
+                (FROM_AGENT, "agent_message", detail)
+            }
+            Sender::Notice(from, event) => {
+                let label = from.title.as_ref().unwrap_or(&from.agent);
+                let detail =
+                    json!({ "type": "plain_text", "label": label, "text": text, "icon": "bot" });
+                (FROM_AGENT, event.tool(), detail)
+            }
+            Sender::ChangeRequest(url) => {
+                let detail = json!({ "type": "plain_text", "label": url, "text": text });
+                (FROM_CHANGE_REQUEST, "change_request_update", detail)
+            }
+            Sender::Schedule => {
+                let detail = json!({ "type": "plain_text", "text": text, "icon": "sparkles" });
+                (FROM_SCHEDULE, "heartbeat", detail)
+            }
+        };
+        let agent_message = match sender {
+            Sender::Agent(from) => {
+                let mut sender = json!({ "id": from.agent });
+                for (name, value) in [("serverId", from.server), ("title", from.title)] {
+                    if let Some(value) = value.filter(|value| !value.is_empty()) {
+                        sender[name] = value.into();
+                    }
+                }
+                match json!({ "event": "message", "sender": sender, "text": text }) {
+                    Value::Object(message) => Some(message),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        Item::from(ToolCall {
+            call_id: format!("{start}{id}"),
+            agent_message,
+            name: name.into(),
+            mcp: None,
+            status: ToolStatus::Completed,
+            error: None,
+            detail,
+            metadata: None,
+        })
+    }
+}
+
 fn escaped(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
     for letter in text.chars() {
@@ -526,5 +639,76 @@ mod tests {
         assert_eq!(only_notices(&two), Some(BTreeSet::from(["x", "y"])));
         let mixed = [two[0].clone(), letter("c", None, "hi")];
         assert_eq!(only_notices(&mixed), None);
+    }
+
+    fn message(text: &str) -> Item {
+        Item::UserMessage {
+            text: text.into(),
+            message_id: Some("m".into()),
+            client_message_id: Some("c".into()),
+            images: vec![],
+        }
+    }
+
+    #[test]
+    fn each_letter_has_its_own_row() {
+        let agent = from("a", Some("Lead"));
+        let url = "https://example.com/1".to_owned();
+        let all = [
+            letter("1", None, "mine"),
+            letter("2", Some(Sender::Agent(agent.clone())), "hello"),
+            letter(
+                "3",
+                Some(Sender::Notice(from("b", None), Event::Failed)),
+                "oh",
+            ),
+            letter("4", Some(Sender::ChangeRequest(url)), "merged"),
+            letter("5", Some(Sender::Schedule), "tick"),
+        ];
+        let text: Vec<_> = all.iter().map(Letter::marked).collect();
+        let rows = shown(message(&text.join("\n\n")), |_| String::new());
+        let call = |id: &str, name: &str, detail: Value| {
+            json!({ "type": "tool_call", "callId": id, "name": name, "status": "completed",
+                "error": null, "detail": detail })
+        };
+        let mut hello = call(
+            "paseo-agent-message:2",
+            "agent_message",
+            json!({ "type": "plain_text", "text": "hello", "icon": "bot" }),
+        );
+        hello["agentMessage"] = json!({ "event": "message",
+            "sender": { "id": "a", "title": "Lead" }, "text": "hello" });
+        assert_eq!(
+            serde_json::to_value(&rows).unwrap(),
+            json!([
+                { "type": "user_message", "text": "mine", "messageId": "m", "clientMessageId": "1" },
+                hello,
+                call("paseo-agent-message:3", "agent_errored",
+                    json!({ "type": "plain_text", "label": "b", "text": "oh", "icon": "bot" })),
+                call("paseo-change-request:4", "change_request_update", json!({
+                    "type": "plain_text", "label": "https://example.com/1", "text": "merged" })),
+                call("paseo-system:5", "heartbeat",
+                    json!({ "type": "plain_text", "text": "tick", "icon": "sparkles" })),
+            ])
+        );
+        // They stay the same when they are saved and read.
+        let saved = serde_json::to_string(&rows).unwrap();
+        assert_eq!(serde_json::from_str::<Vec<Item>>(&saved).unwrap(), rows);
+
+        let names: Vec<Vec<_>> = rows.iter().map(|row| delivered(row).collect()).collect();
+        assert_eq!(
+            names,
+            [vec!["1", "m"], vec!["2"], vec!["3"], vec!["4"], vec![]]
+        );
+    }
+
+    #[test]
+    fn other_rows_stay_as_they_are() {
+        let own = message("<paseo-message> is a mark");
+        assert_eq!(shown(own.clone(), |_| String::new()), [own]);
+        let error = Item::Error {
+            message: "no".into(),
+        };
+        assert_eq!(shown(error.clone(), |_| String::new()), [error]);
     }
 }

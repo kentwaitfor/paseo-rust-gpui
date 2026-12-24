@@ -239,6 +239,7 @@ mod tests {
     fn call(name: &str, status: ToolStatus, detail: Value) -> Item {
         let call = ToolCall {
             call_id: name.into(),
+            agent_message: None,
             name: name.into(),
             mcp: None,
             status,

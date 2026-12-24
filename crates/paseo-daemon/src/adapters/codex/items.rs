@@ -124,6 +124,7 @@ pub fn tool_call(item: &Value, cwd: &str) -> Option<ToolCall> {
     let failed = status == ToolStatus::Failed;
     Some(ToolCall {
         call_id: id.into(),
+        agent_message: None,
         name,
         mcp,
         status,

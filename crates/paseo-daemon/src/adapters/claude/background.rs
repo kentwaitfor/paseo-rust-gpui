@@ -100,6 +100,7 @@ impl Notice {
         }
         ToolCall {
             call_id: format!("task_notification_{id}"),
+            agent_message: None,
             name: "task_notification".into(),
             mcp: None,
             status: state,

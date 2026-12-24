@@ -462,6 +462,7 @@ impl Turn {
                 (!text.is_empty()).then(|| {
                     Item::from(ToolCall {
                         call_id: id.into(),
+                        agent_message: None,
                         name: "plan".into(),
                         mcp: None,
                         status: ToolStatus::Completed,
@@ -513,6 +514,7 @@ impl Retry {
         let metadata = json!({ "synthetic": true, "source": "codex_stream_retry" });
         What::Item(Item::from(ToolCall {
             call_id: self.call.clone(),
+            agent_message: None,
             name: "codex_retry".into(),
             mcp: None,
             status,

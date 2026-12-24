@@ -243,6 +243,7 @@ impl Pending {
         }
         Some(ToolCall {
             call_id: self.item.clone(),
+            agent_message: None,
             name: "request_user_input".into(),
             mcp: None,
             status,
@@ -313,6 +314,7 @@ impl Pending {
         let metadata = json!({ "permissionRequestId": self.request.id, "denied": true });
         ToolCall {
             call_id: self.item.clone(),
+            agent_message: None,
             name: name.into(),
             mcp: None,
             status: ToolStatus::Failed,

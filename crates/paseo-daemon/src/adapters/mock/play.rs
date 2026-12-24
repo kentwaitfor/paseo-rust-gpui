@@ -64,6 +64,7 @@ impl Out {
         let call = ToolCall {
             mcp: None,
             call_id: format!("{}:{id}", self.turn),
+            agent_message: None,
             name: name.into(),
             status,
             error: None,

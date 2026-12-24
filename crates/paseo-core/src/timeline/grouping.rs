@@ -103,6 +103,7 @@ mod tests {
         Item::from(ToolCall {
             mcp: None,
             call_id: "c".into(),
+            agent_message: None,
             name: "Bash".into(),
             status,
             error: None,
