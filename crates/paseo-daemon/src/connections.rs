@@ -15,6 +15,7 @@ mod lists;
 mod order;
 mod outbox;
 mod provider_requests;
+mod queue_requests;
 mod receiving;
 mod requests;
 mod server_info;

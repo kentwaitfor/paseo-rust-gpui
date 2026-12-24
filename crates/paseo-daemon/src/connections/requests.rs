@@ -16,7 +16,7 @@ use super::outbox::Outbox;
 use super::server_info::{self, PASEO_VERSION, session, status};
 use super::{
     Daemon, agent_requests, change_requests, describe, file_requests, import_requests,
-    keeping_requests, provider_requests, settings, workspace_requests,
+    keeping_requests, provider_requests, queue_requests, settings, workspace_requests,
 };
 use crate::agents::AgentError;
 use crate::lifecycle::Notice;
@@ -146,6 +146,12 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
         // Says what is on the user's screen. That matters for notifications, which come later.
         Request::ClientHeartbeat(_) => return,
         Request::SendAgentMessageRequest(request) => agent_requests::send(daemon, *request).await,
+        Request::AgentQueueWithdrawRequest(request) => {
+            Ok(queue_requests::withdraw(daemon, *request).await)
+        }
+        Request::AgentQueuePromoteRequest(request) => {
+            Ok(queue_requests::promote(daemon, *request).await)
+        }
         Request::CancelAgentRequest(request) => {
             match agent_requests::cancel(daemon, *request).await {
                 Some(answer) => Ok(answer),

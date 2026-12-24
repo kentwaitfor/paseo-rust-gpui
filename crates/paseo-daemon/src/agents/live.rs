@@ -16,10 +16,10 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use super::{
-    AgentError, Message, Queued, When, check_enabled, check_folder, default_model, in_background,
-    now, now_after,
+    AgentError, Message, NotWaiting, Queued, When, check_enabled, check_folder, default_model,
+    in_background, now, now_after,
 };
-use crate::adapters::storage::{ReceiptState, Storage, WAITING_LIMIT, WaitingMessage};
+use crate::adapters::storage::{Listed, ReceiptState, Storage, WAITING_LIMIT, WaitingMessage};
 use crate::providers::{Changed, Event, Handle, Opened, Opening, Provider, ProviderError, What};
 use crate::updates::{News, Stream, Update, Updates};
 
@@ -60,6 +60,14 @@ pub struct State {
     /// The agent as it has to be saved. `None` after the daemon closed it.
     saves: Option<watch::Sender<Agent>>,
     updates: Arc<Updates>,
+}
+
+/// How many messages of a list came how far.
+struct Delivery {
+    /// They are in the conversation.
+    shown: usize,
+    /// The provider has them.
+    given: usize,
 }
 
 impl Live {
@@ -465,12 +473,7 @@ impl Live {
         }
         if let Some(turn) = running {
             if when == When::Now && self.steer(&turn, &message).await? {
-                let mut state = self.state.lock().await;
-                state.hold(false);
-                state.flush();
-                state.record(message.item(), Some(&turn));
-                state.publish_agent();
-                state.publish_agent();
+                self.joined(&turn, &message).await;
                 return Ok(None);
             }
             self.make_room(&turn).await?;
@@ -615,6 +618,12 @@ impl Live {
             state.leaving = std::mem::take(&mut state.queue);
             state.leaving.clone()
         };
+        if messages.is_empty() {
+            // The user took the last one back in the meantime.
+            self.state.lock().await.expect_no_turn();
+            self.changed.send_replace(());
+            return;
+        }
         let agent = self.state.lock().await.agent.id.clone();
         let ids: Vec<_> = messages.iter().map(|message| &*message.id).collect();
         let waiting = &self.storage.waiting;
@@ -635,6 +644,118 @@ impl Live {
         let mut state = self.state.lock().await;
         state.leaving.clear();
         state.publish_queue();
+    }
+
+    /// Takes a waiting message back.
+    pub async fn withdraw(&self, id: &str) -> Result<Result<Listed, NotWaiting>, AgentError> {
+        let mut state = self.state.lock().await;
+        if state.leaving.iter().any(|message| message.id == id) {
+            return Ok(Err(NotWaiting::Leaving));
+        }
+        let agent = state.agent.id.clone();
+        let waiting = &self.storage.waiting;
+        let Some(listed) = waiting.list(&agent)?.into_iter().find(|one| one.id == id) else {
+            return Ok(Err(NotWaiting::Unknown));
+        };
+        waiting.remove(&agent, &[id])?;
+        state.queue.retain(|message| message.id != id);
+        state.publish_queue();
+        Ok(Ok(listed))
+    }
+
+    /// Delivers a waiting message and those before it now. Returns the ids of those that the
+    /// provider got.
+    pub async fn hurry(
+        self: &Arc<Self>,
+        id: &str,
+        when: When,
+    ) -> Result<Result<Vec<String>, NotWaiting>, AgentError> {
+        let is_it = |message: &Message| message.id == id;
+        if self.state.lock().await.leaving.iter().any(is_it) {
+            return Ok(Err(NotWaiting::Leaving));
+        }
+        let _lane = self.lane.lock().await;
+        let (agent, messages, running) = {
+            let mut state = self.state.lock().await;
+            let Some(last) = state.queue.iter().position(is_it) else {
+                return Ok(Err(NotWaiting::Unknown));
+            };
+            state.leaving = state.queue.drain(..=last).collect();
+            let running = state.agent.turn().map(|turn| turn.id.clone());
+            (state.agent.id.clone(), state.leaving.clone(), running)
+        };
+        let ids: Vec<_> = messages.iter().map(|message| &*message.id).collect();
+        if let Err(error) = self.storage.waiting.deliver(&agent, &ids, Some(&now())) {
+            let mut state = self.state.lock().await;
+            let back = std::mem::take(&mut state.leaving);
+            state.queue.splice(..0, back);
+            return Err(error.into());
+        }
+        self.state.lock().await.publish_queue();
+        let Delivery { shown, given } = self.deliver(&messages, running, when).await;
+        let (gone, back) = ids.split_at(shown);
+        if let Err(error) = self.storage.waiting.remove(&agent, gone) {
+            tracing::error!(%error, "a delivered message is still in the queue");
+        }
+        if let Err(error) = self.storage.waiting.deliver(&agent, back, None) {
+            tracing::error!(%error, "a message that came back was not saved");
+        }
+        let mut state = self.state.lock().await;
+        state.leaving.clear();
+        state.queue.splice(..0, messages[shown..].iter().cloned());
+        state.publish_queue();
+        Ok(Ok(ids[..given].iter().map(|id| (*id).to_owned()).collect()))
+    }
+
+    /// Gives messages to the provider, in the running turn or in one of their own.
+    async fn deliver(
+        self: &Arc<Self>,
+        messages: &[Message],
+        running: Option<String>,
+        when: When,
+    ) -> Delivery {
+        let mut given = 0;
+        let stopped = |given, error: AgentError| {
+            tracing::warn!(%error, "a waiting message was not delivered");
+            let shown = given;
+            Delivery { shown, given }
+        };
+        if let Some(turn) = running {
+            if when == When::Now {
+                for message in messages {
+                    match self.steer(&turn, message).await {
+                        Ok(true) => self.joined(&turn, message).await,
+                        Ok(false) => break,
+                        Err(error) => return stopped(given, error),
+                    }
+                    given += 1;
+                }
+            }
+            if given < messages.len()
+                && let Err(error) = self.make_room(&turn).await
+            {
+                return stopped(given, error);
+            }
+        }
+        let shown = messages.len();
+        if given < shown {
+            match self.start(messages[given..].to_vec()).await {
+                Ok(()) => given = shown,
+                // The agent shows the error.
+                Err(error) => tracing::warn!(%error, "a waiting message was not delivered"),
+            }
+        }
+        Delivery { shown, given }
+    }
+
+    /// Shows a message that the running turn took.
+    async fn joined(&self, turn: &str, message: &Message) {
+        let mut state = self.state.lock().await;
+        state.hold(false);
+        state.flush();
+        state.record(message.item(), Some(turn));
+        state.publish_agent();
+        state.publish_agent();
     }
 
     /// Starts a turn. Only called with the lane held and no turn running.

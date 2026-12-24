@@ -23,8 +23,7 @@ use paseo_protocol::{
     ProjectListResponseMessage, ProjectListResponseMessagePayload,
     ProjectListResponseMessagePayloadSync, ProjectListResponseMessagePayloadSyncMode,
     ProjectListResponseMessagePayloadSyncReason, ProjectListResponseMessagePayloadSyncRemovalsItem,
-    QueuedAgentMessagePayload, QueuedAgentMessagePayloadState, QueuedMessageSender,
-    QueuedMessageSenderUser, SessionOutboundMessage, SetAgentTimelineSubscriptionRequestMessage,
+    SessionOutboundMessage, SetAgentTimelineSubscriptionRequestMessage,
     SetAgentTimelineSubscriptionResponseMessage,
     SetAgentTimelineSubscriptionResponseMessagePayload, SubscriptionReleaseRequest,
     SubscriptionReleaseResponse, SubscriptionReleaseResponsePayload, SyncResponseMeta,
@@ -36,7 +35,7 @@ use uuid::Uuid;
 
 use super::agent_requests::ListError;
 use super::outbox::{Outbox, WantedAgents};
-use super::{Daemon, agent_requests, describe, describe_agent, requests};
+use super::{Daemon, agent_requests, describe, describe_agent, queue_requests, requests};
 use crate::adapters::storage::Listed;
 use crate::agents::AgentError;
 use crate::workspaces::Filter;
@@ -554,23 +553,7 @@ fn delta(update: Update<Waiting>) -> AgentQueueSyncResponseMessagePayloadDelta {
             Waiting::Message(message) => {
                 upserts.push(AgentQueueSyncResponseMessagePayloadSnapshotItemsItem {
                     seq: number(seq),
-                    value: QueuedAgentMessagePayload {
-                        id: message.id,
-                        seq: message.seq,
-                        enqueued_at: message.since,
-                        text: message.text,
-                        attachments: agent_requests::attachments(message.attached),
-                        sender: QueuedMessageSender::User(Box::new(QueuedMessageSenderUser {
-                            kind: Default::default(),
-                        })),
-                        held: message.held,
-                        state: if message.leaving {
-                            QueuedAgentMessagePayloadState::Dispatching
-                        } else {
-                            QueuedAgentMessagePayloadState::Queued
-                        },
-                        provider_switch: None,
-                    },
+                    value: queue_requests::waiting(message),
                 });
             }
         }

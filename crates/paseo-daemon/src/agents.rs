@@ -137,6 +137,14 @@ pub struct Queued {
     pub guidance: String,
 }
 
+/// Why a message cannot be taken from the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotWaiting {
+    Unknown,
+    /// It is on its way to the provider.
+    Leaving,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Message {
     id: String,
@@ -372,6 +380,26 @@ impl Agents {
             content: Arc::new(content),
         };
         self.find(id).await?.send(message, when).await
+    }
+
+    /// Takes a waiting message back, so that the user can change it.
+    pub async fn withdraw(
+        &self,
+        id: &str,
+        message: &str,
+    ) -> Result<Result<Listed, NotWaiting>, AgentError> {
+        self.find(id).await?.withdraw(message).await
+    }
+
+    /// Delivers a waiting message, and those before it, without waiting for the end of the turn.
+    /// Returns the ids of the messages that the provider got.
+    pub async fn hurry(
+        &self,
+        id: &str,
+        message: &str,
+        when: When,
+    ) -> Result<Result<Vec<String>, NotWaiting>, AgentError> {
+        self.find(id).await?.hurry(message, when).await
     }
 
     /// Stops the running turn, if there is one.
@@ -1138,6 +1166,30 @@ mod tests {
         agents.send(&id, "c", None, When::Instead).await.unwrap();
         agents.finish(&id, None).await.unwrap();
         let want = ["> work", "> c", "c", "> a", "> b", "a\n\nb"];
+        assert_eq!(texts(&agents, &id).await, want);
+    }
+
+    #[tokio::test]
+    async fn a_waiting_message_can_be_taken_back_or_hurried() {
+        let agents = agents().await;
+        let id = create(&agents, "k", "fake").await.unwrap().id;
+        agents.send(&id, "work", None, When::Now).await.unwrap();
+        for text in ["a", "b", "not now", "d"] {
+            let sent = agents.send(&id, text, Some(text), When::Next).await;
+            assert!(sent.unwrap().is_some());
+        }
+        let back = agents.withdraw(&id, "b").await.unwrap().unwrap();
+        assert_eq!((&*back.text, back.leaving), ("b", false));
+        let gone = agents.withdraw(&id, "b").await.unwrap();
+        assert_eq!(gone, Err(NotWaiting::Unknown));
+        let gone = agents.hurry(&id, "b", When::Now).await.unwrap();
+        assert_eq!(gone, Err(NotWaiting::Unknown));
+
+        // The first one joins the running turn, and the second one replaces it.
+        let given = agents.hurry(&id, "not now", When::Now).await.unwrap();
+        assert_eq!(given.unwrap(), ["a", "not now"]);
+        agents.finish(&id, None).await.unwrap();
+        let want = ["> work", "> a", "> not now", "not now", "> d", "d"];
         assert_eq!(texts(&agents, &id).await, want);
     }
 
