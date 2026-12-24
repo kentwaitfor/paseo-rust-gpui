@@ -30,13 +30,18 @@ In the two phase columns, `out` means the port leaves it out, and `-` means the 
 | Phase | Files that decide the phase | Live files |
 | --- | --- | --- |
 | 1. First agent | 109 | 33 |
-| 2. Providers | 65 | 43 |
+| 2. Providers | 62 | 43 |
 | 3. Daily use | 225 | 8 |
-| 7. Breadth | 81 | 14 |
+| 7. Breadth | 84 | 14 |
 
-Some files that decide Phase 1 have single tests which need more than that phase builds.
-[`later-tests.tsv`](later-tests.tsv) moves these 66 tests to the phase that builds what they need: 12 to Phase 2,
-39 to Phase 3 and 15 to Phase 7. The other tests of those files still decide Phase 1. No test was dropped.
+Some files have single tests which need more than the phase of the file builds.
+[`later-tests.tsv`](later-tests.tsv) moves these tests to the phase that builds what they need. The other tests of those
+files still decide the phase of the file. No test was dropped.
+
+| From | To Phase 2 | To Phase 3 | To Phase 7 |
+| --- | --- | --- | --- |
+| Phase 1 | 12 | 39 | 15 |
+| Phase 2 | | 10 | 12 |
 
 Browser tests that need nothing special from the daemon are in Phase 3, because that is when it first
 serves Paseo's web app every day.
