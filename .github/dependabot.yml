@@ -1,0 +1,48 @@
+# docs/checks.md explains these choices. An `ignore` without versions also stops pull requests for security fixes.
+version: 2
+updates:
+  # The original Paseo that the port is compared with. Any other version of it, or of what it uses, could change the
+  # comparison, so it moves only on purpose. Its security alerts still show.
+  - package-ecosystem: npm
+    directory: /parity
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"
+
+  - package-ecosystem: npm
+    directory: /tools/protocol-gen
+    schedule:
+      interval: monthly
+    # The original's message rules, and the library that checks them.
+    ignore:
+      - dependency-name: "@getpaseo/*"
+      - dependency-name: zod
+    groups:
+      tools:
+        patterns: ["*"]
+      tools-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      rust:
+        patterns: ["*"]
+      rust-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/setup
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

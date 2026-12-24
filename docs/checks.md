@@ -59,3 +59,10 @@ machine as a runner.
 ## Not on GitHub
 
 Speed measurements, screenshots, live provider runs and a real iPhone. They need a Mac, a phone or an account.
+
+## Updates of dependencies
+
+Dependabot looks once a month and puts the updates of each part into one pull request. Security fixes don't wait for
+that. It leaves `parity` alone, because that folder holds the original Paseo 0.22.4 and everything it runs with.
+Security alerts for `parity` still show, and those packages run only in tests. `tools/protocol-gen` keeps its versions
+of `@getpaseo/protocol` and `zod` for the same reason.
