@@ -119,6 +119,9 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
         Request::WorkspaceClearAttentionRequest(request) => {
             Ok(workspace_requests::seen(daemon, *request).await)
         }
+        Request::WorkspaceMarkUnreadRequest(request) => {
+            Ok(workspace_requests::unread(daemon, *request).await)
+        }
         Request::SetAgentModeRequest(request) => {
             Ok(change_requests::mode(daemon, *request, outbox).await)
         }

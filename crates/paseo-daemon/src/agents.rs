@@ -53,6 +53,8 @@ pub enum AgentError {
     AlreadyImported(String),
     #[error("Provider session cwd does not match import cwd: {0}")]
     OtherFolder(String),
+    #[error("Agent is no longer settled and read: {0}")]
+    NotRead(String),
     #[error("agent_id_conflict")]
     TakenId,
     /// The same key came with another request.
@@ -525,6 +527,18 @@ impl Agents {
             agents.push(state.agent.clone());
         }
         Ok(agents)
+    }
+
+    /// Asks the user to look at an agent again.
+    pub async fn unread(&self, id: &str) -> Result<(), AgentError> {
+        let live = self.find(id).await?;
+        let mut state = live.state.lock().await;
+        let now = now_after(&state.agent.updated_at);
+        if state.agent.archived_at.is_some() || !state.agent.unread(&now) {
+            return Err(AgentError::NotRead(id.into()));
+        }
+        state.publish_agent();
+        Ok(())
     }
 
     /// The messages that wait for an agent.
