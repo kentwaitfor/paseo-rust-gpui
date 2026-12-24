@@ -754,6 +754,7 @@ mod tests {
     use crate::adapters::files::TestFolder;
     use crate::adapters::mock::Mock;
     use crate::adapters::storage::Storage;
+    use crate::catalogs::{Catalogs, Known, Providers};
     use crate::providers::Provider;
     use crate::workspaces::Filter;
 
@@ -790,7 +791,11 @@ mod tests {
         let mock: Arc<dyn Provider> = Arc::new(Mock::default());
         let storage = Storage::open(&folder.0).unwrap();
         let agents = Agents::load(
-            indexmap::IndexMap::from([("mock".to_owned(), mock)]),
+            Arc::new(Catalogs::new(
+                Known::new(Providers::from([("mock".to_owned(), mock)])),
+                "/".into(),
+                Arc::default(),
+            )),
             storage,
             Arc::default(),
         );

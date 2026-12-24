@@ -73,7 +73,7 @@ impl Agents {
         }
         let agent = self.get(id).await;
         let agent = agent.map_err(|_| format!("Agent {id} not found"))?;
-        let provider = self.providers.get(&agent.provider);
+        let provider = self.catalogs.provider(&agent.provider);
         let asks_nobody = |options| {
             let provider = provider.as_ref();
             provider.is_some_and(|provider| provider.asks_nobody(options))

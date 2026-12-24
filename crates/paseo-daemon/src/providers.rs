@@ -205,6 +205,11 @@ pub trait Provider: Send + Sync {
     fn catalog<'a>(&'a self, cwd: &'a str)
     -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>>;
 
+    /// Whether the folder makes no difference to [`Provider::catalog`].
+    fn offers_same_everywhere(&self) -> bool {
+        false
+    }
+
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>>;
 
     /// The options that an agent runs with: the user's usual ones, with its own over them.

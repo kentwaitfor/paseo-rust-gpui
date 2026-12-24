@@ -10,6 +10,7 @@ use super::*;
 use crate::adapters::files::TestFolder;
 use crate::adapters::storage::Storage;
 use crate::agents::{Agents, Plan, When};
+use crate::catalogs::{Catalogs, Known};
 use crate::providers::{Changed, Event, Opened, Opening, Provider, ProviderError, What};
 
 /// Keeps the messages also when the daemon restarts, and never says what a rewind removed.
@@ -136,13 +137,11 @@ struct Test {
 async fn load(provider: &Quiet, folder: &TestFolder) -> Agents {
     let provider: Arc<dyn Provider> = Arc::new(provider.clone());
     let storage = Storage::open(&folder.0).unwrap();
-    Agents::load(
-        IndexMap::from([("quiet".to_owned(), provider)]),
-        storage,
-        Arc::default(),
-    )
-    .await
-    .unwrap()
+    let known = Known::new(IndexMap::from([("quiet".to_owned(), provider)]));
+    let catalogs = Catalogs::new(known, "/".into(), Arc::default());
+    Agents::load(Arc::new(catalogs), storage, Arc::default())
+        .await
+        .unwrap()
 }
 
 impl Test {

@@ -15,10 +15,10 @@ use crate::adapters::owner_socket::{self, OwnerSocket};
 use crate::adapters::storage::Storage;
 use crate::adapters::{configured, identity, machine};
 use crate::agents::Agents;
-use crate::config::{Config, Settings};
+use crate::catalogs::{self, Catalogs, Known};
+use crate::config::{Config, Settings, catalog_limit};
 use crate::connections::{
-    self, Creations, Daemon, Lists, Offers, Peer, Screens, ServerIdentity, Sessions, agent_door,
-    settings,
+    self, Creations, Daemon, Lists, Peer, Screens, ServerIdentity, Sessions, agent_door, settings,
 };
 use crate::lifecycle::{Notice, Stopping, begun};
 use crate::older_agents;
@@ -47,7 +47,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let workspaces = Directory::load(
         &config.home,
         identity.server_id.clone(),
-        config.user_home,
+        config.user_home.clone(),
         Arc::clone(&updates),
     )?;
     let development = config.development;
@@ -61,15 +61,27 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         keys: Arc::default(),
     };
     let agent_keys = Arc::clone(&door.keys);
+    let limit = std::env::var("PASEO_PROVIDER_REFRESH_TIMEOUT_MS").ok();
+    let limit = limit.and_then(|limit| catalog_limit(limit.trim().parse().ok()?));
     let make = move |settings: &Settings| {
         let instructions = settings.instructions();
-        let providers = configured::providers(settings.providers()?, development, &instructions);
-        Ok(equipped::providers(providers, &settings.chosen(), &door))
+        let limit = settings.catalog_limit().or(limit);
+        let tools = settings.chosen();
+        let (settings, chosen) = settings.providers()?;
+        let providers = configured::providers(settings, development, &instructions);
+        Ok(Known {
+            settings: chosen,
+            limit: limit.unwrap_or(catalogs::LIMIT),
+            ..Known::new(equipped::providers(providers, &tools, &door))
+        })
     };
-    let providers = make(&config.settings).context("config.json: agents.providers")?;
+    let known = make(&config.settings).context("config.json: agents.providers")?;
     identity::key_pair(&config.home)?;
     let storage = Storage::open(&config.home)?;
-    let agents = Arc::new(Agents::load(providers, storage, Arc::clone(&updates)).await?);
+    let user_home = config.user_home.to_string_lossy().into_owned();
+    let catalogs = Arc::new(Catalogs::new(known, user_home, Arc::clone(&updates)));
+    tokio::spawn(Arc::clone(&catalogs).keep_fresh());
+    let agents = Arc::new(Agents::load(catalogs, storage, Arc::clone(&updates)).await?);
     older_agents::place(&agents, &workspaces).await?;
 
     let listen = listen.to_string();
@@ -97,7 +109,6 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         agent_keys,
         settings: config.settings,
         providers: Box::new(make),
-        offers: Offers::default(),
         origins: config.origins,
         workspaces,
         listen: listen.clone(),

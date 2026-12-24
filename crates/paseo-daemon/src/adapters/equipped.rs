@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 
 use crate::agent_keys::{AgentKey, AgentKeys, Holder};
 use crate::agent_tools::{Rules, are_served};
-use crate::agents::Providers;
+use crate::catalogs::Providers;
 use crate::providers::{
     Changed, Extent, Handle, Levels, Opened, Opening, Past, Provider, ProviderError, Rewound,
     Search,
@@ -86,6 +86,10 @@ impl Provider for Equipped {
         cwd: &'a str,
     ) -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>> {
         self.provider.catalog(cwd)
+    }
+
+    fn offers_same_everywhere(&self) -> bool {
+        self.provider.offers_same_everywhere()
     }
 
     fn open(&self, mut opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {

@@ -24,10 +24,11 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use super::{
-    AgentError, Known, Message, NotWaiting, Queued, When, check_enabled, check_folder,
-    default_model, in_background, is_command, now, now_after, together,
+    AgentError, Message, NotWaiting, Queued, When, check_enabled, check_folder, in_background,
+    is_command, now, now_after, together,
 };
 use crate::adapters::storage::{Listed, ReceiptState, Storage, WAITING_LIMIT, WaitingMessage};
+use crate::catalogs::Catalogs;
 use crate::followers::Seen;
 use crate::providers::{Changed, Event, Handle, Opened, Opening, Provider, ProviderError, What};
 use crate::updates::{Departure, News, Notice, Stream, Update, Updates};
@@ -48,7 +49,7 @@ pub struct Live {
     /// Held while a message goes to the provider, so that messages keep their order.
     lane: Mutex<()>,
     /// For [`Live::provider`].
-    providers: Arc<Known>,
+    catalogs: Arc<Catalogs>,
     /// The provider's conversation, while it is open.
     handle: StdMutex<Option<Arc<dyn Handle>>>,
     /// Takes over what the open conversation says, until it closes.
@@ -117,7 +118,7 @@ impl Live {
     pub fn new(
         agent: Agent,
         history: Option<History>,
-        providers: Arc<Known>,
+        catalogs: Arc<Catalogs>,
         storage: Arc<Storage>,
         updates: Arc<Updates>,
     ) -> Self {
@@ -143,7 +144,7 @@ impl Live {
             }),
             changed: watch::Sender::new(()),
             lane: Mutex::default(),
-            providers,
+            catalogs,
             handle: StdMutex::default(),
             follower: StdMutex::default(),
             pauses: StdMutex::default(),
@@ -201,14 +202,17 @@ impl Live {
     async fn connect_again(self: &Arc<Self>) -> Result<Arc<dyn Handle>, AgentError> {
         let mut agent = self.state.lock().await.agent.clone();
         let provider = self
-            .providers
-            .get(&agent.provider)
+            .catalogs
+            .provider(&agent.provider)
             .ok_or_else(|| AgentError::NoProvider(agent.provider.clone()))?;
         check_enabled(&agent.provider, &*provider)?;
         check_folder(&agent.cwd).await?;
         if agent.config.model.is_none() {
             // An imported conversation has no model before its first turn.
-            let model = default_model(&*provider, &agent.cwd).await;
+            let model = self
+                .catalogs
+                .default_model(&agent.provider, &agent.cwd)
+                .await;
             self.state
                 .lock()
                 .await
@@ -246,14 +250,14 @@ impl Live {
     /// `None` if this daemon does not have the provider.
     async fn provider(&self) -> Option<Arc<dyn Provider>> {
         let state = self.state.lock().await;
-        self.providers.get(&state.agent.provider)
+        self.catalogs.provider(&state.agent.provider)
     }
 
     /// Tells clients if the settings took the agent's provider away, or brought it back. An open
     /// conversation still has its provider.
     pub async fn note_provider(&self) {
         let mut state = self.state.lock().await;
-        let known = self.providers.get(&state.agent.provider).is_some();
+        let known = self.catalogs.provider(&state.agent.provider).is_some();
         let missing = !known && self.handle().is_none();
         if state.agent.provider_missing != missing {
             state.agent.provider_missing = missing;
@@ -440,7 +444,7 @@ impl Live {
         let agent = self.state.lock().await.agent.clone();
         if self.handle().is_some() {
             // The open conversation stays, because it could not be opened again.
-            let provider = self.providers.get(&agent.provider);
+            let provider = self.catalogs.provider(&agent.provider);
             if provider.is_none_or(|provider| provider.about().disabled) {
                 return Err(AgentError::NoClient(agent.provider));
             }
@@ -479,7 +483,7 @@ impl Live {
         let mut state = self.state.lock().await;
         state.flush();
         state.forget_background();
-        state.agent.provider_missing = self.providers.get(&state.agent.provider).is_none();
+        state.agent.provider_missing = self.catalogs.provider(&state.agent.provider).is_none();
         state.agent.close();
         state.publish_agent();
         self.changed.send_replace(());
@@ -1332,7 +1336,7 @@ impl Live {
         }
         // The next message opens the conversation again.
         *lock(&self.handle) = None;
-        state.agent.provider_missing = self.providers.get(&state.agent.provider).is_none();
+        state.agent.provider_missing = self.catalogs.provider(&state.agent.provider).is_none();
         state.forget_background();
         state.hold();
         if let Some(turn) = state.agent.turn().map(|turn| turn.id.clone()) {

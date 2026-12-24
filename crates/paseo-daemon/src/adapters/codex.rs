@@ -85,6 +85,10 @@ impl Provider for Codex {
         })
     }
 
+    fn offers_same_everywhere(&self) -> bool {
+        true
+    }
+
     fn check(&self, options: &Map<String, Value>) -> Result<(), ProviderError> {
         checked(options.clone()).map(drop)
     }

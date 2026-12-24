@@ -109,6 +109,10 @@ impl Provider for Claude {
         })
     }
 
+    fn offers_same_everywhere(&self) -> bool {
+        true
+    }
+
     fn check(&self, options: &Map<String, Value>) -> Result<(), ProviderError> {
         options::check(options)
     }

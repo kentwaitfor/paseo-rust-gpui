@@ -6,6 +6,7 @@ mod adapters;
 mod agent_keys;
 mod agent_tools;
 mod agents;
+mod catalogs;
 mod config;
 mod connections;
 mod followers;

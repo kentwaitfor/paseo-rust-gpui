@@ -1,11 +1,9 @@
 //! What the providers offer, in the form that clients read.
 
-use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
-use futures_util::future::join_all;
 use indexmap::IndexMap;
-use paseo_core::agents::{About, Catalog, Command, CommandKind, Config, Model, Thinking};
+use paseo_core::agents::{Catalog, Command, CommandKind, Config, Model, Thinking};
 use paseo_protocol::{
     AgentFeatureSelectOptionsItem, CompactProviderSnapshot, CompactProviderSnapshotEntry,
     CompactProviderSnapshotModel, GetProvidersSnapshotRequestMessage,
@@ -18,15 +16,16 @@ use paseo_protocol::{
     ListProviderModesResponseMessagePayload, Number, ProviderSnapshotEntry,
     ProviderSnapshotEntryModelsItem, ProviderSnapshotEntrySource, ProviderSnapshotEntryStatus,
     ProviderSnapshotThinkingSet, ProvidersSnapshotUpdateMessage,
-    ProvidersSnapshotUpdateMessagePayload, SessionOutboundMessage,
+    ProvidersSnapshotUpdateMessagePayload, RefreshProvidersSnapshotRequestMessage,
+    RefreshProvidersSnapshotResponseMessage, RefreshProvidersSnapshotResponseMessagePayload,
+    SessionOutboundMessage,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{Daemon, describe_agent};
 use crate::adapters::storage::digest;
 use crate::agents::AgentError;
-use crate::providers::{Provider, ProviderError};
-use crate::updates::Update;
+use crate::catalogs::{Entry, Offer, Offered};
 
 /// How a client wants its answers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -71,33 +70,13 @@ pub struct Old {
     pub knows_projects: bool,
 }
 
-pub async fn list(
+pub fn list(
     daemon: &Daemon,
     request: GetProvidersSnapshotRequestMessage,
     form: Form,
 ) -> SessionOutboundMessage {
-    let asked = request.cwd.as_deref().map(str::trim);
-    let cwd = asked
-        .filter(|cwd| !cwd.is_empty())
-        .map(|cwd| daemon.workspaces.absolute(cwd));
-    let folder = cwd
-        .clone()
-        .unwrap_or_else(|| daemon.workspaces.absolute("~"));
-    let entries = loop {
-        let settings = chosen(daemon);
-        let held = Held::default();
-        let entries = held.renewed(daemon, &folder, &settings).await;
-        let mut told = daemon.offers.told();
-        // After a change in the meantime, this would be old and nobody would tell the client.
-        if settings == chosen(daemon) {
-            let held = Held {
-                settings,
-                entries: entries.clone(),
-            };
-            told.insert(cwd.clone(), held);
-            break entries;
-        }
-    };
+    let cwd = folder(daemon, request.cwd.as_deref());
+    let entries = daemon.agents.catalogs().now(&cwd);
     let list = List::new(entries, form);
     let known = list.hash.as_deref().is_some_and(|hash| {
         let mut known = request.known_hashes.iter().flatten();
@@ -121,87 +100,29 @@ pub async fn list(
     ))
 }
 
-/// The lists that clients got, so that they hear when one of them is no longer right.
-#[derive(Default)]
-pub struct Offers {
-    /// By folder. `None` stands for the list that belongs to no folder.
-    told: Mutex<HashMap<Option<String>, Held>>,
-    /// Held while the lists are renewed, so that clients hear of changes in their order.
-    renewing: tokio::sync::Mutex<()>,
+/// The folder that a request is about. `None` if it is about none.
+fn folder(daemon: &Daemon, cwd: Option<&str>) -> Option<String> {
+    let cwd = cwd.map(str::trim).filter(|cwd| !cwd.is_empty());
+    cwd.map(|cwd| daemon.workspaces.absolute(cwd))
 }
 
-/// A list, and the settings of the providers that it was made from.
-#[derive(Clone, Default)]
-struct Held {
-    settings: Value,
-    entries: Vec<ProviderSnapshotEntry>,
-}
-
-/// A list of providers that is not as before.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Offer {
-    cwd: Option<String>,
-    entries: Vec<ProviderSnapshotEntry>,
-}
-
-impl Offers {
-    fn told(&self) -> MutexGuard<'_, HashMap<Option<String>, Held>> {
-        // Every change is a single step, so the lists are whole after a panic.
-        self.told.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-impl Held {
-    /// The list with other settings. Only the providers whose settings changed are asked again.
-    async fn renewed(
-        &self,
-        daemon: &Daemon,
-        folder: &str,
-        settings: &Value,
-    ) -> Vec<ProviderSnapshotEntry> {
-        let providers = daemon.agents.providers();
-        let same = |id: &str| {
-            let (before, now) = (&self.settings[id], &settings[id]);
-            let base = now["extends"].as_str();
-            before == now && base.is_none_or(|base| self.settings[base] == settings[base])
-        };
-        let found = providers.iter().map(|(id, provider)| async move {
-            let held = self.entries.iter().find(|entry| entry.provider == *id);
-            match held.filter(|_| same(id)) {
-                Some(held) => held.clone(),
-                None => ask(id, &**provider, folder).await,
-            }
-        });
-        join_all(found).await
-    }
-}
-
-/// The settings of the providers.
-fn chosen(daemon: &Daemon) -> Value {
-    let mut chosen = daemon.settings.chosen();
-    chosen.remove("providers").unwrap_or_default()
-}
-
-/// Tells clients about the lists that changed with the settings.
-pub async fn renew(daemon: &Daemon) {
-    let _one = daemon.offers.renewing.lock().await;
-    let settings = chosen(daemon);
-    let told = daemon.offers.told().clone();
-    for (cwd, held) in told {
-        let folder = cwd.clone();
-        let folder = folder.unwrap_or_else(|| daemon.workspaces.absolute("~"));
-        let entries = held.renewed(daemon, &folder, &settings).await;
-        let is_new = entries != held.entries;
-        let held = Held {
-            settings: settings.clone(),
-            entries: entries.clone(),
-        };
-        daemon.offers.told().insert(cwd.clone(), held);
-        if is_new {
-            let offer = Box::new(Offer { cwd, entries });
-            daemon.updates.publish(Update::Providers(offer));
-        }
-    }
+/// Asks the providers again, and answers when all of them did.
+pub async fn refresh(
+    daemon: &Daemon,
+    request: RefreshProvidersSnapshotRequestMessage,
+) -> SessionOutboundMessage {
+    let cwd = folder(daemon, request.cwd.as_deref());
+    let catalogs = daemon.agents.catalogs();
+    catalogs.refresh(&cwd, request.providers).await;
+    SessionOutboundMessage::RefreshProvidersSnapshotResponse(Box::new(
+        RefreshProvidersSnapshotResponseMessage {
+            r#type: Default::default(),
+            payload: RefreshProvidersSnapshotResponseMessagePayload {
+                request_id: request.request_id,
+                acknowledged: true,
+            },
+        },
+    ))
 }
 
 /// Tells a client that a list changed. If it takes references, it asks for the list itself.
@@ -221,25 +142,20 @@ pub fn changed(offer: &Offer, form: Form, subscription: Option<String>) -> Sessi
     }))
 }
 
-/// One provider's entry, or why there is none to choose from.
+/// What a provider offers and since when, or why there is nothing to choose from.
 async fn read(
     daemon: &Daemon,
     id: &str,
     cwd: Option<&str>,
-) -> Result<ProviderSnapshotEntry, String> {
-    let providers = daemon.agents.providers();
-    let provider = providers.get(id);
-    let provider = provider.ok_or_else(|| format!("Unknown provider: {id}"))?;
-    let cwd = cwd.map(str::trim).filter(|cwd| !cwd.is_empty());
-    let folder = daemon.workspaces.absolute(cwd.unwrap_or("~"));
-    let entry = ask(id, &**provider, &folder).await;
-    if entry.enabled == Some(false) {
-        return Err(format!("Provider {id} is disabled"));
-    }
-    match entry.status {
-        ProviderSnapshotEntryStatus::Ready => Ok(entry),
-        ProviderSnapshotEntryStatus::Error => Err(entry.error.unwrap_or_default()),
-        _ => Err(format!("Provider {id} is not available")),
+) -> Result<(Arc<Catalog>, String), String> {
+    let catalogs = daemon.agents.catalogs();
+    let entry = catalogs.one(&folder(daemon, cwd), id).await;
+    let entry = entry.ok_or_else(|| format!("Unknown provider: {id}"))?;
+    match entry.offered {
+        _ if entry.about.disabled => Err(format!("Provider {id} is disabled")),
+        Offered::Ready { catalog, at } => Ok((catalog, at)),
+        Offered::Broken(error) => Err(error),
+        Offered::Loading | Offered::Missing => Err(format!("Provider {id} is not available")),
     }
 }
 
@@ -249,14 +165,14 @@ pub async fn models(
     request: ListProviderModelsRequestMessage,
 ) -> SessionOutboundMessage {
     let found = read(daemon, &request.provider, request.cwd.as_deref()).await;
-    let (models, error) = match found {
-        Ok(entry) => (entry.models, None),
-        Err(error) => (None, Some(error)),
+    let (models, at, error) = match found {
+        Ok((catalog, at)) => {
+            let models = catalog.models.iter().filter(|model| !model.retired);
+            let models = models.map(|one| model(&request.provider, one.clone()));
+            (Some(models.collect()), at, None)
+        }
+        Err(error) => (None, now(), Some(error)),
     };
-    let models = models.map(|mut models| {
-        models.retain(|model| model.is_selectable != Some(false));
-        models
-    });
     SessionOutboundMessage::ListProviderModelsResponse(Box::new(
         ListProviderModelsResponseMessage {
             r#type: Default::default(),
@@ -264,7 +180,7 @@ pub async fn models(
                 provider: request.provider,
                 models,
                 error: Some(error),
-                fetched_at: now(),
+                fetched_at: at,
                 request_id: request.request_id,
             },
         },
@@ -276,9 +192,12 @@ pub async fn modes(
     request: ListProviderModesRequestMessage,
 ) -> SessionOutboundMessage {
     let found = read(daemon, &request.provider, request.cwd.as_deref()).await;
-    let (modes, error) = match found {
-        Ok(entry) => (entry.modes, None),
-        Err(error) => (None, Some(error)),
+    let (modes, at, error) = match found {
+        Ok((catalog, at)) => {
+            let modes = catalog.modes.iter().map(describe_agent::mode);
+            (Some(modes.collect()), at, None)
+        }
+        Err(error) => (None, now(), Some(error)),
     };
     SessionOutboundMessage::ListProviderModesResponse(Box::new(ListProviderModesResponseMessage {
         r#type: Default::default(),
@@ -286,7 +205,7 @@ pub async fn modes(
             provider: request.provider,
             modes,
             error: Some(error),
-            fetched_at: now(),
+            fetched_at: at,
             request_id: request.request_id,
         },
     }))
@@ -363,7 +282,8 @@ struct List {
 }
 
 impl List {
-    fn new(mut entries: Vec<ProviderSnapshotEntry>, form: Form) -> Self {
+    fn new(entries: Vec<Entry>, form: Form) -> Self {
+        let mut entries: Vec<_> = entries.into_iter().map(entry).collect();
         if !form.compact {
             return Self {
                 entries,
@@ -393,29 +313,29 @@ impl List {
     }
 }
 
-async fn ask(id: &str, provider: &dyn Provider, folder: &str) -> ProviderSnapshotEntry {
-    let about = provider.about();
-    let catalog = if about.disabled {
-        Ok(None)
-    } else {
-        provider.catalog(folder).await
+fn entry(entry: Entry) -> ProviderSnapshotEntry {
+    let Entry {
+        provider,
+        about,
+        offered,
+    } = entry;
+    let (status, ready, error) = match offered {
+        Offered::Loading => (ProviderSnapshotEntryStatus::Loading, None, None),
+        Offered::Missing => (ProviderSnapshotEntryStatus::Unavailable, None, None),
+        Offered::Broken(error) => (ProviderSnapshotEntryStatus::Error, None, Some(error)),
+        Offered::Ready { catalog, at } => (
+            ProviderSnapshotEntryStatus::Ready,
+            Some((catalog, at)),
+            None,
+        ),
     };
-    entry(id, about, catalog)
-}
-
-fn entry(
-    id: &str,
-    about: About,
-    catalog: Result<Option<Catalog>, ProviderError>,
-) -> ProviderSnapshotEntry {
-    let (status, catalog, error) = match catalog {
-        Ok(Some(catalog)) => (ProviderSnapshotEntryStatus::Ready, Some(catalog), None),
-        Ok(None) => (ProviderSnapshotEntryStatus::Unavailable, None, None),
-        Err(error) => (ProviderSnapshotEntryStatus::Error, None, Some(error.0)),
-    };
-    let (models, modes) = catalog.map(|found| (found.models, found.modes)).unzip();
+    let (catalog, fetched_at) = ready.unzip();
+    let catalog = catalog.as_deref();
+    let models = catalog.map(|catalog| catalog.models.iter().cloned());
     ProviderSnapshotEntry {
-        provider: id.into(),
+        models: models.map(|models| models.map(|one| model(&provider, one)).collect()),
+        modes: catalog.map(|catalog| catalog.modes.iter().map(describe_agent::mode).collect()),
+        provider,
         status,
         enabled: Some(!about.disabled),
         source: Some(if about.custom {
@@ -424,9 +344,7 @@ fn entry(
             ProviderSnapshotEntrySource::Builtin
         }),
         error,
-        fetched_at: models.as_ref().map(|_| now()),
-        models: models.map(|models| models.into_iter().map(|one| model(id, one)).collect()),
-        modes: modes.map(|modes| modes.iter().map(describe_agent::mode).collect()),
+        fetched_at,
         label: Some(about.label),
         description: Some(about.description),
         icon_svg: None,
@@ -527,17 +445,27 @@ fn compact(entries: Vec<ProviderSnapshotEntry>) -> CompactProviderSnapshot {
 mod tests {
     use super::*;
     use crate::adapters::mock::Mock;
+    use crate::providers::Provider;
+    use paseo_core::agents::About;
 
     #[tokio::test]
     async fn each_set_of_levels_is_named_once() {
         let mock = Mock::default();
-        let entries = vec![entry("mock", mock.about(), mock.catalog("/").await)];
+        let catalog = Arc::new(mock.catalog("/").await.unwrap().unwrap());
+        let entry = |at: &str| Entry {
+            provider: "mock".into(),
+            about: mock.about(),
+            offered: Offered::Ready {
+                catalog: catalog.clone(),
+                at: at.into(),
+            },
+        };
         let form = Form {
             compact: true,
             references: true,
             ..Form::default()
         };
-        let list = List::new(entries.clone(), form);
+        let list = List::new(vec![entry("now")], form);
         let snapshot = list.compact.unwrap();
         assert_eq!(snapshot.thinking_sets.len(), 2);
         let models = snapshot.entries[0].models.as_ref().unwrap();
@@ -546,16 +474,25 @@ mod tests {
             (Some(0), None)
         );
         assert!(list.times.unwrap().contains_key("mock"));
-        let mut later = entries;
-        later[0].fetched_at = Some("later".into());
-        assert_eq!(List::new(later, form).hash, list.hash);
+        assert_eq!(List::new(vec![entry("later")], form).hash, list.hash);
     }
 
     #[test]
     fn a_provider_that_is_missing_or_broken_is_still_listed() {
-        let missing = entry("x", Default::default(), Ok(None));
+        let entry = |offered| {
+            entry(Entry {
+                provider: "x".into(),
+                about: About::default(),
+                offered,
+            })
+        };
+        assert_eq!(
+            entry(Offered::Loading).status,
+            ProviderSnapshotEntryStatus::Loading
+        );
+        let missing = entry(Offered::Missing);
         assert_eq!(missing.status, ProviderSnapshotEntryStatus::Unavailable);
-        let broken = entry("x", Default::default(), Err(ProviderError("odd".into())));
+        let broken = entry(Offered::Broken("odd".into()));
         assert_eq!(broken.status, ProviderSnapshotEntryStatus::Error);
         assert_eq!(
             (broken.error.as_deref(), broken.models),
