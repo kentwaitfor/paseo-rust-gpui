@@ -53,7 +53,7 @@ pub fn message(daemon: &Daemon, session: &Session) -> DaemonFrame {
                 "reason": "Voice mode is off. Turn it on in Settings > Voice.",
             },
         } },
-        "features": features(),
+        "features": features(daemon.identity.desktop),
     });
     let mut extra: Map<String, Value> =
         std::mem::take(info.as_object_mut().unwrap_or(&mut Map::new()));
@@ -80,9 +80,15 @@ pub fn session(message: SessionOutboundMessage) -> DaemonFrame {
     }))
 }
 
-fn features() -> Value {
+/// What this daemon offers. The `desktop` app updates the daemon that it started, so that one does not
+/// offer to update itself.
+fn features(desktop: bool) -> Value {
     // The file is part of the program, and a test reads it.
-    serde_json::from_str(FEATURES).unwrap_or_default()
+    let mut features: Value = serde_json::from_str(FEATURES).unwrap_or_default();
+    if desktop && features.is_object() {
+        features["daemonSelfUpdate"] = false.into();
+    }
+    features
 }
 
 /// Lets the client measure how long a message takes.
@@ -169,10 +175,11 @@ pub async fn health(State(_): State<Arc<Daemon>>) -> Json<Value> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_feature_list_can_be_read() {
-        assert_eq!(
-            super::features().as_object().map(serde_json::Map::len),
-            Some(151)
-        );
+    fn only_a_daemon_of_its_own_offers_to_update_itself() {
+        for desktop in [false, true] {
+            let features = super::features(desktop);
+            assert_eq!(features.as_object().map(serde_json::Map::len), Some(151));
+            assert_eq!(features["daemonSelfUpdate"], !desktop);
+        }
     }
 }
