@@ -45,8 +45,8 @@ packages/app/e2e/browser/changes-pane.spec.ts	3	4	as is
 packages/app/e2e/browser/changes-shortcut-placement.spec.ts	3	4	as is	
 packages/app/e2e/browser/chat-find.spec.ts	1	4	as is	
 packages/app/e2e/browser/chat-outline.spec.ts	1	4	as is	
-packages/app/e2e/browser/claude-workflow-project-inspection.real.spec.ts	2	4	live	
-packages/app/e2e/browser/claude-workflow-subagent.real.spec.ts	2	4	live	
+packages/app/e2e/browser/claude-workflow-project-inspection.real.spec.ts	1	4	live	
+packages/app/e2e/browser/claude-workflow-subagent.real.spec.ts	1	4	live	
 packages/app/e2e/browser/client-slash-commands.spec.ts	2	4	as is	
 packages/app/e2e/browser/codex-plan-approval.spec.ts	1	4	as is	
 packages/app/e2e/browser/codex-speed.spec.ts	2	4	as is	
@@ -156,7 +156,7 @@ packages/app/e2e/browser/pane-find.spec.ts	3	4	as is
 packages/app/e2e/browser/paseo-tool-call-details.codex.real.spec.ts	2	4	live	
 packages/app/e2e/browser/permission-long-options.spec.ts	1	4	as is	
 packages/app/e2e/browser/permission-steer.real.spec.ts	2	4	live	
-packages/app/e2e/browser/plan-approval.claude.real.spec.ts	2	4	live	
+packages/app/e2e/browser/plan-approval.claude.real.spec.ts	1	4	live	
 packages/app/e2e/browser/plan-card-markdown.spec.ts	1	4	as is	
 packages/app/e2e/browser/plugin-agent-chat-focus.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
 packages/app/e2e/browser/plugin-agent-chat.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
@@ -210,7 +210,7 @@ packages/app/e2e/browser/relay-deployment-reconnect.real.spec.ts	3	4	live	Needs 
 packages/app/e2e/browser/release-channel-settings.spec.ts	7	7	as is	In-app updates
 packages/app/e2e/browser/replica-cache-performance.spec.ts	1	6	as is	Browser storage of the web client
 packages/app/e2e/browser/responsive-shell-layout.spec.ts	3	4	as is	
-packages/app/e2e/browser/rewind-flow.claude.real.spec.ts	2	4	live	
+packages/app/e2e/browser/rewind-flow.claude.real.spec.ts	1	4	live	
 packages/app/e2e/browser/rewind-flow.codex.real.spec.ts	2	4	live	
 packages/app/e2e/browser/rewind-flow.opencode.real.spec.ts	2	4	live	
 packages/app/e2e/browser/rewind-flow.pi.real.spec.ts	7	7	live	Pi
@@ -565,18 +565,18 @@ packages/server/src/server/agent/mcp-parity.e2e.test.ts	2	-	rewrite
 packages/server/src/server/agent/mcp-token-auth.e2e.test.ts	2	-	rewrite	
 packages/server/src/server/agent/model-catalog.e2e.test.ts	2	-	adapter	
 packages/server/src/server/agent/opencode-reasoning.e2e.test.ts	2	-	adapter	
-packages/server/src/server/agent/providers/claude/agent-commands.e2e.test.ts	2	-	adapter	
-packages/server/src/server/agent/providers/claude/agent-commands.real.e2e.test.ts	2	-	live	
-packages/server/src/server/agent/providers/claude/agent.context-switch.real.e2e.test.ts	2	-	live	
-packages/server/src/server/agent/providers/claude/agent.context-usage.local.e2e.test.ts	2	-	rewrite	
-packages/server/src/server/agent/providers/claude/agent.event-stream.real.e2e.test.ts	2	-	live	
-packages/server/src/server/agent/providers/claude/agent.max-effort.real.e2e.test.ts	2	-	live	
-packages/server/src/server/agent/providers/claude/agent.nested-subagent-ownership.real.e2e.test.ts	2	-	live	
-packages/server/src/server/agent/providers/claude/agent.plugin-prompt.real.e2e.test.ts	2	-	live	
-packages/server/src/server/agent/providers/claude/agent.progress-updates.real.e2e.test.ts	2	-	live	
-packages/server/src/server/agent/providers/claude/agent.real.e2e.test.ts	2	-	live	
-packages/server/src/server/agent/providers/claude/agent.subagent-handback.real.e2e.test.ts	2	-	live	
-packages/server/src/server/agent/providers/claude/sdk-behavior.real.e2e.test.ts	2	-	live	
+packages/server/src/server/agent/providers/claude/agent-commands.e2e.test.ts	1	-	adapter	
+packages/server/src/server/agent/providers/claude/agent-commands.real.e2e.test.ts	1	-	live	
+packages/server/src/server/agent/providers/claude/agent.context-switch.real.e2e.test.ts	1	-	live	
+packages/server/src/server/agent/providers/claude/agent.context-usage.local.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/agent/providers/claude/agent.event-stream.real.e2e.test.ts	1	-	live	
+packages/server/src/server/agent/providers/claude/agent.max-effort.real.e2e.test.ts	1	-	live	
+packages/server/src/server/agent/providers/claude/agent.nested-subagent-ownership.real.e2e.test.ts	1	-	live	
+packages/server/src/server/agent/providers/claude/agent.plugin-prompt.real.e2e.test.ts	1	-	live	
+packages/server/src/server/agent/providers/claude/agent.progress-updates.real.e2e.test.ts	1	-	live	
+packages/server/src/server/agent/providers/claude/agent.real.e2e.test.ts	1	-	live	
+packages/server/src/server/agent/providers/claude/agent.subagent-handback.real.e2e.test.ts	1	-	live	
+packages/server/src/server/agent/providers/claude/sdk-behavior.real.e2e.test.ts	1	-	live	
 packages/server/src/server/agent/providers/codex-app-server-agent.local.e2e.test.ts	1	-	rewrite	
 packages/server/src/server/agent/providers/codex-app-server-agent.real.e2e.test.ts	1	-	live	
 packages/server/src/server/agent/providers/codex-custom-provider-import.local.e2e.test.ts	2	-	rewrite	
@@ -624,18 +624,18 @@ packages/server/src/server/daemon-e2e/checkout-diff-content.e2e.test.ts	3	-	adap
 packages/server/src/server/daemon-e2e/checkout-diff-subscription.e2e.test.ts	3	-	adapter	
 packages/server/src/server/daemon-e2e/checkout-pr-merge.e2e.test.ts	3	-	adapter	
 packages/server/src/server/daemon-e2e/checkout-ship.e2e.test.ts	3	-	rewrite	
-packages/server/src/server/daemon-e2e/claude-autonomous-wake-simple.real.e2e.test.ts	2	-	live	
-packages/server/src/server/daemon-e2e/claude-autonomous-wake.real.e2e.test.ts	2	-	live	
-packages/server/src/server/daemon-e2e/claude-finish-notification-background-wake.real.e2e.test.ts	2	-	live	
-packages/server/src/server/daemon-e2e/claude-history-other-project-dir.e2e.test.ts	2	-	adapter	
-packages/server/src/server/daemon-e2e/claude-live-usage.e2e.test.ts	2	-	rewrite	
-packages/server/src/server/daemon-e2e/claude-provider-config-dir-history.e2e.test.ts	2	-	adapter	
-packages/server/src/server/daemon-e2e/claude-rewind.real.e2e.test.ts	2	-	live	
-packages/server/src/server/daemon-e2e/claude-session-cron-idle-cleanup.real.e2e.test.ts	2	-	live	
-packages/server/src/server/daemon-e2e/claude-settings-mid-turn.real.e2e.test.ts	2	-	live	
-packages/server/src/server/daemon-e2e/claude-steer-during-compaction.real.e2e.test.ts	2	-	live	
-packages/server/src/server/daemon-e2e/claude-steer-finish.real.e2e.test.ts	2	-	live	
-packages/server/src/server/daemon-e2e/claude-thinking-memory.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/claude-autonomous-wake-simple.real.e2e.test.ts	1	-	live	
+packages/server/src/server/daemon-e2e/claude-autonomous-wake.real.e2e.test.ts	1	-	live	
+packages/server/src/server/daemon-e2e/claude-finish-notification-background-wake.real.e2e.test.ts	1	-	live	
+packages/server/src/server/daemon-e2e/claude-history-other-project-dir.e2e.test.ts	1	-	adapter	
+packages/server/src/server/daemon-e2e/claude-live-usage.e2e.test.ts	1	-	rewrite	
+packages/server/src/server/daemon-e2e/claude-provider-config-dir-history.e2e.test.ts	1	-	adapter	
+packages/server/src/server/daemon-e2e/claude-rewind.real.e2e.test.ts	1	-	live	
+packages/server/src/server/daemon-e2e/claude-session-cron-idle-cleanup.real.e2e.test.ts	1	-	live	
+packages/server/src/server/daemon-e2e/claude-settings-mid-turn.real.e2e.test.ts	1	-	live	
+packages/server/src/server/daemon-e2e/claude-steer-during-compaction.real.e2e.test.ts	1	-	live	
+packages/server/src/server/daemon-e2e/claude-steer-finish.real.e2e.test.ts	1	-	live	
+packages/server/src/server/daemon-e2e/claude-thinking-memory.real.e2e.test.ts	1	-	live	
 packages/server/src/server/daemon-e2e/cli-logs-follow.e2e.test.ts	3	-	rewrite	
 packages/server/src/server/daemon-e2e/codex-auto-review.local.e2e.test.ts	2	-	rewrite	
 packages/server/src/server/daemon-e2e/codex-catalog-version-timeout.real.e2e.test.ts	2	-	live	
@@ -663,7 +663,7 @@ packages/server/src/server/daemon-e2e/live-relay.real.e2e.test.ts	3	-	live	Needs
 packages/server/src/server/daemon-e2e/mcp-server.e2e.test.ts	7	-	rewrite	Outside MCP access
 packages/server/src/server/daemon-e2e/mode-switch-propagation.e2e.test.ts	1	-	adapter	
 packages/server/src/server/daemon-e2e/model-resolution-on-init.real.e2e.test.ts	2	-	live	
-packages/server/src/server/daemon-e2e/model-runtime-reconcile-claude.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/model-runtime-reconcile-claude.real.e2e.test.ts	1	-	live	
 packages/server/src/server/daemon-e2e/models.e2e.test.ts	2	-	rewrite	
 packages/server/src/server/daemon-e2e/muse.real.e2e.test.ts	7	-	live	Muse
 packages/server/src/server/daemon-e2e/omp.real.e2e.test.ts	7	-	live	Pi and OMP
@@ -684,7 +684,7 @@ packages/server/src/server/daemon-e2e/opencode-slow-plugin-readiness.real.e2e.te
 packages/server/src/server/daemon-e2e/orchestration.e2e.test.ts	out	-	-	An empty placeholder in Paseo
 packages/server/src/server/daemon-e2e/oversized-message.e2e.test.ts	1	-	rewrite	
 packages/server/src/server/daemon-e2e/oversized-timeline.e2e.test.ts	1	-	rewrite	
-packages/server/src/server/daemon-e2e/permissions-claude.e2e.test.ts	2	-	adapter	
+packages/server/src/server/daemon-e2e/permissions-claude.e2e.test.ts	1	-	adapter	
 packages/server/src/server/daemon-e2e/permissions-codex.e2e.test.ts	1	-	adapter	
 packages/server/src/server/daemon-e2e/persisted-creation-caller.e2e.test.ts	1	-	rewrite	
 packages/server/src/server/daemon-e2e/persistence.e2e.test.ts	1	-	adapter	
@@ -697,10 +697,10 @@ packages/server/src/server/daemon-e2e/project-becomes-git.e2e.test.ts	3	-	adapte
 packages/server/src/server/daemon-e2e/project-path-spaces.e2e.test.ts	3	-	adapter	
 packages/server/src/server/daemon-e2e/provider-subagent-archive.e2e.test.ts	2	-	rewrite	
 packages/server/src/server/daemon-e2e/relay-transport.e2e.test.ts	3	-	rewrite	
-packages/server/src/server/daemon-e2e/rewind-user-message-dedupe-claude.real.e2e.test.ts	2	-	live	
-packages/server/src/server/daemon-e2e/send-during-tool-call-claude.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/rewind-user-message-dedupe-claude.real.e2e.test.ts	1	-	live	
+packages/server/src/server/daemon-e2e/send-during-tool-call-claude.real.e2e.test.ts	1	-	live	
 packages/server/src/server/daemon-e2e/send-during-tool-call-codex.real.e2e.test.ts	1	-	live	
-packages/server/src/server/daemon-e2e/send-while-running-stuck-claude.real.e2e.test.ts	2	-	live	
+packages/server/src/server/daemon-e2e/send-while-running-stuck-claude.real.e2e.test.ts	1	-	live	
 packages/server/src/server/daemon-e2e/send-while-running-stuck.real.e2e.test.ts	1	-	live	
 packages/server/src/server/daemon-e2e/stop-unresponsive-pi-omp.real.e2e.test.ts	7	-	live	Pi and OMP
 packages/server/src/server/daemon-e2e/streaming.e2e.test.ts	1	-	adapter	

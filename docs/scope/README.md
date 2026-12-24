@@ -29,8 +29,8 @@ In the two phase columns, `out` means the port leaves it out, and `-` means the 
 
 | Phase | Files that decide the phase | Live files |
 | --- | --- | --- |
-| 1. First agent | 104 | 6 |
-| 2. Providers | 70 | 70 |
+| 1. First agent | 110 | 33 |
+| 2. Providers | 64 | 43 |
 | 3. Daily use | 225 | 8 |
 | 7. Breadth | 81 | 14 |
 
