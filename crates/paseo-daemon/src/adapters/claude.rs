@@ -39,7 +39,7 @@ use tokio::sync::{Mutex, MutexGuard, OwnedMutexGuard, mpsc};
 use uuid::Uuid;
 
 use self::changes::Effect;
-use self::conversation::{Conversation, Start};
+use self::conversation::{Conversation, Start, written_by_user};
 use self::helper::{Helper, Incoming};
 use self::instructions::Instructions;
 use self::requests::Ask;
@@ -48,7 +48,7 @@ use super::installed::{self, Printed};
 use super::program::{self, Launch};
 use crate::providers::{
     Changed, Event, Handle, Installation, Levels, Opened, Opening, Pages, Past, Provider,
-    ProviderError, Search, THINKING_LATER,
+    ProviderError, Search, THINKING_LATER, What,
 };
 
 /// How long Claude Code has to stop something in the background.
@@ -628,7 +628,11 @@ impl Talk {
                 return Ok(());
             }
             let id = Uuid::new_v4().to_string();
-            helper.prompt(&id, content(prompt), false).await
+            let content = content(prompt);
+            let text = written_by_user(&content);
+            helper.prompt(&id, content, false).await?;
+            self.name(turn, prompt, id, text).await;
+            Ok(())
         };
         let given = given.await;
         let mut state = self.state.lock().await;
@@ -637,6 +641,21 @@ impl Talk {
         }
         self.sent(state, lane).await;
         given
+    }
+
+    /// Tells what Claude calls a message that it has now. It keeps none without words.
+    async fn name(&self, turn: &str, prompt: &Prompt, name: String, text: Option<String>) {
+        let Some(text) = text else {
+            return;
+        };
+        let messages = prompt.ids.clone();
+        let what = What::Named {
+            messages,
+            name,
+            text,
+        };
+        let turn = turn.into();
+        self.publish(vec![Event { turn, what }]).await;
     }
 
     /// Gives the lane back.
@@ -711,13 +730,17 @@ impl Talk {
             (helper, replies)
         };
         // Claude must have the message before it hears that its requests were refused.
-        let sent = helper.prompt(&id, content(prompt), true).await;
+        let content = content(prompt);
+        let text = written_by_user(&content);
+        let sent = helper.prompt(&id, content, true).await;
         for (request, answer) in replies {
             answer_soon(Arc::clone(&helper), request, answer);
         }
         let mut state = self.state.lock().await;
         if sent.is_err() {
             state.conversation.not_sent(&id);
+        } else {
+            self.name(turn, prompt, id, text).await;
         }
         self.sent(state, lane).await;
         sent.map(|()| true)

@@ -474,16 +474,21 @@ pub fn activity(item: &Value) -> Option<&str> {
     (item["type"] == "subAgentActivity" && kinds.contains(&kind)).then_some(thread)
 }
 
-/// The message in an item.
-pub fn asked(item: &Value) -> Item {
-    let parts = item["content"].as_array().into_iter().flatten();
+/// The words in what Codex got or keeps of a message.
+pub fn words(content: &Value) -> String {
+    let parts = content.as_array().into_iter().flatten();
     let parts = parts.filter(|part| part["type"] == "text");
     let parts: Vec<_> = parts.filter_map(|part| part["text"].as_str()).collect();
+    parts.join("\n")
+}
+
+/// The message in an item.
+pub fn asked(item: &Value) -> Item {
     let client = ["clientId", "client_id", "clientUserMessageId"];
     let client = client.iter().map(|name| &item[*name]);
     let client = client.into_iter().find(|id| !id.is_null());
     Item::UserMessage {
-        text: parts.join("\n"),
+        text: words(&item["content"]),
         message_id: text(&item["id"]),
         client_message_id: client.and_then(text),
         images: vec![],

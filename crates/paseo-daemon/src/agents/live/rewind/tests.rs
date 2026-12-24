@@ -69,7 +69,13 @@ impl Handle for QuietHandle {
                 usage: None,
                 metrics: vec![],
             });
-            for what in [What::Named { messages, name }, ended] {
+            let text = prompt.text();
+            let named = What::Named {
+                messages,
+                name,
+                text,
+            };
+            for what in [named, ended] {
                 let turn = turn.into();
                 self.1.send(Event { turn, what }).await.unwrap();
             }
