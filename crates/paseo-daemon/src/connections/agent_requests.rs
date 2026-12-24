@@ -26,7 +26,7 @@ use paseo_protocol::{
     CancelAgentResponseMessage, CancelAgentResponseMessagePayload, ClearAgentAttentionMessage,
     ClearAgentAttentionMessageAgentId, ClearAgentAttentionResponseMessage,
     ClearAgentAttentionResponseMessagePayload, ClearAgentAttentionResponseMessagePayloadAgentId,
-    CreationSnapshot, CreationSnapshotPhase, FetchAgentHistoryRequestMessage,
+    CreationSnapshot, CreationSnapshotKind, CreationSnapshotPhase, FetchAgentHistoryRequestMessage,
     FetchAgentHistoryResponseMessage, FetchAgentHistoryResponseMessagePayload,
     FetchAgentRequestMessage, FetchAgentResponseMessage, FetchAgentResponseMessagePayload,
     FetchAgentTimelineRequestMessage, FetchAgentTimelineRequestMessageDirection as Asked,
@@ -372,7 +372,7 @@ pub async fn create(
     let tell = |snapshot: CreationSnapshot| -> BoxFuture<'_, ()> {
         Box::pin(async move {
             if follow {
-                outbox.send(update(snapshot)).await;
+                outbox.send(creation_update(snapshot, None)).await;
             }
         })
     };
@@ -556,12 +556,7 @@ pub async fn create_workspace(
     let tell = |snapshot: CreationSnapshot| -> BoxFuture<'_, ()> {
         Box::pin(async move {
             if follow {
-                let update = WorkspaceCreationUpdate {
-                    r#type: Default::default(),
-                    payload: progress(snapshot),
-                };
-                let update = SessionOutboundMessage::WorkspaceCreateUpdate(Box::new(update));
-                outbox.send(update).await;
+                outbox.send(creation_update(snapshot, None)).await;
             }
         })
     };
@@ -589,15 +584,13 @@ pub async fn create_workspace(
     )))
 }
 
-fn update(at: CreationSnapshot) -> SessionOutboundMessage {
-    SessionOutboundMessage::AgentCreateUpdate(Box::new(AgentCreationUpdate {
-        r#type: Default::default(),
-        payload: progress(at),
-    }))
-}
-
-fn progress(at: CreationSnapshot) -> WorkspaceCreationUpdatePayload {
-    WorkspaceCreationUpdatePayload {
+/// How far a creation came, for the client that asked for it or for one with a subscription.
+pub fn creation_update(
+    at: CreationSnapshot,
+    subscription_id: Option<String>,
+) -> SessionOutboundMessage {
+    let kind = at.kind;
+    let payload = WorkspaceCreationUpdatePayload {
         kind: at.kind,
         idempotency_key: at.idempotency_key,
         revision: at.revision,
@@ -611,7 +604,21 @@ fn progress(at: CreationSnapshot) -> WorkspaceCreationUpdatePayload {
         error_code: at.error_code,
         failed_stage: at.failed_stage,
         outcome_unknown: at.outcome_unknown,
-        subscription_id: None,
+        subscription_id,
+    };
+    match kind {
+        CreationSnapshotKind::Workspace => {
+            SessionOutboundMessage::WorkspaceCreateUpdate(Box::new(WorkspaceCreationUpdate {
+                r#type: Default::default(),
+                payload,
+            }))
+        }
+        CreationSnapshotKind::Agent => {
+            SessionOutboundMessage::AgentCreateUpdate(Box::new(AgentCreationUpdate {
+                r#type: Default::default(),
+                payload,
+            }))
+        }
     }
 }
 

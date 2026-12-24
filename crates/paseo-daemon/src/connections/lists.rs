@@ -14,13 +14,14 @@ use paseo_protocol::{
     AgentQueueSyncResponseMessagePayloadSnapshot,
     AgentQueueSyncResponseMessagePayloadSnapshotItemsItem,
     AgentQueueSyncResponseMessagePayloadSnapshotMeta, AgentQueueUpdateMessage,
-    AgentQueueUpdateMessagePayload, CreationSnapshotWorkspace, FetchAgentsRequestMessage,
-    FetchAgentsRequestMessageScope, FetchAgentsRequestMessageSync, FetchAgentsResponseMessage,
-    FetchAgentsResponseMessagePayload, FetchAgentsResponseMessagePayloadEntriesItem,
-    FetchAgentsResponseMessagePayloadPageInfo, FetchWorkspacesRequestMessage,
-    FetchWorkspacesResponseMessage, FetchWorkspacesResponseMessagePayload,
-    FetchWorkspacesResponseMessagePayloadPageInfo, ProjectListRequestMessage,
-    ProjectListResponseMessage, ProjectListResponseMessagePayload,
+    AgentQueueUpdateMessagePayload, CreationSnapshotKind, CreationSnapshotWorkspace,
+    CreationSubscribeRequest, CreationSubscribeRequestKind, CreationSubscribeResponse,
+    CreationSubscribeResponsePayload, FetchAgentsRequestMessage, FetchAgentsRequestMessageScope,
+    FetchAgentsRequestMessageSync, FetchAgentsResponseMessage, FetchAgentsResponseMessagePayload,
+    FetchAgentsResponseMessagePayloadEntriesItem, FetchAgentsResponseMessagePayloadPageInfo,
+    FetchWorkspacesRequestMessage, FetchWorkspacesResponseMessage,
+    FetchWorkspacesResponseMessagePayload, FetchWorkspacesResponseMessagePayloadPageInfo,
+    ProjectListRequestMessage, ProjectListResponseMessage, ProjectListResponseMessagePayload,
     ProjectListResponseMessagePayloadSync, ProjectListResponseMessagePayloadSyncMode,
     ProjectListResponseMessagePayloadSyncReason, ProjectListResponseMessagePayloadSyncRemovalsItem,
     SessionOutboundMessage, SetAgentTimelineSubscriptionRequestMessage,
@@ -47,6 +48,7 @@ pub enum List {
     Projects(Box<ProjectListRequestMessage>),
     Queue(Box<AgentQueueSyncRequestMessage>),
     Timelines(Box<SetAgentTimelineSubscriptionRequestMessage>),
+    Creation(Box<CreationSubscribeRequest>),
     /// Waits its turn too, so that it never comes before the subscription it ends.
     Release(Box<SubscriptionReleaseRequest>),
 }
@@ -309,6 +311,7 @@ pub async fn answer(
         List::Projects(request) => Ok(projects(daemon, *request).await),
         List::Queue(request) => Ok(queue(daemon, *request, outbox).await),
         List::Timelines(request) => Ok(timelines(daemon, *request, outbox).await),
+        List::Creation(request) => Ok(creation(daemon, *request, outbox).await),
         List::Release(request) => {
             outbox.release(&request.subscription_id);
             Ok(SessionOutboundMessage::SubscriptionReleaseResponse(
@@ -322,6 +325,39 @@ pub async fn answer(
             ))
         }
     }
+}
+
+/// How far a creation came, for a client that lost the answer to it.
+async fn creation(
+    daemon: &Daemon,
+    request: CreationSubscribeRequest,
+    outbox: &Outbox,
+) -> SessionOutboundMessage {
+    let kind = match request.kind {
+        CreationSubscribeRequestKind::Workspace => CreationSnapshotKind::Workspace,
+        CreationSubscribeRequestKind::Agent => CreationSnapshotKind::Agent,
+    };
+    let key = request.idempotency_key;
+    let found = daemon.creations.find(daemon.makers(), kind, &key).await;
+    let (snapshot, error) = match found {
+        Ok(snapshot) => (snapshot, None),
+        Err(error) => (None, Some(error.to_string())),
+    };
+    let wanted = error.is_none() && request.subscribe != Some(false);
+    let subscription_id = wanted.then(|| Uuid::new_v4().to_string());
+    if let Some(id) = &subscription_id {
+        outbox.follow_creation(id.clone(), kind, key);
+    }
+    let payload = CreationSubscribeResponsePayload {
+        request_id: request.request_id,
+        subscription_id,
+        snapshot,
+        error,
+    };
+    SessionOutboundMessage::CreationSubscribeResponse(Box::new(CreationSubscribeResponse {
+        r#type: Default::default(),
+        payload,
+    }))
 }
 
 /// Returns the ids of all agents that the client has then, too.
@@ -688,7 +724,7 @@ pub(super) mod tests {
             settings: settings::for_clients(ForClients::default(), &[]).unwrap(),
             workspaces: workspaces.unwrap(),
             agents: agents.await.unwrap(),
-            creations: Creations::new(folder.0.join("creations")),
+            creations: Creations::new(folder.0.join("creations"), Arc::default()),
             lists: Lists::default(),
             updates,
             listen: String::new(),
