@@ -103,7 +103,28 @@ pub async fn list(
     subscription: Option<String>,
     form: Form,
 ) -> Result<FetchAgentsResponseMessagePayload, ListError> {
-    find(daemon, request, None, subscription, form).await
+    let agents = placed(daemon).await;
+    find(daemon, agents, request, None, subscription, form).await
+}
+
+/// Agents for another agent, also those that no client sees because their workspace is gone.
+pub async fn list_for_agent(
+    daemon: &Daemon,
+    request: FetchAgentsRequestMessage,
+) -> Result<FetchAgentsResponseMessagePayload, ListError> {
+    let agents = daemon.agents.all(true).await;
+    find(daemon, agents, request, None, None, Form::default()).await
+}
+
+/// All agents whose workspace is there, also the archived ones.
+async fn placed(daemon: &Daemon) -> Vec<Agent> {
+    let places = daemon.workspaces.all().await;
+    let mut agents = daemon.agents.all(true).await;
+    agents.retain(|agent| {
+        let workspace = agent.workspace_id.as_ref();
+        workspace.is_some_and(|id| places.contains(id))
+    });
+    agents
 }
 
 /// Agents in an order, also the archived ones unless the client does not want them.
@@ -125,7 +146,8 @@ pub async fn history(
     let asked = serde_json::from_value(asked);
     let asked =
         asked.map_err(|_| ListError::Invalid("Invalid request for the history of agents"))?;
-    let found = find(daemon, asked, search, None, form).await?;
+    let agents = placed(daemon).await;
+    let found = find(daemon, agents, asked, search, None, form).await?;
     let mut page_info = found.page_info;
     page_info.total_count = None;
     Ok(FetchAgentHistoryResponseMessage {
@@ -162,18 +184,14 @@ async fn is_found(daemon: &Daemon, search: &Search, one_workspace: bool, agent: 
 
 async fn find(
     daemon: &Daemon,
+    mut agents: Vec<Agent>,
     request: FetchAgentsRequestMessage,
     search: Option<Search>,
     subscription: Option<String>,
     form: Form,
 ) -> Result<FetchAgentsResponseMessagePayload, ListError> {
     let filter = request.filter.as_ref();
-    let places = daemon.workspaces.all().await;
-    let mut agents = daemon.agents.all(true).await;
-    agents.retain(|agent| {
-        let workspace = agent.workspace_id.as_ref();
-        workspace.is_some_and(|id| places.contains(id)) && fits(daemon, filter, agent)
-    });
+    agents.retain(|agent| fits(daemon, filter, agent));
     if request.scope.is_some() {
         agents = active(daemon, agents).await;
     }
@@ -843,6 +861,15 @@ pub fn creation_update(
     }
 }
 
+/// How a message that waits gets to the agent, in the protocol's words.
+pub fn behavior(haste: Option<Haste>) -> AgentActiveTurnBehavior {
+    match haste {
+        None => AgentActiveTurnBehavior::Queue,
+        Some(Haste::Join) => AgentActiveTurnBehavior::Steer,
+        Some(Haste::Replace) => AgentActiveTurnBehavior::Interrupt,
+    }
+}
+
 /// `steers` says whether the client knows that an agent's message can join a turn. An older one
 /// means a message that waits.
 pub async fn send(
@@ -893,11 +920,7 @@ pub async fn send(
                 accepted: error.is_none(),
                 delivery_status: queued.map(|_| Default::default()),
                 message_id: queued.map(|queued| queued.message_id.clone()),
-                active_turn_behavior: queued.map(|queued| match queued.haste {
-                    None => AgentActiveTurnBehavior::Queue,
-                    Some(Haste::Join) => AgentActiveTurnBehavior::Steer,
-                    Some(Haste::Replace) => AgentActiveTurnBehavior::Interrupt,
-                }),
+                active_turn_behavior: queued.map(|queued| behavior(queued.haste)),
                 guidance: queued.map(|queued| queued.guidance.into()),
                 error,
             },

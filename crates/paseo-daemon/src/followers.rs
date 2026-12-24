@@ -1,11 +1,6 @@
 //! Tells agents about the agents that they follow. It listens to the daemon's updates and keeps
 //! what it needs of them, so that it sees everything in the order in which it happened.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "agents begin to follow with tools")
-)]
-
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
@@ -123,6 +118,15 @@ impl Followers {
     pub async fn unfollow(&self, follower: String, followed: String) -> bool {
         let call = move |desk: &mut Desk| desk.follows.unfollow(&desk.sights, &follower, &followed);
         self.call(call).await.unwrap_or_default()
+    }
+
+    /// What the agent follows, in the order in which it began.
+    pub async fn all_of(&self, follower: String) -> Vec<Following> {
+        let all = move |desk: &mut Desk| {
+            let all = desk.follows.all_of(&follower).into_iter();
+            all.cloned().collect()
+        };
+        self.call(all).await.unwrap_or_default()
     }
 
     /// Runs `work` between two updates. `None` if the daemon ends.
@@ -279,7 +283,7 @@ impl Desk {
             agent: &departure.agent,
             title: departure.title.as_deref(),
             end: departure.end,
-            by: None,
+            by: departure.by.as_deref(),
         };
         let mut writers = vec![];
         for (message, sender) in &departure.missed {

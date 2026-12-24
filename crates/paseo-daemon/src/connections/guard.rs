@@ -13,7 +13,7 @@ use paseo_core::access::Refusal;
 use serde_json::json;
 use url::Url;
 
-use super::Daemon;
+use super::{Daemon, agent_door};
 
 /// The pages of Paseo's desktop app.
 const DESKTOP_APP: &str = "paseo://app";
@@ -27,7 +27,12 @@ pub enum Peer {
 }
 
 /// These check for themselves who may use them, or tell nothing.
-const OPEN_ROUTES: [&str; 3] = ["/ws", "/api/health", "/api/files/download"];
+const OPEN_ROUTES: [&str; 4] = [
+    "/ws",
+    "/api/health",
+    "/api/files/download",
+    agent_door::PATH,
+];
 
 pub async fn check(
     State(daemon): State<Arc<Daemon>>,
@@ -154,7 +159,7 @@ fn is_loopback(name: &str) -> bool {
             .is_ok_and(|address| address.is_loopback())
 }
 
-fn without_port(host: &str) -> &str {
+pub fn without_port(host: &str) -> &str {
     match host.rsplit_once(':') {
         Some((name, port)) if port.chars().all(|c| c.is_ascii_digit()) && !name.is_empty() => {
             // An IPv6 address without a port also has colons.

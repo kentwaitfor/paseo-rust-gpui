@@ -182,7 +182,7 @@ impl Live {
         lock(&self.handle).clone()
     }
 
-    fn can_steer(&self) -> bool {
+    pub fn can_steer(&self) -> bool {
         self.handle().is_some_and(|handle| handle.can_steer())
     }
 
@@ -381,13 +381,13 @@ impl Live {
 
     /// Ends the agent's work and puts it away. Returns since when it is away, which is earlier
     /// than `at` if it was already.
-    pub async fn archive(&self, at: &str) -> String {
+    pub async fn archive(&self, at: &str, by: Option<&str>) -> String {
         let mut departure = {
             let state = self.state.lock().await;
             if let Some(at) = &state.agent.archived_at {
                 return at.clone();
             }
-            state.leaves(End::Archived)
+            state.leaves(End::Archived, by)
         };
         // The provider ends with its conversation, so this only makes the end a better one.
         if let Err(error) = self.cancel("stop").await {
@@ -483,6 +483,12 @@ impl Live {
         state.agent.close();
         state.publish_agent();
         self.changed.send_replace(());
+    }
+
+    /// Ends the provider's conversation and everything that goes on in it.
+    pub async fn put_down(&self) {
+        let _lane = self.lane.lock().await;
+        self.shut().await;
     }
 
     /// Ends the provider's conversation and saves the agent for the last time.
@@ -1477,12 +1483,13 @@ impl State {
     }
 
     /// Tells that the agent is about to go. The result becomes complete when it is gone.
-    pub fn leaves(&self, end: End) -> Departure {
+    pub fn leaves(&self, end: End, by: Option<&str>) -> Departure {
         self.updates.publish(Update::Leaves(self.agent.id.clone()));
         Departure {
             agent: self.agent.id.clone(),
             title: self.agent.title.clone(),
             end,
+            by: by.map(str::to_owned),
             worked: self.has_work(),
             missed: vec![],
         }

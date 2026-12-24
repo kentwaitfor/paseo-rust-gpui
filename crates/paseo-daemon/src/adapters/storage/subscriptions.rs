@@ -35,10 +35,6 @@ impl Subscriptions {
     }
 
     /// Lets an agent follow another one. If it does already, only what is given here changes.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "agents begin to follow with tools")
-    )]
     pub fn add(
         &self,
         follower: &str,

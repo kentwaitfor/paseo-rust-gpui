@@ -1,5 +1,6 @@
 //! WebSocket connections: the first message, then requests and their answers.
 
+pub mod agent_door;
 mod agent_requests;
 mod change_requests;
 mod creations;
@@ -28,6 +29,7 @@ mod screens;
 mod server_info;
 mod sessions;
 pub mod settings;
+mod tool_requests;
 mod voice;
 mod wire;
 mod workspace_requests;
@@ -58,8 +60,10 @@ use self::provider_requests::{Form, Old, Rows};
 use self::receiving::Receiving;
 use self::rights::Rights;
 use self::wire::{Incoming, Malformed, Wire};
+use crate::agent_keys::AgentKeys;
 use crate::agents::{Agents, Providers};
 use crate::config::Settings;
+use crate::followers::Followers;
 use crate::lifecycle::{Stopping, begun};
 use crate::passwords::Passwords;
 use crate::updates::Updates;
@@ -90,6 +94,8 @@ type MakeProviders = Box<dyn Fn(&Settings) -> anyhow::Result<Providers> + Send +
 pub struct Daemon {
     pub identity: ServerIdentity,
     pub passwords: Passwords,
+    /// The secrets of the agents that have an open conversation.
+    pub agent_keys: Arc<AgentKeys>,
     /// Web pages that may use this daemon, besides its own. `*` stands for all.
     pub origins: Vec<String>,
     /// What clients can see and change.
@@ -99,6 +105,7 @@ pub struct Daemon {
     pub offers: Offers,
     pub workspaces: Directory,
     pub agents: Arc<Agents>,
+    pub followers: Followers,
     pub creations: Creations,
     pub lists: Lists,
     pub updates: Arc<Updates>,
@@ -124,6 +131,7 @@ pub fn routes(daemon: Arc<Daemon>) -> Router {
         .route("/api/health", get(server_info::health))
         .route("/api/status", get(server_info::http_status))
         .route("/api/files/download", get(download))
+        .route(agent_door::PATH, agent_door::route())
         .layer(axum::middleware::from_fn_with_state(
             Arc::clone(&daemon),
             guard::check,

@@ -1,6 +1,7 @@
 //! Agents: what one is, and how it moves between waiting, working and done.
 
 mod background;
+pub mod caller;
 mod catalog;
 mod change;
 mod family;

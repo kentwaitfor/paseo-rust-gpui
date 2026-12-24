@@ -4,6 +4,7 @@ mod child;
 pub mod claude;
 pub mod codex;
 pub mod configured;
+pub mod equipped;
 pub mod files;
 pub mod folder;
 pub mod git;

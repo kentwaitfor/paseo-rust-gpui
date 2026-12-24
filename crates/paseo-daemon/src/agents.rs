@@ -4,6 +4,7 @@
 //! are there again, but their providers only start with the next message.
 
 mod asking;
+mod callers;
 mod import;
 mod keeping;
 mod live;
@@ -29,6 +30,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
+pub use self::callers::ambiguous;
 use self::live::{Live, RewindError};
 use crate::adapters::storage::{Listed, Storage, digest};
 use crate::adapters::uploads::{Content, UploadError, Uploads, Words};

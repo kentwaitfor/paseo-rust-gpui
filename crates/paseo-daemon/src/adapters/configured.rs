@@ -189,6 +189,10 @@ impl Provider for Configured {
         self.provider.check(&self.options(own.clone()))
     }
 
+    fn asks_nobody(&self, options: &Map<String, Value>) -> bool {
+        self.provider.asks_nobody(options)
+    }
+
     fn takes_tool_servers(&self) -> bool {
         self.provider.takes_tool_servers()
     }

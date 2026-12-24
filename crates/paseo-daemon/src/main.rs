@@ -3,6 +3,8 @@
 //! The program runs as two processes: a supervisor, and a worker that the supervisor starts.
 
 mod adapters;
+mod agent_keys;
+mod agent_tools;
 mod agents;
 mod config;
 mod connections;

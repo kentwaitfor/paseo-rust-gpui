@@ -228,6 +228,13 @@ impl Follows {
         self.find(follower, followed).is_some()
     }
 
+    /// What the agent follows, in the order in which it began.
+    pub fn all_of(&self, follower: &str) -> Vec<&Following> {
+        let mut all: Vec<_> = self.from(follower).map(|tie| &tie.of).collect();
+        all.sort_by(|a, b| (&a.since, &a.id).cmp(&(&b.since, &b.id)));
+        all
+    }
+
     /// The agent that a notice with this id is about, while its follower still follows it.
     pub fn about(&self, notice: &str) -> Option<&str> {
         let (id, _) = notice.split_once(':')?;
