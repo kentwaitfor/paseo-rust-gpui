@@ -39,8 +39,7 @@ home is `~/.paseo-rust`, at `127.0.0.1:6869`. Tests use temporary folders and po
   people rely on stops working.
 - Leave `CHANGELOG.md` and the version alone. They change only when a release is prepared, as
   [docs/releases.md](docs/releases.md) describes.
-- Commit messages and pull request text never hold private links, "Requested by" lines, email addresses or folder
-  paths. Commit with a GitHub no-reply address.
+- Commit messages and pull request text follow "Public text" below. Commit with a GitHub no-reply address.
 - Do not credit an AI assistant: no co-author line, and no "Generated with" text. This also holds for commits on a
   branch, because a squash merge copies their co-authors to `main`.
 
@@ -53,5 +52,15 @@ matters. Before you merge, show the maintainer the exact title and message. A ye
 
 Run `node scripts/check.mjs`. New checks go in `CHECKS_IN_ORDER` in that file, not in a workflow.
 
-This repository is written for the public. Leave out names, home folders, email addresses, keys, private links and
-notes about somebody's accounts or machine.
+## Public text
+
+Everything on GitHub is public at once: branches, files, titles, descriptions, comments, commit messages and check
+logs. Write all of it for the public, and read it again before you push or post. Leave out:
+
+- keys, PINs, passwords, tokens and any other secret
+- anything that identifies a person: names, email addresses, home folders and folder paths
+- private links and "Requested by" lines
+- notes about somebody's accounts, plan limits or machine
+
+The `private-details` check finds only some of this. If a secret was pushed, tell the maintainer at once, because it has
+to be replaced. Deleting it is not enough.

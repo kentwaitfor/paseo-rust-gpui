@@ -40,8 +40,9 @@ that fails without it.
   `fix`, `docs`, `test`, `refactor`, `ci` and `build`. Add `!`, as in `feat!:`, when something people rely on stops
   working.
 - Leave `CHANGELOG.md` and the version alone. The maintainer updates them [for each release](docs/releases.md).
-- Leave out private links, folder paths and email addresses. A check searches the title, the description and every
-  commit, authors included, so commit with your
+- Everything you push or post here is public at once. Leave out keys, PINs, passwords and other secrets, names, email
+  addresses, folder paths, private links, and notes about somebody's accounts or machine. A check searches the title,
+  the description and every commit, authors included, but it finds only some of this. Commit with your
   [GitHub no-reply address](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address).
 - Do not list an AI assistant as an author or add "Generated with" text.
 
