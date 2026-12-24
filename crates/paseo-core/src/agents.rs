@@ -125,6 +125,9 @@ pub struct Session {
     pub id: String,
     pub model: Option<String>,
     pub mode: Option<String>,
+    /// The saved facts about the conversation leave the mode out, as older ones do. Clients then do
+    /// not get it among them either.
+    pub mode_left_out: bool,
     /// How hard the model thinks, if the provider says.
     pub thinking: Option<String>,
     pub modes: Vec<Mode>,
@@ -359,6 +362,10 @@ impl Agent {
     }
 
     pub fn ready(&mut self, now: &str) {
+        // It has to be the same one when the conversation is opened again.
+        if let Some(mode) = &self.session.mode {
+            self.config.mode = Some(mode.clone());
+        }
         self.status = Status::Idle;
         self.updated_at = now.into();
     }
@@ -626,6 +633,18 @@ mod tests {
         agent.start("t1".into(), "3").unwrap();
         assert!(!agent.end("", &failed, "4"));
         assert_eq!(agent.status(), Status::Running);
+    }
+
+    #[test]
+    fn the_mode_that_the_provider_chose_counts_from_then_on() {
+        let session = Session {
+            mode: Some("auto".into()),
+            ..Session::default()
+        };
+        let mut agent = Agent::new(Plan::default(), session, "0");
+        assert_eq!(agent.config.mode, None);
+        agent.ready("1");
+        assert_eq!(agent.config.mode.as_deref(), Some("auto"));
     }
 
     #[test]
