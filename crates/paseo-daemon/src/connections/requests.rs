@@ -32,6 +32,12 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
         Request::AgentCreateRequest(request) => {
             agent_requests::create(daemon, *request, outbox).await
         }
+        Request::CreateAgentRequest(request) => {
+            match agent_requests::create_as_before(daemon, *request, outbox).await {
+                Ok(()) => return,
+                Err(missing) => Err(missing),
+            }
+        }
         Request::WorkspaceCreateRequest(request) => {
             agent_requests::create_workspace(daemon, *request, outbox).await
         }

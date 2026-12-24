@@ -49,6 +49,8 @@ pub struct NewWorkspace {
 pub struct NewAgent {
     /// Without an id, the daemon chooses one.
     pub plan: Plan,
+    /// Why there will be no such agent.
+    pub refused: Option<&'static str>,
     /// What the agent starts to work on.
     pub message: Option<FirstMessage>,
 }
@@ -94,6 +96,8 @@ enum StepError {
     Workspace(#[from] OpenError),
     #[error("{0}")]
     Agent(#[from] AgentError),
+    #[error("{0}")]
+    Refused(&'static str),
     #[error("Agent directory must be inside the workspace source")]
     Outside,
     #[error("Workspace {0} not found")]
@@ -353,7 +357,15 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    async fn agent(&mut self, NewAgent { mut plan, message }: NewAgent) -> Result<(), StepError> {
+    async fn agent(&mut self, new: NewAgent) -> Result<(), StepError> {
+        let NewAgent {
+            mut plan,
+            refused,
+            message,
+        } = new;
+        if let Some(why) = refused {
+            return Err(StepError::Refused(why));
+        }
         let agents = self.makers.agents;
         let at = &self.record.snapshot;
         plan.id = at.agent_id.clone().unwrap_or_default();
@@ -623,6 +635,7 @@ mod tests {
 
     fn agent(id: &str, cwd: &str, text: Option<&str>) -> NewAgent {
         NewAgent {
+            refused: None,
             plan: Plan {
                 id: id.into(),
                 provider: "mock".into(),

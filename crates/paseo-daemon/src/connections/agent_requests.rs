@@ -17,8 +17,9 @@ use paseo_protocol::{
     AgentCreateResponsePayload, AgentCreationUpdate, AgentForkContextRequestMessage,
     AgentForkContextResponseMessage, AgentForkContextResponseMessagePayload,
     AgentPermissionResolvedMessage, AgentPermissionResolvedMessagePayload,
-    AgentPermissionResponseMessage, AgentTimelineCursor, AgentTimelineListPromptsRequestMessage,
-    AgentTimelineListPromptsResponseMessage, AgentTimelineListPromptsResponseMessagePayload,
+    AgentPermissionResponseMessage, AgentSnapshotPayload, AgentTimelineCursor,
+    AgentTimelineListPromptsRequestMessage, AgentTimelineListPromptsResponseMessage,
+    AgentTimelineListPromptsResponseMessagePayload,
     AgentTimelineListPromptsResponseMessagePayloadPromptsItem, AgentTimelineSearchRequestMessage,
     AgentTimelineSearchResponseMessage, AgentTimelineSearchResponseMessagePayload,
     AgentTimelineSearchResponseMessagePayloadLocationsItem as Place,
@@ -26,11 +27,12 @@ use paseo_protocol::{
     CancelAgentResponseMessage, CancelAgentResponseMessagePayload, ClearAgentAttentionMessage,
     ClearAgentAttentionMessageAgentId, ClearAgentAttentionResponseMessage,
     ClearAgentAttentionResponseMessagePayload, ClearAgentAttentionResponseMessagePayloadAgentId,
-    CreationSnapshot, CreationSnapshotKind, CreationSnapshotPhase, FetchAgentHistoryRequestMessage,
-    FetchAgentHistoryResponseMessage, FetchAgentHistoryResponseMessagePayload,
-    FetchAgentRequestMessage, FetchAgentResponseMessage, FetchAgentResponseMessagePayload,
-    FetchAgentTimelineRequestMessage, FetchAgentTimelineRequestMessageDirection as Asked,
-    FetchAgentTimelineResponseMessage, FetchAgentTimelineResponseMessagePayload,
+    CreateAgentRequestMessage, CreationSnapshot, CreationSnapshotKind, CreationSnapshotPhase,
+    FetchAgentHistoryRequestMessage, FetchAgentHistoryResponseMessage,
+    FetchAgentHistoryResponseMessagePayload, FetchAgentRequestMessage, FetchAgentResponseMessage,
+    FetchAgentResponseMessagePayload, FetchAgentTimelineRequestMessage,
+    FetchAgentTimelineRequestMessageDirection as Asked, FetchAgentTimelineResponseMessage,
+    FetchAgentTimelineResponseMessagePayload,
     FetchAgentTimelineResponseMessagePayloadDirection as Direction,
     FetchAgentTimelineResponseMessagePayloadProjection,
     FetchAgentTimelineResponseMessagePayloadWindow, FetchAgentsRequestMessage,
@@ -51,6 +53,7 @@ use super::describe_agent;
 use super::order::{CursorError, Sorting};
 use super::outbox::{Outbox, placement};
 use super::provider_requests::Form;
+use super::server_info::status;
 use super::{Daemon, describe_agent as describe};
 use crate::agents::{AgentError, When, failure};
 
@@ -323,10 +326,7 @@ fn check_agent(request: &AgentCreateRequest) -> Result<(), Missing> {
             request.output_schema.is_some(),
             "check the form of an answer",
         ),
-        (
-            request.git.is_some() || request.worktree_name.is_some() || request.worktree.is_some(),
-            "make a worktree for an agent",
-        ),
+        (request.worktree.is_some(), "make a worktree for an agent"),
         (
             request.env.as_ref().is_some_and(|env| !env.is_empty()),
             "set variables for an agent",
@@ -336,7 +336,6 @@ fn check_agent(request: &AgentCreateRequest) -> Result<(), Missing> {
             "let an agent start another",
         ),
         (request.auto_archive == Some(true), "archive agents"),
-        (request.internal == Some(true), "hide agents"),
         (
             config.system_prompt.is_some(),
             "set an agent's instructions",
@@ -398,6 +397,109 @@ pub async fn create(
     )))
 }
 
+/// Makes an agent for an older client, which gets the answer as a status. Only a request with a key can be repeated without making a
+/// second agent.
+pub async fn create_as_before(
+    daemon: &Daemon,
+    request: CreateAgentRequestMessage,
+    outbox: &Outbox,
+) -> Result<(), Missing> {
+    let request_id = Value::from(&*request.request_id);
+    let made = match create_and_describe(daemon, request).await {
+        Ok(agent) => Ok((agent.id.clone(), serde_json::to_value(agent))),
+        Err(NotMade::Missing(missing)) => return Err(missing),
+        Err(NotMade::Failed { error, code }) => Err((error, code)),
+    };
+    match made {
+        Ok((id, agent)) => {
+            let fields = json!({
+                "agentId": id,
+                "requestId": request_id,
+                "agent": agent.unwrap_or_default(),
+            });
+            outbox.frame(status("agent_created", object(fields))).await;
+        }
+        Err((error, code)) => {
+            tracing::error!(error, "an agent was not created");
+            let fields = json!({ "requestId": request_id, "error": error, "errorCode": code });
+            let failed = status("agent_create_failed", object(fields));
+            outbox.frame(failed).await;
+            outbox
+                .log(&format!("Failed to create agent: {error}"))
+                .await;
+        }
+    }
+    Ok(())
+}
+
+fn object(fields: Value) -> Map<String, Value> {
+    match fields {
+        Value::Object(fields) => fields,
+        _ => Map::new(),
+    }
+}
+
+/// Why an older client did not get an agent.
+enum NotMade {
+    Missing(Missing),
+    Failed { error: String, code: String },
+}
+
+impl NotMade {
+    fn because(error: impl ToString) -> Self {
+        Self::Failed {
+            error: error.to_string(),
+            code: "unknown".into(),
+        }
+    }
+}
+
+async fn create_and_describe(
+    daemon: &Daemon,
+    request: CreateAgentRequestMessage,
+) -> Result<AgentSnapshotPayload, NotMade> {
+    let key = request.idempotency_key.clone();
+    if key.is_some() && request.initial_prompt.is_some() {
+        return Err(NotMade::because(
+            "Idempotent creation requires sending the initial prompt separately",
+        ));
+    }
+    // The newer request has all fields of the older one.
+    let mut fields = serde_json::to_value(request).unwrap_or_default();
+    fields["type"] = "agent.create.request".into();
+    let request: AgentCreateRequest = serde_json::from_value(fields).map_err(NotMade::because)?;
+    check_agent(&request).map_err(NotMade::Missing)?;
+    let mut asked = serde_json::to_value(&request).unwrap_or_default();
+    forget_the_try(&mut asked);
+    let again = key.is_some();
+    let order = Order {
+        key: key.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+        request: asked,
+        workspace: None,
+        agent: Some(new_agent(request)),
+    };
+    let nobody = |_: CreationSnapshot| -> BoxFuture<'_, ()> { Box::pin(async {}) };
+    let made = daemon.creations.create(daemon.makers(), order, &nobody);
+    let made = made.await.map_err(NotMade::because)?;
+    let failed = |error: Option<String>, code: Option<String>| NotMade::Failed {
+        error: error.unwrap_or_else(|| "Agent creation failed".into()),
+        code: code.unwrap_or_else(|| "unknown".into()),
+    };
+    if made.error.is_some() {
+        return Err(failed(made.error, made.error_code));
+    }
+    let Some(agent) = made.agent else {
+        return Err(failed(None, None));
+    };
+    if !again {
+        return Ok(agent);
+    }
+    // The agent may have changed since it was made.
+    let now = daemon.agents.get(&agent.id).await;
+    let now = now.map_err(|_| NotMade::because("Previously created agent no longer exists"))?;
+    Ok(describe_agent::agent(&now))
+}
+
 /// Removes what differs between two tries of the same creation.
 pub fn forget_the_try(request: &mut Value) {
     if let Some(fields) = request.as_object_mut() {
@@ -407,6 +509,10 @@ pub fn forget_the_try(request: &mut Value) {
     }
 }
 
+const OLD_PLACEMENT: &str = "Legacy git/worktreeName agent placement was removed. Use createWorkspace({ source, agent, idempotencyKey }) to create a workspace with an agent, or create the workspace first and pass workspaceId.";
+const INTERNAL: &str =
+    "Public internal agents were removed; create a background workspace instead.";
+
 fn new_agent(request: AgentCreateRequest) -> NewAgent {
     let config = request.config;
     let text = request.initial_prompt.unwrap_or_default().trim().to_owned();
@@ -414,7 +520,13 @@ fn new_agent(request: AgentCreateRequest) -> NewAgent {
     let title = named.filter(|title| !title.is_empty());
     let title = title.or_else(|| title_from(&text));
     let words = words(text, request.images, request.attachments);
+    let refused = if request.git.is_some() || request.worktree_name.is_some() {
+        Some(OLD_PLACEMENT)
+    } else {
+        (request.internal == Some(true)).then_some(INTERNAL)
+    };
     NewAgent {
+        refused,
         plan: Plan {
             id: request.agent_id.unwrap_or_default(),
             provider: config.provider,
