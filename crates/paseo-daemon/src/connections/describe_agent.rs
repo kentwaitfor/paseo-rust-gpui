@@ -16,12 +16,15 @@ use paseo_protocol::{
     AgentSnapshotPayloadActiveTurn, AgentSnapshotPayloadAttentionReason,
     AgentSnapshotPayloadCapabilities, AgentSnapshotPayloadLastUsage,
     AgentSnapshotPayloadRuntimeInfo, AgentStatus, AgentStreamEventPayload,
-    AgentStreamEventPayloadPermissionRequested, AgentStreamEventPayloadPermissionResolved,
-    AgentStreamEventPayloadThreadStarted, AgentStreamEventPayloadTimeline,
-    AgentStreamEventPayloadTurnCanceled, AgentStreamEventPayloadTurnCompleted,
-    AgentStreamEventPayloadTurnFailed, AgentStreamEventPayloadTurnStarted, AgentStreamMessage,
-    AgentStreamMessagePayload, AgentTimelineEntryPayload, Number, ResumeAgentRequestMessageHandle,
-    SessionOutboundMessage,
+    AgentStreamEventPayloadAttentionRequired, AgentStreamEventPayloadAttentionRequiredNotification,
+    AgentStreamEventPayloadAttentionRequiredNotificationData,
+    AgentStreamEventPayloadAttentionRequiredNotificationDataReason,
+    AgentStreamEventPayloadAttentionRequiredReason, AgentStreamEventPayloadPermissionRequested,
+    AgentStreamEventPayloadPermissionResolved, AgentStreamEventPayloadThreadStarted,
+    AgentStreamEventPayloadTimeline, AgentStreamEventPayloadTurnCanceled,
+    AgentStreamEventPayloadTurnCompleted, AgentStreamEventPayloadTurnFailed,
+    AgentStreamEventPayloadTurnStarted, AgentStreamMessage, AgentStreamMessagePayload,
+    AgentTimelineEntryPayload, Number, ResumeAgentRequestMessageHandle, SessionOutboundMessage,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -437,6 +440,51 @@ pub fn notice(
     AgentAttentionRequiredMessage {
         r#type: Default::default(),
         payload,
+    }
+}
+
+/// The same for old clients, as a part of the conversation.
+pub fn old_notice(
+    notice: &Notice,
+    provider: &str,
+    notifies: bool,
+    server: &str,
+) -> AgentStreamMessage {
+    use AgentStreamEventPayloadAttentionRequiredNotificationDataReason as Inner;
+    use AgentStreamEventPayloadAttentionRequiredReason as Outer;
+    let (outer, inner) = match notice.reason {
+        Reason::Finished => (Outer::Finished, Inner::Finished),
+        Reason::Error => (Outer::Error, Inner::Error),
+        Reason::Permission => (Outer::Permission, Inner::Permission),
+    };
+    let notification = AgentStreamEventPayloadAttentionRequiredNotification {
+        title: notices::title(notice.reason).into(),
+        body: notice.text.clone(),
+        data: AgentStreamEventPayloadAttentionRequiredNotificationData {
+            server_id: server.into(),
+            workspace_id: Some(notice.workspace.clone()),
+            agent_id: notice.agent.clone(),
+            reason: inner,
+        },
+    };
+    let event = AgentStreamEventPayloadAttentionRequired {
+        r#type: Default::default(),
+        provider: provider.into(),
+        reason: outer,
+        timestamp: notice.at.clone(),
+        should_notify: notifies,
+        notification: Some(notification),
+    };
+    AgentStreamMessage {
+        r#type: Default::default(),
+        payload: AgentStreamMessagePayload {
+            subscription_id: None,
+            agent_id: notice.agent.clone(),
+            event: AgentStreamEventPayload::AttentionRequired(Box::new(event)),
+            timestamp: notice.at.clone(),
+            seq: None,
+            epoch: None,
+        },
     }
 }
 
