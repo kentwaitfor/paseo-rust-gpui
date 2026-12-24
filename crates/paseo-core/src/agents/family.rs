@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value};
 
-use super::Agent;
+use super::{Agent, Plan};
 
 const PARENT: &str = "paseo.parent-agent-id";
 const PARENT_SERVER: &str = "paseo.parent-server-id";
@@ -14,6 +14,13 @@ const OPEN_TAB: &str = "paseo.open-agent-tab.";
 pub fn parent_in(labels: &Map<String, Value>) -> Option<&str> {
     let parent = labels.get(PARENT)?.as_str()?.trim();
     Some(parent).filter(|parent| !parent.is_empty())
+}
+
+impl Plan {
+    /// Makes the agent work for `caller`, which asks for it.
+    pub fn work_for(&mut self, caller: &str) {
+        self.labels.insert(PARENT.into(), caller.into());
+    }
 }
 
 impl Agent {

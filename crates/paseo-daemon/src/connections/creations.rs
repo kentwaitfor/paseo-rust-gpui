@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use paseo_core::agents::{Plan, Visibility, title_from};
+use paseo_core::agents::{Agent, Plan, Visibility, title_from};
 use paseo_core::workspaces::Wishes;
 use paseo_protocol::{
     CreationSnapshot, CreationSnapshotFailedStage, CreationSnapshotKind, CreationSnapshotPhase,
@@ -48,6 +48,10 @@ pub struct NewWorkspace {
     /// `None` to make a folder for it.
     pub path: Option<String>,
     pub wishes: Wishes,
+    /// Why there will be no such workspace.
+    pub refused: Option<&'static str>,
+    /// The agent that asks for it.
+    pub caller: Option<String>,
 }
 
 pub struct NewAgent {
@@ -55,6 +59,10 @@ pub struct NewAgent {
     pub plan: Plan,
     /// Why there will be no such agent.
     pub refused: Option<&'static str>,
+    /// Without a choice, as the agent that asks for it.
+    pub background: Option<bool>,
+    /// The agent that asks for it. The new one works for that agent.
+    pub caller: Option<String>,
     /// What the agent starts to work on.
     pub message: Option<FirstMessage>,
 }
@@ -136,6 +144,10 @@ enum StepError {
     Outside,
     #[error("Workspace {0} not found")]
     NoWorkspace(String),
+    #[error("Caller agent {0} not found")]
+    NoCaller(String),
+    #[error("Caller agent {0} has no workspace")]
+    HomelessCaller(String),
     #[error("Working directory does not exist or is not a directory: {0}")]
     NoFolder(String),
     #[error("{0}")]
@@ -380,11 +392,22 @@ struct Run<'a, 't> {
 
 impl Run<'_, '_> {
     async fn steps(&mut self, mut order: Order) -> Result<(), StepError> {
-        if let Some(NewWorkspace { path, mut wishes }) = order.workspace
+        if let Some(new) = order.workspace
             && self.record.snapshot.workspace.is_none()
         {
             self.begin(Stage::Workspace)?;
+            if let Some(why) = new.refused {
+                return Err(StepError::Refused(why));
+            }
+            let NewWorkspace {
+                path, mut wishes, ..
+            } = new;
             wishes.id = self.record.snapshot.workspace_id.clone();
+            if let Some(caller) = self.caller(new.caller).await? {
+                let hidden = caller.visibility == Visibility::Background;
+                wishes.background = wishes.background.or(hidden.then_some(true));
+                wishes.parent = caller.workspace_id;
+            }
             let workspaces = self.makers.workspaces;
             let entry = match &path {
                 Some(path) => workspaces.create(path, wishes).await?,
@@ -411,14 +434,34 @@ impl Run<'_, '_> {
         Ok(())
     }
 
+    /// The agent that asks for something new, if one does. It does not have to be open.
+    async fn caller(&self, id: Option<String>) -> Result<Option<Agent>, StepError> {
+        let Some(id) = id else {
+            return Ok(None);
+        };
+        let found = self.makers.agents.get(&id).await.ok();
+        let found = found.filter(|agent| agent.archived_at.is_none());
+        found.map(Some).ok_or(StepError::NoCaller(id))
+    }
+
     async fn agent(&mut self, new: NewAgent, namer: Option<Namer>) -> Result<(), StepError> {
         let NewAgent {
             mut plan,
             refused,
+            background,
+            caller,
             message,
         } = new;
         if let Some(why) = refused {
             return Err(StepError::Refused(why));
+        }
+        let caller = self.caller(caller).await?;
+        let hidden = |agent: &Agent| agent.visibility == Visibility::Background;
+        if background.unwrap_or_else(|| caller.as_ref().is_some_and(hidden)) {
+            plan.visibility = Visibility::Background;
+        }
+        if let Some(caller) = &caller {
+            plan.work_for(&caller.id);
         }
         let agents = self.makers.agents;
         let at = &self.record.snapshot;
@@ -434,6 +477,8 @@ impl Run<'_, '_> {
             if !Path::new(&plan.cwd).starts_with(folder) {
                 return Err(StepError::Outside);
             }
+            // Paseo checks the folder that was asked for, and then uses the workspace's.
+            plan.cwd = folder.to_owned();
             plan.workspace_id = Some(workspace.id.clone());
         } else if let Some(id) = &plan.workspace_id {
             // The agent works in the folder of its workspace, whatever else was asked for.
@@ -443,6 +488,12 @@ impl Run<'_, '_> {
                 return Err(StepError::NoWorkspace(id.clone()));
             };
             plan.cwd = entry.workspace.cwd;
+        } else if let Some(caller) = &caller {
+            let Some(workspace) = &caller.workspace_id else {
+                return Err(StepError::HomelessCaller(caller.id.clone()));
+            };
+            plan.workspace_id = Some(workspace.clone());
+            plan.cwd.clone_from(&caller.cwd);
         }
         let id = plan.id.clone();
         // A picture that cannot be used is found before there is an agent.
@@ -456,7 +507,7 @@ impl Run<'_, '_> {
                 title: message
                     .as_ref()
                     .and_then(|(_, content)| title_from(&content.text)),
-                background: plan.visibility == Visibility::Background,
+                background: Some(plan.visibility == Visibility::Background),
                 ..Wishes::default()
             };
             let made = self.makers.workspaces.create(&plan.cwd, wishes).await;
@@ -476,16 +527,23 @@ impl Run<'_, '_> {
             agents.announce(&id).await?;
             return Ok(());
         };
-        let started = agents
-            .give(&id, content, None, Some(&message), When::Instead)
-            .await;
+        let started = match caller {
+            Some(caller) => {
+                let sender = agents.sender(&caller.id).await;
+                agents.begin(&id, content, sender, &message).await
+            }
+            None => {
+                let sent = agents.give(&id, content, None, Some(&message), When::Instead);
+                sent.await.map(drop)
+            }
+        };
         let agent = describe_agent::agent(&agents.announce(&id).await?);
         if let (Some(namer), Some(workspace)) = (namer, unnamed) {
             namer(&workspace);
         }
         self.record.in_flight = None;
         match started {
-            Ok(_) => {
+            Ok(()) => {
                 self.reach(CreationSnapshotPhase::PromptStarted, |at| {
                     at.agent = Some(agent);
                 })
@@ -702,6 +760,8 @@ mod tests {
     fn agent(id: &str, cwd: &str, text: Option<&str>) -> NewAgent {
         NewAgent {
             refused: None,
+            background: None,
+            caller: None,
             plan: Plan {
                 id: id.into(),
                 provider: "mock".into(),
@@ -863,12 +923,50 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn what_an_agent_makes_belongs_to_it() {
+        let test = start(TestFolder::new()).await;
+        let cwd = test.folder.0.to_string_lossy().into_owned();
+        let mut parent = agent("p", &cwd, None);
+        parent.background = Some(true);
+        let made = test.order("k", json!(1), None, Some(parent)).await.unwrap();
+        let home = made.workspace_id;
+
+        let mut child = agent("c", "/no/such", Some(HOLD));
+        child.caller = Some("p".into());
+        let made = test.order("k2", json!(2), None, Some(child)).await.unwrap();
+        assert_eq!((made.error, &made.workspace_id), (None, &home));
+        let child = test.agents.get("c").await.unwrap();
+        assert_eq!((child.parent(), &child.cwd), (Some("p"), &cwd));
+        assert_eq!(child.visibility, Visibility::Background);
+        assert!(child.turn().is_some());
+
+        let place = |caller: &str| NewWorkspace {
+            path: Some(cwd.clone()),
+            wishes: Wishes::default(),
+            refused: None,
+            caller: Some(caller.into()),
+        };
+        let made = test.order("k3", json!(3), Some(place("p")), None).await;
+        let workspace = made.unwrap().workspace.unwrap();
+        assert_eq!(workspace.parent_workspace_id, home);
+        assert_eq!(workspace.background, Some(true));
+
+        test.agents.archive("p").await.unwrap();
+        let refused = test.order("k4", json!(4), Some(place("p")), None).await;
+        let why = refused.unwrap().error;
+        assert_eq!(why.as_deref(), Some("Caller agent p not found"));
+        test.agents.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_workspace_comes_with_an_agent_that_works() {
         let test = start(TestFolder::new()).await;
         let cwd = test.folder.0.to_string_lossy().into_owned();
         let place = |path: &str| NewWorkspace {
             path: Some(path.into()),
             wishes: Wishes::default(),
+            refused: None,
+            caller: None,
         };
         let both = |key: &'static str, agent| {
             let request = json!({ "key": key });

@@ -36,7 +36,7 @@ pub fn workspace(entry: Entry) -> CreationSnapshotWorkspace {
     let placement = project.as_ref().map(|project| place(&workspace, project));
     let project = project.as_ref();
     CreationSnapshotWorkspace {
-        parent_workspace_id: None,
+        parent_workspace_id: workspace.parent_workspace_id,
         id: workspace.workspace_id,
         project_id: workspace.project_id,
         project_display_name: project.map(|project| project.name().into()),

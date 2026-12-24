@@ -573,6 +573,24 @@ impl Agents {
         self.find(id).await?.send(message, when).await
     }
 
+    /// Starts a new agent on the first message of the one that made it.
+    pub async fn begin(
+        &self,
+        id: &str,
+        content: Content,
+        sender: Sender,
+        message: &str,
+    ) -> Result<(), AgentError> {
+        let message = Message {
+            id: message.into(),
+            fingerprint: None,
+            content: Arc::new(content),
+            sender: Some(sender),
+            answer: None,
+        };
+        self.find(id).await?.begin(message).await
+    }
+
     /// Takes a waiting message back, so that the user can change it.
     pub async fn withdraw(
         &self,

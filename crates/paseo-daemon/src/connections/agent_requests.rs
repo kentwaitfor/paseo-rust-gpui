@@ -396,10 +396,6 @@ fn check_agent(request: &AgentCreateRequest) -> Result<(), Missing> {
             request.env.as_ref().is_some_and(|env| !env.is_empty()),
             "set variables for an agent",
         ),
-        (
-            request.caller_agent_id.is_some(),
-            "let an agent start another",
-        ),
         (request.auto_archive == Some(true), "archive agents"),
     ])
 }
@@ -570,6 +566,9 @@ pub fn forget_the_try(request: &mut Value) {
 const OLD_PLACEMENT: &str = "Legacy git/worktreeName agent placement was removed. Use createWorkspace({ source, agent, idempotencyKey }) to create a workspace with an agent, or create the workspace first and pass workspaceId.";
 const INTERNAL: &str =
     "Public internal agents were removed; create a background workspace instead.";
+const INTERNAL_WORKSPACE: &str =
+    "Public internal workspaces were removed; use background workspace creation.";
+const BACKGROUND_OF_AGENT: &str = "Configure background on the workspace, not its initial agent.";
 
 fn new_agent(request: AgentCreateRequest) -> NewAgent {
     let config = request.config;
@@ -607,11 +606,10 @@ fn new_agent(request: AgentCreateRequest) -> NewAgent {
                 tool_servers: tool_servers(config.mcp_servers),
                 tool_policy: config.tool_policy.and_then(tool_policy),
             },
-            visibility: match request.background {
-                Some(true) => Visibility::Background,
-                _ => Visibility::Shown,
-            },
+            visibility: Visibility::Shown,
         },
+        background: request.background,
+        caller: request.caller_agent_id.filter(|id| !id.is_empty()),
         message: (!words.is_empty()).then(|| FirstMessage {
             id: request
                 .client_message_id
@@ -707,16 +705,12 @@ pub async fn create_workspace(
     request: WorkspaceCreateRequest,
     outbox: &Outbox,
 ) -> Result<SessionOutboundMessage, Missing> {
-    first_missing(&[
-        (
-            request.internal == Some(true),
-            "make workspaces that nobody sees",
-        ),
-        (
-            request.caller_agent_id.is_some(),
-            "let an agent make a workspace",
-        ),
-    ])?;
+    let hidden = request.agent.as_ref().and_then(|agent| agent.background);
+    let refused = if request.internal == Some(true) {
+        Some(INTERNAL_WORKSPACE)
+    } else {
+        hidden.map(|_| BACKGROUND_OF_AGENT)
+    };
     let agent = request.agent.as_ref().map(|agent| {
         let mut fields = serde_json::to_value(agent)?;
         fields["type"] = "agent.create.request".into();
@@ -771,8 +765,11 @@ pub async fn create_workspace(
                 title: title.or_else(|| title_from(prompt.as_deref()?)),
                 project: source.and_then(|source| source.project_id),
                 metadata: request.metadata.unwrap_or_default().into_iter().collect(),
-                background: request.background == Some(true),
+                background: request.background,
+                parent: None,
             },
+            refused,
+            caller: request.caller_agent_id.filter(|id| !id.is_empty()),
         }),
         agent,
         namer,

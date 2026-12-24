@@ -646,6 +646,12 @@ impl Live {
         Ok(None)
     }
 
+    /// Starts the first turn, without a stop in the queue.
+    pub async fn begin(self: &Arc<Self>, message: Message) -> Result<(), AgentError> {
+        let _lane = self.lane.lock().await;
+        self.start(&[message]).await
+    }
+
     /// The user goes on after a stop, so messages that wait since then come after this turn.
     /// `stops` tells whether the user stopped the agent again in the meantime.
     async fn let_go(self: &Arc<Self>, stops: u64) {
