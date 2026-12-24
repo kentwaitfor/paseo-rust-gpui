@@ -46,12 +46,12 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
-    use indexmap::IndexMap;
     use serde_json::json;
 
     use super::*;
     use crate::adapters::files::TestFolder;
     use crate::adapters::storage::Storage;
+    use crate::catalogs::{Catalogs, Known, Providers};
     use crate::updates::Updates;
 
     async fn start(home: &Path) -> (Agents, Directory) {
@@ -59,7 +59,9 @@ mod tests {
         let user_home = home.join("user");
         let workspaces = Directory::load(home, "srv".into(), user_home, Arc::clone(&updates));
         let storage = Storage::open(home).unwrap();
-        let agents = Agents::load(IndexMap::new(), storage, updates).await;
+        let known = Known::new(Providers::new());
+        let catalogs = Arc::new(Catalogs::new(known, String::new(), Arc::clone(&updates)));
+        let agents = Agents::load(catalogs, storage, updates).await;
         let (agents, workspaces) = (agents.unwrap(), workspaces.unwrap());
         place(&agents, &workspaces).await.unwrap();
         (agents, workspaces)

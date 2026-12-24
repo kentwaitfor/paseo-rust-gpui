@@ -710,13 +710,14 @@ pub(super) mod tests {
     use super::super::provider_requests::Form;
     use super::super::sessions::Session;
     use super::super::workspace_requests::remove_project;
-    use super::super::{Creations, Offers, ServerIdentity};
+    use super::super::{Creations, ServerIdentity};
     use super::super::{Screens, Sessions};
     use super::*;
     use crate::adapters::files::TestFolder;
     use crate::adapters::mock::Mock;
     use crate::adapters::storage::Storage;
-    use crate::agents::{Agents, Providers, When};
+    use crate::agents::{Agents, When};
+    use crate::catalogs::{Catalogs, Known, Providers};
     use crate::config::{Password, Settings};
     use crate::connections::provider_requests::{self, Old};
     use crate::lifecycle::Stopping;
@@ -734,7 +735,11 @@ pub(super) mod tests {
         let mock: Arc<dyn Provider> = Arc::new(Mock::default());
         let storage = Storage::open(&folder.0).unwrap();
         let agents = Agents::load(
-            indexmap::IndexMap::from([("mock".to_owned(), mock)]),
+            Arc::new(Catalogs::new(
+                Known::new(Providers::from([("mock".to_owned(), mock)])),
+                "/".into(),
+                Arc::clone(&updates),
+            )),
             storage,
             Arc::clone(&updates),
         );
@@ -754,8 +759,7 @@ pub(super) mod tests {
             agent_keys: Arc::default(),
             origins: Vec::new(),
             settings: Settings::default(),
-            providers: Box::new(|_| Ok(Providers::new())),
-            offers: Offers::default(),
+            providers: Box::new(|_| Ok(Known::new(Providers::new()))),
             workspaces: workspaces.unwrap(),
             agents,
             creations: Creations::new(folder.0.join("creations"), Arc::default()),
@@ -1259,15 +1263,19 @@ pub(super) mod tests {
             serde_json::from_value(ask).unwrap()
         };
         let form = client.outbox.form;
-        provider_requests::list(&daemon, ask(None), form).await;
-        provider_requests::list(&daemon, ask(Some("/")), form).await;
+        let folders = [None, Some("/")];
+        for folder in folders {
+            provider_requests::list(&daemon, ask(folder), form);
+            let folder = folder.map(str::to_owned);
+            daemon.agents.catalogs().all(&folder).await;
+        }
+        while client.inbox.queue.try_recv().is_ok() {}
         // Nothing changed.
-        provider_requests::renew(&daemon).await;
+        provider_requests::list(&daemon, ask(None), form);
         assert!(client.inbox.queue.try_recv().is_err());
 
-        let none = || Ok::<_, ()>(Providers::new());
+        let none = || Ok::<_, ()>(Known::new(Providers::new()));
         daemon.agents.replace_providers(none).await.unwrap();
-        provider_requests::renew(&daemon).await;
         let mut folders = vec![];
         while let Ok(Outgoing::Update(update)) = client.inbox.queue.try_recv() {
             // This client did not ask to hear of it.

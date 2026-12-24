@@ -170,6 +170,10 @@ impl Provider for Configured {
         })
     }
 
+    fn offers_same_everywhere(&self) -> bool {
+        self.provider.offers_same_everywhere()
+    }
+
     fn open(&self, mut opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         let own = opening.config.provider_options.take().unwrap_or_default();
         opening.config.provider_options = Some(self.options(own));

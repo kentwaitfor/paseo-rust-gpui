@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
@@ -31,10 +32,19 @@ const AGENTS: [&str; 5] = [
     "resumePrompt",
     "idleRuntimeCleanup",
 ];
+/// How many milliseconds a provider may take to say what it offers. Clients see it, and only the
+/// file can change it.
+const LIMIT: &str = "catalogRefreshTimeoutMs";
 const PROFILES: &str = "agentProfiles";
 const PROVIDERS: &str = "providers";
 /// How names for workspaces and the like are made.
 const METADATA: &str = "metadataGeneration";
+
+/// `None` for a number that Paseo does not take.
+pub fn catalog_limit(milliseconds: u64) -> Option<Duration> {
+    let is_right = (1..=2_147_483_647).contains(&milliseconds);
+    is_right.then(|| Duration::from_millis(milliseconds))
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {
@@ -80,6 +90,9 @@ impl Settings {
                 }
             }
         }
+        if let Some(limit) = saved["agents"][LIMIT].as_u64() {
+            chosen[LIMIT] = limit.into();
+        }
         chosen[PROVIDERS] = providers::modern_all(chosen.get(PROVIDERS)).into();
         if chosen[METADATA].is_object() && chosen[METADATA]["providers"].is_null() {
             chosen[METADATA]["providers"] = json!([]);
@@ -113,9 +126,15 @@ impl Settings {
         prompt.filter(|_| on).map(str::to_owned)
     }
 
-    /// What the user changed about the providers, and providers of their own.
-    pub fn providers(&self) -> anyhow::Result<IndexMap<String, ProviderSettings>> {
-        providers::read(self.lock().get(PROVIDERS))
+    /// What the user changed about the providers, and providers of their own. Also as it is saved.
+    pub fn providers(&self) -> anyhow::Result<(IndexMap<String, ProviderSettings>, Value)> {
+        let saved = self.lock().get(PROVIDERS).cloned();
+        Ok((providers::read(saved.as_ref())?, saved.unwrap_or_default()))
+    }
+
+    /// How long a provider may take to say what it offers. `None` if the user chose nothing.
+    pub fn catalog_limit(&self) -> Option<Duration> {
+        catalog_limit(self.lock().get(LIMIT)?.as_u64()?)
     }
 
     /// The user's own instructions for every agent. Empty if there are none.
@@ -468,6 +487,20 @@ mod tests {
             assert_eq!(test.change(patch).await, Err(why.into()));
         }
         assert_eq!(test.file(), saved);
+    }
+
+    #[test]
+    fn only_the_file_changes_how_long_a_provider_may_take() {
+        let limit = |saved: Value| {
+            let settings = Settings::new(PathBuf::new(), &saved, String::new(), vec![]);
+            settings.catalog_limit()
+        };
+        let saved = |limit: i64| json!({ "agents": { LIMIT: limit } });
+        assert_eq!(limit(saved(5000)), Some(Duration::from_secs(5)));
+        assert_eq!(limit(json!({})), None);
+        for wrong in [-1, 0, 2_147_483_648] {
+            assert_eq!(limit(saved(wrong)), None);
+        }
     }
 
     #[tokio::test]

@@ -12,12 +12,11 @@ mod post;
 mod restart;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, PoisonError, RwLock as StdRwLock};
 use std::time::Duration;
 
 use futures_util::future::join_all;
-use indexmap::IndexMap;
 use paseo_core::agents::letters::{self, Sender, enveloped, sealed, shown};
 use paseo_core::agents::mailbox::{Haste, Mail};
 use paseo_core::agents::{
@@ -34,6 +33,7 @@ pub use self::callers::ambiguous;
 use self::live::{Live, RewindError};
 use crate::adapters::storage::{Listed, Storage, digest};
 use crate::adapters::uploads::{Content, UploadError, Uploads, Words};
+use crate::catalogs::{Catalogs, Known, Providers};
 use crate::providers::{Extent, Opened, Opening, Provider, ProviderError};
 use crate::updates::{Update, Updates};
 pub use asking::Question;
@@ -134,25 +134,8 @@ impl From<std::io::Error> for AgentError {
     }
 }
 
-/// Every provider with its id. The user's own come last.
-pub type Providers = IndexMap<String, Arc<dyn Provider>>;
-
-/// The providers as the settings make them now.
-pub struct Known(StdRwLock<Arc<Providers>>);
-
-impl Known {
-    fn all(&self) -> Arc<Providers> {
-        // They are replaced in one step, so they are whole after a panic.
-        Arc::clone(&self.0.read().unwrap_or_else(PoisonError::into_inner))
-    }
-
-    fn get(&self, id: &str) -> Option<Arc<dyn Provider>> {
-        self.all().get(id).cloned()
-    }
-}
-
 pub struct Agents {
-    providers: Arc<Known>,
+    catalogs: Arc<Catalogs>,
     live: RwLock<HashMap<String, Arc<Live>>>,
     /// Held while a conversation is imported, so that nobody imports it twice.
     importing: Mutex<()>,
@@ -336,12 +319,12 @@ impl Agents {
     /// Brings back the saved agents. Messages that waited are delivered now, unless the user had
     /// stopped their agent. Those for an interrupted agent wait for [`Agents::go_on`].
     pub async fn load(
-        providers: Providers,
+        catalogs: Arc<Catalogs>,
         storage: Storage,
         updates: Arc<Updates>,
     ) -> Result<Self, AgentError> {
         let agents = Self {
-            providers: Arc::new(Known(StdRwLock::new(Arc::new(providers)))),
+            catalogs,
             live: RwLock::default(),
             importing: Mutex::default(),
             storage: Arc::new(storage),
@@ -350,7 +333,7 @@ impl Agents {
         };
         let mut waiting = agents.storage.waiting.all()?;
         for mut agent in agents.storage.records.load()? {
-            let provider = agents.providers.get(&agent.provider);
+            let provider = agents.catalogs.provider(&agent.provider);
             agent.provider_missing = provider.is_none();
             if let Some(provider) = &provider {
                 agent.options = provider.options(std::mem::take(&mut agent.options));
@@ -366,9 +349,9 @@ impl Agents {
     }
 
     fn watch(&self, agent: Agent, history: Option<History>) -> Arc<Live> {
-        let providers = Arc::clone(&self.providers);
+        let catalogs = Arc::clone(&self.catalogs);
         let (storage, updates) = (Arc::clone(&self.storage), Arc::clone(&self.updates));
-        Arc::new(Live::new(agent, history, providers, storage, updates))
+        Arc::new(Live::new(agent, history, catalogs, storage, updates))
     }
 
     /// Creates an agent. Clients hear that it is ready with [`Agents::announce`].
@@ -426,7 +409,7 @@ impl Agents {
         let unchosen = model.is_none_or(|model| model.is_empty() || model == "default");
         // An earlier conversation goes on with its own model.
         if unchosen && resume.is_none() {
-            plan.config.model = default_model(&*provider, &plan.cwd).await;
+            plan.config.model = self.catalogs.default_model(&plan.provider, &plan.cwd).await;
         }
         let opening = Opening {
             agent: plan.id.clone(),
@@ -471,23 +454,21 @@ impl Agents {
     }
 
     pub fn providers(&self) -> Arc<Providers> {
-        self.providers.all()
+        self.catalogs.providers()
+    }
+
+    /// What the providers offer.
+    pub fn catalogs(&self) -> &Arc<Catalogs> {
+        &self.catalogs
     }
 
     /// Takes other providers, because the settings changed. Conversations that are open go on as
     /// they are, and use the new provider when they are opened again.
     pub async fn replace_providers<E>(
         &self,
-        make: impl FnOnce() -> Result<Providers, E>,
+        make: impl FnOnce() -> Result<Known, E>,
     ) -> Result<(), E> {
-        {
-            // Nothing comes between reading the settings and this, so the last change counts.
-            let mut known = self.providers.0.write();
-            let known = known
-                .as_mut()
-                .map_or_else(|broken| &mut **broken.get_mut(), |known| known);
-            *known = Arc::new(make()?);
-        }
+        self.catalogs.replace(make)?;
         let live: Vec<_> = self.live.read().await.values().cloned().collect();
         for live in live {
             live.note_provider().await;
@@ -497,7 +478,7 @@ impl Agents {
 
     /// A provider that can be used.
     fn provider(&self, id: &str) -> Result<Arc<dyn Provider>, AgentError> {
-        let provider = self.providers.get(id);
+        let provider = self.catalogs.provider(id);
         let provider = provider.ok_or_else(|| AgentError::NoProvider(id.into()))?;
         check_enabled(id, &*provider)?;
         Ok(provider)
@@ -881,20 +862,12 @@ fn check_enabled(id: &str, provider: &dyn Provider) -> Result<(), AgentError> {
     Ok(())
 }
 
-/// The model for an agent that names none. The provider decides by itself if it cannot say.
-async fn default_model(provider: &dyn Provider, cwd: &str) -> Option<String> {
-    let catalog = provider.catalog(cwd).await;
-    let models = catalog.ok().flatten().unwrap_or_default().models;
-    let preferred = models.iter().find(|model| model.default);
-    let preferred = preferred.or(models.first());
-    preferred.map(|model| model.id.clone())
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex as StdMutex;
 
     use futures_util::future::BoxFuture;
+    use indexmap::IndexMap;
 
     use paseo_core::agents::{About, Catalog, Outcome, Session};
     use paseo_core::timeline::Metric;
@@ -1188,13 +1161,14 @@ mod tests {
         let fake: Arc<dyn Provider> = Arc::new(Fake::default());
         let off = Arc::new(Fake { disabled: true });
         let storage = Storage::open(&folder.0).unwrap();
-        Agents::load(
-            IndexMap::from([("fake".to_owned(), fake), ("off".to_owned(), off)]),
-            storage,
-            Arc::default(),
-        )
-        .await
-        .unwrap()
+        let known = Known::new(IndexMap::from([
+            ("fake".to_owned(), fake),
+            ("off".to_owned(), off),
+        ]));
+        let catalogs = Catalogs::new(known, "/".into(), Arc::default());
+        Agents::load(Arc::new(catalogs), storage, Arc::default())
+            .await
+            .unwrap()
     }
 
     async fn agents() -> Test {
@@ -1887,7 +1861,7 @@ mod tests {
         let agents = agents().await;
         create(&agents, "a", "fake").await.unwrap();
         let replace = async |known: Providers| {
-            let made = Ok::<_, AgentError>(known);
+            let made = Ok::<_, AgentError>(Known::new(known));
             agents.replace_providers(|| made).await.unwrap();
         };
         let fake = |disabled| -> Arc<dyn Provider> { Arc::new(Fake { disabled }) };

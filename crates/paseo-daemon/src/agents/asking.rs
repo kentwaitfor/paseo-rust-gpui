@@ -7,8 +7,8 @@ use paseo_core::agents::{Config, Helper, Offer, Outcome};
 use paseo_core::timeline::History;
 
 use super::{Agents, now};
+use crate::catalogs::Offered;
 use crate::providers::{Event, Handle, Opened, Opening, ProviderError, What};
-use futures_util::future::join_all;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -29,17 +29,16 @@ pub struct Question<'a, T> {
 impl Agents {
     /// The providers that are switched on, with their models.
     pub async fn offers(&self, cwd: &str) -> Vec<Offer> {
-        let known = self.providers();
-        let on = known.iter();
-        let on = on.filter(|(_, provider)| !provider.about().disabled);
-        let offers = on.map(async |(id, provider)| {
-            let catalog = provider.catalog(cwd).await.ok().flatten();
-            Offer {
-                provider: id.clone(),
-                models: catalog.unwrap_or_default().models,
-            }
+        let entries = self.catalogs.all(&Some(cwd.to_owned())).await;
+        let on = entries.into_iter().filter(|entry| !entry.about.disabled);
+        let offers = on.map(|entry| Offer {
+            provider: entry.provider,
+            models: match entry.offered {
+                Offered::Ready { catalog, .. } => catalog.models.clone(),
+                _ => vec![],
+            },
         });
-        join_all(offers).await
+        offers.collect()
     }
 
     /// Asks one helper after another until one gives an answer that can be read. `None` if none

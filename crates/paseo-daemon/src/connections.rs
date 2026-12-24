@@ -63,7 +63,8 @@ use self::receiving::Receiving;
 use self::rights::Rights;
 use self::wire::{Incoming, Malformed, Wire};
 use crate::agent_keys::AgentKeys;
-use crate::agents::{Agents, Providers};
+use crate::agents::Agents;
+use crate::catalogs::Known;
 use crate::config::Settings;
 use crate::followers::Followers;
 use crate::lifecycle::{Stopping, begun};
@@ -74,7 +75,6 @@ pub use creations::Creations;
 use creations::Makers;
 pub use guard::Peer;
 pub use lists::Lists;
-pub use provider_requests::{Offer, Offers};
 pub use screens::Screens;
 pub use server_info::ServerIdentity;
 pub use sessions::Sessions;
@@ -91,7 +91,7 @@ const SILENCE_LIMIT: Duration = Duration::from_secs(45);
 const LAST_CHANCE: Duration = Duration::from_secs(5);
 
 /// Everything a connection can reach.
-type MakeProviders = Box<dyn Fn(&Settings) -> anyhow::Result<Providers> + Send + Sync>;
+type MakeProviders = Box<dyn Fn(&Settings) -> anyhow::Result<Known> + Send + Sync>;
 
 pub struct Daemon {
     pub identity: ServerIdentity,
@@ -104,7 +104,6 @@ pub struct Daemon {
     pub settings: Settings,
     /// Makes the providers that the settings ask for.
     pub providers: MakeProviders,
-    pub offers: Offers,
     pub workspaces: Directory,
     pub agents: Arc<Agents>,
     pub followers: Followers,
