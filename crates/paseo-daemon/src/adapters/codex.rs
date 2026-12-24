@@ -63,6 +63,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     rewind_conversation: true,
     rewind_files: false,
     rewind_both: false,
+    web_servers: None,
     added_instructions: Some(true),
 };
 

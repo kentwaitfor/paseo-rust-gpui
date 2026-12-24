@@ -151,7 +151,7 @@ struct State {
     /// Of the last question.
     number: u64,
     lanes: HashMap<String, Arc<Semaphore>>,
-    /// When each provider that is switched on was last asked everywhere.
+    /// When each provider that is asked from time to time was last asked everywhere.
     refreshed: IndexMap<String, Instant>,
     /// These are asked again because time went by.
     refreshing: HashSet<String>,
@@ -537,7 +537,7 @@ impl State {
     fn keep_time(&mut self) {
         let now = Instant::now();
         for (id, provider) in self.known.providers.iter() {
-            if !provider.about().disabled {
+            if !provider.about().disabled && !provider.is_slow_to_ask() {
                 self.refreshed.entry(id.clone()).or_insert(now);
             }
         }
@@ -618,6 +618,7 @@ mod tests {
         asked: AtomicUsize,
         everywhere: bool,
         disabled: bool,
+        slow: bool,
         /// Always offers the same.
         constant: bool,
         broken: AtomicBool,
@@ -661,6 +662,10 @@ mod tests {
 
         fn offers_same_everywhere(&self) -> bool {
             self.everywhere
+        }
+
+        fn is_slow_to_ask(&self) -> bool {
+            self.slow
         }
 
         fn open(&self, _: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
@@ -827,6 +832,20 @@ mod tests {
         // The user hears of the failure.
         test.catalogs.refresh(&none, None).await;
         assert_eq!(test.news(), [None]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_provider_waits_for_the_user() {
+        let test = Test::new(Counting {
+            slow: true,
+            ..Counting::default()
+        });
+        test.model(&None).await;
+        tokio::spawn(Arc::clone(&test.catalogs).keep_fresh());
+        tokio::time::sleep(FRESH * 2).await;
+        assert_eq!(test.asked(), 1);
+        test.catalogs.refresh(&None, None).await;
+        assert_eq!(test.asked(), 2);
     }
 
     #[tokio::test(start_paused = true)]

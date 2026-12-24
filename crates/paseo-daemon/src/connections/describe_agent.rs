@@ -217,11 +217,13 @@ fn capabilities(can: Capabilities) -> AgentSnapshotPayloadCapabilities {
         supports_rewind_conversation: Some(can.rewind_conversation),
         supports_rewind_files: Some(can.rewind_files),
         supports_rewind_both: Some(can.rewind_both),
-        extra: can
-            .added_instructions
-            .map(|can| ("supportsAppendSystemPrompt".into(), can.into()))
-            .into_iter()
-            .collect(),
+        extra: [
+            ("supportsAppendSystemPrompt", can.added_instructions),
+            ("supportsHttpMcpServers", can.web_servers),
+        ]
+        .into_iter()
+        .filter_map(|(name, can)| Some((name.into(), can?.into())))
+        .collect(),
     }
 }
 

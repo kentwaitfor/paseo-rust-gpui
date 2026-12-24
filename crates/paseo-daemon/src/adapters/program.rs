@@ -2,10 +2,12 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
+use std::fmt;
 use std::io::ErrorKind;
 use std::ops::RangeInclusive;
+use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -70,6 +72,11 @@ impl Launch {
             arguments: chosen.collect(),
             environment,
         }
+    }
+
+    /// The program as it was given.
+    pub fn name(&self) -> &str {
+        &self.program
     }
 
     /// The program's whole path. `None` if it is not installed.
@@ -154,8 +161,63 @@ pub struct Language<T> {
     /// What people call the program.
     pub name: &'static str,
     pub read: fn(Value) -> Line<T>,
-    /// The last message, with the reason why the program ended.
-    pub ended: fn(String) -> T,
+    /// The last message, which tells how the program ended.
+    pub ended: fn(End) -> T,
+}
+
+/// How a program ended. As text it is a whole sentence with the last words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct End {
+    /// What people call the program.
+    pub name: &'static str,
+    pub how: How,
+    /// The end of what it wrote for people.
+    pub words: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum How {
+    Code(i32),
+    Signal(i32),
+    /// The system did not say. This is why.
+    Unknown(String),
+}
+
+impl How {
+    /// Such as `SIGKILL`. Some signals have only a number.
+    pub fn signal_name(&self) -> Option<String> {
+        let text = self.to_string();
+        let (_, name) = text.strip_suffix(')')?.split_once('(')?;
+        matches!(self, Self::Signal(_)).then(|| name.to_owned())
+    }
+}
+
+impl From<ExitStatus> for How {
+    fn from(status: ExitStatus) -> Self {
+        match (status.code(), status.signal()) {
+            (Some(code), _) => Self::Code(code),
+            (None, Some(signal)) => Self::Signal(signal),
+            (None, None) => Self::Unknown(status.to_string()),
+        }
+    }
+}
+
+impl fmt::Display for How {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Code(code) => write!(f, "exit status: {code}"),
+            // The system's number of a signal is also the whole status.
+            Self::Signal(signal) => ExitStatus::from_raw(*signal).fmt(f),
+            Self::Unknown(why) => f.write_str(why),
+        }
+    }
+}
+
+impl fmt::Display for End {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let text = format!("{} ended ({})\n{}", self.name, self.how, self.words);
+        f.write_str(text.trim_end())
+    }
 }
 
 /// A running program. Dropping it ends the program and everything it started.
@@ -204,11 +266,12 @@ impl Program {
             read_lines(stdout, &language, &replies, &sender).await;
             // Its commands are found through it, so they are looked up while it can still be there.
             group.note_descendants();
-            let why = reason(name, child, errors.await.unwrap_or_default()).await;
+            let words = errors.await.unwrap_or_default();
+            let how = ended(child).await;
             replies.close();
             group.wait_until_gone(Duration::ZERO).await;
             // Nobody listens any more if the agent closed.
-            drop(sender.send((language.ended)(why)));
+            drop(sender.send((language.ended)(End { name, how, words })));
         });
         Ok(Some((program, incoming)))
     }
@@ -358,14 +421,34 @@ async fn last_words(name: &'static str, stderr: ChildStderr) -> String {
     Vec::from(kept).join("\n")
 }
 
-async fn reason(name: &str, mut child: Child, words: String) -> String {
-    let how = match child.wait().await {
-        Ok(status) => status.to_string(),
-        Err(error) => error.to_string(),
-    };
-    format!("{name} ended ({how})\n{words}")
-        .trim_end()
-        .to_owned()
+async fn ended(mut child: Child) -> How {
+    match child.wait().await {
+        Ok(status) => status.into(),
+        Err(error) => How::Unknown(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod end_tests {
+    use super::*;
+
+    #[test]
+    fn an_end_tells_its_code_or_signal() {
+        let end = |status, words: &str| End {
+            name: "X",
+            how: ExitStatus::from_raw(status).into(),
+            words: words.into(),
+        };
+        let failed = end(1 << 8, "no key\n");
+        assert_eq!(failed.to_string(), "X ended (exit status: 1)\nno key");
+        assert_eq!(
+            (&failed.how, failed.how.signal_name()),
+            (&How::Code(1), None)
+        );
+        let killed = end(9, "");
+        assert_eq!(killed.to_string(), "X ended (signal: 9 (SIGKILL))");
+        assert_eq!(killed.how.signal_name().as_deref(), Some("SIGKILL"));
+    }
 }
 
 #[cfg(test)]

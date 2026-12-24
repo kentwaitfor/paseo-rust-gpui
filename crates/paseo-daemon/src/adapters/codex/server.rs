@@ -54,7 +54,7 @@ impl Server {
         let language = Language {
             name: "Codex app-server",
             read,
-            ended: Incoming::Ended,
+            ended: |end| Incoming::Ended(end.to_string()),
         };
         let Some((program, incoming)) = Program::start(command, language)? else {
             return Ok(None);

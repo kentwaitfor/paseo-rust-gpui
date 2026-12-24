@@ -8,7 +8,7 @@ use paseo_core::agents::{About, Catalog, Earlier, OwnModel, Session, Thinking};
 use serde_json::{Map, Value};
 
 use super::program::Launch;
-use super::{claude, codex, mock};
+use super::{acp, claude, codex, mock};
 use crate::config::{ModelSettings, ProviderSettings};
 use crate::providers::{
     Installation, Levels, Opened, Opening, Pages, Past, Provider, ProviderError, Search,
@@ -26,7 +26,7 @@ pub fn providers(
     let test = development.then_some(mock::ID);
     for id in [claude::ID, codex::ID].into_iter().chain(test) {
         let change = settings.shift_remove(id).unwrap_or_default();
-        let made = Configured::make(id, change.clone(), instructions, false);
+        let made = Configured::make(id, id, change.clone(), instructions);
         providers.extend(made.map(|new| (id.into(), new)));
         changes.insert(id, change);
     }
@@ -36,9 +36,11 @@ pub fn providers(
             tracing::debug!(id, "settings for a provider that this daemon does not have");
             continue;
         };
-        let change = changes.get(base.as_str());
-        let made = change
-            .and_then(|change| Configured::make(&base, over(change, own), instructions, true));
+        let own = match changes.get(base.as_str()) {
+            Some(change) => over(change, own),
+            None => own,
+        };
+        let made = Configured::make(&id, &base, own, instructions);
         let Some(made) = made else {
             tracing::warn!(id, base, "this daemon cannot run such a provider yet");
             continue;
@@ -75,11 +77,12 @@ struct Configured {
 
 impl Configured {
     /// `None` if this daemon does not have the provider.
+    /// A provider that is not its own base is one of the user's.
     fn make(
+        id: &str,
         base: &str,
         mut settings: ProviderSettings,
         instructions: &str,
-        custom: bool,
     ) -> Option<Arc<dyn Provider>> {
         let command = settings.command.take();
         let launch = Launch::new(base, command, settings.env.take().unwrap_or_default());
@@ -93,13 +96,23 @@ impl Configured {
                 launch,
                 instructions: instructions.into(),
             }),
+            acp::ID => Box::new(acp::Acp {
+                id: id.into(),
+                launch,
+                models: settings
+                    .models
+                    .iter()
+                    .chain(&settings.additional_models)
+                    .map(|model| model.id.clone())
+                    .collect(),
+            }),
             mock::ID => Box::new(mock::Mock::default()),
             _ => return None,
         };
         Some(Arc::new(Self {
             provider,
             settings,
-            custom,
+            custom: id != base,
         }))
     }
 
@@ -174,6 +187,10 @@ impl Provider for Configured {
 
     fn offers_same_everywhere(&self) -> bool {
         self.provider.offers_same_everywhere()
+    }
+
+    fn is_slow_to_ask(&self) -> bool {
+        self.provider.is_slow_to_ask()
     }
 
     fn open(&self, mut opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {

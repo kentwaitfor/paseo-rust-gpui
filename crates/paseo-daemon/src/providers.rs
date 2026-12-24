@@ -5,8 +5,8 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use paseo_core::agents::subagents;
 use paseo_core::agents::{
-    About, Answer, Catalog, Change, Command, Config, Earlier, Outcome, Prompt, Request, Saved,
-    Session, Setting, Thinking, Usage, Work,
+    About, Answer, Catalog, Change, Command, Config, Earlier, Mode, Outcome, Prompt, Request,
+    Saved, Session, Setting, Thinking, Usage, Work,
 };
 use paseo_core::timeline::{Cut, Item, Metric};
 use serde_json::{Map, Value};
@@ -45,6 +45,12 @@ pub enum What {
     Measured(Vec<Metric>),
     /// The provider changed the mode, by itself or because of an answer.
     Mode(String),
+    /// All modes that the provider offers from now on. The agent keeps the mode that it is in, also
+    /// if it is no longer among them.
+    Modes(Vec<Mode>),
+    /// The provider changed how hard the model thinks, by itself or together with something else.
+    /// `None` if nothing is chosen any more.
+    Thinking(Option<String>),
     /// The model that the provider chose for a conversation without one, and its settings.
     Model {
         id: String,
@@ -104,6 +110,8 @@ pub struct Opening {
     pub workspace: Option<String>,
     pub cwd: String,
     pub config: Config,
+    /// The agent's name, if it has one already.
+    pub title: Option<String>,
     /// An earlier conversation to go on with.
     pub resume: Option<Session>,
     /// Nobody goes back to this conversation, so the provider does not have to save it.
@@ -235,6 +243,12 @@ pub trait Provider: Send + Sync {
 
     /// Whether the folder makes no difference to [`Provider::catalog`].
     fn offers_same_everywhere(&self) -> bool {
+        false
+    }
+
+    /// Whether only the user can have [`Provider::catalog`] asked again, because it takes long.
+    /// Others are asked again from time to time.
+    fn is_slow_to_ask(&self) -> bool {
         false
     }
 
