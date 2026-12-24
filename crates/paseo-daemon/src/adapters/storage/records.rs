@@ -233,6 +233,8 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
         let known = |(name, one)| Some((name, serde_json::from_value(one).ok()?));
         servers.into_iter().filter_map(known).collect()
     });
+    let runtime = fields.get("runtimeInfo").and_then(Value::as_object);
+    let mode_left_out = runtime.is_some_and(|runtime| !runtime.contains_key("modeId"));
     let (model, thinking, facts) = record
         .runtime_info
         .map(|runtime| (runtime.model, runtime.thinking_option_id, runtime.extra))
@@ -250,6 +252,7 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
             .filter_map(|setting| serde_json::from_value(setting).ok())
             .collect(),
         mode: record.last_mode_id,
+        mode_left_out,
         modes: vec![],
         capabilities: CLOSED,
         usage_scope: None,
@@ -372,9 +375,11 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
             ("provider", json!(agent.provider)),
             ("sessionId", json!(session.id)),
             ("model", json!(session.model)),
-            ("modeId", json!(session.mode)),
         ] {
             runtime.insert(name.into(), value);
+        }
+        if !session.mode_left_out {
+            runtime.insert("modeId".into(), json!(session.mode));
         }
         if let Some(thinking) = &session.thinking {
             runtime.insert("thinkingOptionId".into(), json!(thinking));
@@ -571,6 +576,26 @@ mod tests {
         assert_eq!(again["config"], saved["config"]);
         assert_eq!(again["runtimeInfo"], saved["runtimeInfo"]);
         assert_eq!(std::fs::read_to_string(broken).unwrap(), "{");
+    }
+
+    #[test]
+    fn older_facts_without_a_mode_stay_without_it() {
+        let folder = TestFolder::new();
+        Records::new(folder.0.clone()).save(&agent()).unwrap();
+        let path = folder.0.join("x-y z/a.json");
+        let read = || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap();
+        let mut saved = read();
+        assert_eq!(saved["runtimeInfo"]["modeId"], "m");
+        let facts = saved["runtimeInfo"].as_object_mut().unwrap();
+        facts.shift_remove("modeId");
+        fs::write(&path, saved.to_string()).unwrap();
+
+        let records = Records::new(folder.0.clone());
+        let agents = records.load().unwrap();
+        assert!(agents[0].session.mode_left_out);
+        assert_eq!(agents[0].session.mode.as_deref(), Some("m"));
+        records.save(&agents[0]).unwrap();
+        assert_eq!(read()["runtimeInfo"], saved["runtimeInfo"]);
     }
 
     #[test]
