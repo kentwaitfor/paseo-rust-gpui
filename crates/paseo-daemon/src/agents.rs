@@ -16,12 +16,14 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 use indexmap::IndexMap;
+use paseo_core::agents::letters::{Sender, enveloped, sealed, shown};
 use paseo_core::agents::{
-    Agent, Answer, Busy, Change, Command, Config, NoAgent, Plan, Session, Status, ToolPolicy,
-    Visibility, parent_in,
+    Agent, Answer, Busy, Change, Command, Config, NoAgent, Plan, Prompt, Session, Status,
+    ToolPolicy, Visibility, parent_in,
 };
 use paseo_core::timeline::{Entry, History, Item, Part};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
@@ -199,19 +201,42 @@ struct Message {
     /// Tells a repeated request from another one with the same id. Without an id from the client
     /// there is none, and the conversation does not show the id.
     fingerprint: Option<String>,
+    /// `None` for the user.
+    sender: Option<Sender>,
+}
+
+/// Messages in the form that the provider gets them in, and the rows that show them. Several at
+/// once are marked, so that they can be told apart when the provider's conversation is read again.
+fn together(messages: &[Message]) -> (Prompt, Vec<Item>) {
+    let alone = messages.len() == 1;
+    let marked = messages.iter().map(|message| {
+        let form = if alone { sealed } else { enveloped };
+        let prompt = message.content.prompt.clone();
+        form(prompt, message.sender.clone(), &message.id)
+    });
+    let prompts: Vec<_> = marked.collect();
+    let rows = messages.iter().zip(&prompts).flat_map(|(message, prompt)| {
+        let named = !alone || message.fingerprint.is_some();
+        let id = named.then(|| message.id.clone());
+        let item = Item::UserMessage {
+            text: prompt.typed(),
+            message_id: id.clone(),
+            client_message_id: id,
+            images: message.content.pictures.clone(),
+        };
+        shown(item, text_digest)
+    });
+    let rows = rows.collect();
+    (Prompt::joined(&prompts), rows)
+}
+
+/// The name of a message without one, as Paseo makes it.
+fn text_digest(text: &str) -> String {
+    let hash = Sha256::digest(text);
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 impl Message {
-    fn item(&self) -> Item {
-        let id = self.fingerprint.is_some().then(|| self.id.clone());
-        Item::UserMessage {
-            text: self.content.prompt.typed(),
-            message_id: id.clone(),
-            client_message_id: id,
-            images: self.content.pictures.clone(),
-        }
-    }
-
     /// The row of a message that began no turn. Nobody can go back to it.
     fn item_beside_turns(&self) -> Item {
         Item::UserMessage {
@@ -483,6 +508,7 @@ impl Agents {
             id: message.map_or_else(|| Uuid::new_v4().to_string(), str::to_owned),
             fingerprint: message.map(|_| fingerprint(&content, when)),
             content: Arc::new(content),
+            sender: None,
         };
         self.find(id).await?.send(message, when).await
     }
@@ -786,8 +812,9 @@ mod tests {
 
     use super::*;
     use crate::adapters::files::TestFolder;
+    use crate::adapters::storage::WaitingMessage;
     use paseo_core::agents::Earlier;
-    use paseo_core::agents::Prompt;
+    use paseo_core::agents::letters::From;
 
     use crate::providers::{Changed, Event, Handle, Past, Row, Search, What};
     use serde_json::{Map, Value};
@@ -1453,8 +1480,73 @@ mod tests {
         // A message in place of the turn goes first, and the queue follows it.
         agents.send(&id, "c", None, When::Instead).await.unwrap();
         agents.finish(&id, None).await.unwrap();
-        let want = ["> work", "> c", "c", "> a", "> b", "a\n\nb"];
+        // The provider gets a mark after each, because it gets them in one message.
+        let both = "a\n\n<paseo-message kind=\"user-message\" message-id=\"a\" length=\"1\"/>\n\n\
+                    b\n\n<paseo-message kind=\"user-message\" message-id=\"b\" length=\"1\"/>";
+        let want = ["> work", "> c", "c", "> a", "> b", both];
         assert_eq!(texts(&agents, &id).await, want);
+    }
+
+    #[tokio::test]
+    async fn a_message_keeps_its_sender_while_it_waits() {
+        let agents = agents().await;
+        let id = create(&agents, "k", "fake").await.unwrap().id;
+        let sender = Sender::Agent(From {
+            agent: "other".into(),
+            server: None,
+            title: Some("Lead".into()),
+        });
+        let waiting = |id: &str, text: &str, sender| WaitingMessage {
+            id: id.into(),
+            text: text.into(),
+            attached: vec![],
+            sender,
+            fingerprint: None,
+            held: false,
+            interrupted: false,
+        };
+        for message in [
+            waiting("1", "hello", Some(sender.clone())),
+            waiting("2", "/status", None),
+            waiting("3", "/not a command", Some(sender.clone())),
+        ] {
+            agents.storage.waiting.add(&id, &message, "now").unwrap();
+        }
+        let listed = agents.waiting(&id).await.unwrap();
+        assert_eq!(listed[0].sender, Some(sender));
+
+        let agents = agents.restart().await;
+        while !agents.waiting(&id).await.unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        agents.finish(&id, None).await.unwrap();
+        let reading = agents.read(&id, Part::Latest, None, 0, false).await;
+        let rows: Vec<_> = reading.unwrap().entries.into_iter().collect();
+        let rows = rows.iter().map(|row| match &row.item {
+            Item::ToolCall(call) => {
+                let from = call.agent_message.as_ref().unwrap();
+                format!(
+                    "{} {} {}",
+                    from["sender"]["title"], call.call_id, from["text"]
+                )
+            }
+            // The provider here answers with what it got.
+            Item::AssistantMessage { text, .. } => text.lines().next().unwrap().into(),
+            Item::UserMessage { text, .. } => format!("> {text}"),
+            other => panic!("unexpected {other:?}"),
+        });
+        // The user's command goes alone. An agent cannot send one.
+        assert_eq!(
+            rows.collect::<Vec<_>>(),
+            [
+                "\"Lead\" paseo-agent-message:1 \"hello\"",
+                "hello",
+                "> /status",
+                "/status",
+                "\"Lead\" paseo-agent-message:3 \"/not a command\"",
+                "/not a command",
+            ]
+        );
     }
 
     #[tokio::test]
