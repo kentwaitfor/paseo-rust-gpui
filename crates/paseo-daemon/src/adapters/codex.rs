@@ -2,6 +2,7 @@
 //! the conversations. This module never reads either.
 
 mod conversation;
+mod instructions;
 mod items;
 mod requests;
 mod server;
@@ -20,6 +21,7 @@ use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use uuid::Uuid;
 
 use self::conversation::{Conversation, Response};
+use self::instructions::Instructions;
 use self::server::{Incoming, Server, TURN_LIMIT};
 use self::setup::{Offer, Preset, Version, some_choice};
 use super::child::{Refusal, lock};
@@ -55,6 +57,8 @@ const CAPABILITIES: Capabilities = Capabilities {
 pub struct Codex {
     /// The usual program is `codex`.
     pub launch: Launch,
+    /// The user's own instructions for every agent. Empty if there are none.
+    pub instructions: String,
 }
 
 impl Provider for Codex {
@@ -155,7 +159,6 @@ impl Codex {
             config,
             resume,
         } = opening;
-        let resumed = resume.is_some();
         let missing = || ProviderError("Codex is not installed".into());
         // A saved agent goes on in the mode that its user saw, chosen or not.
         let shown = resume.as_ref().and_then(|session| session.mode.clone());
@@ -207,9 +210,11 @@ impl Codex {
             options,
         };
 
+        let instructions = Instructions::read(&self.instructions, &server, &cwd).await;
+
         let thread = match &resume {
             Some(session) => session.id.clone(),
-            None => new_thread(&server, &cwd, &turn).await?,
+            None => new_thread(&server, &cwd, &turn, &instructions).await?,
         };
         let mut metadata = json!({
             "provider": ID,
@@ -223,6 +228,7 @@ impl Codex {
         if let Some(mode) = &mode {
             metadata["modeId"] = mode.as_str().into();
         }
+        instructions.note(&thread, &mut metadata);
         let saved = Saved {
             id: thread.clone(),
             native_handle: Some(thread.as_str().into()),
@@ -241,7 +247,7 @@ impl Codex {
         };
         // Codex writes a conversation down with its first turn, so before that there is nothing
         // to go back to.
-        let unsaved = match resume {
+        let unsaved = match &resume {
             Some(_) => {
                 session.id = saved.id;
                 session.native_handle = saved.native_handle;
@@ -263,12 +269,18 @@ impl Codex {
             thread,
             cwd,
             offer,
+            instructions,
             turn: Mutex::new(turn),
             events: sender.downgrade(),
             ending: AsyncMutex::default(),
         });
-        if resumed {
+        if let Some(resumed) = resume {
             talk.load().await?;
+            let Talk { server, thread, .. } = &*talk;
+            let instructions = &talk.instructions;
+            instructions
+                .renew(server, version, thread, &resumed.metadata)
+                .await?;
         }
         tokio::spawn(listen(Arc::downgrade(&talk), incoming, sender));
         Ok(Opened {
@@ -304,11 +316,13 @@ async fn new_thread(
     server: &Server,
     cwd: &str,
     turn: &TurnSettings,
+    instructions: &Instructions,
 ) -> Result<String, ProviderError> {
     let mut params = json!({ "model": turn.model, "cwd": cwd });
     if let Some(preset) = turn.preset {
         preset.for_thread(&mut params, &turn.options);
     }
+    instructions.add_to(&mut params);
     turn.configure(&mut params);
     let started = server.ask("thread/start", params).await?;
     let id = started["thread"]["id"].as_str();
@@ -323,6 +337,7 @@ struct Talk {
     thread: String,
     cwd: String,
     offer: Offer,
+    instructions: Instructions,
     turn: Mutex<TurnSettings>,
     /// Weak, so that the events end when the server does.
     events: mpsc::WeakSender<Event>,
@@ -407,6 +422,7 @@ impl Talk {
         }
         let thread = &self.thread;
         let mut params = json!({ "threadId": thread, "cwd": self.cwd, "excludeTurns": true });
+        self.instructions.add_to(&mut params);
         lock(&self.turn).configure(&mut params);
         let resumed = self.server.ask("thread/resume", params.clone()).await;
         let archived = format!("session {thread} is archived.");

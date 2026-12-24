@@ -48,7 +48,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         config.user_home,
         Arc::clone(&updates),
     )?;
-    let providers = configured::providers(config.providers, config.development);
+    let providers =
+        configured::providers(config.providers, config.development, &config.instructions);
     identity::key_pair(&config.home)?;
     let storage = Storage::open(&config.home)?;
     let agents = Agents::load(providers, storage, Arc::clone(&updates)).await?;
