@@ -477,7 +477,7 @@ impl Run<'_, '_> {
             return Ok(());
         };
         let started = agents
-            .give(&id, content, Some(&message), When::Instead)
+            .give(&id, content, None, Some(&message), When::Instead)
             .await;
         let agent = describe_agent::agent(&agents.announce(&id).await?);
         if let (Some(namer), Some(workspace)) = (namer, unnamed) {

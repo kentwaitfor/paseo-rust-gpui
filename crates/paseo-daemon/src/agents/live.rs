@@ -540,12 +540,14 @@ impl Live {
                     continue;
                 }
             };
-            let known = Message {
+            let mut known = Message {
                 id: message.id,
                 content,
                 fingerprint: message.fingerprint,
                 sender: message.sender,
+                answer: None,
             };
+            known.answer = Some(state.queued(&known, message.haste, self.can_steer()));
             waiting.push((known, message.haste, message.held));
         }
         state.queue.restore(waiting);
@@ -589,12 +591,16 @@ impl Live {
         started
     }
 
-    /// Takes a message. A message that was accepted before is not delivered again.
+    /// Takes a message. A message that was accepted before is not delivered again. Only the user's
+    /// own messages can go without waiting in the queue.
     pub async fn send(
         self: &Arc<Self>,
         message: Message,
         when: When,
     ) -> Result<Option<Queued>, AgentError> {
+        if message.sender.is_some() {
+            return self.queue(message, when.haste()).await;
+        }
         {
             let mut state = self.state.lock().await;
             if state.agent.name_after(&message.content.text) {
@@ -608,13 +614,13 @@ impl Live {
                     return Ok(None);
                 }
             }
-            return self.queue(message).await;
+            return self.queue(message, None).await;
         }
         let _lane = self.lane.lock().await;
         let (running, stops) = {
             let mut state = self.state.lock().await;
             state.history()?;
-            if let Some(known) = state.accepted_before(&message, self.can_steer())? {
+            if let Some(known) = state.accepted_before(&message)? {
                 return Ok(known);
             }
             let turn = state.agent.turn().map(|turn| turn.id.clone());
@@ -756,12 +762,18 @@ impl Live {
         stopped
     }
 
-    async fn queue(self: &Arc<Self>, message: Message) -> Result<Option<Queued>, AgentError> {
+    async fn queue(
+        self: &Arc<Self>,
+        mut message: Message,
+        haste: Option<Haste>,
+    ) -> Result<Option<Queued>, AgentError> {
         let queued = {
             let mut state = self.state.lock().await;
             let can_steer = self.can_steer();
             state.history()?;
-            if let Some(known) = state.accepted_before(&message, can_steer)? {
+            let at_work = state.at_work(can_steer);
+            let haste = haste.and_then(|haste| haste.if_possible(at_work));
+            if let Some(known) = state.accepted_before(&message)? {
                 return Ok(known);
             }
             let agent = state.agent.id.clone();
@@ -775,15 +787,18 @@ impl Live {
                 attached: message.content.attached.clone(),
                 sender: message.sender.clone(),
                 fingerprint: message.fingerprint.clone(),
-                haste: None,
+                haste,
                 held: false,
                 interrupted: false,
             };
             self.storage.waiting.add(&agent, &saved, &now())?;
-            let queued = state.queued(&message, can_steer);
-            let at_work = state.at_work(can_steer);
-            if state.queue.add(message, None, Instant::now(), at_work) {
+            let queued = state.queued(&message, haste, can_steer);
+            message.answer = Some(queued.clone());
+            let now = tokio::time::Instant::now().into_std();
+            if state.queue.add(message, haste, now, at_work) {
                 self.start_queued_soon();
+            } else if let Some(at) = state.queue.opens_at() {
+                self.start_queued_at(at);
             }
             state.publish_queue();
             queued
@@ -794,6 +809,21 @@ impl Live {
     /// Not `async`, because [`Live::start_queued`] comes back here through the end of its turn.
     fn start_queued_soon(self: &Arc<Self>) {
         tokio::spawn(Arc::clone(self).start_queued());
+    }
+
+    /// Looks at the queue again when its messages no longer wait for others. Each new message sets
+    /// an alarm of its own, so one that is too early changes nothing.
+    fn start_queued_at(self: &Arc<Self>, at: Instant) {
+        let live = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep_until(at.into()).await;
+            let mut state = live.state.lock().await;
+            let at_work = state.at_work(live.can_steer());
+            let now = tokio::time::Instant::now().into_std();
+            if state.queue.check_time(now, at_work) {
+                live.start_queued_soon();
+            }
+        });
     }
 
     async fn start_queued(self: Arc<Self>) {
@@ -919,6 +949,7 @@ impl Live {
             Given::Taken | Given::Shown | Given::TooLate => {}
         }
         state.publish_queue();
+        self.changed.send_replace(());
         !matches!(given, Given::TooLate)
     }
 
@@ -947,6 +978,7 @@ impl Live {
             waiting.hold(&agent, true)?;
         }
         state.publish_queue();
+        self.changed.send_replace(());
         Ok(Ok(listed))
     }
 
@@ -957,10 +989,7 @@ impl Live {
         id: &str,
         when: When,
     ) -> Result<Result<Vec<String>, NotWaiting>, AgentError> {
-        let haste = match when {
-            When::Now => Haste::Join,
-            When::Instead | When::Next => Haste::Replace,
-        };
+        let haste = when.haste().unwrap_or(Haste::Replace);
         {
             let mut state = self.state.lock().await;
             if state.queue.find(id).is_some_and(|(_, leaving)| leaving) {
@@ -1369,18 +1398,14 @@ impl State {
     }
 
     /// What was said about a message that came before, if it did.
-    fn accepted_before(
-        &self,
-        message: &Message,
-        can_steer: bool,
-    ) -> Result<Option<Option<Queued>>, AgentError> {
+    fn accepted_before(&self, message: &Message) -> Result<Option<Option<Queued>>, AgentError> {
         let Some(fingerprint) = &message.fingerprint else {
             return Ok(None);
         };
         if let Some((known, _)) = self.queue.find(&message.id) {
             // The pictures are saved again with each request, so they have other names now.
             return if known.fingerprint == message.fingerprint {
-                Ok(Some(Some(self.queued(message, can_steer))))
+                Ok(Some(known.answer.clone()))
             } else {
                 Err(AgentError::KeyConflict)
             };
@@ -1393,11 +1418,19 @@ impl State {
         }
     }
 
-    fn queued(&self, message: &Message, can_steer: bool) -> Queued {
+    fn queued(&self, message: &Message, haste: Option<Haste>, can_steer: bool) -> Queued {
+        let alone = message.sender.is_none();
         Queued {
             message_id: message.id.clone(),
-            guidance: about_message(None, self.at_work(can_steer), true).into(),
+            haste,
+            guidance: about_message(haste, self.at_work(can_steer), alone),
         }
+    }
+
+    /// Whether the agent has something to do, and does not wait for the user.
+    pub fn busy(&self) -> bool {
+        let expects = !self.queue.is_held() && !self.queue.is_empty();
+        self.agent.requests().is_empty() && (self.agent.works() || expects)
     }
 
     /// What the agent does, as the queue has to know it.

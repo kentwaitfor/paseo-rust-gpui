@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use indexmap::IndexMap;
+use paseo_core::agents::letters::{self, Sender};
+use paseo_core::agents::mailbox::Haste;
 use paseo_core::agents::{
     Agent, Config, NoAgent, Plan, Reach, ToolPolicy, ToolRef, ToolServers, Visibility, title_from,
 };
@@ -844,28 +846,38 @@ pub fn creation_update(
     }
 }
 
+/// `steers` says whether the client knows that an agent's message can join a turn. An older one
+/// means a message that waits.
 pub async fn send(
     daemon: &Daemon,
     request: SendAgentMessageRequest,
+    steers: bool,
 ) -> Result<SessionOutboundMessage, Missing> {
-    first_missing(&[
-        (
-            request.source_agent_id.is_some(),
-            "pass messages between agents",
-        ),
-        (request.session_mode.is_some(), "change an agent's mode"),
-    ])?;
+    first_missing(&[(request.session_mode.is_some(), "change an agent's mode")])?;
+    let from_agent = request.source_agent_id.is_some();
     let when = match request.active_turn_behavior {
         Some(AgentActiveTurnBehavior::Queue) => When::Next,
+        Some(AgentActiveTurnBehavior::Interrupt) => When::Instead,
+        _ if from_agent && !steers => When::Next,
         Some(AgentActiveTurnBehavior::Steer) => When::Now,
-        Some(AgentActiveTurnBehavior::Interrupt) | None => When::Instead,
+        None if from_agent => When::Now,
+        None => When::Instead,
     };
     let words = words(request.text, request.images, request.attachments);
     let message = request.message_id.as_deref();
     let agents = &daemon.agents;
+    let sender = match (request.source_agent_id, request.source_agent_server_id) {
+        (Some(agent), None) => Some(agents.sender(&agent).await),
+        (Some(agent), server) => Some(Sender::Agent(letters::From {
+            agent,
+            server,
+            title: None,
+        })),
+        (None, _) => None,
+    };
     let (agent_id, sent) = match agents.named(&request.agent_id).await {
         Ok(id) => {
-            let sent = agents.send(&id, words, message, when).await;
+            let sent = agents.send_from(&id, words, sender, message, when).await;
             (id, sent)
         }
         Err(error) => (request.agent_id, Err(error)),
@@ -884,8 +896,12 @@ pub async fn send(
                 accepted: error.is_none(),
                 delivery_status: queued.map(|_| Default::default()),
                 message_id: queued.map(|queued| queued.message_id.clone()),
-                active_turn_behavior: queued.map(|_| AgentActiveTurnBehavior::Queue),
-                guidance: queued.map(|queued| queued.guidance.clone()),
+                active_turn_behavior: queued.map(|queued| match queued.haste {
+                    None => AgentActiveTurnBehavior::Queue,
+                    Some(Haste::Join) => AgentActiveTurnBehavior::Steer,
+                    Some(Haste::Replace) => AgentActiveTurnBehavior::Interrupt,
+                }),
+                guidance: queued.map(|queued| queued.guidance.into()),
                 error,
             },
         },

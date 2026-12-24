@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 use indexmap::IndexMap;
-use paseo_core::agents::letters::{Sender, enveloped, sealed, shown};
-use paseo_core::agents::mailbox::Mail;
+use paseo_core::agents::letters::{self, Sender, enveloped, sealed, shown};
+use paseo_core::agents::mailbox::{Haste, Mail};
 use paseo_core::agents::{
     Agent, Answer, Busy, Change, Command, Config, NoAgent, Plan, Prompt, Session, Status,
     ToolPolicy, Visibility, parent_in,
@@ -180,13 +180,23 @@ impl When {
             Self::Next => "queue",
         }
     }
+
+    fn haste(self) -> Option<Haste> {
+        match self {
+            Self::Now => Some(Haste::Join),
+            Self::Instead => Some(Haste::Replace),
+            Self::Next => None,
+        }
+    }
 }
 
 /// What a client hears about a message that waits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Queued {
     pub message_id: String,
-    pub guidance: String,
+    /// How it gets past the end of the running turn, if it does.
+    pub haste: Option<Haste>,
+    pub guidance: &'static str,
 }
 
 /// Why a message cannot be taken from the queue.
@@ -206,6 +216,8 @@ struct Message {
     fingerprint: Option<String>,
     /// `None` for the user.
     sender: Option<Sender>,
+    /// What the client heard, for when it asks again.
+    answer: Option<Queued>,
 }
 
 impl Mail for Message {
@@ -275,7 +287,7 @@ impl Message {
 }
 
 /// Tells a message from another one, as Paseo does.
-fn fingerprint(content: &Content, when: When) -> String {
+fn fingerprint(content: &Content, sender: Option<&Sender>, when: When) -> String {
     let mut message = json!({
         "prompt": content.prompt.plain(),
         "activeTurnBehavior": when.name(),
@@ -283,6 +295,12 @@ fn fingerprint(content: &Content, when: When) -> String {
     let uploaded = &content.pictures[content.inline..];
     if !uploaded.is_empty() {
         message["uploadedImages"] = uploaded.into();
+    }
+    if let Some(Sender::Agent(from)) = sender {
+        message["sourceAgentId"] = from.agent.as_str().into();
+        if let Some(server) = &from.server {
+            message["sourceAgentServerId"] = server.as_str().into();
+        }
     }
     digest(&message)
 }
@@ -510,32 +528,47 @@ impl Agents {
         Ok(read.await??)
     }
 
-    /// Takes a message, once for each message id. `Some` if it waits for the next turn.
-    pub async fn send(
+    /// Takes a message, once for each message id. `Some` if it waits in the queue. Without a sender,
+    /// the user wrote it.
+    pub async fn send_from(
         &self,
         id: &str,
         words: impl Into<Words>,
+        sender: Option<Sender>,
         message: Option<&str>,
         when: When,
     ) -> Result<Option<Queued>, AgentError> {
         self.find(id).await?;
         let content = self.read_words(words.into()).await?;
-        self.give(id, content, message, when).await
+        self.give(id, content, sender, message, when).await
     }
 
-    /// Like [`Agents::send`], for a message whose pictures are read.
+    /// How an agent of this daemon introduces itself to others.
+    pub async fn sender(&self, id: &str) -> Sender {
+        let title = self.get(id).await.ok().and_then(|agent| agent.title);
+        let title = title.map(|title| title.trim().to_owned());
+        Sender::Agent(letters::From {
+            agent: id.into(),
+            server: None,
+            title: title.filter(|title| !title.is_empty()),
+        })
+    }
+
+    /// Like [`Agents::send_from`], for a message whose pictures are read.
     pub async fn give(
         &self,
         id: &str,
         content: Content,
+        sender: Option<Sender>,
         message: Option<&str>,
         when: When,
     ) -> Result<Option<Queued>, AgentError> {
         let message = Message {
             id: message.map_or_else(|| Uuid::new_v4().to_string(), str::to_owned),
-            fingerprint: message.map(|_| fingerprint(&content, when)),
+            fingerprint: message.map(|_| fingerprint(&content, sender.as_ref(), when)),
             content: Arc::new(content),
-            sender: None,
+            sender,
+            answer: None,
         };
         self.find(id).await?.send(message, when).await
     }
@@ -638,7 +671,7 @@ impl Agents {
         let mut changed = live.changed.subscribe();
         let quiet = async {
             // `live` keeps the sender, so waiting for a change cannot fail.
-            while busy(&live.state.lock().await.agent) && changed.changed().await.is_ok() {}
+            while live.state.lock().await.busy() && changed.changed().await.is_ok() {}
         };
         let timed_out = match limit {
             Some(limit) => tokio::time::timeout(limit, quiet).await.is_err(),
@@ -794,10 +827,6 @@ fn limited(entry: &Entry) -> Entry {
     entry
 }
 
-fn busy(agent: &Agent) -> bool {
-    agent.works() && agent.requests().is_empty()
-}
-
 /// Whether waiting for the agent ended in an error, and which.
 pub fn failure(agent: &Agent) -> Option<String> {
     let failed = agent.status() == Status::Error;
@@ -855,10 +884,22 @@ mod tests {
     use crate::adapters::files::TestFolder;
     use crate::adapters::storage::WaitingMessage;
     use paseo_core::agents::Earlier;
-    use paseo_core::agents::letters::From;
 
     use crate::providers::{Changed, Event, Handle, Past, Row, Search, What};
     use serde_json::{Map, Value};
+
+    impl Agents {
+        /// Takes a message of the user.
+        pub async fn send(
+            &self,
+            id: &str,
+            words: impl Into<Words>,
+            message: Option<&str>,
+            when: When,
+        ) -> Result<Option<Queued>, AgentError> {
+            self.send_from(id, words, None, message, when).await
+        }
+    }
 
     /// Answers "stop" by closing, "no" with an error, "work" only when it is interrupted, "deaf"
     /// never, "stubborn" with an error when it is interrupted, "late" also with an error although
@@ -1525,6 +1566,12 @@ mod tests {
         let text = |entry: Entry| match entry.item {
             Item::UserMessage { text, .. } => format!("> {text}"),
             Item::AssistantMessage { text, .. } => text,
+            Item::ToolCall(call) => {
+                format!(
+                    "@ {}",
+                    call.agent_message.unwrap()["text"].as_str().unwrap()
+                )
+            }
             other => panic!("unexpected {other:?}"),
         };
         reading.entries.into_iter().map(text).collect()
@@ -1570,7 +1617,7 @@ mod tests {
     async fn a_message_keeps_its_sender_while_it_waits() {
         let agents = agents().await;
         let id = create(&agents, "k", "fake").await.unwrap().id;
-        let sender = Sender::Agent(From {
+        let sender = Sender::Agent(letters::From {
             agent: "other".into(),
             server: None,
             title: Some("Lead".into()),
@@ -1627,6 +1674,48 @@ mod tests {
                 "/not a command",
             ]
         );
+    }
+
+    /// Sends a message of another agent. Returns how it gets past the end of the turn.
+    async fn told(agents: &Agents, id: &str, text: &str, when: When) -> Option<Haste> {
+        let sender = Some(agents.sender("other").await);
+        let sent = agents.send_from(id, text, sender, None, when).await;
+        sent.unwrap().unwrap().haste
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn messages_from_agents_wait_for_each_other() {
+        let agents = agents().await;
+        let id = create(&agents, "k", "fake").await.unwrap().id;
+        assert_eq!(told(&agents, &id, "one", When::Next).await, None);
+        let begin = tokio::time::Instant::now();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(told(&agents, &id, "two", When::Next).await, None);
+        assert_eq!(agents.waiting(&id).await.unwrap().len(), 2);
+        agents.finish(&id, None).await.unwrap();
+        let took = begin.elapsed().as_millis();
+        assert!((3000..3500).contains(&took), "{took}");
+        let rows = texts(&agents, &id).await;
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert!(rows[2].contains("one") && rows[2].contains("two"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_message_from_an_agent_joins_a_turn_or_replaces_it() {
+        let agents = agents().await;
+        let id = create(&agents, "k", "fake").await.unwrap().id;
+        agents.send(&id, "work", None, When::Now).await.unwrap();
+        let joined = told(&agents, &id, "also", When::Now).await;
+        assert_eq!(joined, Some(Haste::Join));
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert!(agents.waiting(&id).await.unwrap().is_empty());
+        assert!(agents.get(&id).await.unwrap().turn().is_some());
+
+        let replaces = told(&agents, &id, "instead", When::Instead).await;
+        assert_eq!(replaces, Some(Haste::Replace));
+        agents.finish(&id, None).await.unwrap();
+        let rows = texts(&agents, &id).await;
+        assert!(rows.last().unwrap().contains("instead"), "{rows:?}");
     }
 
     #[tokio::test]
