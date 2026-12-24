@@ -1,0 +1,315 @@
+//! How messages travel over a WebSocket, for clients that can take them in another form.
+//!
+//! A large message goes in chunks, so that the client sees that the connection still lives while it
+//! comes. A message can also be compressed. Both have four bytes in front: a number that no other
+//! kind of bytes begins with, the version, whether the message is text, and the flags.
+
+use std::io::{self, Read};
+
+use axum::body::Bytes;
+use axum::extract::ws::Message;
+use flate2::Compression;
+use flate2::read::{DeflateDecoder, DeflateEncoder};
+use futures_util::{Sink, SinkExt};
+use paseo_protocol::WSHelloMessageCapabilities;
+
+/// The largest message, in either direction.
+pub const LARGEST: usize = 100 * 1024 * 1024;
+/// The largest frame that goes out.
+const FRAME: usize = 512 * 1024;
+/// Smaller messages are not worth compressing.
+const WORTHWHILE: usize = 1024;
+/// More than this is compressed apart, so that it does not hold up others.
+const LONG_WORK: usize = 256 * 1024;
+
+const CODEC: &str = "deflate-raw";
+
+const MARK: u8 = 0x31;
+const VERSION: u8 = 1;
+const HEADER: usize = 4;
+const TEXT: u8 = 0;
+const BINARY: u8 = 1;
+const START: u8 = 1;
+const END: u8 = 2;
+const COMPRESSED: u8 = 4;
+
+/// The client broke the rules of the wire.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Malformed;
+
+/// What a client can take.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Wire {
+    chunks: bool,
+    compressed: bool,
+}
+
+impl Wire {
+    pub fn new(able: Option<&WSHelloMessageCapabilities>) -> Self {
+        let chunks = able.and_then(|able| able.extra.get("binary_chunking_v1"));
+        let codecs = able.and_then(|able| able.frame_codecs.as_ref());
+        Self {
+            chunks: chunks == Some(&serde_json::Value::Bool(true)),
+            compressed: codecs.is_some_and(|codecs| codecs.iter().any(|codec| codec == CODEC)),
+        }
+    }
+
+    /// Sends a message in the form that suits its size.
+    pub async fn send<S>(self, out: &mut S, message: Message) -> Result<(), axum::Error>
+    where
+        S: Sink<Message, Error = axum::Error> + Unpin,
+    {
+        let (kind, bytes) = match &message {
+            Message::Text(text) => (TEXT, Bytes::from(text.clone())),
+            Message::Binary(bytes) => (BINARY, bytes.clone()),
+            _ => return out.send(message).await,
+        };
+        if self.compressed && bytes.len() >= WORTHWHILE {
+            let small = apart(bytes.clone(), |bytes| compress(&bytes)).await;
+            let small = small.map_err(axum::Error::new)?;
+            if small.len() + HEADER < bytes.len() {
+                let largest = if self.chunks { FRAME } else { usize::MAX };
+                return chunks(out, &small, kind, COMPRESSED, largest).await;
+            }
+        }
+        if self.chunks && bytes.len() > FRAME {
+            return chunks(out, &bytes, kind, 0, FRAME).await;
+        }
+        out.send(message).await
+    }
+}
+
+async fn chunks<S>(
+    out: &mut S,
+    bytes: &[u8],
+    kind: u8,
+    flags: u8,
+    largest: usize,
+) -> Result<(), axum::Error>
+where
+    S: Sink<Message, Error = axum::Error> + Unpin,
+{
+    let mut pieces = bytes.chunks(largest - HEADER).peekable();
+    let mut place = START;
+    while let Some(piece) = pieces.next() {
+        if pieces.peek().is_none() {
+            place |= END;
+        }
+        let mut frame = Vec::with_capacity(HEADER + piece.len());
+        frame.extend([MARK, VERSION, kind, flags | place]);
+        frame.extend(piece);
+        out.send(Message::Binary(frame.into())).await?;
+        place = 0;
+    }
+    Ok(())
+}
+
+/// Puts the client's messages together again.
+#[derive(Default)]
+pub struct Incoming {
+    wire: Wire,
+    begun: Option<Begun>,
+}
+
+struct Begun {
+    kind: u8,
+    compressed: bool,
+    bytes: Vec<u8>,
+}
+
+impl Incoming {
+    pub fn new(wire: Wire) -> Self {
+        Self { wire, begun: None }
+    }
+
+    /// Takes a frame. `None` if there is more to come.
+    pub async fn take(&mut self, frame: Message) -> Result<Option<Message>, Malformed> {
+        let bytes = match frame {
+            Message::Binary(bytes) if bytes.first() == Some(&MARK) => bytes,
+            Message::Text(_) | Message::Binary(_) if self.begun.is_some() => return Err(Malformed),
+            other => return Ok(Some(other)),
+        };
+        let Some((&[_, VERSION, kind @ (TEXT | BINARY), flags], piece)) =
+            bytes.split_first_chunk::<HEADER>()
+        else {
+            return Err(Malformed);
+        };
+        let has = |flag| flags & flag != 0;
+        let (starts, ends, compressed) = (has(START), has(END), has(COMPRESSED));
+        let whole = starts && ends && compressed;
+        if piece.is_empty()
+            || flags & !(START | END | COMPRESSED) != 0
+            || (compressed && !self.wire.compressed)
+            || (!whole && !self.wire.chunks)
+            || starts == self.begun.is_some()
+        {
+            return Err(Malformed);
+        }
+        let begun = self.begun.get_or_insert_with(|| Begun {
+            kind,
+            compressed,
+            bytes: vec![],
+        });
+        if (begun.kind, begun.compressed) != (kind, compressed)
+            || begun.bytes.len() + piece.len() > LARGEST
+        {
+            return Err(Malformed);
+        }
+        begun.bytes.extend(piece);
+        if !ends {
+            return Ok(None);
+        }
+        let mut bytes = self
+            .begun
+            .take()
+            .map(|begun| begun.bytes)
+            .unwrap_or_default();
+        if compressed {
+            // Few bytes can become many, so their number does not tell how long this takes.
+            let larger = tokio::task::spawn_blocking(move || expand(&bytes, LARGEST)).await;
+            bytes = larger.map_err(|_| Malformed)??;
+        }
+        Ok(Some(if kind == TEXT {
+            let text = String::from_utf8(bytes).map_err(|_| Malformed)?;
+            Message::Text(text.into())
+        } else {
+            Message::Binary(bytes.into())
+        }))
+    }
+}
+
+/// Works on many bytes where that does not hold up others.
+async fn apart(
+    bytes: Bytes,
+    work: impl FnOnce(Bytes) -> io::Result<Vec<u8>> + Send + 'static,
+) -> io::Result<Vec<u8>> {
+    if bytes.len() <= LONG_WORK {
+        return work(bytes);
+    }
+    let done = tokio::task::spawn_blocking(move || work(bytes)).await;
+    done.map_err(io::Error::other)?
+}
+
+fn compress(bytes: &[u8]) -> io::Result<Vec<u8>> {
+    let mut small = Vec::new();
+    // Level 4 is nearly as small as 6, in less than half the time.
+    DeflateEncoder::new(bytes, Compression::new(4)).read_to_end(&mut small)?;
+    Ok(small)
+}
+
+/// Fails if the bytes are not whole, or if they become more than `largest`.
+fn expand(bytes: &[u8], largest: usize) -> Result<Vec<u8>, Malformed> {
+    let mut all = Vec::new();
+    // One byte more than allowed shows that it is too much.
+    let mut some = DeflateDecoder::new(bytes).take(largest as u64 + 1);
+    some.read_to_end(&mut all).map_err(|_| Malformed)?;
+    if all.len() > largest {
+        return Err(Malformed);
+    }
+    Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::pin::pin;
+    use std::sync::Mutex;
+
+    use super::*;
+
+    const ALL: Wire = Wire {
+        chunks: true,
+        compressed: true,
+    };
+    const CHUNKS: Wire = Wire {
+        chunks: true,
+        compressed: false,
+    };
+
+    async fn sent(wire: Wire, message: Message) -> Vec<Message> {
+        let frames = Mutex::new(vec![]);
+        {
+            let mut out = pin!(futures_util::sink::unfold((), async |(), frame| {
+                frames.lock().unwrap().push(frame);
+                Ok::<_, axum::Error>(())
+            }));
+            wire.send(&mut out, message).await.unwrap();
+        }
+        frames.into_inner().unwrap()
+    }
+
+    /// Different everywhere, so that it does not get smaller.
+    fn noise(length: usize) -> Vec<u8> {
+        let mut state = 1_u32;
+        let next = || {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (state >> 16) as u8
+        };
+        std::iter::repeat_with(next).take(length).collect()
+    }
+
+    #[tokio::test]
+    async fn every_message_arrives_as_it_was() {
+        for wire in [Wire::default(), CHUNKS, ALL] {
+            for message in [
+                Message::Text("small".into()),
+                Message::Text("é".repeat(600_000).into()),
+                Message::Binary(noise(2 * FRAME).into()),
+            ] {
+                let frames = sent(wire, message.clone()).await;
+                let mut incoming = Incoming::new(wire);
+                let mut arrived = vec![];
+                for frame in frames {
+                    let size = frame.clone().into_data().len();
+                    assert!(size <= FRAME || !wire.chunks);
+                    arrived.extend(incoming.take(frame).await.unwrap());
+                }
+                assert!(arrived == [message]);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_what_gets_smaller_is_compressed() {
+        let frames = sent(ALL, Message::Text("a".repeat(WORTHWHILE).into())).await;
+        assert_eq!(frames[0].clone().into_data()[..4], [0x31, 1, 0, 7]);
+        let random = Message::Binary(noise(WORTHWHILE).into());
+        assert_eq!(sent(ALL, random.clone()).await, [random]);
+    }
+
+    #[tokio::test]
+    async fn broken_frames_are_refused() {
+        let text = Message::Text("t".into());
+        let frame = |bytes: &[u8]| Message::Binary(bytes.to_vec().into());
+        for (wire, frames) in [
+            (ALL, vec![frame(&[0x31, 2, 0, 3, 65])]),
+            (ALL, vec![frame(&[0x31, 1, 0, 3])]),
+            (ALL, vec![frame(&[0x31, 1, 2, 3, 65])]),
+            (ALL, vec![frame(&[0x31, 1, 0, 11, 65])]),
+            (ALL, vec![frame(&[0x31, 1, 0, 2, 65])]),
+            (ALL, vec![frame(&[0x31, 1, 0, 1, 65]), text]),
+            (
+                ALL,
+                vec![frame(&[0x31, 1, 0, 1, 65]), frame(&[0x31, 1, 1, 2, 65])],
+            ),
+            (ALL, vec![frame(&[0x31, 1, 0, 3, 0xff])]),
+            (ALL, vec![frame(&[0x31, 1, 0, 7, 0xff])]),
+            (CHUNKS, vec![frame(&[0x31, 1, 0, 7, 3, 0])]),
+            (Wire::default(), vec![frame(&[0x31, 1, 0, 3, 65])]),
+        ] {
+            let mut incoming = Incoming::new(wire);
+            let mut last = Ok(None);
+            for frame in frames.clone() {
+                last = incoming.take(frame).await;
+            }
+            assert_eq!(last, Err(Malformed), "{frames:?}");
+        }
+    }
+
+    #[test]
+    fn too_much_or_too_little_is_refused() {
+        let small = compress(&vec![0; 100_000]).unwrap();
+        assert_eq!(expand(&small, 100_000).map(|all| all.len()), Ok(100_000));
+        assert_eq!(expand(&small, 99_999), Err(Malformed));
+        assert_eq!(expand(&small[..small.len() - 1], 100_000), Err(Malformed));
+    }
+}

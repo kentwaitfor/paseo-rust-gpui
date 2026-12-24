@@ -481,10 +481,10 @@ mod tests {
 
     async fn next(inbox: &mut Inbox) -> Value {
         let next = tokio::time::timeout(Duration::from_secs(10), inbox.queue.recv());
-        let Outgoing::Frame(frame) = next.await.unwrap().unwrap() else {
+        let Outgoing::Text(mut text) = next.await.unwrap().unwrap() else {
             panic!("not a message")
         };
-        serde_json::to_value(frame).unwrap()["message"].take()
+        serde_json::from_str::<Value>(&text.take()).unwrap()["message"].take()
     }
 
     #[tokio::test]

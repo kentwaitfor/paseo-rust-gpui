@@ -2,6 +2,7 @@
 //! the order in which they happened.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use paseo_core::agents::notices::Presence;
@@ -16,7 +17,7 @@ use paseo_protocol::{
     ProjectUpdateMessage, ProjectUpdateMessagePayload, ProjectUpdateMessagePayloadRemove,
     ProjectUpdateMessagePayloadUpsert, SessionEventSubscription as Event, SessionOutboundMessage,
     WorkspaceProjectDescriptorPayload, WorkspaceUpdateMessage, WorkspaceUpdateMessagePayload,
-    WorkspaceUpdateMessagePayloadRemove, WorkspaceUpdateMessagePayloadUpsert,
+    WorkspaceUpdateMessagePayloadRemove, WorkspaceUpdateMessagePayloadUpsert, encode,
 };
 use tokio::sync::{Notify, mpsc, oneshot};
 use uuid::Uuid;
@@ -25,6 +26,7 @@ use super::lists::{self, List};
 use super::provider_requests::{Form, Old};
 use super::server_info::session;
 use super::sessions::Session;
+use super::wire;
 use super::{Daemon, agent_requests, describe_agent, describe_client};
 use crate::updates::{News, Notice, Stream, Update, Updates};
 use crate::workspaces::{Directory, Filter};
@@ -34,7 +36,7 @@ use crate::workspaces::{Directory, Filter};
 const LIMIT: usize = 4096;
 
 pub enum Outgoing {
-    Frame(Box<DaemonFrame>),
+    Text(Waiting),
     Update(Arc<Update>),
     /// Bytes, and whom to tell when they are out.
     Bytes(Vec<u8>, oneshot::Sender<()>),
@@ -42,8 +44,44 @@ pub enum Outgoing {
     List(Box<List>, String),
 }
 
+/// A message that waits for its turn. It counts as waiting until this is dropped.
+pub struct Waiting {
+    text: String,
+    size: usize,
+    all: Arc<AtomicUsize>,
+}
+
+impl Waiting {
+    /// `None` if too much waits already.
+    fn new(text: String, all: &Arc<AtomicUsize>) -> Option<Self> {
+        let size = text.len();
+        let one = Self {
+            text,
+            size,
+            all: Arc::clone(all),
+        };
+        let before = all.fetch_add(size, Ordering::Relaxed);
+        (before + size <= wire::LARGEST).then_some(one)
+    }
+
+    /// Leaves the message without its text. It still counts.
+    pub fn take(&mut self) -> String {
+        std::mem::take(&mut self.text)
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.all.fetch_sub(self.size, Ordering::Relaxed);
+    }
+}
+
 #[derive(Clone)]
 pub struct Outbox {
+    /// How many bytes wait.
+    waiting: Arc<AtomicUsize>,
+    /// Told once if the client is too far behind.
+    behind: Arc<Notify>,
     /// The name of this connection.
     pub id: Uuid,
     pub session: Arc<Session>,
@@ -207,6 +245,8 @@ impl Outbox {
             session,
             form,
             queue,
+            waiting: Arc::default(),
+            behind: Arc::clone(&behind),
             wanted: Arc::default(),
         };
         (
@@ -223,8 +263,24 @@ impl Outbox {
         self.frame(session(message)).await;
     }
 
+    /// Sends a message, unless the client has no right to hear it.
     pub async fn frame(&self, frame: DaemonFrame) {
-        let _ = self.queue.send(Outgoing::Frame(Box::new(frame))).await;
+        if let DaemonFrame::Session(session) = &frame
+            && !self.session.rights().allow_answer(&session.message)
+        {
+            return;
+        }
+        let text = match encode(&frame) {
+            Ok(text) if text.len() <= wire::LARGEST => text,
+            Ok(text) => return tracing::error!(size = text.len(), "a message is too large"),
+            Err(error) => return tracing::error!(%error, "a message does not fit the protocol"),
+        };
+        match Waiting::new(text, &self.waiting) {
+            Some(text) => {
+                let _ = self.queue.send(Outgoing::Text(text)).await;
+            }
+            None => self.behind.notify_one(),
+        }
     }
 
     /// Returns when the bytes are out, or `false` if the client is gone.
@@ -779,13 +835,23 @@ mod tests {
 
         outbox.follow_events("mine".into(), vec![Event::ActivityLog], false);
         outbox.log("no such agent").await;
-        let Ok(Outgoing::Frame(frame)) = inbox.queue.try_recv() else {
+        let Ok(Outgoing::Text(mut text)) = inbox.queue.try_recv() else {
             panic!("nothing was logged");
         };
-        let log = serde_json::to_value(frame).unwrap();
+        let log: serde_json::Value = serde_json::from_str(&text.take()).unwrap();
         let payload = &log["message"]["payload"];
         assert_eq!(payload["subscriptionId"], "mine");
         assert_eq!(payload["content"], "no such agent");
         assert!(inbox.queue.try_recv().is_err());
+    }
+
+    #[test]
+    fn what_waits_is_counted_until_it_is_gone() {
+        let all = Arc::default();
+        let half = || Waiting::new("a".repeat(wire::LARGEST / 2 + 1), &all);
+        let first = half();
+        assert!(first.is_some() && half().is_none());
+        drop(first);
+        assert!(half().is_some());
     }
 }

@@ -25,6 +25,7 @@ mod screens;
 mod server_info;
 mod sessions;
 pub mod settings;
+mod wire;
 mod workspace_requests;
 
 use std::collections::HashMap;
@@ -39,17 +40,20 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::{Extension, Router};
+use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
+use futures_util::stream::SplitSink;
 use paseo_protocol::{
     ClientFrame, DaemonFrame, DaemonPermission as Permission, DecodeError, MutableDaemonConfig,
     SessionInboundMessage, WSHelloMessageCapabilities, WSPongMessage, decode, encode,
 };
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 use self::outbox::{Outbox, Outgoing};
 use self::provider_requests::{Form, Old};
 use self::receiving::Receiving;
 use self::rights::Rights;
+use self::wire::{Incoming, Malformed, Wire};
 use crate::agents::Agents;
 use crate::lifecycle::{Stopping, begun};
 use crate::passwords::Passwords;
@@ -146,6 +150,8 @@ async fn open(
     };
     upgrade
         .protocols(protocol)
+        .max_message_size(wire::LARGEST)
+        .max_frame_size(wire::LARGEST)
         .on_upgrade(move |socket| async move {
             // An error here means the client is gone, which is an ordinary end.
             if let Err(error) = welcome(&daemon, socket, origin, password, stopping).await {
@@ -188,6 +194,10 @@ struct Goodbye {
 }
 
 impl Goodbye {
+    const MALFORMED: Self = Self {
+        code: 1002,
+        reason: "Invalid frame transport",
+    };
     const HELLO_TIMEOUT: Self = Self {
         code: 4001,
         reason: "Hello timeout",
@@ -292,64 +302,108 @@ async fn serve(
     let (outbox, mut inbox) = Outbox::new(&daemon.updates, Arc::clone(&session), form);
     let _screen = daemon.screens.open(&outbox);
     let mut receiving = Receiving::default();
-    let mut stop = pin!(begun(stopping));
-    let mut silence = Silence::default();
-    loop {
-        tokio::select! {
-            message = socket.recv() => {
-                let Some(message) = message else { return Ok(()) };
-                silence = Silence::default();
-                let text = match message? {
-                    // Only files come this way.
-                    Message::Binary(_)
-                        if !outbox.session.rights().has(Permission::WorkspaceWrite) =>
-                    {
-                        continue;
+    let wire = Wire::new(able);
+    let mut incoming = Incoming::new(wire);
+    let (mut out, mut from) = socket.split();
+    let goodbye = {
+        // Reading goes on while a slow client takes a large message.
+        let mut writing = pin!(write(
+            daemon,
+            &outbox,
+            &mut inbox.queue,
+            &mut out,
+            wire,
+            stopping
+        ));
+        let mut can_write = true;
+        let mut silence = Silence::default();
+        loop {
+            tokio::select! {
+                message = from.next() => {
+                    let Some(message) = message else { return Ok(()) };
+                    silence = Silence::default();
+                    let text = match incoming.take(message?).await {
+                        Err(Malformed) => break Some(Goodbye::MALFORMED),
+                        // Only files come this way.
+                        Ok(Some(Message::Binary(bytes))) => {
+                            if outbox.session.rights().has(Permission::WorkspaceWrite) {
+                                receiving.take(&bytes).await;
+                            }
+                            continue;
+                        }
+                        Ok(Some(Message::Text(text))) => text.as_str().to_owned(),
+                        Ok(_) => continue,
+                    };
+                    if let Err(goodbye) = read(daemon, text, &outbox, &mut receiving).await {
+                        break Some(goodbye);
                     }
-                    Message::Binary(bytes) => {
-                        receiving.take(&bytes).await;
-                        continue;
-                    }
-                    Message::Text(text) => text.as_str().to_owned(),
-                    _ => continue,
-                };
-                if let Err(goodbye) = read(daemon, text, &outbox, &mut receiving).await {
-                    return close(socket, goodbye).await;
                 }
+                written = &mut writing, if can_write => match written {
+                    Ok(()) => break None,
+                    // The client is gone, but what it sent before still counts.
+                    Err(error) => {
+                        tracing::debug!(%error, "cannot write to a client");
+                        can_write = false;
+                    }
+                },
+                () = tokio::time::sleep_until(silence.until) => {
+                    if silence.noticed {
+                        tracing::warn!(client = &*outbox.session.client, "a silent client is cut off");
+                        return Ok(());
+                    }
+                    silence = Silence { until: silence.until + LAST_CHANCE, noticed: true };
+                }
+                () = inbox.behind.notified() => break Some(Goodbye::TOO_SLOW),
             }
-            outgoing = inbox.queue.recv() => match outgoing {
-                Some(Outgoing::Frame(frame)) => tell(&mut socket, &outbox, &frame).await?,
-                Some(Outgoing::List(list, text)) => {
-                    let answer = requests::list(daemon, *list, &text, &outbox).await;
-                    tell(&mut socket, &outbox, &answer).await?;
-                }
-                Some(Outgoing::Update(update)) => {
-                    for frame in outbox.messages(&update, daemon).await {
-                        tell(&mut socket, &outbox, &frame).await?;
-                    }
-                }
-                Some(Outgoing::Bytes(bytes, out)) => {
-                    socket.send(Message::Binary(bytes.into())).await?;
-                    let _ = out.send(());
-                }
-                // This function holds a sender, so the queue stays open.
-                None => return Ok(()),
-            },
+        }
+    };
+    let socket = out.reunite(from).map_err(axum::Error::new)?;
+    match goodbye {
+        Some(goodbye) => close(socket, goodbye).await,
+        None => end(socket, None).await,
+    }
+}
+
+/// Sends what waits for the client, until the daemon stops.
+async fn write(
+    daemon: &Daemon,
+    outbox: &Outbox,
+    queue: &mut mpsc::Receiver<Outgoing>,
+    out: &mut SplitSink<WebSocket, Message>,
+    wire: Wire,
+    stopping: watch::Receiver<bool>,
+) -> Result<(), axum::Error> {
+    let mut stop = pin!(begun(stopping));
+    loop {
+        let outgoing = tokio::select! {
+            outgoing = queue.recv() => outgoing,
             () = &mut stop => {
                 // The client may still wait for the answer to its own request to stop.
-                while let Ok(Outgoing::Frame(frame)) = inbox.queue.try_recv() {
-                    tell(&mut socket, &outbox, &frame).await?;
+                while let Ok(Outgoing::Text(mut text)) = queue.try_recv() {
+                    wire.send(out, Message::Text(text.take().into())).await?;
                 }
-                return end(socket, None).await;
+                return Ok(());
             }
-            () = tokio::time::sleep_until(silence.until) => {
-                if silence.noticed {
-                    tracing::warn!(client = &*outbox.session.client, "a silent client is cut off");
-                    return Ok(());
+        };
+        match outgoing {
+            Some(Outgoing::Text(mut text)) => {
+                wire.send(out, Message::Text(text.take().into())).await?;
+            }
+            Some(Outgoing::List(list, text)) => {
+                let answer = requests::list(daemon, *list, &text, outbox).await;
+                tell(out, wire, outbox, &answer).await?;
+            }
+            Some(Outgoing::Update(update)) => {
+                for frame in outbox.messages(&update, daemon).await {
+                    tell(out, wire, outbox, &frame).await?;
                 }
-                silence = Silence { until: silence.until + LAST_CHANCE, noticed: true };
             }
-            () = inbox.behind.notified() => return close(socket, Goodbye::TOO_SLOW).await,
+            Some(Outgoing::Bytes(bytes, sent)) => {
+                wire.send(out, Message::Binary(bytes.into())).await?;
+                let _ = sent.send(());
+            }
+            // The connection holds a sender, so the queue stays open.
+            None => return Ok(()),
         }
     }
 }
@@ -419,6 +473,9 @@ async fn first_message(
     socket: &mut WebSocket,
 ) -> Result<Option<Box<paseo_protocol::WSHelloMessage>>, Goodbye> {
     while let Some(Ok(message)) = socket.recv().await {
+        let Ok(Some(message)) = Incoming::default().take(message).await else {
+            return Err(Goodbye::MALFORMED);
+        };
         if matches!(message, Message::Binary(_)) {
             return Err(Goodbye::TOO_EARLY);
         }
@@ -447,7 +504,8 @@ fn text_of(message: Message) -> Option<String> {
 
 /// Sends a message, unless the client has no right to hear it.
 async fn tell(
-    socket: &mut WebSocket,
+    out: &mut SplitSink<WebSocket, Message>,
+    wire: Wire,
     outbox: &Outbox,
     frame: &DaemonFrame,
 ) -> Result<(), axum::Error> {
@@ -456,7 +514,8 @@ async fn tell(
     {
         return Ok(());
     }
-    send(socket, frame).await
+    let text = encode(frame).map_err(axum::Error::new)?;
+    wire.send(out, Message::Text(text.into())).await
 }
 
 async fn send(socket: &mut WebSocket, message: &DaemonFrame) -> Result<(), axum::Error> {
@@ -472,11 +531,12 @@ async fn close(socket: WebSocket, goodbye: Goodbye) -> Result<(), axum::Error> {
 
 /// Ends the connection. An ordinary end has no frame.
 async fn end(mut socket: WebSocket, frame: Option<CloseFrame>) -> Result<(), axum::Error> {
-    socket.send(Message::Close(frame)).await?;
     // The client answers with a close of its own. Without this the last message can be cut off.
-    let _ = tokio::time::timeout(Duration::from_secs(1), async {
+    // A client that does not read is not waited for.
+    let farewell = tokio::time::timeout(Duration::from_secs(1), async {
+        socket.send(Message::Close(frame)).await?;
         while let Some(Ok(_)) = socket.recv().await {}
-    })
-    .await;
-    Ok(())
+        Ok(())
+    });
+    farewell.await.unwrap_or(Ok(()))
 }
