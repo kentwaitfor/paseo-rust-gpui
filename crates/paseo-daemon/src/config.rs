@@ -65,6 +65,8 @@ pub struct Config {
     pub desktop: bool,
     /// What the user changed about the providers, and providers of their own.
     pub providers: IndexMap<String, ProviderSettings>,
+    /// The user's own instructions for every agent. Empty if there are none.
+    pub instructions: String,
     pub for_clients: ForClients,
 }
 
@@ -111,6 +113,9 @@ impl Config {
         Ok(Self {
             for_clients,
             providers,
+            instructions: text_at(&saved, "/daemon/appendSystemPrompt")
+                .map(|text| text.trim().to_owned())
+                .unwrap_or_default(),
             user_home,
             home,
             listen,
@@ -196,6 +201,13 @@ mod tests {
         let config = load(&settings, Some(saved)).unwrap();
         assert_eq!(config.listen, "127.0.0.1:7001");
         assert_eq!(config.password, Password::Environment("secret".into()));
+    }
+
+    #[test]
+    fn instructions_for_every_agent_come_from_the_file() {
+        assert_eq!(load(&[], None).unwrap().instructions, "");
+        let saved = r#"{"daemon":{"appendSystemPrompt":" Be brief.\n"}}"#;
+        assert_eq!(load(&[], Some(saved)).unwrap().instructions, "Be brief.");
     }
 
     #[test]

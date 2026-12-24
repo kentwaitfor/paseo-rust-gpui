@@ -12,16 +12,19 @@ use super::{claude, codex, mock};
 use crate::config::{ModelSettings, ProviderSettings};
 use crate::providers::{Levels, Opened, Opening, Past, Provider, ProviderError, Search};
 
-/// Every provider that this daemon can run: its own ones first, then the user's.
+/// Every provider that this daemon can run: its own ones first, then the user's. Their agents get
+/// `instructions` besides the provider's own.
 pub fn providers(
     mut settings: IndexMap<String, ProviderSettings>,
     development: bool,
+    instructions: &str,
 ) -> IndexMap<String, Arc<dyn Provider>> {
     let mut providers = IndexMap::new();
     let mut changes = IndexMap::new();
     for id in [claude::ID, codex::ID] {
         let change = settings.shift_remove(id).unwrap_or_default();
-        providers.extend(Configured::make(id, change.clone(), false).map(|new| (id.into(), new)));
+        let made = Configured::make(id, change.clone(), instructions, false);
+        providers.extend(made.map(|new| (id.into(), new)));
         changes.insert(id, change);
     }
     if development {
@@ -34,7 +37,8 @@ pub fn providers(
             continue;
         };
         let change = changes.get(base.as_str());
-        let made = change.and_then(|change| Configured::make(&base, over(change, own), true));
+        let made = change
+            .and_then(|change| Configured::make(&base, over(change, own), instructions, true));
         let Some(made) = made else {
             tracing::warn!(id, base, "this daemon cannot run such a provider yet");
             continue;
@@ -71,7 +75,12 @@ struct Configured {
 
 impl Configured {
     /// `None` if this daemon does not have the provider.
-    fn make(base: &str, mut settings: ProviderSettings, custom: bool) -> Option<Arc<dyn Provider>> {
+    fn make(
+        base: &str,
+        mut settings: ProviderSettings,
+        instructions: &str,
+        custom: bool,
+    ) -> Option<Arc<dyn Provider>> {
         let command = settings.command.take();
         let launch = Launch::new(base, command, settings.env.take().unwrap_or_default());
         let provider: Box<dyn Provider> = match base {
@@ -79,7 +88,10 @@ impl Configured {
                 launch,
                 disallowed_tools: std::mem::take(&mut settings.disallowed_tools),
             }),
-            codex::ID => Box::new(codex::Codex { launch }),
+            codex::ID => Box::new(codex::Codex {
+                launch,
+                instructions: instructions.into(),
+            }),
             _ => return None,
         };
         Some(Arc::new(Self {
@@ -211,7 +223,7 @@ mod tests {
     use super::*;
 
     fn configured(settings: Value) -> IndexMap<String, Arc<dyn Provider>> {
-        providers(serde_json::from_value(settings).unwrap(), false)
+        providers(serde_json::from_value(settings).unwrap(), false, "")
     }
 
     #[test]

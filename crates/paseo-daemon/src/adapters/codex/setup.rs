@@ -24,7 +24,7 @@ const OLD_SPEED: &str = "fast_mode";
 const PLANNING: &str = "plan";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Version(u32, u32, u32);
+pub struct Version(pub u32, pub u32, pub u32);
 
 impl Version {
     /// Reads what `codex --version` prints, such as "codex-cli 0.180.0".
