@@ -6,7 +6,7 @@ is compared with the original, and [docs/findings.md](docs/findings.md) for what
 ## What you may not do without the maintainer's agreement
 
 - Change the recordings in `parity/captures`, the masking rules, the comparison tests or `docs/scope`.
-- Merge, or push to `main`. Every merge is a squash merge.
+- Merge, or push to `main`. See "Merging".
 - Run a live AI provider. It uses somebody's plan or money.
 - Weaken, skip or delete a test or a check.
 
@@ -29,6 +29,21 @@ home is `~/.paseo-rust`, at `127.0.0.1:6869`. Tests use temporary folders and po
 - Use only what the vendor allows. If Paseo's way breaks a vendor's terms, leave the feature out and record it in the
   scope list, with the maintainer's agreement.
 - Do not copy Paseo's removal of the marker that says the Agent SDK started `claude`.
+
+## Commits and pull requests
+
+- One change per pull request. There is no size limit.
+- The title is what `main` keeps, so make it short and plain, in the form `fix: accept early Git details`. The usual
+  starts are `feat`, `fix`, `docs`, `test`, `refactor`, `ci` and `build`.
+- Commit messages and pull request text never hold private links, "Requested by" lines, email addresses or folder
+  paths. Commit with a GitHub no-reply address.
+- Do not credit an AI assistant: no co-author line, and no "Generated with" text. This also holds for commits on a
+  branch, because a squash merge copies their co-authors to `main`.
+
+## Merging
+
+Every merge is a squash merge. Its message is the pull request's title, plus a line written by hand when the reason
+matters. Before you merge, show the maintainer the exact title and message. A yes covers only that text.
 
 ## Before you say it is done
 

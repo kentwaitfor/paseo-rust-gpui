@@ -38,7 +38,7 @@ export const CHECKS_IN_ORDER = [
     name: "private-details",
     needs: "scripts/private-details.mjs",
     when: () => true,
-    commands: () => [["node", "scripts/private-details.mjs"]],
+    commands: ({ base }) => [["node", "scripts/private-details.mjs", ...(base ? ["--base", base] : [])]],
   },
   {
     name: "format",
@@ -213,6 +213,7 @@ async function main() {
 
   const changed = level === "all" ? null : changedSince(options.base);
   if (level === "changed" && changed === null) console.log(`${options.base} is not known here, so everything runs.`);
+  const base = changed === null ? undefined : options.base;
   const chosen = choose(changed, { only, exists: (name) => existsSync(path.join(ROOT, name)) });
   if (chosen.length === 0) {
     console.log("Nothing that changed needs a check.");
@@ -230,7 +231,7 @@ async function main() {
   const sideBySide = lanes.length > 1 && availableParallelism() >= 8;
   const results = [];
   const runLane = async (lane) => {
-    for (const check of lane) results.push(await runCheck(check, { crates, seed: options.seed }, sideBySide));
+    for (const check of lane) results.push(await runCheck(check, { crates, seed: options.seed, base }, sideBySide));
   };
   if (sideBySide) await Promise.all(lanes.map(runLane));
   else for (const lane of lanes) await runLane(lane);

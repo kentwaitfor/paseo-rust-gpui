@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decodeBase64, findPrivateDetails } from "./private-details.mjs";
+import { decodeBase64, findInMessage, findPrivateDetails } from "./private-details.mjs";
 
 const names = (text) => findPrivateDetails(text).map(({ name }) => name);
 // Put together here, so that this file does not fail the check itself.
@@ -39,6 +39,7 @@ test("placeholders and masked paths are allowed", () => {
     "/home/runner/work",
     "someone@example.com",
     "git@github.com",
+    "Signed-off-by: dependabot[bot] <support@github.com>",
     "1+name@users.noreply.github.com",
     "@getpaseo/server@0.22.4",
     "https://claude.ai/settings",
@@ -55,4 +56,15 @@ test("the line is given and the value is not", () => {
 test("terminal output is decoded", () => {
   const data = Buffer.from(join("cd /Us", "ers/somebody/repos && ls")).toString("base64");
   assert.deepEqual(names(decodeBase64(`{"data":"${data}"}`)), ["home folder"]);
+});
+
+test("messages may not hold lines that tools add", () => {
+  const inMessage = (text) => findInMessage(text).map(({ name }) => name);
+  const credit = "line that credits an AI assistant";
+  assert.deepEqual(inMessage("fix: x\n\n_Requested by **Somebody**_"), ['"Requested by" line']);
+  assert.deepEqual(inMessage("fix: x\n\nCo-Authored-By: Claude Something <noreply@anthropic.com>"), [credit]);
+  assert.deepEqual(inMessage("Text\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)"), [credit]);
+  assert.deepEqual(inMessage(join("See https://claude", ".ai/code/project/chan_1")), ["private Claude link"]);
+  assert.deepEqual(inMessage("feat: drive Claude from Rust\n\nGenerated types are requested by the daemon."), []);
+  assert.deepEqual(inMessage("fix: x\n\nCo-authored-by: Alice <1+alice@users.noreply.github.com>"), []);
 });

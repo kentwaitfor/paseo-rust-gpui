@@ -30,7 +30,9 @@ It needs Node 22.18 or later and Rust. `git fetch origin main` first, so that it
 - A changed crate also tests the crates that depend on it. A change to `Cargo.lock`, `Cargo.toml` or the
   recordings tests all of them. A change to `scripts`, the workflows or the actions runs every check.
 - `private-details` always runs. It fails on home folder paths, private Claude links, email addresses and
-  common kinds of keys. If it finds a made-up test value, change the value so that it is plainly fake.
+  common kinds of keys. It searches the files, the new commits and, on GitHub, the pull request's title and
+  description. There it also refuses "Requested by" lines and credits to an AI assistant. If it finds a
+  made-up test value, change the value so that it is plainly fake.
 - The comparison tool's own tests run on Linux only, because they read both systems' recordings anyway.
 
 ## When the nightly run fails

@@ -4,7 +4,7 @@ name: Checks
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   push:
     branches: [main]
 
@@ -29,8 +29,18 @@ jobs:
       # merge gives as long as main has not moved.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          # All commits, because their messages are searched too.
+          fetch-depth: 0
           persist-credentials: false
+
+      # Always, because the text can change while the files stay the same. Dependabot's descriptions quote
+      # other projects' public release notes, so only its title and commits are searched.
+      - name: Search the pull request's text and commits for private details
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.body || '' }}
+        run: node scripts/private-details.mjs --base 'HEAD^1'
 
       - name: Look for a passed run on the same files
         id: tested

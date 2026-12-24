@@ -7,9 +7,10 @@ Thank you for your interest. The project is early and one person maintains it, s
 1. **Open an issue** with the bug or proposal form.
 2. **Wait for the `accepted` label.** Only the maintainer adds it. A pull request without an accepted issue is
    normally closed unread, however good it is.
-3. **Open a small pull request** that links the issue and does that one thing.
+3. **Open a pull request** that links the issue and makes that one change. There is no size limit.
 4. **The maintainer approves the test run, reviews and decides.** Nothing is merged without that approval. Every
-   merge is a squash merge.
+   merge is a squash merge, and `main` keeps only the pull request's title, plus a line from the maintainer when the
+   reason matters.
 
 ## What fits
 
@@ -33,6 +34,15 @@ node scripts/check.mjs
 It runs the checks that your changes call for. [docs/checks.md](docs/checks.md) explains them. A fix needs a test
 that fails without it.
 
+## Titles, commits and descriptions
+
+- Give the pull request a short, plain title in the form `fix: accept early Git details`. The usual starts are `feat`,
+  `fix`, `docs`, `test`, `refactor`, `ci` and `build`.
+- Leave out private links, folder paths and email addresses. A check searches the title, the description and every
+  commit, authors included, so commit with your
+  [GitHub no-reply address](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address).
+- Do not list an AI assistant as an author or add "Generated with" text.
+
 ## Rules for the code
 
 - Do not copy code from Zed's `editor`, `terminal`, `markdown` or `ui` crates. They are GPL-3.0-or-later. GPUI
@@ -43,8 +53,8 @@ that fails without it.
 
 ## Work done with AI
 
-It is welcome. You are responsible for it: read all of it, run the checks, and be able to explain it. Say in the
-pull request that you used it. Coding agents should read [AGENTS.md](AGENTS.md).
+It is welcome. You are responsible for it: read all of it, run the checks, and be able to explain it. Coding
+agents should read [AGENTS.md](AGENTS.md).
 
 ## License
 

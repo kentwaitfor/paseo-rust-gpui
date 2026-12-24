@@ -1,18 +1,23 @@
 #!/usr/bin/env node
 // Fails if a file that Git keeps, or would add, holds something private. It never prints the value it found.
 // It knows common forms only, so it does not replace reading your changes.
+//
+//   --base <commit>    also search the messages and authors of the commits since this one
+//   PR_TITLE, PR_BODY  a pull request's title and description, searched when they are set
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 
 /** Home folders that belong to nobody: placeholders, and accounts of build machines and containers. */
 const NOBODY = new Set(["user", "username", "you", "me", "name", "alice", "bob", "test", "example", "runner", "node", "shared"]);
 /** Domains reserved for examples, and addresses that GitHub and Git use in place of real ones. */
-const NOT_AN_ADDRESS = /@(?:[\w-]+\.)*(?:example\.(?:com|org|net)|example|test|invalid|localhost|users\.noreply\.github\.com)$|^(?:git|noreply)@/i;
+/** `support@github.com` signs off Dependabot's commits. */
+const NOT_AN_ADDRESS = /@(?:[\w-]+\.)*(?:example\.(?:com|org|net)|example|test|invalid|localhost|users\.noreply\.github\.com)$|^(?:git|noreply)@|^support@github\.com$/i;
 
 const RULES = [
   {
@@ -39,15 +44,29 @@ const RULES = [
   { name: "signed web token", pattern: /\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/g },
 ];
 
+/**
+ * Lines that tools add to commit messages and pull requests. A squash merge copies the co-authors of
+ * every commit to `main`, even when its own message is only a title.
+ */
+const MESSAGE_RULES = [
+  { name: '"Requested by" line', pattern: /^[\s_*]*Requested by\b/gim },
+  { name: "line that credits an AI assistant", pattern: /^Co-authored-by:.*(?:\bClaude\b|@anthropic\.com)|Generated (?:with|by) \[?Claude\b/gim },
+];
+
 /** What was found in a text: the kind and the line, never the value. */
-export function findPrivateDetails(text) {
+export function findPrivateDetails(text, rules = RULES) {
   const found = [];
-  for (const { name, pattern, allow } of RULES) {
+  for (const { name, pattern, allow } of rules) {
     for (const match of text.matchAll(pattern)) {
       if (!allow?.(match)) found.push({ name, line: text.slice(0, match.index).split("\n").length });
     }
   }
   return found;
+}
+
+/** The same for a commit message, or a pull request's title or description. */
+export function findInMessage(text) {
+  return findPrivateDetails(text, [...RULES, ...MESSAGE_RULES]);
 }
 
 /** Terminal output in the recordings is base64, so what it says is hidden from a plain search. */
@@ -57,15 +76,35 @@ export function decodeBase64(text) {
     .join("\n");
 }
 
+function git(...args) {
+  const run = spawnSync("git", args, { cwd: ROOT, encoding: "utf8", maxBuffer: 2 ** 28 });
+  if (run.status !== 0) throw new Error(`git ${args[0]} failed: ${run.stderr}`);
+  return run.stdout;
+}
+
+/** The commits since `base`, each with its authors and message. Trial merges by GitHub are left out. */
+function commitsSince(base) {
+  return git("log", "--no-merges", "-z", "--format=%h%n%an <%ae>%n%cn <%ce>%n%B", `${base}..HEAD`)
+    .split("\0")
+    .filter(Boolean)
+    .map((entry) => {
+      const end = entry.indexOf("\n");
+      return { place: `commit ${entry.slice(0, end)}`, text: entry.slice(end + 1) };
+    });
+}
+
 function main() {
-  const list = spawnSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], {
-    cwd: ROOT,
-    encoding: "utf8",
-    maxBuffer: 2 ** 28,
-  });
-  if (list.status !== 0) throw new Error("git ls-files failed");
-  const files = [...new Set(list.stdout.split("\0").filter(Boolean))];
+  const { base } = parseArgs({ options: { base: { type: "string" } } }).values;
+  const messages = base ? commitsSince(base) : [];
+  if (process.env.PR_TITLE) messages.push({ place: "pull request title", text: process.env.PR_TITLE });
+  if (process.env.PR_BODY) messages.push({ place: "pull request description", text: process.env.PR_BODY });
+  const files = [...new Set(git("ls-files", "--cached", "--others", "--exclude-standard", "-z").split("\0").filter(Boolean))];
   let count = 0;
+  for (const { place, text } of messages) {
+    const found = findInMessage(text);
+    for (const { name, line } of found) console.error(`${place}, line ${line}: ${name}`);
+    count += found.length;
+  }
   for (const file of files) {
     let data;
     try {
@@ -83,7 +122,7 @@ function main() {
     for (const { name, line } of found) console.error(`${file}:${line}: ${name}`);
     count += found.length;
   }
-  console.log(`Searched ${files.length} files. Found ${count} private details.`);
+  console.log(`Searched ${files.length} files and ${messages.length} messages. Found ${count} private details.`);
   if (count > 0) process.exitCode = 1;
 }
 
