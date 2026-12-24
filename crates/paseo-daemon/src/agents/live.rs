@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
+use paseo_core::agents::letters::delivered;
 use paseo_core::agents::{
-    Agent, Answer, Change, Command, Outcome, Prompt, Reason, Request, Session, Status, Visibility,
-    notices, patch,
+    Agent, Answer, Change, Command, Outcome, Reason, Request, Session, Status, Visibility, notices,
+    patch,
 };
 use paseo_core::timeline::{Grouping, History, Item, Metric};
 use serde_json::{Map, Value};
@@ -20,7 +21,7 @@ use uuid::Uuid;
 
 use super::{
     AgentError, Known, Message, NotWaiting, Queued, When, check_enabled, check_folder,
-    default_model, in_background, now, now_after,
+    default_model, in_background, now, now_after, together,
 };
 use crate::adapters::storage::{Listed, ReceiptState, Storage, WAITING_LIMIT, WaitingMessage};
 use crate::providers::{Changed, Event, Handle, Opened, Opening, Provider, ProviderError, What};
@@ -490,10 +491,8 @@ impl Live {
         for message in messages {
             if message.interrupted {
                 let mut entries = state.history()?.entries().iter();
-                let arrived = entries.any(|entry| {
-                    matches!(&entry.item, Item::UserMessage { client_message_id: Some(known), .. }
-                        if *known == message.id)
-                });
+                let arrived =
+                    entries.any(|entry| delivered(&entry.item).any(|known| known == message.id));
                 if arrived {
                     if let Some(print) = &message.fingerprint {
                         let completed = ReceiptState::Completed;
@@ -523,6 +522,7 @@ impl Live {
                 id: message.id,
                 content,
                 fingerprint: message.fingerprint,
+                sender: message.sender,
             });
         }
         if !state.queue.is_empty() && !state.held && !state.agent.interrupted {
@@ -642,7 +642,8 @@ impl Live {
             return Ok(false);
         };
         self.note(message, ReceiptState::Pending).await?;
-        let taken = handle.steer(turn, &message.content.prompt).await?;
+        let (prompt, _) = together(std::slice::from_ref(message));
+        let taken = handle.steer(turn, &prompt).await?;
         if taken {
             self.note_completed(message).await;
         }
@@ -701,6 +702,7 @@ impl Live {
                 id: message.id.clone(),
                 text: message.content.text.clone(),
                 attached: message.content.attached.clone(),
+                sender: message.sender.clone(),
                 fingerprint: message.fingerprint.clone(),
                 held: false,
                 interrupted: false,
@@ -746,7 +748,8 @@ impl Live {
         }
         let messages = {
             let mut state = self.state.lock().await;
-            state.leaving = std::mem::take(&mut state.queue);
+            let count = first_group(&state.queue);
+            state.leaving = state.queue.drain(..count).collect();
             state.leaving.clone()
         };
         if messages.is_empty() {
@@ -884,7 +887,9 @@ impl Live {
         let mut state = self.state.lock().await;
         state.hold(false);
         state.flush();
-        state.record(message.item(), Some(turn));
+        for row in together(std::slice::from_ref(message)).1 {
+            state.record(row, Some(turn));
+        }
         state.publish_agent();
         state.publish_agent();
     }
@@ -893,19 +898,19 @@ impl Live {
     async fn start(self: &Arc<Self>, messages: Vec<Message>) -> Result<(), AgentError> {
         let handle = self.open_for_message().await?;
         let turn = Uuid::new_v4().to_string();
+        let (prompt, rows) = together(&messages);
         {
             let mut state = self.state.lock().await;
             let at = now();
             state.agent.start(turn.clone(), &at)?;
             state.hold(false);
-            for message in &messages {
-                state.record(message.item(), Some(&turn));
+            for row in rows {
+                state.record(row, Some(&turn));
             }
             state.publish_agent();
             state.publish_news(Some(&turn), at, News::Started);
             state.publish_agent();
         }
-        let prompt = Prompt::joined(messages.iter().map(|message| &message.content.prompt));
         let given = async {
             for message in &messages {
                 self.note(message, ReceiptState::Pending).await?;
@@ -1167,6 +1172,18 @@ impl Live {
         }
         state.end(turn, outcome);
         self.changed.send_replace(());
+    }
+}
+
+/// How many of the waiting messages go to the provider together. A command of the user goes alone,
+/// because a provider only finds one at the start.
+fn first_group(queue: &[Message]) -> usize {
+    let alone =
+        |message: &Message| message.sender.is_none() && is_command(&message.content.prompt.typed());
+    match queue.iter().position(alone) {
+        Some(0) => 1,
+        Some(count) => count,
+        None => queue.len(),
     }
 }
 

@@ -55,22 +55,20 @@ impl Prompt {
 
     /// One prompt for messages that waited together.
     pub fn joined<'a>(prompts: impl IntoIterator<Item = &'a Self>) -> Self {
-        let mut prompts = prompts.into_iter().peekable();
-        let Some(first) = prompts.next() else {
-            return Self::default();
-        };
-        if prompts.peek().is_none() {
-            return first.clone();
+        let prompts: Vec<_> = prompts.into_iter().collect();
+        let texts = prompts.iter().map(|prompt| match &*prompt.blocks {
+            [Block::Typed(text)] => Some(&**text),
+            _ => None,
+        });
+        match texts.collect::<Option<Vec<_>>>() {
+            Some(texts) => (&*texts.join("\n\n")).into(),
+            None => Self {
+                blocks: prompts
+                    .iter()
+                    .flat_map(|prompt| prompt.blocks.clone())
+                    .collect(),
+            },
         }
-        let (mut texts, mut pictures) = (vec![], vec![]);
-        for prompt in std::iter::once(first).chain(prompts) {
-            texts.push(prompt.text());
-            let is_picture = |block: &&Block| matches!(block, Block::Picture(_));
-            pictures.extend(prompt.blocks.iter().filter(is_picture).cloned());
-        }
-        let mut blocks = vec![Block::Typed(texts.join("\n\n"))];
-        blocks.extend(pictures);
-        Self { blocks }
     }
 
     /// What the user typed, which is what the conversation shows.
@@ -334,8 +332,13 @@ mod tests {
         let first = Prompt::new("one", vec![picture()], vec![]);
         assert_eq!(Prompt::joined([&first]), first);
         let both = Prompt::joined([&first, &"two".into()]);
-        let expected = [Block::Typed("one\n\ntwo".into()), Block::Picture(picture())];
+        let typed = |text: &str| Block::Typed(text.into());
+        let expected = [typed("one"), Block::Picture(picture()), typed("two")];
         assert_eq!(both.blocks, expected);
+        assert_eq!(
+            Prompt::joined([&"one".into(), &"two".into()]),
+            "one\n\ntwo".into()
+        );
     }
 
     #[test]

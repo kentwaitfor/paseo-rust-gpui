@@ -109,9 +109,14 @@ pub fn waiting(message: Listed) -> QueuedAgentMessagePayload {
         enqueued_at: message.since,
         text: message.text,
         attachments: agent_requests::attachments(message.attached),
-        sender: QueuedMessageSender::User(Box::new(QueuedMessageSenderUser {
-            kind: Default::default(),
-        })),
+        sender: message
+            .sender
+            .and_then(|sender| serde_json::from_value(sender.to_json()?).ok())
+            .unwrap_or_else(|| {
+                QueuedMessageSender::User(Box::new(QueuedMessageSenderUser {
+                    kind: Default::default(),
+                }))
+            }),
         held: message.held,
         state: if message.leaving {
             QueuedAgentMessagePayloadState::Dispatching

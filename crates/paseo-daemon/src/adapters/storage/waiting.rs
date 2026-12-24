@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use paseo_core::agents::letters::Sender;
 use rusqlite::params;
 use serde_json::{Value, json};
 
@@ -16,6 +17,8 @@ pub struct WaitingMessage {
     pub id: String,
     pub text: String,
     pub attached: Vec<Value>,
+    /// `None` for the user.
+    pub sender: Option<Sender>,
     /// Tells a repeated request from another one with the same id. `None` if the client chose
     /// no id.
     pub fingerprint: Option<String>,
@@ -33,6 +36,8 @@ pub struct Listed {
     pub since: String,
     pub text: String,
     pub attached: Vec<Value>,
+    /// `None` for the user.
+    pub sender: Option<Sender>,
     pub held: bool,
     /// It is on its way to the provider.
     pub leaving: bool,
@@ -53,9 +58,8 @@ impl Waiting {
         self.database.read(|sql| {
             let mut rows = sql.prepare(
                 "SELECT recipient_id, id_json, text_json, fingerprint_json, held, \
-                 state = 'dispatching', source_json IS NULL \
-                 AND session_mode_json IS NULL AND provider_switch_json IS NULL, \
-                 attachments_json \
+                 state = 'dispatching', session_mode_json IS NULL \
+                 AND provider_switch_json IS NULL, attachments_json, source_json \
                  FROM agent_message_queue_items ORDER BY recipient_id, seq",
             )?;
             let mut rows = rows.query([])?;
@@ -66,7 +70,14 @@ impl Waiting {
                     let text: Option<String> = row.get(index)?;
                     Ok::<_, rusqlite::Error>(text.and_then(|text| serde_json::from_str(&text).ok()))
                 };
-                let (Some(id), Some(message), true) = (text(1)?, text(2)?, row.get(6)?) else {
+                let source: Option<String> = row.get(8)?;
+                let sender = source.as_deref().map(sender);
+                let (Some(id), Some(message), true, Some(sender)) = (
+                    text(1)?,
+                    text(2)?,
+                    row.get(6)?,
+                    sender.map_or(Some(None), |one| one.map(Some)),
+                ) else {
                     tracing::warn!(
                         agent,
                         "a waiting message cannot be delivered by this daemon"
@@ -77,6 +88,7 @@ impl Waiting {
                     id,
                     text: message,
                     attached: attached(&row.get::<_, String>(7)?),
+                    sender,
                     fingerprint: text(3)?,
                     held: row.get(4)?,
                     interrupted: row.get(5)?,
@@ -91,7 +103,8 @@ impl Waiting {
         self.database.read(|sql| {
             let mut rows = sql.prepare(
                 "SELECT id_json, seq, enqueued_at, text_json, held, state = 'dispatching', \
-                 attachments_json FROM agent_message_queue_items WHERE recipient_id = ? ORDER BY seq",
+                 attachments_json, source_json FROM agent_message_queue_items \
+                 WHERE recipient_id = ? ORDER BY seq",
             )?;
             let rows = rows.query_map([agent], |row| {
                 let text = |index| {
@@ -104,6 +117,7 @@ impl Waiting {
                     since: row.get(2)?,
                     text: text(3)?,
                     attached: attached(&row.get::<_, String>(6)?),
+                    sender: row.get::<_, Option<String>>(7)?.as_deref().and_then(sender),
                     held: row.get(4)?,
                     leaving: row.get(5)?,
                 })
@@ -125,7 +139,8 @@ impl Waiting {
             sql.execute(
                 "INSERT INTO agent_message_queue_items (recipient_id, id_json, seq, enqueued_at, \
                  text_json, attachments_json, unarchive, clear_pending_permissions, held, state, \
-                 fingerprint_json) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 'queued', ?)",
+                 fingerprint_json, source_json) \
+                 VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 'queued', ?, ?)",
                 params![
                     agent,
                     json!(message.id).to_string(),
@@ -138,6 +153,11 @@ impl Waiting {
                         .fingerprint
                         .as_ref()
                         .map(|print| json!(print).to_string()),
+                    message
+                        .sender
+                        .as_ref()
+                        .and_then(Sender::to_json)
+                        .map(|form| form.to_string()),
                 ],
             )
             .map(drop)
@@ -205,8 +225,14 @@ fn attached(text: &str) -> Vec<Value> {
     serde_json::from_str(text).unwrap_or_default()
 }
 
+fn sender(text: &str) -> Option<Sender> {
+    Sender::from_json(&serde_json::from_str(text).ok()?)
+}
+
 #[cfg(test)]
 mod tests {
+    use paseo_core::agents::letters::From;
+
     use super::*;
     use crate::adapters::files::TestFolder;
 
@@ -220,6 +246,12 @@ mod tests {
             text: format!("text of {id}"),
             fingerprint: (id != "b").then(|| "f".into()),
             attached: vec![json!({ "type": "text" })],
+            sender: (id == "c").then(|| {
+                Sender::Agent(From {
+                    agent: "z".into(),
+                    ..From::default()
+                })
+            }),
             held: false,
             interrupted: false,
         };

@@ -31,6 +31,7 @@ impl Agents {
                 id: Uuid::new_v4().to_string(),
                 content,
                 fingerprint: None,
+                sender: None,
             };
             let live = Arc::clone(live);
             tokio::spawn(async move {

@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use futures_util::future::join_all;
+use paseo_core::agents::letters::shown;
 use paseo_core::agents::{Config, Earlier, Session, Visibility, title_from};
 use paseo_core::timeline::Item;
 use serde_json::{Map, Value};
@@ -11,9 +12,9 @@ use tokio::sync::MutexGuard;
 use uuid::Uuid;
 
 use super::live::Live;
-use super::{Agent, AgentError, Agents, Plan, check_folder, now};
+use super::{Agent, AgentError, Agents, Plan, check_folder, now, text_digest};
 use crate::adapters::files::same_folder;
-use crate::providers::{Past, Provider, Search};
+use crate::providers::{Past, Provider, Row, Search};
 
 /// How many conversations to look at for a search.
 const SEARCHED: usize = 500;
@@ -122,7 +123,8 @@ impl Agents {
         check_folder(&cwd).await?;
         let past = provider.past(&asked.session.id, &cwd).await?;
         let now = now();
-        let rows = past.map(|past| past.rows).unwrap_or_default().into_iter();
+        let rows = past.map(|past| each_letter(past.rows)).unwrap_or_default();
+        let rows = rows.into_iter();
         let rows = rows.map(|row| (row.item, row.at.unwrap_or_else(|| now.clone())));
         let plan = Plan {
             id: Uuid::new_v4().to_string(),
@@ -252,7 +254,8 @@ impl Agents {
             });
         }
         let past = known.past(session, cwd).await?;
-        let past = past.ok_or_else(|| AgentError::NoImport(provider.into()))?;
+        let mut past = past.ok_or_else(|| AgentError::NoImport(provider.into()))?;
+        past.rows = each_letter(past.rows);
         let first = past.rows.iter().find_map(|row| match &row.item {
             Item::UserMessage { text, .. } if !text.trim().is_empty() => Some(text),
             _ => None,
@@ -300,4 +303,16 @@ impl Agents {
         let rows = state.history()?.entries().len();
         Ok((state.agent.clone(), rows))
     }
+}
+
+/// The rows of an earlier conversation, with one for each message in a marked text.
+fn each_letter(rows: Vec<Row>) -> Vec<Row> {
+    let rows = rows.into_iter().flat_map(|Row { item, at }| {
+        let rows = shown(item, text_digest).into_iter();
+        rows.map(move |item| Row {
+            item,
+            at: at.clone(),
+        })
+    });
+    rows.collect()
 }

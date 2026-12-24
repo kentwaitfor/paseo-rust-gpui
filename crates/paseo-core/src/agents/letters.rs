@@ -51,14 +51,15 @@ pub enum Event {
 }
 
 impl Event {
-    const ALL: [Self; 4] = [
+    pub const ALL: [Self; 4] = [
         Self::Finished,
         Self::Failed,
         Self::NeedsPermission,
         Self::Closed,
     ];
 
-    fn name(self) -> &'static str {
+    /// What Paseo calls it.
+    pub fn name(self) -> &'static str {
         match self {
             Self::Finished => "finished",
             Self::Failed => "errored",
@@ -74,6 +75,50 @@ impl Event {
             Self::Failed => "agent_errored",
             Self::NeedsPermission => "agent_needs_permission",
             Self::Closed => "agent_closed",
+        }
+    }
+}
+
+impl Sender {
+    /// The form in which Paseo saves it and tells clients. A schedule has none, because its
+    /// messages never wait.
+    pub fn to_json(&self) -> Option<Value> {
+        let mut form = match self {
+            Self::Agent(from) => json!({ "kind": "agent-message", "agentId": from.agent }),
+            Self::Notice(from, event) => json!({
+                "kind": "agent-notification", "agentId": from.agent, "event": event.name(),
+            }),
+            Self::ChangeRequest(url) => json!({ "kind": "change-request-update", "url": url }),
+            Self::Schedule => return None,
+        };
+        if let Self::Agent(from) | Self::Notice(from, _) = self {
+            for (name, value) in [("serverId", &from.server), ("title", &from.title)] {
+                if let Some(value) = value.as_ref().filter(|value| !value.is_empty()) {
+                    form[name] = value.as_str().into();
+                }
+            }
+        }
+        Some(form)
+    }
+
+    pub fn from_json(form: &Value) -> Option<Self> {
+        let text = |name: &str| form[name].as_str().map(str::to_owned);
+        let from = || {
+            Some(From {
+                agent: text("agentId")?,
+                server: text("serverId"),
+                title: text("title"),
+            })
+        };
+        match form["kind"].as_str()? {
+            "agent-message" => Some(Self::Agent(from()?)),
+            "agent-notification" => {
+                let mut events = Event::ALL.into_iter();
+                let event = events.find(|event| form["event"] == event.name())?;
+                Some(Self::Notice(from()?, event))
+            }
+            "change-request-update" => Some(Self::ChangeRequest(text("url")?)),
+            _ => None,
         }
     }
 }
@@ -304,6 +349,12 @@ pub fn sealed(prompt: Prompt, sender: Option<Sender>, id: &str) -> Prompt {
     if sender.is_none() && !has_mark(&prompt.typed()) {
         return prompt;
     }
+    enveloped(prompt, sender, id)
+}
+
+/// A message with its mark. One of the user needs it when it goes to the provider together with
+/// others.
+pub fn enveloped(prompt: Prompt, sender: Option<Sender>, id: &str) -> Prompt {
     let letter = Letter {
         id: id.into(),
         sender,
@@ -700,6 +751,29 @@ mod tests {
             names,
             [vec!["1", "m"], vec!["2"], vec!["3"], vec!["4"], vec![]]
         );
+    }
+
+    #[test]
+    fn a_sender_can_be_saved() {
+        let all = [
+            Sender::Agent(from("a", None)),
+            Sender::Notice(from("b", Some("B")), Event::NeedsPermission),
+            Sender::ChangeRequest("https://example.com/1".into()),
+        ];
+        let forms: Vec<_> = all.iter().filter_map(Sender::to_json).collect();
+        assert_eq!(
+            forms,
+            [
+                json!({ "kind": "agent-message", "agentId": "a" }),
+                json!({ "kind": "agent-notification", "agentId": "b", "title": "B",
+                    "event": "permission-required" }),
+                json!({ "kind": "change-request-update", "url": "https://example.com/1" }),
+            ]
+        );
+        let read: Vec<_> = forms.iter().filter_map(Sender::from_json).collect();
+        assert_eq!(read, all);
+        assert_eq!(Sender::Schedule.to_json(), None);
+        assert_eq!(Sender::from_json(&json!({ "kind": "plugin" })), None);
     }
 
     #[test]
