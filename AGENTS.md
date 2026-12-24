@@ -7,6 +7,7 @@ is compared with the original, and [docs/findings.md](docs/findings.md) for what
 
 - Change the recordings in `parity/captures`, the masking rules, the comparison tests or `docs/scope`.
 - Merge, or push to `main`. See "Merging".
+- Make a tag or a release.
 - Run a live AI provider. It uses somebody's plan or money.
 - Weaken, skip or delete a test or a check.
 
@@ -34,7 +35,10 @@ home is `~/.paseo-rust`, at `127.0.0.1:6869`. Tests use temporary folders and po
 
 - One change per pull request. There is no size limit.
 - The title is what `main` keeps, so make it short and plain, in the form `fix: accept early Git details`. The usual
-  starts are `feat`, `fix`, `docs`, `test`, `refactor`, `ci` and `build`.
+  starts are `feat`, `fix`, `docs`, `test`, `refactor`, `ci` and `build`. Add `!`, as in `feat!:`, when something
+  people rely on stops working.
+- Leave `CHANGELOG.md` and the version alone. They change only when a release is prepared, as
+  [docs/releases.md](docs/releases.md) describes.
 - Commit messages and pull request text never hold private links, "Requested by" lines, email addresses or folder
   paths. Commit with a GitHub no-reply address.
 - Do not credit an AI assistant: no co-author line, and no "Generated with" text. This also holds for commits on a

@@ -20,6 +20,11 @@ Early. There is nothing to install or use yet. So far the repository holds:
 The port matches Paseo 0.22.4 and speaks its protocol, so that either half can be tested against the original.
 The targets are macOS on Apple silicon, Linux on arm64 and x86-64, iOS, and the web.
 
+## Versions
+
+There is no release yet. [Versions](docs/releases.md) mirror the Paseo version that the port matches, with a suffix
+for the port's own progress, starting at 0.22.4-alpha.1. [CHANGELOG.md](CHANGELOG.md) says what each one brings.
+
 ## Build and test
 
 You need Rust 1.100 or later, Node 22.18 or later, and git.

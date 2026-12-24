@@ -37,7 +37,9 @@ that fails without it.
 ## Titles, commits and descriptions
 
 - Give the pull request a short, plain title in the form `fix: accept early Git details`. The usual starts are `feat`,
-  `fix`, `docs`, `test`, `refactor`, `ci` and `build`.
+  `fix`, `docs`, `test`, `refactor`, `ci` and `build`. Add `!`, as in `feat!:`, when something people rely on stops
+  working.
+- Leave `CHANGELOG.md` and the version alone. The maintainer updates them [for each release](docs/releases.md).
 - Leave out private links, folder paths and email addresses. A check searches the title, the description and every
   commit, authors included, so commit with your
   [GitHub no-reply address](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address).

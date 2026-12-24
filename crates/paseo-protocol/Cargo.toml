@@ -1,6 +1,6 @@
 [package]
 name = "paseo-protocol"
-version = "0.1.0"
+version.workspace = true
 description = "Message types and checks for Paseo's client and daemon protocol."
 edition.workspace = true
 license.workspace = true

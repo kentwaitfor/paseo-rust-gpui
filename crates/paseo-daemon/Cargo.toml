@@ -1,6 +1,6 @@
 [package]
 name = "paseo-daemon"
-version = "0.1.0"
+version.workspace = true
 description = "The Paseo daemon in Rust: connections, storage and outside programs around paseo-core."
 edition.workspace = true
 license.workspace = true

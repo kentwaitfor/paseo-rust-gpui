@@ -1,6 +1,6 @@
 [package]
 name = "paseo-core"
-version = "0.1.0"
+version.workspace = true
 description = "The daemon's rules, with no network, files, processes or AI vendors in them."
 edition.workspace = true
 license.workspace = true
