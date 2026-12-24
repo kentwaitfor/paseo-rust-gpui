@@ -228,6 +228,10 @@ impl Handle for Holding {
         self.handle.messages()
     }
 
+    fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
+        self.handle.stop_work(id)
+    }
+
     fn close(&self) -> BoxFuture<'_, ()> {
         // Taking it out is one step, so it is whole after a panic.
         let mut key = self.key.lock().unwrap_or_else(PoisonError::into_inner);

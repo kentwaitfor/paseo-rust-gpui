@@ -27,6 +27,7 @@ mod usage;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
@@ -49,6 +50,10 @@ use crate::providers::{
     THINKING_LATER,
 };
 
+/// How long Claude Code has to stop something in the background.
+const WORK_STOP_LIMIT: Duration = Duration::from_secs(15);
+/// What Claude Code calls a task that was stopped, and did not end by itself.
+const STOPPED: &str = "stopped";
 pub const ID: &str = "claude";
 const NAME: &str = "Claude Code";
 
@@ -432,6 +437,43 @@ fn answer_soon(helper: Arc<Helper>, request: String, answer: Value) {
 }
 
 impl Talk {
+    /// Stops one thing in the background. Claude Code says apart from its answer how that ended.
+    async fn end_work(&self, id: &str) -> Result<(), ProviderError> {
+        let (helper, ended) = {
+            let mut state = self.state.lock().await;
+            let ended = state.conversation.stop_work(id)?;
+            (state.helper.clone(), ended)
+        };
+        let helper = helper.ok_or_else(|| ProviderError("Claude ended".into()))?;
+        let over = async {
+            let mut ended =
+                std::pin::pin!(async { ended.await.unwrap_or_else(|_| "connection lost".into()) });
+            let mut asked = std::pin::pin!(helper.stop_task(WORK_STOP_LIMIT, id));
+            tokio::select! {
+                biased;
+                how = &mut ended => {
+                    if how == STOPPED {
+                        asked.await?;
+                    }
+                    Ok::<_, ProviderError>(how)
+                }
+                answer = &mut asked => {
+                    answer?;
+                    Ok(ended.await)
+                }
+            }
+        };
+        let how = match tokio::time::timeout(WORK_STOP_LIMIT, over).await {
+            Ok(how) => how?,
+            Err(_) => "timeout".into(),
+        };
+        if how == STOPPED {
+            Ok(())
+        } else {
+            Err(ProviderError(format!("Background work stop: {how}")))
+        }
+    }
+
     /// Call this only while the state is locked.
     async fn publish(&self, events: Vec<Event>) {
         for event in events {
@@ -773,6 +815,10 @@ impl Handle for Talk {
 
     fn commands(&self) -> BoxFuture<'_, Result<Option<Vec<Command>>, ProviderError>> {
         Box::pin(self.list_commands())
+    }
+
+    fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
+        Box::pin(self.end_work(id))
     }
 
     fn close(&self) -> BoxFuture<'_, ()> {

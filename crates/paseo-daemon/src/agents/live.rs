@@ -1097,6 +1097,15 @@ impl Live {
         Ok(())
     }
 
+    /// Stops one thing that goes on in the background.
+    pub async fn stop_work(&self, id: &str, token: &str) -> Result<(), AgentError> {
+        let handle = self.handle().ok_or(AgentError::NoStop)?;
+        if !self.state.lock().await.agent.may_stop(id, token) {
+            return Err(AgentError::WorkIsOver);
+        }
+        Ok(handle.stop_work(id).await?)
+    }
+
     /// Stops what the agent does. Messages that wait stay where they are until the next one.
     /// `action` is what this is for.
     pub async fn cancel(&self, action: &'static str) -> Result<(), AgentError> {
@@ -1273,7 +1282,10 @@ impl Live {
                     let mut state = self.state.lock().await;
                     match all {
                         Some(all) => {
-                            if state.agent.works_on(all, &now()) {
+                            if state
+                                .agent
+                                .works_on(all, &now(), || Uuid::new_v4().to_string())
+                            {
                                 state.publish_background();
                             }
                         }

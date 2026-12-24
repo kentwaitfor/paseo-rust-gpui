@@ -6,9 +6,11 @@ use std::collections::{HashMap, HashSet};
 
 use paseo_core::agents::Work;
 use serde_json::Value;
+use tokio::sync::oneshot;
 
 use super::setup::Version;
 use super::subagents::{HELPER, WORKFLOW};
+use crate::providers::ProviderError;
 
 /// The first version that tells everything about it.
 const TELLS_ALL: Version = Version(2, 1, 292);
@@ -25,6 +27,8 @@ pub struct Going {
     /// The calls that watch something.
     monitors: HashSet<String>,
     looks: HashMap<String, Looks>,
+    /// Who waits for the end of a task that the user stopped.
+    stops: HashMap<String, oneshot::Sender<String>>,
 }
 
 /// What a call says about its command.
@@ -37,6 +41,21 @@ impl Going {
     /// Whether somebody got a list.
     pub fn is_told(&self) -> bool {
         self.told.is_some()
+    }
+
+    /// Gets how a task ends that the user stops.
+    pub fn stop(&mut self, task: &str) -> Result<oneshot::Receiver<String>, ProviderError> {
+        let error = |text: &str| Err(ProviderError(text.into()));
+        let all = if self.is_sure { self.all() } else { vec![] };
+        if !all.iter().any(|work| work.id == task && work.can_stop) {
+            return error("Background work is no longer available");
+        }
+        if self.stops.get(task).is_some_and(|stop| !stop.is_closed()) {
+            return error("Stop is already pending");
+        }
+        let (sender, ended) = oneshot::channel();
+        self.stops.insert(task.into(), sender);
+        Ok(ended)
     }
 
     /// The whole list, if the message changed it.
@@ -71,6 +90,14 @@ impl Going {
                 "task_started" => {
                     let call = words(&message["tool_use_id"])?;
                     self.calls.insert(words(&message["task_id"])?, call);
+                }
+                "task_notification" => {
+                    let task = message["task_id"].as_str()?;
+                    if let Some(stop) = self.stops.remove(task) {
+                        // The user can have stopped waiting.
+                        drop(stop.send(words(&message["status"]).unwrap_or_default()));
+                    }
+                    return None;
                 }
                 _ => return None,
             },
@@ -122,6 +149,7 @@ impl Going {
                 kind: kind.into(),
                 description: described.or_else(|| words(&task["description"])),
                 command: looks.and_then(|looks| looks.command.clone()),
+                can_stop: task["task_type"] == "local_bash",
             })
         };
         self.tasks.iter().filter(own).filter_map(work).collect()
@@ -172,6 +200,32 @@ mod tests {
         assert_eq!(going.look(&tasks(&json!([]))), None);
         // An older one counts as soon as it tells about its work.
         assert_eq!(Going::default().look(&tasks(&json!([]))), Some(vec![]));
+    }
+
+    #[test]
+    fn who_stops_a_task_hears_how_it_ended() {
+        let mut going = Going::default();
+        let running = json!([
+            { "task_id": "t1", "task_type": "local_bash" },
+            { "task_id": "t2", "task_type": "remote" },
+        ]);
+        going.look(&tasks(&running));
+        let error = |stop: Result<_, ProviderError>| stop.err().unwrap().0;
+        assert_eq!(
+            error(going.stop("t2")),
+            "Background work is no longer available"
+        );
+        let mut ended = going.stop("t1").unwrap();
+        assert_eq!(error(going.stop("t1")), "Stop is already pending");
+        assert!(ended.try_recv().is_err());
+        going.look(&json!({
+            "type": "system", "subtype": "task_notification", "task_id": "t1",
+            "status": "completed",
+        }));
+        assert_eq!(ended.try_recv().as_deref(), Ok("completed"));
+        // Somebody who gave up is not in the way of the next one.
+        drop(going.stop("t1").unwrap());
+        assert!(going.stop("t1").is_ok());
     }
 
     #[test]

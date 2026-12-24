@@ -182,6 +182,9 @@ pub async fn answer(daemon: &Arc<Daemon>, request: Request, text: &str, outbox: 
         Request::AgentBackgroundWorkListRequest(request) => {
             Ok(agent_requests::background_work(daemon, *request).await)
         }
+        Request::AgentBackgroundWorkStopRequest(request) => {
+            Ok(agent_requests::stop_work(daemon, *request).await)
+        }
         Request::AgentProviderSubagentsListRequest(request) => {
             Ok(subagent_requests::list(daemon, *request).await)
         }

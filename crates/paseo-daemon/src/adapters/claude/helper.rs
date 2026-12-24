@@ -162,6 +162,13 @@ impl Helper {
         Ok(())
     }
 
+    /// Asks Claude Code to stop one thing in the background.
+    pub async fn stop_task(&self, limit: Duration, task: &str) -> Result<(), ProviderError> {
+        let task = json!({ "task": task });
+        self.ask(limit, "stop_task", task).await?;
+        Ok(())
+    }
+
     /// The SDK's list of commands and skills.
     pub async fn commands(&self) -> Result<Value, ProviderError> {
         self.ask(ANSWER_LIMIT, "commands", json!({})).await

@@ -18,13 +18,14 @@ use paseo_core::workspaces::{Project, Wishes, Workspace};
 use paseo_protocol::{
     AgentActiveTurnBehavior, AgentAttachment, AgentAttachmentText,
     AgentBackgroundWorkListRequestMessage, AgentBackgroundWorkListResponseMessage,
-    AgentBackgroundWorkListResponseMessagePayload, AgentCreateRequest, AgentCreateResponse,
-    AgentCreateResponsePayload, AgentCreationUpdate, AgentForkContextRequestMessage,
-    AgentForkContextResponseMessage, AgentForkContextResponseMessagePayload,
-    AgentPermissionResolvedMessage, AgentPermissionResolvedMessagePayload,
-    AgentPermissionResponseMessage, AgentRewindMode, AgentRewindRequestMessage,
-    AgentRewindResponseMessage, AgentRewindResponseMessagePayload, AgentSnapshotPayload,
-    AgentTimelineCursor, AgentTimelineListPromptsRequestMessage,
+    AgentBackgroundWorkListResponseMessagePayload, AgentBackgroundWorkStopRequestMessage,
+    AgentBackgroundWorkStopResponseMessage, AgentBackgroundWorkStopResponseMessagePayload,
+    AgentCreateRequest, AgentCreateResponse, AgentCreateResponsePayload, AgentCreationUpdate,
+    AgentForkContextRequestMessage, AgentForkContextResponseMessage,
+    AgentForkContextResponseMessagePayload, AgentPermissionResolvedMessage,
+    AgentPermissionResolvedMessagePayload, AgentPermissionResponseMessage, AgentRewindMode,
+    AgentRewindRequestMessage, AgentRewindResponseMessage, AgentRewindResponseMessagePayload,
+    AgentSnapshotPayload, AgentTimelineCursor, AgentTimelineListPromptsRequestMessage,
     AgentTimelineListPromptsResponseMessage, AgentTimelineListPromptsResponseMessagePayload,
     AgentTimelineListPromptsResponseMessagePayloadPromptsItem, AgentTimelineSearchRequestMessage,
     AgentTimelineSearchResponseMessage, AgentTimelineSearchResponseMessagePayload,
@@ -941,7 +942,10 @@ pub async fn background_work(
                 Some("Background work inventory is unavailable".into()),
             ),
         },
-        Err(error) => (vec![], Some(error.to_string())),
+        Err(_) => {
+            let error = AgentError::UnknownAgent(request.agent_id.clone());
+            (vec![], Some(error.to_string()))
+        }
     };
     SessionOutboundMessage::AgentBackgroundWorkListResponse(Box::new(
         AgentBackgroundWorkListResponseMessage {
@@ -950,6 +954,33 @@ pub async fn background_work(
                 request_id: request.request_id,
                 agent_id: request.agent_id,
                 items,
+                error,
+            },
+        },
+    ))
+}
+
+/// Stops one thing that goes on in the background of an agent.
+pub async fn stop_work(
+    daemon: &Daemon,
+    request: AgentBackgroundWorkStopRequestMessage,
+) -> SessionOutboundMessage {
+    let AgentBackgroundWorkStopRequestMessage {
+        agent_id,
+        item_id,
+        stop_token,
+        request_id,
+        ..
+    } = request;
+    let stopped = daemon.agents.stop_work(&agent_id, &item_id, &stop_token);
+    let error = stopped.await.err().map(|error| error.to_string());
+    SessionOutboundMessage::AgentBackgroundWorkStopResponse(Box::new(
+        AgentBackgroundWorkStopResponseMessage {
+            r#type: Default::default(),
+            payload: AgentBackgroundWorkStopResponseMessagePayload {
+                request_id,
+                agent_id,
+                item_id,
                 error,
             },
         },

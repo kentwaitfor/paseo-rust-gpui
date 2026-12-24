@@ -8,6 +8,7 @@ use paseo_core::agents::subagents::Status;
 use paseo_core::agents::{Answer, Change, Outcome, Request, RequestKind, Saved};
 use paseo_core::timeline::Item;
 use serde_json::{Map, Value, json};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use super::background::Notice;
@@ -24,7 +25,7 @@ use super::tools::{self, Tools};
 use super::transcripts::is_own;
 use super::usage::{Meter, Tokens};
 use super::{ID, models, setup};
-use crate::providers::{Event, What};
+use crate::providers::{Event, ProviderError, What};
 
 const INTERRUPTED: &str = "Interrupted";
 const REQUEST_CANCELED: &str = "Permission request canceled";
@@ -527,6 +528,11 @@ impl Conversation {
             Change::Thinking(_) | Change::Options(_) => {}
         }
         change.note(&mut self.metadata);
+    }
+
+    /// See [`Going::stop`].
+    pub fn stop_work(&mut self, task: &str) -> Result<oneshot::Receiver<String>, ProviderError> {
+        self.going.stop(task)
     }
 
     /// Takes over one of the Agent SDK's messages.
