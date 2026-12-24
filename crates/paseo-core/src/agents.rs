@@ -217,6 +217,7 @@ pub struct Agent {
     next_turn: bool,
     last_turn: Option<String>,
     background: Option<Vec<Going>>,
+    awaited: usize,
 }
 
 /// The parts of a new agent that are decided before its provider starts.
@@ -286,6 +287,7 @@ impl Agent {
             next_turn: false,
             last_turn: None,
             background: None,
+            awaited: 0,
         }
     }
 
