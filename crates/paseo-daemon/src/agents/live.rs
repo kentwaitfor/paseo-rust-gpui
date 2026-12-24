@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
-use paseo_core::agents::letters::delivered;
+use paseo_core::agents::letters::{Sender, delivered};
 use paseo_core::agents::mailbox::{Haste, Mail, Mailbox, Next, Now, Release, Way};
-use paseo_core::agents::news::about_message;
+use paseo_core::agents::news::{End, about_message};
 use paseo_core::agents::{
     Agent, Answer, Change, Command, Outcome, Reason, Request, Session, Status, Visibility, notices,
     patch,
@@ -28,8 +28,9 @@ use super::{
     default_model, in_background, is_command, now, now_after, together,
 };
 use crate::adapters::storage::{Listed, ReceiptState, Storage, WAITING_LIMIT, WaitingMessage};
+use crate::followers::Seen;
 use crate::providers::{Changed, Event, Handle, Opened, Opening, Provider, ProviderError, What};
-use crate::updates::{News, Notice, Stream, Update, Updates};
+use crate::updates::{Departure, News, Notice, Stream, Update, Updates};
 
 pub use rewind::RewindError;
 
@@ -381,9 +382,13 @@ impl Live {
     /// Ends the agent's work and puts it away. Returns since when it is away, which is earlier
     /// than `at` if it was already.
     pub async fn archive(&self, at: &str) -> String {
-        if let Some(at) = &self.state.lock().await.agent.archived_at {
-            return at.clone();
-        }
+        let mut departure = {
+            let state = self.state.lock().await;
+            if let Some(at) = &state.agent.archived_at {
+                return at.clone();
+            }
+            state.leaves(End::Archived)
+        };
         // The provider ends with its conversation, so this only makes the end a better one.
         if let Err(error) = self.cancel("stop").await {
             tracing::warn!(%error, "an agent was archived in the middle of a turn");
@@ -400,7 +405,9 @@ impl Live {
             }
             state.agent.archive(at);
             state.publish_agent();
+            departure.missed = state.waiting();
             state.drop_queue();
+            state.updates.publish(Update::Left(Box::new(departure)));
         }
         self.shut().await;
         if let Some((provider, session)) = self.keeper().await
@@ -777,6 +784,11 @@ impl Live {
             let mut state = self.state.lock().await;
             let can_steer = self.can_steer();
             state.history()?;
+            let is_news = matches!(message.sender, Some(Sender::Notice(..)));
+            if is_news && state.agent.archived_at.is_some() {
+                // News alone does not bring an agent back.
+                return Ok(None);
+            }
             let at_work = state.at_work(can_steer);
             let haste = haste.and_then(|haste| haste.if_possible(at_work));
             if let Some(known) = state.accepted_before(&message)? {
@@ -800,6 +812,10 @@ impl Live {
             self.storage.waiting.add(&agent, &saved, &now())?;
             let queued = state.queued(&message, haste, can_steer);
             message.answer = Some(queued.clone());
+            state.updates.publish(Update::Message {
+                agent,
+                sender: message.sender.clone(),
+            });
             let now = tokio::time::Instant::now().into_std();
             if state.queue.add(message, haste, now, at_work) {
                 self.start_queued_soon();
@@ -815,6 +831,17 @@ impl Live {
     /// Not `async`, because [`Live::start_queued`] comes back here through the end of its turn.
     fn start_queued_soon(self: &Arc<Self>) {
         tokio::spawn(Arc::clone(self).start_queued());
+    }
+
+    /// Delivers news as soon as possible. Ends when the provider has it, or the user took it back.
+    pub async fn tell(self: &Arc<Self>, news: Message) -> Result<(), AgentError> {
+        let id = news.id.clone();
+        let mut changed = self.changed.subscribe();
+        self.queue(news, Some(Haste::Join)).await?;
+        // `self` keeps the sender, so waiting for a change cannot fail.
+        while self.state.lock().await.queue.find(&id).is_some() && changed.changed().await.is_ok() {
+        }
+        Ok(())
     }
 
     /// Looks at the queue again when its messages no longer wait for others. Each new message sets
@@ -1405,10 +1432,11 @@ impl State {
 
     /// What was said about a message that came before, if it did.
     fn accepted_before(&self, message: &Message) -> Result<Option<Option<Queued>>, AgentError> {
+        let waits = self.queue.find(&message.id);
         let Some(fingerprint) = &message.fingerprint else {
-            return Ok(None);
+            return Ok(waits.map(|(known, _)| known.answer.clone()));
         };
-        if let Some((known, _)) = self.queue.find(&message.id) {
+        if let Some((known, _)) = waits {
             // The pictures are saved again with each request, so they have other names now.
             return if known.fingerprint == message.fingerprint {
                 Ok(Some(known.answer.clone()))
@@ -1437,6 +1465,46 @@ impl State {
     pub fn busy(&self) -> bool {
         let expects = !self.queue.is_held() && !self.queue.is_empty();
         self.agent.requests().is_empty() && (self.agent.works() || expects)
+    }
+
+    /// Whether the agent is in the middle of something, or messages wait for it.
+    pub fn has_work(&self) -> bool {
+        let agent = &self.agent;
+        agent.works()
+            || agent.waits_for() > 0
+            || !agent.requests().is_empty()
+            || !self.queue.is_empty()
+    }
+
+    /// Tells that the agent is about to go. The result becomes complete when it is gone.
+    pub fn leaves(&self, end: End) -> Departure {
+        self.updates.publish(Update::Leaves(self.agent.id.clone()));
+        Departure {
+            agent: self.agent.id.clone(),
+            title: self.agent.title.clone(),
+            end,
+            worked: self.has_work(),
+            missed: vec![],
+        }
+    }
+
+    /// The messages that wait, with their senders.
+    pub fn waiting(&self) -> Vec<(String, Option<Sender>)> {
+        let named = |message: &Message| (message.id.clone(), message.sender.clone());
+        self.queue.iter().map(named).collect()
+    }
+
+    /// The agent, for the one who tells others about it. That one only needs what the agent said
+    /// last if there are others.
+    pub fn seen_now(&mut self, is_followed: bool) -> Result<Seen, AgentError> {
+        let answer = match is_followed {
+            true => self.history()?.last_message().map(str::to_owned),
+            false => None,
+        };
+        let held = self.queue.is_held();
+        let waiting = self.waiting().into_iter().filter(|_| !held);
+        let senders = waiting.map(|(_, sender)| sender).collect();
+        Ok(Seen::new(self.agent.clone(), answer, senders))
     }
 
     /// What the agent does, as the queue has to know it.
@@ -1685,7 +1753,12 @@ impl State {
     }
 
     fn publish_queue(&self) {
-        self.updates.publish(Update::Queue(self.agent.id.clone()));
+        let held = self.queue.is_held();
+        let waiting = self.queue.iter().filter(|_| !held);
+        self.updates.publish(Update::Queue {
+            agent: self.agent.id.clone(),
+            senders: waiting.map(|message| message.sender.clone()).collect(),
+        });
     }
 
     fn publish_news(&self, turn: Option<&str>, at: String, news: News) {

@@ -98,7 +98,7 @@ pub struct Daemon {
     pub providers: MakeProviders,
     pub offers: Offers,
     pub workspaces: Directory,
-    pub agents: Agents,
+    pub agents: Arc<Agents>,
     pub creations: Creations,
     pub lists: Lists,
     pub updates: Arc<Updates>,

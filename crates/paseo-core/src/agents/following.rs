@@ -228,6 +228,13 @@ impl Follows {
         self.find(follower, followed).is_some()
     }
 
+    /// The agent that a notice with this id is about, while its follower still follows it.
+    pub fn about(&self, notice: &str) -> Option<&str> {
+        let (id, _) = notice.split_once(':')?;
+        let tie = self.ties.iter().find(|tie| tie.of.id == id)?;
+        Some(&tie.of.followed)
+    }
+
     /// How many agents this one waits for.
     pub fn waits_for(&self, agent: &str) -> usize {
         self.counts.get(agent).copied().unwrap_or(0)

@@ -4,6 +4,7 @@ mod conversations;
 mod database;
 mod receipts;
 mod records;
+mod subscriptions;
 mod waiting;
 
 use std::path::Path;
@@ -16,12 +17,14 @@ pub use conversations::Conversations;
 pub use database::Database;
 pub use receipts::{Receipts, State as ReceiptState, digest};
 pub use records::Records;
+pub use subscriptions::Subscriptions;
 pub use waiting::{LIMIT as WAITING_LIMIT, Listed, Waiting, WaitingMessage};
 
 pub struct Storage {
     pub records: Records,
     pub conversations: Conversations,
     pub waiting: Waiting,
+    pub subscriptions: Subscriptions,
     pub receipts: Receipts,
     pub uploads: Uploads,
 }
@@ -38,7 +41,8 @@ impl Storage {
         Self {
             records: Records::new(home.join("agents")),
             conversations: Conversations::new(Arc::clone(&database)),
-            waiting: Waiting::new(database),
+            waiting: Waiting::new(Arc::clone(&database)),
+            subscriptions: Subscriptions::new(database),
             receipts: Receipts::new(home.join("agent-requests")),
             uploads: Uploads::new(home),
         }

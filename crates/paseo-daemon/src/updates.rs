@@ -2,6 +2,8 @@
 
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use paseo_core::agents::letters::Sender;
+use paseo_core::agents::news::End;
 use paseo_core::agents::{Agent, Answer, Going, Outcome, Reason, Request};
 use paseo_core::timeline::{Item, Metric, Retirement};
 use paseo_protocol::CreationSnapshot;
@@ -33,8 +35,22 @@ pub enum Update {
         project: String,
         workspaces: Vec<String>,
     },
-    /// The messages that wait for the agent with this id are not as before.
-    Queue(String),
+    /// The messages that wait for the agent are not as before.
+    Queue {
+        agent: String,
+        /// Who wrote those that will reach it without the user. `None` is the user.
+        senders: Vec<Option<Sender>>,
+    },
+    /// A message came into the agent's queue. The user is `None`.
+    Message {
+        agent: String,
+        sender: Option<Sender>,
+    },
+    /// The agent with this id is about to be archived or deleted.
+    Leaves(String),
+    /// The agent could not be deleted.
+    Stays(String),
+    Left(Box<Departure>),
     /// The user should look at an agent.
     Notice(Box<Notice>),
     /// The user went back to an earlier message, so the end of a conversation is gone.
@@ -60,6 +76,18 @@ pub struct Retired {
     pub retirement: Retirement,
     /// The connection that asked for it.
     pub by: Option<Uuid>,
+}
+
+/// An agent that was archived or deleted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Departure {
+    pub agent: String,
+    pub title: Option<String>,
+    pub end: End,
+    /// It was in the middle of something, or messages waited for it.
+    pub worked: bool,
+    /// The messages that it never got, by their ids.
+    pub missed: Vec<(String, Option<Sender>)>,
 }
 
 /// Dropped by a connection that has told everything that came before it.

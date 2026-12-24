@@ -7,6 +7,7 @@ mod asking;
 mod import;
 mod keeping;
 mod live;
+mod post;
 mod restart;
 
 use std::collections::HashMap;
@@ -901,6 +902,7 @@ mod tests {
     use super::*;
     use crate::adapters::files::TestFolder;
     use crate::adapters::storage::WaitingMessage;
+    use crate::followers::Follow;
     use paseo_core::agents::Earlier;
 
     use crate::providers::{Changed, Event, Handle, Past, Row, Search, What};
@@ -1164,7 +1166,7 @@ mod tests {
     }
 
     /// Agents in a folder of their own, which goes away with them.
-    struct Test(Agents, TestFolder);
+    struct Test(Arc<Agents>, TestFolder);
 
     impl std::ops::Deref for Test {
         type Target = Agents;
@@ -1188,7 +1190,7 @@ mod tests {
 
     async fn agents() -> Test {
         let folder = TestFolder::new();
-        Test(load(&folder).await, folder)
+        Test(Arc::new(load(&folder).await), folder)
     }
 
     impl Test {
@@ -1196,7 +1198,7 @@ mod tests {
             let Self(agents, folder) = self;
             agents.close().await;
             drop(agents);
-            Self(load(&folder).await, folder)
+            Self(Arc::new(load(&folder).await), folder)
         }
     }
 
@@ -1616,6 +1618,101 @@ mod tests {
                     b\n\n<paseo-message kind=\"user-message\" message-id=\"b\" length=\"1\"/>";
         let want = ["> work", "> c", "c", "> a", "> b", both];
         assert_eq!(texts(&agents, &id).await, want);
+    }
+
+    /// The letters in the conversation, once there are so many.
+    async fn letters(agents: &Agents, id: &str, count: usize) -> Vec<String> {
+        for _ in 0..600 {
+            let reading = agents
+                .read(id, Part::Latest, None, 0, false, true)
+                .await
+                .unwrap();
+            let calls = reading
+                .entries
+                .into_iter()
+                .filter_map(|row| match row.item {
+                    Item::ToolCall(call) => Some(call),
+                    _ => None,
+                });
+            let texts: Vec<_> = calls
+                .map(|call| serde_json::to_value(call).unwrap().to_string())
+                .collect();
+            if texts.len() >= count {
+                agents.finish(id, None).await.unwrap();
+                return texts;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("{id} did not get {count} letters");
+    }
+
+    #[tokio::test]
+    async fn an_agent_hears_of_the_agents_that_it_follows() {
+        let mut test = agents().await;
+        let mut followers = test.0.tell_followers("here".into()).await.unwrap();
+        for id in ["lead", "worker", "helper"] {
+            create(&test, id, "fake").await.unwrap();
+        }
+        for followed in ["worker", "helper"] {
+            let follow = Follow {
+                follower: "lead".into(),
+                followed: followed.into(),
+                ..Follow::default()
+            };
+            followers.follow(follow).await.unwrap().unwrap();
+        }
+        test.send("worker", "hello", None, When::Now).await.unwrap();
+        let got = letters(&test, "lead", 1).await;
+        assert!(
+            got[0].contains("Agent worker") && got[0].contains("hello"),
+            "{got:?}"
+        );
+        let told = || async { followers.call(|_| ()).await.unwrap() };
+        while test
+            .storage
+            .subscriptions
+            .all()
+            .unwrap()
+            .iter()
+            .all(|one| one.last.is_none())
+        {
+            told().await;
+        }
+        // While it follows others and they work, it is not finished.
+        test.send("worker", "work", None, When::Now).await.unwrap();
+        while test.get("lead").await.unwrap().waits_for() == 0 {
+            told().await;
+        }
+
+        // The end of the daemon is no news, and nothing comes twice after it.
+        followers.stop();
+        test = test.restart().await;
+        followers = test.0.tell_followers("here".into()).await.unwrap();
+        test.send("helper", "work", None, When::Now).await.unwrap();
+        let sender = Sender::Agent(letters::From {
+            agent: "lead".into(),
+            server: None,
+            title: None,
+        });
+        let next = test.send_from("helper", "too late", Some(sender), None, When::Next);
+        assert!(next.await.unwrap().is_some());
+        test.archive("helper").await.unwrap();
+        let got = letters(&test, "lead", 2).await;
+        // One notice, about the message that was lost with the agent.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(letters(&test, "lead", 2).await, got);
+        assert!(
+            got[1].contains("Agent helper (work) was archived before your queued"),
+            "{got:?}"
+        );
+        let left = test.storage.subscriptions.all().unwrap();
+        assert_eq!(left.len(), 1, "{left:?}");
+
+        test.archive("lead").await.unwrap();
+        followers.call(|_| ()).await.unwrap();
+        followers.call(|_| ()).await.unwrap();
+        assert!(test.storage.subscriptions.all().unwrap().is_empty());
+        assert!(test.get("lead").await.unwrap().archived_at.is_some());
     }
 
     #[tokio::test]

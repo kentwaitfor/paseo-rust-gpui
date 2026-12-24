@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use futures_util::future::join_all;
+use paseo_core::agents::news::End;
 use paseo_core::agents::{Agent, Visibility, is_full_id, named, patch};
 use serde_json::{Map, Value};
 
@@ -178,8 +179,13 @@ impl Agents {
         let Some(live) = self.live.read().await.get(id).cloned() else {
             return Ok(());
         };
+        let mut departure = live.state.lock().await.leaves(End::Deleted);
         live.close().await;
-        let agent = live.state.lock().await.agent.clone();
+        let agent = {
+            let state = live.state.lock().await;
+            departure.missed = state.waiting();
+            state.agent.clone()
+        };
         let (storage, gone) = (Arc::clone(&self.storage), id.to_owned());
         // The record goes last, so that after an error the agent is still there to try again.
         let deleted = in_background(move || {
@@ -192,9 +198,13 @@ impl Agents {
         if let Err(error) = deleted.await {
             let again = self.watch(agent, None);
             self.live.write().await.insert(id.into(), again);
+            self.updates.publish(Update::Stays(id.into()));
             return Err(error.into());
         }
         let known = self.live.write().await.remove(id).is_some();
+        if known {
+            self.updates.publish(Update::Left(Box::new(departure)));
+        }
         if known && agent.visibility != Visibility::Internal {
             self.updates.publish(Update::Removed {
                 agent: agent.id,
