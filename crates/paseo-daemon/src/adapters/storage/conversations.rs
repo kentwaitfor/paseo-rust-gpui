@@ -86,6 +86,7 @@ impl Conversations {
     ) -> rusqlite::Result<()> {
         self.database.write(|sql| {
             for (item, at) in rows {
+                let item = item.limited();
                 let added = history.append(provider, item.clone(), None, &at);
                 add(sql, agent, &added, &item)?;
             }

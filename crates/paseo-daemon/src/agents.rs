@@ -595,7 +595,7 @@ impl Agents {
             next_seq: history.next_seq(),
             stale,
             gap,
-            entries: page.entries.into_iter().cloned().collect(),
+            entries: page.entries.into_iter().map(limited).collect(),
             start_seq: page.start_seq,
             end_seq: page.end_seq,
             has_older: page.has_older,
@@ -625,6 +625,13 @@ async fn in_background<T: Send + 'static>(
     tokio::task::spawn_blocking(work)
         .await
         .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+}
+
+/// A message that came in pieces can have grown too large to send.
+fn limited(entry: &Entry) -> Entry {
+    let mut entry = entry.clone();
+    entry.item = entry.item.limited();
+    entry
 }
 
 fn busy(agent: &Agent) -> bool {

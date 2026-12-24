@@ -3,6 +3,7 @@
 mod finding;
 mod grouping;
 mod history;
+mod limits;
 pub mod plain_text;
 mod retelling;
 
