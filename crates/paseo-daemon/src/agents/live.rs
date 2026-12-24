@@ -1198,6 +1198,14 @@ impl Live {
                 self.closed().await;
                 return;
             };
+            // Rows that wait for more of the same are older than this event.
+            let quiet = matches!(
+                what,
+                What::Item(_) | What::Fact { .. } | What::Background(_)
+            );
+            if !quiet {
+                self.state.lock().await.flush();
+            }
             match what {
                 What::Item(item) => self.state.lock().await.group(item, turn),
                 What::Named { messages, name } => {
@@ -1269,7 +1277,6 @@ impl Live {
                         continue;
                     }
                     let at = now();
-                    state.flush();
                     state.agent.answered(&request, &at);
                     state.publish_agent();
                     state.publish_news(Some(&turn), at, News::Answered { request, answer });

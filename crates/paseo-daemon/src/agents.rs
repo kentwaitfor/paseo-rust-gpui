@@ -926,6 +926,7 @@ mod tests {
     /// Answers "stop" by closing, "no" with an error, "work" only when it is interrupted, "deaf"
     /// never, "stubborn" with an error when it is interrupted, "late" also with an error although
     /// the turn then ends, and anything else with its own text. After "own" a turn of the provider's own follows.
+    /// It says "used" three times, and in between how much it used.
     #[derive(Default)]
     struct Fake {
         disabled: bool,
@@ -1047,6 +1048,12 @@ mod tests {
                     metrics: vec![],
                 });
                 let mut events = vec![(turn, What::Item(item.clone())), (turn, end.clone())];
+                if text == "used" {
+                    let used = (turn, What::Used(paseo_core::agents::Usage::default()));
+                    events = vec![(turn, What::Item(item.clone())); 3];
+                    events.insert(2, used);
+                    events.push((turn, end.clone()));
+                }
                 if text == "own" {
                     events.extend([
                         ("own-turn", What::Began),
@@ -2211,5 +2218,24 @@ mod tests {
             let agents = agents.restart().await;
             assert!(!agents.get("k").await.unwrap().interrupted);
         }
+    }
+
+    #[tokio::test]
+    async fn rows_go_out_before_what_came_after_them() {
+        let agents = agents().await;
+        let (sender, rows) = std::sync::mpsc::channel();
+        agents.updates.listen(move |update| {
+            if let Update::Stream(stream) = &**update
+                && let crate::updates::News::Row { item, .. } = &stream.news
+                && let Item::AssistantMessage { text, .. } = item
+            {
+                sender.send(text.clone()).unwrap();
+            }
+            true
+        });
+        create(&agents, "k", "fake").await.unwrap();
+        agents.send("k", "used", None, When::Now).await.unwrap();
+        agents.finish("k", None).await.unwrap();
+        assert_eq!(rows.try_iter().collect::<Vec<_>>(), ["used"; 3]);
     }
 }
