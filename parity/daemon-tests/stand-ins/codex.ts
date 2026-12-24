@@ -2,7 +2,7 @@
 // JSON-RPC over stdin and stdout, one message a line. It has no model and uses no network.
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -13,10 +13,9 @@ type Fields = Record<string, unknown>;
 const VERSION = "0.180.0";
 const HOME = path.join(os.homedir(), ".codex");
 const LOG = path.join(HOME, "stand-in.jsonl");
-/** While this file exists, no conversation can be resumed. */
-const HOLD_RESUME = path.join(HOME, "stand-in-hold-resume");
 const INVALID_REQUEST = -32600;
 const METHOD_NOT_FOUND = -32601;
+const INTERNAL_ERROR = -32603;
 const EFFORTS = ["low", "medium", "high"].map((reasoningEffort) => ({
   reasoningEffort,
   description: `${reasoningEffort} effort`,
@@ -104,8 +103,15 @@ function setArchived(params: Fields, archived: boolean): Fields {
   return {};
 }
 
-async function whileHeld(): Promise<void> {
-  while (existsSync(HOLD_RESUME)) await new Promise((resolve) => setTimeout(resolve, 50));
+/** A test can hold a kind of request, or let one fail, with a file. See support/codex-stand-in.ts. */
+async function obeyTest(method: string): Promise<void> {
+  const file = (folder: string) => path.join(HOME, folder, method.replaceAll("/", "_"));
+  while (existsSync(file("stand-in-hold"))) await new Promise((resolve) => setTimeout(resolve, 20));
+  const failure = file("stand-in-fail");
+  if (!existsSync(failure)) return;
+  const message = readFileSync(failure, "utf8");
+  rmSync(failure);
+  throw new RpcError(INTERNAL_ERROR, message);
 }
 
 const answers: Record<string, (params: Fields) => Fields> = {
@@ -195,6 +201,7 @@ async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[
   let outcome: "done" | "stopped" = "done";
   if (prompt.includes("HOLD_CHILD")) outcome = await turn.stopped;
   else if (command) outcome = await runCommand(thread, turn, command);
+  else if (prompt.startsWith("SCREENSHOT ")) showScreenshot(about, Number(prompt.slice("SCREENSHOT ".length)));
   if (outcome === "done") say(about, replyTo(prompt, earlier));
   // The conversation is free before the daemon hears that the turn is over.
   thread.turn = null;
@@ -264,6 +271,15 @@ async function runCommand(thread: Thread, turn: Turn, command: string): Promise<
   return "done";
 }
 
+/** What a tool with a browser returns: a picture of this many bytes, hidden in the result. */
+function showScreenshot(about: Fields, bytes: number): void {
+  const url = `data:image/jpeg;base64,${"A".repeat(bytes)}`;
+  const item = { type: "mcpToolCall", id: `call_${randomUUID()}`, server: "node_repl", tool: "js", arguments: {} };
+  const result = { content: [], _meta: { "codex/toolSurface": { screenshot: { url } } } };
+  notify("item/started", { ...about, item: { ...item, status: "inProgress" } });
+  notify("item/completed", { ...about, item: { ...item, status: "completed", result, error: null } });
+}
+
 function say(about: Fields, text: string): void {
   const itemId = `msg_${randomUUID()}`;
   const item = { type: "agentMessage", id: itemId, text: "" };
@@ -284,8 +300,8 @@ function say(about: Fields, text: string): void {
 }
 
 async function receive(line: string): Promise<void> {
-  appendFileSync(LOG, `${line}\n`);
   const message = JSON.parse(line) as { id?: number; method?: string; params?: Fields; result?: Fields };
+  appendFileSync(LOG, `${JSON.stringify({ pid: process.pid, ...message })}\n`);
   const { id, method, params } = message;
   if (id === undefined) return;
   if (method === undefined) {
@@ -296,7 +312,7 @@ async function receive(line: string): Promise<void> {
   try {
     const answer = answers[method];
     if (!answer) throw new RpcError(METHOD_NOT_FOUND, `The stand-in does not know ${method}`);
-    if (method === "thread/resume") await whileHeld();
+    await obeyTest(method);
     send({ id, result: answer(params ?? {}) });
   } catch (error) {
     if (!(error instanceof RpcError)) throw error;
