@@ -68,6 +68,7 @@ pub use creations::Creations;
 use creations::Makers;
 pub use guard::Peer;
 pub use lists::Lists;
+pub use provider_requests::{Offer, Offers};
 pub use screens::Screens;
 pub use server_info::ServerIdentity;
 pub use sessions::Sessions;
@@ -95,6 +96,7 @@ pub struct Daemon {
     pub settings: Settings,
     /// Makes the providers that the settings ask for.
     pub providers: MakeProviders,
+    pub offers: Offers,
     pub workspaces: Directory,
     pub agents: Agents,
     pub creations: Creations,

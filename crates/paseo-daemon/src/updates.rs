@@ -8,6 +8,8 @@ use paseo_protocol::CreationSnapshot;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use crate::connections::Offer;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Update {
     Agent(Box<Agent>),
@@ -37,6 +39,8 @@ pub enum Update {
     Notice(Box<Notice>),
     /// The daemon's settings are not as before.
     Settings,
+    /// What the providers offer in a folder is not as before.
+    Providers(Box<Offer>),
     /// A client came or went.
     Clients,
     /// The creation of a workspace or an agent came further.

@@ -1,5 +1,8 @@
 //! What the providers offer, in the form that clients read.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use futures_util::future::join_all;
 use indexmap::IndexMap;
 use paseo_core::agents::{About, Catalog, Command, CommandKind, Config, Model, Thinking};
@@ -14,14 +17,16 @@ use paseo_protocol::{
     ListProviderModesRequestMessage, ListProviderModesResponseMessage,
     ListProviderModesResponseMessagePayload, Number, ProviderSnapshotEntry,
     ProviderSnapshotEntryModelsItem, ProviderSnapshotEntrySource, ProviderSnapshotEntryStatus,
-    ProviderSnapshotThinkingSet, SessionOutboundMessage,
+    ProviderSnapshotThinkingSet, ProvidersSnapshotUpdateMessage,
+    ProvidersSnapshotUpdateMessagePayload, SessionOutboundMessage,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{Daemon, describe_agent};
 use crate::adapters::storage::digest;
 use crate::agents::AgentError;
 use crate::providers::{Provider, ProviderError};
+use crate::updates::Update;
 
 /// How a client wants its answers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -72,40 +77,142 @@ pub async fn list(
     let folder = cwd
         .clone()
         .unwrap_or_else(|| daemon.workspaces.absolute("~"));
-    let providers = daemon.agents.providers();
-    let found = providers.iter().map(|(id, provider)| {
-        let folder = &folder;
-        async move { ask(id, &**provider, folder).await }
+    let entries = loop {
+        let settings = chosen(daemon);
+        let held = Held::default();
+        let entries = held.renewed(daemon, &folder, &settings).await;
+        let mut told = daemon.offers.told();
+        // After a change in the meantime, this would be old and nobody would tell the client.
+        if settings == chosen(daemon) {
+            let held = Held {
+                settings,
+                entries: entries.clone(),
+            };
+            told.insert(cwd.clone(), held);
+            break entries;
+        }
+    };
+    let list = List::new(entries, form);
+    let known = list.hash.as_deref().is_some_and(|hash| {
+        let mut known = request.known_hashes.iter().flatten();
+        request.if_none_match.as_deref() == Some(hash) || known.any(|known| known == hash)
     });
-    let entries = join_all(found).await;
-    let mut payload = GetProvidersSnapshotResponseMessagePayload {
+    let payload = GetProvidersSnapshotResponseMessagePayload {
         cwd,
-        entries: vec![],
-        compact_snapshot: None,
-        snapshot_hash: None,
-        fetched_at: None,
-        not_modified: None,
+        entries: list.entries,
+        compact_snapshot: list.compact.filter(|_| !known),
+        snapshot_hash: list.hash,
+        fetched_at: list.times,
+        not_modified: known.then_some(true),
         generated_at: now(),
         request_id: request.request_id,
     };
-    if form.compact {
-        shorten(&mut payload, entries, form, |hash| {
-            request.if_none_match.as_deref() == Some(hash)
-                || request
-                    .known_hashes
-                    .iter()
-                    .flatten()
-                    .any(|known| known == hash)
-        });
-    } else {
-        payload.entries = entries;
-    }
     SessionOutboundMessage::GetProvidersSnapshotResponse(Box::new(
         GetProvidersSnapshotResponseMessage {
             r#type: Default::default(),
             payload,
         },
     ))
+}
+
+/// The lists that clients got, so that they hear when one of them is no longer right.
+#[derive(Default)]
+pub struct Offers {
+    /// By folder. `None` stands for the list that belongs to no folder.
+    told: Mutex<HashMap<Option<String>, Held>>,
+    /// Held while the lists are renewed, so that clients hear of changes in their order.
+    renewing: tokio::sync::Mutex<()>,
+}
+
+/// A list, and the settings of the providers that it was made from.
+#[derive(Clone, Default)]
+struct Held {
+    settings: Value,
+    entries: Vec<ProviderSnapshotEntry>,
+}
+
+/// A list of providers that is not as before.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Offer {
+    cwd: Option<String>,
+    entries: Vec<ProviderSnapshotEntry>,
+}
+
+impl Offers {
+    fn told(&self) -> MutexGuard<'_, HashMap<Option<String>, Held>> {
+        // Every change is a single step, so the lists are whole after a panic.
+        self.told.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Held {
+    /// The list with other settings. Only the providers whose settings changed are asked again.
+    async fn renewed(
+        &self,
+        daemon: &Daemon,
+        folder: &str,
+        settings: &Value,
+    ) -> Vec<ProviderSnapshotEntry> {
+        let providers = daemon.agents.providers();
+        let same = |id: &str| {
+            let (before, now) = (&self.settings[id], &settings[id]);
+            let base = now["extends"].as_str();
+            before == now && base.is_none_or(|base| self.settings[base] == settings[base])
+        };
+        let found = providers.iter().map(|(id, provider)| async move {
+            let held = self.entries.iter().find(|entry| entry.provider == *id);
+            match held.filter(|_| same(id)) {
+                Some(held) => held.clone(),
+                None => ask(id, &**provider, folder).await,
+            }
+        });
+        join_all(found).await
+    }
+}
+
+/// The settings of the providers.
+fn chosen(daemon: &Daemon) -> Value {
+    let mut chosen = daemon.settings.chosen();
+    chosen.remove("providers").unwrap_or_default()
+}
+
+/// Tells clients about the lists that changed with the settings.
+pub async fn renew(daemon: &Daemon) {
+    let _one = daemon.offers.renewing.lock().await;
+    let settings = chosen(daemon);
+    let told = daemon.offers.told().clone();
+    for (cwd, held) in told {
+        let folder = cwd.clone();
+        let folder = folder.unwrap_or_else(|| daemon.workspaces.absolute("~"));
+        let entries = held.renewed(daemon, &folder, &settings).await;
+        let is_new = entries != held.entries;
+        let held = Held {
+            settings: settings.clone(),
+            entries: entries.clone(),
+        };
+        daemon.offers.told().insert(cwd.clone(), held);
+        if is_new {
+            let offer = Box::new(Offer { cwd, entries });
+            daemon.updates.publish(Update::Providers(offer));
+        }
+    }
+}
+
+/// Tells a client that a list changed. If it takes references, it asks for the list itself.
+pub fn changed(offer: &Offer, form: Form, subscription: Option<String>) -> SessionOutboundMessage {
+    let list = List::new(offer.entries.clone(), form);
+    SessionOutboundMessage::ProvidersSnapshotUpdate(Box::new(ProvidersSnapshotUpdateMessage {
+        r#type: Default::default(),
+        payload: ProvidersSnapshotUpdateMessagePayload {
+            subscription_id: subscription,
+            cwd: offer.cwd.clone(),
+            entries: list.entries,
+            compact_snapshot: list.compact.filter(|_| !form.references),
+            snapshot_hash: list.hash,
+            fetched_at: list.times,
+            generated_at: now(),
+        },
+    }))
 }
 
 /// One provider's entry, or why there is none to choose from.
@@ -240,32 +347,44 @@ fn now() -> String {
     format!("{:.3}", jiff::Timestamp::now())
 }
 
-fn shorten(
-    payload: &mut GetProvidersSnapshotResponseMessagePayload,
-    mut entries: Vec<ProviderSnapshotEntry>,
-    form: Form,
-    known: impl Fn(&str) -> bool,
-) {
-    if form.references {
-        let mut times = IndexMap::new();
-        for entry in &mut entries {
-            if let Some(at) = entry.fetched_at.take() {
-                times.insert(entry.provider.clone(), at);
-            }
+/// A list of providers in the form that a client wants.
+struct List {
+    entries: Vec<ProviderSnapshotEntry>,
+    compact: Option<CompactProviderSnapshot>,
+    /// Names the content.
+    hash: Option<String>,
+    times: Option<IndexMap<String, String>>,
+}
+
+impl List {
+    fn new(mut entries: Vec<ProviderSnapshotEntry>, form: Form) -> Self {
+        if !form.compact {
+            return Self {
+                entries,
+                compact: None,
+                hash: None,
+                times: None,
+            };
         }
-        payload.fetched_at = Some(times);
+        let times = form.references.then(|| {
+            let times = entries.iter_mut().filter_map(|entry| {
+                let at = entry.fetched_at.take()?;
+                Some((entry.provider.clone(), at))
+            });
+            times.collect()
+        });
+        let hash = digest(&json!([
+            "paseo.providers-snapshot/1",
+            form.references,
+            entries
+        ]));
+        Self {
+            entries: vec![],
+            compact: Some(compact(entries)),
+            hash: Some(hash),
+            times,
+        }
     }
-    let hash = digest(&json!([
-        "paseo.providers-snapshot/1",
-        form.references,
-        entries
-    ]));
-    if known(&hash) {
-        payload.not_modified = Some(true);
-    } else {
-        payload.compact_snapshot = Some(compact(entries));
-    }
-    payload.snapshot_hash = Some(hash);
 }
 
 async fn ask(id: &str, provider: &dyn Provider, folder: &str) -> ProviderSnapshotEntry {
@@ -403,41 +522,26 @@ mod tests {
     use super::*;
     use crate::adapters::mock::Mock;
 
-    async fn payload(known: &str) -> GetProvidersSnapshotResponseMessagePayload {
+    #[tokio::test]
+    async fn each_set_of_levels_is_named_once() {
         let entries = vec![entry("mock", Mock.about(), Mock.catalog("/").await)];
-        let mut payload = GetProvidersSnapshotResponseMessagePayload {
-            cwd: None,
-            entries: vec![],
-            compact_snapshot: None,
-            snapshot_hash: None,
-            fetched_at: None,
-            not_modified: None,
-            generated_at: String::new(),
-            request_id: String::new(),
-        };
         let form = Form {
             compact: true,
             references: true,
             ..Form::default()
         };
-        shorten(&mut payload, entries, form, |hash| hash == known);
-        payload
-    }
-
-    #[tokio::test]
-    async fn a_client_gets_the_list_once_and_each_set_of_levels_once() {
-        let first = payload("").await;
-        let snapshot = first.compact_snapshot.unwrap();
+        let list = List::new(entries.clone(), form);
+        let snapshot = list.compact.unwrap();
         assert_eq!(snapshot.thinking_sets.len(), 2);
         let models = snapshot.entries[0].models.as_ref().unwrap();
         assert_eq!(
             (models[0].thinking_set, models[1].thinking_set),
             (Some(0), None)
         );
-        assert!(first.fetched_at.unwrap().contains_key("mock"));
-        let again = payload(&first.snapshot_hash.unwrap()).await;
-        assert_eq!(again.not_modified, Some(true));
-        assert!(again.compact_snapshot.is_none());
+        assert!(list.times.unwrap().contains_key("mock"));
+        let mut later = entries;
+        later[0].fetched_at = Some("later".into());
+        assert_eq!(List::new(later, form).hash, list.hash);
     }
 
     #[test]
