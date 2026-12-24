@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use paseo_core::agents::letters::Sender;
+use paseo_core::agents::mailbox::Haste;
 use rusqlite::params;
 use serde_json::{Value, json};
 
@@ -22,6 +23,8 @@ pub struct WaitingMessage {
     /// Tells a repeated request from another one with the same id. `None` if the client chose
     /// no id.
     pub fingerprint: Option<String>,
+    /// `None` if it waits for the end of the turn.
+    pub haste: Option<Haste>,
     /// The user stopped the agent, so it waits for their next message.
     pub held: bool,
     /// The daemon stopped while it gave this message to the provider.
@@ -59,7 +62,7 @@ impl Waiting {
             let mut rows = sql.prepare(
                 "SELECT recipient_id, id_json, text_json, fingerprint_json, held, \
                  state = 'dispatching', session_mode_json IS NULL \
-                 AND provider_switch_json IS NULL, attachments_json, source_json \
+                 AND provider_switch_json IS NULL, attachments_json, source_json, urgency \
                  FROM agent_message_queue_items ORDER BY recipient_id, seq",
             )?;
             let mut rows = rows.query([])?;
@@ -90,6 +93,7 @@ impl Waiting {
                     attached: attached(&row.get::<_, String>(7)?),
                     sender,
                     fingerprint: text(3)?,
+                    haste: haste(row.get::<_, Option<String>>(9)?.as_deref()),
                     held: row.get(4)?,
                     interrupted: row.get(5)?,
                 });
@@ -139,8 +143,8 @@ impl Waiting {
             sql.execute(
                 "INSERT INTO agent_message_queue_items (recipient_id, id_json, seq, enqueued_at, \
                  text_json, attachments_json, unarchive, clear_pending_permissions, held, state, \
-                 fingerprint_json, source_json) \
-                 VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 'queued', ?, ?)",
+                 fingerprint_json, source_json, urgency) \
+                 VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 'queued', ?, ?, ?)",
                 params![
                     agent,
                     json!(message.id).to_string(),
@@ -158,6 +162,7 @@ impl Waiting {
                         .as_ref()
                         .and_then(Sender::to_json)
                         .map(|form| form.to_string()),
+                    message.haste.map(name),
                 ],
             )
             .map(drop)
@@ -173,6 +178,20 @@ impl Waiting {
             )
             .map(drop)
         })
+    }
+
+    /// The messages go now, also those that were held.
+    pub fn hurry(&self, agent: &str, ids: &[&str], haste: Haste) -> rusqlite::Result<()> {
+        let change = "UPDATE agent_message_queue_items SET held = 0, urgency = ?3 \
+                      WHERE recipient_id = ?1 AND id_json = ?2";
+        self.each(agent, ids, change, Some(name(haste)))
+    }
+
+    /// The messages wait for the end of the turn after all.
+    pub fn calm(&self, agent: &str, ids: &[&str]) -> rusqlite::Result<()> {
+        let change = "UPDATE agent_message_queue_items SET urgency = ?3 \
+                      WHERE recipient_id = ?1 AND id_json = ?2";
+        self.each(agent, ids, change, None)
     }
 
     /// The messages are on their way to the provider since `now`, or came back with `None`.
@@ -209,16 +228,29 @@ impl Waiting {
         agent: &str,
         ids: &[&str],
         change: &str,
-        now: Option<&str>,
+        value: Option<&str>,
     ) -> rusqlite::Result<()> {
         self.database.write(|sql| {
             let mut change = sql.prepare(change)?;
             for id in ids {
-                change.execute(params![agent, json!(id).to_string(), now])?;
+                change.execute(params![agent, json!(id).to_string(), value])?;
             }
             Ok(())
         })
     }
+}
+
+/// What Paseo calls it.
+fn name(haste: Haste) -> &'static str {
+    match haste {
+        Haste::Join => "steer",
+        Haste::Replace => "interrupt",
+    }
+}
+
+fn haste(text: Option<&str>) -> Option<Haste> {
+    let mut all = [Haste::Join, Haste::Replace].into_iter();
+    all.find(|haste| Some(name(*haste)) == text)
 }
 
 fn attached(text: &str) -> Vec<Value> {
@@ -252,13 +284,18 @@ mod tests {
                     ..From::default()
                 })
             }),
+            haste: (id == "c").then_some(Haste::Join),
             held: false,
             interrupted: false,
         };
         for id in ["b", "a", "c"] {
             waiting.add("x", &message(id), "now").unwrap();
         }
+        let hasty = |waiting: &Waiting| waiting.all().unwrap()["x"][2].haste;
+        assert_eq!(hasty(&waiting), Some(Haste::Join));
+        // A message that is held no longer hurries.
         waiting.hold("x", true).unwrap();
+        assert_eq!(hasty(&waiting), None);
         waiting.deliver("x", &["a", "c"], Some("now")).unwrap();
         waiting.deliver("x", &["c"], None).unwrap();
         waiting.remove("x", &["b"]).unwrap();
@@ -266,6 +303,7 @@ mod tests {
         want[0].interrupted = true;
         for message in &mut want {
             message.held = true;
+            message.haste = None;
         }
         assert_eq!(waiting.all().unwrap()["x"], want);
         waiting.add("x", &message("d"), "now").unwrap();
