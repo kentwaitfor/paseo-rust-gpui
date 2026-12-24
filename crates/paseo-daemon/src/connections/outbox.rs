@@ -57,6 +57,8 @@ struct Wanted {
     workspaces: Vec<WantedWorkspaces>,
     queues: Vec<WantedQueue>,
     events: Vec<(String, Vec<Event>)>,
+    /// Dropped when the client wants no more news of a file.
+    files: Vec<(String, oneshot::Sender<()>)>,
 }
 
 pub struct WantedAgents {
@@ -271,6 +273,15 @@ impl Outbox {
         self.wanted().events.push((subscription, events));
     }
 
+    /// What it returns ends when the client wants no more news under this name.
+    pub fn follow_file(&self, subscription: String) -> oneshot::Receiver<()> {
+        let (wanted, ended) = oneshot::channel();
+        let files = &mut self.wanted().files;
+        files.retain(|(id, _)| *id != subscription);
+        files.push((subscription, wanted));
+        ended
+    }
+
     pub fn follow_timelines(&self, subscription: String, agents: HashSet<String>) {
         self.wanted().timelines.push((subscription, agents));
     }
@@ -297,6 +308,7 @@ impl Outbox {
         wanted.queues.retain(|one| one.subscription != subscription);
         wanted.events.retain(|(id, _)| id != subscription);
         wanted.timelines.retain(|(id, _)| id != subscription);
+        wanted.files.retain(|(id, _)| id != subscription);
         wanted
             .workspaces
             .retain(|wanted| wanted.subscription != subscription);

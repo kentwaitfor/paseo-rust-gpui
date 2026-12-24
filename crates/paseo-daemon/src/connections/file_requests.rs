@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -19,14 +20,23 @@ use paseo_protocol::{
     FileExplorerResponsePayloadFile as Content,
     FileExplorerResponsePayloadFileEncoding as ContentEncoding,
     FileExplorerResponsePayloadFileKind as ContentKind, FileExplorerResponsePayloadKind,
-    FileExplorerResponsePayloadMode as Mode, SessionOutboundMessage,
+    FileExplorerResponsePayloadMode as Mode, FileSubscribeRequest, FileSubscribeResponse,
+    FileSubscribeResponsePayload, FileUnsubscribeRequest, FileUnsubscribeResponse,
+    FileUnsubscribeResponsePayload, FileUpdate, FileUpdatePayload, FileVersion, FileVersionError,
+    FileVersionMissing, FileVersionReady, FileVersionReadyKind, SessionOutboundMessage,
 };
+
+use tokio::sync::oneshot::error::TryRecvError;
 
 use super::Daemon;
 use super::frames::{self, Begin, Encoding, Part};
 use super::outbox::Outbox;
 use crate::adapters::folder::{self, About, FolderError, Open, Place};
 use crate::adapters::suggest::{self, Asked, Found};
+
+/// How often an open file is looked at. That costs next to nothing, and unlike the notices of the
+/// system it works in every folder, also after the folder was moved.
+const LOOK: Duration = Duration::from_millis(250);
 
 /// Why a client does not get a file.
 #[derive(Debug, thiserror::Error)]
@@ -110,6 +120,104 @@ pub async fn explore(
     )))
 }
 
+/// Tells a client about a file, and again after every change of it.
+pub async fn follow(daemon: &Daemon, request: FileSubscribeRequest, outbox: &Outbox) {
+    let id = request.subscription_id.map(|id| id.trim().to_owned());
+    let id = id.filter(|id| !id.is_empty());
+    let id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let mut ended = outbox.follow_file(id.clone());
+    let places = Arc::new(Places::new(daemon, &request.cwd, &request.path));
+    let asked = request.path;
+    let look = async || {
+        let (places, asked) = (Arc::clone(&places), asked.clone());
+        aside(move || {
+            // The state first, so that a change between the two is seen the next time.
+            let state = folder::state(&places.asked);
+            Ok((state, places.version(asked)?))
+        })
+        .await
+    };
+    let first = look().await;
+    let is_open = first.is_ok();
+    let (mut state, mut told) = first.unwrap_or_else(|refusal| {
+        outbox.release(&id);
+        let error = FileVersionError {
+            status: Default::default(),
+            cwd: request.cwd,
+            path: asked.clone(),
+            error: refusal.to_string(),
+        };
+        (None, FileVersion::Error(Box::new(error)))
+    });
+    let answer = FileSubscribeResponse {
+        r#type: Default::default(),
+        payload: FileSubscribeResponsePayload {
+            subscription_id: id.clone(),
+            initial: told.clone(),
+            request_id: request.request_id,
+        },
+    };
+    let answer = SessionOutboundMessage::FsFileSubscribeResponse(Box::new(answer));
+    outbox.send(answer).await;
+    if !is_open {
+        return;
+    }
+    loop {
+        tokio::select! {
+            _ = &mut ended => return,
+            () = outbox.gone() => return,
+            () = tokio::time::sleep(LOOK) => {}
+        }
+        let path = places.asked.clone();
+        let now = aside(move || Ok(folder::state(&path))).await;
+        if now.is_ok_and(|now| now == state) {
+            continue;
+        }
+        let Ok((now, version)) = look().await else {
+            continue;
+        };
+        state = now;
+        if is_same(&told, &version) {
+            continue;
+        }
+        told = version.clone();
+        let news = FileUpdate {
+            r#type: Default::default(),
+            payload: FileUpdatePayload {
+                subscription_id: id.clone(),
+                version,
+            },
+        };
+        if ended.try_recv() != Err(TryRecvError::Empty) {
+            return;
+        }
+        outbox
+            .send(SessionOutboundMessage::FsFileUpdate(Box::new(news)))
+            .await;
+    }
+}
+
+/// Whether two looks at a file say the same. The reason of an error is no news.
+fn is_same(one: &FileVersion, other: &FileVersion) -> bool {
+    match (one, other) {
+        (FileVersion::Ready(one), FileVersion::Ready(other)) => one.revision == other.revision,
+        (FileVersion::Missing(_), FileVersion::Missing(_))
+        | (FileVersion::Error(_), FileVersion::Error(_)) => true,
+        _ => false,
+    }
+}
+
+pub fn unfollowed(request: FileUnsubscribeRequest) -> SessionOutboundMessage {
+    let answer = FileUnsubscribeResponse {
+        r#type: Default::default(),
+        payload: FileUnsubscribeResponsePayload {
+            subscription_id: request.subscription_id,
+            request_id: request.request_id,
+        },
+    };
+    SessionOutboundMessage::FsFileUnsubscribeResponse(Box::new(answer))
+}
+
 /// Files and folders for what somebody types.
 pub async fn suggest(
     daemon: &Daemon,
@@ -187,6 +295,41 @@ impl Places {
             return Err(Refusal::Secret);
         }
         Ok(folder::find(&self.folder, &self.asked)?)
+    }
+
+    /// What a client hears about the file. An error if it may not hear of it at all.
+    fn version(&self, asked: String) -> Result<FileVersion, Refusal> {
+        let place = self.find()?;
+        let cwd = self.folder.to_string_lossy().into_owned();
+        Ok(match folder::open(&place, false).map(|open| open.about) {
+            Ok(about) => FileVersion::Ready(Box::new(FileVersionReady {
+                status: Default::default(),
+                cwd,
+                path: about.name,
+                size: i64::try_from(about.size).unwrap_or(i64::MAX),
+                modified_at: about.modified_at,
+                revision: Some(about.revision),
+                kind: Some(match about.kind {
+                    Kind::Text => FileVersionReadyKind::Text,
+                    Kind::Image => FileVersionReadyKind::Image,
+                    Kind::Binary => FileVersionReadyKind::Binary,
+                }),
+                mime_type: Some(about.mime.into()),
+            })),
+            Err(error) if error.is_missing() => {
+                FileVersion::Missing(Box::new(FileVersionMissing {
+                    status: Default::default(),
+                    cwd,
+                    path: asked,
+                }))
+            }
+            Err(error) => FileVersion::Error(Box::new(FileVersionError {
+                status: Default::default(),
+                cwd,
+                path: asked,
+                error: error.to_string(),
+            })),
+        })
     }
 
     fn list(&self) -> Result<Listed, Refusal> {
@@ -312,4 +455,55 @@ async fn aside<T: Send + 'static>(
 ) -> Result<T, Refusal> {
     let work = tokio::task::spawn_blocking(work).await;
     work.unwrap_or(Err(Refusal::Stopped))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use serde_json::{Value, json};
+
+    use super::super::lists::tests::daemon;
+    use super::super::outbox::{Inbox, Outgoing};
+    use super::super::provider_requests::Form;
+    use super::*;
+    use crate::adapters::files::TestFolder;
+
+    async fn next(inbox: &mut Inbox) -> Value {
+        let next = tokio::time::timeout(Duration::from_secs(10), inbox.queue.recv());
+        let Outgoing::Frame(frame) = next.await.unwrap().unwrap() else {
+            panic!("not a message")
+        };
+        serde_json::to_value(frame).unwrap()["message"].take()
+    }
+
+    #[tokio::test]
+    async fn a_client_hears_when_a_file_changes_goes_and_comes_back() {
+        let folder = TestFolder::new();
+        let daemon = daemon(&folder).await;
+        let place = folder.0.join("work");
+        fs::create_dir(&place).unwrap();
+        let file = place.join("a.txt");
+        fs::write(&file, "one").unwrap();
+        let (outbox, mut inbox) = Outbox::new(&daemon.updates, "c".into(), Form::default());
+        let ask = json!({ "type": "fs.file.subscribe.request", "requestId": "r",
+            "cwd": place, "path": "a.txt", "subscriptionId": "s" });
+        let ask = serde_json::from_value(ask).unwrap();
+        let hear = async {
+            let first = next(&mut inbox).await;
+            assert_eq!(first["payload"]["initial"]["size"], 3, "{first}");
+            fs::write(&file, "three").unwrap();
+            let news = next(&mut inbox).await;
+            assert_eq!(news["payload"]["version"]["size"], 5, "{news}");
+            fs::remove_file(&file).unwrap();
+            let news = next(&mut inbox).await;
+            assert_eq!(news["payload"]["version"]["status"], "missing", "{news}");
+            fs::write(&file, "").unwrap();
+            let news = next(&mut inbox).await;
+            assert_eq!(news["payload"]["version"]["status"], "ready", "{news}");
+            outbox.release("s");
+        };
+        // The first one ends once the client wants no more news.
+        tokio::join!(follow(&daemon, ask, &outbox), hear);
+    }
 }
