@@ -73,6 +73,8 @@ pub use sessions::Sessions;
 use sessions::{Proof, Visit};
 
 const HELLO_LIMIT: Duration = Duration::from_secs(15);
+/// How long the daemon's stop waits for the answers to requests that it already works on.
+const LAST_ANSWERS: Duration = Duration::from_secs(3);
 
 /// Clients send something every 10 seconds. One that is silent for this long is gone, even if the
 /// network has not noticed.
@@ -307,18 +309,26 @@ async fn serve(
     let (outbox, mut inbox) = Outbox::new(&daemon.updates, Arc::clone(&session), form);
     let _screen = daemon.screens.open(&outbox);
     let mut receiving = Receiving::default();
+    // Has a receiver for each request that is being answered.
+    let works = watch::Sender::new(());
     let wire = Wire::new(able);
     let mut incoming = Incoming::new(wire);
     let (mut out, mut from) = socket.split();
     let goodbye = {
         // Reading goes on while a slow client takes a large message.
+        let stops = stopping.clone();
+        let stop = async {
+            begun(stopping).await;
+            // Clients still hear how their requests ended.
+            let _ = tokio::time::timeout(LAST_ANSWERS, works.closed()).await;
+        };
         let mut writing = pin!(write(
             daemon,
             &outbox,
             &mut inbox.queue,
             &mut out,
             wire,
-            stopping
+            stop
         ));
         let mut can_write = true;
         let mut silence = Silence::default();
@@ -327,6 +337,9 @@ async fn serve(
                 message = from.next() => {
                     let Some(message) = message else { return Ok(()) };
                     silence = Silence::default();
+                    if *stops.borrow() {
+                        continue;
+                    }
                     let text = match incoming.take(message?).await {
                         Err(Malformed) => break Some(Goodbye::MALFORMED),
                         // Only files come this way.
@@ -339,7 +352,7 @@ async fn serve(
                         Ok(Some(Message::Text(text))) => text.as_str().to_owned(),
                         Ok(_) => continue,
                     };
-                    if let Err(goodbye) = read(daemon, text, &outbox, &mut receiving).await {
+                    if let Err(goodbye) = read(daemon, text, &outbox, &mut receiving, &works).await {
                         break Some(goodbye);
                     }
                 }
@@ -369,48 +382,57 @@ async fn serve(
     }
 }
 
-/// Sends what waits for the client, until the daemon stops.
+/// Sends what waits for the client, until `stop`.
 async fn write(
     daemon: &Daemon,
     outbox: &Outbox,
     queue: &mut mpsc::Receiver<Outgoing>,
     out: &mut SplitSink<WebSocket, Message>,
     wire: Wire,
-    stopping: watch::Receiver<bool>,
+    stop: impl Future<Output = ()>,
 ) -> Result<(), axum::Error> {
-    let mut stop = pin!(begun(stopping));
+    let mut stop = pin!(stop);
     loop {
-        let outgoing = tokio::select! {
-            outgoing = queue.recv() => outgoing,
-            () = &mut stop => {
-                // The client may still wait for the answer to its own request to stop.
-                while let Ok(Outgoing::Text(mut text)) = queue.try_recv() {
-                    wire.send(out, Message::Text(text.take().into())).await?;
-                }
-                return Ok(());
-            }
-        };
-        match outgoing {
-            Some(Outgoing::Text(mut text)) => {
-                wire.send(out, Message::Text(text.take().into())).await?;
-            }
-            Some(Outgoing::List(list, text)) => {
-                let answer = requests::list(daemon, *list, &text, outbox).await;
-                tell(out, wire, outbox, answer).await?;
-            }
-            Some(Outgoing::Update(update)) => {
-                for frame in outbox.messages(&update, daemon).await {
-                    tell(out, wire, outbox, frame).await?;
-                }
-            }
-            Some(Outgoing::Bytes(bytes, sent)) => {
-                wire.send(out, Message::Binary(bytes.into())).await?;
-                let _ = sent.send(());
-            }
-            // The connection holds a sender, so the queue stays open.
-            None => return Ok(()),
+        tokio::select! {
+            outgoing = queue.recv() => match outgoing {
+                Some(outgoing) => deliver(daemon, outbox, out, wire, outgoing).await?,
+                // The connection holds a sender, so the queue stays open.
+                None => return Ok(()),
+            },
+            () = &mut stop => break,
         }
     }
+    // The client may still wait for an answer, which can come after news.
+    while let Ok(outgoing) = queue.try_recv() {
+        deliver(daemon, outbox, out, wire, outgoing).await?;
+    }
+    Ok(())
+}
+
+async fn deliver(
+    daemon: &Daemon,
+    outbox: &Outbox,
+    out: &mut SplitSink<WebSocket, Message>,
+    wire: Wire,
+    outgoing: Outgoing,
+) -> Result<(), axum::Error> {
+    match outgoing {
+        Outgoing::Text(mut text) => wire.send(out, Message::Text(text.take().into())).await?,
+        Outgoing::List(list, text) => {
+            let answer = requests::list(daemon, *list, &text, outbox).await;
+            tell(out, wire, outbox, answer).await?;
+        }
+        Outgoing::Update(update) => {
+            for frame in outbox.messages(&update, daemon).await {
+                tell(out, wire, outbox, frame).await?;
+            }
+        }
+        Outgoing::Bytes(bytes, sent) => {
+            wire.send(out, Message::Binary(bytes.into())).await?;
+            let _ = sent.send(());
+        }
+    }
+    Ok(())
 }
 
 /// Takes one message from the client. Requests are answered at the same time as others, so a slow
@@ -420,6 +442,7 @@ async fn read(
     text: String,
     outbox: &Outbox,
     receiving: &mut Receiving,
+    works: &watch::Sender<()>,
 ) -> Result<(), Goodbye> {
     let request = match decode::<ClientFrame>(&text) {
         Ok(decoded) => match decoded.message {
@@ -454,6 +477,8 @@ async fn read(
     let stops_with_client = matches!(request, SessionInboundMessage::WaitForFinishRequest(_));
     if let Some(task) = requests::subscribe(request, &text, outbox).await {
         let (daemon, outbox) = (Arc::clone(daemon), outbox.clone());
+        // A client can wait for an agent for hours, so the daemon's stop does not wait for that.
+        let counted = (!stops_with_client).then(|| works.subscribe());
         let mut work: BoxFuture<'static, ()> = Box::pin(async move {
             let answer = requests::answer(&daemon, task, &text, &outbox);
             if stops_with_client {
@@ -461,6 +486,7 @@ async fn read(
             } else {
                 answer.await;
             }
+            drop(counted);
         });
         // Requests begin in the order in which they came, up to the first point where they wait.
         // A client may answer an agent's question and wait for the agent, without a pause.

@@ -11,6 +11,7 @@ mod restart;
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures_util::future::join_all;
@@ -62,6 +63,8 @@ pub enum AgentError {
     NotRead(String),
     #[error("agent_id_conflict")]
     TakenId,
+    #[error("Agent manager is shutting down")]
+    Closing,
     /// The same key came with another request.
     #[error("agent_request_key_conflict")]
     KeyConflict,
@@ -128,6 +131,8 @@ pub struct Agents {
     importing: Mutex<()>,
     storage: Arc<Storage>,
     updates: Arc<Updates>,
+    /// The daemon stops, so it takes no new agents.
+    closing: AtomicBool,
 }
 
 /// When a message reaches an agent that is in the middle of a turn. Without a turn, each of them
@@ -249,6 +254,7 @@ impl Agents {
             importing: Mutex::default(),
             storage: Arc::new(storage),
             updates,
+            closing: AtomicBool::new(false),
         };
         let mut waiting = agents.storage.waiting.all()?;
         for mut agent in agents.storage.records.load()? {
@@ -363,8 +369,17 @@ impl Agents {
         let live = self.watch(agent, Some(history), Some(Arc::clone(provider)));
         live.connect(handle, events);
         live.state.lock().await.publish_agent();
-        self.live.write().await.insert(id, Arc::clone(&live));
-        Ok(live)
+        {
+            // Checked with the lock held, so that `close` sees every agent that gets past here.
+            let mut all = self.live.write().await;
+            if !self.closing.load(Ordering::SeqCst) {
+                all.insert(id, Arc::clone(&live));
+                return Ok(live);
+            }
+        }
+        // It is saved, so it is there after the restart.
+        live.close().await;
+        Err(AgentError::Closing)
     }
 
     /// Every provider with its id. The user's own come last.
@@ -384,8 +399,14 @@ impl Agents {
         self.live.read().await.contains_key(id)
     }
 
+    /// Takes no new agents, because the daemon stops. The others go on until [`Agents::close`].
+    pub fn refuse_new(&self) {
+        self.closing.store(true, Ordering::SeqCst);
+    }
+
     /// Ends every provider and saves the agents. Nothing they do afterwards counts.
     pub async fn close(&self) {
+        self.refuse_new();
         let live: Vec<_> = self.live.read().await.values().cloned().collect();
         join_all(live.iter().map(|live| live.close())).await;
     }
@@ -1014,6 +1035,17 @@ mod tests {
         let unknown = create(&agents, "k2", "other").await;
         assert!(matches!(unknown, Err(AgentError::NoProvider(_))));
         assert_eq!(agents.all(true).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_comes_too_late_for_the_daemon_is_there_after_the_restart() {
+        let agents = agents().await;
+        agents.refuse_new();
+        let late = create(&agents, "k", "fake").await;
+        assert!(matches!(late, Err(AgentError::Closing)));
+        assert!(!agents.exists("k").await);
+        let agents = agents.restart().await;
+        assert!(agents.exists("k").await);
     }
 
     #[tokio::test]
