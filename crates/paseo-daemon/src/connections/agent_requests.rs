@@ -48,7 +48,7 @@ use paseo_protocol::{
 };
 use serde_json::{Map, Value, json};
 
-use super::creations::{FirstMessage, NewAgent, NewWorkspace, Order};
+use super::creations::{FirstMessage, NewAgent, NewWorkspace, Order, Said};
 use super::describe_agent;
 use super::order::{self, Basis, By, CursorError, Rank, Sorting, Way, Window};
 use super::outbox::{Outbox, placement};
@@ -616,7 +616,7 @@ fn new_agent(request: AgentCreateRequest) -> NewAgent {
                 .client_message_id
                 .filter(|id| !id.trim().is_empty())
                 .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
-            words,
+            words: Said::Sent(words),
         }),
     }
 }
@@ -702,7 +702,7 @@ pub async fn create_workspace(
         Some(agent) => agent
             .message
             .as_ref()
-            .map(|message| message.words.text.clone()),
+            .map(|message| message.words.text().to_owned()),
         None => request.first_agent_context.and_then(|first| first.prompt),
     };
     let named = request.title.map(|title| title.trim().to_owned());
