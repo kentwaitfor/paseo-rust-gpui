@@ -2,7 +2,7 @@
 //! provider sends.
 
 use crate::adapters::uploads::Words;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -17,7 +17,7 @@ use paseo_core::agents::{
 };
 use paseo_core::timeline::{Grouping, History, Item, Metric};
 use serde_json::{Map, Value};
-use tokio::sync::{Mutex, mpsc, watch};
+use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -48,12 +48,17 @@ pub struct Live {
     handle: StdMutex<Option<Arc<dyn Handle>>>,
     /// Takes over what the open conversation says, until it closes.
     follower: StdMutex<Option<JoinHandle<()>>>,
+    /// Asks the follower to wait. See [`Live::quiet`].
+    pauses: StdMutex<Option<mpsc::UnboundedSender<Pause>>>,
     storage: Arc<Storage>,
     saver: StdMutex<Option<JoinHandle<()>>>,
     /// Opens the conversation anew. Whoever asks for that meanwhile waits for the same work.
     refreshing: StdMutex<Option<Refreshing>>,
     written: watch::Receiver<Written>,
 }
+
+/// Told when the follower waits. It goes on when the other end is gone.
+type Pause = oneshot::Sender<oneshot::Receiver<()>>;
 
 type Refreshing = Shared<BoxFuture<'static, Result<usize, AgentError>>>;
 
@@ -136,6 +141,7 @@ impl Live {
             providers,
             handle: StdMutex::default(),
             follower: StdMutex::default(),
+            pauses: StdMutex::default(),
             storage,
             saver: StdMutex::new(Some(saver)),
             refreshing: StdMutex::default(),
@@ -161,7 +167,9 @@ impl Live {
     /// Uses an open conversation until it closes.
     pub fn connect(self: &Arc<Self>, handle: Arc<dyn Handle>, events: mpsc::Receiver<Event>) {
         *lock(&self.handle) = Some(handle);
-        let follower = tokio::spawn(Arc::clone(self).follow(events));
+        let (pauses, asked) = mpsc::unbounded_channel();
+        *lock(&self.pauses) = Some(pauses);
+        let follower = tokio::spawn(Arc::clone(self).follow(events, asked));
         *lock(&self.follower) = Some(follower);
     }
 
@@ -672,6 +680,11 @@ impl Live {
             self.note(message, ReceiptState::Pending).await?;
         }
         let (prompt, rows) = together(messages);
+        // A quick answer must not come before the messages in the conversation.
+        let _quiet = self.quiet().await;
+        if !self.runs(turn).await {
+            return Ok(false);
+        }
         let taken = handle.steer(turn, &prompt).await?;
         if taken {
             for message in messages {
@@ -686,6 +699,15 @@ impl Live {
             state.publish_agent();
         }
         Ok(taken)
+    }
+
+    /// Takes over what the provider has said so far, and nothing more until the result is dropped.
+    async fn quiet(&self) -> Option<oneshot::Receiver<()>> {
+        let (waits, quiet) = oneshot::channel();
+        let asked = lock(&self.pauses).as_ref()?.send(waits);
+        asked.ok()?;
+        // It fails if the conversation closes.
+        quiet.await.ok()
     }
 
     /// Remembers how far a message came, if its client can ask for it again.
@@ -1064,13 +1086,30 @@ impl Live {
     }
 
     /// Takes over what the provider sends until its conversation closes.
-    pub async fn follow(self: Arc<Self>, mut events: mpsc::Receiver<Event>) {
+    async fn follow(
+        self: Arc<Self>,
+        mut events: mpsc::Receiver<Event>,
+        mut pauses: mpsc::UnboundedReceiver<Pause>,
+    ) {
+        // What came during a pause.
+        let mut held = VecDeque::new();
         loop {
             let due = self.state.lock().await.grouping.due();
             let event = tokio::select! {
-                event = events.recv() => event,
+                biased;
                 () = wait_until(due) => {
                     self.state.lock().await.flush();
+                    continue;
+                }
+                event = async {
+                    match held.pop_front() {
+                        Some(event) => event,
+                        None => events.recv().await,
+                    }
+                } => event,
+                Some(pause) = pauses.recv() => {
+                    self.state.lock().await.flush();
+                    hold(pause, &mut events, &mut held).await;
                     continue;
                 }
             };
@@ -1228,6 +1267,26 @@ impl Live {
         }
         state.end(turn, outcome);
         self.changed.send_replace(());
+    }
+}
+
+/// Takes the events without looking at them, so that the provider never has to wait. The last one
+/// is `None` if the conversation closed.
+async fn hold(
+    pause: Pause,
+    events: &mut mpsc::Receiver<Event>,
+    held: &mut VecDeque<Option<Event>>,
+) {
+    let (mut goes_on, quiet) = oneshot::channel();
+    if pause.send(quiet).is_err() {
+        return;
+    }
+    loop {
+        let closed = matches!(held.back(), Some(None));
+        tokio::select! {
+            () = goes_on.closed() => return,
+            event = events.recv(), if !closed => held.push_back(event),
+        }
     }
 }
 

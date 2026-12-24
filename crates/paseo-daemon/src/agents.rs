@@ -988,10 +988,32 @@ mod tests {
 
         fn steer<'a>(
             &'a self,
-            _: &'a str,
+            turn: &'a str,
             prompt: &'a Prompt,
         ) -> BoxFuture<'a, Result<bool, ProviderError>> {
-            Box::pin(async move { Ok(!prompt.text().contains("not now")) })
+            Box::pin(async move {
+                let text = prompt.text();
+                if text == "quick" {
+                    let sender = self.0.lock().unwrap().clone().unwrap();
+                    // More than fit in the channel, so somebody has to take them meanwhile.
+                    for number in 0..200 {
+                        let item = Item::AssistantMessage {
+                            text: format!("{number} "),
+                            message_id: None,
+                        };
+                        let (turn, what) = (turn.into(), What::Item(item));
+                        sender.send(Event { turn, what }).await.unwrap();
+                    }
+                    let what = What::Ended(Outcome::Completed {
+                        usage: None,
+                        metrics: vec![],
+                    });
+                    let turn = turn.into();
+                    sender.send(Event { turn, what }).await.unwrap();
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                Ok(!text.contains("not now"))
+            })
         }
 
         fn interrupt<'a>(&'a self, turn: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
@@ -1507,6 +1529,19 @@ mod tests {
                     b\n\n<paseo-message kind=\"user-message\" message-id=\"b\" length=\"1\"/>";
         let want = ["> work", "> c", "c", "> a", "> b", both];
         assert_eq!(texts(&agents, &id).await, want);
+    }
+
+    #[tokio::test]
+    async fn a_quick_answer_comes_after_the_message_that_joined() {
+        let agents = agents().await;
+        let id = create(&agents, "q", "fake").await.unwrap().id;
+        agents.send(&id, "work", None, When::Now).await.unwrap();
+        agents.send(&id, "quick", None, When::Now).await.unwrap();
+        let limit = Some(Duration::from_secs(5));
+        let finish = agents.finish(&id, limit).await.unwrap();
+        assert!(!finish.timed_out);
+        let all: String = (0..200).map(|number| format!("{number} ")).collect();
+        assert_eq!(texts(&agents, &id).await, ["> work", "> quick", &*all]);
     }
 
     #[tokio::test]
