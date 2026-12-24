@@ -665,13 +665,13 @@ pub(super) mod tests {
     use super::super::outbox::{Inbox, Outgoing};
     use super::super::provider_requests::Form;
     use super::super::workspace_requests::remove_project;
-    use super::super::{Creations, ServerIdentity};
+    use super::super::{Creations, ServerIdentity, settings};
     use super::*;
     use crate::adapters::files::TestFolder;
     use crate::adapters::mock::Mock;
     use crate::adapters::storage::Storage;
     use crate::agents::{Agents, When};
-    use crate::config::Password;
+    use crate::config::{ForClients, Password};
     use crate::lifecycle::Stopping;
     use crate::passwords::Passwords;
     use crate::providers::Provider;
@@ -702,6 +702,7 @@ pub(super) mod tests {
             },
             passwords: Passwords::new(Password::None).unwrap(),
             origins: Vec::new(),
+            settings: settings::for_clients(ForClients::default(), &[]).unwrap(),
             workspaces: workspaces.unwrap(),
             agents: agents.await.unwrap(),
             creations: Creations::new(folder.0.join("creations")),

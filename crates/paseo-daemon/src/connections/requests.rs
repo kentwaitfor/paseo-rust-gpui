@@ -16,7 +16,7 @@ use super::outbox::Outbox;
 use super::server_info::{self, PASEO_VERSION, session, status};
 use super::{
     Daemon, agent_requests, change_requests, describe, file_requests, import_requests,
-    keeping_requests, provider_requests, workspace_requests,
+    keeping_requests, provider_requests, settings, workspace_requests,
 };
 use crate::agents::AgentError;
 use crate::lifecycle::Notice;
@@ -43,6 +43,17 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
         }
         Request::ListCommandsRequest(request) => {
             Ok(provider_requests::commands(daemon, *request).await)
+        }
+        Request::GetDaemonConfigRequest(request) => Ok(settings::get(daemon, *request)),
+        Request::SetDaemonConfigRequest(_) => Err("change its settings"),
+        Request::UsageListReportsRequest(request) => Ok(settings::usage(*request)),
+        Request::ProviderUsageListRequest(_) => {
+            let failed = failed(
+                text,
+                "provider_usage_list_failed",
+                settings::NO_USAGE.into(),
+            );
+            return outbox.frame(failed).await;
         }
         Request::FetchRecentProviderSessionsRequest(request) => {
             match import_requests::earlier(daemon, *request).await {

@@ -18,6 +18,7 @@ mod provider_requests;
 mod receiving;
 mod requests;
 mod server_info;
+pub mod settings;
 mod workspace_requests;
 
 use std::collections::HashMap;
@@ -33,7 +34,8 @@ use axum::routing::{any, get};
 use axum::{Extension, Router};
 use futures_util::future::BoxFuture;
 use paseo_protocol::{
-    ClientFrame, DaemonFrame, DecodeError, SessionInboundMessage, WSPongMessage, decode, encode,
+    ClientFrame, DaemonFrame, DecodeError, MutableDaemonConfig, SessionInboundMessage,
+    WSPongMessage, decode, encode,
 };
 use tokio::sync::watch;
 
@@ -59,6 +61,8 @@ pub struct Daemon {
     pub passwords: Passwords,
     /// Web pages that may use this daemon, besides its own. `*` stands for all.
     pub origins: Vec<String>,
+    /// What clients see of the settings.
+    pub settings: MutableDaemonConfig,
     pub workspaces: Directory,
     pub agents: Agents,
     pub creations: Creations,
