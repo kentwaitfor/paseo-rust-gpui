@@ -83,6 +83,13 @@ fn is_true<'de, D: serde::Deserializer<'de>>(flag: D) -> Result<bool, D::Error> 
 }
 
 impl Pending {
+    /// Whether one of the agent's helpers asks, and not the agent itself.
+    pub fn is_from_other(&self, thread: &str) -> bool {
+        let metadata = self.request.metadata.as_ref();
+        let asks = metadata.and_then(|metadata| metadata.get("threadId")?.as_str());
+        asks.is_some_and(|asks| asks != thread)
+    }
+
     pub fn command(id: Value, params: &Value, cwd: &str) -> Option<Self> {
         let item = text(&params["itemId"])?;
         let command = text(&params["command"]);

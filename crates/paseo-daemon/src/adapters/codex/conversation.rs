@@ -281,6 +281,8 @@ impl Conversation {
     fn turn_ended(&mut self, ended: &Value) -> Vec<Event> {
         let failed = ended["status"] == "failed";
         let outcome = if failed {
+            // The daemon withdraws all questions of a failed turn.
+            self.pending.clear();
             let error = &ended["error"];
             let kind = &error["codexErrorInfo"];
             let only = |kinds: &serde_json::Map<String, Value>| match kinds.keys().next() {
@@ -319,7 +321,10 @@ impl Conversation {
             return vec![];
         };
         let mut out = vec![];
-        for pending in self.pending.drain(..) {
+        // A helper can work on after the turn, and then its questions stay.
+        let ends_all = !matches!(outcome, Outcome::Completed { .. });
+        let own = |pending: &mut Pending| ends_all || !pending.is_from_other(&self.thread);
+        for pending in self.pending.extract_if(.., own) {
             out.push(pending.answered(Answer::too_late("Interrupted")));
         }
         self.subagents.turn_ended();
@@ -340,12 +345,15 @@ impl Conversation {
 
     /// The server waits for an answer.
     pub fn request(&mut self, id: Value, method: &str, params: &Value) -> (Vec<Event>, Response) {
-        let Some(turn) = &self.turn else {
+        let of_helper = params["threadId"]
+            .as_str()
+            .is_some_and(|id| id != self.thread);
+        if self.turn.is_none() && !of_helper {
             return (vec![], Response::Refusal);
-        };
-        let turn_id = turn.id.clone();
+        }
+        let turn_id = self.current().to_owned();
         let detail = params["itemId"].as_str().and_then(|item| {
-            let own = turn.details.get(item);
+            let own = self.turn.as_ref().and_then(|turn| turn.details.get(item));
             own.or_else(|| self.subagents.detail(item))
         });
         let pending = match method {
@@ -795,5 +803,34 @@ mod tests {
         };
         assert!(items[0].completed && !items[1].completed);
         assert_eq!(items[1].status.as_deref(), Some("in_progress"));
+    }
+
+    #[test]
+    fn a_helpers_question_outlives_the_turn() {
+        let mut codex = conversation();
+        let params = json!({
+            "threadId": "helper", "turnId": "h1", "itemId": "x", "command": "ls",
+        });
+        let method = "item/commandExecution/requestApproval";
+        codex.request(json!(1), method, &params);
+        finish(&mut codex, json!({ "id": "n1", "status": "completed" }));
+        assert_eq!(codex.waiting(), ["permission-x"]);
+        // One that it asks without a turn of the agent counts too.
+        let mut later = params.clone();
+        later["itemId"] = "y".into();
+        assert_eq!(codex.request(json!(2), method, &later).1, Response::Later);
+        assert!(
+            codex
+                .answer("permission-y", &Answer::too_late("No"))
+                .is_some()
+        );
+        later["threadId"] = "thread".into();
+        assert_eq!(codex.request(json!(3), method, &later).1, Response::Refusal);
+
+        codex.begin("t2");
+        let native = json!({ "threadId": "thread", "turn": { "id": "n2" } });
+        codex.notice("turn/started", &native);
+        finish(&mut codex, json!({ "id": "n2", "status": "interrupted" }));
+        assert!(codex.waiting().is_empty());
     }
 }

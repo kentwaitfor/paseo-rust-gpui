@@ -1663,18 +1663,19 @@ impl State {
             return;
         }
         let too_late = match &outcome {
+            // What still waits is from a helper that works on.
             Outcome::Completed { .. } => None,
             Outcome::Failed { .. } => Some("Turn failed"),
             Outcome::Canceled { .. } => Some("Interrupted"),
         };
-        let withdrawn = self.agent.withdraw_requests();
-        for (request, why) in withdrawn.into_iter().zip(std::iter::repeat(too_late)) {
-            let Some(why) = why else { continue };
-            let news = News::Answered {
-                request: request.id,
-                answer: Answer::too_late(why),
-            };
-            self.publish_news(Some(turn), at.clone(), news);
+        if let Some(why) = too_late {
+            for request in self.agent.withdraw_requests() {
+                let news = News::Answered {
+                    request: request.id,
+                    answer: Answer::too_late(why),
+                };
+                self.publish_news(Some(turn), at.clone(), news);
+            }
         }
         let mut metrics = vec![];
         match &outcome {
