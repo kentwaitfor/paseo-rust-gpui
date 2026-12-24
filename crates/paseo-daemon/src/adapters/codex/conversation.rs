@@ -241,19 +241,22 @@ impl Conversation {
 
     fn turn_started(&mut self, started: &Value) -> Vec<Event> {
         let native = started["id"].as_str();
-        let Some(turn) = &mut self.turn else {
+        if native.is_none() || self.over.as_ref().is_some_and(|over| over.is(native)) {
             return vec![];
-        };
-        let known = turn.native.as_deref();
-        if native.is_none()
-            || self.over.as_ref().is_some_and(|over| over.is(native))
-            || known.is_some_and(|k| Some(k) != native)
-        {
+        }
+        // Codex can go on by itself, for example towards a goal.
+        let began = self.turn.is_none().then_some(What::Began);
+        let turn = self.turn.get_or_insert_with(|| Turn {
+            id: Uuid::new_v4().to_string(),
+            ..Turn::default()
+        });
+        if turn.native.is_some() && !turn.is(native) {
             return vec![];
         }
         turn.native = native.map(str::to_owned);
         let id = turn.id.clone();
-        events(&id, self.unsaved.take().map(What::Saved))
+        let saved = self.unsaved.take().map(What::Saved);
+        events(&id, began.into_iter().chain(saved))
     }
 
     fn turn_ended(&mut self, ended: &Value) -> Vec<Event> {
@@ -612,6 +615,29 @@ mod tests {
             "type": "commandExecution", "id": "c", "command": "/bin/zsh -lc ls", "cwd": "/work",
             "status": "inProgress", "processId": "77",
         } })
+    }
+
+    #[test]
+    fn a_turn_that_codex_starts_by_itself_is_told_from_start_to_end() {
+        let mut codex = conversation();
+        let first = json!({ "id": "n1", "status": "completed" });
+        finish(&mut codex, first.clone());
+        let started = |id: &str| json!({ "threadId": "thread", "turn": { "id": id } });
+        // Heard again after its end, the first turn does not come back.
+        assert_eq!(codex.notice("turn/started", &started("n1")), vec![]);
+
+        let began = codex.notice("turn/started", &started("n2"));
+        let [Event { turn, what }] = &began[..] else {
+            panic!("{began:?}");
+        };
+        assert_eq!(*what, What::Began);
+        assert_eq!(codex.native_turn(turn).as_deref(), Some("n2"));
+        let ended = json!({ "threadId": "thread", "turn": { "id": "n2", "status": "completed" } });
+        let ended = codex.notice("turn/completed", &ended);
+        assert!(
+            matches!(&ended[..], [Event { turn: same, what: What::Ended(_) }] if same == turn),
+            "{ended:?}"
+        );
     }
 
     fn ask(conversation: &mut Conversation) -> String {
