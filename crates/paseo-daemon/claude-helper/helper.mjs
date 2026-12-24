@@ -147,8 +147,12 @@ const commands = {
     if (!waiting) throw new Error("That permission request is no longer waiting");
     waiting.answer(reply);
   },
-  interrupt() {
+  async interrupt({ unread }) {
     for (const { cancel } of requests.values()) cancel();
+    // The SDK has this, but does not list it among its types. Claude may have read one meanwhile.
+    for (const uuid of unread) {
+      await conversation.cancelAsyncMessage?.(uuid)?.catch((error) => console.error(describe(error)));
+    }
     return conversation.interrupt();
   },
   stop_task: ({ task }) => conversation.stopTask(task),

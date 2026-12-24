@@ -674,10 +674,14 @@ impl Talk {
 
     /// Makes Claude stop. Its turn already counts as over.
     async fn halt(&self, _lane: OwnedMutexGuard<()>) {
-        let Some(helper) = self.state.lock().await.helper.clone() else {
+        let (helper, unread) = {
+            let mut state = self.state.lock().await;
+            (state.helper.clone(), state.conversation.taken_back())
+        };
+        let Some(helper) = helper else {
             return;
         };
-        if helper.interrupt().await {
+        if helper.interrupt(&unread).await {
             return;
         }
         // Claude would still begin a message that the user took back.

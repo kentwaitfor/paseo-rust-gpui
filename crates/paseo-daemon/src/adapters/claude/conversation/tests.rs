@@ -221,6 +221,18 @@ fn a_message_answers_the_requests_that_wait() {
 }
 
 #[test]
+fn a_stop_takes_back_only_what_claude_has_not_read() {
+    let mut conversation = running();
+    conversation.steer("read".into());
+    conversation.steer("unread".into());
+    let read = json!({ "type": "command_lifecycle", "command_uuid": "read", "state": "started" });
+    conversation.message(&read);
+    assert!(conversation.cancel("a").is_some());
+    assert_eq!(conversation.taken_back(), ["unread"]);
+    assert_eq!(conversation.taken_back(), [""; 0]);
+}
+
+#[test]
 fn an_approved_plan_changes_the_mode() {
     let mut conversation = running();
     let status = |mode: &str| {

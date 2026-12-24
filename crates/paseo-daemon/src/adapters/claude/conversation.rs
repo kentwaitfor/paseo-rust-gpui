@@ -88,6 +88,8 @@ pub struct Conversation {
     waiting: IndexMap<String, Request>,
     /// Messages for the running turn that Claude has not read.
     unread: HashSet<String>,
+    /// Messages of a stopped turn that Claude has not read and must not begin.
+    taken_back: Vec<String>,
     seen: HashSet<String>,
     subagents: Subagents,
     going: Going,
@@ -135,6 +137,7 @@ impl Conversation {
             meter: Meter::default(),
             waiting: IndexMap::new(),
             unread: HashSet::new(),
+            taken_back: vec![],
             seen: HashSet::new(),
             subagents: Subagents::new(start.subagents),
             going: Going::default(),
@@ -224,7 +227,7 @@ impl Conversation {
             .filter(|current| current.id == turn)?
             .asked;
         self.interrupted = self.working;
-        self.unread.clear();
+        self.taken_back.extend(self.unread.drain());
         if !asked {
             let mut events = self.stop_calls();
             events.extend(self.complete_unasked());
@@ -234,6 +237,11 @@ impl Conversation {
         let reason = INTERRUPTED.into();
         self.give_up(Outcome::Canceled { reason }, &mut events);
         Some(events)
+    }
+
+    /// The messages that go with the turns that were stopped since the last time.
+    pub fn taken_back(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.taken_back)
     }
 
     fn withdraw_all(&mut self) -> Vec<Event> {
@@ -354,6 +362,7 @@ impl Conversation {
         self.interrupted = false;
         self.announced = None;
         self.unread.clear();
+        self.taken_back.clear();
         // The next program counts from the start.
         self.meter = Meter::default();
         if !self.begun {
