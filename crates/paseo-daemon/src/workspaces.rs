@@ -28,6 +28,8 @@ pub struct Directory {
     server_id: String,
     user_home: PathBuf,
     repositories: Arc<Repositories>,
+    /// The workspaces that are being put away, by id, and since when.
+    archiving: StdMutex<HashMap<String, String>>,
 }
 
 /// What the repository of each workspace, by id, looked like when it was last read.
@@ -59,6 +61,10 @@ pub struct Entry {
     pub project: Option<Project>,
     /// Only for repositories that were read since the daemon started.
     pub git: Option<git::State>,
+    /// Neither it nor its project is archived or gone.
+    pub active: bool,
+    /// Since when it is being put away.
+    pub archiving_at: Option<String>,
 }
 
 impl Repositories {
@@ -119,6 +125,7 @@ impl Directory {
                 seen: StdMutex::default(),
                 updates,
             }),
+            archiving: StdMutex::default(),
         })
     }
 
@@ -189,17 +196,86 @@ impl Directory {
                 ..self.around()
             },
         )?;
-        if next != *known {
-            // The lock is held while saving, so that saves cannot overtake each other.
-            tokio::task::block_in_place(|| self.registry.save(&next))?;
-            *known = next;
-        }
+        let projects = changed_projects(&known, &next);
+        self.save(&mut known, next)?;
         let entry = self.entry(&known, &id).ok_or(OpenError::NotFound(path))?;
         drop(known);
         self.repositories.read(&entry.workspace).await;
-        self.repositories.updates.publish(Update::Workspace(id));
+        let updates = &self.repositories.updates;
+        for project in projects {
+            updates.publish(Update::Project(project));
+        }
+        updates.publish(Update::Workspace(id));
         // The answer has only what is saved, like Paseo's. Lists and updates have the rest.
         Ok(Entry { git: None, ..entry })
+    }
+
+    /// Saves what is known if it changed. The lock is held meanwhile, so that saves cannot overtake
+    /// each other.
+    fn save(&self, known: &mut Workspaces, next: Workspaces) -> io::Result<()> {
+        if next != *known {
+            tokio::task::block_in_place(|| self.registry.save(&next))?;
+            *known = next;
+        }
+        Ok(())
+    }
+
+    /// Puts a workspace away. Its folder stays as it is.
+    pub async fn archive(&self, id: &str, at: &str) -> io::Result<()> {
+        let mut known = self.known.lock().await;
+        let mut next = known.clone();
+        if next.archive(id, at) {
+            self.save(&mut known, next)?;
+            drop(known);
+            self.publish(Update::Workspace(id.into()));
+        }
+        Ok(())
+    }
+
+    /// Shows to clients that these workspaces are being put away, since `at`, or no longer.
+    pub fn show_archiving(&self, ids: &[String], at: Option<&str>) {
+        {
+            // Every change is a single step, so the map is whole after a panic.
+            let archiving = self.archiving.lock();
+            let mut archiving = archiving.unwrap_or_else(PoisonError::into_inner);
+            for id in ids {
+                match at {
+                    Some(at) => archiving.insert(id.clone(), at.into()),
+                    None => archiving.remove(id),
+                };
+            }
+        }
+        for id in ids {
+            self.publish(Update::Workspace(id.clone()));
+        }
+    }
+
+    /// The active workspaces of a project, in the order in which they can be put away.
+    pub async fn of_project(&self, id: &str) -> Vec<Workspace> {
+        let known = self.known.lock().await;
+        known.of_project(id).into_iter().cloned().collect()
+    }
+
+    /// Forgets a project. `workspaces` were in it, and clients hear that they are gone with it.
+    pub async fn remove_project(&self, id: &str, workspaces: Vec<String>) -> io::Result<()> {
+        let mut known = self.known.lock().await;
+        let mut next = known.clone();
+        next.remove_project(id);
+        let was_known = next != *known;
+        self.save(&mut known, next)?;
+        drop(known);
+        if was_known {
+            self.publish(Update::Project(id.into()));
+        }
+        self.publish(Update::ProjectRemoved {
+            project: id.into(),
+            workspaces,
+        });
+        Ok(())
+    }
+
+    fn publish(&self, update: Update) {
+        self.repositories.updates.publish(update);
     }
 
     fn around(&self) -> Surroundings<'_> {
@@ -245,10 +321,7 @@ impl Directory {
             };
             next.place(&folder, since, until, &self.around());
         }
-        if next != *known {
-            tokio::task::block_in_place(|| self.registry.save(&next))?;
-            *known = next;
-        }
+        self.save(&mut known, next)?;
         Ok(())
     }
 
@@ -299,6 +372,24 @@ impl Directory {
             .collect()
     }
 
+    /// A project that is not archived.
+    pub async fn project(&self, id: &str) -> Option<Project> {
+        let known = self.known.lock().await;
+        let project = known.project(id);
+        project.filter(|one| one.archived_at.is_none()).cloned()
+    }
+
+    /// The projects that have no workspace which passes the filter's rule about the background.
+    pub async fn empty_projects(&self, filter: &Filter) -> Vec<Project> {
+        let known = self.known.lock().await;
+        let empty = known.empty_projects(filter.background).into_iter();
+        let wanted = filter.project.as_deref();
+        empty
+            .filter(|project| wanted.is_none_or(|id| id == project.project_id))
+            .cloned()
+            .collect()
+    }
+
     /// A workspace with its project.
     pub async fn find(&self, id: &str) -> Option<Entry> {
         self.entry(&*self.known.lock().await, id)
@@ -330,6 +421,12 @@ impl Directory {
             workspace: workspace.clone(),
             project: project.and_then(|id| known.project(id)).cloned(),
             git: self.repositories.seen().get(id).cloned(),
+            active: known.is_active(workspace),
+            archiving_at: {
+                let archiving = self.archiving.lock();
+                let archiving = archiving.unwrap_or_else(PoisonError::into_inner);
+                archiving.get(id).cloned()
+            },
         })
     }
 
@@ -354,6 +451,13 @@ impl Directory {
         }
         plain.to_string_lossy().into_owned()
     }
+}
+
+/// The ids of projects that are new or not as before.
+fn changed_projects(known: &Workspaces, next: &Workspaces) -> Vec<String> {
+    let changed = next.projects.iter();
+    let changed = changed.filter(|one| known.project(&one.project_id) != Some(one));
+    changed.map(|one| one.project_id.clone()).collect()
 }
 
 fn placed(known: &Workspaces) -> impl Iterator<Item = &str> {

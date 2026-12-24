@@ -19,6 +19,8 @@ pub fn workspace(entry: Entry) -> CreationSnapshotWorkspace {
         workspace,
         project,
         git,
+        archiving_at,
+        ..
     } = entry;
     let name = match (
         &workspace.title,
@@ -64,7 +66,7 @@ pub fn workspace(entry: Entry) -> CreationSnapshotWorkspace {
         metadata: Some(workspace.metadata.into_iter().collect()),
         internal: None,
         background: Some(workspace.background),
-        archiving_at: Some(None),
+        archiving_at: Some(archiving_at),
         status: CreationSnapshotWorkspaceStatus::Done,
         waiting_on: None,
         heartbeat_count: None,

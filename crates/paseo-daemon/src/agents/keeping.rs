@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use futures_util::future::join_all;
 use paseo_core::agents::{Agent, is_full_id, named, patch};
 use serde_json::{Map, Value};
 
@@ -84,12 +85,28 @@ impl Agents {
     /// Ends an agent's work and puts it away, with the agents that only work for it. Returns
     /// since when it is away.
     pub async fn archive(&self, id: &str) -> Result<String, AgentError> {
+        self.archive_at(id, &now()).await
+    }
+
+    /// Archives everything that works in a workspace, hidden agents too.
+    pub async fn archive_all(&self, workspace: &str, at: &str) {
+        let agents = self.all(true).await.into_iter();
+        let here = agents.filter(|agent| {
+            agent.archived_at.is_none() && agent.workspace_id.as_deref() == Some(workspace)
+        });
+        let archived = here.map(|agent| async move { self.archive_at(&agent.id, at).await });
+        for error in join_all(archived).await.into_iter().filter_map(Result::err) {
+            tracing::warn!(%error, workspace, "an agent was not archived with its workspace");
+        }
+    }
+
+    async fn archive_at(&self, id: &str, at: &str) -> Result<String, AgentError> {
         let found = self.live.read().await.get(id).cloned();
         let live = found.ok_or_else(|| match is_full_id(id) {
             true => AgentError::UnknownAgent(id.into()),
             false => AgentError::NoId,
         })?;
-        let at = live.archive(&now()).await;
+        let at = live.archive(at).await;
         let mut parents = vec![live.state.lock().await.agent.clone()];
         while let Some(parent) = parents.pop() {
             for (helper, live) in self.helpers(&parent).await {

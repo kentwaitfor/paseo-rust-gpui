@@ -1,0 +1,272 @@
+//! Answers to requests that put workspaces away, remove projects, and mark what happened in a
+//! workspace as seen.
+
+use indexmap::IndexMap;
+use paseo_core::agents::Reason;
+use paseo_core::workspaces::Workspace;
+use paseo_protocol::{
+    ArchiveWorkspaceRequest, ArchiveWorkspaceResponseMessage,
+    ArchiveWorkspaceResponseMessagePayload, ProjectRemoveBlockedWorkspace, ProjectRemoveRequest,
+    ProjectRemoveResponse, ProjectRemoveResponsePayload, SessionOutboundMessage as Answer,
+    WorkspaceArchiveInspectRequest, WorkspaceArchiveInspectResponse,
+    WorkspaceArchiveInspectResponsePayload, WorkspaceArchiveInspectResponsePayloadResultsItem,
+    WorkspaceArchiveWarning, WorkspaceArchiveWarningParamsValue, WorkspaceClearAttentionRequest,
+    WorkspaceClearAttentionRequestWorkspaceId as Asked, WorkspaceClearAttentionResponse,
+    WorkspaceClearAttentionResponsePayload, WorkspaceClearAttentionResponsePayloadResultsItem,
+    WorkspaceClearAttentionResponsePayloadWorkspaceId as Answered,
+};
+
+use super::Daemon;
+use super::outbox::Outbox;
+use crate::agents::now;
+
+#[derive(Debug, thiserror::Error)]
+enum ArchiveError {
+    #[error("Workspace not found: {0}")]
+    Unknown(String),
+    #[error("Workspace is already archived")]
+    Away,
+    /// Paseo deletes such a folder with its workspace.
+    #[error("This daemon cannot delete a folder that Paseo made yet: {0}")]
+    MadeByPaseo(String),
+    #[error("{0}")]
+    Save(#[from] std::io::Error),
+}
+
+pub async fn archive(daemon: &Daemon, request: ArchiveWorkspaceRequest, outbox: &Outbox) -> Answer {
+    let id = request.workspace_id;
+    let mut warnings = vec![];
+    if outbox.form.warnings && request.force != Some(true) {
+        warnings = warnings_for(daemon, &id).await;
+    }
+    let archived = match summary(&warnings) {
+        Some(blocked) => Err(blocked),
+        None => put_away(daemon, &id).await.map_err(|error| {
+            tracing::error!(%error, workspace = id, "a workspace was not archived");
+            error.to_string()
+        }),
+    };
+    let (archived_at, error) = match archived {
+        Ok(at) => (Some(at), None),
+        Err(error) => (None, Some(error)),
+    };
+    let payload = ArchiveWorkspaceResponseMessagePayload {
+        request_id: request.request_id,
+        workspace_id: id,
+        removed_directory: archived_at.is_some().then_some(false),
+        archived_at,
+        error,
+        directory_left_behind: None,
+        canceled: None,
+        warnings: Some(warnings).filter(|warnings| !warnings.is_empty()),
+    };
+    Answer::ArchiveWorkspaceResponse(Box::new(ArchiveWorkspaceResponseMessage {
+        r#type: Default::default(),
+        payload,
+    }))
+}
+
+/// Archives a workspace and everything that works in it. Returns since when it is away.
+async fn put_away(daemon: &Daemon, id: &str) -> Result<String, ArchiveError> {
+    let entry = daemon.workspaces.find(id).await;
+    let entry = entry.ok_or_else(|| ArchiveError::Unknown(id.into()))?;
+    if let Some(at) = entry.workspace.archived_at {
+        return Ok(at);
+    }
+    can_go(&entry.workspace)?;
+    let at = now();
+    let ids = [id.to_owned()];
+    daemon.workspaces.show_archiving(&ids, Some(&at));
+    daemon.agents.archive_all(id, &at).await;
+    let saved = daemon.workspaces.archive(id, &at).await;
+    daemon.workspaces.show_archiving(&ids, None);
+    saved?;
+    Ok(at)
+}
+
+fn can_go(workspace: &Workspace) -> Result<(), ArchiveError> {
+    if workspace.is_paseo_owned_worktree || workspace.is_paseo_owned_directory {
+        return Err(ArchiveError::MadeByPaseo(workspace.cwd.clone()));
+    }
+    Ok(())
+}
+
+/// What the user should know before a workspace is archived.
+async fn warnings_for(daemon: &Daemon, id: &str) -> Vec<WorkspaceArchiveWarning> {
+    let agents = daemon.agents.all(false).await.into_iter();
+    let here = agents.filter(|agent| agent.workspace_id.as_deref() == Some(id));
+    let running = here.filter(|agent| agent.works()).count();
+    let count = u32::try_from(running).unwrap_or(u32::MAX);
+    let message = match count {
+        0 => return vec![],
+        1 => "1 agent is still running and will be stopped.".into(),
+        _ => format!("{count} agents are still running and will be stopped."),
+    };
+    let count = WorkspaceArchiveWarningParamsValue::Number(f64::from(count).into());
+    vec![WorkspaceArchiveWarning {
+        message,
+        code: Some("agents.running".into()),
+        params: Some(IndexMap::from([("count".into(), count)])),
+        plugin: None,
+    }]
+}
+
+/// One line for a client that shows only that. `None` if there is nothing to warn about.
+fn summary(warnings: &[WorkspaceArchiveWarning]) -> Option<String> {
+    let (first, more) = warnings.split_first()?;
+    let first = &first.message;
+    Some(match more.len() {
+        0 => first.clone(),
+        1 => format!("{first} (+1 more warning)"),
+        more => format!("{first} (+{more} more warnings)"),
+    })
+}
+
+pub async fn inspect(daemon: &Daemon, request: WorkspaceArchiveInspectRequest) -> Answer {
+    let mut results = vec![];
+    for id in request.workspace_ids {
+        let error = match daemon.workspaces.find(&id).await {
+            None => Some(ArchiveError::Unknown(id.clone())),
+            Some(entry) if !entry.active => Some(ArchiveError::Away),
+            Some(entry) => can_go(&entry.workspace).err(),
+        };
+        let warnings = match error {
+            None => warnings_for(daemon, &id).await,
+            Some(_) => vec![],
+        };
+        results.push(WorkspaceArchiveInspectResponsePayloadResultsItem {
+            workspace_id: id,
+            warnings,
+            error: error.map(|error| error.to_string()),
+        });
+    }
+    Answer::WorkspaceArchiveInspectResponse(Box::new(WorkspaceArchiveInspectResponse {
+        r#type: Default::default(),
+        payload: WorkspaceArchiveInspectResponsePayload {
+            request_id: request.request_id,
+            results,
+            error: None,
+        },
+    }))
+}
+
+pub async fn remove_project(
+    daemon: &Daemon,
+    request: ProjectRemoveRequest,
+    outbox: &Outbox,
+) -> Answer {
+    let id = request.project_id;
+    let workspaces = daemon.workspaces.of_project(&id).await;
+    let mut blocked = vec![];
+    if outbox.form.warnings && request.force != Some(true) {
+        for workspace in &workspaces {
+            let warnings = warnings_for(daemon, &workspace.workspace_id).await;
+            if !warnings.is_empty() {
+                blocked.push(ProjectRemoveBlockedWorkspace {
+                    workspace_id: workspace.workspace_id.clone(),
+                    warnings,
+                });
+            }
+        }
+    }
+    let all = blocked.iter().flat_map(|one| one.warnings.clone());
+    let mut removed = vec![];
+    let error = match summary(&all.collect::<Vec<_>>()) {
+        Some(blocked) => Some(blocked),
+        None => {
+            let error = clear(daemon, &id, &workspaces, &mut removed).await.err();
+            if let Some(error) = &error {
+                tracing::error!(%error, project = id, "a project was not removed");
+                let error = format!("Failed to remove project: {error}");
+                outbox.log(&error).await;
+            }
+            error.map(|error| error.to_string())
+        }
+    };
+    let payload = ProjectRemoveResponsePayload {
+        request_id: request.request_id,
+        project_id: id,
+        accepted: error.is_none(),
+        removed_workspace_ids: Some(removed),
+        error,
+        blocked: Some(blocked).filter(|blocked| !blocked.is_empty()),
+    };
+    Answer::ProjectRemoveResponse(Box::new(ProjectRemoveResponse {
+        r#type: Default::default(),
+        payload,
+    }))
+}
+
+/// Puts the workspaces of a project away, and then forgets it. `removed` has those that are away,
+/// also after an error.
+async fn clear(
+    daemon: &Daemon,
+    id: &str,
+    workspaces: &[Workspace],
+    removed: &mut Vec<String>,
+) -> Result<(), ArchiveError> {
+    // Nothing is touched if a part of it cannot be done.
+    workspaces.iter().try_for_each(can_go)?;
+    for workspace in workspaces {
+        put_away(daemon, &workspace.workspace_id).await?;
+        removed.push(workspace.workspace_id.clone());
+    }
+    let removed = removed.clone();
+    Ok(daemon.workspaces.remove_project(id, removed).await?)
+}
+
+/// The user has seen what the agents of these workspaces did. Open questions stay.
+pub async fn seen(daemon: &Daemon, request: WorkspaceClearAttentionRequest) -> Answer {
+    let (ids, workspace_id) = match request.workspace_id {
+        Asked::Text(id) => (vec![id.clone()], Answered::Text(id)),
+        Asked::List(ids) => (ids.clone(), Answered::List(ids)),
+    };
+    let mut results = vec![];
+    for id in ids {
+        let cleared = see(daemon, &id).await;
+        let (cleared_agent_ids, error) = match cleared {
+            Ok(agents) => (agents, None),
+            Err(error) => (vec![], Some(error)),
+        };
+        results.push(WorkspaceClearAttentionResponsePayloadResultsItem {
+            workspace_id: id,
+            cleared_agent_ids,
+            success: error.is_none(),
+            error,
+        });
+    }
+    let errors: Vec<_> = results.iter().filter_map(|one| one.error.clone()).collect();
+    let cleared = results.iter().flat_map(|one| one.cleared_agent_ids.clone());
+    let payload = WorkspaceClearAttentionResponsePayload {
+        request_id: request.request_id,
+        workspace_id,
+        cleared_agent_ids: cleared.collect(),
+        success: errors.is_empty(),
+        error: (!errors.is_empty()).then(|| errors.join("; ")),
+        results,
+    };
+    Answer::WorkspaceClearAttentionResponse(Box::new(WorkspaceClearAttentionResponse {
+        r#type: Default::default(),
+        payload,
+    }))
+}
+
+async fn see(daemon: &Daemon, workspace: &str) -> Result<Vec<String>, String> {
+    let entry = daemon.workspaces.find(workspace).await;
+    if entry.is_none_or(|entry| entry.workspace.archived_at.is_some()) {
+        return Err(ArchiveError::Unknown(workspace.into()).to_string());
+    }
+    let agents = daemon.agents.all(false).await.into_iter();
+    let here = agents.filter(|agent| {
+        agent.workspace_id.as_deref() == Some(workspace)
+            && agent.archived_at.is_none()
+            && agent
+                .attention()
+                .is_some_and(|one| one.reason != Reason::Permission)
+            && agent.requests().is_empty()
+    });
+    let here: Vec<_> = here.map(|agent| agent.id).collect();
+    let seen = daemon.agents.seen(&here).await;
+    seen.map_err(|error| error.to_string())?;
+    Ok(here)
+}

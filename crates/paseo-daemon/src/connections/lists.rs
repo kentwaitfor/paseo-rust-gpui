@@ -154,12 +154,27 @@ impl Lists {
         (None, number(agents.remove(id)))
     }
 
-    pub async fn workspace(&self, daemon: &Daemon, id: &str) -> Option<(Workspace, i64)> {
+    /// The same for a workspace.
+    pub async fn workspace(&self, daemon: &Daemon, id: &str) -> (Option<Workspace>, i64) {
         let mut workspaces = self.workspaces.lock().await;
-        let entry = daemon.workspaces.find(id).await?;
+        let entry = daemon.workspaces.find(id).await;
+        let Some(entry) = entry.filter(|entry| entry.active) else {
+            return (None, number(workspaces.remove(id)));
+        };
         let workspace = describe::listed(entry, &daemon.agents.all(false).await);
         let seq = workspaces.set(id, workspace.clone());
-        Some((workspace, number(seq)))
+        (Some(workspace), number(seq))
+    }
+
+    /// The same for a project.
+    pub async fn project(&self, daemon: &Daemon, id: &str) -> (Option<Project>, i64) {
+        let mut projects = self.projects.lock().await;
+        let Some(found) = daemon.workspaces.project(id).await else {
+            return (None, number(projects.remove(id)));
+        };
+        let described = project(&found);
+        let seq = projects.set(id, described.clone());
+        (Some(described), number(seq))
     }
 
     /// What changed in an agent's queue after a number, or all of it.
@@ -273,12 +288,17 @@ pub async fn answer(
             let filter = requests::wanted(&request);
             let count = request.sync.as_ref();
             let count = count.map(|_| daemon.lists.count(filter.background));
-            let found = match request.sync.clone() {
+            let (found, held) = match request.sync.clone() {
                 Some(sync) => workspaces(daemon, *request, id.clone(), &filter, &sync).await?,
-                None => requests::fetch_workspaces(daemon, *request, id.clone()).await?,
+                None => {
+                    let found = requests::fetch_workspaces(daemon, *request, id.clone()).await?;
+                    let entries = found.payload.entries.iter();
+                    let held = entries.map(|workspace| workspace.id.clone()).collect();
+                    (found, held)
+                }
             };
             if let Some(id) = id {
-                outbox.follow_workspaces(id, filter, count);
+                outbox.follow_workspaces(id, filter, count, held);
             }
             Ok(SessionOutboundMessage::FetchWorkspacesResponse(Box::new(
                 found,
@@ -355,13 +375,14 @@ async fn agents(
     Ok((payload, held))
 }
 
+/// Returns the ids of all workspaces that the client has then, too.
 async fn workspaces(
     daemon: &Daemon,
     request: FetchWorkspacesRequestMessage,
     subscription: Option<String>,
     filter: &Filter,
     sync: &FetchAgentsRequestMessageSync,
-) -> Result<FetchWorkspacesResponseMessage, ListError> {
+) -> Result<(FetchWorkspacesResponseMessage, HashSet<String>), ListError> {
     if request.filter.is_some() {
         let need = "Sequenced workspace directory reads do not support filters.";
         return Err(ListError::Invalid(need));
@@ -374,6 +395,11 @@ async fn workspaces(
     };
     let (found, _) = daemon.workspaces.list(&everything, usize::MAX).await;
     let agents = daemon.agents.all(false).await;
+    let held = found.iter().map(|entry| &entry.workspace);
+    let held = held.filter(|workspace| filter.fits(workspace));
+    let held = held
+        .map(|workspace| workspace.workspace_id.clone())
+        .collect();
     let found = found.into_iter().map(|entry| {
         let workspace = describe::listed(entry, &agents);
         (workspace.id.clone(), workspace)
@@ -387,7 +413,7 @@ async fn workspaces(
         workspace
     });
     let shown = entries.filter(|workspace| filter.background || workspace.background != Some(true));
-    Ok(FetchWorkspacesResponseMessage {
+    let found = FetchWorkspacesResponseMessage {
         r#type: Default::default(),
         payload: FetchWorkspacesResponseMessagePayload {
             request_id: request.request_id,
@@ -402,7 +428,8 @@ async fn workspaces(
             },
             sync: Some(meta),
         },
-    })
+    };
+    Ok((found, held))
 }
 
 async fn projects(daemon: &Daemon, request: ProjectListRequestMessage) -> SessionOutboundMessage {
@@ -593,7 +620,7 @@ async fn timelines(
 }
 
 /// A project in a list.
-fn project(project: &paseo_core::workspaces::Project) -> Project {
+pub fn project(project: &paseo_core::workspaces::Project) -> Project {
     Project {
         project_id: project.project_id.clone(),
         project_key: project.project_key.clone(),
@@ -622,6 +649,7 @@ mod tests {
 
     use super::super::outbox::{Inbox, Outgoing};
     use super::super::provider_requests::Form;
+    use super::super::workspace_requests::remove_project;
     use super::super::{Creations, ServerIdentity};
     use super::*;
     use crate::adapters::files::TestFolder;
@@ -874,6 +902,62 @@ mod tests {
             json!({ "a": "current", "b": "behind" })
         );
         assert!(answer["agents"].get("a").is_some() && answer["agents"].get("b").is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_project_goes_with_its_workspaces_after_a_warning() {
+        let folder = TestFolder::new();
+        let daemon = daemon(&folder).await;
+        agent(&daemon, &folder, "a").await;
+        let entry = daemon.agents.get("a").await.unwrap();
+        let workspace = entry.workspace_id.unwrap();
+        let project = daemon.workspaces.projects().await.remove(0).project_id;
+        daemon
+            .agents
+            .send("a", HOLD, None, When::Now)
+            .await
+            .unwrap();
+        let mut client = Client::new(&daemon);
+        client.outbox.form.warnings = true;
+        let list = json!({ "type": "fetch_workspaces_request", "requestId": "r",
+            "subscribe": {}, "sync": {} });
+        client.ask(&daemon, list.clone()).await;
+        let events = vec![paseo_protocol::SessionEventSubscription::ProjectUpdate];
+        client.outbox.follow_events("events".into(), events);
+
+        let ask = |force: bool| {
+            serde_json::from_value(json!({ "type": "project.remove.request", "requestId": "r",
+                "projectId": project, "force": force }))
+            .unwrap()
+        };
+        let blocked = remove_project(&daemon, ask(false), &client.outbox).await;
+        let blocked = serde_json::to_value(blocked).unwrap()["payload"].clone();
+        let warning = "1 agent is still running and will be stopped.";
+        assert_eq!(
+            (&blocked["accepted"], &blocked["error"]),
+            (&json!(false), &json!(warning))
+        );
+        assert_eq!(blocked["blocked"][0]["warnings"][0]["params"]["count"], 1);
+        assert_eq!(daemon.workspaces.projects().await.len(), 1);
+
+        let removed = remove_project(&daemon, ask(true), &client.outbox).await;
+        let removed = serde_json::to_value(removed).unwrap()["payload"].clone();
+        assert_eq!(removed["accepted"], true, "{removed}");
+        assert_eq!(removed["removedWorkspaceIds"], json!([workspace]));
+        assert!(daemon.workspaces.projects().await.is_empty());
+        let archived = daemon.agents.get("a").await.unwrap();
+        assert!(archived.archived_at.is_some() && !archived.works());
+
+        let heard = client.hear(&daemon).await;
+        let last = |kind: &str| {
+            let mut messages = heard.iter().rev();
+            let message = messages.find(|message| message["type"] == kind);
+            message.unwrap()["payload"].clone()
+        };
+        assert_eq!(last("workspace_update")["removedProjectId"], project);
+        assert_eq!(last("workspace_update")["id"], workspace);
+        assert_eq!(last("project.update")["kind"], "remove");
+        assert_eq!(client.ask(&daemon, list).await["entries"], json!([]));
     }
 
     #[tokio::test(flavor = "multi_thread")]

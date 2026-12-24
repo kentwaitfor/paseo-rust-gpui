@@ -537,7 +537,7 @@ pub fn failure(agent: &Agent) -> Option<String> {
     })
 }
 
-fn now() -> String {
+pub fn now() -> String {
     format!("{:.3}", jiff::Timestamp::now())
 }
 
