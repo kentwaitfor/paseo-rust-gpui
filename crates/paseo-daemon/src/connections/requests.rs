@@ -177,6 +177,8 @@ pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outb
         }
         Request::AgentPermissionResponse(request) => {
             match agent_requests::answer(daemon, *request).await {
+                // Old clients get this once, as news.
+                Ok(_) if outbox.form.old.is_some() => return,
                 Ok(answer) => Ok(answer),
                 Err(error) => {
                     return outbox.frame(failed(text, "handler_error", error)).await;
