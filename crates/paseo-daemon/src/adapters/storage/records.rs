@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use paseo_core::agents::{
-    Agent, Attention, Capabilities, Config, Plan, Reason, Session, Visibility,
+    Agent, Attention, Capabilities, Config, Plan, Reason, Session, ToolPolicy, Visibility,
 };
 use paseo_core::timeline::Metric;
 use serde::Deserialize;
@@ -80,6 +80,10 @@ struct SavedConfig {
     model: Option<String>,
     thinking_option_id: Option<String>,
     provider_options: Option<Map<String, Value>>,
+    system_prompt: Option<String>,
+    tool_policy: Option<ToolPolicy>,
+    /// Those of a kind that this daemon does not know are left out.
+    mcp_servers: Option<Map<String, Value>>,
 }
 
 #[derive(Deserialize)]
@@ -220,7 +224,15 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
     }
     let record: Record = serde_json::from_value(Value::Object(fields.clone()))?;
     let config = record.config.unwrap_or_default();
-    let saved = record.persistence;
+    let mut saved = record.persistence;
+    if let Some(saved) = &mut saved {
+        // Paseo keeps a copy here, but clients see this part. The ones in `config` count.
+        saved.metadata.remove("mcpServers");
+    }
+    let servers = config.mcp_servers.map(|servers| {
+        let known = |(name, one)| Some((name, serde_json::from_value(one).ok()?));
+        servers.into_iter().filter_map(known).collect()
+    });
     let (model, thinking, facts) = record
         .runtime_info
         .map(|runtime| (runtime.model, runtime.thinking_option_id, runtime.extra))
@@ -257,6 +269,9 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
             mode: config.mode_id,
             thinking: config.thinking_option_id,
             provider_options: config.provider_options,
+            instructions: config.system_prompt,
+            tool_servers: servers,
+            tool_policy: config.tool_policy,
         },
         visibility: match (record.internal, record.background) {
             (true, _) => Visibility::Internal,
@@ -335,6 +350,9 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
         ("model", json!(agent.config.model)),
         ("thinkingOptionId", json!(agent.config.thinking)),
         ("providerOptions", json!(agent.config.provider_options)),
+        ("systemPrompt", json!(agent.config.instructions)),
+        ("mcpServers", json!(agent.config.tool_servers)),
+        ("toolPolicy", json!(agent.config.tool_policy)),
     ] {
         if !value.is_null() {
             config.insert(name.into(), value);
@@ -416,6 +434,8 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use paseo_core::agents::{Outcome, Status};
 
     use super::*;
@@ -450,6 +470,36 @@ mod tests {
         records.save(&agent).unwrap();
         let read = Records::new(folder.0.clone()).load().unwrap();
         assert_eq!(read[0].visibility, Visibility::Background);
+    }
+
+    #[test]
+    fn an_agent_keeps_its_own_tools_and_instructions_in_paseos_form() {
+        let folder = TestFolder::new();
+        let servers = json!({
+            "hub": { "type": "http", "url": "https://hub.example", "headers": { "Key": "k" } },
+            "own": { "type": "stdio", "command": "run", "env": { "A": "b" }, "alwaysLoad": true },
+        });
+        let approved = json!({ "kind": "mcp", "server": "hub", "tool": "read" });
+        let policy = json!({ "preapproved": [approved], "unmatched": "deny", "denyMessage": "no" });
+        let mut agent = agent();
+        agent.config.instructions = Some("be brief".into());
+        agent.config.tool_servers = serde_json::from_value(servers.clone()).unwrap();
+        agent.config.tool_policy = serde_json::from_value(policy.clone()).unwrap();
+        Records::new(folder.0.clone()).save(&agent).unwrap();
+
+        let path = folder.0.join("x-y z/a.json");
+        let mut file: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let config = json!({
+            "modeId": "m", "systemPrompt": "be brief", "mcpServers": servers, "toolPolicy": policy,
+        });
+        assert_eq!(file["config"], config);
+
+        // Paseo also keeps the servers in the part that clients see.
+        file["persistence"]["metadata"]["mcpServers"] = file["config"]["mcpServers"].clone();
+        fs::write(&path, file.to_string()).unwrap();
+        let loaded = Records::new(folder.0.clone()).load().unwrap();
+        assert_eq!(loaded[0].config, agent.config);
+        assert_eq!(loaded[0].session.metadata, agent.session.metadata);
     }
 
     #[test]

@@ -11,7 +11,7 @@ use paseo_protocol::{
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::agent_requests::options;
+use super::agent_requests::{options, tool_policy, tool_servers};
 use super::outbox::Outbox;
 use super::server_info::status;
 use super::{Daemon, describe_agent};
@@ -135,6 +135,9 @@ pub async fn resume(
             mode: wanted.mode_id,
             thinking: wanted.thinking_option_id,
             provider_options: options(wanted.feature_values, wanted.provider_options),
+            instructions: wanted.system_prompt,
+            tool_servers: tool_servers(wanted.mcp_servers),
+            tool_policy: wanted.tool_policy.and_then(tool_policy),
         };
     }
     match daemon.agents.resume(asked).await {

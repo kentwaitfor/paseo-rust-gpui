@@ -10,6 +10,8 @@ mod permissions;
 mod prompt;
 mod settings;
 mod standing;
+mod tool_policy;
+mod tool_servers;
 mod visibility;
 
 use serde::{Deserialize, Serialize};
@@ -25,6 +27,8 @@ pub use permissions::{Action, Answer, Request, RequestKind};
 pub use prompt::{Block, Picture, Prompt, written};
 pub use settings::{Choice, Setting};
 pub use standing::Standing;
+pub use tool_policy::{ToolPolicy, ToolRef, Unmatched};
+pub use tool_servers::{RemoteServer, ToolServer, ToolServers};
 pub use visibility::{Reach, Visibility};
 
 /// What the user chose when creating the agent.
@@ -35,6 +39,10 @@ pub struct Config {
     pub thinking: Option<String>,
     /// Settings that only the provider understands.
     pub provider_options: Option<Map<String, Value>>,
+    /// Instructions for this agent only. They come before those for every agent.
+    pub instructions: Option<String>,
+    pub tool_servers: Option<ToolServers>,
+    pub tool_policy: Option<ToolPolicy>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

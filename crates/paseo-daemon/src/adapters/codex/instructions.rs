@@ -29,16 +29,15 @@ pub struct Instructions {
 }
 
 impl Instructions {
-    pub async fn read(text: &str, server: &Server, cwd: &str) -> Self {
+    /// `parts` are the ones of the agent and the ones for all agents. Each can be empty.
+    pub async fn read(parts: [&str; 2], server: &Server, cwd: &str) -> Self {
+        let text = joined(parts);
         let configured = if text.is_empty() {
             None
         } else {
             configured(server, cwd).await
         };
-        Self {
-            text: text.into(),
-            configured,
-        }
+        Self { text, configured }
     }
 
     /// Adds them to what a conversation is started or loaded with.
@@ -46,10 +45,8 @@ impl Instructions {
         if self.text.is_empty() {
             return;
         }
-        let configured = self.configured.as_deref().map(str::trim);
-        let parts = configured.into_iter().chain([self.text.as_str()]);
-        let parts: Vec<_> = parts.filter(|part| !part.is_empty()).collect();
-        params["developerInstructions"] = parts.join("\n\n").into();
+        let configured = self.configured.as_deref().unwrap_or_default();
+        params["developerInstructions"] = joined([configured, &self.text]).into();
     }
 
     /// Tells a conversation that it has these from now on, unless its saved receipt says that it
@@ -105,6 +102,12 @@ impl Instructions {
             digest: hash.iter().map(|byte| format!("{byte:02x}")).collect(),
         }
     }
+}
+
+fn joined(parts: [&str; 2]) -> String {
+    let parts = parts.map(str::trim).into_iter();
+    let parts: Vec<_> = parts.filter(|part| !part.is_empty()).collect();
+    parts.join("\n\n")
 }
 
 /// Which instructions a conversation has.

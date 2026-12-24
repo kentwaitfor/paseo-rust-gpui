@@ -15,7 +15,8 @@ use std::time::Duration;
 use futures_util::future::join_all;
 use indexmap::IndexMap;
 use paseo_core::agents::{
-    Agent, Answer, Busy, Change, Command, Config, NoAgent, Plan, Session, Status, Visibility,
+    Agent, Answer, Busy, Change, Command, Config, NoAgent, Plan, Session, Status, ToolPolicy,
+    Visibility,
 };
 use paseo_core::timeline::{Entry, History, Item, Part};
 use serde_json::json;
@@ -91,6 +92,14 @@ pub enum AgentError {
         "Cannot {action} agent {agent} because its active run cancellation was not acknowledged"
     )]
     StillRunning { agent: String, action: &'static str },
+    #[error(
+        "toolPolicy preapproval '{server}.{tool}' requires MCP server '{server}' in the same agent request"
+    )]
+    NoSuchServer { server: String, tool: String },
+    #[error("Provider '{0}' does not support MCP servers")]
+    NoToolServers(String),
+    #[error("This daemon cannot give an agent of '{0}' instructions yet")]
+    NoInstructions(String),
     /// The provider does not have such options, so nothing was started.
     #[error("{0}")]
     BadOptions(ProviderError),
@@ -294,6 +303,21 @@ impl Agents {
         }
         let options = plan.config.provider_options.clone().unwrap_or_default();
         provider.check(&options).map_err(AgentError::BadOptions)?;
+        let servers = plan.config.tool_servers.clone().unwrap_or_default();
+        let approved = plan.config.tool_policy.iter();
+        for (server, tool) in approved.flat_map(ToolPolicy::approved_on_servers) {
+            // The daemon's own server is not part of a request.
+            if server != "paseo" && !servers.contains_key(server) {
+                let (server, tool) = (server.into(), tool.into());
+                return Err(AgentError::NoSuchServer { server, tool });
+            }
+        }
+        if !servers.is_empty() && !provider.takes_tool_servers() {
+            return Err(AgentError::NoToolServers(plan.provider));
+        }
+        if plan.config.instructions.is_some() && !provider.takes_instructions() {
+            return Err(AgentError::NoInstructions(plan.provider));
+        }
         let (resume, rows) = past.unzip();
         let model = plan.config.model.as_deref().map(str::trim);
         let unchosen = model.is_none_or(|model| model.is_empty() || model == "default");
@@ -989,6 +1013,42 @@ mod tests {
             (paseo_core::agents::Reason::Finished, "hi")
         );
         assert!(notices.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn what_a_provider_would_ignore_is_refused() {
+        let agents = agents().await;
+        let refused = async |config: Value| {
+            let policy = json!({ "preapproved": [config["approved"]] });
+            let plan = Plan {
+                id: "k".into(),
+                provider: "fake".into(),
+                cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+                config: Config {
+                    instructions: config["instructions"].as_str().map(str::to_owned),
+                    tool_servers: serde_json::from_value(config["servers"].clone())
+                        .unwrap_or_default(),
+                    tool_policy: serde_json::from_value(policy).ok(),
+                    ..Config::default()
+                },
+                ..Plan::default()
+            };
+            agents.create(plan).await.unwrap_err().to_string()
+        };
+        let servers = json!({ "hub": { "type": "http", "url": "https://hub.example" } });
+        assert_eq!(
+            refused(json!({ "servers": servers })).await,
+            "Provider 'fake' does not support MCP servers"
+        );
+        assert_eq!(
+            refused(json!({ "instructions": "be brief" })).await,
+            "This daemon cannot give an agent of 'fake' instructions yet"
+        );
+        let approved = json!({ "kind": "mcp", "server": "other", "tool": "read" });
+        assert_eq!(
+            refused(json!({ "servers": servers, "approved": approved })).await,
+            "toolPolicy preapproval 'other.read' requires MCP server 'other' in the same agent request"
+        );
     }
 
     #[tokio::test]
