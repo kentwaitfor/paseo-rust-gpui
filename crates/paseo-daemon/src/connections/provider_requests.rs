@@ -36,8 +36,18 @@ pub struct Form {
     pub background: bool,
     /// Knows workspaces without a project.
     pub projectless: bool,
+    /// Knows these kinds of rows in a conversation.
+    pub rows: Rows,
     /// Is from before version 0.8, when subscriptions had no names yet.
     pub old: Option<Old>,
+}
+
+/// The kinds of rows that not every client knows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Rows {
+    pub notifications: bool,
+    pub plugins: bool,
+    pub provider_switches: bool,
 }
 
 /// What an old client says about news. Without this, it gets news that it did not ask for.

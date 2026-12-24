@@ -266,6 +266,9 @@ impl Outbox {
     /// The message as this client knows it. `None` if it has no right to hear it.
     pub fn fit(&self, mut frame: DaemonFrame) -> Option<DaemonFrame> {
         if let DaemonFrame::Session(session) = &mut frame {
+            if !self.form.rows.fit(&mut session.message) {
+                return None;
+            }
             if !self.session.rights().allow_answer(&session.message) {
                 return None;
             }
