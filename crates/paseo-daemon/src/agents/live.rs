@@ -1210,7 +1210,11 @@ impl Live {
             // Rows that wait for more of the same are older than this event.
             let quiet = matches!(
                 what,
-                What::Item(_) | What::Fact { .. } | What::Background(_) | What::Subagent(_)
+                What::Item(_)
+                    | What::Fact { .. }
+                    | What::Background(_)
+                    | What::Subagent(_)
+                    | What::Remembered(_)
             );
             if !quiet {
                 self.state.lock().await.flush();
@@ -1254,6 +1258,11 @@ impl Live {
                     state.agent.saved_as(saved);
                     state.publish_agent();
                     state.publish_news(Some(&turn), now(), News::Saved(id));
+                }
+                What::Remembered(saved) => {
+                    let mut state = self.state.lock().await;
+                    state.agent.saved_as(saved);
+                    state.publish_agent();
                 }
                 What::Used(usage) => {
                     let mut state = self.state.lock().await;
