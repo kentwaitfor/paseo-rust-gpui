@@ -17,6 +17,7 @@ mod prompt;
 mod reported;
 mod settings;
 mod standing;
+pub mod subagents;
 mod tool_policy;
 mod tool_servers;
 mod visibility;
@@ -240,6 +241,9 @@ pub struct Agent {
     last_turn: Option<String>,
     background: Option<Vec<Going>>,
     awaited: usize,
+    /// When a helper that the provider started changed last, while one of them works. It is not
+    /// saved, because no helper outlives the daemon.
+    pub subagents_work_since: Option<String>,
 }
 
 /// The parts of a new agent that are decided before its provider starts.
@@ -310,6 +314,7 @@ impl Agent {
             last_turn: None,
             background: None,
             awaited: 0,
+            subagents_work_since: None,
         }
     }
 

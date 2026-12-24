@@ -4,6 +4,7 @@ mod conversations;
 mod database;
 mod receipts;
 mod records;
+mod subagents;
 mod subscriptions;
 mod waiting;
 
@@ -17,12 +18,14 @@ pub use conversations::Conversations;
 pub use database::Database;
 pub use receipts::{Receipts, State as ReceiptState, digest};
 pub use records::Records;
+pub use subagents::Subagents;
 pub use subscriptions::Subscriptions;
 pub use waiting::{LIMIT as WAITING_LIMIT, Listed, Waiting, WaitingMessage};
 
 pub struct Storage {
     pub records: Records,
     pub conversations: Conversations,
+    pub subagents: Subagents,
     pub waiting: Waiting,
     pub subscriptions: Subscriptions,
     pub receipts: Receipts,
@@ -41,6 +44,7 @@ impl Storage {
         Self {
             records: Records::new(home.join("agents")),
             conversations: Conversations::new(Arc::clone(&database)),
+            subagents: Subagents::new(Arc::clone(&database)),
             waiting: Waiting::new(Arc::clone(&database)),
             subscriptions: Subscriptions::new(database),
             receipts: Receipts::new(home.join("agent-requests")),

@@ -23,6 +23,7 @@ use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+use super::subagents::Subagents;
 use super::{
     AgentError, Message, NotWaiting, Queued, When, check_enabled, check_folder, in_background,
     is_command, now, now_after, together,
@@ -81,10 +82,11 @@ pub struct State {
     answering: HashMap<String, Request>,
     /// Requests that the agent's tool policy answers. Clients never hear of them.
     settled: HashSet<String>,
-    storage: Arc<Storage>,
+    pub(super) subagents: Subagents,
+    pub(super) storage: Arc<Storage>,
     /// The agent as it has to be saved. `None` after the daemon closed it.
     saves: Option<watch::Sender<Save>>,
-    updates: Arc<Updates>,
+    pub(super) updates: Arc<Updates>,
 }
 
 /// A form of the agent on its way to the disk.
@@ -138,6 +140,7 @@ impl Live {
                 stops: 0,
                 answering: HashMap::new(),
                 settled: HashSet::new(),
+                subagents: Subagents::default(),
                 storage: Arc::clone(&storage),
                 saves: Some(saves),
                 updates,
@@ -482,6 +485,7 @@ impl Live {
         }
         let mut state = self.state.lock().await;
         state.flush();
+        state.stop_subagents();
         state.forget_background();
         state.agent.provider_missing = self.catalogs.provider(&state.agent.provider).is_none();
         state.agent.close();
@@ -500,6 +504,7 @@ impl Live {
         {
             let mut state = self.state.lock().await;
             state.flush();
+            state.stop_subagents();
             if state.agent.status() != Status::Closed {
                 state.agent.close();
                 state.publish_agent();
@@ -1205,7 +1210,7 @@ impl Live {
             // Rows that wait for more of the same are older than this event.
             let quiet = matches!(
                 what,
-                What::Item(_) | What::Fact { .. } | What::Background(_)
+                What::Item(_) | What::Fact { .. } | What::Background(_) | What::Subagent(_)
             );
             if !quiet {
                 self.state.lock().await.flush();
@@ -1259,6 +1264,12 @@ impl Live {
                     let mut state = self.state.lock().await;
                     if state.agent.works_on(all, &now()) {
                         state.publish_background();
+                    }
+                }
+                What::Subagent(change) => {
+                    let mut state = self.state.lock().await;
+                    if state.saves.is_some() {
+                        state.note_subagent(change);
                     }
                 }
                 What::Ended(outcome) => self.end(&turn, outcome).await,
@@ -1337,6 +1348,7 @@ impl Live {
         // The next message opens the conversation again.
         *lock(&self.handle) = None;
         state.agent.provider_missing = self.catalogs.provider(&state.agent.provider).is_none();
+        state.stop_subagents();
         state.forget_background();
         state.hold();
         if let Some(turn) = state.agent.turn().map(|turn| turn.id.clone()) {

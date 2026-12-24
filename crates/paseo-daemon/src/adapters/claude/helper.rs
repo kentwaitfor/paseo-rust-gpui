@@ -34,6 +34,11 @@ pub enum Incoming {
         options: Value,
     },
     Withdrawn(String),
+    /// How hard one of Claude's own helpers thinks, with the id of its task.
+    Thinks {
+        helper: String,
+        effort: String,
+    },
     /// Claude Code ended, and the helper is about to.
     Finished {
         error: Option<String>,
@@ -202,6 +207,10 @@ fn read(mut message: Value) -> Line<Incoming> {
             options: message["options"].take(),
         },
         Some("withdrawn") => Incoming::Withdrawn(text(&message["request"])),
+        Some("thinks") => Incoming::Thinks {
+            helper: text(&message["helper"]),
+            effort: text(&message["effort"]),
+        },
         Some("finished") => Incoming::Finished {
             error: message["error"].as_str().map(str::to_owned),
             words: text(&message["words"]),

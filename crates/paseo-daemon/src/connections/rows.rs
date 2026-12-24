@@ -1,7 +1,8 @@
 //! Rows of a conversation that not every client knows. Paseo leaves them out for the others.
 
 use paseo_protocol::{
-    AgentStreamEventPayload, AgentTimelineItemPayload as Item, SessionOutboundMessage as Answer,
+    AgentStreamEventPayload, AgentTimelineItemPayload as Item,
+    ProviderSubagentUpdateMessagePayload, SessionOutboundMessage as Answer,
 };
 
 use super::provider_requests::Rows;
@@ -19,6 +20,14 @@ impl Rows {
                 answer.payload.entries.retain(|row| self.know(&row.item));
                 true
             }
+            Answer::AgentProviderSubagentsTimelineGetResponse(answer) => {
+                answer.payload.rows.retain(|row| self.know(&row.item));
+                true
+            }
+            Answer::AgentProviderSubagentsUpdate(news) => match &news.payload {
+                ProviderSubagentUpdateMessagePayload::Timeline(row) => self.know(&row.item),
+                _ => true,
+            },
             _ => true,
         }
     }

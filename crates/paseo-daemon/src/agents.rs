@@ -10,6 +10,7 @@ mod keeping;
 mod live;
 mod post;
 mod restart;
+mod subagents;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -34,10 +35,11 @@ use self::live::{Live, RewindError};
 use crate::adapters::storage::{Listed, Storage, digest};
 use crate::adapters::uploads::{Content, UploadError, Uploads, Words};
 use crate::catalogs::{Catalogs, Known, Providers};
-use crate::providers::{Extent, Opened, Opening, Provider, ProviderError};
+use crate::providers::{Extent, Opened, Opening, Past, Provider, ProviderError};
 use crate::updates::{Update, Updates};
 pub use asking::Question;
 pub use import::Resumption;
+pub use subagents::SubagentReading;
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum AgentError {
@@ -47,6 +49,8 @@ pub enum AgentError {
     Unnamed(#[from] NoAgent),
     #[error("archiveAgent: agentId must be a UUID")]
     NoId,
+    #[error("Provider subagent not found")]
+    NoSubagent,
     #[error("Unknown agent '{0}'")]
     UnknownAgent(String),
     #[error("Agent {agent} references unavailable provider '{provider}'")]
@@ -294,6 +298,11 @@ fn fingerprint(content: &Content, sender: Option<&Sender>, when: When) -> String
 /// A part of a conversation, and the agent at that moment.
 pub struct Reading {
     pub agent: Agent,
+    pub page: Page,
+}
+
+/// A part of a conversation.
+pub struct Page {
     pub epoch: String,
     pub next_seq: u64,
     /// The reader's place belongs to another numbering, so this is the latest part instead.
@@ -306,6 +315,35 @@ pub struct Reading {
     pub has_older: bool,
     pub has_newer: bool,
     pub retirements: Vec<Retirement>,
+}
+
+impl Page {
+    /// `epoch` is the numbering that the reader's place belongs to.
+    fn of(
+        history: &History,
+        part: Part,
+        epoch: Option<&str>,
+        limit: usize,
+        whole_turns: bool,
+        rewinds: bool,
+    ) -> Self {
+        let stale = epoch.is_some_and(|epoch| epoch != history.epoch_for(rewinds));
+        let gap = !stale && matches!(part, Part::After(seq) if seq >= history.next_seq());
+        let part = if stale || gap { Part::Latest } else { part };
+        let page = history.page(part, limit, whole_turns);
+        Self {
+            epoch: history.epoch_for(rewinds),
+            next_seq: history.next_seq(),
+            stale,
+            gap,
+            entries: page.entries.into_iter().map(limited).collect(),
+            start_seq: page.start_seq,
+            end_seq: page.end_seq,
+            has_older: page.has_older,
+            has_newer: page.has_newer,
+            retirements: page.retirements,
+        }
+    }
 }
 
 /// How waiting for an agent ended.
@@ -369,11 +407,11 @@ impl Agents {
         Ok(state.agent.clone())
     }
 
-    /// `past` is an earlier conversation to go on with, and its rows with their times.
+    /// `past` is an earlier conversation to go on with, and what was said in it.
     async fn open(
         &self,
         mut plan: Plan,
-        past: Option<(Session, Vec<(Item, String)>)>,
+        past: Option<(Session, Past)>,
     ) -> Result<Arc<Live>, AgentError> {
         let provider = self.provider(&plan.provider)?;
         check_folder(&plan.cwd).await?;
@@ -404,7 +442,7 @@ impl Agents {
         if plan.config.instructions.is_some() && !provider.takes_instructions() {
             return Err(AgentError::NoInstructions(plan.provider));
         }
-        let (resume, rows) = past.unzip();
+        let (resume, past) = past.unzip();
         let model = plan.config.model.as_deref().map(str::trim);
         let unchosen = model.is_none_or(|model| model.is_empty() || model == "default");
         // An earlier conversation goes on with its own model.
@@ -430,8 +468,11 @@ impl Agents {
         let mut history = History::new(Uuid::new_v4().to_string());
         let conversations = &self.storage.conversations;
         conversations.create(&id, &history.epoch)?;
-        if let Some(rows) = rows {
-            conversations.add_all(&id, &mut history, &agent.provider, rows)?;
+        if let Some(past) = past {
+            let (now, rows) = (now(), past.rows.into_iter());
+            let rows = rows.map(|row| (row.item, row.at.unwrap_or_else(|| now.clone())));
+            conversations.add_all(&id, &mut history, &agent.provider, rows.collect())?;
+            subagents::keep_subagents(&self.storage, &agent, past.subagents)?;
         }
         let (storage, first) = (Arc::clone(&self.storage), agent.clone());
         in_background(move || storage.records.save(&first)).await?;
@@ -778,24 +819,17 @@ impl Agents {
         let live = self.find(id).await?;
         let mut state = live.state.lock().await;
         let agent = state.agent.clone();
-        let history = state.history()?;
-        let stale = epoch.is_some_and(|epoch| epoch != history.epoch_for(rewinds));
-        let gap = !stale && matches!(part, Part::After(seq) if seq >= history.next_seq());
-        let part = if stale || gap { Part::Latest } else { part };
-        let page = history.page(part, limit, whole_turns);
-        Ok(Reading {
-            agent,
-            epoch: history.epoch_for(rewinds),
-            next_seq: history.next_seq(),
-            stale,
-            gap,
-            entries: page.entries.into_iter().map(limited).collect(),
-            start_seq: page.start_seq,
-            end_seq: page.end_seq,
-            has_older: page.has_older,
-            has_newer: page.has_newer,
-            retirements: page.retirements,
-        })
+        let page = Page::of(state.history()?, part, epoch, limit, whole_turns, rewinds);
+        Ok(Reading { agent, page })
+    }
+
+    /// An agent that the user knows.
+    async fn find_public(&self, id: &str) -> Result<Arc<Live>, AgentError> {
+        let live = self.find(id).await?;
+        if live.state.lock().await.agent.visibility == Visibility::Internal {
+            return Err(AgentError::UnknownAgent(id.into()));
+        }
+        Ok(live)
     }
 
     async fn find(&self, id: &str) -> Result<Arc<Live>, AgentError> {
@@ -869,6 +903,9 @@ mod tests {
     use futures_util::future::BoxFuture;
     use indexmap::IndexMap;
 
+    use paseo_core::agents::subagents::{
+        Change as Told, Description, Selection, Status as Working, Subagent,
+    };
     use paseo_core::agents::{About, Catalog, Outcome, Session};
     use paseo_core::timeline::Metric;
 
@@ -898,7 +935,8 @@ mod tests {
 
     /// Answers "stop" by closing, "no" with an error, "work" only when it is interrupted, "deaf"
     /// never, "stubborn" with an error when it is interrupted, "late" also with an error although
-    /// the turn then ends, and anything else with its own text. After "own" a turn of the provider's own follows.
+    /// the turn then ends, and anything else with its own text. "help" comes with two helpers, of
+    /// which "done" ended and "busy" works, and "again" lets "done" work once more. After "own" a turn of the provider's own follows.
     /// It says "used" three times, and in between how much it used.
     #[derive(Default)]
     struct Fake {
@@ -1026,6 +1064,31 @@ mod tests {
                     events = vec![(turn, What::Item(item.clone())); 3];
                     events.insert(2, used);
                     events.push((turn, end.clone()));
+                }
+                let helper = |id: &str, status| {
+                    What::Subagent(Told::Described(Box::new(Description {
+                        id: id.into(),
+                        status: Some(status),
+                        ..Description::default()
+                    })))
+                };
+                if text == "help" {
+                    let said = What::Subagent(Told::Item {
+                        id: "done".into(),
+                        item: item.clone(),
+                        at: None,
+                    });
+                    let news = [
+                        helper("done", Working::Running),
+                        said.clone(),
+                        said,
+                        helper("done", Working::Completed),
+                        helper("busy", Working::Running),
+                    ];
+                    events.splice(0..0, news.map(|what| (turn, what)));
+                }
+                if text == "again" {
+                    events.insert(0, (turn, helper("done", Working::Running)));
                 }
                 if text == "own" {
                     events.extend([
@@ -1344,7 +1407,10 @@ mod tests {
             .read("k", Part::Latest, None, 0, false, true)
             .await
             .unwrap();
-        assert_eq!((after.epoch, after.entries), (before.epoch, before.entries));
+        assert_eq!(
+            (after.page.epoch, after.page.entries),
+            (before.page.epoch, before.page.entries)
+        );
 
         // The message was delivered before the restart, so asking again does nothing.
         agents
@@ -1498,6 +1564,7 @@ mod tests {
                 .read(&id, Part::Latest, None, 0, false, true)
                 .await
                 .unwrap()
+                .page
                 .entries
                 .len(),
             2
@@ -1548,17 +1615,17 @@ mod tests {
             .read(&id, Part::After(1), Some("old"), 0, false, true)
             .await
             .unwrap();
-        assert!(old.stale && old.entries.len() == 2);
+        assert!(old.page.stale && old.page.entries.len() == 2);
         let ahead = agents
             .read(&id, Part::After(9), None, 0, false, true)
             .await
             .unwrap();
-        assert!(ahead.gap && ahead.entries.len() == 2);
+        assert!(ahead.page.gap && ahead.page.entries.len() == 2);
         let next = agents
-            .read(&id, Part::After(1), Some(&old.epoch), 0, false, true)
+            .read(&id, Part::After(1), Some(&old.page.epoch), 0, false, true)
             .await
             .unwrap();
-        assert!(!next.stale && !next.gap && next.entries.len() == 1);
+        assert!(!next.page.stale && !next.page.gap && next.page.entries.len() == 1);
     }
 
     async fn texts(agents: &Agents, id: &str) -> Vec<String> {
@@ -1577,7 +1644,7 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         };
-        reading.entries.into_iter().map(text).collect()
+        reading.page.entries.into_iter().map(text).collect()
     }
 
     #[tokio::test]
@@ -1611,6 +1678,7 @@ mod tests {
                 .await
                 .unwrap();
             let calls = reading
+                .page
                 .entries
                 .into_iter()
                 .filter_map(|row| match row.item {
@@ -1746,7 +1814,7 @@ mod tests {
         }
         agents.finish(&id, None).await.unwrap();
         let reading = agents.read(&id, Part::Latest, None, 0, false, true).await;
-        let rows: Vec<_> = reading.unwrap().entries.into_iter().collect();
+        let rows: Vec<_> = reading.unwrap().page.entries.into_iter().collect();
         let rows = rows.iter().map(|row| match &row.item {
             Item::ToolCall(call) => {
                 let from = call.agent_message.as_ref().unwrap();
@@ -2169,7 +2237,7 @@ mod tests {
             agents.go_on(chosen, &workspaces).await;
             let written = async || {
                 let read = agents.read("k", Part::Latest, None, 0, false, true).await;
-                let rows = read.unwrap().entries.into_iter();
+                let rows = read.unwrap().page.entries.into_iter();
                 let users = rows.filter_map(|entry| match entry.item {
                     Item::UserMessage { text, .. } => Some(text),
                     _ => None,
@@ -2211,5 +2279,61 @@ mod tests {
         agents.send("k", "used", None, When::Now).await.unwrap();
         agents.finish("k", None).await.unwrap();
         assert_eq!(rows.try_iter().collect::<Vec<_>>(), ["used"; 3]);
+    }
+
+    #[tokio::test]
+    async fn helpers_are_kept_put_away_and_stopped_with_the_conversation() {
+        let agents = agents().await;
+        create(&agents, "k", "fake").await.unwrap();
+        agents.send("k", "help", None, When::Instead).await.unwrap();
+        agents.finish("k", None).await.unwrap();
+        let ids = async |agents: &Agents, archived_too| -> Vec<_> {
+            let found = agents.subagents("k", archived_too).await.unwrap();
+            let shown = |one: Subagent| format!("{} {:?}", one.id, one.status);
+            found.into_iter().map(shown).collect()
+        };
+        assert_eq!(
+            ids(&agents, false).await,
+            ["done Completed", "busy Running"]
+        );
+        assert!(
+            agents
+                .get("k")
+                .await
+                .unwrap()
+                .subagents_work_since
+                .is_some()
+        );
+        let said = agents.read_subagent("k", "done", Part::Latest, None, 0);
+        let said = said.await.unwrap().page;
+        assert_eq!(said.entries.len(), 1);
+        assert_eq!(said.entries[0].item.streamed_text(), Some("helphelp"));
+        let all = Selection::default();
+        let archived = agents.archive_subagents("k", &all).await.unwrap();
+        assert_eq!(
+            (archived.changed.len(), &*archived.skipped),
+            (1, &["busy".to_owned()][..])
+        );
+
+        let agents = agents.restart().await;
+        assert_eq!(ids(&agents, false).await, ["busy Canceled"]);
+        assert!(
+            agents
+                .get("k")
+                .await
+                .unwrap()
+                .subagents_work_since
+                .is_none()
+        );
+        let away = agents.read_subagent("k", "done", Part::Latest, None, 0);
+        assert!(away.await.unwrap().about.archived_at.is_some());
+        agents
+            .send("k", "again", None, When::Instead)
+            .await
+            .unwrap();
+        agents.finish("k", None).await.unwrap();
+        assert_eq!(ids(&agents, false).await, ["done Running", "busy Canceled"]);
+        let missing = agents.read_subagent("k", "other", Part::Latest, None, 0);
+        assert!(matches!(missing.await, Err(AgentError::NoSubagent)));
     }
 }

@@ -48,6 +48,8 @@ pub struct Form {
     pub rewinds: bool,
     /// Reads a conversation again when its numbering is a new one.
     pub replacements: bool,
+    /// Knows this much about the helpers that providers start.
+    pub subagents: SubagentForm,
     /// Is from before version 0.8, when subscriptions had no names yet.
     pub old: Option<Old>,
 }
@@ -60,6 +62,15 @@ pub struct Rows {
     pub provider_switches: bool,
 }
 
+/// What a client knows about the helpers that providers start.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SubagentForm {
+    /// What they say.
+    pub conversations: bool,
+    /// That they can be put away. Other clients hear that such a helper is gone.
+    pub archive: bool,
+}
+
 /// What an old client says about news. Without this, it gets news that it did not ask for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Old {
@@ -68,6 +79,8 @@ pub struct Old {
     /// Asks for the conversations that it wants.
     pub asks_for_conversations: bool,
     pub knows_projects: bool,
+    /// Knows the helpers that providers start.
+    pub knows_subagents: bool,
 }
 
 pub fn list(

@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use paseo_core::agents::letters::Sender;
 use paseo_core::agents::news::End;
+use paseo_core::agents::subagents::Subagent;
 use paseo_core::agents::{Agent, Answer, Going, Outcome, Reason, Request};
 use paseo_core::timeline::{Item, Metric, Retirement};
 use paseo_protocol::CreationSnapshot;
@@ -26,6 +27,8 @@ pub enum Update {
         agent: String,
         items: Vec<Going>,
     },
+    /// Something new about a helper that an agent's provider started.
+    Subagent(Box<SubagentUpdate>),
     /// The workspace with this id was opened or put away, or its repository changed.
     Workspace(String),
     /// The project with this id is new, not as before, or gone.
@@ -117,6 +120,29 @@ pub struct Notice {
     /// The connection that notifies the user. The first one that handles the notice decides, and
     /// the others go by that.
     pub notifies: OnceLock<Option<Uuid>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SubagentUpdate {
+    /// The agent that it helps, and the workspace of that agent.
+    pub agent: String,
+    pub workspace: Option<String>,
+    pub id: String,
+    pub news: SubagentNews,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SubagentNews {
+    Described(Box<Subagent>),
+    /// Something that it said or did.
+    Row {
+        provider: String,
+        item: Item,
+        at: String,
+        seq: u64,
+        epoch: String,
+    },
+    Removed,
 }
 
 /// Something new in an agent's conversation.

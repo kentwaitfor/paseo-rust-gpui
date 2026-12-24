@@ -65,6 +65,11 @@ impl Tools {
         self.open.get(call).map(|open| &*open.tool)
     }
 
+    /// The input of a call that has no result yet.
+    pub fn input(&self, call: &str) -> Option<&Value> {
+        self.open.get(call).map(|open| &open.input)
+    }
+
     /// Takes a call's block. Returns the call when it is new.
     pub fn called(&mut self, block: &Value) -> Option<ToolCall> {
         let id = block["id"].as_str()?;

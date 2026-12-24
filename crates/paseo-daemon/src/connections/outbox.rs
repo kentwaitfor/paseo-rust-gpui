@@ -32,9 +32,11 @@ use super::sessions::Session;
 use super::wire;
 use super::{
     Daemon, agent_requests, describe_agent, describe_client, projectless, provider_requests,
-    settings,
+    settings, subagent_requests,
 };
-use crate::updates::{News, Notice, Retired, Stream, Update, Updates};
+use crate::updates::{
+    News, Notice, Retired, Stream, SubagentNews, SubagentUpdate, Update, Updates,
+};
 use crate::workspaces::{Directory, Filter};
 
 /// Messages a slow client may be behind. After that it is cut off, and reads the conversation
@@ -569,6 +571,7 @@ impl Outbox {
                 let followers = self.followers(Event::AgentBackgroundWorkUpdate);
                 followers.into_iter().map(message).collect()
             }
+            Update::Subagent(update) => self.subagent(update, daemon).await,
             Update::Stream(news) => {
                 let events = self.events(news);
                 let mut wanted: Vec<_> = {
@@ -902,6 +905,35 @@ impl Outbox {
     }
 
     /// What news about a conversation means for clients that only wait for certain events.
+    async fn subagent(&self, update: &SubagentUpdate, daemon: &Daemon) -> Vec<DaemonFrame> {
+        let workspace = update.workspace.as_deref();
+        let mut wanted = self.followers(Event::AgentProviderSubagentsUpdate);
+        if !self.form.projectless && !wanted.is_empty() {
+            let entry = match workspace {
+                Some(id) => daemon.workspaces.find(id).await,
+                None => None,
+            };
+            if entry.is_some_and(|entry| entry.project.is_none()) {
+                wanted.clear();
+            }
+        }
+        let message = |id| match subagent_requests::update(update, id, self.form.subagents) {
+            Ok(message) => message.map(session),
+            Err(error) => {
+                tracing::error!(%error, agent = update.agent, "a helper does not fit the protocol");
+                None
+            }
+        };
+        let mut messages: Vec<_> = wanted.into_iter().filter_map(message).collect();
+        // A workspace shows that they work.
+        if let Some(workspace) = workspace
+            && !matches!(update.news, SubagentNews::Row { .. })
+        {
+            messages.extend(self.workspace(workspace, daemon).await);
+        }
+        messages
+    }
+
     fn events(&self, news: &Stream) -> Vec<DaemonFrame> {
         let kind = match news.news {
             News::Asked(_) => Event::AgentPermissionRequest,
@@ -972,6 +1004,7 @@ impl Old {
             Event::AgentPermissionRequest
             | Event::AgentPermissionResolved
             | Event::ProvidersSnapshotUpdate => !self.asks_for_events,
+            Event::AgentProviderSubagentsUpdate => self.knows_subagents,
             Event::ActivityLog | Event::StatusDaemonConfigChanged | Event::StatusServerInfo => true,
             // The daemon has no other events yet that such clients get unasked.
             _ => false,

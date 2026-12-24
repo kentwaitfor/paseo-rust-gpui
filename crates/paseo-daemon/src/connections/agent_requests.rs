@@ -64,7 +64,7 @@ use super::outbox::{Outbox, placement};
 use super::provider_requests::Form;
 use super::server_info::status;
 use super::{Daemon, describe_agent as describe};
-use crate::agents::{AgentError, When, failure};
+use crate::agents::{AgentError, Reading, When, failure};
 use crate::providers::Extent;
 use crate::workspaces::Entry;
 
@@ -1365,7 +1365,7 @@ pub async fn timeline(
         .await
     {
         Err(error) => payload.error = Some(error.to_string()),
-        Ok(found) => {
+        Ok(Reading { agent, page: found }) => {
             // Conversations are far shorter than the largest number.
             let number = |seq: u64| i64::try_from(seq).unwrap_or(i64::MAX);
             let cursor = |seq: Option<u64>| {
@@ -1374,7 +1374,7 @@ pub async fn timeline(
                     seq: number(seq),
                 })
             };
-            payload.agent = Some(describe_agent::agent(&found.agent));
+            payload.agent = Some(describe_agent::agent(&agent));
             payload.reset = found.stale || found.gap;
             payload.stale_cursor = found.stale;
             payload.gap = found.gap;

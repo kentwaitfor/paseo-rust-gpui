@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
+use paseo_core::agents::subagents;
 use paseo_core::agents::{
     About, Answer, Catalog, Change, Command, Config, Earlier, Outcome, Prompt, Request, Saved,
     Session, Setting, Thinking, Usage, Work,
@@ -54,6 +55,8 @@ pub enum What {
     },
     /// Everything that goes on in the background now.
     Background(Vec<Work>),
+    /// Something about a helper that the provider started by itself.
+    Subagent(subagents::Change),
     /// The provider waits for the user.
     Asked(Box<Request>),
     /// The answer to a request took effect, or the provider no longer needs one.
@@ -130,6 +133,8 @@ pub struct Past {
     /// See [`Session::metadata`].
     pub metadata: Map<String, Value>,
     pub rows: Vec<Row>,
+    /// What is known about the helpers in it, in order.
+    pub subagents: Vec<subagents::Change>,
 }
 
 /// How hard a model can think.

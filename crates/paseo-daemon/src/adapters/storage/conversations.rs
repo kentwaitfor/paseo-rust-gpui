@@ -26,14 +26,8 @@ impl Conversations {
 
     /// Starts the conversation of a new agent.
     pub fn create(&self, agent: &str, epoch: &str) -> rusqlite::Result<()> {
-        self.database.write(|sql| {
-            sql.execute(
-                "INSERT INTO timeline_scopes (agent_id, epoch, next_seq, min_seq, active_count, \
-                 active_max_seq_end, retirement_count) VALUES (?, ?, 1, 0, 0, 0, 0)",
-                [agent, epoch],
-            )
-            .map(drop)
-        })
+        self.database
+            .write(|sql| create(sql, agent, None, epoch).map(drop))
     }
 
     /// `provider` is for old rows that do not name theirs.
@@ -47,34 +41,16 @@ impl Conversations {
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()?;
-            let Some((id, epoch, next_seq)) = scope else {
-                return Ok(None);
-            };
-            let mut texts = texts(sql, id)?;
-            let mut rows = sql.prepare(
-                "SELECT seq_start, row FROM timeline_rows \
-                 WHERE scope_id = ? AND retired_by IS NULL ORDER BY seq_start",
-            )?;
-            let rows = rows.query_map([id], |row| {
-                Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))
-            })?;
-            let mut entries = vec![];
-            for row in rows {
-                let (seq, row) = row?;
-                match entry(&row, texts.remove(&seq), provider) {
-                    Ok(entry) => entries.push(entry),
-                    // The rest of the conversation is worth more than none of it.
-                    Err(error) => tracing::error!(%error, agent, seq, "a row cannot be read"),
-                }
-            }
-            let retired = retired(sql, id)?;
-            Ok(Some(History::restore(epoch, entries, next_seq, retired)))
+            scope.map(|scope| history(sql, scope, provider)).transpose()
         })
     }
 
     /// Saves a row that was added. `piece` is the row itself, without what it was joined to.
     pub fn add(&self, agent: &str, added: &Appended, piece: &Item) -> rusqlite::Result<()> {
-        self.database.write(|sql| add(sql, agent, added, piece))
+        self.database.write(|sql| {
+            let scope = sql.query_row(SCOPE, [agent], |row| row.get(0))?;
+            add(sql, scope, added, piece)
+        })
     }
 
     /// Adds many rows to a conversation and saves them, all or none.
@@ -86,10 +62,11 @@ impl Conversations {
         rows: Vec<(Item, String)>,
     ) -> rusqlite::Result<()> {
         self.database.write(|sql| {
+            let scope = sql.query_row(SCOPE, [agent], |row| row.get(0))?;
             for (item, at) in rows {
                 let item = item.limited();
                 let added = history.append(provider, item.clone(), None, &at);
-                add(sql, agent, &added, &item)?;
+                add(sql, scope, &added, &item)?;
             }
             Ok(())
         })
@@ -234,9 +211,59 @@ fn retired(sql: &Connection, scope: i64) -> rusqlite::Result<Retired> {
     Ok(retired)
 }
 
-fn add(sql: &Transaction, agent: &str, added: &Appended, piece: &Item) -> rusqlite::Result<()> {
+/// Starts the conversation of an agent, or of a helper that its provider started.
+pub(super) fn create(
+    sql: &Transaction,
+    agent: &str,
+    subagent: Option<&str>,
+    epoch: &str,
+) -> rusqlite::Result<i64> {
+    sql.execute(
+        "INSERT INTO timeline_scopes (agent_id, subagent_id, epoch, next_seq, min_seq, \
+         active_count, active_max_seq_end, retirement_count) VALUES (?, ?, ?, 1, 0, 0, 0, 0)",
+        params![agent, subagent, epoch],
+    )?;
+    Ok(sql.last_insert_rowid())
+}
+
+/// Reads a conversation by its id, its epoch and the number of its next row.
+pub(super) fn history(
+    sql: &Connection,
+    (id, epoch, next_seq): (i64, String, u64),
+    provider: &str,
+) -> rusqlite::Result<History> {
+    let mut texts = texts(sql, id)?;
+    let mut rows = sql.prepare(
+        "SELECT seq_start, row FROM timeline_rows \
+         WHERE scope_id = ? AND retired_by IS NULL ORDER BY seq_start",
+    )?;
+    let rows = rows.query_map([id], |row| {
+        Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut entries = vec![];
+    for row in rows {
+        let (seq, row) = row?;
+        match entry(&row, texts.remove(&seq), provider) {
+            Ok(entry) => entries.push(entry),
+            // The rest of the conversation is worth more than none of it.
+            Err(error) => tracing::error!(%error, scope = id, seq, "a row cannot be read"),
+        }
+    }
+    Ok(History::restore(
+        epoch,
+        entries,
+        next_seq,
+        retired(sql, id)?,
+    ))
+}
+
+pub(super) fn add(
+    sql: &Transaction,
+    scope: i64,
+    added: &Appended,
+    piece: &Item,
+) -> rusqlite::Result<()> {
     let Appended { seq, entry, joined } = *added;
-    let scope: i64 = sql.query_row(SCOPE, [agent], |row| row.get(0))?;
     if joined {
         save(sql, scope, entry)?;
         sql.execute(
