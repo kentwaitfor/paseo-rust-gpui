@@ -4,6 +4,7 @@
 mod conversation;
 mod instructions;
 mod items;
+mod options;
 mod requests;
 mod server;
 mod setup;
@@ -81,6 +82,10 @@ impl Provider for Codex {
         })
     }
 
+    fn check(&self, options: &Map<String, Value>) -> Result<(), ProviderError> {
+        checked(options.clone()).map(drop)
+    }
+
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(self.converse(opening))
     }
@@ -99,6 +104,13 @@ impl Provider for Codex {
             Ok(done?)
         })
     }
+}
+
+/// The options under their present names, if Codex has them all.
+fn checked(mut options: Map<String, Value>) -> Result<Map<String, Value>, ProviderError> {
+    options::rename_speed(&mut options)?;
+    options::check(&options)?;
+    Ok(options)
 }
 
 async fn archive(server: &Server, thread: &str, away: bool) -> Result<(), Refusal> {
@@ -164,6 +176,7 @@ impl Codex {
         let shown = resume.as_ref().and_then(|session| session.mode.clone());
         let mode = config.mode.or(shown);
         let preset = mode.as_deref().map(Preset::of).transpose()?;
+        let options = checked(config.provider_options.unwrap_or_default())?;
         let version = self.version().await?.ok_or_else(missing)?.known;
 
         // The commands that Codex runs can find out which agent they belong to.
@@ -201,7 +214,6 @@ impl Codex {
         let effort = effort
             .or_else(|| some_choice(offered.and_then(|m| m.default_reasoning_effort.as_deref())));
 
-        let options = config.provider_options.unwrap_or_default();
         let plans = setup::plans(&options);
         let turn = TurnSettings {
             model: Some(model.clone()),

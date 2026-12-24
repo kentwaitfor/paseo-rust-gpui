@@ -84,6 +84,9 @@ pub enum AgentError {
     Busy(#[from] Busy),
     #[error("{0}")]
     Upload(#[from] UploadError),
+    /// The provider does not have such options, so nothing was started.
+    #[error("{0}")]
+    BadOptions(ProviderError),
     #[error("{0}")]
     Provider(#[from] ProviderError),
 }
@@ -282,6 +285,8 @@ impl Agents {
         if self.live.read().await.contains_key(&plan.id) {
             return Err(AgentError::TakenId);
         }
+        let options = plan.config.provider_options.clone().unwrap_or_default();
+        provider.check(&options).map_err(AgentError::BadOptions)?;
         let (resume, rows) = past.unzip();
         let model = plan.config.model.as_deref().map(str::trim);
         let unchosen = model.is_none_or(|model| model.is_empty() || model == "default");
