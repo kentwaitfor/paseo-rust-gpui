@@ -129,7 +129,7 @@ pub fn folder(launch: &Launch) -> Option<PathBuf> {
     chosen.or_else(|| Some(std::env::home_dir()?.join(".claude")))
 }
 
-/// The options for the Agent SDK, apart from the mode, the conversation and what only the helper
+/// The options for the Agent SDK, apart from the system prompt, the mode, the conversation and what only the helper
 /// can add.
 pub fn options(
     cwd: &str,
@@ -142,7 +142,6 @@ pub fn options(
         "includePartialMessages": true,
         // Without this the user could not switch to that mode later.
         "allowDangerouslySkipPermissions": true,
-        "systemPrompt": { "type": "preset", "preset": "claude_code" },
         "settingSources": ["user", "project", "local"],
         "enableFileCheckpointing": true,
     });
