@@ -1,8 +1,9 @@
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { Daemon, type DaemonProgram, originalDaemon } from "../../src/daemon.ts";
 import { claudeEnv, startModel } from "../stand-ins.mjs";
 
@@ -25,6 +26,8 @@ export interface TestDaemonOptions {
   workDir?: string;
   /** Install the real `claude`, with a scripted model. */
   claude?: boolean;
+  /** Settings for agents, as in config.json. */
+  agentSettings?: { resumeOnStartup?: boolean; resumePrompt?: string };
   /** The user's settings for providers, as in config.json. */
   providerOverrides?: Record<string, object>;
   /** More variables for the daemon. `undefined` takes one away. */
@@ -58,11 +61,11 @@ export class TestDaemon {
       if (options.claude) model = await startModel({ paseoReplies: true, requestLog: path.join(root, "model.jsonl") });
       await mkdir(path.join(userHome, ".paseo"), { recursive: true });
       await mkdir(workDir, { recursive: true });
-      if (options.mcpEnabled === false || options.providerOverrides) {
+      if (options.mcpEnabled === false || options.providerOverrides || options.agentSettings) {
         const config = {
           version: 1,
           ...(options.mcpEnabled === false && { daemon: { mcp: { enabled: false } } }),
-          ...(options.providerOverrides && { agents: { providers: options.providerOverrides } }),
+          agents: { ...options.agentSettings, providers: options.providerOverrides },
         };
         await writeFile(path.join(userHome, ".paseo", "config.json"), JSON.stringify(config));
       }
@@ -71,8 +74,8 @@ export class TestDaemon {
         logFile: path.join(root, "daemon-output.log"),
         env: defined({
           PATH: [programs, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(path.delimiter),
-          // Daemons that connect to each other need different names.
-          PASEO_SERVER_ID: `srv_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+          // Daemons that connect to each other need different names, and one that restarts needs the same.
+          PASEO_SERVER_ID: `srv_${createHash("sha256").update(userHome).digest("hex").slice(0, 12)}`,
           ...(model && claudeEnv(model, path.join(userHome, ".claude"))),
           ...options.env,
         }),
@@ -97,6 +100,14 @@ export class TestDaemon {
     return path.join(this.userHome, ".paseo");
   }
 
+  /** Ends the daemon and its helpers at once, as a crash does. */
+  async kill(): Promise<void> {
+    const { pid } = this.#daemon;
+    process.kill(-pid, "SIGKILL");
+    while (isRunning(pid)) await delay(10);
+    await this.close();
+  }
+
   /** PARITY_KEEP=1 keeps the folder, with the daemon's log and what the stand-ins were asked. */
   async close(): Promise<void> {
     try {
@@ -106,6 +117,15 @@ export class TestDaemon {
       if (process.env.PARITY_KEEP) console.log(`Kept ${this.#root}`);
       else await rm(this.#root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
+  }
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
   }
 }
 
