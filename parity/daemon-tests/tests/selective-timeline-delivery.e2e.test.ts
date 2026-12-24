@@ -360,7 +360,7 @@ test("notification timeline items are sent only to clients that advertise suppor
   expect(legacyTimeline.endCursor).toEqual(capableTimeline.endCursor);
 });
 
-test("plugin timeline items are sent only to clients that advertise support", async () => {
+test("plugin timeline items are sent only to clients that advertise support (phase 7)", async () => {
   await daemon.close();
   daemon = await TestDaemon.start({ timelinePlugin: true });
   const capable = await connect({
@@ -438,7 +438,7 @@ test("plugin timeline items are sent only to clients that advertise support", as
   }
 });
 
-test("a rewind reaches each client in the shape it can apply", async () => {
+test("a rewind reaches each client in the shape it can apply (phase 2)", async () => {
   const initiating = await connect({
     clientId: "rewind-initiating",
     selective: true,
@@ -731,7 +731,7 @@ test("real WebSocket sessions enforce selective delivery, retained resets, downg
   expect(downgradedDelivery.type).toBe("agent_stream");
 }, 30_000);
 
-test("blocked setup remains readable on mixed-capability sockets sharing a session", async () => {
+test("blocked setup remains readable on mixed-capability sockets sharing a session (phase 3)", async () => {
   await daemon.close();
   const root = await mkdtemp(path.join(os.tmpdir(), "paseo-blocked-compat-"));
   onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
@@ -786,7 +786,7 @@ test("blocked setup remains readable on mixed-capability sockets sharing a sessi
   expect(oldStatus.snapshot?.detail).toEqual(newStatus.snapshot?.detail);
 });
 
-test("plugin items are gated in provider child streams, child fetches, and rewind replay", async () => {
+test("plugin items are gated in provider child streams, child fetches, and rewind replay (phase 7)", async () => {
   await daemon.close();
   daemon = await TestDaemon.start({ timelinePlugin: true });
   const legacy = await connect({ clientId: "provider-shared", selective: false });

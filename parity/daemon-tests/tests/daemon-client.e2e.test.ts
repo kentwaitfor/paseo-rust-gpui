@@ -310,7 +310,7 @@ test("DaemonClient uploads a >24 MiB multi-photo batch sequentially with support
   }
 }, 60_000);
 
-test("DaemonClient delivers uploaded image attachments to plugin providers without leaking uploadedImage metadata", async () => {
+test("DaemonClient delivers uploaded image attachments to plugin providers without leaking uploadedImage metadata (phase 7)", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "paseo-plugin-img-e2e-"));
   const pluginDir = path.join(root, "plugin");
   const promptLogPath = path.join(root, "received-prompts.jsonl");
@@ -744,7 +744,7 @@ afterAll(async () => {
   await ctx.cleanup();
 }, 60000);
 
-test("handles session actions", async () => {
+test("handles session actions (phase 7)", async () => {
   expect(ctx.client.isConnected).toBe(true);
 
   const agents = await ctx.client.fetchAgents();
@@ -1715,7 +1715,7 @@ test("exposes raw session events for reachable screens", async () => {
   rmSync(cwd, { recursive: true, force: true });
 }, 120000);
 
-test("supports git and file operations", async () => {
+test("supports git and file operations (phase 3)", async () => {
   const cwd = tmpCwd();
 
   execSync("git init -b main", { cwd, stdio: "pipe" });
