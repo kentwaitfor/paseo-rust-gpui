@@ -165,11 +165,13 @@ impl Codex {
     }
 
     async fn converse(&self, opening: Opening) -> Result<Opened, ProviderError> {
+        let launch = self.launch.for_agent(&opening);
         let Opening {
             agent,
             cwd,
             config,
             resume,
+            ..
         } = opening;
         let missing = || ProviderError("Codex is not installed".into());
         // A saved agent goes on in the mode that its user saw, chosen or not.
@@ -185,7 +187,7 @@ impl Codex {
             json!(agent)
         );
         let arguments = ["-c".into(), own_id];
-        let started = Server::start(&self.launch, &arguments).await?;
+        let started = Server::start(&launch, &arguments).await?;
         let (server, incoming) = started.ok_or_else(missing)?;
 
         let models = setup::models(&server).await?;

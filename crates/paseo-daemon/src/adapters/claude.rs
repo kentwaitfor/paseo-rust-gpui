@@ -184,11 +184,12 @@ impl Claude {
     }
 
     async fn converse(&self, opening: Opening) -> Result<Opened, ProviderError> {
+        let launch = self.launch.for_agent(&opening);
         let Opening {
-            agent,
             cwd,
             config,
             resume,
+            ..
         } = opening;
         // A saved agent goes on in the mode that its user saw.
         let shown = resume.as_ref().and_then(|session| session.mode.clone());
@@ -242,9 +243,8 @@ impl Claude {
         let (events, received) = mpsc::channel(256);
         let talk = Arc::new_cyclic(|own| Talk {
             own: own.clone(),
-            agent,
             cwd,
-            launch: self.launch.clone(),
+            launch,
             program: installed.program,
             version,
             disallowed_tools: self.disallowed_tools.clone(),
@@ -271,7 +271,6 @@ impl Claude {
 /// after it ended.
 struct Talk {
     own: Weak<Talk>,
-    agent: String,
     cwd: String,
     launch: Launch,
     /// The whole path of `claude`.
@@ -433,7 +432,7 @@ impl Talk {
                 options["resume"] = session.into();
             }
         }
-        let opened = Helper::open(&self.agent, &self.cwd, &self.launch, &options, &flags).await;
+        let opened = Helper::open(&self.cwd, &self.launch, &options, &flags).await;
         let (helper, incoming) = match opened {
             Ok(opened) => opened,
             Err(ProviderError(why)) => {

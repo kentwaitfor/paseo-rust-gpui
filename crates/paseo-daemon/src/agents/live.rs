@@ -156,6 +156,7 @@ impl Live {
         }
         let opening = Opening {
             agent: agent.id,
+            workspace: agent.workspace_id,
             cwd: agent.cwd,
             config: agent.config,
             resume: Some(agent.session).filter(|session| !session.id.is_empty()),

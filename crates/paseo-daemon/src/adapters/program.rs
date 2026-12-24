@@ -15,7 +15,7 @@ use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::mpsc;
 
 use super::child::{ProcessGroup, Refusal, Replies, lock};
-use crate::providers::ProviderError;
+use crate::providers::{Opening, ProviderError};
 
 /// About the daemon and the program that started it. An agent must not take them for its own.
 const FOREIGN: [&str; 8] = [
@@ -39,6 +39,20 @@ pub struct Launch {
 }
 
 impl Launch {
+    /// The same for one agent. What the program starts can find out where it belongs.
+    pub fn for_agent(&self, opening: &Opening) -> Self {
+        let mut launch = self.clone();
+        let mut tell = |name: &str, value: &str| {
+            launch.environment.insert(name.into(), value.into());
+        };
+        tell("PASEO_AGENT_ID", &opening.agent);
+        tell("PASEO_AGENT_CWD", &opening.cwd);
+        if let Some(workspace) = &opening.workspace {
+            tell("PASEO_WORKSPACE_ID", workspace);
+        }
+        launch
+    }
+
     /// `chosen` is the user's own program with its arguments.
     pub fn new(
         usual: &str,
