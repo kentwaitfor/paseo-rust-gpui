@@ -51,15 +51,13 @@ pub async fn earlier(
     let limit = limit.unwrap_or(PAGE);
     let agents = &daemon.agents;
     let found = agents.earlier(providers, cwd, query, limit, fits).await;
-    let labels = agents.providers();
     let label = |id: &str| {
-        let mut labels = labels.iter();
-        let known = labels.find(|(known, _)| *known == id);
-        known.map_or_else(|| id.to_owned(), |(_, provider)| provider.about().label)
+        let known = agents.providers().get(id);
+        known.map_or_else(|| id.to_owned(), |provider| provider.about().label)
     };
-    let entry = |(provider, found): (&str, Earlier)| RecentProviderSessionDescriptorPayload {
-        provider_id: provider.into(),
-        provider_label: label(provider),
+    let entry = |(provider, found): (String, Earlier)| RecentProviderSessionDescriptorPayload {
+        provider_label: label(&provider),
+        provider_id: provider,
         provider_handle_id: found.id,
         cwd: found.cwd,
         title: found.title,
@@ -67,11 +65,8 @@ pub async fn earlier(
         last_prompt_preview: found.last_prompt,
         last_activity_at: found.changed_at,
     };
-    let error = |(provider, message): (&str, String)| {
-        FetchRecentProviderSessionsResponseMessagePayloadProviderErrorsItem {
-            provider: provider.into(),
-            message,
-        }
+    let error = |(provider, message): (String, String)| {
+        FetchRecentProviderSessionsResponseMessagePayloadProviderErrorsItem { provider, message }
     };
     let errors: Vec<_> = found.errors.into_iter().map(error).collect();
     Ok(SessionOutboundMessage::FetchRecentProviderSessionsResponse(

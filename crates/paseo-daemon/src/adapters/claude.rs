@@ -31,8 +31,10 @@ use self::conversation::{Conversation, Start};
 use self::helper::{Helper, Incoming};
 use self::requests::Ask;
 use self::setup::Version;
-use super::program;
-use crate::providers::{Event, Handle, Opened, Opening, Past, Provider, ProviderError, Search};
+use super::program::{self, Launch};
+use crate::providers::{
+    Event, Handle, Levels, Opened, Opening, Past, Provider, ProviderError, Search,
+};
 
 pub const ID: &str = "claude";
 const NAME: &str = "Claude Code";
@@ -51,15 +53,20 @@ const CAPABILITIES: Capabilities = Capabilities {
     added_instructions: Some(true),
 };
 
-#[derive(Default)]
-pub struct Claude;
+pub struct Claude {
+    /// The usual program is `claude`.
+    pub launch: Launch,
+    /// Tools that Claude must not use.
+    pub disallowed_tools: Vec<String>,
+}
 
 impl Provider for Claude {
     fn about(&self) -> About {
         // These cloud services do not have the model that watches over the usual mode.
         let on = |name: &str| {
-            let value = std::env::var(name).unwrap_or_default().to_lowercase();
-            ["1", "true", "yes", "on"].contains(&value.trim())
+            let value = self.launch.variable(name).unwrap_or_default();
+            let value = value.to_string_lossy().trim().to_lowercase();
+            !["", "0", "false", "no", "off"].contains(&value.as_str())
         };
         let cloud = on("CLAUDE_CODE_USE_BEDROCK") || on("CLAUDE_CODE_USE_VERTEX");
         let mode = if cloud { setup::DEFAULT_MODE } else { "auto" };
@@ -70,15 +77,16 @@ impl Provider for Claude {
                 .into(),
             docs: Some("https://paseo.sh/docs/supported-providers/claude-code".into()),
             default_mode: Some(mode.into()),
+            ..About::default()
         }
     }
 
     fn catalog<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>> {
         Box::pin(async {
-            let Some(installed) = Installed::find().await? else {
+            let Some(installed) = Installed::find(&self.launch).await? else {
                 return Ok(None);
             };
-            let own = match setup::folder() {
+            let own = match setup::folder(&self.launch) {
                 Some(folder) => models::own(&folder).await,
                 None => vec![],
             };
@@ -90,16 +98,18 @@ impl Provider for Claude {
     }
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
-        Box::pin(converse(opening))
+        Box::pin(self.converse(opening))
+    }
+
+    fn thinking(&self, model: &str) -> Option<Levels> {
+        models::thinking(model)
     }
 
     fn earlier(
         &self,
         search: Search,
     ) -> BoxFuture<'_, Result<Option<Vec<Earlier>>, ProviderError>> {
-        Box::pin(in_files(move |config| {
-            transcripts::list(config, &search).map(Some)
-        }))
+        Box::pin(self.in_files(move |config| transcripts::list(config, &search).map(Some)))
     }
 
     fn past<'a>(
@@ -108,12 +118,18 @@ impl Provider for Claude {
         cwd: &'a str,
     ) -> BoxFuture<'a, Result<Option<Past>, ProviderError>> {
         let (session, cwd) = (session.to_owned(), cwd.to_owned());
-        Box::pin(in_files(move |config| {
+        Box::pin(self.in_files(move |config| {
             let read = || {
+                let metadata = json!({ "provider": ID, "cwd": cwd });
+                let metadata = metadata.as_object().cloned().unwrap_or_default();
                 let Some(file) = transcripts::find(config, &cwd, &session)? else {
-                    return Ok(Past::default());
+                    return Ok(Past {
+                        metadata,
+                        ..Past::default()
+                    });
                 };
                 Ok(Past {
+                    metadata,
                     title: transcripts::given_name(&file)?,
                     rows: replay::read(&file, &cwd)?,
                 })
@@ -126,17 +142,6 @@ impl Provider for Claude {
     }
 }
 
-/// Looks at what Claude Code saved, which can take a while.
-async fn in_files<T: Send + 'static>(
-    look: impl FnOnce(&Path) -> Result<Option<T>, ProviderError> + Send + 'static,
-) -> Result<Option<T>, ProviderError> {
-    let Some(config) = setup::folder() else {
-        return Ok(None);
-    };
-    let looked = tokio::task::spawn_blocking(move || look(&config)).await;
-    looked.unwrap_or_else(|error| Err(ProviderError(error.to_string())))
-}
-
 struct Installed {
     program: PathBuf,
     /// Not known if Claude Code prints something new.
@@ -145,14 +150,12 @@ struct Installed {
 
 impl Installed {
     /// `None` if Claude Code is not installed.
-    async fn find() -> Result<Option<Self>, ProviderError> {
+    async fn find(launch: &Launch) -> Result<Option<Self>, ProviderError> {
         // The SDK wants the whole path. Without one it starts a `claude` of its own.
-        let folders = std::env::var_os("PATH").unwrap_or_default();
-        let mut programs = std::env::split_paths(&folders).map(|folder| folder.join("claude"));
-        let Some(program) = programs.find(|program| can_run(program)) else {
+        let Some(program) = launch.find() else {
             return Ok(None);
         };
-        let printed = program::command(&program).arg("--version").output();
+        let printed = launch.command().arg("--version").output();
         let printed = program::installed(NAME, printed.await)?;
         Ok(printed.map(|printed| Self {
             program,
@@ -161,83 +164,101 @@ impl Installed {
     }
 }
 
-fn can_run(program: &Path) -> bool {
-    program.is_file() && rustix::fs::access(program, rustix::fs::Access::EXEC_OK).is_ok()
-}
+impl Claude {
+    /// Looks at what Claude Code saved, which can take a while.
+    async fn in_files<T: Send + 'static>(
+        &self,
+        look: impl FnOnce(&Path) -> Result<Option<T>, ProviderError> + Send + 'static,
+    ) -> Result<Option<T>, ProviderError> {
+        let Some(config) = setup::folder(&self.launch) else {
+            return Ok(None);
+        };
+        let looked = tokio::task::spawn_blocking(move || look(&config)).await;
+        looked.unwrap_or_else(|error| Err(ProviderError(error.to_string())))
+    }
 
-async fn converse(opening: Opening) -> Result<Opened, ProviderError> {
-    let Opening {
-        agent,
-        cwd,
-        config,
-        resume,
-    } = opening;
-    // A saved agent goes on in the mode that its user saw.
-    let shown = resume.as_ref().and_then(|session| session.mode.clone());
-    let mode = config.mode.clone().or(shown);
-    let mode = mode.unwrap_or_else(|| setup::DEFAULT_MODE.into());
-    setup::check_mode(&mode)?;
-    let missing = || ProviderError(format!("{NAME} is not installed"));
-    let installed = Installed::find().await?.ok_or_else(missing)?;
-    let version = installed.version;
+    async fn converse(&self, opening: Opening) -> Result<Opened, ProviderError> {
+        let Opening {
+            agent,
+            cwd,
+            config,
+            resume,
+        } = opening;
+        // A saved agent goes on in the mode that its user saw.
+        let shown = resume.as_ref().and_then(|session| session.mode.clone());
+        let mode = config.mode.clone().or(shown);
+        let mode = mode.unwrap_or_else(|| setup::DEFAULT_MODE.into());
+        setup::check_mode(&mode)?;
+        let missing = || ProviderError(format!("{NAME} is not installed"));
+        let installed = Installed::find(&self.launch).await?.ok_or_else(missing)?;
+        let version = installed.version;
 
-    let some = |choice: &Option<String>| {
-        let choice = choice.as_deref().map(str::trim);
-        choice
-            .filter(|choice| !choice.is_empty())
-            .map(str::to_owned)
-    };
-    let model = some(&config.model);
-    let thinking = some(&config.thinking);
-    let mut options = setup::options(&cwd, model.as_deref(), &config, version)?;
-    options["pathToClaudeCodeExecutable"] = json!(installed.program);
+        let some = |choice: &Option<String>| {
+            let choice = choice.as_deref().map(str::trim);
+            choice
+                .filter(|choice| !choice.is_empty())
+                .map(str::to_owned)
+        };
+        let model = some(&config.model);
+        let thinking = some(&config.thinking);
+        let mut options = setup::options(&cwd, model.as_deref(), &config, version)?;
+        options["pathToClaudeCodeExecutable"] = json!(installed.program);
+        if !self.disallowed_tools.is_empty() {
+            let mut tools = options["disallowedTools"].as_array().cloned();
+            let more = self.disallowed_tools.iter().map(|tool| json!(tool));
+            tools.get_or_insert_default().extend(more);
+            options["disallowedTools"] = json!(tools);
+        }
 
-    let model_name = model.clone().unwrap_or_default();
-    let scope = format!("{}:{model_name}", Uuid::new_v4());
-    let mut session = Session {
-        mode: Some(mode.clone()),
-        modes: setup::modes().into_iter().map(plain).collect(),
-        capabilities: CAPABILITIES,
-        settings: setup::settings(&model_name, version),
-        usage_scope: Some(scope),
-        model,
-        ..Session::default()
-    };
-    let earlier = resume.map(|resume| {
-        session.id.clone_from(&resume.id);
-        session.native_handle = resume.native_handle;
-        session.metadata = resume.metadata;
-        resume.id
-    });
-    let conversation = Conversation::new(Start {
-        metadata: Conversation::metadata(&cwd, &model_name, thinking.as_deref()),
-        cwd: cwd.clone(),
-        mode,
-        model: model_name.clone(),
-        version,
-        session: earlier,
-    });
-    let (events, received) = mpsc::channel(256);
-    let talk = Arc::new_cyclic(|own| Talk {
-        own: own.clone(),
-        agent,
-        cwd,
-        flags: setup::flags(&model_name, &config, version),
-        options,
-        state: Mutex::new(State {
-            conversation,
-            helper: None,
-            helpers: 0,
-            stop_waits: false,
-        }),
-        lane: Arc::default(),
-        events,
-    });
-    Ok(Opened {
-        session,
-        events: received,
-        handle: talk,
-    })
+        let model_name = model.clone().unwrap_or_default();
+        let scope = format!("{}:{model_name}", Uuid::new_v4());
+        let mut session = Session {
+            mode: Some(mode.clone()),
+            modes: setup::modes().into_iter().map(plain).collect(),
+            capabilities: CAPABILITIES,
+            settings: setup::settings(&model_name, version),
+            usage_scope: Some(scope),
+            model,
+            ..Session::default()
+        };
+        let earlier = resume.map(|resume| {
+            session.id.clone_from(&resume.id);
+            session.native_handle = resume.native_handle;
+            session.metadata = resume.metadata;
+            resume.id
+        });
+        let conversation = Conversation::new(Start {
+            metadata: Conversation::metadata(&cwd, &model_name, thinking.as_deref()),
+            cwd: cwd.clone(),
+            mode,
+            model: model_name.clone(),
+            version,
+            folder: setup::folder(&self.launch).unwrap_or_default(),
+            session: earlier,
+        });
+        let (events, received) = mpsc::channel(256);
+        let talk = Arc::new_cyclic(|own| Talk {
+            own: own.clone(),
+            agent,
+            cwd,
+            flags: setup::flags(&model_name, &config, version),
+            options,
+            launch: self.launch.clone(),
+            state: Mutex::new(State {
+                conversation,
+                helper: None,
+                helpers: 0,
+                stop_waits: false,
+            }),
+            lane: Arc::default(),
+            events,
+        });
+        Ok(Opened {
+            session,
+            events: received,
+            handle: talk,
+        })
+    }
 }
 
 /// An open conversation. Claude Code starts with the first message, and again with the next one
@@ -246,6 +267,7 @@ struct Talk {
     own: Weak<Talk>,
     agent: String,
     cwd: String,
+    launch: Launch,
     /// For the SDK, apart from the mode and the conversation.
     options: Value,
     /// Settings that Claude Code takes for this conversation only.
@@ -367,7 +389,8 @@ impl Talk {
                 options["resume"] = session.into();
             }
         }
-        let opened = Helper::open(&self.agent, &self.cwd, &options, &self.flags).await;
+        let opened =
+            Helper::open(&self.agent, &self.cwd, &self.launch, &options, &self.flags).await;
         let (helper, incoming) = match opened {
             Ok(opened) => opened,
             Err(ProviderError(why)) => {

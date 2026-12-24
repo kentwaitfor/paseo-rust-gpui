@@ -1,10 +1,14 @@
 //! Settings from the environment and `config.json`.
 
+mod providers;
+
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
+use indexmap::IndexMap;
 use serde_json::{Value, json};
 
+pub use self::providers::{ModelSettings, ProviderSettings};
 use crate::adapters::files;
 
 const DEFAULT_LISTEN: &str = "127.0.0.1:6869";
@@ -47,6 +51,8 @@ pub struct Config {
     pub development: bool,
     /// Paseo's desktop app started this daemon.
     pub desktop: bool,
+    /// What the user changed about the providers, and providers of their own.
+    pub providers: IndexMap<String, ProviderSettings>,
 }
 
 /// The password that clients need, and where it was set.
@@ -80,7 +86,10 @@ impl Config {
             Some(text) => Password::Environment(text.trim().into()),
             None => saved_password(&saved),
         };
+        let providers = providers::read(saved.pointer("/agents/providers"))
+            .context("config.json: agents.providers")?;
         Ok(Self {
+            providers,
             user_home,
             home,
             listen,

@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::join_all;
+use indexmap::IndexMap;
 use paseo_core::agents::{Agent, Answer, Busy, Command, Config, Plan, Session, Status};
 use paseo_core::timeline::{Entry, History, Item, Part};
 use serde_json::json;
@@ -28,6 +29,8 @@ pub enum AgentError {
     NotFound(String),
     #[error("Unknown provider: {0}")]
     NoProvider(String),
+    #[error("Provider '{0}' is disabled")]
+    Disabled(String),
     #[error("Working directory does not exist: {0}")]
     NoFolder(String),
     #[error("Provider '{0}' does not support importing sessions")]
@@ -71,7 +74,7 @@ impl From<std::io::Error> for AgentError {
 }
 
 pub struct Agents {
-    providers: HashMap<&'static str, Arc<dyn Provider>>,
+    providers: IndexMap<String, Arc<dyn Provider>>,
     live: RwLock<HashMap<String, Arc<Live>>>,
     /// Held while a conversation is imported, so that nobody imports it twice.
     importing: Mutex<()>,
@@ -156,12 +159,12 @@ impl Agents {
     /// Brings back the saved agents. Messages that waited are delivered now, unless the user had
     /// stopped their agent.
     pub async fn load(
-        providers: impl IntoIterator<Item = (&'static str, Arc<dyn Provider>)>,
+        providers: IndexMap<String, Arc<dyn Provider>>,
         storage: Storage,
         updates: Arc<Updates>,
     ) -> Result<Self, AgentError> {
         let agents = Self {
-            providers: providers.into_iter().collect(),
+            providers,
             live: RwLock::default(),
             importing: Mutex::default(),
             storage: Arc::new(storage),
@@ -212,10 +215,7 @@ impl Agents {
         mut plan: Plan,
         past: Option<(Session, Vec<(Item, String)>)>,
     ) -> Result<Arc<Live>, AgentError> {
-        let provider = self
-            .providers
-            .get(plan.provider.as_str())
-            .ok_or_else(|| AgentError::NoProvider(plan.provider.clone()))?;
+        let provider = self.provider(&plan.provider)?;
         check_folder(&plan.cwd).await?;
         if self.live.read().await.contains_key(&plan.id) {
             return Err(AgentError::TakenId);
@@ -257,15 +257,17 @@ impl Agents {
         Ok(live)
     }
 
-    /// Every provider with its id, in the order of the ids.
-    pub fn providers(&self) -> Vec<(&'static str, Arc<dyn Provider>)> {
-        let mut providers: Vec<_> = self
-            .providers
-            .iter()
-            .map(|(id, p)| (*id, Arc::clone(p)))
-            .collect();
-        providers.sort_by_key(|(id, _)| *id);
-        providers
+    /// Every provider with its id. The user's own come last.
+    pub fn providers(&self) -> &IndexMap<String, Arc<dyn Provider>> {
+        &self.providers
+    }
+
+    /// A provider that can be used.
+    fn provider(&self, id: &str) -> Result<&Arc<dyn Provider>, AgentError> {
+        let provider = self.providers.get(id);
+        let provider = provider.ok_or_else(|| AgentError::NoProvider(id.into()))?;
+        check_enabled(id, &**provider)?;
+        Ok(provider)
     }
 
     pub async fn exists(&self, id: &str) -> bool {
@@ -322,8 +324,7 @@ impl Agents {
         cwd: String,
         config: Config,
     ) -> Result<Option<Vec<Command>>, AgentError> {
-        let known = self.providers.get(provider);
-        let known = known.ok_or_else(|| AgentError::NoProvider(provider.into()))?;
+        let known = self.provider(provider)?;
         check_folder(&cwd).await?;
         let opening = Opening {
             cwd,
@@ -489,6 +490,13 @@ fn now() -> String {
 }
 
 /// The model for an agent that names none. The provider decides by itself if it cannot say.
+fn check_enabled(id: &str, provider: &dyn Provider) -> Result<(), AgentError> {
+    if provider.about().disabled {
+        return Err(AgentError::Disabled(id.into()));
+    }
+    Ok(())
+}
+
 async fn default_model(provider: &dyn Provider, cwd: &str) -> Option<String> {
     let catalog = provider.catalog(cwd).await;
     let models = catalog.ok().flatten().unwrap_or_default().models;
@@ -516,12 +524,18 @@ mod tests {
 
     /// Answers "stop" by closing, "no" with an error, "work" only when it is interrupted, "deaf"
     /// never, and anything else with its own text. After "own" a turn of the provider's own follows.
-    struct Fake;
+    #[derive(Default)]
+    struct Fake {
+        disabled: bool,
+    }
     struct FakeHandle(StdMutex<Option<mpsc::Sender<Event>>>, StdMutex<String>);
 
     impl Provider for Fake {
         fn about(&self) -> About {
-            About::default()
+            About {
+                disabled: self.disabled,
+                ..About::default()
+            }
         }
 
         fn catalog<'a>(
@@ -577,7 +591,12 @@ mod tests {
                 message_id: None,
             };
             let rows = vec![row(asked), row(answered)];
-            Box::pin(async { Ok(Some(Past { title: None, rows })) })
+            Box::pin(async {
+                Ok(Some(Past {
+                    rows,
+                    ..Past::default()
+                }))
+            })
         }
     }
 
@@ -676,11 +695,16 @@ mod tests {
     }
 
     async fn load(folder: &TestFolder) -> Agents {
-        let fake: Arc<dyn Provider> = Arc::new(Fake);
+        let fake: Arc<dyn Provider> = Arc::new(Fake::default());
+        let off = Arc::new(Fake { disabled: true });
         let storage = Storage::open(&folder.0).unwrap();
-        Agents::load([("fake", fake)], storage, Arc::default())
-            .await
-            .unwrap()
+        Agents::load(
+            IndexMap::from([("fake".to_owned(), fake), ("off".to_owned(), off)]),
+            storage,
+            Arc::default(),
+        )
+        .await
+        .unwrap()
     }
 
     async fn agents() -> Test {
@@ -914,6 +938,20 @@ mod tests {
         agents.finish(&id, None).await.unwrap();
         let want = ["> work", "> c", "c", "> a", "> b", "a\n\nb"];
         assert_eq!(texts(&agents, &id).await, want);
+    }
+
+    #[tokio::test]
+    async fn a_provider_that_is_switched_off_gets_no_agent() {
+        let agents = agents().await;
+        let refused = create(&agents, "k", "off").await;
+        assert!(matches!(refused, Err(AgentError::Disabled(_))));
+        let found = agents.earlier(None, None, None, 9, |_| true).await;
+        assert!(
+            found
+                .sessions
+                .iter()
+                .all(|(provider, _)| provider == "fake")
+        );
     }
 
     #[tokio::test]

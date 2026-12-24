@@ -34,6 +34,7 @@ impl Provider for Mock {
                 .into(),
             docs: None,
             default_mode: Some(DEFAULT_MODE.into()),
+            ..About::default()
         }
     }
 

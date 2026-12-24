@@ -11,7 +11,10 @@ use tokio::sync::{Mutex, mpsc, watch};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use super::{AgentError, Message, Queued, When, check_folder, default_model, in_background, now};
+use super::{
+    AgentError, Message, Queued, When, check_enabled, check_folder, default_model, in_background,
+    now,
+};
 use crate::adapters::storage::{ReceiptState, Storage, WAITING_LIMIT, WaitingMessage};
 use crate::providers::{Event, Handle, Opened, Opening, Provider, ProviderError, What};
 use crate::updates::{News, Stream, Update, Updates};
@@ -110,6 +113,7 @@ impl Live {
             .provider
             .as_ref()
             .ok_or_else(|| AgentError::NoProvider(agent.provider.clone()))?;
+        check_enabled(&agent.provider, &**provider)?;
         check_folder(&agent.cwd).await?;
         if agent.config.model.is_none() {
             // An imported conversation has no model before its first turn.

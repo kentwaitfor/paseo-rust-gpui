@@ -1,6 +1,7 @@
 //! Turns what Claude Code says into what happened in the agent's turns.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use indexmap::IndexMap;
 use paseo_core::agents::{Answer, Outcome, Request, RequestKind, Saved};
@@ -35,6 +36,8 @@ pub struct Start {
     pub model: String,
     /// Of Claude Code.
     pub version: Option<Version>,
+    /// Where Claude Code keeps its conversations.
+    pub folder: PathBuf,
     /// See [`Conversation::metadata`].
     pub metadata: Map<String, Value>,
     /// The earlier conversation, if it goes on.
@@ -49,6 +52,7 @@ pub struct Conversation {
     before_plan: Option<String>,
     model: String,
     version: Option<Version>,
+    folder: PathBuf,
     /// The name of the model that Claude Code really uses.
     runtime_model: Option<String>,
     turn: Option<Turn>,
@@ -103,6 +107,7 @@ impl Conversation {
             mode: start.mode,
             model: start.model,
             version: start.version,
+            folder: start.folder,
             runtime_model: None,
             turn: None,
             working: false,
@@ -287,8 +292,7 @@ impl Conversation {
             .filter(|why| !why.is_empty())
             .unwrap_or(FAILED);
         if let Some(sign) = self.missing_sign(why).or_else(|| self.missing_sign(words)) {
-            let folder = setup::folder().unwrap_or_default();
-            return format!("{sign} (Claude config dir: {})", folder.display());
+            return format!("{sign} (Claude config dir: {})", self.folder.display());
         }
         [why, words.trim()].join("\n").trim_end().into()
     }

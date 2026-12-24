@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use futures_util::future::join_all;
 use paseo_core::agents::{Earlier, title_from};
 use paseo_core::timeline::Item;
-use serde_json::json;
 use tokio::sync::MutexGuard;
 
 use super::{Agent, AgentError, Agents, Plan, check_folder, now};
@@ -18,11 +17,11 @@ const SEARCHED: usize = 500;
 #[derive(Default)]
 pub struct Found {
     /// Each with its provider, the last changed first.
-    pub sessions: Vec<(&'static str, Earlier)>,
+    pub sessions: Vec<(String, Earlier)>,
     /// How many were left out because an agent has them.
     pub imported: usize,
     /// Providers that could not say, and why.
-    pub errors: Vec<(&'static str, String)>,
+    pub errors: Vec<(String, String)>,
 }
 
 /// A conversation that is about to become an agent. Nobody else can import one until this is
@@ -56,11 +55,13 @@ impl Agents {
                 limited * 3
             },
         };
-        let mut asked = self.providers();
-        asked.retain(|(id, _)| providers.is_none_or(|wanted| wanted.iter().any(|w| w == id)));
-        let answers = asked.iter().map(|(id, provider)| {
+        let asked = self.providers.iter().filter(|(id, provider)| {
+            let wanted = providers.is_none_or(|wanted| wanted.contains(id));
+            wanted && !provider.about().disabled
+        });
+        let answers = asked.map(|(id, provider)| {
             let answer = provider.earlier(search.clone());
-            async move { (*id, answer.await) }
+            async move { (id.clone(), answer.await) }
         });
         let mut found = Found::default();
         for (provider, answer) in join_all(answers).await {
@@ -68,7 +69,9 @@ impl Agents {
                 Ok(sessions) => {
                     let mut sessions = sessions.unwrap_or_default();
                     sessions.retain(|session| query.is_none_or(|text| session.mentions(text)));
-                    let sessions = sessions.into_iter().map(|session| (provider, session));
+                    let sessions = sessions
+                        .into_iter()
+                        .map(|session| (provider.clone(), session));
                     found.sessions.extend(sessions);
                 }
                 Err(error) => found.errors.push((provider, error.0)),
@@ -79,9 +82,8 @@ impl Agents {
         sessions.truncate(search.limit);
         sessions.retain(|(_, session)| fits(session));
         let before = sessions.len();
-        sessions.retain(|(provider, session)| {
-            !taken.contains(&((*provider).to_owned(), session.id.clone()))
-        });
+        sessions
+            .retain(|(provider, session)| !taken.contains(&(provider.clone(), session.id.clone())));
         found.imported = before - sessions.len();
         sessions.truncate(limit);
         found
@@ -108,8 +110,7 @@ impl Agents {
         session: &str,
         cwd: &str,
     ) -> Result<Import<'_>, AgentError> {
-        let known = self.providers.get(provider);
-        let known = known.ok_or_else(|| AgentError::NoProvider(provider.into()))?;
+        let known = self.provider(provider)?;
         check_folder(cwd).await?;
         let importing = self.importing.lock().await;
         let live: Vec<_> = self.live.read().await.values().cloned().collect();
@@ -147,14 +148,14 @@ impl Agents {
         let now = now();
         plan.title = import.title;
         plan.provider.clone_from(&import.provider);
-        let mut metadata = json!({ "provider": import.provider, "cwd": plan.cwd });
+        let mut metadata = import.past.metadata;
         if let Some(title) = import.past.title {
-            metadata["title"] = title.into();
+            metadata.insert("title".into(), title.into());
         }
         let session = paseo_core::agents::Session {
             native_handle: Some(import.session.as_str().into()),
             id: import.session,
-            metadata: metadata.as_object().cloned().unwrap_or_default(),
+            metadata,
             ..Default::default()
         };
         let rows = import.past.rows.into_iter();

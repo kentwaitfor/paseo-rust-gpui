@@ -20,6 +20,7 @@ use self::conversation::{Conversation, Response};
 use self::server::{Incoming, Server};
 use self::setup::{Preset, Version, some_choice};
 use super::child::{Refusal, lock};
+use super::program::Launch;
 use crate::providers::{Event, Handle, Opened, Opening, Provider, ProviderError};
 
 pub const ID: &str = "codex";
@@ -45,15 +46,8 @@ const CAPABILITIES: Capabilities = Capabilities {
 };
 
 pub struct Codex {
-    program: String,
-}
-
-impl Default for Codex {
-    fn default() -> Self {
-        Self {
-            program: "codex".into(),
-        }
-    }
+    /// The usual program is `codex`.
+    pub launch: Launch,
 }
 
 impl Provider for Codex {
@@ -65,6 +59,7 @@ impl Provider for Codex {
                 .into(),
             docs: Some("https://paseo.sh/docs/supported-providers/codex".into()),
             default_mode: Some("auto-review".into()),
+            ..About::default()
         }
     }
 
@@ -73,7 +68,7 @@ impl Provider for Codex {
             let Some(version) = self.version().await? else {
                 return Ok(None);
             };
-            let Some((server, _)) = Server::start(&self.program, &[]).await? else {
+            let Some((server, _)) = Server::start(&self.launch, &[]).await? else {
                 return Ok(None);
             };
             let models = setup::models(&server).await?;
@@ -96,7 +91,7 @@ struct Installed {
 impl Codex {
     /// `None` if Codex is not installed.
     async fn version(&self) -> Result<Option<Installed>, ProviderError> {
-        let printed = server::command(&self.program).arg("--version").output();
+        let printed = self.launch.command().arg("--version").output();
         let printed = server::installed(printed.await)?;
         Ok(printed.map(|printed| {
             let known = Version::parse(&String::from_utf8_lossy(&printed.stdout));
@@ -125,7 +120,7 @@ impl Codex {
             json!(agent)
         );
         let arguments = ["-c".into(), own_id];
-        let started = Server::start(&self.program, &arguments).await?;
+        let started = Server::start(&self.launch, &arguments).await?;
         let (server, incoming) = started.ok_or_else(missing)?;
 
         let models = setup::models(&server).await?;

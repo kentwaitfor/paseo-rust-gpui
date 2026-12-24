@@ -12,12 +12,66 @@ pub struct About {
     pub docs: Option<String>,
     /// The mode for agents that ask for none.
     pub default_mode: Option<String>,
+    /// The user added it in the settings.
+    pub custom: bool,
+    /// The user switched it off.
+    pub disabled: bool,
+    /// The models that the user wants to see first.
+    pub shown_models: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Catalog {
     pub models: Vec<Model>,
     pub modes: Vec<Mode>,
+}
+
+impl Catalog {
+    /// Adds the user's models, or changes the ones that are there already.
+    pub fn add(&mut self, own: Vec<OwnModel>) {
+        if own.iter().any(|own| own.default == Some(true)) {
+            for model in &mut self.models {
+                model.default = false;
+            }
+        }
+        for own in own {
+            if let Some(known) = self.models.iter_mut().find(|known| known.id == own.id) {
+                own.describe(known);
+                continue;
+            }
+            let mut model = Model {
+                id: own.id.clone(),
+                ..Model::default()
+            };
+            own.describe(&mut model);
+            self.models.push(model);
+        }
+    }
+}
+
+/// A model from the user's settings.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OwnModel {
+    pub id: String,
+    pub label: String,
+    pub description: Option<String>,
+    pub default: Option<bool>,
+    pub thinking: Option<Vec<Thinking>>,
+    pub default_thinking: Option<String>,
+}
+
+impl OwnModel {
+    /// Changes what the user said something about.
+    fn describe(self, model: &mut Model) {
+        model.label = self.label;
+        model.retired = false;
+        model.description = self.description.or(model.description.take());
+        model.default = self.default.unwrap_or(model.default);
+        if let Some(thinking) = self.thinking {
+            model.thinking = thinking;
+        }
+        model.default_thinking = self.default_thinking.or(model.default_thinking.take());
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

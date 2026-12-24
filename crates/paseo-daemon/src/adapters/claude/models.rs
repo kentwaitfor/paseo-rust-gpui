@@ -6,6 +6,7 @@ use paseo_core::agents::{Model, Thinking};
 use serde_json::{Map, Value, json};
 
 use super::setup::Version;
+use crate::providers::Levels;
 
 const MILLION: u64 = 1_000_000;
 const SMALL: u64 = 200_000;
@@ -416,6 +417,22 @@ fn levels(levels: &[&str], can_skip: bool, separate_ultracode: bool) -> Vec<Thin
     out
 }
 
+/// How hard a model can think that the user named. `None` if it has no choice.
+pub fn thinking(model: &str) -> Option<Levels> {
+    let (all, usual) = match named(model) {
+        Some(known) => (
+            levels(known.levels, known.can_skip_thinking, true),
+            known.usual_level,
+        ),
+        None if has_ultracode(model) => (levels(EXTRA_HIGH, false, true), USUAL_LEVEL),
+        None => (levels(STANDARD, false, true), USUAL_LEVEL),
+    };
+    (!all.is_empty()).then(|| Levels {
+        all,
+        usual: Some(usual.into()),
+    })
+}
+
 /// The models that a version of Claude Code can use, and then those of the user's own settings.
 pub fn offered(version: Option<Version>, own: Vec<(String, &'static str)>) -> Vec<Model> {
     let default = default_model(version);
@@ -457,16 +474,13 @@ pub fn offered(version: Option<Version>, own: Vec<(String, &'static str)>) -> Ve
             }
             continue;
         }
-        let thinking = match named(&id) {
-            Some(known) => levels(known.levels, known.can_skip_thinking, true),
-            None if has_ultracode(&id) => levels(EXTRA_HIGH, false, true),
-            None => levels(STANDARD, false, true),
-        };
+        let Levels { all, usual } = thinking(&id).unwrap_or_default();
         models.push(Model {
             label: id.clone(),
             id,
             description,
-            thinking,
+            thinking: all,
+            default_thinking: usual,
             ..Model::default()
         });
     }

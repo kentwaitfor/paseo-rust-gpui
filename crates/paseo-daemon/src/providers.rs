@@ -5,10 +5,10 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
     About, Answer, Catalog, Command, Config, Earlier, Outcome, Request, Saved, Session, Setting,
-    Usage,
+    Thinking, Usage,
 };
 use paseo_core::timeline::{Item, Metric};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tokio::sync::mpsc;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -98,7 +98,16 @@ pub struct Row {
 pub struct Past {
     /// The name that the user gave it.
     pub title: Option<String>,
+    /// See [`Session::metadata`].
+    pub metadata: Map<String, Value>,
     pub rows: Vec<Row>,
+}
+
+/// How hard a model can think.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Levels {
+    pub all: Vec<Thinking>,
+    pub usual: Option<String>,
 }
 
 pub trait Provider: Send + Sync {
@@ -109,6 +118,11 @@ pub trait Provider: Send + Sync {
     -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>>;
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>>;
+
+    /// How hard a model can think that the user named in the settings. `None` if this is unknown.
+    fn thinking(&self, _model: &str) -> Option<Levels> {
+        None
+    }
 
     /// Conversations to go on with, the last changed first. `None` if the provider cannot say.
     fn earlier(

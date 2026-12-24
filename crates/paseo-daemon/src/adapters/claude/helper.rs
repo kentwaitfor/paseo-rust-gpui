@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::adapters::child::Refusal;
-use crate::adapters::program::{self, Language, Line, Program};
+use crate::adapters::program::{self, Language, Launch, Line, Program};
 use crate::providers::ProviderError;
 
 /// Claude Code reads the project and starts its MCP servers before it answers.
@@ -59,10 +59,11 @@ fn folder() -> Option<PathBuf> {
 }
 
 impl Helper {
-    /// Opens a conversation with the options for the SDK, and settings for Claude Code or `null`.
+    /// Opens a conversation. `launch` is for `claude`. With the options for the SDK, and settings for Claude Code or `null`.
     pub async fn open(
         agent: &str,
         cwd: &str,
+        launch: &Launch,
         options: &Value,
         flags: &Value,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Incoming>), ProviderError> {
@@ -87,11 +88,18 @@ impl Helper {
         let (program, incoming) = started
             .ok_or_else(|| ProviderError("Claude needs Node.js, which is not installed".into()))?;
         let helper = Self(program);
+        let mut environment = launch.environment.clone();
+        environment.retain(|name, _| !INHERITED.contains(&name.as_str()));
         helper
             .ask(
                 OPEN_LIMIT,
                 "open",
-                json!({ "options": options, "flags": flags }),
+                json!({
+                    "options": options,
+                    "flags": flags,
+                    "arguments": launch.arguments,
+                    "environment": environment,
+                }),
             )
             .await?;
         Ok((helper, incoming))

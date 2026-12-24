@@ -611,7 +611,11 @@ mod tests {
         let updates = Arc::new(Updates::default());
         let mock: Arc<dyn Provider> = Arc::new(Mock);
         let storage = Storage::open(&folder.0).unwrap();
-        let agents = Agents::load([("mock", mock)], storage, Arc::clone(&updates));
+        let agents = Agents::load(
+            indexmap::IndexMap::from([("mock".to_owned(), mock)]),
+            storage,
+            Arc::clone(&updates),
+        );
         let home = folder.0.clone();
         let workspaces = Directory::load(&folder.0, "s".into(), home, Arc::clone(&updates));
         Daemon {

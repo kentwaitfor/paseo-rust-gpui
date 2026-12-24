@@ -12,6 +12,7 @@ fn with_model(model: &str) -> Conversation {
         mode: "default".into(),
         model: model.into(),
         version: None,
+        folder: "/c".into(),
         metadata: Conversation::metadata("/w", "claude-opus-5-6", None),
         session: None,
     })

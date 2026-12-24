@@ -1,7 +1,9 @@
 //! A provider's program that is talked to over stdin and stdout, one JSON message a line.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
+use std::ffi::OsString;
 use std::io::ErrorKind;
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -26,6 +28,61 @@ const FOREIGN: [&str; 8] = [
     "CLAUDECODE",
     "CLAUDE_CODE_SSE_PORT",
 ];
+
+/// How to start a provider's program: as usual, or as the user's settings say.
+#[derive(Debug, Clone, Default)]
+pub struct Launch {
+    program: String,
+    /// Before the arguments that the daemon adds.
+    pub arguments: Vec<String>,
+    pub environment: BTreeMap<String, String>,
+}
+
+impl Launch {
+    /// `chosen` is the user's own program with its arguments.
+    pub fn new(
+        usual: &str,
+        chosen: Option<Vec<String>>,
+        mut environment: BTreeMap<String, String>,
+    ) -> Self {
+        environment.retain(|name, _| !FOREIGN.contains(&name.as_str()));
+        let mut chosen = chosen.into_iter().flatten();
+        Self {
+            program: chosen.next().unwrap_or_else(|| usual.into()),
+            arguments: chosen.collect(),
+            environment,
+        }
+    }
+
+    /// The program's whole path. `None` if it is not installed.
+    pub fn find(&self) -> Option<PathBuf> {
+        let can_run = |program: &PathBuf| {
+            program.is_file() && rustix::fs::access(program, rustix::fs::Access::EXEC_OK).is_ok()
+        };
+        if self.program.contains('/') {
+            return Some(PathBuf::from(&self.program)).filter(can_run);
+        }
+        let folders = std::env::var_os("PATH").unwrap_or_default();
+        let mut programs = std::env::split_paths(&folders).map(|folder| folder.join(&self.program));
+        programs.find(can_run)
+    }
+
+    pub fn command(&self) -> Command {
+        // A `PATH` of the user's settings is for the program, not for finding it.
+        let mut command = match self.find() {
+            Some(program) => command(program),
+            None => command(&self.program),
+        };
+        command.args(&self.arguments).envs(&self.environment);
+        command
+    }
+
+    /// A variable as the program sees it.
+    pub fn variable(&self, name: &str) -> Option<OsString> {
+        let own = self.environment.get(name).map(OsString::from);
+        own.or_else(|| std::env::var_os(name))
+    }
+}
 
 /// A program without the daemon's own variables.
 pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {

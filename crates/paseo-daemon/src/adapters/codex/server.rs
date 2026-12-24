@@ -4,11 +4,10 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::process::Command;
 use tokio::sync::mpsc;
 
 use crate::adapters::child::Refusal;
-use crate::adapters::program::{self, Language, Line, Program};
+use crate::adapters::program::{self, Language, Launch, Line, Program};
 use crate::providers::ProviderError;
 
 /// Enough for a server that reads a large project's settings first.
@@ -37,10 +36,6 @@ pub enum Incoming {
 /// Dropping it ends the process and everything it started.
 pub struct Server(Program);
 
-pub fn command(program: &str) -> Command {
-    program::command(program)
-}
-
 /// `None` if Codex is not installed.
 pub fn installed<T>(started: std::io::Result<T>) -> Result<Option<T>, ProviderError> {
     program::installed("Codex", started)
@@ -49,10 +44,10 @@ pub fn installed<T>(started: std::io::Result<T>) -> Result<Option<T>, ProviderEr
 impl Server {
     /// Starts the server and introduces the port to it.
     pub async fn start(
-        program: &str,
+        launch: &Launch,
         arguments: &[String],
     ) -> Result<Option<(Self, mpsc::UnboundedReceiver<Incoming>)>, ProviderError> {
-        let mut command = command(program);
+        let mut command = launch.command();
         command.arg("app-server").args(arguments);
         let language = Language {
             name: "Codex app-server",

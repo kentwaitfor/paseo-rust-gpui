@@ -11,13 +11,12 @@ use tokio::signal::unix::{SignalKind, signal};
 use crate::adapters::lock_file::Endpoints;
 use crate::adapters::owner_socket::{self, OwnerSocket};
 use crate::adapters::storage::Storage;
-use crate::adapters::{claude, codex, identity, machine, mock};
+use crate::adapters::{configured, identity, machine};
 use crate::agents::Agents;
 use crate::config::Config;
 use crate::connections::{self, Creations, Daemon, Lists, Peer, ServerIdentity};
 use crate::lifecycle::{Notice, Stopping, begun};
 use crate::passwords::Passwords;
-use crate::providers::Provider;
 use crate::updates::Updates;
 use crate::workspaces::Directory;
 
@@ -45,13 +44,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         config.user_home,
         Arc::clone(&updates),
     )?;
-    let mut providers: Vec<(&'static str, Arc<dyn Provider>)> = vec![
-        (claude::ID, Arc::new(claude::Claude)),
-        (codex::ID, Arc::new(codex::Codex::default())),
-    ];
-    if config.development {
-        providers.push((mock::ID, Arc::new(mock::Mock)));
-    }
+    let providers = configured::providers(config.providers, config.development);
     identity::key_pair(&config.home)?;
     let storage = Storage::open(&config.home)?;
     let agents = Agents::load(providers, storage, Arc::clone(&updates)).await?;

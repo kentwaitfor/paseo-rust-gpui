@@ -6,6 +6,7 @@ use paseo_core::agents::{Config, Mode, Setting};
 use serde_json::{Map, Value, json};
 
 use super::models;
+use crate::adapters::program::Launch;
 use crate::providers::ProviderError;
 
 /// The mode of an agent for which nobody chose one.
@@ -123,8 +124,8 @@ pub fn settings(model: &str, version: Option<Version>) -> Vec<Setting> {
 }
 
 /// Where Claude Code keeps its settings and conversations.
-pub fn folder() -> Option<PathBuf> {
-    let chosen = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+pub fn folder(launch: &Launch) -> Option<PathBuf> {
+    let chosen = launch.variable("CLAUDE_CONFIG_DIR").map(PathBuf::from);
     chosen.or_else(|| Some(std::env::home_dir()?.join(".claude")))
 }
 

@@ -1,0 +1,304 @@
+//! The providers as the user's settings make them.
+
+use std::sync::Arc;
+
+use futures_util::future::BoxFuture;
+use indexmap::IndexMap;
+use paseo_core::agents::{About, Catalog, Earlier, OwnModel, Thinking};
+use serde_json::{Map, Value};
+
+use super::program::Launch;
+use super::{claude, codex, mock};
+use crate::config::{ModelSettings, ProviderSettings};
+use crate::providers::{Levels, Opened, Opening, Past, Provider, ProviderError, Search};
+
+/// Every provider that this daemon can run: its own ones first, then the user's.
+pub fn providers(
+    mut settings: IndexMap<String, ProviderSettings>,
+    development: bool,
+) -> IndexMap<String, Arc<dyn Provider>> {
+    let mut providers = IndexMap::new();
+    let mut changes = IndexMap::new();
+    for id in [claude::ID, codex::ID] {
+        let change = settings.shift_remove(id).unwrap_or_default();
+        providers.extend(Configured::make(id, change.clone(), false).map(|new| (id.into(), new)));
+        changes.insert(id, change);
+    }
+    if development {
+        providers.insert(mock::ID.into(), Arc::new(mock::Mock));
+    }
+    for (id, own) in settings {
+        let Some(base) = own.extends.clone() else {
+            // Perhaps for a plugin's provider.
+            tracing::debug!(id, "settings for a provider that this daemon does not have");
+            continue;
+        };
+        let change = changes.get(base.as_str());
+        let made = change.and_then(|change| Configured::make(&base, over(change, own), true));
+        let Some(made) = made else {
+            tracing::warn!(id, base, "this daemon cannot run such a provider yet");
+            continue;
+        };
+        providers.insert(id, made);
+    }
+    providers
+}
+
+/// The settings of a provider that is made of another one.
+fn over(base: &ProviderSettings, own: ProviderSettings) -> ProviderSettings {
+    let mut env = base.env.clone().unwrap_or_default();
+    env.extend(own.env.unwrap_or_default());
+    let mut disallowed_tools = base.disallowed_tools.clone();
+    disallowed_tools.extend(own.disallowed_tools);
+    let options = own.options.or(own.params);
+    let options = options.or_else(|| base.options.clone().or_else(|| base.params.clone()));
+    ProviderSettings {
+        env: Some(env),
+        command: own.command.or_else(|| base.command.clone()),
+        description: own.description.or_else(|| base.description.clone()),
+        options,
+        params: None,
+        disallowed_tools,
+        ..own
+    }
+}
+
+struct Configured {
+    provider: Box<dyn Provider>,
+    settings: ProviderSettings,
+    custom: bool,
+}
+
+impl Configured {
+    /// `None` if this daemon does not have the provider.
+    fn make(base: &str, mut settings: ProviderSettings, custom: bool) -> Option<Arc<dyn Provider>> {
+        let command = settings.command.take();
+        let launch = Launch::new(base, command, settings.env.take().unwrap_or_default());
+        let provider: Box<dyn Provider> = match base {
+            claude::ID => Box::new(claude::Claude {
+                launch,
+                disallowed_tools: std::mem::take(&mut settings.disallowed_tools),
+            }),
+            codex::ID => Box::new(codex::Codex { launch }),
+            _ => return None,
+        };
+        Some(Arc::new(Self {
+            provider,
+            settings,
+            custom,
+        }))
+    }
+
+    fn own(&self, models: &[ModelSettings]) -> Vec<OwnModel> {
+        let model = |model: &ModelSettings| {
+            let chosen = model.thinking_options.as_ref();
+            let chosen = chosen.map(|options| {
+                let usual = options.iter().find(|option| option.is_default);
+                let option = options.iter().map(|option| Thinking {
+                    id: option.id.clone(),
+                    label: option.label.clone(),
+                    description: option.description.clone(),
+                    ..Thinking::default()
+                });
+                Levels {
+                    all: option.collect(),
+                    usual: usual.map(|option| option.id.clone()),
+                }
+            });
+            let levels = chosen.or_else(|| self.provider.thinking(&model.id));
+            let (thinking, default_thinking) =
+                levels.map(|levels| (levels.all, levels.usual)).unzip();
+            OwnModel {
+                id: model.id.clone(),
+                label: model.label.clone(),
+                description: model.description.clone(),
+                default: model.is_default,
+                default_thinking: default_thinking.flatten(),
+                thinking,
+            }
+        };
+        models.iter().map(model).collect()
+    }
+}
+
+impl Provider for Configured {
+    fn about(&self) -> About {
+        let about = self.provider.about();
+        let settings = &self.settings;
+        let mut shown_models: Vec<String> = vec![];
+        for model in &settings.shown_models {
+            if !shown_models.contains(model) {
+                shown_models.push(model.clone());
+            }
+        }
+        About {
+            label: settings.label.clone().unwrap_or(about.label),
+            description: settings.description.clone().unwrap_or(about.description),
+            custom: self.custom,
+            disabled: settings.enabled == Some(false),
+            shown_models,
+            ..about
+        }
+    }
+
+    fn catalog<'a>(
+        &'a self,
+        cwd: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Catalog>, ProviderError>> {
+        Box::pin(async move {
+            let Some(mut catalog) = self.provider.catalog(cwd).await? else {
+                return Ok(None);
+            };
+            if !self.settings.models.is_empty() {
+                catalog.models.clear();
+                catalog.add(self.own(&self.settings.models));
+            }
+            catalog.add(self.own(&self.settings.additional_models));
+            Ok(Some(catalog))
+        })
+    }
+
+    fn open(&self, mut opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
+        let settings = &self.settings;
+        if let Some(options) = settings.options.as_ref().or(settings.params.as_ref()) {
+            let mut options = options.clone();
+            merge(
+                &mut options,
+                opening.config.provider_options.unwrap_or_default(),
+            );
+            opening.config.provider_options = Some(options);
+        }
+        self.provider.open(opening)
+    }
+
+    fn thinking(&self, model: &str) -> Option<Levels> {
+        self.provider.thinking(model)
+    }
+
+    fn earlier(
+        &self,
+        search: Search,
+    ) -> BoxFuture<'_, Result<Option<Vec<Earlier>>, ProviderError>> {
+        self.provider.earlier(search)
+    }
+
+    fn past<'a>(
+        &'a self,
+        session: &'a str,
+        cwd: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Past>, ProviderError>> {
+        self.provider.past(session, cwd)
+    }
+}
+
+/// Puts the agent's own options over the provider's.
+fn merge(options: &mut Map<String, Value>, own: Map<String, Value>) {
+    for (name, value) in own {
+        match (options.get_mut(&name), value) {
+            (Some(Value::Object(before)), Value::Object(value)) => merge(before, value),
+            (_, value) => {
+                options.insert(name, value);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn configured(settings: Value) -> IndexMap<String, Arc<dyn Provider>> {
+        providers(serde_json::from_value(settings).unwrap(), false)
+    }
+
+    #[test]
+    fn the_users_providers_come_after_the_usual_ones() {
+        let providers = configured(json!({
+            "work": { "extends": "claude", "label": "Work", "enabled": false },
+            "codex": { "label": "Mine", "shownModels": ["a", "b", "a"] },
+            "other": { "extends": "opencode", "label": "Other" },
+            "plugin": { "label": "Plugin" },
+        }));
+        assert_eq!(
+            providers.keys().collect::<Vec<_>>(),
+            ["claude", "codex", "work"]
+        );
+        let about = |id: &str| providers[id].about();
+        assert_eq!((about("work").custom, about("work").disabled), (true, true));
+        assert_eq!(about("work").label, "Work");
+        assert_eq!(about("work").description, about("claude").description);
+        assert_eq!(
+            (&*about("codex").label, about("codex").custom),
+            ("Mine", false)
+        );
+        assert_eq!(about("codex").shown_models, ["a", "b"]);
+    }
+
+    #[test]
+    fn a_provider_takes_over_the_settings_of_its_base() {
+        let settings = |value| serde_json::from_value::<ProviderSettings>(value).unwrap();
+        let base = settings(json!({
+            "command": ["c"], "env": { "A": "1", "B": "1" }, "options": { "x": 1 }, "models":
+            [{ "id": "m", "label": "M" }], "disallowedTools": ["T"], "enabled": false,
+        }));
+        let own = settings(json!({ "env": { "B": "2" }, "disallowedTools": ["U"] }));
+        let want = settings(json!({
+            "command": ["c"], "env": { "A": "1", "B": "2" }, "options": { "x": 1 },
+            "disallowedTools": ["T", "U"],
+        }));
+        assert_eq!(over(&base, own), want);
+    }
+
+    #[tokio::test]
+    async fn the_users_models_replace_the_usual_ones_or_join_them() {
+        // `sh -c true` stands in for Claude Code. It has no version, and nothing else is asked.
+        let claude = |more: Value| {
+            let mut claude = json!({
+                "command": ["/bin/sh", "-c", "true"], "env": { "CLAUDE_CONFIG_DIR": "/nowhere" },
+            });
+            claude
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            configured(json!({ "claude": claude }))
+        };
+        let models = async |more| {
+            let providers = claude(more);
+            providers["claude"]
+                .catalog("/")
+                .await
+                .unwrap()
+                .unwrap()
+                .models
+        };
+        let usual = models(json!({})).await;
+        let own = json!({ "id": "own", "label": "Own", "isDefault": true });
+        let instead = models(json!({ "models": [own] })).await;
+        assert_eq!((instead.len(), &*instead[0].label), (1, "Own"));
+        assert!(!instead[0].thinking.is_empty());
+        let renamed = json!({ "id": usual[0].id, "label": "Renamed" });
+        let more = models(json!({ "additionalModels": [renamed, own] })).await;
+        assert_eq!(more.len(), usual.len() + 1);
+        assert_eq!(
+            (&*more[0].label, &more[0].description),
+            ("Renamed", &usual[0].description)
+        );
+        let default: Vec<_> = more.iter().filter(|model| model.default).collect();
+        assert_eq!((default.len(), &*default[0].id), (1, "own"));
+    }
+
+    #[test]
+    fn an_agents_own_options_win() {
+        let Value::Object(mut options) = json!({ "a": { "x": 1, "y": 1 }, "b": 1 }) else {
+            unreachable!()
+        };
+        let Value::Object(own) = json!({ "a": { "y": 2 }, "b": { "z": 1 } }) else {
+            unreachable!()
+        };
+        merge(&mut options, own);
+        let want = json!({ "a": { "x": 1, "y": 2 }, "b": { "z": 1 } });
+        assert_eq!(Value::Object(options), want);
+    }
+}

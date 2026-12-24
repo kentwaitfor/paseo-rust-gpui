@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 
 use crate::timeline::Metric;
 
-pub use catalog::{About, Catalog, Command, CommandKind, Earlier, Model, Thinking};
+pub use catalog::{About, Catalog, Command, CommandKind, Earlier, Model, OwnModel, Thinking};
 pub use permissions::{Action, Answer, Request, RequestKind};
 pub use settings::{Choice, Setting};
 pub use standing::Standing;

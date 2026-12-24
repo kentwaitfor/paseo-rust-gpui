@@ -547,7 +547,11 @@ mod tests {
     async fn start(folder: TestFolder) -> Test {
         let mock: Arc<dyn Provider> = Arc::new(Mock);
         let storage = Storage::open(&folder.0).unwrap();
-        let agents = Agents::load([("mock", mock)], storage, Arc::default());
+        let agents = Agents::load(
+            indexmap::IndexMap::from([("mock".to_owned(), mock)]),
+            storage,
+            Arc::default(),
+        );
         Test {
             agents: agents.await.unwrap(),
             workspaces: Directory::load(&folder.0, "s".into(), folder.0.clone(), Arc::default())

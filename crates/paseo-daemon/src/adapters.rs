@@ -3,6 +3,7 @@
 mod child;
 pub mod claude;
 pub mod codex;
+pub mod configured;
 pub mod files;
 pub mod git;
 pub mod identity;

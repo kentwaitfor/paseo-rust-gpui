@@ -21,7 +21,7 @@ use serde_json::json;
 use super::{Daemon, describe_agent};
 use crate::adapters::storage::digest;
 use crate::agents::AgentError;
-use crate::providers::ProviderError;
+use crate::providers::{Provider, ProviderError};
 
 /// How a client wants the list.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -47,7 +47,7 @@ pub async fn list(
     let providers = daemon.agents.providers();
     let found = providers.iter().map(|(id, provider)| {
         let folder = &folder;
-        async move { entry(id, provider.about(), provider.catalog(folder).await) }
+        async move { ask(id, &**provider, folder).await }
     });
     let entries = join_all(found).await;
     let mut payload = GetProvidersSnapshotResponseMessagePayload {
@@ -87,11 +87,14 @@ async fn read(
     cwd: Option<&str>,
 ) -> Result<ProviderSnapshotEntry, String> {
     let providers = daemon.agents.providers();
-    let known = providers.iter().find(|(known, _)| *known == id);
-    let (_, provider) = known.ok_or_else(|| format!("Unknown provider: {id}"))?;
+    let provider = providers.get(id);
+    let provider = provider.ok_or_else(|| format!("Unknown provider: {id}"))?;
     let cwd = cwd.map(str::trim).filter(|cwd| !cwd.is_empty());
     let folder = daemon.workspaces.absolute(cwd.unwrap_or("~"));
-    let entry = entry(id, provider.about(), provider.catalog(&folder).await);
+    let entry = ask(id, &**provider, &folder).await;
+    if entry.enabled == Some(false) {
+        return Err(format!("Provider {id} is disabled"));
+    }
     match entry.status {
         ProviderSnapshotEntryStatus::Ready => Ok(entry),
         ProviderSnapshotEntryStatus::Error => Err(entry.error.unwrap_or_default()),
@@ -237,6 +240,16 @@ fn shorten(
     payload.snapshot_hash = Some(hash);
 }
 
+async fn ask(id: &str, provider: &dyn Provider, folder: &str) -> ProviderSnapshotEntry {
+    let about = provider.about();
+    let catalog = if about.disabled {
+        Ok(None)
+    } else {
+        provider.catalog(folder).await
+    };
+    entry(id, about, catalog)
+}
+
 fn entry(
     id: &str,
     about: About,
@@ -251,8 +264,12 @@ fn entry(
     ProviderSnapshotEntry {
         provider: id.into(),
         status,
-        enabled: Some(true),
-        source: Some(ProviderSnapshotEntrySource::Builtin),
+        enabled: Some(!about.disabled),
+        source: Some(if about.custom {
+            ProviderSnapshotEntrySource::Custom
+        } else {
+            ProviderSnapshotEntrySource::Builtin
+        }),
         error,
         fetched_at: models.as_ref().map(|_| now()),
         models: models.map(|models| models.into_iter().map(|one| model(id, one)).collect()),
@@ -263,7 +280,7 @@ fn entry(
         docs_url: about.docs,
         default_mode_id: Some(about.default_mode),
         launch_wrap: None,
-        shown_models: None,
+        shown_models: Some(about.shown_models).filter(|models| !models.is_empty()),
     }
 }
 
@@ -357,7 +374,6 @@ fn compact(entries: Vec<ProviderSnapshotEntry>) -> CompactProviderSnapshot {
 mod tests {
     use super::*;
     use crate::adapters::mock::Mock;
-    use crate::providers::Provider;
 
     async fn payload(known: &str) -> GetProvidersSnapshotResponseMessagePayload {
         let entries = vec![entry("mock", Mock.about(), Mock.catalog("/").await)];

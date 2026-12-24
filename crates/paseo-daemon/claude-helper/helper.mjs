@@ -6,6 +6,7 @@
 //        {event: "message" | "asked" | "withdrawn" | "finished", ...}
 // The end of stdin ends the conversation.
 import { query } from "@anthropic-ai/claude-agent-sdk";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 
@@ -82,18 +83,30 @@ async function passOn() {
   send({ event: "finished", error, words });
 }
 
+function keepWords(text) {
+  console.error(text.trimEnd());
+  words = `${words}${text}`.slice(-LONGEST_WORDS);
+}
+
+/** Starts Claude Code with the arguments that the user's own command has. */
+const startWith =
+  (own) =>
+  ({ command, args, cwd, env, signal }) => {
+    const program = spawn(command, [...own, ...args], { cwd, env, signal, stdio: "pipe" });
+    program.stderr.setEncoding("utf8").on("data", keepWords);
+    return program;
+  };
+
 const commands = {
-  async open({ options, flags }) {
+  async open({ options, flags, arguments: own, environment }) {
     if (conversation) throw new Error("The conversation is already open");
     conversation = query({
       prompt: messages,
       options: {
         ...options,
         canUseTool,
-        stderr(text) {
-          console.error(text.trimEnd());
-          words = `${words}${text}`.slice(-LONGEST_WORDS);
-        },
+        env: { ...process.env, ...environment },
+        ...(own.length > 0 ? { spawnClaudeCodeProcess: startWith(own) } : { stderr: keepWords }),
       },
     });
     try {
