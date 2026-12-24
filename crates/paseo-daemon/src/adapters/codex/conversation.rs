@@ -10,6 +10,8 @@ use uuid::Uuid;
 
 use super::items;
 use super::requests::{Kind, Pending};
+use super::subagents::Subagents;
+use super::texts::{Texts, compaction};
 use crate::providers::{Event, What};
 
 pub struct Conversation {
@@ -25,6 +27,7 @@ pub struct Conversation {
     usage: Option<Usage>,
     pending: Vec<Pending>,
     warnings: HashSet<String>,
+    subagents: Subagents,
 }
 
 #[derive(Default)]
@@ -33,8 +36,7 @@ struct Turn {
     /// Codex's own name for it, once known.
     native: Option<String>,
     stopping: bool,
-    /// The text of each message and thought that arrived in pieces.
-    streamed: HashMap<String, String>,
+    texts: Texts,
     /// What each tool call does, for the question whether it may.
     details: HashMap<String, Value>,
     /// Calls that the user refused, with the reason that the user gave.
@@ -68,6 +70,7 @@ pub enum Response {
 impl Conversation {
     pub fn new(thread: String, cwd: String, unsaved: Option<Saved>, plans_only: bool) -> Self {
         Self {
+            subagents: Subagents::new(thread.clone(), cwd.clone()),
             thread,
             cwd,
             unsaved,
@@ -148,10 +151,19 @@ impl Conversation {
     }
 
     pub fn notice(&mut self, method: &str, params: &Value) -> Vec<Event> {
+        if method == "serverRequest/resolved" {
+            return self.withdrawn(&params["requestId"]);
+        }
         let thread = params["threadId"].as_str();
-        if thread.is_some_and(|thread| thread != self.thread) {
-            // Another agent that this one started. Its work is not part of this conversation.
-            return vec![];
+        let thread = thread.or(params["thread"]["id"].as_str());
+        if let Some(thread) = thread.filter(|thread| *thread != self.thread) {
+            let news = self.subagents.notice(thread, method, params);
+            return events(self.current(), news);
+        }
+        if ["item/started", "item/completed"].contains(&method)
+            && let Some(news) = self.subagents.item(&params["item"])
+        {
+            return events(self.current(), news);
         }
         if method == "thread/tokenUsage/updated" {
             // This also arrives when an old conversation is opened again.
@@ -162,9 +174,6 @@ impl Conversation {
                 turn: turn.unwrap_or_default(),
                 what: What::Used(usage),
             }];
-        }
-        if method == "serverRequest/resolved" {
-            return self.withdrawn(&params["requestId"]);
         }
         if method == "turn/started" {
             return self.turn_started(&params["turn"]);
@@ -192,16 +201,15 @@ impl Conversation {
         match method {
             "item/agentMessage/delta" | "item/reasoning/summaryTextDelta" => {
                 turn.resumed(&mut out);
-                let (id, delta) = (&params["itemId"], &params["delta"]);
-                if let (Some(id), Some(delta)) = (id.as_str(), delta.as_str()) {
-                    let message = method == "item/agentMessage/delta";
-                    out.extend(turn.piece(id, delta, message).map(What::Item));
-                }
+                out.extend(turn.texts.piece(method, params).map(What::Item));
             }
             "item/started" | "item/completed" => {
-                turn.resumed(&mut out);
                 let started = method == "item/started";
                 if started {
+                    // The user's message does not come from the model.
+                    if item["type"] != "userMessage" {
+                        turn.resumed(&mut out);
+                    }
                     turn.note_late(item);
                 }
                 out.extend(turn.item(item, started, &self.cwd).map(What::Item));
@@ -239,6 +247,11 @@ impl Conversation {
         events(&turn, out)
     }
 
+    /// The turn that runs, or an empty name.
+    fn current(&self) -> &str {
+        self.turn.as_ref().map_or("", |turn| &turn.id)
+    }
+
     fn turn_started(&mut self, started: &Value) -> Vec<Event> {
         let native = started["id"].as_str();
         if native.is_none() || self.over.as_ref().is_some_and(|over| over.is(native)) {
@@ -254,6 +267,7 @@ impl Conversation {
             return vec![];
         }
         turn.native = native.map(str::to_owned);
+        self.subagents.turn_began();
         let id = turn.id.clone();
         let saved = self.unsaved.take().map(What::Saved);
         events(&id, began.into_iter().chain(saved))
@@ -303,6 +317,7 @@ impl Conversation {
         for pending in self.pending.drain(..) {
             out.push(pending.answered(Answer::too_late("Interrupted")));
         }
+        self.subagents.turn_ended();
         if let Some(retry) = turn.retry.take() {
             out.push(match &outcome {
                 Outcome::Completed { .. } => retry.line(ToolStatus::Completed, None),
@@ -324,8 +339,10 @@ impl Conversation {
             return (vec![], Response::Refusal);
         };
         let turn_id = turn.id.clone();
-        let detail = params["itemId"].as_str();
-        let detail = detail.and_then(|item| turn.details.get(item));
+        let detail = params["itemId"].as_str().and_then(|item| {
+            let own = turn.details.get(item);
+            own.or_else(|| self.subagents.detail(item))
+        });
         let pending = match method {
             "item/commandExecution/requestApproval" => Pending::command(id, params, &self.cwd),
             "item/fileChange/requestApproval" => Pending::files(id, params, detail),
@@ -356,14 +373,14 @@ impl Conversation {
 
     /// Codex takes back a question.
     fn withdrawn(&mut self, id: &Value) -> Vec<Event> {
-        let Some(turn) = self.turn.as_ref().filter(|turn| !turn.stopping) else {
+        if self.turn.as_ref().is_some_and(|turn| turn.stopping) {
             // The end of the turn clears them all.
             return vec![];
-        };
+        }
         let known = self.pending.iter().position(|pending| pending.id == *id);
         let gone = known.map(|at| self.pending.remove(at));
         let answered = gone.map(|gone| gone.answered(Answer::too_late("Interrupted")));
-        events(&turn.id, answered)
+        events(self.current(), answered)
     }
 
     /// The requests that wait, the oldest first.
@@ -377,19 +394,20 @@ impl Conversation {
 
     /// The events for the user's answer, and what the server gets for it.
     pub fn answer(&mut self, request: &str, answer: &Answer) -> Option<(Vec<Event>, Value, Value)> {
-        let turn = self.turn.as_mut()?;
         let mut waiting = self.pending.iter();
         let at = waiting.position(|pending| pending.request.id == request)?;
         let pending = self.pending.remove(at);
         let (reply, line) = pending.reply(answer);
-        if let (Kind::Command | Kind::Files, Some(call)) = (&pending.kind, &line) {
+        if let (Kind::Command | Kind::Files, Some(call)) = (&pending.kind, &line)
+            && let Some(turn) = &mut self.turn
+        {
             let reason = call.error.clone().unwrap_or_default();
             turn.refused.insert(call.call_id.clone(), reason);
         }
         let line = line.map(|call| What::Item(call.into()));
         let id = pending.id.clone();
         let answered = pending.answered(answer.clone());
-        let events = events(&turn.id, line.into_iter().chain([answered]));
+        let events = events(self.current(), line.into_iter().chain([answered]));
         Some((events, id, reply))
     }
 }
@@ -418,69 +436,15 @@ impl Turn {
         id.is_some_and(|id| self.details.contains_key(id) && !self.ended.contains(id))
     }
 
-    fn piece(&mut self, id: &str, delta: &str, message: bool) -> Option<Item> {
-        let streamed = self.streamed.entry(id.into()).or_default();
-        let held = message && streamed.trim().is_empty();
-        streamed.push_str(delta);
-        if !message {
-            let text = delta.into();
-            return Some(Item::Reasoning { text });
-        }
-        // A message must not begin with an empty bubble.
-        let text = if held { streamed.clone() } else { delta.into() };
-        (!text.trim().is_empty() || !held).then(|| Item::AssistantMessage {
-            text,
-            message_id: Some(id.into()),
-        })
-    }
-
     fn item(&mut self, item: &Value, started: bool, cwd: &str) -> Option<Item> {
         let id = item["id"].as_str()?;
-        match item["type"].as_str()? {
-            "agentMessage" if !started => {
-                let whole = item["text"].as_str().unwrap_or_default();
-                let streamed = self.streamed.remove(id).unwrap_or_default();
-                let streamed = Some(&*streamed).filter(|text| !text.trim().is_empty());
-                let text = missing(whole, streamed.unwrap_or_default())?;
-                Some(Item::AssistantMessage {
-                    text,
-                    message_id: Some(id.into()),
-                })
-            }
-            "reasoning" if !started => {
-                let lines = |name: &str| {
-                    let lines = item[name].as_array().into_iter().flatten();
-                    let lines: Vec<_> = lines.filter_map(Value::as_str).collect();
-                    lines.join("\n")
-                };
-                let summary = Some(lines("summary")).filter(|text| !text.is_empty());
-                let whole = summary.unwrap_or_else(|| lines("content"));
-                let streamed = self.streamed.remove(id).unwrap_or_default();
-                let text = missing(&whole, &streamed)?;
-                Some(Item::Reasoning { text })
-            }
-            "plan" if !started => {
-                let text = item["text"].as_str().unwrap_or_default().trim();
-                (!text.is_empty()).then(|| {
-                    Item::from(ToolCall {
-                        call_id: id.into(),
-                        agent_message: None,
-                        name: "plan".into(),
-                        mcp: None,
-                        status: ToolStatus::Completed,
-                        error: None,
-                        detail: json!({ "type": "plan", "text": text }),
-                        metadata: None,
-                    })
-                })
-            }
-            "contextCompaction" => {
-                let status = if started { "loading" } else { "completed" };
-                let compaction = json!({ "type": "compaction", "status": status });
-                compaction.as_object().cloned().map(Item::Other)
-            }
-            _ => self.tool(id, item, started, cwd),
+        if item["type"] == "contextCompaction" {
+            return Some(compaction(started));
         }
+        if !started && let Some(rest) = self.texts.finished(item) {
+            return rest;
+        }
+        self.tool(id, item, started, cwd)
     }
 
     fn tool(&mut self, id: &str, item: &Value, started: bool, cwd: &str) -> Option<Item> {
@@ -525,12 +489,6 @@ impl Retry {
             metadata: metadata.as_object().cloned(),
         }))
     }
-}
-
-/// What the finished text has that did not arrive in pieces. A text that changed comes whole.
-fn missing(whole: &str, streamed: &str) -> Option<String> {
-    let rest = whole.strip_prefix(streamed).unwrap_or(whole);
-    (!rest.is_empty()).then(|| rest.to_owned())
 }
 
 fn task((at, step): (usize, &Value)) -> Task {
