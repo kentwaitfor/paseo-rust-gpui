@@ -161,55 +161,92 @@ pub async fn version(launch: &Launch) -> Result<String, Failure> {
     })
 }
 
+/// A text of rows below a title.
+pub struct Report(String);
+
+impl Report {
+    pub fn new(title: &str) -> Self {
+        Self(title.into())
+    }
+
+    pub fn row(&mut self, name: &str, value: &str) {
+        self.line(&format!("{name}: {value}"));
+    }
+
+    pub fn line(&mut self, line: &str) {
+        self.0.push_str("\n  ");
+        self.0.push_str(line);
+    }
+
+    pub fn text(self) -> String {
+        self.0
+    }
+
+    /// Where the daemon and the user's shell look for a program. `name` is what they look for. It
+    /// is `None` if the user gave a whole path.
+    pub async fn search(&mut self, launch: &Launch, name: Option<&str>) {
+        let path = std::env::var("PATH").unwrap_or_default();
+        let path = launch.environment.get("PATH").unwrap_or(&path);
+        self.row("Command source", launch.source());
+        let configured = [std::slice::from_ref(&launch.program), &launch.arguments].concat();
+        self.row("Configured command", &configured.join(" "));
+        self.row("Daemon PATH", or(&shortened(path), "(empty)"));
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        self.row("Daemon shell", &shell);
+        let Some(name) = name else {
+            self.row("PATH matches", "not checked");
+            return;
+        };
+        let named = Launch::new(name, None, Default::default());
+        let matches = named.find_all();
+        let matches: Vec<_> = matches.map(|found| found.display().to_string()).collect();
+        self.row("PATH matches", or(&matches.join("\n    "), "none"));
+        let mut which = command("/usr/bin/which");
+        which.args(["-a", name]);
+        let found = search(which, &format!("/usr/bin/which -a {name}")).await;
+        self.row(&format!("which -a {name}"), &found);
+        let question = format!("type -a '{name}'");
+        let mut kind = command(&shell);
+        kind.args(["-lc", &question]);
+        let found = search(kind, &format!("{shell} -lc {question}")).await;
+        let shell = shell.rsplit('/').next().unwrap_or_default();
+        self.row(&format!("{shell} -lc type -a {name}"), &found);
+    }
+
+    pub fn place(&mut self, launch: &Launch) {
+        let found = launch.find().map(|path| path.display().to_string());
+        self.row("Resolved path", found.as_deref().unwrap_or("not found"));
+    }
+
+    /// What the program prints as its version, if it is there.
+    pub async fn version(&mut self, launch: &Launch) {
+        let version = match launch.find() {
+            Some(_) => match version(launch).await {
+                Ok(version) => or(&version, "unknown").to_owned(),
+                Err(failure) => format!("error: {}", failure.described()),
+            },
+            None => "unknown".into(),
+        };
+        self.row("Version", &version);
+    }
+}
+
+fn or<'a>(text: &'a str, none: &'a str) -> &'a str {
+    if text.is_empty() { none } else { text }
+}
+
 /// A report about a program. `usual` is the name that it has when the user chose no other one.
 pub async fn report(title: &str, usual: &str, launch: &Launch) -> String {
-    let found = launch.find();
-    let path = std::env::var("PATH").unwrap_or_default();
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-    let shell_name = shell.rsplit('/').next().unwrap_or_default();
-    let configured = [std::slice::from_ref(&launch.program), &launch.arguments].concat();
-    let mut which = command("/usr/bin/which");
-    which.args(["-a", usual]);
-    let mut kind = command(&shell);
-    let question = format!("type -a '{usual}'");
-    kind.args(["-lc", &question]);
-    let version = match found {
-        Some(_) => match version(&launch.without_environment()).await {
-            Ok(version) if version.is_empty() => "unknown".into(),
-            Ok(version) => version,
-            Err(failure) => format!("error: {}", failure.described()),
-        },
-        None => "unknown".into(),
+    let mut report = Report::new(title);
+    report.search(launch, Some(usual)).await;
+    let binary = match launch.is_chosen {
+        true => "Binary (override)",
+        false => "Binary",
     };
-    let matches: Vec<_> = Launch::new(usual, None, Default::default())
-        .find_all()
-        .map(|program| program.display().to_string())
-        .collect();
-    let row = |name: &str, value: String| format!("\n  {name}: {value}");
-    let some = |value: String, none: &str| if value.is_empty() { none.into() } else { value };
-    let (source, binary) = if launch.is_chosen {
-        ("override", "Binary (override)")
-    } else {
-        ("default", "Binary")
-    };
-    let which = search(which, &format!("/usr/bin/which -a {usual}")).await;
-    let kind = search(kind, &format!("{shell} -lc {question}")).await;
-    let rows = [
-        row("Command source", source.into()),
-        row("Configured command", configured.join(" ")),
-        row("Daemon PATH", some(shortened(&path), "(empty)")),
-        row("Daemon shell", shell.clone()),
-        row("PATH matches", some(matches.join("\n    "), "none")),
-        row(&format!("which -a {usual}"), which),
-        row(&format!("{shell_name} -lc type -a {usual}"), kind),
-        row(binary, launch.program.clone()),
-        row(
-            "Resolved path",
-            found.map_or("not found".into(), |path| path.display().to_string()),
-        ),
-        row("Version", version),
-    ];
-    format!("{title}{}", rows.concat())
+    report.row(binary, &launch.program);
+    report.place(launch);
+    report.version(&launch.without_environment()).await;
+    report.text()
 }
 
 /// What a command found out about where a program is.
