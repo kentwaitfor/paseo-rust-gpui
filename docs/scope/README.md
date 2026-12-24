@@ -46,6 +46,11 @@ files still decide the phase of the file. No test was dropped.
 Browser tests that need nothing special from the daemon are in Phase 3, because that is when it first
 serves Paseo's web app every day.
 
+Switching an agent to another provider stays in Phase 2. The browser tests of
+`packages/app/e2e/browser/provider-switching.spec.ts` are in Phase 7 only because their setup needs a plugin.
+`packages/server/src/server/provider-switching.e2e.test.ts` still decides Phase 2, and the port adds a
+test of switching in the app that needs no plugin.
+
 ## The GPUI client
 
 | Phase | Files |
