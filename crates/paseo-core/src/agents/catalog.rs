@@ -1,5 +1,7 @@
 //! What a provider offers to choose from.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -49,6 +51,12 @@ impl Catalog {
             own.describe(&mut model);
             self.models.push(model);
         }
+    }
+
+    /// Keeps only the first model of each name. Some programs list a model more than once.
+    pub fn keep_first_of_each(&mut self) {
+        let mut seen = HashSet::new();
+        self.models.retain(|model| seen.insert(model.id.clone()));
     }
 }
 
@@ -145,4 +153,29 @@ pub enum CommandKind {
     Command,
     /// Also works in the middle of a message.
     Skill,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_that_is_listed_twice_stays_once_with_the_users_words() {
+        let model = |id: &str, label: &str| Model {
+            id: id.into(),
+            label: label.into(),
+            ..Model::default()
+        };
+        let mut catalog = Catalog {
+            models: vec![model("a", "A"), model("b", "B"), model("a", "Again")],
+            modes: vec![],
+        };
+        catalog.add(vec![OwnModel {
+            id: "a".into(),
+            label: "Mine".into(),
+            ..OwnModel::default()
+        }]);
+        catalog.keep_first_of_each();
+        assert_eq!(catalog.models, [model("a", "Mine"), model("b", "B")]);
+    }
 }

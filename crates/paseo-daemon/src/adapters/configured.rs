@@ -190,6 +190,7 @@ impl Provider for Configured {
                 catalog.add(self.own(&self.settings.models));
             }
             catalog.add(self.own(&self.settings.additional_models));
+            catalog.keep_first_of_each();
             Ok(Some(catalog))
         })
     }
