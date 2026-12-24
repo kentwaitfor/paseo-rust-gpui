@@ -13,6 +13,73 @@ async fn output(program: &str, args: &[&str]) -> Option<String> {
     (output.status.success() && !text.is_empty()).then_some(text)
 }
 
+/// The name and version of the operating system's core.
+pub async fn system() -> Option<String> {
+    output("uname", &["-sr"]).await
+}
+
+/// How many programs wanted to run in the last 1, 5 and 15 minutes.
+pub async fn load() -> Option<String> {
+    let text = if cfg!(target_os = "macos") {
+        output("/usr/sbin/sysctl", &["-n", "vm.loadavg"]).await?
+    } else {
+        std::fs::read_to_string("/proc/loadavg").ok()?
+    };
+    let words = text.trim_start_matches('{').split_whitespace();
+    let loads: Vec<_> = words.take(3).collect();
+    Some(loads.join(", "))
+}
+
+/// All of the machine's memory, in bytes.
+pub async fn memory() -> Option<u64> {
+    if cfg!(target_os = "macos") {
+        let bytes = output("/usr/sbin/sysctl", &["-n", "hw.memsize"]).await?;
+        return bytes.parse().ok();
+    }
+    let facts = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let total = facts
+        .lines()
+        .find_map(|line| line.strip_prefix("MemTotal:"))?;
+    kibibytes(total.trim().strip_suffix("kB")?)
+}
+
+/// The memory that the daemon uses, in bytes.
+pub async fn memory_used() -> Option<u64> {
+    let id = std::process::id().to_string();
+    kibibytes(&output("ps", &["-o", "rss=", "-p", &id]).await?)
+}
+
+/// The free and the whole space of the disk that a folder is on, in bytes.
+pub async fn disk(folder: &std::path::Path) -> Option<(u64, u64)> {
+    disk_space(&output("df", &["-Pk", folder.to_str()?]).await?)
+}
+
+/// Reads the last line of `df -Pk`. Its first and last column can have spaces.
+fn disk_space(df: &str) -> Option<(u64, u64)> {
+    let words: Vec<_> = df.lines().last()?.split_whitespace().collect();
+    let used = words.iter().position(|word| word.ends_with('%'))?;
+    let column = |back| kibibytes(words.get(used.checked_sub(back)?)?);
+    Some((column(1)?, column(3)?))
+}
+
+fn kibibytes(text: &str) -> Option<u64> {
+    text.trim().parse::<u64>().ok()?.checked_mul(1024)
+}
+
+/// The versions of these programs, as they tell them.
+pub async fn tools<const N: usize>(names: [&'static str; N]) -> [(&'static str, String); N] {
+    let versions = names.map(|name| async move {
+        let version = output(name, &["--version"]).await;
+        let version = version.unwrap_or_else(|| "error: it did not tell its version".into());
+        (name, version.lines().next().unwrap_or_default().to_owned())
+    });
+    let versions = futures_util::future::join_all(versions).await;
+    // There is one version for each name.
+    versions
+        .try_into()
+        .unwrap_or_else(|_| names.map(|name| (name, String::new())))
+}
+
 /// On a Mac, the name the user gave it. The network name can be "UNKNOWN" there.
 pub async fn host_name() -> String {
     let name = if cfg!(target_os = "macos") {
@@ -189,6 +256,14 @@ mod tests {
         assert_eq!(product_name(ioreg).and_then(classify_mac), Some("mini"));
         assert_eq!(classify_mac("MacBookPro18,1"), Some("laptop"));
         assert_eq!(classify_mac("Mac14,12"), None);
+    }
+
+    #[test]
+    fn the_space_of_a_disk_is_found_between_names_with_spaces() {
+        let df = "Filesystem 1024-blocks Used Available Capacity Mounted on\n\
+                  map auto home 100 60 40 60% /Volumes/My Disk";
+        assert_eq!(disk_space(df), Some((40 * 1024, 100 * 1024)));
+        assert_eq!(disk_space("Filesystem"), None);
     }
 
     #[test]
