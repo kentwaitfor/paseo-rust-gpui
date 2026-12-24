@@ -119,7 +119,7 @@ impl State {
         }
     }
 
-    fn publish_subagent(&mut self, id: String, news: SubagentNews) {
+    pub(super) fn publish_subagent(&mut self, id: String, news: SubagentNews) {
         self.agent.subagents_work_since = self.subagents.working.values().max().cloned();
         if self.agent.visibility == Visibility::Internal {
             return;
@@ -135,8 +135,15 @@ impl State {
 }
 
 /// Saves the helpers of an earlier conversation. The ones that are there already stay as they are.
-pub fn keep_subagents(storage: &Storage, agent: &Agent, past: Vec<Change>) -> rusqlite::Result<()> {
+/// `provider` is the one to name for them. Returns what changed.
+pub fn keep_subagents(
+    storage: &Storage,
+    agent: &Agent,
+    provider: &str,
+    past: Vec<Change>,
+) -> rusqlite::Result<Vec<(String, SubagentNews)>> {
     let store = &storage.subagents;
+    let mut all = vec![];
     let known = store.children(&agent.id)?;
     let mut histories: HashMap<String, History> = HashMap::new();
     for change in past {
@@ -154,23 +161,39 @@ pub fn keep_subagents(storage: &Storage, agent: &Agent, past: Vec<Change>) -> ru
         };
         match change {
             Change::Described(description) => {
-                let change = |known| description.onto(known, &agent.id, &agent.provider, &now());
-                store.describe(&agent.id, &id, &epoch(), change)?;
+                let change = |known| description.onto(known, &agent.id, provider, &now());
+                if let Some(about) = store.describe(&agent.id, &id, &epoch(), change)? {
+                    all.push((id, SubagentNews::Described(Box::new(about))));
+                }
             }
             Change::Item { item, at, .. } => {
-                epoch();
-                let rows = vec![(item, at.unwrap_or_else(now))];
-                if let Some(history) = histories.get_mut(&id) {
-                    store.add(&agent.id, &id, history, &agent.provider, rows)?;
+                let (epoch, at) = (epoch(), at.unwrap_or_else(now));
+                let Some(history) = histories.get_mut(&id) else {
+                    continue;
+                };
+                let (item, seq) = (item.limited(), history.next_seq());
+                let rows = vec![(item.clone(), at.clone())];
+                if store.add(&agent.id, &id, history, provider, rows)? {
+                    let provider = provider.into();
+                    let news = SubagentNews::Row {
+                        provider,
+                        item,
+                        at,
+                        seq,
+                        epoch,
+                    };
+                    all.push((id, news));
                 }
             }
             Change::Removed { .. } => {
                 histories.remove(&id);
-                store.remove(&agent.id, &id)?;
+                if store.remove(&agent.id, &id)? {
+                    all.push((id, SubagentNews::Removed));
+                }
             }
         }
     }
-    Ok(())
+    Ok(all)
 }
 
 impl Agents {

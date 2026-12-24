@@ -14,6 +14,7 @@ use super::background::Notice;
 use super::details::{Call, Progress};
 use super::instructions::Instructions;
 use super::requests::{self, Ask};
+use super::saved_subagents::Restored;
 use super::setup::Version;
 use super::subagents::{self, Subagents};
 use super::tasks::Tasks;
@@ -46,6 +47,8 @@ pub struct Start {
     pub instructions: Instructions,
     /// The earlier conversation, if it goes on.
     pub session: Option<String>,
+    /// The helpers in it.
+    pub subagents: Vec<Restored>,
 }
 
 pub struct Conversation {
@@ -130,7 +133,7 @@ impl Conversation {
             waiting: IndexMap::new(),
             unread: HashSet::new(),
             seen: HashSet::new(),
-            subagents: Subagents::default(),
+            subagents: Subagents::new(start.subagents),
         }
     }
 

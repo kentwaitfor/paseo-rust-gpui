@@ -2,17 +2,34 @@
 
 use paseo_core::timeline::{ToolCall, ToolStatus};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
-const MARK: &str = "<task-notification>";
+pub const MARK: &str = "<task-notification>";
+pub const END: &str = "</task-notification>";
+
+/// The elements that a notice is made of.
+const TAGS: [&str; 7] = [
+    "task-id",
+    "tool-use-id",
+    "tool_use_id",
+    "status",
+    "summary",
+    "output-file",
+    "output_file",
+];
 
 /// Either a message of its own or a text in the user's place, depending on Claude Code's mood.
 #[derive(Default)]
 pub struct Notice {
     message: Option<String>,
+    /// Names the row, if it is not named after the message.
+    pub id: Option<String>,
     pub task: Option<String>,
+    /// All tasks that it is about.
+    pub tasks: Vec<String>,
     pub call: Option<String>,
-    status: Option<String>,
-    summary: Option<String>,
+    pub status: Option<String>,
+    pub summary: Option<String>,
     output_file: Option<String>,
     raw: Option<String>,
 }
@@ -20,10 +37,15 @@ pub struct Notice {
 impl Notice {
     pub fn from_system(message: &Value) -> Self {
         let raw = text(&message["content"]);
-        let from_raw = raw.as_deref().map(Self::from_text).unwrap_or_default();
+        let mut from_raw = raw.as_deref().map(Self::from_text).unwrap_or_default();
+        let mut tasks: Vec<_> = text(&message["task_id"]).into_iter().collect();
+        from_raw.tasks.retain(|task| !tasks.contains(task));
+        tasks.append(&mut from_raw.tasks);
         Self {
             message: text(&message["uuid"]).or_else(|| text(&message["message_id"])),
+            id: None,
             task: text(&message["task_id"]).or(from_raw.task),
+            tasks,
             call: text(&message["tool_use_id"]).or(from_raw.call),
             status: text(&message["status"]).or(from_raw.status),
             summary: text(&message["summary"]).or(from_raw.summary),
@@ -50,17 +72,58 @@ impl Notice {
         })
     }
 
+    /// Reads any record of a saved conversation. `None` if it is no notice.
+    pub fn from_record(record: &Value) -> Option<Self> {
+        match record["type"].as_str()? {
+            "user" => Self::from_user(record),
+            "system" if record["subtype"] == "task_notification" => Some(Self::from_system(record)),
+            "queue-operation" => {
+                let content = record["content"].as_str()?;
+                content.contains(MARK).then(|| Self::from_system(record))
+            }
+            _ => None,
+        }
+    }
+
     fn from_text(raw: &str) -> Self {
         let either = |names: [&str; 2]| names.iter().find_map(|name| tag(raw, name));
         Self {
             message: None,
+            id: None,
             task: tag(raw, "task-id"),
+            tasks: all(raw, "task-id"),
             call: either(["tool-use-id", "tool_use_id"]),
             status: tag(raw, "status"),
             summary: tag(raw, "summary"),
             output_file: either(["output-file", "output_file"]),
             raw: Some(raw.into()),
         }
+    }
+
+    /// The same for every record about one event. `None` if it is about no task.
+    pub fn signature(&self) -> Option<String> {
+        if self.tasks.is_empty() {
+            return None;
+        }
+        // The rest counts too, because all events of a monitor have one summary.
+        let mut rest = self.raw.clone().unwrap_or_default();
+        for name in TAGS {
+            while let Some((start, end)) = place(&rest, name) {
+                rest.replace_range(start..end, "");
+            }
+        }
+        for mark in [MARK, END] {
+            rest = rest.replace(mark, "");
+        }
+        let facts = [&self.call, &self.status, &self.summary, &self.output_file];
+        let facts = json!([self.tasks, facts, rest.trim()]).to_string();
+        let hash = Sha256::digest(facts);
+        Some(
+            hash.iter()
+                .take(20)
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+        )
     }
 
     pub fn shown(self) -> ToolCall {
@@ -83,6 +146,7 @@ impl Notice {
         }
         let id = self.message.as_deref().or(self.task.as_deref());
         let id = id.map_or_else(|| uuid::Uuid::new_v4().to_string(), plain_id);
+        let id = self.id.unwrap_or(id);
         let mut metadata = Map::from_iter([
             ("synthetic".to_owned(), true.into()),
             ("source".to_owned(), "claude_task_notification".into()),
@@ -127,13 +191,31 @@ fn plain_id(id: &str) -> String {
 
 /// What an element of a text holds, if it is not empty.
 pub fn tag(text: &str, name: &str) -> Option<String> {
+    let (start, end) = place(text, name)?;
+    let inner = start + name.len() + 2..end - name.len() - 3;
+    let value = text[inner].trim();
+    (!value.is_empty()).then(|| value.into())
+}
+
+/// What all elements with this name hold, each once.
+fn all(mut text: &str, name: &str) -> Vec<String> {
+    let mut found = vec![];
+    while let Some((start, end)) = place(text, name) {
+        found.extend(tag(&text[start..end], name).filter(|value| !found.contains(value)));
+        text = &text[end..];
+    }
+    found
+}
+
+/// Where an element begins and ends.
+fn place(text: &str, name: &str) -> Option<(usize, usize)> {
     // Tags are ASCII, so the places are the same in both.
     let lower = text.to_ascii_lowercase();
     let (open, close) = (format!("<{name}>"), format!("</{name}>"));
-    let start = lower.find(&open)? + open.len();
-    let end = start + lower[start..].find(&close)?;
-    let value = text[start..end].trim();
-    (!value.is_empty()).then(|| value.into())
+    let start = lower.find(&open)?;
+    let inside = start + open.len();
+    let end = inside + lower[inside..].find(&close)? + close.len();
+    Some((start, end))
 }
 
 fn text(value: &Value) -> Option<String> {

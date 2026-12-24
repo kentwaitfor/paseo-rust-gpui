@@ -255,16 +255,19 @@ fn read(block: &Value) -> Option<(Kind, &str)> {
     }
 }
 
+/// Whether this stands in the place of a turn that somebody stopped.
+pub fn is_interrupted(text: &str) -> bool {
+    let inside = text.trim().strip_prefix("[Request interrupted by user");
+    let inside = inside.and_then(|rest| rest.strip_suffix(']'));
+    inside.is_some_and(|rest| !rest.contains(']'))
+}
+
 /// What Claude Code writes into a conversation for itself.
 pub fn is_noise(text: &str) -> bool {
     let text = text.trim();
-    let interrupted = text
-        .strip_prefix("[Request interrupted by user")
-        .and_then(|rest| rest.strip_suffix(']'))
-        .is_some_and(|rest| !rest.contains(']'));
     let printed =
         text.starts_with("<local-command-stdout>") && text.ends_with("</local-command-stdout>");
-    interrupted || printed || text == "No response requested."
+    is_interrupted(text) || printed || text == "No response requested."
 }
 
 #[cfg(test)]

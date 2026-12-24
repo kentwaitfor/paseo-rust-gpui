@@ -12,6 +12,7 @@ use tokio::sync::MutexGuard;
 use uuid::Uuid;
 
 use super::live::Live;
+use super::subagents::keep_subagents;
 use super::{Agent, AgentError, Agents, Plan, check_folder, text_digest};
 use crate::adapters::files::same_folder;
 use crate::providers::{Past, Provider, Row, Search};
@@ -292,8 +293,15 @@ impl Agents {
             metadata,
             ..Default::default()
         };
+        // As in Paseo, these get the name of the provider that a user's own one is made from.
+        let provider = session.metadata.get("provider").and_then(Value::as_str);
+        let provider = provider.unwrap_or(&import.provider).to_owned();
+        let helpers = std::mem::take(&mut past.subagents);
         let live = self.open(plan, Some((session, past))).await?;
         let mut state = live.state.lock().await;
+        for (id, news) in keep_subagents(&self.storage, &state.agent, &provider, helpers)? {
+            state.publish_subagent(id, news);
+        }
         let rows = state.history()?.entries().len();
         Ok((state.agent.clone(), rows))
     }

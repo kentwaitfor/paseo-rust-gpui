@@ -1,70 +1,119 @@
 //! Turns a saved conversation into the rows that it would have had in Paseo.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::Path;
 
+use paseo_core::agents::subagents::Change;
 use paseo_core::timeline::Item;
 use serde_json::Value;
 
 use super::background::Notice;
 use super::conversation::compacted;
+use super::saved_subagents::{self, Restored, Saved};
+use super::subagents::{HANDBACK, card};
 use super::tasks::Tasks;
 use super::text::is_noise;
 use super::tools::{self, Tools};
-use super::transcripts::{is_own, is_true, lines, words};
+use super::transcripts::{is_own, is_true, records, words};
 use crate::providers::Row;
 
-/// Tools whose work is a conversation of its own.
-const HELPERS: [&str; 3] = ["Task", "Agent", "Workflow"];
-
-/// Reads a conversation. What helpers did is left out.
-pub fn read(file: &Path, cwd: &str) -> io::Result<Vec<Row>> {
-    let mut replay = Replay {
-        tools: Tools::new(cwd.into()),
-        tasks: Tasks::default(),
-        helpers: HashSet::new(),
-    };
+/// Reads a conversation, and what its helpers did.
+pub fn read(file: &Path, cwd: &str) -> io::Result<(Vec<Row>, Vec<Change>)> {
+    let mut replay = Replay::new(cwd);
+    let mut saved = saved_subagents::read(file, &mut replay)?;
     let mut rows = vec![];
-    lines(file, |line| {
-        let Ok(mut record) = serde_json::from_str::<Value>(line) else {
+    replay.begins();
+    records(file, |record| {
+        if is_true(&record["isSidechain"]) {
             return;
-        };
-        if !record.is_object() || is_true(&record["isSidechain"]) {
-            return;
-        }
-        // In a file it has another name than in a message.
-        if record["tool_use_result"].is_null() {
-            record["tool_use_result"] = record["toolUseResult"].clone();
         }
         let at = time(&record["timestamp"]);
+        if let Some(call) = Notice::from_record(&record).and_then(|notice| notice.call) {
+            if saved.ids.contains(&call) {
+                return;
+            }
+            if let Some(owner) = saved.makers.get(&call).cloned() {
+                for item in replay.items(&record) {
+                    saved.say(&owner, item, at.clone());
+                }
+                return;
+            }
+        }
         let items = replay.tasks.look(&record).into_iter();
-        let items: Vec<_> = items.chain(replay.items(&record)).collect();
+        let said = replay.items(&record).into_iter();
+        let items: Vec<_> = items.chain(said.map(|item| named(item, &saved))).collect();
         rows.extend(items.into_iter().map(|item| Row {
             item,
             at: at.clone(),
         }));
     })?;
-    Ok(rows)
+    Ok((rows, saved.changes))
 }
 
-fn time(value: &Value) -> Option<String> {
+/// Finds the helpers that Claude may wake up again.
+pub fn helpers(file: &Path, cwd: &str) -> io::Result<Vec<Restored>> {
+    // Versions of Claude Code without this folder cannot wake up a helper.
+    if !file.with_extension("").join("subagents").is_dir() {
+        return Ok(vec![]);
+    }
+    Ok(saved_subagents::read(file, &mut Replay::new(cwd))?.known)
+}
+
+/// A call that started a helper says which one.
+fn named(item: Item, saved: &Saved) -> Item {
+    match item {
+        Item::ToolCall(mut call) => {
+            if let Some(named) = saved.named.get(&call.call_id) {
+                let (title, description) = (&named.title, &named.description);
+                call.detail = card(title.as_deref(), description.as_deref());
+            }
+            Item::ToolCall(call)
+        }
+        item => item,
+    }
+}
+
+pub fn time(value: &Value) -> Option<String> {
     let text = value.as_str()?.trim();
     let time: Result<jiff::Timestamp, _> = text.parse();
     time.ok().map(|_| text.into())
 }
 
-struct Replay {
+pub struct Replay {
     tools: Tools,
     tasks: Tasks,
-    /// Calls that started a helper.
-    helpers: HashSet<String>,
+    /// Calls with which a helper handed in its report.
+    handbacks: HashSet<String>,
+    /// How often each kind of record told about each event.
+    notices: HashMap<(&'static str, String), usize>,
 }
 
 impl Replay {
-    fn items(&mut self, record: &Value) -> Vec<Item> {
+    fn new(cwd: &str) -> Self {
+        Self {
+            tools: Tools::new(cwd.into()),
+            tasks: Tasks::default(),
+            handbacks: HashSet::new(),
+            notices: HashMap::new(),
+        }
+    }
+
+    /// Has to be called before the first record of each conversation.
+    pub fn begins(&mut self) {
+        self.notices.clear();
+    }
+
+    pub fn items(&mut self, record: &Value) -> Vec<Item> {
         match record["type"].as_str().unwrap_or_default() {
             "system" => self.system(record),
+            "queue-operation" => {
+                let notice = Notice::from_record(record);
+                notice
+                    .map(|notice| self.notice("queue", notice))
+                    .into_iter()
+                    .collect()
+            }
             "attachment" => steered(&record["attachment"]).into_iter().collect(),
             kind @ ("user" | "assistant") => {
                 let content = &record["message"]["content"];
@@ -80,10 +129,10 @@ impl Replay {
         }
     }
 
-    fn system(&self, record: &Value) -> Vec<Item> {
+    fn system(&mut self, record: &Value) -> Vec<Item> {
         match record["subtype"].as_str().unwrap_or_default() {
             "compact_boundary" => vec![compacted(record)],
-            "task_notification" => self.notice(Notice::from_system(record)),
+            "task_notification" => vec![self.notice("system", Notice::from_system(record))],
             "local_command" if record["commandRun"]["command"] == "goal" => {
                 let text = record["content"].as_str().unwrap_or_default();
                 let goal = text
@@ -100,12 +149,15 @@ impl Replay {
         }
     }
 
-    fn notice(&self, notice: Notice) -> Vec<Item> {
-        let call = notice.call.as_ref();
-        if call.is_some_and(|call| self.helpers.contains(call)) {
-            return vec![];
+    /// Claude Code writes down when it hears of an event and when it tells Claude. Both become
+    /// one row, because they get the same id.
+    fn notice(&mut self, from: &'static str, mut notice: Notice) -> Item {
+        if let Some(signature) = notice.signature() {
+            let count = self.notices.entry((from, signature.clone())).or_default();
+            *count += 1;
+            notice.id = Some(format!("{signature}_{count}"));
         }
-        vec![notice.shown().into()]
+        notice.shown().into()
     }
 
     fn user(&mut self, record: &Value) -> Vec<Item> {
@@ -118,14 +170,17 @@ impl Replay {
             return vec![];
         }
         if let Some(notice) = Notice::from_user(record) {
-            return self.notice(notice);
+            return vec![self.notice("user", notice)];
         }
         let mut items: Vec<_> = said(content, id(record)).into_iter().collect();
         for block in blocks() {
             // Claude Code's own form of the result does not say which call it is for.
             let own_form = results == 1 && block["type"] == "tool_result";
             let result = if own_form {
-                &record["tool_use_result"]
+                // In a file it has another name than in a message.
+                Some(&record["tool_use_result"])
+                    .filter(|result| !result.is_null())
+                    .unwrap_or(&record["toolUseResult"])
             } else {
                 &Value::Null
             };
@@ -153,6 +208,11 @@ impl Replay {
                 let text = block["thinking"].as_str().filter(|text| !text.is_empty())?;
                 Some(Item::Reasoning { text: text.into() })
             }
+            Some("tool_use") if block["name"] == HANDBACK => {
+                self.handbacks.insert(block["id"].as_str()?.into());
+                let report = block["input"]["message"].as_str();
+                answer(report.filter(|report| !report.trim().is_empty())?)
+            }
             _ => self.tool(block, &Value::Null),
         };
         blocks.filter_map(item).collect()
@@ -160,11 +220,11 @@ impl Replay {
 
     fn tool(&mut self, block: &Value, result: &Value) -> Option<Item> {
         if tools::is_call(block) {
-            let name = block["name"].as_str().unwrap_or_default();
-            if HELPERS.contains(&name) {
-                self.helpers.extend(block["id"].as_str().map(str::to_owned));
-            }
             self.tools.called(block).map(Item::from)
+        } else if let Some(call) = block["tool_use_id"].as_str()
+            && self.handbacks.remove(call)
+        {
+            None
         } else if tools::is_result(block) {
             self.tools.finished(block, result).map(Item::from)
         } else {
@@ -228,7 +288,7 @@ mod tests {
         let file = test.0.join("one.jsonl");
         let lines: String = records.iter().map(|record| format!("{record}\n")).collect();
         std::fs::write(&file, format!("{lines}{{\"type\":\"user\",\"mess")).unwrap();
-        read(&file, "/work").unwrap()
+        read(&file, "/work").unwrap().0
     }
 
     #[test]
@@ -279,18 +339,22 @@ mod tests {
     }
 
     #[test]
-    fn a_helper_is_not_announced_twice() {
-        let notice = |call: &str| {
-            json!({ "type": "system", "subtype": "task_notification", "uuid": call,
-                    "tool_use_id": call, "status": "completed", "summary": "Done" })
+    fn an_event_is_one_row_however_often_it_is_written_down() {
+        let text = |task: &str| {
+            format!("<task-notification><task-id>{task}</task-id></task-notification>")
         };
-        let rows = replay(&[
-            json!({ "type": "assistant", "message": { "content": [
-                { "type": "tool_use", "id": "t1", "name": "Agent", "input": {} },
-            ] } }),
-            notice("t1"),
-            notice("t2"),
-        ]);
-        assert_eq!(rows.len(), 2);
+        let heard = |task: &str| json!({ "type": "queue-operation", "content": text(task) });
+        let told = |task: &str| json!({ "type": "user", "message": { "content": text(task) } });
+        let rows = replay(&[heard("b"), told("b"), heard("b"), told("b"), heard("c")]);
+        let ids: Vec<_> = rows
+            .iter()
+            .map(|row| match &row.item {
+                Item::ToolCall(call) => &*call.call_id,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!((ids[0], ids[2]), (ids[1], ids[3]));
+        assert_ne!(ids[0], ids[2]);
+        assert!(!ids[..4].contains(&ids[4]));
     }
 }
