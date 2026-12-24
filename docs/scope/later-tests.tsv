@@ -25,4 +25,15 @@ packages/app/e2e/browser/turn-collapse.spec.ts	opening a turn keeps the received
 packages/app/e2e/browser/turn-collapse.spec.ts	folds work before a plugin-rendered reply and reopens it	7	Plugin screens
 packages/app/e2e/browser/turn-collapse.spec.ts	a scheduled heartbeat opens a separate turn without reopening the previous response	7	Schedules
 packages/app/e2e/browser/workspace-waiting-status.spec.ts	a lead waiting on agents in other workspaces shows waiting and a count that drops as each reports	2	Messages between agents
+packages/server/src/server/client-activity.e2e.test.ts	push fallback when activity is stale beyond the presence threshold	3	Push messages to phones
+packages/server/src/server/client-activity.e2e.test.ts	notification when no heartbeat received (legacy/new client)	3	Push messages to phones
+packages/server/src/server/client-activity.e2e.test.ts	pushes when both web clients are inactive	3	Push messages to phones
+packages/server/src/server/client-activity.e2e.test.ts	pushes when both devices are inactive and no one is watching agent	3	Push messages to phones
+packages/server/src/server/client-activity.e2e.test.ts	pushes when web is stale and mobile has no heartbeat	3	Push messages to phones
+packages/server/src/server/client-activity.e2e.test.ts	pushes error attention when clients are stale and filters per registered token preferences while preserving sidebar attention state	3	Push messages to phones
 packages/server/src/server/connected-clients.e2e.test.ts	reports outbound host scopes/version on A and flat servesHostLink + via sessions on B	7	Connected hosts
+packages/server/src/server/daemon-e2e/daemon-restart-resume.e2e.test.ts	durable finish subscriptions recover a running child after restart (abrupt=false)	2	The daemon's tools for agents
+packages/server/src/server/daemon-e2e/daemon-restart-resume.e2e.test.ts	durable finish subscriptions recover a running child after restart (abrupt=true)	2	The daemon's tools for agents
+packages/server/src/server/daemon-e2e/daemon-restart-resume.e2e.test.ts	a queued agent message survives a restart and runs before its finish notice (abrupt=false)	2	The daemon's tools for agents
+packages/server/src/server/daemon-e2e/daemon-restart-resume.e2e.test.ts	a queued agent message survives a restart and runs before its finish notice (abrupt=true)	2	The daemon's tools for agents
+packages/server/src/server/daemon-e2e/daemon-restart-resume.e2e.test.ts	Stop holds the queue and its finish notice across a restart until the next prompt	2	The daemon's tools for agents
