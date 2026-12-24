@@ -495,6 +495,7 @@ impl Outbox {
                 told.filter_map(|id| settings::changed(&daemon.settings, id))
                     .collect()
             }
+            Update::Mark(_) => Vec::new(),
             Update::Clients => {
                 let wanted = self.wanted().clients.clone();
                 let message = |(subscription_id, programs)| {

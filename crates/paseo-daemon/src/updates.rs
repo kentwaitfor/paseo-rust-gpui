@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use paseo_core::agents::{Agent, Answer, Going, Outcome, Reason, Request};
 use paseo_core::timeline::{Item, Metric};
 use paseo_protocol::CreationSnapshot;
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -40,6 +41,21 @@ pub enum Update {
     Clients,
     /// The creation of a workspace or an agent came further.
     Creation(Box<CreationSnapshot>),
+    /// No news. It only shows how far each connection came.
+    Mark(Mark),
+}
+
+/// Dropped by a connection that has told everything that came before it.
+#[derive(Debug, Clone)]
+pub struct Mark {
+    _held: mpsc::Sender<()>,
+}
+
+/// Marks say nothing, so they are all the same.
+impl PartialEq for Mark {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -106,10 +122,42 @@ impl Updates {
         self.lock().retain(|listener| listener(&update));
     }
 
+    /// Waits until every connection has told its client what was published before.
+    pub async fn told(&self) {
+        let (held, mut all) = mpsc::channel(1);
+        self.publish(Update::Mark(Mark { _held: held }));
+        // Nobody sends anything, so this ends when the last one drops its mark.
+        let _ = all.recv().await;
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Listener>> {
         // A listener that panicked leaves the list whole.
         self.listeners
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn told_waits_for_the_slowest_connection() {
+        let updates = Updates::default();
+        updates.told().await;
+        let (queue, mut waiting) = mpsc::unbounded_channel();
+        updates.listen(move |update| queue.send(Arc::clone(update)).is_ok());
+        updates.publish(Update::Settings);
+        let told = updates.told();
+        tokio::pin!(told);
+        let soon = Duration::from_secs(1);
+        assert!(tokio::time::timeout(soon, &mut told).await.is_err());
+        drop(waiting.recv().await);
+        assert!(tokio::time::timeout(soon, &mut told).await.is_err());
+        drop(waiting.recv().await);
+        told.await;
     }
 }
