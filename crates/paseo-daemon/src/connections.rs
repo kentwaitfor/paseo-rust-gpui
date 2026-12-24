@@ -42,12 +42,12 @@ use axum::{Extension, Router};
 use futures_util::future::BoxFuture;
 use paseo_protocol::{
     ClientFrame, DaemonFrame, DaemonPermission as Permission, DecodeError, MutableDaemonConfig,
-    SessionInboundMessage, WSPongMessage, decode, encode,
+    SessionInboundMessage, WSHelloMessageCapabilities, WSPongMessage, decode, encode,
 };
 use tokio::sync::watch;
 
 use self::outbox::{Outbox, Outgoing};
-use self::provider_requests::Form;
+use self::provider_requests::{Form, Old};
 use self::receiving::Receiving;
 use self::rights::Rights;
 use crate::agents::Agents;
@@ -273,11 +273,21 @@ async fn serve(
     send(&mut socket, &server_info::message(daemon, &session)).await?;
 
     let able = hello.capabilities.as_ref();
+    let says =
+        |known: fn(&WSHelloMessageCapabilities) -> Option<bool>| able.and_then(known) == Some(true);
+    let names = able.and_then(|able| able.extra.get("owned_subscriptions"));
+    let is_old = names != Some(&serde_json::Value::Bool(true));
+    let old = is_old.then(|| Old {
+        asks_for_events: says(|able| able.explicit_event_subscriptions),
+        asks_for_conversations: says(|able| able.selective_agent_timeline),
+        knows_projects: says(|able| able.project_updates),
+    });
     let form = Form {
-        compact: able.is_some_and(|able| able.compact_provider_snapshots == Some(true)),
-        references: able.is_some_and(|able| able.provider_snapshot_references == Some(true)),
-        warnings: able.is_some_and(|able| able.workspace_archive_warnings == Some(true)),
-        background: able.is_some_and(|able| able.background_agents == Some(true)),
+        old,
+        compact: says(|able| able.compact_provider_snapshots),
+        references: says(|able| able.provider_snapshot_references),
+        warnings: says(|able| able.workspace_archive_warnings),
+        background: says(|able| able.background_agents),
     };
     let (outbox, mut inbox) = Outbox::new(&daemon.updates, Arc::clone(&session), form);
     let _screen = daemon.screens.open(&outbox);

@@ -249,9 +249,8 @@ pub fn same_form<T: DeserializeOwned>(value: &impl Serialize) -> serde_json::Res
 /// A question of an agent or the answer to it, for a client that follows such events.
 pub fn event(
     news: &Stream,
-    subscription: &str,
+    subscription_id: Option<String>,
 ) -> serde_json::Result<Option<SessionOutboundMessage>> {
-    let subscription_id = Some(subscription.to_owned());
     let agent_id = news.agent.clone();
     Ok(match &news.news {
         News::Asked(request) => {
@@ -286,7 +285,10 @@ pub fn event(
 }
 
 /// News for one subscription.
-pub fn stream(news: &Stream, subscription: &str) -> serde_json::Result<AgentStreamMessage> {
+pub fn stream(
+    news: &Stream,
+    subscription: Option<String>,
+) -> serde_json::Result<AgentStreamMessage> {
     let provider = news.provider.clone();
     let turn_id = news.turn.clone();
     let mut place = (None, None);
@@ -369,7 +371,7 @@ pub fn stream(news: &Stream, subscription: &str) -> serde_json::Result<AgentStre
     Ok(AgentStreamMessage {
         r#type: Default::default(),
         payload: AgentStreamMessagePayload {
-            subscription_id: Some(subscription.to_owned()),
+            subscription_id: subscription,
             agent_id: news.agent.clone(),
             event,
             timestamp: news.at.clone(),
@@ -382,7 +384,7 @@ pub fn stream(news: &Stream, subscription: &str) -> serde_json::Result<AgentStre
 /// Asks the client to show the user an agent. `notifies` says whether to do more than that.
 pub fn notice(
     notice: &Notice,
-    subscription: String,
+    subscription_id: Option<String>,
     notifies: bool,
     server: &str,
 ) -> AgentAttentionRequiredMessage {
@@ -404,7 +406,7 @@ pub fn notice(
         },
     };
     let payload = AgentAttentionRequiredMessagePayload {
-        subscription_id: Some(subscription),
+        subscription_id,
         agent_id: notice.agent.clone(),
         reason: outer,
         timestamp: notice.at.clone(),

@@ -22,11 +22,11 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use uuid::Uuid;
 
 use super::lists::{self, List};
-use super::provider_requests::Form;
+use super::provider_requests::{Form, Old};
 use super::server_info::session;
 use super::sessions::Session;
 use super::{Daemon, agent_requests, describe_agent, describe_client};
-use crate::updates::{News, Stream, Update, Updates};
+use crate::updates::{News, Notice, Stream, Update, Updates};
 use crate::workspaces::{Directory, Filter};
 
 /// Messages a slow client may be behind. After that it is cut off, and reads the conversation
@@ -236,15 +236,9 @@ impl Outbox {
 
     /// Tells a client that asked for it about an error, beside the answer to its request.
     pub async fn log(&self, content: &str) {
-        let subscriptions: Vec<_> = {
-            let wanted = self.wanted();
-            let logs = |(_, events): &&(_, Vec<Event>)| events.contains(&Event::ActivityLog);
-            let logs = wanted.events.iter().filter(logs);
-            logs.map(|(id, _)| id.clone()).collect()
-        };
-        for subscription in subscriptions {
+        for subscription_id in self.followers(Event::ActivityLog) {
             let payload = ActivityLogPayload {
-                subscription_id: Some(subscription),
+                subscription_id,
                 id: Uuid::new_v4().to_string(),
                 timestamp: format!("{:.3}", jiff::Timestamp::now()),
                 r#type: ActivityLogPayloadType::Error,
@@ -283,6 +277,10 @@ impl Outbox {
 
     pub fn follow_events(&self, subscription: String, events: Vec<Event>, notifies: bool) {
         let mut wanted = self.wanted();
+        if self.form.old.is_some() {
+            // Old clients have one such subscription, and change it.
+            wanted.events.clear();
+        }
         if notifies && events.contains(&Event::AgentAttentionRequired) {
             wanted.notifying.push(subscription.clone());
         }
@@ -302,8 +300,12 @@ impl Outbox {
     /// Where the user is. `None` if this client does not notify them.
     pub fn presence(&self) -> Option<Presence> {
         let wanted = self.wanted();
+        let notifies = match self.form.old {
+            Some(_) => !wanted.agents.is_empty(),
+            None => !wanted.notifying.is_empty(),
+        };
         let presence = wanted.presence.as_ref();
-        presence.filter(|_| !wanted.notifying.is_empty()).cloned()
+        presence.filter(|_| notifies).cloned()
     }
 
     pub fn follow_creation(&self, subscription: String, kind: CreationSnapshotKind, key: String) {
@@ -437,22 +439,11 @@ impl Outbox {
                 };
                 followers.map(message).collect()
             }
-            Update::Notice(notice) => {
-                let notifies = daemon.screens.notifies(notice) == Some(self.id);
-                let server = &daemon.identity.server_id;
-                let message = |id| {
-                    let message = describe_agent::notice(notice, id, notifies, server);
-                    session(SessionOutboundMessage::AgentAttentionRequired(Box::new(
-                        message,
-                    )))
-                };
-                let followers = self.followers(Event::AgentAttentionRequired);
-                followers.into_iter().map(message).collect()
-            }
+            Update::Notice(notice) => self.notice(notice, daemon),
             Update::Background { agent, items } => {
-                let message = |id| {
+                let message = |subscription_id| {
                     let payload = AgentBackgroundWorkUpdateMessagePayload {
-                        subscription_id: Some(id),
+                        subscription_id,
                         agent_id: agent.clone(),
                         items: describe_agent::background(items),
                     };
@@ -467,13 +458,18 @@ impl Outbox {
                 followers.into_iter().map(message).collect()
             }
             Update::Stream(news) => {
-                let wanted = self.wanted();
-                let events = events(news, &wanted.events);
-                let wanted = wanted
-                    .timelines
-                    .iter()
-                    .filter(|(_, ids)| ids.contains(&news.agent));
-                let message = |(id, _): &(String, _)| match describe_agent::stream(news, id) {
+                let events = self.events(news);
+                let mut wanted: Vec<_> = {
+                    let wanted = self.wanted();
+                    let wanted = wanted.timelines.iter();
+                    let wanted = wanted.filter(|(_, ids)| ids.contains(&news.agent));
+                    wanted.map(|(id, _)| Some(id.clone())).collect()
+                };
+                let unasked = self.form.old.is_some_and(|old| !old.asks_for_conversations);
+                if wanted.is_empty() && unasked {
+                    wanted.push(None);
+                }
+                let message = |id| match describe_agent::stream(news, id) {
                     Ok(message) => Some(session(SessionOutboundMessage::AgentStream(Box::new(
                         message,
                     )))),
@@ -482,7 +478,11 @@ impl Outbox {
                         None
                     }
                 };
-                wanted.filter_map(message).chain(events).collect()
+                wanted
+                    .into_iter()
+                    .filter_map(message)
+                    .chain(events)
+                    .collect()
             }
         }
     }
@@ -647,11 +647,56 @@ impl Outbox {
     }
 
     /// The subscriptions to an event.
-    fn followers(&self, event: Event) -> Vec<String> {
+    /// The names of the subscriptions to an event. Old clients get it once, without a name.
+    fn followers(&self, event: Event) -> Vec<Option<String>> {
         let wanted = self.wanted();
         let wanted = wanted.events.iter();
-        let wanted = wanted.filter(|(_, events)| events.contains(&event));
-        wanted.map(|(id, _)| id.clone()).collect()
+        let mut wanted = wanted.filter(|(_, events)| events.contains(&event));
+        match self.form.old {
+            None => wanted.map(|(id, _)| Some(id.clone())).collect(),
+            Some(old) if wanted.next().is_some() || old.gets(event) => vec![None],
+            Some(_) => vec![],
+        }
+    }
+
+    /// Tells the client that the user should look at an agent. One subscription at most notifies.
+    fn notice(&self, notice: &Notice, daemon: &Daemon) -> Vec<DaemonFrame> {
+        let mut notifies = daemon.screens.notifies(notice) == Some(self.id);
+        let server = &daemon.identity.server_id;
+        let mut messages = vec![];
+        for id in self.followers(Event::AgentAttentionRequired) {
+            let may = id
+                .as_ref()
+                .is_none_or(|id| self.wanted().notifying.contains(id));
+            let notify = notifies && may;
+            notifies &= !notify;
+            let message = describe_agent::notice(notice, id, notify, server);
+            let message = Box::new(message);
+            messages.push(session(SessionOutboundMessage::AgentAttentionRequired(
+                message,
+            )));
+        }
+        messages
+    }
+
+    /// What news about a conversation means for clients that only wait for certain events.
+    fn events(&self, news: &Stream) -> Vec<DaemonFrame> {
+        let kind = match news.news {
+            News::Asked(_) => Event::AgentPermissionRequest,
+            News::Answered { .. } => Event::AgentPermissionResolved,
+            _ => return vec![],
+        };
+        let message = |id| match describe_agent::event(news, id) {
+            Ok(message) => message.map(session),
+            Err(error) => {
+                tracing::error!(%error, agent = news.agent, "an event does not fit the protocol");
+                None
+            }
+        };
+        self.followers(kind)
+            .into_iter()
+            .filter_map(message)
+            .collect()
     }
 
     async fn project(&self, id: &str, daemon: &Daemon) -> Vec<DaemonFrame> {
@@ -661,11 +706,11 @@ impl Outbox {
         }
         let (project, seq) = daemon.lists.project(daemon, id).await;
         let generation = Some(daemon.lists.count(Reach::Nothing));
-        let message = |subscription| {
+        let message = |subscription_id: Option<String>| {
             let payload = match &project {
                 Some(project) => ProjectUpdateMessagePayload::Upsert(Box::new(
                     ProjectUpdateMessagePayloadUpsert {
-                        subscription_id: Some(subscription),
+                        subscription_id: subscription_id.clone(),
                         kind: Default::default(),
                         project: project.clone(),
                         generation: generation.clone(),
@@ -674,7 +719,7 @@ impl Outbox {
                 )),
                 None => ProjectUpdateMessagePayload::Remove(Box::new(
                     ProjectUpdateMessagePayloadRemove {
-                        subscription_id: Some(subscription),
+                        subscription_id: subscription_id.clone(),
                         kind: Default::default(),
                         project_id: id.into(),
                         generation: generation.clone(),
@@ -697,22 +742,19 @@ impl Outbox {
     }
 }
 
-/// What news about a conversation means for clients that only wait for certain events.
-fn events(news: &Stream, wanted: &[(String, Vec<Event>)]) -> Vec<DaemonFrame> {
-    let kind = match news.news {
-        News::Asked(_) => Event::AgentPermissionRequest,
-        News::Answered { .. } => Event::AgentPermissionResolved,
-        _ => return vec![],
-    };
-    let wanted = wanted.iter().filter(|(_, events)| events.contains(&kind));
-    let message = |(id, _): &(String, _)| match describe_agent::event(news, id) {
-        Ok(message) => message.map(session),
-        Err(error) => {
-            tracing::error!(%error, agent = news.agent, "an event does not fit the protocol");
-            None
+impl Old {
+    /// Whether it gets an event that it did not ask for.
+    fn gets(self, event: Event) -> bool {
+        match event {
+            Event::ProjectUpdate => self.knows_projects && !self.asks_for_events,
+            Event::AgentAttentionRequired
+            | Event::AgentPermissionRequest
+            | Event::AgentPermissionResolved => !self.asks_for_events,
+            Event::ActivityLog => true,
+            // The daemon has no other events yet that such clients get unasked.
+            _ => false,
         }
-    };
-    wanted.filter_map(message).collect()
+    }
 }
 
 pub async fn placement(

@@ -34,6 +34,18 @@ pub struct Form {
     pub warnings: bool,
     /// Knows agents in the background, and does not open a tab for each of them.
     pub background: bool,
+    /// Is from before version 0.8, when subscriptions had no names yet.
+    pub old: Option<Old>,
+}
+
+/// What an old client says about news. Without this, it gets news that it did not ask for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Old {
+    /// Asks for the events that it wants.
+    pub asks_for_events: bool,
+    /// Asks for the conversations that it wants.
+    pub asks_for_conversations: bool,
+    pub knows_projects: bool,
 }
 
 pub async fn list(
