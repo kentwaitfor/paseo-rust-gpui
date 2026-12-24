@@ -120,12 +120,12 @@ impl Conversation {
         }
     }
 
-    /// Notes that the user wants the turn to stop.
-    pub fn stopping(&mut self, turn: &str) {
+    /// Notes whether the turn has to stop. If Codex refuses that, it goes on as before.
+    pub fn stopping(&mut self, turn: &str, stopping: bool) {
         if let Some(current) = &mut self.turn
             && current.id == turn
         {
-            current.stopping = true;
+            current.stopping = stopping;
         }
     }
 
@@ -755,7 +755,7 @@ mod tests {
         let mut codex = conversation();
         say(&mut codex, "item/started", run());
         ask(&mut codex);
-        codex.stopping("t1");
+        codex.stopping("t1", true);
         assert!(codex.is_stopping("t1"));
         assert_eq!(codex.processes("t1"), ["77"]);
         assert_eq!(
@@ -777,7 +777,7 @@ mod tests {
     #[test]
     fn a_command_that_starts_after_the_stop_is_named_once() {
         let mut codex = conversation();
-        codex.stopping("t1");
+        codex.stopping("t1", true);
         assert!(codex.late_processes().is_empty());
         say(&mut codex, "item/started", run());
         assert_eq!(codex.late_processes(), ["77"]);

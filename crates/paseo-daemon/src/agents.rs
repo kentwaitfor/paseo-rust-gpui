@@ -84,6 +84,11 @@ pub enum AgentError {
     Busy(#[from] Busy),
     #[error("{0}")]
     Upload(#[from] UploadError),
+    /// `action` is what the turn had to stop for.
+    #[error(
+        "Cannot {action} agent {agent} because its active run cancellation was not acknowledged"
+    )]
+    StillRunning { agent: String, action: &'static str },
     /// The provider does not have such options, so nothing was started.
     #[error("{0}")]
     BadOptions(ProviderError),
@@ -411,7 +416,7 @@ impl Agents {
 
     /// Stops the running turn, if there is one.
     pub async fn cancel(&self, id: &str) -> Result<(), AgentError> {
-        self.find(id).await?.cancel().await
+        self.find(id).await?.cancel("stop").await
     }
 
     /// Answers something that the agent asked.
@@ -688,7 +693,8 @@ mod tests {
     use serde_json::{Map, Value};
 
     /// Answers "stop" by closing, "no" with an error, "work" only when it is interrupted, "deaf"
-    /// never, and anything else with its own text. After "own" a turn of the provider's own follows.
+    /// never, "stubborn" with an error when it is interrupted, "late" also with an error although
+    /// the turn then ends, and anything else with its own text. After "own" a turn of the provider's own follows.
     #[derive(Default)]
     struct Fake {
         disabled: bool,
@@ -781,7 +787,7 @@ mod tests {
                 let text = &*prompt.text();
                 *self.1.lock().unwrap() = text.into();
                 let sender = match text {
-                    "work" | "deaf" => return Ok(()),
+                    "work" | "deaf" | "stubborn" | "late" => return Ok(()),
                     "no" => return Err(ProviderError("refused".into())),
                     "stop" => {
                         self.0.lock().unwrap().take();
@@ -829,8 +835,12 @@ mod tests {
 
         fn interrupt<'a>(&'a self, turn: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
             Box::pin(async move {
-                if *self.1.lock().unwrap() == "deaf" {
-                    return Ok(());
+                let text = self.1.lock().unwrap().clone();
+                let refused = Err(ProviderError("refused".into()));
+                match &*text {
+                    "deaf" => return Ok(()),
+                    "stubborn" => return refused,
+                    _ => {}
                 }
                 let sender = self.0.lock().unwrap().clone().unwrap();
                 let what = What::Ended(Outcome::Canceled {
@@ -843,7 +853,7 @@ mod tests {
                     })
                     .await
                     .unwrap();
-                Ok(())
+                if text == "late" { refused } else { Ok(()) }
             })
         }
 
@@ -1321,6 +1331,40 @@ mod tests {
         let agents = agents().await;
         let id = create(&agents, "k", "fake").await.unwrap().id;
         agents.send(&id, "deaf", None, When::Instead).await.unwrap();
+        agents.cancel(&id).await.unwrap();
+        assert!(agents.get(&id).await.unwrap().turn().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_turn_that_the_provider_does_not_stop_goes_on() {
+        let agents = agents().await;
+        let id = create(&agents, "k", "fake").await.unwrap().id;
+        agents
+            .send(&id, "stubborn", None, When::Instead)
+            .await
+            .unwrap();
+        let why = |refused: Result<_, AgentError>| refused.map(drop).unwrap_err().to_string();
+        let cannot = |action| {
+            format!(
+                "Cannot {action} agent k because its active run cancellation was not acknowledged"
+            )
+        };
+        assert_eq!(why(agents.cancel(&id).await.map(|()| None)), cannot("stop"));
+        let replaced = agents.send(&id, "go", None, When::Instead).await;
+        assert_eq!(why(replaced), cannot("replace"));
+        assert_eq!(
+            why(agents.refresh(&id).await.map(|_| None)),
+            cannot("reload")
+        );
+        assert!(agents.get(&id).await.unwrap().turn().is_some());
+        assert_eq!(texts(&agents, &id).await, ["> stubborn"]);
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_ended_after_all_counts_as_stopped() {
+        let agents = agents().await;
+        let id = create(&agents, "k", "fake").await.unwrap().id;
+        agents.send(&id, "late", None, When::Instead).await.unwrap();
         agents.cancel(&id).await.unwrap();
         assert!(agents.get(&id).await.unwrap().turn().is_none());
     }

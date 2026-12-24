@@ -24,7 +24,10 @@ use crate::adapters::storage::{Listed, ReceiptState, Storage, WAITING_LIMIT, Wai
 use crate::providers::{Changed, Event, Handle, Opened, Opening, Provider, ProviderError, What};
 use crate::updates::{News, Notice, Stream, Update, Updates};
 
-/// How long a provider may take to stop a turn. After that the turn counts as over.
+/// How long a provider may take to answer that a turn has to stop.
+const STOP_ANSWER_LIMIT: Duration = Duration::from_secs(30);
+/// How long the end of a turn may take after that. A turn that the provider stopped then counts
+/// as over.
 const STOP_LIMIT: Duration = Duration::from_secs(2);
 
 pub struct Live {
@@ -291,7 +294,7 @@ impl Live {
             return at.clone();
         }
         // The provider ends with its conversation, so this only makes the end a better one.
-        if let Err(error) = self.cancel().await {
+        if let Err(error) = self.cancel("stop").await {
             tracing::warn!(%error, "an agent was archived in the middle of a turn");
         }
         let _lane = self.lane.lock().await;
@@ -320,7 +323,7 @@ impl Live {
     /// Opens the conversation anew, and brings the agent back if it is archived. Returns the
     /// number of its rows.
     pub async fn refresh(self: &Arc<Self>) -> Result<usize, AgentError> {
-        self.cancel().await?;
+        self.cancel("reload").await?;
         let _lane = self.lane.lock().await;
         self.bring_back(|_| {}).await?;
         let agent = self.state.lock().await.agent.clone();
@@ -546,7 +549,7 @@ impl Live {
                 state.publish_agent();
             }
         }
-        let stopped = self.stop(turn).await;
+        let stopped = self.stop(turn, "replace").await;
         if stopped.is_err() {
             self.state.lock().await.expect_no_turn();
             self.changed.send_replace(());
@@ -801,7 +804,8 @@ impl Live {
     }
 
     /// Stops what the agent does. Messages that wait stay where they are until the next one.
-    pub async fn cancel(&self) -> Result<(), AgentError> {
+    /// `action` is what this is for.
+    pub async fn cancel(&self, action: &'static str) -> Result<(), AgentError> {
         let turn = {
             let mut state = self.state.lock().await;
             let waits = !state.queue.is_empty();
@@ -809,21 +813,33 @@ impl Live {
             state.agent.turn().map(|turn| turn.id.clone())
         };
         match turn {
-            Some(turn) => self.stop(&turn).await,
+            Some(turn) => self.stop(&turn, action).await,
             None => Ok(()),
         }
     }
 
-    async fn stop(&self, turn: &str) -> Result<(), AgentError> {
+    async fn stop(&self, turn: &str, action: &'static str) -> Result<(), AgentError> {
         let mut changed = self.changed.subscribe();
-        if let Some(handle) = self.handle() {
-            handle.interrupt(turn).await?;
-        }
+        let refused = match self.handle() {
+            Some(handle) => {
+                let asked = tokio::time::timeout(STOP_ANSWER_LIMIT, handle.interrupt(turn)).await;
+                match asked {
+                    Ok(answer) => answer.err().map(|error| error.to_string()),
+                    Err(_) => Some("no answer in time".into()),
+                }
+            }
+            None => None,
+        };
         let over = async {
             // `self` keeps the sender, so waiting for a change cannot fail.
             while self.runs(turn).await && changed.changed().await.is_ok() {}
         };
         if tokio::time::timeout(STOP_LIMIT, over).await.is_err() {
+            if let Some(error) = refused {
+                tracing::warn!(turn, error, "the provider refused to stop the turn");
+                let agent = self.state.lock().await.agent.id.clone();
+                return Err(AgentError::StillRunning { agent, action });
+            }
             tracing::warn!(turn, "the provider did not stop the turn in time");
             let reason = "interrupted".into();
             self.state
