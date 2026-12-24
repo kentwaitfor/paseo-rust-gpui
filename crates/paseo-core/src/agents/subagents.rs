@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::timeline::Item;
+use crate::timeline::{Entry, Item};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -142,6 +142,29 @@ pub fn listed(children: Vec<Child>, archived_too: bool) -> Vec<Subagent> {
     list
 }
 
+/// The helpers that the tool calls in `left` started, and all below them. They leave the
+/// conversation together with those calls.
+pub fn started_by(left: &[Entry], children: Vec<Child>) -> Vec<String> {
+    let known = children.into_iter().filter(|child| !child.retired);
+    let mut others: Vec<Subagent> = known.filter_map(|child| child.about).collect();
+    let calls = |child: &Subagent| {
+        left.iter().any(|entry| {
+            matches!(&entry.item, Item::ToolCall(call)
+                if child.tool_call_id.as_ref() == Some(&call.call_id))
+                && entry.provider == child.provider
+        })
+    };
+    let mut found: Vec<Subagent> = others.extract_if(.., |child| calls(child)).collect();
+    let mut next = 0;
+    while let Some(parent) = found.get(next).map(|parent| parent.id.clone()) {
+        found.extend(others.extract_if(.., |child| {
+            child.parent_subagent_id.as_ref() == Some(&parent)
+        }));
+        next += 1;
+    }
+    found.into_iter().map(|child| child.id).collect()
+}
+
 /// Which helpers to put away.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Selection {
@@ -192,6 +215,7 @@ pub fn archive(children: Vec<Child>, selection: &Selection, now: &str) -> Archiv
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::timeline::{History, ToolCall, ToolStatus};
 
     fn described(id: &str, status: Status, at: &str) -> Description {
         Description {
@@ -242,6 +266,47 @@ mod tests {
         assert_eq!(late.archived_at.as_deref(), Some("2"));
         let again = described("c", Status::Running, "4").onto(Some(late), "a", "p", "now");
         assert_eq!(again.archived_at, None);
+    }
+
+    #[test]
+    fn helpers_leave_with_the_call_that_started_them() {
+        let from = |id: &str, call: Option<&str>, parent: Option<&str>| {
+            child(Description {
+                tool_call_id: Some(call.map(Into::into)),
+                parent_subagent_id: Some(parent.map(Into::into)),
+                ..described(id, Status::Completed, id)
+            })
+        };
+        let mut history = History::new("e".into());
+        let call = |id: &str| {
+            Item::ToolCall(Box::new(ToolCall {
+                call_id: id.into(),
+                name: "Task".into(),
+                mcp: None,
+                status: ToolStatus::Completed,
+                error: None,
+                detail: serde_json::json!({}),
+                metadata: None,
+                agent_message: None,
+            }))
+        };
+        for id in ["first", "second"] {
+            history.append("p", call(id), None, "now");
+        }
+        history.append("other", call("third"), None, "now");
+        let (_, left) = history.retire(2);
+        let mut earlier = from("1", Some("second"), None);
+        earlier.retired = true;
+        let children = vec![
+            earlier,
+            from("2", None, Some("3")),
+            from("3", None, Some("4")),
+            from("4", Some("second"), None),
+            from("5", Some("first"), None),
+            from("6", Some("third"), None),
+            from("7", None, None),
+        ];
+        assert_eq!(started_by(&left, children), ["4", "3", "2"]);
     }
 
     #[test]

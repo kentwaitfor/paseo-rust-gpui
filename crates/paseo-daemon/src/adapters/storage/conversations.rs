@@ -110,13 +110,14 @@ impl Conversations {
         })
     }
 
-    /// Takes the entries in `left` out of the conversation, which finishes a rewind. They stay in
-    /// the database.
+    /// Takes the entries in `left` out of the conversation, which finishes a rewind. The helpers
+    /// that they started leave with them. All of it stays in the database.
     pub fn retire(
         &self,
         agent: &str,
         retirement: Retirement,
         left: &[Entry],
+        helpers: &[String],
     ) -> rusqlite::Result<()> {
         let Retirement {
             seq,
@@ -171,6 +172,13 @@ impl Conversations {
                  retirement_count = retirement_count + 1, rewind = NULL WHERE id = ?1",
                 params![scope, seq, left.len()],
             )?;
+            for helper in helpers {
+                sql.execute(
+                    "UPDATE timeline_scopes SET child_retired = 1 \
+                     WHERE agent_id = ? AND subagent_id = ?",
+                    [agent, helper],
+                )?;
+            }
             Ok(())
         })
     }
@@ -592,7 +600,7 @@ mod tests {
         store.set_rewind("a", Some(&intent)).unwrap();
         assert_eq!(store.rewind("a").unwrap(), Some(intent));
         let (retirement, left) = history.retire(2);
-        store.retire("a", retirement, &left).unwrap();
+        store.retire("a", retirement, &left, &[]).unwrap();
         assert_eq!(store.rewind("a").unwrap(), None);
         assert_eq!(store.load("a", "p").unwrap(), Some(history));
 
