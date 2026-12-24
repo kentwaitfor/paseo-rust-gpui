@@ -9,6 +9,8 @@ mod options;
 mod requests;
 mod server;
 mod setup;
+mod subagents;
+mod texts;
 mod tool_servers;
 
 use std::sync::{Arc, Mutex, Weak};

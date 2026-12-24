@@ -8,7 +8,11 @@ use serde_json::{Map, Value, json};
 const DIFF_LIMIT: usize = 12_000;
 
 #[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 enum Tool {
     CommandExecution(Command),
     FileChange {
@@ -26,7 +30,23 @@ enum Tool {
     WebSearch(Search),
     CollabAgentToolCall {
         prompt: Option<String>,
+        #[serde(default)]
+        tool: String,
+        #[serde(default)]
+        agents_states: Map<String, Value>,
     },
+    SubAgentActivity {
+        kind: Activity,
+        agent_path: String,
+    },
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum Activity {
+    Started,
+    Interacted,
+    Interrupted,
 }
 
 #[derive(Deserialize)]
@@ -73,9 +93,22 @@ pub fn tool_call(item: &Value, cwd: &str) -> Option<ToolCall> {
     let tool = Tool::deserialize(item).ok()?;
     let said = item["status"].as_str();
     let status = match (&error, &tool, said) {
+        (_, Tool::SubAgentActivity { kind, .. }, _) => match kind {
+            Activity::Interrupted => ToolStatus::Canceled,
+            _ => ToolStatus::Running,
+        },
         (Some(_), ..) => ToolStatus::Failed,
         // Codex reports a search only once it is over.
         (None, Tool::WebSearch(_), None) => ToolStatus::Completed,
+        (
+            None,
+            Tool::CollabAgentToolCall {
+                tool,
+                agents_states,
+                ..
+            },
+            said,
+        ) => helpers_status(status(said.unwrap_or_default()), tool, agents_states),
         (None, _, said) => status(said.unwrap_or_default()),
     };
     let mut mcp = None;
@@ -110,15 +143,14 @@ pub fn tool_call(item: &Value, cwd: &str) -> Option<ToolCall> {
             (name, detail)
         }
         Tool::WebSearch(search) => ("web_search".into(), search.detail()),
-        Tool::CollabAgentToolCall { prompt } => {
-            failure = "Sub-agent failed".into();
-            let mut detail = json!({ "type": "sub_agent", "subAgentType": "Sub-agent" });
-            if let Some(prompt) = prompt.filter(|prompt| !prompt.is_empty()) {
-                detail["description"] = prompt.into();
-            }
-            detail["log"] = "".into();
-            detail["actions"] = json!([]);
-            ("Sub-agent".into(), detail)
+        Tool::CollabAgentToolCall { prompt, .. } => {
+            failure = HELPER_FAILED.into();
+            let prompt = prompt.filter(|prompt| !prompt.is_empty());
+            (HELPER.into(), helper(HELPER, prompt))
+        }
+        Tool::SubAgentActivity { agent_path, .. } => {
+            let name = helper_name(&agent_path);
+            (HELPER.into(), helper(&spoken(name), Some(name.into())))
         }
     };
     let failed = status == ToolStatus::Failed;
@@ -132,6 +164,84 @@ pub fn tool_call(item: &Value, cwd: &str) -> Option<ToolCall> {
         detail,
         metadata: None,
     })
+}
+
+const HELPER: &str = "Sub-agent";
+const HELPER_FAILED: &str = "Sub-agent failed";
+
+/// Why a helper failed, if Codex does not say it.
+pub fn helper_failed() -> Value {
+    json!({ "message": HELPER_FAILED })
+}
+
+fn helper(kind: &str, description: Option<String>) -> Value {
+    let mut detail = json!({ "type": "sub_agent", "subAgentType": kind });
+    if let Some(description) = description {
+        detail["description"] = description.into();
+    }
+    detail["log"] = "".into();
+    detail["actions"] = json!([]);
+    detail
+}
+
+/// A helper's name in the path that Codex gives it, such as `/root/fix_tests`.
+fn helper_name(path: &str) -> &str {
+    if path == "/root" {
+        return "";
+    }
+    let inside = path.strip_prefix("/root/");
+    inside.unwrap_or_else(|| path.rsplit(['/', '\\']).next().unwrap_or_default())
+}
+
+/// `fix_tests/first-one` as `Fix tests / First one`.
+fn spoken(name: &str) -> String {
+    let parts = name.split('/').map(|part| {
+        let words = part.split(['_', '-']).filter(|word| !word.is_empty());
+        let words = words.collect::<Vec<_>>().join(" ");
+        let mut letters = words.trim().chars();
+        let first = letters.next().map(char::to_uppercase);
+        first.into_iter().flatten().chain(letters).collect()
+    });
+    let parts: Vec<String> = parts.filter(|part: &String| !part.is_empty()).collect();
+    if parts.is_empty() {
+        return HELPER.into();
+    }
+    parts.join(" / ")
+}
+
+/// How a call went that is about helpers, by how they are.
+fn helpers_status(call: ToolStatus, tool: &str, states: &Map<String, Value>) -> ToolStatus {
+    // A message that was sent says nothing about the work that it asks for.
+    if call == ToolStatus::Failed || tool == "sendInput" {
+        return call;
+    }
+    let states = states.values().filter_map(|state| state["status"].as_str());
+    let states = states.filter(|state| !state.trim().is_empty());
+    let states: Vec<_> = states.map(|state| helper_status(state, tool)).collect();
+    if states.is_empty() {
+        call
+    } else if states.contains(&ToolStatus::Failed) {
+        ToolStatus::Failed
+    } else if states.contains(&ToolStatus::Canceled) {
+        ToolStatus::Canceled
+    } else if states.contains(&ToolStatus::Running) {
+        ToolStatus::Running
+    } else {
+        ToolStatus::Completed
+    }
+}
+
+/// How a helper is, in the answer to one of the agent's calls. Only `wait` and `closeAgent` tell
+/// its last error. After any other call it may still go on.
+pub fn helper_status(said: &str, tool: &str) -> ToolStatus {
+    match said.trim().to_lowercase().as_str() {
+        "error" | "errored" if ["wait", "closeAgent"].contains(&tool) => ToolStatus::Failed,
+        "running" | "pendinginit" if tool == "closeAgent" => ToolStatus::Canceled,
+        "error" | "errored" | "running" | "pendinginit" => ToolStatus::Running,
+        "shutdown" => ToolStatus::Canceled,
+        "notfound" => ToolStatus::Failed,
+        _ => status(said),
+    }
 }
 
 fn status(said: &str) -> ToolStatus {
@@ -629,5 +739,54 @@ mod tests {
             call.detail["webResults"],
             json!([{ "title": "A", "url": "https://a.test" }])
         );
+    }
+
+    #[test]
+    fn a_helper_is_named_after_its_path() {
+        let named = |path: &str| {
+            let item = json!({
+                "type": "subAgentActivity", "id": "a", "kind": "started", "agentThreadId": "t",
+                "agentPath": path,
+            });
+            let detail = tool_call(&item, "/work").unwrap().detail;
+            let field = |name: &str| detail[name].as_str().unwrap().to_owned();
+            (field("subAgentType"), field("description"))
+        };
+        let pair = |name: &str, path: &str| (name.to_owned(), path.to_owned());
+        assert_eq!(named("/root"), pair("Sub-agent", ""));
+        assert_eq!(
+            named("/root/fix_the-tests/two"),
+            pair("Fix the tests / Two", "fix_the-tests/two")
+        );
+        assert_eq!(named("C:\\x\\my__agent"), pair("My agent", "my__agent"));
+    }
+
+    #[test]
+    fn a_call_about_helpers_is_over_when_they_are() {
+        let status = |tool: &str, call: &str, helper: &str| {
+            let item = json!({
+                "type": "collabAgentToolCall", "id": "a", "tool": tool, "status": call,
+                "agentsStates": { "t": { "status": helper } },
+            });
+            tool_call(&item, "/work").unwrap().status
+        };
+        assert_eq!(
+            status("spawnAgent", "completed", "pendingInit"),
+            ToolStatus::Running
+        );
+        assert_eq!(
+            status("spawnAgent", "completed", "errored"),
+            ToolStatus::Running
+        );
+        assert_eq!(status("wait", "completed", "errored"), ToolStatus::Failed);
+        assert_eq!(
+            status("closeAgent", "completed", "running"),
+            ToolStatus::Canceled
+        );
+        assert_eq!(
+            status("sendInput", "completed", "running"),
+            ToolStatus::Completed
+        );
+        assert_eq!(status("wait", "failed", "completed"), ToolStatus::Failed);
     }
 }
