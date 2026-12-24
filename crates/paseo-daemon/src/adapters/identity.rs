@@ -30,7 +30,7 @@ pub fn server_id(home: &Path, chosen: Option<&str>) -> io::Result<String> {
         ),
     };
     if saved.is_none() {
-        files::write_private(&path, &format!("{id}\n"))?;
+        files::write_private(&path, format!("{id}\n"))?;
     }
     Ok(id)
 }

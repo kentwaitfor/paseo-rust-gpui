@@ -10,18 +10,22 @@ use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use base64::prelude::BASE64_STANDARD;
 use paseo_core::agents::{Picture, Prompt};
-use paseo_core::pictures;
+use paseo_core::pictures::{self, Fit};
 use rustix::fs::OFlags;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::files::private_folder;
+use super::files::{private_folder, write_private};
+use super::shrink::shrink;
 
 /// The largest picture that is read, in bytes.
 const LARGEST: u64 = 50 * 1024 * 1024;
 const MOST: usize = 100;
 /// How long a file's name can be on most disks, in bytes.
 const LONGEST_NAME: usize = 255;
+
+/// The smaller copy of a picture, beside it.
+const SMALL: &str = ".small";
 
 /// Reads base64 with or without its last `=`.
 const LENIENT: GeneralPurpose = GeneralPurpose::new(
@@ -43,6 +47,8 @@ pub enum UploadError {
     TooMany(usize),
     #[error("An image is not in base64")]
     NoImage,
+    #[error("Could not process a {0} attachment that is over the provider's limits")]
+    NotRead(String),
     #[error("{0}")]
     Refused(String),
     #[error("{0}")]
@@ -170,23 +176,32 @@ impl Uploads {
         }
         let mut bytes = vec![];
         file.take(LARGEST).read_to_end(&mut bytes)?;
-        let data = BASE64_STANDARD.encode(&bytes);
-        if let Some(why) = pictures::refusal(&bytes, data.len()) {
-            return Err(UploadError::Refused(why));
-        }
         let mime = pictures::mime(&bytes).unwrap_or_else(|| word("mimeType"));
-        let path = path.to_string_lossy();
         let shown = json!({
             "id": attached["id"],
             "fileName": attached["fileName"],
             "mimeType": mime,
             "size": bytes.len(),
-            "path": path,
+            "path": path.to_string_lossy(),
         });
+        let (bytes, mime, path) = match pictures::fit(&bytes, mime).map_err(UploadError::Refused)? {
+            Fit::AsItIs => (bytes, mime, path),
+            Fit::TooLarge { width, height } => {
+                let (small, mime) = shrink(&bytes).map_err(|error| {
+                    tracing::warn!(%error, "a picture cannot be made smaller");
+                    UploadError::NotRead(format!("{width}x{height} {mime}"))
+                })?;
+                // Some providers read the file and not the message.
+                let kind = mime.trim_start_matches("image/");
+                let path = path.with_file_name(format!("{SMALL}.{kind}"));
+                write_private(&path, &small)?;
+                (small, mime, path)
+            }
+        };
         let picture = Picture {
             mime: mime.into(),
-            data: data.into(),
-            path: path.into_owned(),
+            data: BASE64_STANDARD.encode(&bytes).into(),
+            path: path.to_string_lossy().into_owned(),
         };
         Ok((picture, shown))
     }
@@ -418,6 +433,29 @@ mod tests {
             read(&path("uploads/none")),
             "Uploaded image not found: image.jpeg"
         );
+    }
+
+    #[test]
+    fn a_provider_gets_a_smaller_copy_and_the_user_sees_the_first() {
+        let folder = TestFolder::new();
+        let mut large = std::io::Cursor::new(vec![]);
+        image::DynamicImage::new_rgb8(2500, 10)
+            .write_to(&mut large, image::ImageFormat::Png)
+            .unwrap();
+        let large = large.into_inner();
+        let words = Words {
+            pictures: vec![("image/png".into(), BASE64_STANDARD.encode(&large))],
+            ..Words::default()
+        };
+        let content = Uploads::new(&folder.0).read(words).unwrap();
+        assert_eq!(content.pictures[0]["size"], large.len());
+        let [paseo_core::agents::Block::Picture(picture)] = &*content.prompt.blocks else {
+            panic!("one picture");
+        };
+        assert_ne!(content.pictures[0]["path"], *picture.path);
+        let small = fs::read(&picture.path).unwrap();
+        assert_eq!(BASE64_STANDARD.encode(&small), *picture.data);
+        assert_eq!(image::load_from_memory(&small).unwrap().width(), 2000);
     }
 
     #[test]

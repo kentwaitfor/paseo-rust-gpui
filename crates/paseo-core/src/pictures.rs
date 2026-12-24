@@ -1,9 +1,13 @@
-//! What the first bytes of a picture say about it, and whether a provider takes it.
+//! What the first bytes of a picture say about it, and whether it is small enough for a provider.
 
 /// The longest side that providers take.
-const LONGEST: u32 = 2000;
+pub const LONGEST: u32 = 2000;
 /// Base64 letters that they take, a little below their limit of 5 MB.
-const LARGEST: usize = 4_718_592;
+pub const LARGEST: usize = 4_718_592;
+/// Base64 letters that this daemon reads at all.
+const LARGEST_SOURCE: usize = 64 * 1024 * 1024;
+/// More would take too much memory to open.
+const MOST_PIXELS: u64 = 50_000_000;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 
@@ -26,6 +30,9 @@ fn is_webp(bytes: &[u8]) -> bool {
 
 /// Width and height.
 fn size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.starts_with(b"BM") {
+        return bmp(bytes).filter(|(width, height)| *width > 0 && *height > 0);
+    }
     let found = match mime(bytes)? {
         "image/png" => (big(bytes, 16, 4)?, big(bytes, 20, 4)?),
         "image/gif" => (little(bytes, 6, 2)?, little(bytes, 8, 2)?),
@@ -67,6 +74,16 @@ fn jpeg(bytes: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
+fn bmp(bytes: &[u8]) -> Option<(u32, u32)> {
+    // The oldest kind has a short header with short numbers.
+    if little(bytes, 14, 4)? == 12 {
+        return Some((little(bytes, 18, 2)?, little(bytes, 20, 2)?));
+    }
+    // A negative height means that the first line is at the top.
+    let side = |at| Some(little(bytes, at, 4)?.cast_signed().unsigned_abs());
+    Some((side(18)?, side(22)?))
+}
+
 fn webp(bytes: &[u8]) -> Option<(u32, u32)> {
     let mut at = 12;
     loop {
@@ -95,21 +112,64 @@ fn webp(bytes: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
-/// Why a provider would refuse a picture, or `None` if it takes it. `letters` is its length in
-/// base64.
-pub fn refusal(bytes: &[u8], letters: usize) -> Option<String> {
-    let why = match size(bytes) {
-        Some((width, height)) if width.max(height) > LONGEST => {
-            format!("it is {width}x{height}, over the {LONGEST}px limit")
+/// What has to happen before a provider gets a picture.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Fit {
+    AsItIs,
+    TooLarge { width: u32, height: u32 },
+}
+
+/// How long some bytes are in base64.
+pub fn letters(bytes: usize) -> usize {
+    bytes.div_ceil(3) * 4
+}
+
+/// Whether a picture has to become smaller, or why no provider can get it. `named` is the kind
+/// that the client says.
+pub fn fit(bytes: &[u8], named: &str) -> Result<Fit, String> {
+    let letters = letters(bytes.len());
+    let refused = |why: String| Err(format!("Image attachment rejected: {why}"));
+    if letters > LARGEST_SOURCE {
+        let limit = format!("over the {LARGEST_SOURCE} byte ceiling");
+        return refused(format!("its encoded payload is {letters} bytes, {limit}"));
+    }
+    let kind = mime(bytes).unwrap_or(named);
+    let size = size(bytes);
+    let is_too_long = size.filter(|(width, height)| *width.max(height) > LONGEST);
+    if is_too_long.is_none() && letters <= LARGEST {
+        return Ok(Fit::AsItIs);
+    }
+    if kind == "image/gif" || kind == "image/svg+xml" || moves(bytes) {
+        return refused(match is_too_long {
+            Some((width, height)) => format!(
+                "it is {width}x{height}, over the {LONGEST}px limit, and an animated or vector \
+                 image cannot be resized without changing what it is"
+            ),
+            None => format!(
+                "its encoded payload is {letters} bytes, over the provider's byte budget, and an \
+                 animated or vector image cannot be re-encoded without changing what it is"
+            ),
+        });
+    }
+    match size {
+        None => refused(format!(
+            "its encoded payload is over the provider's byte budget and its container ({kind}) is \
+             not one this daemon can resize"
+        )),
+        Some((width, height)) if u64::from(width) * u64::from(height) > MOST_PIXELS => {
+            refused(format!(
+                "it declares {width}x{height} pixels, over the {MOST_PIXELS} pixel decode ceiling"
+            ))
         }
-        _ if letters > LARGEST => {
-            format!("its encoded payload is {letters} bytes, over the provider's byte budget")
-        }
-        _ => return None,
-    };
-    Some(format!(
-        "Image attachment rejected: {why}, and this daemon cannot make images smaller yet"
-    ))
+        Some((width, height)) => Ok(Fit::TooLarge { width, height }),
+    }
+}
+
+/// Whether a WebP has more than one frame.
+fn moves(bytes: &[u8]) -> bool {
+    is_webp(bytes)
+        && bytes.get(12..16) == Some(b"VP8X")
+        && bytes.get(20).is_some_and(|flags| flags & 2 != 0)
 }
 
 #[cfg(test)]
@@ -145,10 +205,32 @@ mod tests {
     }
 
     #[test]
-    fn large_pictures_are_refused() {
-        assert_eq!(refusal(&png(2000, 1), 10), None);
-        assert!(refusal(&png(1, 2001), 10).unwrap().contains("1x2001"));
-        assert!(refusal(&png(1, 1), LARGEST + 1).is_some());
-        assert_eq!(refusal(b"<svg/>", 10), None);
+    fn large_pictures_become_smaller_if_they_can() {
+        assert_eq!(fit(&png(2000, 1), ""), Ok(Fit::AsItIs));
+        let too_large = |width, height| Ok(Fit::TooLarge { width, height });
+        assert_eq!(fit(&png(1, 2001), ""), too_large(1, 2001));
+        assert!(fit(&png(9000, 9000), "").unwrap_err().contains("50000000"));
+        let long = |start: &[u8]| [start, &vec![0; LARGEST]].concat();
+        assert_eq!(fit(&long(&png(1, 1)), ""), too_large(1, 1));
+        for start in [&b"GIF89a\x02\x01\x03\0"[..], b"<svg/>"] {
+            let refused = fit(&long(start), "image/svg+xml").unwrap_err();
+            assert!(refused.contains("animated or vector"));
+        }
+        let mut bmp = b"BM".to_vec();
+        bmp.extend(
+            [
+                [0; 12],
+                [40, 0, 0, 0, 0xc4, 9, 0, 0, 0xff, 0xff, 0xff, 0xff],
+            ]
+            .concat(),
+        );
+        assert_eq!(fit(&bmp, "image/bmp"), too_large(2500, 1));
+        assert!(fit(&long(b"?"), "image/x").unwrap_err().contains("image/x"));
+        assert_eq!(fit(b"<svg/>", "image/svg+xml"), Ok(Fit::AsItIs));
+        let still = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x10\0\0\0\xe7\x33\0\xc7\0\0";
+        let mut moving = still.to_vec();
+        moving[20] |= 2;
+        assert!(matches!(fit(still, ""), Ok(Fit::TooLarge { .. })));
+        assert!(fit(&moving, "").is_err());
     }
 }

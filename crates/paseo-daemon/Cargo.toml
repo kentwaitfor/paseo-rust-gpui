@@ -13,6 +13,7 @@ base64 = "0.23.1"
 bcrypt = "0.19.3"
 crypto_box = "0.9.1"
 futures-util = "0.3.34"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
 indexmap = "2.15.0"
 jiff = "1.1.1"
 paseo-core = { path = "../paseo-core" }

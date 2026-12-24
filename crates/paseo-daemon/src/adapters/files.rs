@@ -30,7 +30,7 @@ pub fn read_optional(path: &Path) -> io::Result<Option<String>> {
     }
 }
 
-pub fn write_private(path: &Path, text: &str) -> io::Result<()> {
+pub fn write_private(path: &Path, content: impl AsRef<[u8]>) -> io::Result<()> {
     // Renaming onto a link would replace the link, so write to the file it points at.
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let name = target.file_name().unwrap_or_default().to_string_lossy();
@@ -41,7 +41,7 @@ pub fn write_private(path: &Path, text: &str) -> io::Result<()> {
             .create_new(true)
             .mode(0o600)
             .open(&draft)?;
-        file.write_all(text.as_bytes())?;
+        file.write_all(content.as_ref())?;
         file.sync_all()?;
         fs::rename(&draft, &target)
     })();
