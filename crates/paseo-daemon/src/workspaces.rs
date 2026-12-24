@@ -9,8 +9,8 @@ use futures_util::future::join_all;
 use indexmap::IndexMap;
 use paseo_core::search::{Closeness, Search};
 use paseo_core::workspaces::{
-    Folder, Project, ProjectError, Resident, Surroundings, Wishes, Workspace, WorkspaceKind,
-    Workspaces,
+    Checkout, Folder, Managed, Project, ProjectError, Resident, Surroundings, Wishes, Workspace,
+    WorkspaceKind, Workspaces,
 };
 use serde_json::{Map, Value};
 use tokio::sync::Mutex;
@@ -50,6 +50,8 @@ pub struct Filter {
     /// Only what works in this folder, as an absolute path.
     pub within: Option<String>,
     pub query: Option<Query>,
+    /// For clients that do not know workspaces without one.
+    pub needs_project: bool,
 }
 
 /// What a client looks for in the names of workspaces.
@@ -84,6 +86,7 @@ impl Filter {
         let within = |folder: &String| Path::new(&workspace.cwd).starts_with(folder);
         let wanted = (self.background || !workspace.background || named)
             && id.starts_with(&self.prefix)
+            && (workspace.project_id.is_some() || !self.needs_project)
             && (project.is_none() || workspace.project_id == *project)
             && self.within.as_ref().is_none_or(within);
         if !wanted {
@@ -188,10 +191,28 @@ impl Repositories {
 pub enum OpenError {
     #[error("Directory not found: {0}")]
     NotFound(String),
+    #[error("Invalid managed workspace id: {0}")]
+    BadId(String),
+    #[error("Opening a projectless workspace requires a newer client")]
+    NeedsNewer,
     #[error("{0}")]
     Project(#[from] ProjectError),
     #[error("Failed to save the workspace: {0}")]
     Save(#[from] io::Error),
+}
+
+/// What became of a folder that was made for a workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cleared {
+    Gone,
+    /// It is still there, for this reason.
+    Left(String),
+}
+
+fn is_managed_id(id: &str) -> bool {
+    let is_hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
+    id.strip_prefix("wks_")
+        .is_some_and(|id| id.len() == 16 && id.bytes().all(is_hex))
 }
 
 impl Directory {
@@ -255,6 +276,118 @@ impl Directory {
         .await
     }
 
+    /// Makes a new workspace without a project, and a folder for it.
+    pub async fn create_managed(&self, mut wishes: Wishes) -> Result<Entry, OpenError> {
+        let id = wishes
+            .id
+            .take()
+            .unwrap_or_else(|| (self.around().random_id)());
+        let id = match id.strip_prefix("wks_") {
+            Some(_) => id,
+            None => format!("wks_{id}"),
+        };
+        if !is_managed_id(&id) {
+            return Err(OpenError::BadId(id));
+        }
+        let path = self.managed.join(&id);
+        let was_there = path.is_dir();
+        tokio::fs::create_dir_all(&path).await?;
+        wishes.id = Some(id);
+        let text = path.to_string_lossy();
+        let made = self.change(&text, |known, folder, around| {
+            Ok(known.create_managed(folder, around, wishes))
+        });
+        let made = made.await;
+        if made.is_err() && !was_there {
+            // Only if it is still empty.
+            let _ = tokio::fs::remove_dir(&path).await;
+        }
+        made
+    }
+
+    /// The folder that was made for this workspace. `None` if it is not certain that nobody else
+    /// owns it, so that nothing deletes it.
+    pub fn made_for(&self, workspace: &Workspace) -> Option<PathBuf> {
+        let path = PathBuf::from(&workspace.cwd);
+        let ours = workspace.is_paseo_owned_directory
+            && path.parent().is_some_and(|parent| self.is_managed(parent))
+            && path.file_name()?.to_str().is_some_and(is_managed_id);
+        let real = match std::fs::symlink_metadata(&path) {
+            // A link could lead anywhere.
+            Ok(found) => found.is_dir(),
+            Err(error) => error.kind() == io::ErrorKind::NotFound,
+        };
+        (ours && real).then_some(path)
+    }
+
+    /// Whether a workspace there would have no project, because Paseo made the folder.
+    pub fn is_managed_there(&self, asked: &str) -> bool {
+        let path = self.absolute(asked);
+        self.managed(&path, &real_path(&path)) != Managed::Outside
+    }
+
+    fn managed(&self, path: &str, real: &str) -> Managed {
+        let root = real_path(&self.managed.to_string_lossy());
+        let below = Path::new(path).strip_prefix(&self.managed);
+        let below = below.or_else(|_| Path::new(real).strip_prefix(&root));
+        match below.map_or(0, |below| below.components().count()) {
+            0 => Managed::Outside,
+            1 => Managed::Made,
+            _ => Managed::Below,
+        }
+    }
+
+    fn is_managed(&self, folder: &Path) -> bool {
+        folder == self.managed
+            || real_path(&folder.to_string_lossy()) == real_path(&self.managed.to_string_lossy())
+    }
+
+    /// The folder that would go with a workspace, if `leaving` are all archived together.
+    pub async fn goes_with(&self, workspace: &Workspace, leaving: &[String]) -> Option<PathBuf> {
+        let path = self.made_for(workspace)?;
+        let known = self.known.lock().await;
+        (!is_used(&known, &path, leaving)).then_some(path)
+    }
+
+    /// Deletes the folder that was made for an archived workspace, unless another one uses it.
+    /// `None` if nothing had to be deleted, or why the folder is still there. Without `also_full`,
+    /// only an empty folder goes.
+    pub async fn clear_away(&self, workspace: &Workspace, also_full: bool) -> Option<Cleared> {
+        let path = self.made_for(workspace)?;
+        // Held, so that nobody opens a workspace there meanwhile.
+        let known = self.known.lock().await;
+        if is_used(&known, &path, &[]) {
+            return None;
+        }
+        let deleted = match also_full {
+            true => tokio::fs::remove_dir_all(&path).await,
+            false => tokio::fs::remove_dir(&path).await,
+        };
+        Some(match deleted {
+            Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {
+                Cleared::Left("The workspace folder is not empty.".into())
+            }
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                tracing::warn!(%error, workspace = workspace.workspace_id, "its folder is left");
+                Cleared::Left(error.to_string())
+            }
+            _ => Cleared::Gone,
+        })
+    }
+
+    /// What Git says about a folder. One that Paseo made is only in a repository of its own, not
+    /// in one around the data folder.
+    async fn checkout(&self, path: &str) -> Checkout {
+        let mut within = Path::new(path)
+            .ancestors()
+            .take_while(|folder| !self.is_managed(folder));
+        match self.managed(path, &real_path(path)) {
+            Managed::Outside => git::checkout(path).await,
+            _ if within.any(|folder| folder.join(".git").exists()) => git::checkout(path).await,
+            _ => Checkout::None,
+        }
+    }
+
     /// Looks at a folder, changes what is known, and saves it.
     async fn change(
         &self,
@@ -268,7 +401,7 @@ impl Directory {
         if !is_folder {
             return Err(OpenError::NotFound(path));
         }
-        let checkout = git::checkout(&path).await;
+        let checkout = self.checkout(&path).await;
         let real = real_path(&path);
         let mut known = self.known.lock().await;
         let mut next = known.clone();
@@ -278,6 +411,7 @@ impl Directory {
                 path: &path,
                 real_path: &real,
                 checkout: &checkout,
+                managed: self.managed(&path, &real),
             },
             &Surroundings {
                 now: &format!("{:.3}", jiff::Timestamp::now()),
@@ -424,15 +558,12 @@ impl Directory {
         }
         let mut known = self.known.lock().await;
         let mut next = known.clone();
-        let managed = real_path(&self.managed.to_string_lossy());
         // From when to when agents worked in each folder.
         let mut folders: IndexMap<String, (&Resident, &str, &str)> = IndexMap::new();
         for one in residents {
             let real = real_path(&one.cwd);
-            let inside = |managed: &Path| Path::new(&one.cwd).starts_with(managed);
             if !known.wants_place(one)
-                || inside(&self.managed)
-                || Path::new(&real).starts_with(&managed)
+                || self.managed(&one.cwd, &real) != Managed::Outside
                 || !Path::new(&real).is_dir()
             {
                 continue;
@@ -447,6 +578,7 @@ impl Directory {
                 path: &one.cwd,
                 real_path: real,
                 checkout: &git::checkout(&one.cwd).await,
+                managed: Managed::Outside,
             };
             next.place(&folder, since, until, &self.around());
         }
@@ -629,6 +761,15 @@ fn real_path(path: &str) -> String {
     real.map_or_else(|_| path.into(), |real| real.to_string_lossy().into_owned())
 }
 
+/// Whether an active workspace works in a folder, apart from those that are `leaving`.
+fn is_used(known: &Workspaces, folder: &Path, leaving: &[String]) -> bool {
+    known.workspaces.iter().any(|one| {
+        one.archived_at.is_none()
+            && !leaving.contains(&one.workspace_id)
+            && Path::new(&one.cwd).starts_with(folder)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -656,6 +797,64 @@ mod tests {
         assert_eq!((listed.len(), &listed[0].workspace), (1, &first.workspace));
         let missing = again.open("~/missing").await;
         assert!(matches!(missing, Err(OpenError::NotFound(path)) if path.ends_with("/missing")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_workspace_without_a_project_has_a_folder_that_goes_with_it() {
+        let base = TestFolder::new();
+        let (directory, _) = load(&base);
+        let wishes = |id: &str| Wishes {
+            id: Some(id.into()),
+            ..Wishes::default()
+        };
+        for bad in ["wks_../0123456789abc", "wks_0123", "wks_0123456789ABCDEF"] {
+            let refused = directory.create_managed(wishes(bad)).await;
+            assert!(matches!(refused, Err(OpenError::BadId(id)) if id == bad));
+        }
+        let made = directory.create_managed(Wishes::default()).await.unwrap();
+        let mut one = made.workspace;
+        assert_eq!((one.name(), &one.project_id), ("New workspace", &None));
+        assert!(one.is_paseo_owned_directory && Path::new(&one.cwd).is_dir());
+        let opened = directory.open(&one.cwd).await.unwrap();
+        assert_eq!(opened.workspace.workspace_id, one.workspace_id);
+        assert_eq!(directory.projects().await, []);
+
+        // Its folder goes with the last workspace in there.
+        let second = directory.create(&one.cwd, Wishes::default()).await.unwrap();
+        let second = second.workspace;
+        assert_eq!(second.name(), "New workspace");
+        assert!(second.is_paseo_owned_directory && second.project_id.is_none());
+        let both = [one.workspace_id.clone(), second.workspace_id.clone()];
+        assert_eq!(directory.goes_with(&one, &both[..1]).await, None);
+        assert!(directory.goes_with(&one, &both).await.is_some());
+        directory
+            .archive(&second.workspace_id, "2026-01-01T00:00:00.000Z")
+            .await
+            .unwrap();
+
+        assert_eq!(directory.clear_away(&one, true).await, None, "still in use");
+        directory
+            .archive(&one.workspace_id, "2026-01-01T00:00:00.000Z")
+            .await
+            .unwrap();
+        let file = Path::new(&one.cwd).join("file");
+        std::fs::write(&file, "").unwrap();
+        let left = Cleared::Left("The workspace folder is not empty.".into());
+        assert_eq!(directory.clear_away(&one, false).await, Some(left));
+        assert!(file.exists());
+        assert_eq!(directory.clear_away(&one, true).await, Some(Cleared::Gone));
+        assert!(!Path::new(&one.cwd).exists());
+
+        // A link, a folder elsewhere and one deeper inside are not Paseo's to delete.
+        let elsewhere = base.0.join("wks_0123456789abcdef");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &one.cwd).unwrap();
+        assert_eq!(directory.made_for(&one), None);
+        for path in [elsewhere.clone(), Path::new(&one.cwd).join("deeper")] {
+            one.cwd = path.to_string_lossy().into_owned();
+            assert_eq!(directory.made_for(&one), None);
+        }
+        assert!(elsewhere.exists());
     }
 
     #[tokio::test(flavor = "multi_thread")]

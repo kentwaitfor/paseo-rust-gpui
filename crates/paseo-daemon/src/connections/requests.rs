@@ -30,7 +30,7 @@ use crate::workspaces::{Filter, OpenError, Query};
 pub async fn answer(daemon: &Daemon, request: Request, text: &str, outbox: &Outbox) {
     let answered = match request {
         Request::OpenProjectRequest(request) => Ok(SessionOutboundMessage::OpenProjectResponse(
-            Box::new(open_project(daemon, *request).await),
+            Box::new(open_project(daemon, *request, outbox).await),
         )),
         Request::AgentCreateRequest(request) => {
             agent_requests::create(daemon, *request, outbox).await
@@ -359,8 +359,17 @@ pub async fn subscribe(request: Request, text: &str, outbox: &Outbox) -> Option<
     None
 }
 
-async fn open_project(daemon: &Daemon, request: OpenProjectRequest) -> OpenProjectResponseMessage {
-    let (workspace, error, error_code) = match daemon.workspaces.open(&request.cwd).await {
+async fn open_project(
+    daemon: &Daemon,
+    request: OpenProjectRequest,
+    outbox: &Outbox,
+) -> OpenProjectResponseMessage {
+    let workspaces = &daemon.workspaces;
+    let opened = match !outbox.form.projectless && workspaces.is_managed_there(&request.cwd) {
+        true => Err(OpenError::NeedsNewer),
+        false => workspaces.open(&request.cwd).await,
+    };
+    let (workspace, error, error_code) = match opened {
         Ok(entry) => (Some(describe::workspace(entry)), None, None),
         Err(error) => {
             let code = matches!(error, OpenError::NotFound(_)).then_some(Some(
@@ -380,7 +389,7 @@ async fn open_project(daemon: &Daemon, request: OpenProjectRequest) -> OpenProje
     }
 }
 
-pub fn wanted(daemon: &Daemon, request: &FetchWorkspacesRequestMessage) -> Filter {
+pub fn wanted(daemon: &Daemon, request: &FetchWorkspacesRequestMessage, outbox: &Outbox) -> Filter {
     let filter = request.filter.as_ref();
     let named = |text: Option<&String>| {
         let text = text.map(|text| text.trim().to_owned());
@@ -398,6 +407,7 @@ pub fn wanted(daemon: &Daemon, request: &FetchWorkspacesRequestMessage) -> Filte
             .and_then(|filter| filter.id_prefix.clone())
             .unwrap_or_default(),
         background: background == Some(true),
+        needs_project: !outbox.form.projectless,
     }
 }
 
@@ -405,8 +415,9 @@ pub async fn fetch_workspaces(
     daemon: &Daemon,
     request: FetchWorkspacesRequestMessage,
     subscription: Option<String>,
+    outbox: &Outbox,
 ) -> Result<FetchWorkspacesResponseMessage, CursorError> {
-    let wanted = wanted(daemon, &request);
+    let wanted = wanted(daemon, &request, outbox);
     let window = agent_requests::window(request.page.map(|page| (page.limit, page.cursor)));
     let agents = daemon.agents.all(true).await;
     let mut places = HashMap::new();

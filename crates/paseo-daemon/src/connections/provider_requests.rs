@@ -34,6 +34,8 @@ pub struct Form {
     pub warnings: bool,
     /// Knows agents in the background, and does not open a tab for each of them.
     pub background: bool,
+    /// Knows workspaces without a project.
+    pub projectless: bool,
     /// Is from before version 0.8, when subscriptions had no names yet.
     pub old: Option<Old>,
 }

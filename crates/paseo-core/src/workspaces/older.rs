@@ -153,6 +153,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+    use crate::workspaces::Managed;
 
     fn place(known: &mut Workspaces, path: &str, checkout: &Checkout, day: u32) {
         let next = Cell::new(known.workspaces.len());
@@ -161,6 +162,7 @@ mod tests {
                 path,
                 real_path: path,
                 checkout,
+                managed: Managed::Outside,
             },
             &format!("2026-01-0{day}"),
             &format!("2026-02-0{day}"),

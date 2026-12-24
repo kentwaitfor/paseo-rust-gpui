@@ -27,7 +27,7 @@ use super::provider_requests::{Form, Old};
 use super::server_info::session;
 use super::sessions::Session;
 use super::wire;
-use super::{Daemon, agent_requests, describe_agent, describe_client, settings};
+use super::{Daemon, agent_requests, describe_agent, describe_client, projectless, settings};
 use crate::updates::{News, Notice, Stream, Update, Updates};
 use crate::workspaces::{Directory, Filter};
 
@@ -263,13 +263,24 @@ impl Outbox {
         self.frame(session(message)).await;
     }
 
+    /// The message as this client knows it. `None` if it has no right to hear it.
+    pub fn fit(&self, mut frame: DaemonFrame) -> Option<DaemonFrame> {
+        if let DaemonFrame::Session(session) = &mut frame {
+            if !self.session.rights().allow_answer(&session.message) {
+                return None;
+            }
+            if !self.form.projectless {
+                projectless::leave_out(&mut session.message);
+            }
+        }
+        Some(frame)
+    }
+
     /// Sends a message, unless the client has no right to hear it.
     pub async fn frame(&self, frame: DaemonFrame) {
-        if let DaemonFrame::Session(session) = &frame
-            && !self.session.rights().allow_answer(&session.message)
-        {
+        let Some(frame) = self.fit(frame) else {
             return;
-        }
+        };
         let text = match encode(&frame) {
             Ok(text) if text.len() <= wire::LARGEST => text,
             Ok(text) => return tracing::error!(size = text.len(), "a message is too large"),
