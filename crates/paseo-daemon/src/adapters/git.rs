@@ -110,6 +110,21 @@ fn read_status(status: &str) -> State {
     state
 }
 
+/// Files and folders that Git leaves out, from this folder.
+pub async fn ignored(folder: &str) -> Vec<String> {
+    let args = [
+        "ls-files",
+        "-o",
+        "-i",
+        "--directory",
+        "--exclude-standard",
+        "-z",
+    ];
+    let paths = git(folder, &args).await.unwrap_or_default();
+    let paths = paths.split('\0').filter(|path| !path.is_empty());
+    paths.map(str::to_owned).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
