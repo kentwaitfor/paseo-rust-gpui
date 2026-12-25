@@ -68,7 +68,8 @@ impl Screens {
             });
             return;
         }
-        let (clock, album) = (self.clock.clone(), self.album.clone());
+        let clock = self.clock.clone();
+        let album = self.album.clone();
         let view = cx.new(|cx| {
             let mut view = ChatView::new(feed, album, move |cx| clock(cx), cx);
             view.set_bar(has_children, cx);
