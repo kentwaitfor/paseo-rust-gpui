@@ -25,6 +25,10 @@ pub fn reply(id: &str) -> Name {
     Name::of("assistant-message", id)
 }
 
+pub fn capped(id: &str) -> Name {
+    Name::of("assistant-message-capped-notice", id)
+}
+
 pub fn footer(id: &str) -> Name {
     Name::of("turn-footer", id)
 }

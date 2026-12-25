@@ -303,6 +303,7 @@ impl Screens {
             ChatEvent::LoadOlder => self.daemon.load_older(agent),
             // There is no view of a file yet.
             ChatEvent::OpenFile(_) => {}
+            ChatEvent::OpenPage(url) => cx.open_url(url),
             ChatEvent::Answer { request, response } => {
                 let answer = self.daemon.answer(agent, request, response.clone());
                 let (view, request) = (view.downgrade(), request.clone());

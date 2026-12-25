@@ -2,14 +2,17 @@
 
 use gpui::prelude::*;
 use gpui::{App, Div, Pixels, Role, Stateful, Window, div, linear_color_stop, linear_gradient, px};
-use paseo_chat::Placed;
+use paseo_chat::{Placed, capped};
+use paseo_content::markdown::prepare::Growth;
 use paseo_ui::control::{Control, Press, Ring};
+use paseo_ui::font;
 use paseo_ui::names::Named;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::theme::{ActiveTheme, radius};
 
 use crate::copy::CopyButton;
 use crate::footer::DETAILS;
+use crate::texts::Shelf;
 use crate::{names, text};
 
 /// A long prompt shows only so much at first.
@@ -149,11 +152,34 @@ pub(crate) fn hidden_height(text: &str, width: Pixels, window: &Window, cx: &App
     text::plain_height(text, width - PADDING * 2., window, cx) - PREVIEW + OPEN_GAP
 }
 
-pub(crate) fn reply(id: &str, text: &str, placed: &Placed, cx: &App) -> Stateful<Div> {
+pub(crate) fn reply(
+    id: &str,
+    text: &str,
+    growth: Growth,
+    placed: &Placed,
+    shelf: &Shelf,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let start = capped(text);
+    let is_done = growth == Growth::Complete;
+    let notice = start.filter(|_| is_done).map(|_| {
+        let theme = cx.theme();
+        let size = theme.font_sizes.base;
+        div()
+            .mt_3()
+            .text_size(size)
+            .line_height(font::line_height(size, window))
+            .italic()
+            .text_color(theme.colors.foreground_muted)
+            .child(format!("This message was capped ({} bytes).", text.len()))
+            .named(names::capped(id))
+    });
     div()
         .w_full()
         .pt_3()
         .when(!placed.is_close_to_footer, |message| message.pb_3())
-        .child(text::reply(text, cx))
+        .child(shelf.prose(0, start.unwrap_or(text)).growing(growth))
+        .children(notice)
         .named(names::reply(id))
 }

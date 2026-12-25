@@ -19,8 +19,9 @@ use paseo_ui::theme::{ActiveTheme, icon, radius};
 use paseo_ui::{alert, form};
 
 use crate::approval::{Button, buttons, card};
+use crate::names;
 use crate::scroll::{Capped, keep};
-use crate::{names, text};
+use crate::texts::{Prose, Shelf};
 
 /// The card takes no more of the window, so that its buttons stay in sight.
 const MOST: f32 = 0.45;
@@ -29,6 +30,7 @@ const FAILED: &str = "Could not send your response. Try again.";
 
 pub(crate) struct QuestionForm {
     id: String,
+    shelf: Shelf,
     answers: Answers,
     /// For an answer in the user's own words.
     field: Option<(Entity<TextField>, Subscription)>,
@@ -49,12 +51,14 @@ impl EventEmitter<AgentPermissionResponse> for QuestionForm {}
 impl QuestionForm {
     pub(crate) fn new(
         id: String,
+        shelf: Shelf,
         questions: Questions,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut form = Self {
             id,
+            shelf,
             answers: Answers::new(questions),
             field: None,
             sent: None,
@@ -261,26 +265,30 @@ impl QuestionForm {
         Some(row)
     }
 
+    /// One of the texts of the question that shows.
+    fn prose(&self, part: usize, text: &str) -> Prose {
+        self.shelf.prose((self.answers.at() << 16) + part, text)
+    }
+
     fn draw_choice(&self, at: usize, choice: &Choice, cx: &Context<Self>) -> AnyElement {
         let colors = &cx.theme().colors;
         let is_chosen = self.answers.is_chosen(at);
         let takes_many = self.answers.question().takes_many;
         let name = names::choice(&self.id, at);
         let preview = choice.preview.as_ref().map(|text| preview(&name, text, cx));
-        let color = if is_chosen {
-            colors.foreground
-        } else {
-            colors.foreground_muted
-        };
         let about = choice.about.as_ref();
-        let about = about.map(|about| text::small(about, colors.foreground_muted, cx));
+        let about = about.map(|about| self.prose(2 + at * 2, about).small(true));
         let content = div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
             .gap_1()
-            .child(text::small(&choice.label, color, cx))
+            .child(
+                self.prose(1 + at * 2, &choice.label)
+                    .small(!is_chosen)
+                    .not_selectable(),
+            )
             .children(about)
             .children(preview);
         let highlight = colors.surface2;
@@ -315,11 +323,7 @@ impl QuestionForm {
             .named(names::current_question(&self.id))
             .mx_3()
             .mb_1()
-            .child(text::small(
-                &question.text,
-                cx.theme().colors.foreground,
-                cx,
-            ));
+            .child(self.prose(0, &question.text).small(false));
         let choices = question.choices.iter().enumerate();
         let choices = choices.map(|(at, choice)| self.draw_choice(at, choice, cx));
         let choices: Vec<_> = choices.collect();

@@ -3956,6 +3956,7 @@ dependencies = [
  "paseo-protocol",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -3966,6 +3967,7 @@ dependencies = [
  "jiff",
  "paseo-chat",
  "paseo-client",
+ "paseo-content",
  "paseo-protocol",
  "paseo-ui",
  "serde_json",
