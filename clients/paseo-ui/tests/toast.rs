@@ -221,3 +221,37 @@ fn the_list_gets_room_for_what_covers_its_end() {
     settle(&mut driver);
     assert_eq!(height(&mut driver), px(0.));
 }
+
+#[test]
+fn it_can_say_something_else_in_the_rest_of_its_time() {
+    let mut driver = open(DESKTOP, false);
+    let id = show(&mut driver, Toast::new("Done"));
+    driver.wait(millis(2000));
+    driver.update(|_, cx| toast::warn_instead(id, "Not all of it", cx));
+    driver.wait(millis(190));
+    assert_eq!(text(&mut driver).as_deref(), Some("Not all of it"));
+    driver.wait(millis(10));
+    settle(&mut driver);
+    assert_eq!(text(&mut driver), None);
+    driver.update(|_, cx| toast::warn_instead(id, "Too late", cx));
+    settle(&mut driver);
+    assert_eq!(text(&mut driver), None);
+}
+
+#[test]
+fn something_can_wait_until_nothing_is_shown_in_the_sidebar() {
+    let mut driver = open(DESKTOP, false);
+    let count = Rc::new(RefCell::new(0));
+    let later = |driver: &mut Driver| {
+        let count = count.clone();
+        let act = move |_: &mut gpui::App| *count.borrow_mut() += 1;
+        driver.update(|_, cx| toast::when_sidebar_is_quiet(act, cx));
+    };
+    later(&mut driver);
+    assert_eq!(*count.borrow(), 1, "nothing is shown");
+    let id = driver.update(|_, cx| toast::show_in_sidebar(Toast::new("Pinned"), cx));
+    later(&mut driver);
+    assert_eq!(*count.borrow(), 1);
+    driver.update(|_, cx| toast::dismiss(id, cx));
+    assert_eq!(*count.borrow(), 2);
+}

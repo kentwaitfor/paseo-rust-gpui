@@ -66,16 +66,24 @@ pub(crate) fn row(
         None => title(own, extras.has_open_menu, &backdrop, theme).into_any_element(),
     };
     let has_scrim = extras.is_hovered && !sizes.shows_all;
-    let kebab = extras.kebab.map(|kebab| {
-        let kebab = kebab.draw(&own.key, sizes, theme);
-        (kebab, has_scrim.then(|| menu::scrim(&backdrop, theme)))
+    let actions = extras.kebab.map(|mut kebab| {
+        let archive = kebab.archive.take();
+        let scrim = has_scrim.then(|| menu::scrim(&backdrop, archive.is_some(), theme));
+        let archive = archive.map(|press| menu::archive_button(press, &own.key, sizes, theme));
+        Actions {
+            scrim: scrim.map(IntoElement::into_any_element),
+            buttons: archive
+                .into_iter()
+                .chain([kebab.draw(&own.key, sizes, theme)])
+                .collect(),
+        }
     });
     let line = div()
         .flex()
         .items_start()
         .gap_2()
         .child(title)
-        .child(at_end(own, &backdrop, kebab, sizes, now, theme));
+        .child(at_end(own, &backdrop, actions, sizes, now, theme));
     let details = meta::meta(own, presses.open_change, sizes, cx);
     let element = div()
         .group(backdrop.item.clone())
@@ -173,11 +181,17 @@ fn title(own: &Workspace, is_bright: bool, backdrop: &Backdrop, theme: &Theme) -
     title.child(SharedString::from(own.name.clone()))
 }
 
+/// What the mouse finds at the end of a row.
+struct Actions {
+    scrim: Option<gpui::AnyElement>,
+    buttons: Vec<Control>,
+}
+
 /// Beside the title: what it waits for, and since when it is how it is.
 fn at_end(
     own: &Workspace,
     backdrop: &Backdrop,
-    kebab: Option<(Control, Option<impl IntoElement>)>,
+    actions: Option<Actions>,
     sizes: Sizes,
     now: &Zoned,
     theme: &Theme,
@@ -208,8 +222,8 @@ fn at_end(
         .children(waits)
         .children(beats)
         .child(
-            slot(own, backdrop, sizes, now, theme).when_some(kebab, |slot, (kebab, scrim)| {
-                slot.children(scrim).child(
+            slot(own, backdrop, sizes, now, theme).when_some(actions, |slot, actions| {
+                slot.children(actions.scrim).child(
                     div()
                         .absolute()
                         .top_0()
@@ -217,7 +231,7 @@ fn at_end(
                         .h(TITLE_LINE)
                         .flex()
                         .items_center()
-                        .child(kebab),
+                        .children(actions.buttons),
                 )
             }),
         )
@@ -268,6 +282,8 @@ fn slot(own: &Workspace, backdrop: &Backdrop, sizes: Sizes, now: &Zoned, theme: 
                 colors.foreground_muted,
             ))
     });
+    // Without a time there is a title below the spinner.
+    let covers_title = own.is_archiving && !is_wide;
     div()
         .relative()
         .min_h(TITLE_LINE)
@@ -276,5 +292,6 @@ fn slot(own: &Workspace, backdrop: &Backdrop, sizes: Sizes, now: &Zoned, theme: 
         .flex_col()
         .items_end()
         .children(time)
+        .children(covers_title.then(|| menu::scrim(backdrop, false, theme)))
         .children(spinner)
 }

@@ -4,6 +4,7 @@
 //! What the user wants of the daemon goes to a [`Daemon`]. The app has one with a connection.
 
 mod adding;
+mod archiving;
 mod attention;
 mod boxes;
 mod daemon;
@@ -15,6 +16,7 @@ mod waiting;
 mod workspaces;
 
 pub use adding::{Added, AddsProjects, Matches};
+pub use archiving::ArchivesWorkspaces;
 pub use daemon::{Answer, Daemon, FromTerminal, Hear, Told, Withdrawn};
 pub use last::last_host;
 pub use screens::Screens;

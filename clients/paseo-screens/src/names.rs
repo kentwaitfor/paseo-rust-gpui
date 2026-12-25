@@ -13,3 +13,7 @@ pub const TERMINAL_DISCONNECTED: Name = Name::new("terminal-disconnected");
 pub const TERMINAL_LOADING: Name = Name::new("terminal-attach-loading");
 /// Not in Paseo either.
 pub const TERMINAL_PROBLEM: Name = Name::new("terminal-stream-error");
+
+/// Tells that a workspace is archived, with a button to take that back.
+pub const ARCHIVED: Name = Name::new("workspace-archived-toast");
+pub const UNDO_ARCHIVE: Name = Name::new("workspace-archived-toast-undo");

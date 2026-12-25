@@ -1,7 +1,7 @@
 //! The app with a made-up daemon.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,22 +18,25 @@ use paseo_client::prompts::When;
 use paseo_client::questions::Failure;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::terminals::{List, Place, Terminal};
+use paseo_client::workspaces::Archived;
 use paseo_composer_view::names as composer;
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentPermissionResponse, SessionInboundMessage, SubscribeTerminalRequest,
-    TerminalInputMessage,
+    ActiveTurnBehavior, AgentPermissionResponse, CreationSnapshotWorkspace, SessionInboundMessage,
+    SubscribeTerminalRequest, TerminalInputMessage, WorkspaceArchiveWarning,
 };
 use paseo_screens::{
-    Added, AddsProjects, Answer, ChangesWorkspaces, Daemon, FromTerminal, Hear, Matches, Screens,
-    Told, Withdrawn, names,
+    Added, AddsProjects, Answer, ArchivesWorkspaces, ChangesWorkspaces, Daemon, FromTerminal, Hear,
+    Matches, Screens, Told, Withdrawn, names,
 };
 use paseo_terminal::session::Abilities;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
+use paseo_ui::question;
 use paseo_ui::shell::Shell;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::storage;
 use paseo_ui::theme::Preference;
+use paseo_ui::toast;
 use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::adding::{self, Repository, Wish};
 use paseo_workspaces::{Abilities as WorkspaceAbilities, HostId, Subject, WorkspaceKey};
@@ -52,6 +55,10 @@ struct Asked {
     lists: Heard<List>,
     terminals: Heard<FromTerminal>,
     is_broken: Cell<bool>,
+    /// What would be lost with a workspace, or nothing if the daemon does not say it.
+    losses: RefCell<Option<Vec<WorkspaceArchiveWarning>>>,
+    /// How the next archives end. All others are done.
+    archives: RefCell<VecDeque<Archived>>,
 }
 
 /// Who wants to hear what, by the workspace or the terminal.
@@ -142,6 +149,33 @@ impl ChangesWorkspaces for Asked {
 
     fn mark_workspace_unread(&self, workspace: &str) -> Answer<()> {
         self.note(format!("unread {workspace}"));
+        self.answer(())
+    }
+}
+
+impl ArchivesWorkspaces for Asked {
+    fn inspect_archive(
+        &self,
+        workspaces: Vec<String>,
+    ) -> Answer<BTreeMap<String, Vec<WorkspaceArchiveWarning>>> {
+        self.note(format!("inspect {}", workspaces.join(" ")));
+        let Some(losses) = self.losses.borrow().clone() else {
+            return Box::pin(std::future::pending());
+        };
+        let all = workspaces.into_iter().map(|id| (id, losses.clone()));
+        self.answer(all.collect())
+    }
+
+    fn archive_workspace(&self, workspace: &str, force: bool) -> Answer<Archived> {
+        let how = if force { " with all in it" } else { "" };
+        self.note(format!("archive {workspace}{how}"));
+        let done = self.archives.borrow_mut().pop_front();
+        self.answer(done.unwrap_or(Archived::Done { left_behind: None }))
+    }
+
+    fn undo_archive(&self, workspace: &str, before: Box<CreationSnapshotWorkspace>) -> Answer<()> {
+        assert_eq!(before.id, workspace);
+        self.note(format!("undo {workspace}"));
         self.answer(())
     }
 }
@@ -883,6 +917,10 @@ impl App {
 
     /// Tells what [`directory`] has, from a daemon that can do everything with a workspace.
     fn tell_able(&mut self, agents: Vec<Agent>) {
+        self.tell_all_of(directory(agents));
+    }
+
+    fn tell_all_of(&mut self, directory: Shown) {
         self.follow(Told {
             host: Some("host".into()),
             is_connected: true,
@@ -890,8 +928,9 @@ impl App {
             workspaces: WorkspaceAbilities {
                 pins: true,
                 marks_unread: true,
+                archives: true,
             },
-            directory: directory(agents),
+            directory,
             ..Told::default()
         });
     }
@@ -954,4 +993,170 @@ fn what_is_marked_unread_is_not_seen_until_the_user_turns_to_it() {
     assert_eq!(app.asked.take(), ["unread two"]);
     app.driver.click(&chat::CHAT);
     assert_eq!(app.asked.take(), ["seen c"]);
+}
+
+fn loss(message: &str) -> WorkspaceArchiveWarning {
+    from(json!({ "message": message }))
+}
+
+/// As the list is once a workspace is archived.
+fn without(workspace: &str) -> Shown {
+    let mut shown = directory(agents());
+    let all = std::mem::take(&mut shown.workspaces);
+    let left = all.iter().filter(|own| own.id != workspace).cloned();
+    shown.workspaces = Workspaces::new(all.projects().cloned(), left);
+    shown
+}
+
+impl App {
+    fn open_to_archive(losses: &[WorkspaceArchiveWarning]) -> Self {
+        let mut app = Self::open(WIDE);
+        app.asked.losses.replace(Some(losses.to_vec()));
+        app.tell_able(agents());
+        app.driver.click(&row("one"));
+        app.asked.take();
+        app
+    }
+
+    /// The message in the sidebar.
+    fn message(&mut self) -> Option<String> {
+        let kinds = [toast::TOAST, names::ARCHIVED];
+        kinds.iter().find_map(|name| self.driver.heard(name)?.label)
+    }
+
+    fn archived(&self) -> Vec<String> {
+        let mut asked = self.asked.take();
+        asked.retain(|one| {
+            let starts = ["inspect", "archive", "undo"];
+            starts.iter().any(|start| one.starts_with(start))
+        });
+        asked
+    }
+}
+
+#[test]
+fn a_workspace_with_nothing_to_lose_is_archived_at_once_and_comes_back() {
+    let mut app = App::open_to_archive(&[]);
+    app.choose("two", "archive");
+    assert_eq!(app.archived(), ["inspect two", "archive two"]);
+    assert!(!app.is_there(&question::QUESTION));
+    app.tell_all_of(without("two"));
+    app.settle();
+    assert_eq!(app.message().as_deref(), Some("Workspace archived"));
+    app.driver.click(&names::UNDO_ARCHIVE);
+    assert_eq!(app.archived(), ["undo two"]);
+    app.settle();
+    assert!(!app.is_there(&names::ARCHIVED));
+
+    // There is nothing more to take back.
+    app.driver.press("ctrl-z");
+    assert!(app.archived().is_empty());
+}
+
+#[test]
+fn the_keys_archive_the_open_workspace_and_take_back_the_last_one() {
+    let mut app = App::open_to_archive(&[]);
+    app.driver.press("ctrl-shift-backspace");
+    app.settle();
+    assert_eq!(app.archived(), ["inspect one", "archive one"]);
+    app.tell_all_of(without("one"));
+    app.choose("two", "archive");
+    assert_eq!(app.archived(), ["inspect two", "archive two"]);
+    app.driver.press("ctrl-z");
+    app.settle();
+    assert_eq!(app.archived(), ["undo two"]);
+
+    // The other one is not offered any more.
+    app.driver.press("ctrl-z");
+    assert!(app.archived().is_empty());
+}
+
+#[test]
+fn the_offer_to_take_it_back_ends() {
+    let mut app = App::open_to_archive(&[]);
+    app.choose("two", "archive");
+    app.archived();
+    app.driver.wait(Duration::from_secs(7));
+    app.settle();
+    assert!(!app.is_there(&names::ARCHIVED));
+    app.driver.press("ctrl-z");
+    assert!(app.archived().is_empty());
+}
+
+#[test]
+fn what_would_be_lost_is_asked_about() {
+    let mut app = App::open_to_archive(&[loss("Work is lost")]);
+    app.choose("two", "archive");
+    assert!(app.is_there(&question::QUESTION));
+    app.driver.click(&question::NO);
+    app.settle();
+    assert_eq!(app.archived(), ["inspect two"]);
+
+    // It changed since the daemon looked.
+    let blocked = Archived::Blocked(vec![loss("More is lost")]);
+    app.asked.archives.borrow_mut().push_back(blocked);
+    app.choose("two", "archive");
+    app.driver.click(&question::YES);
+    app.settle();
+    assert_eq!(
+        app.archived(),
+        ["inspect two", "archive two with all in it"]
+    );
+    assert!(app.is_there(&question::QUESTION));
+    assert!(!app.is_there(&names::ARCHIVED));
+    app.driver.click(&question::YES);
+    app.settle();
+    assert_eq!(app.archived(), ["archive two with all in it"]);
+    assert_eq!(app.message().as_deref(), Some("Workspace archived"));
+}
+
+#[test]
+fn a_daemon_that_looks_for_long_is_waited_for() {
+    let mut app = App::open(WIDE);
+    app.tell_able(agents());
+    app.asked.take();
+    app.choose("two", "archive");
+    assert_eq!(app.archived(), ["inspect two"]);
+    assert!(app.is_there(&list::ARCHIVING));
+    app.driver.click(&row("one"));
+    app.driver.press("ctrl-shift-backspace");
+    app.driver.press("ctrl-shift-backspace");
+    assert_eq!(app.archived(), ["inspect one"], "once is enough");
+}
+
+#[test]
+fn an_archive_that_fails_or_leaves_a_folder_says_so() {
+    let mut app = App::open_to_archive(&[]);
+    app.asked.is_broken.set(true);
+    app.choose("two", "archive");
+    assert_eq!(app.message().as_deref(), Some("It took too long"));
+    app.asked.is_broken.set(false);
+    let left_behind = Some("/src/two".into());
+    let done = Archived::Done { left_behind };
+    app.asked.archives.borrow_mut().push_back(done);
+    app.archived();
+    app.choose("two", "archive");
+    let text = "Workspace archived. Its folder is still on disk: /src/two";
+    assert_eq!(app.message().as_deref(), Some(text));
+    app.driver.click(&names::UNDO_ARCHIVE);
+    assert_eq!(app.archived(), ["inspect two", "archive two", "undo two"]);
+}
+
+#[test]
+fn nothing_is_archived_while_the_daemon_is_away() {
+    let mut app = App::open_to_archive(&[]);
+    app.follow(Told {
+        host: Some("host".into()),
+        workspaces: WorkspaceAbilities {
+            archives: true,
+            ..WorkspaceAbilities::default()
+        },
+        directory: directory(agents()),
+        ..Told::default()
+    });
+    app.asked.take();
+    app.driver.press("ctrl-shift-backspace");
+    app.settle();
+    assert!(app.archived().is_empty());
+    assert_eq!(app.message().as_deref(), Some("Host is not connected"));
 }

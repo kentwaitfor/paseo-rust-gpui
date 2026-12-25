@@ -47,8 +47,15 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(asked, Asked::AddProject) {
-            self.ask_for_project(window, cx);
+        match asked {
+            Asked::AddProject => self.ask_for_project(window, cx),
+            Asked::ArchiveWorkspace => {
+                if let Some(key) = self.selected.clone() {
+                    self.archive(&key, window, cx);
+                }
+            }
+            Asked::UndoArchive => self.undo_last_archive(cx),
+            Asked::DirectConnection => {}
         }
     }
 

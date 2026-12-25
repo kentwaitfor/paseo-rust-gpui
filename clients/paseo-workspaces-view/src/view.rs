@@ -226,7 +226,8 @@ impl ListView {
             .about
             .as_ref()
             .and_then(|about| self.workspace(&about.key));
-        if let Some(entries) = own.map(menu::entries) {
+        let entries = own.map(|own| menu::entries(own, self.selected.as_ref() == Some(&own.key)));
+        if let Some(entries) = entries {
             self.menu.update(cx, |menu, cx| menu.show(entries, cx));
         }
     }
@@ -353,8 +354,11 @@ impl ListView {
         let kebab = (has_kebab && !own.is_archiving).then(|| {
             let about = self.about.as_ref();
             let is_here = about.is_some_and(|about| about.key == *key && !about.is_at_mouse);
+            let archive = (own.can_archive() && !sizes.shows_all)
+                .then(|| Self::on_press(ListEvent::Act(key.clone(), Action::Archive), cx));
             let key = key.clone();
             Kebab {
+                archive,
                 press: Box::new(cx.listener(move |view, _, window, cx| {
                     view.open_menu(&key, None, window, cx);
                 })),

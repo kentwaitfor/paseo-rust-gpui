@@ -7,6 +7,7 @@
 mod actions;
 mod activity;
 pub mod adding;
+mod archiving;
 mod arrangement;
 mod change;
 mod collation;
@@ -20,6 +21,7 @@ mod workspace;
 
 pub use actions::{Abilities, Action};
 pub use activity::{Activities, Activity};
+pub use archiving::{describe_loss, question_before_archiving};
 pub use arrangement::{Arrangement, Fold, Grouping, Order, Sort};
 pub use change::{ChangeRequest, ChangeState, Checks};
 pub use key::{HostId, ProjectKey, WorkspaceKey};

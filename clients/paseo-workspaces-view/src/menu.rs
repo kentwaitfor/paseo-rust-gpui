@@ -7,6 +7,7 @@ use paseo_ui::control::{Control, Press, Ring};
 use paseo_ui::icon::Icon;
 use paseo_ui::menu::{Entry, Item, Menu};
 use paseo_ui::names::Named;
+use paseo_ui::shortcut::Shortcut;
 use paseo_ui::theme::{Theme, icon, radius};
 use paseo_workspaces::{Action, Workspace, WorkspaceKey};
 
@@ -14,15 +15,20 @@ use crate::mark::Backdrop;
 use crate::names;
 use crate::sizes::{Sizes, TITLE_LINE};
 
+const ARCHIVE_KEYS: Shortcut = Shortcut::same("⌫").shifted();
 pub(crate) const TITLE: &str = "Workspace actions";
 pub(crate) const WIDTH: Pixels = px(260.);
 /// What is below the dots fades towards them.
 const SCRIM: Pixels = px(48.);
 const FADE: f32 = 0.55;
+/// The button beside the dots, and what is between them.
+const ARCHIVE: Pixels = px(18.);
+const ARCHIVE_GAP: Pixels = px(8.);
 /// The time ends this far beyond its place.
 pub(crate) const TIME_BEYOND: Pixels = px(2.);
 
-pub(crate) fn entries(own: &Workspace) -> Vec<Entry<Action>> {
+/// The keys work for the open workspace only, so no other shows them.
+pub(crate) fn entries(own: &Workspace, is_open: bool) -> Vec<Entry<Action>> {
     let entry = |action| {
         let (name, label, drawing) = match action {
             Action::CopyPath => ("copy-path", "Copy path", Icon::Copy),
@@ -32,15 +38,22 @@ pub(crate) fn entries(own: &Workspace) -> Vec<Entry<Action>> {
             Action::MarkUnread => ("mark-as-unread", "Mark as unread", Icon::Circle),
             Action::Pin => ("pin", "Pin to top", Icon::Pin),
             Action::Unpin => ("pin", "Unpin", Icon::PinOff),
+            Action::Archive => ("archive", "Archive", Icon::Archive),
         };
         let item = Item::new(names::menu_item(name, &own.key), label, action);
-        item.icon_of(drawing, icon::SM).into()
+        let item = item.icon_of(drawing, icon::SM);
+        match action == Action::Archive && is_open {
+            true => item.shortcut(ARCHIVE_KEYS).into(),
+            false => item.into(),
+        }
     };
     own.actions().into_iter().map(entry).collect()
 }
 
 /// The three dots.
 pub(crate) struct Kebab {
+    /// Archives with one press. Only for a mouse, because a finger could miss the dots.
+    pub(crate) archive: Option<Press>,
     pub(crate) press: Press,
     /// The menu, if it belongs to this row now.
     pub(crate) menu: Option<Entity<Menu<Action>>>,
@@ -88,12 +101,54 @@ impl Kebab {
     }
 }
 
-/// Lets what is below the dots fade into the row, which is under a mouse then.
-pub(crate) fn scrim(backdrop: &Backdrop, theme: &Theme) -> impl IntoElement {
+/// The button to archive it, left of the dots.
+pub(crate) fn archive_button(
+    press: Press,
+    key: &WorkspaceKey,
+    sizes: Sizes,
+    theme: &Theme,
+) -> Control {
+    let name = names::archive_button(key);
+    let own = SharedString::from(name.as_str().to_owned());
+    let (hovered, bright) = (theme.colors.interaction_highlight, theme.colors.foreground);
+    let button = div()
+        .group(own.clone())
+        .named(name.clone())
+        .role(Role::Button)
+        .aria_label("Archive workspace")
+        .flex_none()
+        .size(ARCHIVE)
+        .mr(ARCHIVE_GAP)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius::BASE)
+        .hover(move |button| button.bg(hovered))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |event, window, cx| {
+            cx.stop_propagation();
+            press(event, window, cx);
+        })
+        .child(
+            Icon::Archive
+                .draw(sizes.small_icon(), sizes.sizing)
+                .text_color(theme.colors.foreground_muted)
+                .group_hover(own, move |icon| icon.text_color(bright)),
+        );
+    Control::new(name, button, Ring::Around(radius::BASE))
+}
+
+/// Lets what is below the dots fade into the row, which is under a mouse then. It also covers what
+/// is below the button to archive it, if that is there.
+pub(crate) fn scrim(backdrop: &Backdrop, has_button: bool, theme: &Theme) -> impl IntoElement {
     let colors = &theme.colors;
-    let width = SCRIM + TIME_BEYOND;
+    let covered = match has_button {
+        true => SCRIM + ARCHIVE + ARCHIVE_GAP,
+        false => SCRIM,
+    };
+    let width = covered + TIME_BEYOND;
     let fade = move |color: paseo_ui::color::Color| {
-        let end = SCRIM * FADE / width;
+        let end = covered * FADE / width;
         let start = linear_color_stop(color.alpha(0.), 0.);
         linear_gradient(90., start, linear_color_stop(color, end))
     };

@@ -263,6 +263,34 @@ fn the_menu_offers_what_fits_the_workspace() {
     assert_eq!(offers("w1").1, "Unpin");
 }
 
+#[test]
+fn a_workspace_is_archived_with_one_press() {
+    let (mut driver, app) = started(&look("projects"));
+    let own = workspace("w3");
+    let button = names::archive_button(&own);
+    point_at(&mut driver, "w3");
+    let place = driver.find(&button).unwrap();
+    let kebab = driver.find(&names::kebab(&own)).unwrap();
+    assert_eq!(place.size, size(px(18.), px(18.)));
+    assert_eq!(
+        (place.right(), place.top()),
+        (kebab.left() - px(8.), kebab.top())
+    );
+    driver.click(&button);
+    let wanted = [ListEvent::Act(own.clone(), Action::Archive)];
+    assert_eq!(
+        events(&mut driver, &app),
+        wanted,
+        "it does not open the row"
+    );
+
+    // The menu has it too.
+    driver.click(&names::kebab(&own));
+    driver.wait(Duration::from_secs(1));
+    driver.click(&names::menu_item("archive", &own));
+    assert_eq!(events(&mut driver, &app), wanted);
+}
+
 fn begin_to_rename(driver: &mut Driver, key: &WorkspaceKey) {
     driver.right_click(&names::row(key));
     driver.wait(Duration::from_secs(1));

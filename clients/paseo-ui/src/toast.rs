@@ -214,12 +214,15 @@ pub fn show(toast: Toast, cx: &mut App) -> Id {
 /// Shows a message over the end of the list in the sidebar, or where the others are if the sidebar
 /// is closed. It goes with the sidebar.
 pub fn show_in_sidebar(toast: Toast, cx: &mut App) -> Id {
-    let place = if cx.global::<Handle>().is_sidebar_open {
+    show_at(place_of_sidebar(cx), toast, cx)
+}
+
+fn place_of_sidebar(cx: &App) -> Place {
+    if cx.global::<Handle>().is_sidebar_open {
         Place::Sidebar
     } else {
         Place::App
-    };
-    show_at(place, toast, cx)
+    }
 }
 
 fn show_at(place: Place, toast: Toast, cx: &mut App) -> Id {
@@ -236,6 +239,34 @@ pub fn dismiss(id: Id, cx: &mut App) {
     let toasts = Toasts::at(id.place, cx);
     if let Some(gone) = toasts.update(cx, |toasts, cx| toasts.dismiss(id, cx)) {
         gone(Gone::Dismissed, cx);
+    }
+    if toasts.read(cx).is_quiet() {
+        let waiting = toasts.update(cx, |toasts, _| std::mem::take(&mut toasts.waiting));
+        for act in waiting {
+            act(cx);
+        }
+    }
+}
+
+/// Says something else in place of a message, as a warning. It does not stay longer for that.
+pub fn warn_instead(id: Id, text: impl Into<SharedString>, cx: &mut App) {
+    let text = text.into();
+    Toasts::at(id.place, cx).update(cx, |toasts, cx| {
+        if let Some(shown) = toasts.current.as_mut().filter(|shown| shown.id == id) {
+            shown.toast.text = text;
+            shown.toast.kind = Kind::Warning;
+            cx.notify();
+        }
+    });
+}
+
+/// Does something as soon as nothing is shown where [`show_in_sidebar`] shows it now.
+pub fn when_sidebar_is_quiet(act: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    let toasts = Toasts::at(place_of_sidebar(cx), cx);
+    if toasts.read(cx).is_quiet() {
+        act(cx);
+    } else {
+        toasts.update(cx, |toasts, _| toasts.waiting.push(Box::new(act)));
     }
 }
 
@@ -273,6 +304,7 @@ pub(crate) fn init(cx: &mut App) {
             height: 0.,
             room: Fade::HIDDEN,
             count: 0,
+            waiting: vec![],
             clock: Box::new(move |cx| cx.background_executor().now() - opened),
         })
     };
@@ -308,6 +340,8 @@ impl Render for Room {
     }
 }
 
+type Later = Box<dyn FnOnce(&mut App)>;
+
 /// The place of the messages, which the shell draws.
 pub(crate) struct Toasts {
     place: Place,
@@ -318,6 +352,8 @@ pub(crate) struct Toasts {
     /// What the message covers of the list below it.
     room: Fade,
     count: u64,
+    /// For when nothing is shown.
+    waiting: Vec<Later>,
     /// The time since the app started.
     clock: Box<dyn Fn(&App) -> Duration>,
 }
@@ -403,13 +439,14 @@ impl Toasts {
         }
     }
 
+    fn is_quiet(&self) -> bool {
+        let shown = self.current.as_ref();
+        shown.is_none_or(|shown| matches!(shown.stay, Stay::Leaving))
+    }
+
     /// Changes the room if there is a message now, or none, or a higher one.
     fn cover(&mut self, now: Duration) {
-        let is_there = self
-            .current
-            .as_ref()
-            .is_some_and(|shown| !matches!(shown.stay, Stay::Leaving));
-        let covered = if is_there && self.height > 0. {
+        let covered = if !self.is_quiet() && self.height > 0. {
             self.height + SIDEBAR_INSET
         } else {
             0.
@@ -436,11 +473,7 @@ impl Toasts {
         if toast.text.trim().is_empty() {
             return (id, None);
         }
-        let is_there = self
-            .current
-            .as_ref()
-            .is_some_and(|shown| !matches!(shown.stay, Stay::Leaving));
-        if !is_there {
+        if self.is_quiet() {
             self.fade = self.fade.towards(1., (self.clock)(cx));
         }
         let stay = match toast.stays {
