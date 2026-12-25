@@ -120,7 +120,7 @@ pub struct Screens {
     viewed: Option<String>,
     folder: Option<String>,
     kept_open: BTreeSet<String>,
-    _subscriptions: [Subscription; 8],
+    _subscriptions: [Subscription; 9],
 }
 
 impl Screens {
@@ -169,6 +169,10 @@ impl Screens {
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
                     cx.subscribe_in(&own_shell, window, Self::hear_shell),
+                    cx.observe(&own_shell, |screens, shell, cx| {
+                        let is_covered = shell.read(cx).is_covered();
+                        screens.cover_box(is_covered, cx);
+                    }),
                     cx.observe_global_in::<Sending>(window, |screens, window, cx| {
                         screens.sending = Sending::of(cx);
                         if let Some(agent) = screens.shown_agent() {

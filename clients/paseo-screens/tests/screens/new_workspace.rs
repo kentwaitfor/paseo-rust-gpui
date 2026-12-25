@@ -135,7 +135,7 @@ impl App {
         self.driver.wait(Duration::from_millis(300));
     }
 
-    fn pick_first_model(&mut self) {
+    pub(crate) fn pick_first_model(&mut self) {
         self.driver.click(&composer::MODEL);
         self.driver.click(&composer::model("mock", "small"));
         self.driver.wait(Duration::from_millis(16));
@@ -168,7 +168,7 @@ impl App {
             .update(|_, cx| cx.defer(move |cx| ready(from(made), cx)));
     }
 
-    fn finish_order(&mut self, result: Result<Option<String>, Failure>) {
+    pub(crate) fn finish_order(&mut self, result: Result<Option<String>, Failure>) {
         let mut order = self.asked.page.order.borrow_mut();
         order.result = Some(result);
         let waker = order.waker.take();
