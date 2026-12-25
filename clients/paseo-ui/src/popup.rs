@@ -2,20 +2,21 @@
 //! keyboard, and give it back.
 
 use gpui::prelude::*;
-use gpui::{
-    App, BoxShadow, Div, FocusHandle, MouseButton, Pixels, Stateful, Window, div, point, px,
-};
+use gpui::{App, Div, FocusHandle, MouseButton, Pixels, Stateful, Window, div, px};
 
 use crate::color::Color;
 use crate::floating::{Align, Side, Spot};
+use crate::layout::Viewport;
 use crate::names::{Name, Named};
+use crate::overlay::Overlay;
 use crate::theme::{Theme, radius};
 
 /// Whether it is open, and who had the keyboard before.
 pub(crate) struct Opening {
     focus: FocusHandle,
     before: Option<FocusHandle>,
-    is_open: bool,
+    /// Only while it is open.
+    overlay: Option<Overlay>,
 }
 
 impl Opening {
@@ -23,12 +24,12 @@ impl Opening {
         Self {
             focus: cx.focus_handle(),
             before: None,
-            is_open: false,
+            overlay: None,
         }
     }
 
     pub(crate) fn is_open(&self) -> bool {
-        self.is_open
+        self.overlay.is_some()
     }
 
     /// What has the keyboard while nothing inside has it.
@@ -38,10 +39,10 @@ impl Opening {
 
     /// False if it was open already.
     pub(crate) fn open(&mut self, window: &mut Window, cx: &mut App) -> bool {
-        if self.is_open {
+        if self.is_open() {
             return false;
         }
-        self.is_open = true;
+        self.overlay = Some(Overlay::new(cx));
         self.before = window.focused(cx);
         self.focus.focus(window, cx);
         true
@@ -49,10 +50,9 @@ impl Opening {
 
     /// False if it was closed already.
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut App) -> bool {
-        if !self.is_open {
+        if self.overlay.take().is_none() {
             return false;
         }
-        self.is_open = false;
         let before = self.before.take();
         // Something else may have taken it by now.
         if self.focus.contains_focused(window, cx)
@@ -64,11 +64,13 @@ impl Opening {
     }
 }
 
-/// On which side of its button a picker opens.
+/// On which side of its button a picker or a menu opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opens {
     /// Above it, and both begin at the left.
     Above,
+    /// Above it, and both end at the right.
+    AboveAtEnd,
     /// Below it, and both begin at the left.
     Below,
     /// Below it, and both end at the right.
@@ -76,15 +78,25 @@ pub enum Opens {
 }
 
 /// Paseo's phone app places its pickers in another way than its web page and its desktop app.
-const IS_NATIVE: bool = cfg!(target_os = "ios");
+pub(crate) const IS_NATIVE: bool = cfg!(target_os = "ios");
 
 impl Opens {
+    /// Where a picker goes.
     pub(crate) fn spot(self) -> Spot {
+        if IS_NATIVE {
+            Self::Below.spot_everywhere()
+        } else {
+            self.spot_everywhere()
+        }
+    }
+
+    /// Where a menu goes, which is not different in the phone app.
+    pub(crate) const fn spot_everywhere(self) -> Spot {
         let (side, align) = match self {
-            _ if IS_NATIVE => (Side::Bottom, Align::Start),
             Self::Above => (Side::Top, Align::Start),
             Self::Below => (Side::Bottom, Align::Start),
             Self::BelowAtEnd => (Side::Bottom, Align::End),
+            Self::AboveAtEnd => (Side::Top, Align::End),
         };
         Spot {
             side,
@@ -92,7 +104,44 @@ impl Opens {
             distance: if IS_NATIVE { px(4.) } else { px(5.) },
             margin: px(16.),
             turns: IS_NATIVE,
+            uncounted: px(0.),
         }
+    }
+}
+
+/// Whether they come from the end of the window as a sheet.
+pub(crate) fn is_compact(window: &Window) -> bool {
+    let area = window.viewport_size();
+    Viewport::new(area.width.into(), area.height.into()).is_compact()
+}
+
+/// Goes to what is next inside, and never leaves it.
+pub(crate) fn focus_beside(
+    inside: &FocusHandle,
+    backwards: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let start = window.focused(cx);
+    let mut first = None;
+    loop {
+        if backwards {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        let here = window.focused(cx);
+        if here != start && inside.contains_focused(window, cx) {
+            return;
+        }
+        // Nothing else is there.
+        if here == start || here == first {
+            break;
+        }
+        first = first.or(here);
+    }
+    if let Some(start) = start {
+        window.focus(&start, cx);
     }
 }
 
@@ -100,7 +149,7 @@ impl Opens {
 pub(crate) fn backdrop(
     name: Name,
     close: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> Stateful<Div> {
     div()
         .named(name)
         .size_full()
@@ -122,13 +171,7 @@ pub(crate) fn frame(name: Name, background: Color, theme: &Theme) -> Stateful<Di
         .border_1()
         .border_color(theme.colors.border_accent)
         .bg(background)
-        .shadow(vec![BoxShadow {
-            color: shadow.color.into(),
-            offset: point(px(0.), shadow.drop),
-            blur_radius: shadow.blur,
-            spread_radius: px(0.),
-            inset: false,
-        }])
+        .shadow(vec![shadow.cast()])
 }
 
 /// The radius of what lies in a corner of the frame, inside its border.

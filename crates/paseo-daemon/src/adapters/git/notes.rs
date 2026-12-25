@@ -1,0 +1,101 @@
+//! Reads what Paseo wrote down about its worktrees, without running Git.
+
+use std::fs::OpenOptions;
+use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+
+use paseo_core::git::{BadNote, LONGEST_NOTE, NOTE, Note};
+
+use super::worktrees::{is_within, real};
+use crate::adapters::files;
+
+/// The note about the worktree around a folder.
+pub struct Noted {
+    path: PathBuf,
+    pub note: Note,
+}
+
+/// Why a note that is there says nothing.
+#[derive(Debug, thiserror::Error)]
+pub enum UnreadNote {
+    #[error(transparent)]
+    Bad(#[from] BadNote),
+    #[error("Invalid Paseo worktree metadata file: {}", .0.display())]
+    NoFile(PathBuf),
+    #[error(transparent)]
+    System(#[from] io::Error),
+}
+
+/// `None` if Paseo did not make the worktree around `folder`.
+pub fn noted(folder: &str) -> Result<Option<Noted>, UnreadNote> {
+    let Some(path) = place(folder) else {
+        return Ok(None);
+    };
+    let note = match read(&path) {
+        Err(UnreadNote::System(error)) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(None);
+        }
+        read => Note::read(&read?).map_err(UnreadNote::from)?,
+    };
+    Ok(Some(Noted { path, note }))
+}
+
+/// Where the note about the worktree around a folder would be. `None` if there is no worktree.
+fn place(folder: &str) -> Option<PathBuf> {
+    let around = Path::new(folder).ancestors();
+    let link = around.map(|folder| folder.join(".git"));
+    let link = link.into_iter().find(|link| link.exists())?;
+    // The first folder of a repository has a folder there.
+    let own = std::fs::read_to_string(&link).ok()?;
+    let own = link.parent()?.join(own.strip_prefix("gitdir:")?.trim());
+    // Somebody can copy a worktree with its link. Git does not know the copy.
+    let known = std::fs::read_to_string(own.join("gitdir")).ok()?;
+    let known = own.join(known.trim());
+    (real(&known.to_string_lossy()) == real(&link.to_string_lossy())).then(|| own.join(NOTE))
+}
+
+fn read(path: &Path) -> Result<String, UnreadNote> {
+    let mut options = OpenOptions::new();
+    // Nobody may ever write to a pipe that is there.
+    let nonblocking = rustix::fs::OFlags::NONBLOCK.bits() as i32;
+    let file = options.read(true).custom_flags(nonblocking).open(path)?;
+    let no_file = || UnreadNote::NoFile(path.to_owned());
+    if !file.metadata()?.is_file() {
+        return Err(no_file());
+    }
+    let mut bytes = vec![];
+    let length = file.take(LONGEST_NOTE as u64 + 1).read_to_end(&mut bytes)?;
+    match length > LONGEST_NOTE {
+        true => Err(no_file()),
+        false => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+    }
+}
+
+impl Noted {
+    pub fn keep(&self, note: &Note) -> io::Result<()> {
+        files::write_private(&self.path, note.to_string())
+    }
+}
+
+/// What the worktree around a folder is compared with, if Paseo wrote that down. `all` has the worktrees
+/// that Paseo made.
+pub(super) fn kept_base(folder: &str, all: &Path) -> Result<Option<String>, UnreadNote> {
+    match noted(folder) {
+        Ok(noted) => Ok(noted.map(|noted| noted.note.base().to_owned())),
+        Err(error) if is_within(folder, all) => Err(error),
+        // Nothing else says that Paseo made it.
+        Err(_) => Ok(None),
+    }
+}
+
+/// Writes down that the branch of the worktree around a folder has another name.
+pub(super) fn rename(folder: &str, before: &str, now: &str) -> Result<(), UnreadNote> {
+    let Some(noted) = noted(folder)? else {
+        return Ok(());
+    };
+    if let Some(note) = noted.note.clone().renamed(before, now) {
+        noted.keep(&note)?;
+    }
+    Ok(())
+}

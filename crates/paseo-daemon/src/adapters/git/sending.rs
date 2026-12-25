@@ -4,9 +4,10 @@ use paseo_core::git::{Config, Place, Push, Refusal, push};
 
 use super::branches::{NotDone, need_repository};
 use super::command::{Call, Failure, run};
+use super::making::is_made;
 use super::merging::change;
 use super::report::goes_up;
-use super::{branch, git};
+use super::{branch, git, read_refs};
 
 /// Gets the commits of the branch that the current one follows.
 pub async fn pull(folder: &str) -> Result<(), NotDone> {
@@ -24,13 +25,13 @@ pub async fn pull(folder: &str) -> Result<(), NotDone> {
     Err(error.into())
 }
 
-/// Sends the current branch to its remote.
-pub async fn send(folder: &str) -> Result<(), NotDone> {
+/// Sends the current branch to its remote. `all` has the worktrees that Paseo made.
+pub async fn send(folder: &str, all: &Path) -> Result<(), NotDone> {
     let (_, branch) = current(folder, "push").await?;
     let config = git(folder, &["config", "--list", "-z"]).await;
     let config = Config::read(&config.unwrap_or_default());
     let to = |place: &Place| format!("HEAD:refs/heads/{}", place.branch);
-    match push(&config, &branch) {
+    match push(&config, &branch, is_made(folder, all)) {
         Push::Refused(reason) => Err(NotDone::NotSent(reason)),
         Push::Configured(place) => {
             change(folder, &["push", &place.remote, &to(&place)]).await?;
@@ -50,6 +51,36 @@ pub async fn send(folder: &str) -> Result<(), NotDone> {
             Ok(change(folder, &["push", "-u", "origin", &branch]).await?)
         }
     }
+}
+
+/// A branch that is on `origin` now, so that there can be a pull request for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sent {
+    pub branch: String,
+    /// The branch that shall get its commits.
+    pub base: String,
+}
+
+/// Sends the current branch to `origin`, whatever else is set up for it. Without `base`, the main branch shall get
+/// its commits.
+pub async fn send_for_request(folder: &str, base: Option<&str>) -> Result<Sent, NotDone> {
+    need_repository(folder).await?;
+    let own = git(folder, &["rev-parse", "--absolute-git-dir"]).await;
+    let branch = branch(folder, &own.unwrap_or_default()).await;
+    let refs = read_refs(folder).await?;
+    let main = || refs.base(None).map(|base| base.branch);
+    let base = base.map(str::to_owned).or_else(main);
+    let branch = branch.ok_or(NotDone::NoHead)?;
+    let base = base.filter(|base| !base.is_empty());
+    let base = base.ok_or(NotDone::NoRequestBase)?;
+    let target = refs.request_target(&base);
+    let target = target.ok_or_else(|| NotDone::NoRequestTarget(base.clone()))?;
+    let here = format!("refs/heads/{branch}");
+    change(folder, &["push", "-u", "origin", &here]).await?;
+    Ok(Sent {
+        base: target.to_owned(),
+        branch,
+    })
 }
 
 /// The Git folder and the branch of a checkout.
@@ -139,14 +170,17 @@ mod tests {
     async fn commits_go_to_the_remote_and_from_there_to_others() {
         let (_base, one, two) = copies().await;
         commands(&one, &["commit -q --allow-empty -m b"]).await;
-        send(&one).await.unwrap();
+        send(&one, Path::new("/none")).await.unwrap();
         pull(&two).await.unwrap();
         assert_eq!(head(&one, "HEAD").await, head(&two, "HEAD").await);
         commands(&one, &["switch -q -c new"]).await;
-        send(&one).await.unwrap();
+        send(&one, Path::new("/none")).await.unwrap();
         assert!(head(&one, "origin/new").await.is_some());
         commands(&one, &["checkout -q --detach"]).await;
-        let error = send(&one).await.unwrap_err().to_string();
+        let error = send(&one, Path::new("/none"))
+            .await
+            .unwrap_err()
+            .to_string();
         assert_eq!(error, "Unable to determine current branch for push");
     }
 
@@ -157,7 +191,7 @@ mod tests {
             std::fs::write(format!("{folder}/a"), text).unwrap();
             commands(folder, &["add .", "commit -q -m b"]).await;
         }
-        send(&one).await.unwrap();
+        send(&one, Path::new("/none")).await.unwrap();
         for rebase in ["false", "true"] {
             commands(&two, &[&format!("config pull.rebase {rebase}")]).await;
             assert!(pull(&two).await.is_err());
@@ -175,7 +209,7 @@ mod tests {
             "config remote.origin.push HEAD:refs/heads/theirs",
         ];
         commands(&one, &chosen).await;
-        send(&one).await.unwrap();
+        send(&one, Path::new("/none")).await.unwrap();
         assert_eq!(head(&one, "origin/theirs").await, head(&one, "HEAD").await);
         let follows = git(&one, &["config", "branch.mine.merge"]).await;
         assert_eq!(follows.as_deref(), Some("refs/heads/theirs"));

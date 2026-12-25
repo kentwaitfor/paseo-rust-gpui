@@ -3,36 +3,48 @@
 use std::path::Path;
 
 use paseo_core::git::Refs;
-use paseo_core::workspaces::Checkout;
+use paseo_core::workspaces::{Checkout, Ours};
 
+mod arrivals;
 mod branches;
 mod command;
 mod commits;
 mod committed;
+mod committing;
 pub mod diffs;
 mod discarding;
 mod files;
 mod looks;
 mod making;
 mod merging;
+mod notes;
+mod removing;
 mod report;
 mod sending;
 mod watching;
 mod worktrees;
 
+pub use arrivals::{Arrivals, Mark};
 pub use branches::{
-    Found, NotDone, Source, find, rename, save, stashes, suggest, switch, take_back,
+    Found, NotDone, Source, find, need_repository, rename, save, stashes, suggest, switch,
+    take_back,
 };
 pub use command::Failure;
 use command::run;
 pub use commits::commits;
 pub use committed::committed;
+pub use committing::commit;
 pub use discarding::discard;
 pub use files::rename_file;
-pub use making::{Made, NotMade, made_worktrees, make, undo};
+pub use making::{
+    Again, Made, NotMade, Tip, is_made, made_worktrees, main_checkout, make, make_again, set_base,
+    undo,
+};
 pub use merging::{Merge, merge_from, merge_into};
+pub use notes::{UnreadNote, noted};
+pub use removing::{Loss, NotRemoved, branch_or_folder, head, loss, note_of, remove};
 pub use report::{Report, Unreadable, report};
-pub use sending::{pull, send};
+pub use sending::{pull, send, send_for_request};
 pub use watching::{NotWatched, Told, Watched, watch};
 pub use worktrees::{Place, worktrees};
 
@@ -50,6 +62,12 @@ async fn read_refs(folder: &str) -> Result<Refs, Failure> {
     Ok(Refs::read(&refs.text(), &remotes.text()))
 }
 
+/// The same for a checkout, which can have a base of its own.
+async fn refs_of_checkout(folder: &str, all: &Path) -> Result<Refs, Failure> {
+    let kept = notes::kept_base(folder, all)?;
+    Ok(read_refs(folder).await?.with_kept(kept))
+}
+
 /// The branch of a checkout, whose Git folder is `own`. Without a commit there is none.
 async fn branch(folder: &str, own: &str) -> Option<String> {
     let head = git(folder, &["rev-parse", "--symbolic-full-name", "HEAD"]).await?;
@@ -59,21 +77,40 @@ async fn branch(folder: &str, own: &str) -> Option<String> {
     }
 }
 
-pub async fn checkout(folder: &str) -> Checkout {
+/// What a folder is. `all` has the worktrees that Paseo made.
+pub async fn checkout(folder: &str, all: &Path) -> Result<Checkout, UnreadNote> {
     let Some(places) = Places::of(folder).await else {
-        return Checkout::None;
+        return Ok(Checkout::None);
     };
     let (branch, remote, main_root) = tokio::join!(
         branch(folder, &places.own),
         git(folder, &["config", "--get", "remote.origin.url"]),
         places.main_root(folder),
     );
-    Checkout::Git {
+    let ours = match making::is_made(folder, all) {
+        true => ours(folder, all, branch.as_deref()).await?,
+        false => None,
+    };
+    Ok(Checkout::Git {
         root: places.root,
         branch,
         remote,
         main_root,
-    }
+        ours,
+    })
+}
+
+/// Without anything to compare it with, Paseo treats its worktree like any other.
+async fn ours(folder: &str, all: &Path, branch: Option<&str>) -> Result<Option<Ours>, UnreadNote> {
+    let base = notes::kept_base(folder, all)?;
+    let has_base = match &base {
+        Some(_) => true,
+        None => {
+            let refs = read_refs(folder).await;
+            refs.is_ok_and(|refs| refs.base(branch).is_some())
+        }
+    };
+    Ok(has_base.then_some(Ours { base }))
 }
 
 /// Where a checkout and its repository are.
@@ -161,6 +198,11 @@ pub async fn ignored(folder: &str) -> Vec<String> {
 pub mod tests {
     use super::*;
 
+    /// Paseo made no worktrees.
+    pub fn none() -> &'static Path {
+        Path::new("/none")
+    }
+
     /// Runs commands that change a repository. Their words are divided by single spaces.
     pub async fn commands(folder: &str, commands: &[&str]) {
         for command in commands {
@@ -189,7 +231,10 @@ pub mod tests {
         std::fs::create_dir_all(base.join("repo")).unwrap();
         let base = base.canonicalize().unwrap();
         let path = |name: &str| base.join(name).to_str().unwrap().to_owned();
-        assert_eq!(checkout(&path("repo")).await, Checkout::None);
+        assert_eq!(
+            checkout(&path("repo"), none()).await.unwrap(),
+            Checkout::None
+        );
         let person = ["-c", "user.name=T", "-c", "user.email=t@example.com"];
         let commit = [
             &person[..],
@@ -209,13 +254,14 @@ pub mod tests {
             branch: Some(branch.into()),
             remote: None,
             main_root,
+            ours: None,
         };
         assert_eq!(
-            checkout(&path("repo")).await,
+            checkout(&path("repo"), none()).await.unwrap(),
             expected("repo", "main", None)
         );
         assert_eq!(
-            checkout(&worktree).await,
+            checkout(&worktree, none()).await.unwrap(),
             expected("extra", "side", Some(path("repo")))
         );
         std::fs::remove_dir_all(&base).unwrap();
@@ -226,7 +272,7 @@ pub mod tests {
         let folder = crate::adapters::files::TestFolder::new();
         let path = folder.0.to_str().unwrap();
         let branch = || async {
-            match checkout(path).await {
+            match checkout(path, none()).await.unwrap() {
                 Checkout::Git { branch, .. } => branch,
                 Checkout::None => panic!("no repository"),
             }

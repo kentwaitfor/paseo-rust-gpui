@@ -10,6 +10,7 @@ pub mod watching;
 mod worktrees;
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -30,7 +31,16 @@ pub enum Checkout {
         remote: Option<String>,
         /// The repository's first folder, if this one is an extra worktree of it.
         main_root: Option<String>,
+        /// Paseo made this worktree.
+        ours: Option<Ours>,
     },
+}
+
+/// What is known about a worktree that Paseo made.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ours {
+    /// The full name of what it is compared with. Without one, it is the repository's main branch.
+    pub base: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,7 +134,16 @@ pub struct Workspace {
     pub extra: Map<String, Value>,
 }
 
+/// What a worktree was at when its workspace was archived. Only that needs it.
+const HEAD: &str = "head";
+
 impl Workspace {
+    /// What its worktree was at when it was archived: the full name of a branch, or a commit.
+    pub fn head(&self) -> Option<&str> {
+        let head = self.extra.get(HEAD)?.as_str()?;
+        Some(head).filter(|head| !head.is_empty())
+    }
+
     pub fn name(&self) -> &str {
         self.title.as_deref().unwrap_or(&self.display_name)
     }
@@ -139,6 +158,9 @@ impl Workspace {
             main_repo_root: self.main_repo_root.take(),
         };
         let changed = seen != known;
+        // Paseo made only that worktree, and nothing else that can be found from here now.
+        self.is_paseo_owned_worktree &= seen.worktree_root == known.worktree_root
+            && seen.main_repo_root == known.main_repo_root;
         self.kind = seen.kind;
         self.branch = seen.branch;
         self.worktree_root = seen.worktree_root;
@@ -297,8 +319,9 @@ impl Workspaces {
         found
     }
 
-    /// Puts a workspace away. `false` if there is none, or if it is away already.
-    pub fn archive(&mut self, id: &str, now: &str) -> bool {
+    /// Puts a workspace away. `head` is what its worktree was at: the full name of a branch, or a commit.
+    /// `false` if there is no such workspace, or if it is away already.
+    pub fn archive(&mut self, id: &str, now: &str, head: Option<String>) -> bool {
         let mut active = self.workspaces.iter_mut();
         let active = active.find(|one| one.workspace_id == id && one.archived_at.is_none());
         let Some(workspace) = active else {
@@ -306,6 +329,11 @@ impl Workspaces {
         };
         workspace.archived_at = Some(now.into());
         workspace.updated_at = now.into();
+        match head {
+            Some(head) => workspace.extra.insert(HEAD.into(), head.into()),
+            // One from an earlier time would be wrong.
+            None => workspace.extra.shift_remove(HEAD),
+        };
         true
     }
 
@@ -328,6 +356,23 @@ impl Workspaces {
     /// Forgets a project. The records of its workspaces stay.
     pub fn remove_project(&mut self, id: &str) {
         self.projects.retain(|project| project.project_id != id);
+    }
+
+    /// The workspace of a path: one of exactly this folder, or else the closest active one around it. The user's
+    /// `home` is around too much to count.
+    pub fn for_path(&self, path: &str, home: &str) -> Option<&Workspace> {
+        let all = || self.workspaces.iter();
+        let mut here = all().filter(|one| one.cwd == path);
+        let active = all().find(|one| one.cwd == path && one.archived_at.is_none());
+        let around = || {
+            let around = all().filter(|one| {
+                one.archived_at.is_none()
+                    && one.cwd != home
+                    && Path::new(path).starts_with(&one.cwd)
+            });
+            around.rev().max_by_key(|one| one.cwd.len())
+        };
+        active.or_else(|| here.next()).or_else(around)
     }
 
     /// Workspaces to show, the newest first.
@@ -472,6 +517,17 @@ impl Workspaces {
         let placement = Placement::of(folder.path, folder.checkout);
         let new_id = || format!("wks_{}", (around.random_id)());
         let is_made = project_id.is_none() && folder.managed == Managed::Made;
+        // Another workspace in a worktree that Paseo made keeps it, and the last one takes it along.
+        let ours = self.workspaces.iter().find(|one| {
+            one.is_paseo_owned_worktree
+                && one.worktree_root == placement.worktree_root
+                && one.main_repo_root == placement.main_repo_root
+        });
+        let is_ours = ours.is_some();
+        let base_branch = match folder.checkout {
+            Checkout::Git { ours, .. } => ours.as_ref().and_then(|ours| ours.base.clone()),
+            Checkout::None => None,
+        };
         let name = match placement.branch.clone() {
             Some(branch) => branch,
             None if is_made && *folder.checkout == Checkout::None => "New workspace".into(),
@@ -487,8 +543,8 @@ impl Workspaces {
             title: wishes.title,
             branch: placement.branch,
             worktree_root: placement.worktree_root,
-            base_branch: None,
-            is_paseo_owned_worktree: false,
+            base_branch,
+            is_paseo_owned_worktree: is_ours,
             is_paseo_owned_directory: is_made,
             main_repo_root: placement.main_repo_root,
             created_at: around.now.into(),
@@ -569,6 +625,21 @@ impl Workspaces {
         Some(self.projects[index].project_id.clone())
     }
 
+    /// Takes over what Git says about a folder, for every active project and workspace that is
+    /// exactly there.
+    pub fn take_over(&mut self, folder: &Folder, around: &Surroundings) {
+        for index in 0..self.projects.len() {
+            if self.projects[index].archived_at.is_none() {
+                self.follow_project(index, folder, around);
+            }
+        }
+        for workspace in &mut self.workspaces {
+            if workspace.archived_at.is_none() && workspace.cwd == folder.path {
+                workspace.follow(folder.checkout, around.now);
+            }
+        }
+    }
+
     /// Takes over what Git says about a project, if the project is at this folder.
     fn follow_project(&mut self, index: usize, folder: &Folder, around: &Surroundings) {
         let kind = match folder.checkout {
@@ -606,6 +677,7 @@ mod tests {
             branch: Some(branch.into()),
             remote: None,
             main_root: None,
+            ours: None,
         }
     }
 
@@ -738,6 +810,46 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_that_becomes_a_repository_keeps_its_workspace_and_project() {
+        let mut known = Workspaces::default();
+        let before = open(&mut known, "/code/repo", &Checkout::None, 1);
+        let other = open(&mut known, "/code/other", &Checkout::None, 2);
+        let take_over = |known: &mut Workspaces, checkout: &Checkout, now: &str| {
+            let folder = Folder {
+                path: "/code/repo",
+                real_path: "/code/repo",
+                checkout,
+                managed: Managed::Outside,
+            };
+            let around = Surroundings {
+                server_id: "srv",
+                now,
+                random_id: &|| unreachable!("nothing is new"),
+            };
+            known.take_over(&folder, &around);
+        };
+        take_over(&mut known, &git("main"), "later");
+        let project = known
+            .project(before.project_id.as_deref().unwrap())
+            .unwrap();
+        assert_eq!(
+            (project.kind, &*project.updated_at),
+            (ProjectKind::Git, "later")
+        );
+        let after = &known.workspaces[0];
+        assert_eq!(after.workspace_id, before.workspace_id);
+        assert_eq!(after.kind, WorkspaceKind::LocalCheckout);
+        assert_eq!(after.branch.as_deref(), Some("main"));
+        assert_eq!(known.workspaces[1], other);
+
+        let same = known.clone();
+        take_over(&mut known, &git("main"), "much later");
+        assert_eq!(known, same);
+        take_over(&mut known, &Checkout::None, "at last");
+        assert_eq!(known.workspaces[0].kind, WorkspaceKind::Directory);
+    }
+
+    #[test]
     fn an_archived_workspace_leaves_its_project_empty_until_it_is_opened_again() {
         let mut known = Workspaces::default();
         let top = open(&mut known, "/code/repo", &git("main"), 1);
@@ -757,8 +869,8 @@ mod tests {
         assert!(known.empty_projects(true).is_empty());
 
         let now = "2026-01-01T00:02:00.000Z";
-        assert!(ids.iter().all(|id| known.archive(id, now)));
-        assert!(!known.archive(&ids[0], now) && !known.archive("wks_x", now));
+        assert!(ids.iter().all(|id| known.archive(id, now, None)));
+        assert!(!known.archive(&ids[0], now, None) && !known.archive("wks_x", now, None));
         assert!(known.listed(true).is_empty() && known.of_project(&project).is_empty());
         assert_eq!(known.empty_projects(true)[0].project_id, project);
 

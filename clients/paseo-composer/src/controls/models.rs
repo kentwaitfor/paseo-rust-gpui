@@ -67,7 +67,7 @@ pub(crate) fn selectable(provider: &ProviderSnapshotEntry) -> Vec<&Model> {
         .collect()
 }
 
-fn usual<'a>(models: &[&'a Model]) -> Option<&'a Model> {
+pub(crate) fn usual<'a>(models: &[&'a Model]) -> Option<&'a Model> {
     let usual = models.iter().find(|model| model.is_default == Some(true));
     usual.or_else(|| models.first()).copied()
 }
