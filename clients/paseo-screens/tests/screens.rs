@@ -28,8 +28,8 @@ use paseo_protocol::{
     SubscribeTerminalRequest, TerminalDefaultColors, TerminalInputMessage, UploadedFileAttachment,
 };
 use paseo_screens::{
-    Added, AddsProjects, Answer, Available, Daemon, Delivery, FromTerminal, Hear, Matches, Screens,
-    Setup, Switched, Told, Waited, Withdrawn, names,
+    Answer, Available, Daemon, Delivery, FromTerminal, Hear, Screens, Setup, Switched, Told,
+    Waited, Withdrawn, names,
 };
 use paseo_terminal::session::Abilities;
 use paseo_ui::device::Device;
@@ -42,10 +42,12 @@ use paseo_ui::storage::{Memory, storage};
 use paseo_ui::theme::Preference;
 use paseo_ui::toast::TOAST;
 use paseo_ui::window_buttons::WindowButtons;
-use paseo_workspaces::adding::{self, Repository, Wish};
 use paseo_workspaces::{HostId, Subject, WorkspaceKey};
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
+
+#[path = "screens/adding.rs"]
+mod adding;
 
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -122,38 +124,6 @@ impl Asked {
             wait.await;
             answer
         })
-    }
-}
-
-impl AddsProjects for Asked {
-    fn find_folders(&self, text: &str) -> Answer<Matches<String>> {
-        self.note(format!("find {text}"));
-        self.answer(Matches {
-            found: vec!["/src/alpha".into(), "/src/alphabet".into()],
-            problem: None,
-        })
-    }
-
-    fn find_repositories(&self, text: &str) -> Answer<Matches<Repository>> {
-        self.note(format!("find repositories {text}"));
-        let (name, address) = ("owner/alpha", "https://example.com/owner/alpha.git");
-        let found = Repository::found("r1".into(), name.into(), address.into(), None);
-        self.answer(Matches {
-            found: vec![found],
-            problem: None,
-        })
-    }
-
-    fn add_project(&self, wish: &Wish) -> Added {
-        self.note(match wish {
-            Wish::Open { path } => format!("add {path}"),
-            Wish::Clone {
-                address, location, ..
-            } => format!("clone {address} into {location}"),
-            Wish::Create { name, location } => format!("create {name} in {location}"),
-        });
-        let is_broken = self.is_broken.get();
-        Box::pin(async move { if is_broken { Err(None) } else { Ok(()) } })
     }
 }
 
@@ -415,7 +385,7 @@ impl App {
                 owns_colors: true,
             },
             has_queue: true,
-            projects: adding::Abilities {
+            projects: paseo_workspaces::adding::Abilities {
                 adds: true,
                 browses: false,
                 clones: true,
@@ -1434,45 +1404,4 @@ fn a_message_from_the_queue_brings_its_provider_back() {
     app.driver.wait(Duration::from_millis(16));
     assert_eq!(app.written(), "waited");
     assert!(app.is_there(&composer::SWITCH));
-}
-
-const COMMAND_O: &str = match Keyboard::NATIVE {
-    Keyboard::Mac => "cmd-o",
-    Keyboard::Other => "ctrl-o",
-};
-
-#[test]
-fn a_project_is_added() {
-    let mut app = App::open(WIDE);
-    app.tell(agents());
-    app.asked.take();
-    app.driver.click(&shell::SIDEBAR_ADD_PROJECT);
-    app.settle();
-    assert!(app.is_there(&list::ADDING));
-    app.driver.type_text("alpha");
-    app.settle();
-    app.driver.press("down enter");
-    app.settle();
-    // As the original, it searches for nothing until the user pauses.
-    let wanted = ["find ", "find alpha", "add /src/alphabet"];
-    assert_eq!(app.asked.take(), wanted);
-    assert!(!app.is_there(&list::ADDING));
-
-    // It stays as long as it did not work, and does what it is asked again.
-    app.asked.is_broken.set(true);
-    app.driver.press(COMMAND_O);
-    app.settle();
-    app.driver.click(&list::ADDING_NEW_FOLDER);
-    app.driver.type_text("beta");
-    app.driver.press("enter");
-    app.settle();
-    assert!(app.is_there(&list::ADDING_PROBLEM));
-    app.asked.is_broken.set(false);
-    app.driver.click(&list::ADDING_SUBMIT);
-    app.settle();
-    let asked = app.asked.take();
-    assert_eq!(asked.len(), 2, "{asked:?}");
-    assert_eq!(asked[0], asked[1]);
-    assert!(asked[0].starts_with("create beta in "), "{asked:?}");
-    assert!(!app.is_there(&list::ADDING));
 }
