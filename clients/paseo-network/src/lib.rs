@@ -17,6 +17,7 @@ mod shelf;
 #[cfg(not(target_family = "wasm"))]
 mod sqlite;
 mod terminals;
+mod workspaces;
 
 #[cfg(target_family = "wasm")]
 mod browser;

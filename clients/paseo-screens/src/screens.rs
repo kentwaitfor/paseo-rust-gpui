@@ -47,7 +47,7 @@ pub struct Screens {
     activities: Activities,
     arrangement: Arrangement,
     /// The open workspace.
-    selected: Option<WorkspaceKey>,
+    pub(crate) selected: Option<WorkspaceKey>,
     /// Of every workspace that was open since the app started.
     tabs: BTreeMap<WorkspaceKey, Tabs>,
     /// By the agents. Each one stays where the user scrolled it, as long as it has a tab.
@@ -61,10 +61,12 @@ pub struct Screens {
     pub(crate) boxes: Boxes,
     /// By the folders. They stay for when the user comes back to one.
     pub(crate) providers: BTreeMap<String, Catalog>,
-    attention: Attention,
+    pub(crate) attention: Attention,
     pub(crate) projects: Projects,
+    /// The daemon was asked to pin these, or not to.
+    pub(crate) pinning: BTreeSet<WorkspaceKey>,
     window: AnyWindowHandle,
-    list: Entity<ListView>,
+    pub(crate) list: Entity<ListView>,
     header: Entity<HeaderView>,
     row: Entity<TabsView>,
     /// What the daemon knows of this.
@@ -91,7 +93,7 @@ impl Screens {
         let screens = cx.new(|cx| {
             let nothing = nothing();
             let time = clock.clone();
-            let list = cx.new(|_| ListView::new(top, nothing, move |cx| time(cx)));
+            let list = cx.new(|cx| ListView::new(top, nothing, move |cx| time(cx), window, cx));
             let time = clock.clone();
             let row = cx.new(|_| TabsView::new(move |cx| time(cx)));
             let mut screens = Self {
@@ -120,6 +122,7 @@ impl Screens {
                 providers: BTreeMap::new(),
                 attention: Attention::default(),
                 projects: Projects::default(),
+                pinning: BTreeSet::new(),
                 list,
                 header: cx.new(|_| HeaderView::default()),
                 row,
@@ -211,6 +214,7 @@ impl Screens {
             has_times: self.told.has_times,
             adds_workspaces: self.told.adds_workspaces,
             adds_loose_workspaces: self.told.adds_loose_workspaces,
+            can: self.told.workspaces,
         };
         list(&[host], &mut self.arrangement, self.selected.as_ref())
     }
@@ -495,6 +499,8 @@ impl Screens {
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
             ListEvent::OpenPage(page) => cx.open_url(page),
             ListEvent::AddProject => self.ask_for_project(window, cx),
+            ListEvent::Act(key, action) => self.act_on(key, *action, window, cx),
+            ListEvent::Rename(key, title) => self.rename(key, title.clone(), cx),
             // These have no screens yet.
             ListEvent::NewWorkspace(_) | ListEvent::ImportSession | ListEvent::ClearFilters => {
                 return;
@@ -511,6 +517,7 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         let TabsEvent::Select(tab) = event;
+        self.attention.look_back();
         if let Some(tabs) = self.open_tabs() {
             tabs.select(tab);
         }
@@ -520,6 +527,7 @@ impl Screens {
     /// Opens a workspace, and on a phone goes from the list to it.
     fn go_to(&mut self, key: WorkspaceKey, window: &Window, cx: &mut Context<Self>) {
         last::write(&*storage(cx), &key);
+        self.attention.look_back();
         self.select(key);
         self.show_in_shell(Some(self.header.clone().into()), cx);
         let size = window.viewport_size();
@@ -602,6 +610,15 @@ impl Render for Screens {
             .flex_col()
             .bg(cx.theme().colors.surface0)
             .child(self.row.clone())
-            .child(div().flex_1().min_h_0().child(self.body(window, cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .capture_any_mouse_down(cx.listener(|screens, _, window, _| {
+                        screens.attention.look_back();
+                        screens.clear_attention(window);
+                    }))
+                    .child(self.body(window, cx)),
+            )
     }
 }

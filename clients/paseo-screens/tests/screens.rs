@@ -24,8 +24,8 @@ use paseo_protocol::{
     TerminalInputMessage,
 };
 use paseo_screens::{
-    Added, AddsProjects, Answer, Daemon, FromTerminal, Hear, Matches, Screens, Told, Withdrawn,
-    names,
+    Added, AddsProjects, Answer, ChangesWorkspaces, Daemon, FromTerminal, Hear, Matches, Screens,
+    Told, Withdrawn, names,
 };
 use paseo_terminal::session::Abilities;
 use paseo_ui::driver::Driver;
@@ -36,7 +36,7 @@ use paseo_ui::storage::storage;
 use paseo_ui::theme::Preference;
 use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::adding::{self, Repository, Wish};
-use paseo_workspaces::{HostId, Subject, WorkspaceKey};
+use paseo_workspaces::{Abilities as WorkspaceAbilities, HostId, Subject, WorkspaceKey};
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
 
@@ -120,6 +120,29 @@ impl AddsProjects for Asked {
         });
         let is_broken = self.is_broken.get();
         Box::pin(async move { if is_broken { Err(None) } else { Ok(()) } })
+    }
+}
+
+impl ChangesWorkspaces for Asked {
+    fn rename_workspace(&self, workspace: &str, title: String) -> Answer<Option<String>> {
+        self.note(format!("rename {workspace} to {title}"));
+        self.answer(Some(title))
+    }
+
+    fn pin_workspace(&self, workspace: &str, is_pinned: bool) -> Answer<()> {
+        let what = if is_pinned { "pin" } else { "unpin" };
+        self.note(format!("{what} {workspace}"));
+        self.answer(())
+    }
+
+    fn mark_workspace_read(&self, workspace: &str) -> Answer<()> {
+        self.note(format!("read {workspace}"));
+        self.answer(())
+    }
+
+    fn mark_workspace_unread(&self, workspace: &str) -> Answer<()> {
+        self.note(format!("unread {workspace}"));
+        self.answer(())
     }
 }
 
@@ -835,4 +858,100 @@ fn a_project_is_added() {
     assert_eq!(asked[0], asked[1]);
     assert!(asked[0].starts_with("create beta in "), "{asked:?}");
     assert!(!app.is_there(&list::ADDING));
+}
+
+fn key(workspace: &str) -> WorkspaceKey {
+    WorkspaceKey {
+        host: HostId("host".into()),
+        id: workspace.into(),
+    }
+}
+
+impl App {
+    /// Chooses something from the menu of a row, after a right click.
+    fn choose(&mut self, workspace: &str, what: &str) {
+        self.driver.right_click(&row(workspace));
+        self.settle();
+        self.driver.click(&list::menu_item(what, &key(workspace)));
+        self.settle();
+    }
+
+    fn copied(&mut self) -> Option<String> {
+        self.driver
+            .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    }
+
+    /// Tells what [`directory`] has, from a daemon that can do everything with a workspace.
+    fn tell_able(&mut self, agents: Vec<Agent>) {
+        self.follow(Told {
+            host: Some("host".into()),
+            is_connected: true,
+            has_times: true,
+            workspaces: WorkspaceAbilities {
+                pins: true,
+                marks_unread: true,
+            },
+            directory: directory(agents),
+            ..Told::default()
+        });
+    }
+}
+
+#[test]
+fn a_workspace_is_pinned_and_marked_from_its_menu() {
+    let mut app = App::open(WIDE);
+    app.tell_able(agents());
+    app.asked.take();
+    app.choose("two", "pin");
+    app.choose("two", "mark-as-unread");
+    assert_eq!(app.asked.take(), ["pin two", "unread two"]);
+    app.choose("two", "copy-path");
+    assert_eq!(app.copied().as_deref(), Some("/"));
+
+    // A daemon that can't do it is not asked.
+    app.tell(agents());
+    app.driver.right_click(&row("two"));
+    app.settle();
+    assert!(app.is_there(&list::menu_item("rename", &key("two"))));
+    assert!(!app.is_there(&list::menu_item("pin", &key("two"))));
+    assert!(!app.is_there(&list::menu_item("mark-as-unread", &key("two"))));
+}
+
+#[test]
+fn a_title_is_written_in_the_list_or_in_a_sheet() {
+    let mut app = App::open(WIDE);
+    app.tell(agents());
+    app.asked.take();
+    app.choose("two", "rename");
+    app.driver.type_text("new");
+    app.driver.press("enter");
+    app.settle();
+    assert_eq!(app.asked.take(), ["rename two to new"]);
+
+    app.driver.resize(size(px(900.), px(800.)));
+    app.settle();
+    app.choose("one", "rename");
+    let sheet = list::rename_sheet(&key("one"));
+    assert!(app.is_there(&sheet));
+    app.driver.type_text("newer");
+    app.driver.press("enter");
+    app.settle();
+    assert_eq!(app.asked.take(), ["rename one to newer"]);
+    assert!(!app.is_there(&sheet));
+}
+
+#[test]
+fn what_is_marked_unread_is_not_seen_until_the_user_turns_to_it() {
+    let mut app = App::open(WIDE);
+    let news = json!({ "requiresAttention": true, "attentionReason": "finished" });
+    app.tell_able(vec![agent("c", "two", &json!({}))]);
+    app.driver.click(&row("two"));
+    app.load("c", Status::Ready, true);
+    app.asked.take();
+    app.choose("two", "mark-as-unread");
+    app.tell_able(vec![agent("c", "two", &news)]);
+    app.settle();
+    assert_eq!(app.asked.take(), ["unread two"]);
+    app.driver.click(&chat::CHAT);
+    assert_eq!(app.asked.take(), ["seen c"]);
 }

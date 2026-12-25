@@ -11,6 +11,7 @@ use paseo_protocol::{
     WorkspaceProjectDescriptorPayloadProjectKind as Kind,
 };
 
+use crate::actions::Abilities;
 use crate::activity::Activities;
 use crate::arrangement::Sort;
 use crate::collation::{by_name, by_text};
@@ -47,6 +48,7 @@ pub struct Host<'a> {
     pub adds_workspaces: bool,
     /// Whether it can make a workspace that belongs to no project.
     pub adds_loose_workspaces: bool,
+    pub can: Abilities,
 }
 
 #[derive(Debug, Clone)]
@@ -91,7 +93,7 @@ impl Everything {
         for ((host, all), keys) in known.iter().zip(&keys) {
             for said in &all.workspaces {
                 let activity = host.activities.get(said.id.trim());
-                let own = |key| Arc::new(Workspace::new(said, host.id, key, activity));
+                let own = |key| Arc::new(Workspace::new(said, host, key, activity));
                 let Some(id) = said.project_id.as_deref() else {
                     loose.push(own(None));
                     continue;

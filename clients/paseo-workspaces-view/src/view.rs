@@ -1,11 +1,12 @@
 //! The list, with what it needs to scroll and to keep its times right.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, Context, Div, EventEmitter, Pixels, ScrollHandle, Task, Window, div,
-    linear_color_stop, linear_gradient, point, px,
+    AnyElement, AnyView, App, Context, Div, Entity, EventEmitter, MouseDownEvent, Pixels, Point,
+    ScrollHandle, Subscription, Task, Window, div, linear_color_stop, linear_gradient, point, px,
 };
 use jiff::Zoned;
 use paseo_client::chat::Time;
@@ -14,27 +15,39 @@ use paseo_ui::control::{Press, Tooltip};
 use paseo_ui::floating::Side;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
+use paseo_ui::menu::{Menu, MenuEvent};
 use paseo_ui::names::{Named, SIDEBAR_DISPLAY, SIDEBAR_WORKSPACES};
+use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::covered_end_of_list;
 use paseo_ui::theme::ActiveTheme;
+use paseo_ui::toast;
 use paseo_workspaces::{
-    Body, Empty, Fold, Group, GroupKey, List, More, Pinned, ProjectKey, Row, Rows, WorkspaceKey,
+    Action, Body, Empty, Fold, Group, GroupKey, List, More, Pinned, ProjectKey, Row, Rows,
+    Workspace, WorkspaceKey,
 };
 
 use crate::ago::{ago, until};
 use crate::empty::{ADD_PROJECT, CLEAR_FILTERS, IMPORT_SESSION, Offer, loading};
 use crate::group;
+use crate::menu::{self, Kebab};
 use crate::names;
-use crate::row::{self, Presses};
+use crate::renaming::{Settled, TitleField};
+use crate::row::{self, Extras, Presses};
 use crate::section::{self, Header};
 use crate::sizes::{GROUP_END, Item, Sizes};
 
 const LIST_PADDING: Pixels = px(8.);
+/// From here on, a title is written in its row.
+const WIDE_ENOUGH_TO_RENAME: Pixels = px(992.);
 
 /// What the user wants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListEvent {
     Open(WorkspaceKey),
+    /// Something of the menu of its row.
+    Act(WorkspaceKey, Action),
+    /// The user wrote this title in its row. Tell [`ListView::renamed`] what came of it.
+    Rename(WorkspaceKey, String),
     /// Opens or closes a part of the list.
     Fold(Fold),
     /// "Show more" or "Show less".
@@ -59,6 +72,22 @@ pub struct ListView {
     tick: Option<(Time, Task<()>)>,
     /// The user just opened it, and has to see what is in it.
     opened: Option<GroupKey>,
+    /// The row that the mouse is over.
+    hovered: Option<WorkspaceKey>,
+    menu: Entity<Menu<Action>>,
+    /// For a message over the end of the list.
+    room: AnyView,
+    /// Whose menu it is, or was last.
+    about: Option<About>,
+    /// The rows with a field in place of their title.
+    fields: BTreeMap<WorkspaceKey, (Entity<TitleField>, Subscription)>,
+    _menu: Subscription,
+}
+
+struct About {
+    key: WorkspaceKey,
+    /// After a right click. Otherwise it is at the three dots.
+    is_at_mouse: bool,
 }
 
 impl EventEmitter<ListEvent> for ListView {}
@@ -83,8 +112,21 @@ impl Parts {
 
 impl ListView {
     /// `top` comes before the list, at its full width. `clock` tells the time where the user is.
-    pub fn new(top: AnyView, list: List, clock: impl Fn(&App) -> Zoned + 'static) -> Self {
+    pub fn new(
+        top: AnyView,
+        list: List,
+        clock: impl Fn(&App) -> Zoned + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let menu = menu::new(cx);
         Self {
+            _menu: cx.subscribe_in(&menu, window, Self::hear_menu),
+            menu,
+            room: toast::room_in_sidebar(cx),
+            hovered: None,
+            about: None,
+            fields: BTreeMap::new(),
             top,
             list,
             selected: None,
@@ -99,8 +141,147 @@ impl ListView {
         if self.list != list || self.selected != selected {
             self.list = list;
             self.selected = selected;
+            self.follow_fields(cx);
+            self.fill_menu(cx);
             cx.notify();
         }
+    }
+
+    /// What the list knows of a workspace, if its row is to see.
+    pub fn workspace(&self, key: &WorkspaceKey) -> Option<&Workspace> {
+        shown(&self.list)
+            .map(|row| &*row.workspace)
+            .find(|own| own.key == *key)
+    }
+
+    /// The daemon agreed to a title that the user wrote in a row. `None` if it did not.
+    pub fn renamed(
+        &mut self,
+        key: &WorkspaceKey,
+        title: Option<Option<String>>,
+        cx: &mut Context<Self>,
+    ) {
+        let field = self.fields.get(key).map(|(field, _)| field.clone());
+        let is_over = match (field, title) {
+            (Some(field), Some(title)) => field.update(cx, |field, _| field.accept(title)),
+            _ => true,
+        };
+        if is_over {
+            self.fields.remove(key);
+            cx.notify();
+        }
+    }
+
+    fn follow_fields(&mut self, cx: &mut Context<Self>) {
+        let mut fields = std::mem::take(&mut self.fields);
+        fields.retain(|key, (field, _)| {
+            let own = self.workspace(key);
+            own.is_some_and(|own| !field.update(cx, |field, _| field.follow(own)))
+        });
+        self.fields = fields;
+    }
+
+    fn write_title(&mut self, key: &WorkspaceKey, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(own) = self.workspace(key).cloned() else {
+            return;
+        };
+        let field = cx.new(|cx| TitleField::new(&own, window, cx));
+        let heard = cx.subscribe(&field, {
+            let key = key.clone();
+            move |view, _, settled, cx| match settled {
+                Settled::Save(title) => cx.emit(ListEvent::Rename(key.clone(), title.clone())),
+                Settled::Close => {
+                    view.fields.remove(&key);
+                    cx.notify();
+                }
+            }
+        });
+        self.fields.insert(key.clone(), (field, heard));
+        cx.notify();
+    }
+
+    fn hear_menu(
+        &mut self,
+        _: &Entity<Menu<Action>>,
+        event: &MenuEvent<Action>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.notify();
+        let (MenuEvent::Chosen(action), Some(about)) = (event, &self.about) else {
+            return;
+        };
+        let key = about.key.clone();
+        let is_wide = window.viewport_size().width >= WIDE_ENOUGH_TO_RENAME;
+        // Paseo's phone app never does it in the row.
+        if *action == Action::Rename && is_wide && !cfg!(target_os = "ios") {
+            self.write_title(&key, window, cx);
+        } else {
+            cx.emit(ListEvent::Act(key, *action));
+        }
+    }
+
+    fn fill_menu(&self, cx: &mut Context<Self>) {
+        let own = self
+            .about
+            .as_ref()
+            .and_then(|about| self.workspace(&about.key));
+        if let Some(entries) = own.map(menu::entries) {
+            self.menu.update(cx, |menu, cx| menu.show(entries, cx));
+        }
+    }
+
+    /// At the mouse, or at the three dots of the row.
+    fn open_menu(
+        &mut self,
+        key: &WorkspaceKey,
+        at: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.menu.read(cx).is_open() {
+            self.menu.update(cx, |menu, cx| menu.close(window, cx));
+            return;
+        }
+        self.about = Some(About {
+            key: key.clone(),
+            is_at_mouse: at.is_some(),
+        });
+        self.fill_menu(cx);
+        let name = match at {
+            Some(_) => names::context_menu(key),
+            None => names::ACTIONS,
+        };
+        self.menu.update(cx, |menu, cx| {
+            menu.rename(name);
+            match at {
+                Some(at) => menu.open_at(at, window, cx),
+                None => menu.open(window, cx),
+            }
+        });
+        cx.notify();
+    }
+
+    /// Whether the open menu is that of this row, and at the mouse.
+    fn open_menu_of(&self, key: &WorkspaceKey, cx: &App) -> Option<bool> {
+        let about = self.about.as_ref().filter(|about| about.key == *key)?;
+        self.menu.read(cx).is_open().then_some(about.is_at_mouse)
+    }
+
+    /// Whether its row is there and can have the menu.
+    fn has_menu(&self, key: &WorkspaceKey) -> bool {
+        self.workspace(key).is_some_and(|own| !own.is_archiving)
+    }
+
+    fn hover(&mut self, key: &WorkspaceKey, is_on: bool, cx: &mut Context<Self>) {
+        if is_on {
+            self.hovered = Some(key.clone());
+        } else if self.hovered.as_ref() == Some(key) {
+            self.hovered = None;
+        } else {
+            return;
+        }
+        cx.notify();
     }
 
     fn on_press(event: ListEvent, cx: &Context<Self>) -> Press {
@@ -137,9 +318,55 @@ impl ListView {
         let presses = Presses {
             open: Self::on_press(ListEvent::Open(own.key.clone()), cx),
             open_change: Self::on_press(ListEvent::OpenPage(page.unwrap_or_default()), cx),
+            hover: Box::new(cx.listener({
+                let key = own.key.clone();
+                move |view, is_on: &bool, _, cx| view.hover(&key, *is_on, cx)
+            })),
+            right: Box::new(cx.listener({
+                let key = own.key.clone();
+                move |view, event: &MouseDownEvent, window, cx| {
+                    // Paseo has this only where there is a mouse.
+                    if !Pointer::of(cx).is_finger() {
+                        // The row would take the keyboard from the menu.
+                        window.prevent_default();
+                        view.open_menu(&key, Some(event.position), window, cx);
+                    }
+                }
+            })),
         };
         let is_selected = self.selected.as_ref() == Some(&own.key);
-        row::row(row, is_selected, presses, look.sizes, &look.now, cx).into_any_element()
+        let extras = self.extras(own, look.sizes, cx);
+        row::row(row, is_selected, presses, extras, look.sizes, &look.now, cx).into_any_element()
+    }
+
+    fn extras(&self, own: &Workspace, sizes: Sizes, cx: &Context<Self>) -> Extras {
+        let key = &own.key;
+        let field = self.fields.get(key).map(|(field, _)| field.clone());
+        let is_open = self.open_menu_of(key, cx);
+        // The menu at the three dots counts as a part of the row, wherever the mouse is in it.
+        let is_hovered = field.is_none()
+            && match is_open {
+                Some(is_at_mouse) => !is_at_mouse && !sizes.shows_all,
+                None => self.hovered.as_ref() == Some(key),
+            };
+        let has_kebab = is_hovered || sizes.shows_all;
+        let kebab = (has_kebab && !own.is_archiving).then(|| {
+            let about = self.about.as_ref();
+            let is_here = about.is_some_and(|about| about.key == *key && !about.is_at_mouse);
+            let key = key.clone();
+            Kebab {
+                press: Box::new(cx.listener(move |view, _, window, cx| {
+                    view.open_menu(&key, None, window, cx);
+                })),
+                menu: is_here.then(|| self.menu.clone()),
+            }
+        });
+        Extras {
+            kebab,
+            is_hovered,
+            has_open_menu: is_open == Some(false) && !sizes.shows_all,
+            field,
+        }
     }
 
     /// The rows and what opens more of them.
@@ -372,6 +599,14 @@ impl Render for ListView {
         } else {
             self.follow_time(&look, cx);
         }
+        let about = self.about.as_ref();
+        let is_at_mouse = about.is_some_and(|about| about.is_at_mouse);
+        if self.menu.read(cx).is_open() && about.is_none_or(|about| !self.has_menu(&about.key)) {
+            let menu = self.menu.clone();
+            window.defer(cx, move |window, cx| {
+                menu.update(cx, |menu, cx| menu.close(window, cx));
+            });
+        }
         let mut parts = self.parts(&look, cx);
         if let Some(at) = parts.opened {
             self.opened = None;
@@ -382,6 +617,7 @@ impl Render for ListView {
                 }
             });
         }
+        parts.add(self.room.clone());
         parts.space(covered_end_of_list(window));
         let color = cx.theme().colors.surface_sidebar;
         // Rows fade below the line above them.
@@ -410,5 +646,6 @@ impl Render for ListView {
                     .children(parts.parts),
             )
             .when(!look.sizes.is_touch(), |list| list.child(scrim))
+            .children(is_at_mouse.then(|| self.menu.clone()))
     }
 }

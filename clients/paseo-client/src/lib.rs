@@ -25,6 +25,7 @@ pub mod synced;
 pub mod terminals;
 pub mod time;
 pub mod upload;
+pub mod workspaces;
 
 pub use connection::{Connection, Effect, Settings, State};
 pub use questions::{Ask, Failure, Question};

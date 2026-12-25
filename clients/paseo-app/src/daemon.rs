@@ -379,6 +379,10 @@ fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
             searches_repositories: can("workspaceGithubRepositorySearch"),
             creates_folders: can("projectCreateDirectory"),
         },
+        workspaces: paseo_workspaces::Abilities {
+            pins: can("workspacePinning"),
+            marks_unread: can("workspaceMarkUnread"),
+        },
         directory,
     }
 }

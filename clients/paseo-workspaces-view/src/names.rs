@@ -50,6 +50,38 @@ pub fn row(key: &WorkspaceKey) -> Name {
     Name::of("sidebar-workspace-row", key)
 }
 
+/// What opens the menu of a row.
+pub fn kebab(key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-kebab", key)
+}
+
+/// `what` is one of the things to do, as Paseo calls it.
+pub fn menu_item(what: &str, key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-menu", format_args!("{what}-{key}"))
+}
+
+/// Not in Paseo, where the menu behind the three dots has no name.
+pub const ACTIONS: Name = Name::new("sidebar-workspace-actions");
+
+/// The menu after a right click.
+pub fn context_menu(key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-context-menu", key)
+}
+
+pub const SCRIM: Name = Name::new("sidebar-workspace-trailing-scrim");
+
+/// In place of the title, while the user writes another one.
+pub fn rename_field(key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-rename-input", key)
+}
+
+/// Not in Paseo, where it has no name.
+pub const TITLE_PLACE: Name = Name::new("sidebar-workspace-rename-place");
+
+pub fn rename_sheet(key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-rename-modal", key)
+}
+
 pub fn title(key: &WorkspaceKey) -> Name {
     Name::of("sidebar-workspace-title", key)
 }

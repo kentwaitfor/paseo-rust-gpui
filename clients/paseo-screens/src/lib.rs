@@ -12,8 +12,10 @@ pub mod names;
 mod screens;
 mod terminal;
 mod waiting;
+mod workspaces;
 
 pub use adding::{Added, AddsProjects, Matches};
 pub use daemon::{Answer, Daemon, FromTerminal, Hear, Told, Withdrawn};
 pub use last::last_host;
 pub use screens::Screens;
+pub use workspaces::ChangesWorkspaces;

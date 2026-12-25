@@ -40,6 +40,7 @@ pub enum Icon {
     CopyPlus,
     Download,
     Ellipsis,
+    EllipsisVertical,
     ExternalLink,
     Eye,
     EyeOff,
@@ -88,6 +89,8 @@ pub enum Icon {
     Pause,
     Pencil,
     Pilcrow,
+    Pin,
+    PinOff,
     Plus,
     Provider(ProviderIcon),
     QrCode,
@@ -163,6 +166,9 @@ impl Icon {
             Self::CopyPlus => include_str!("../assets/icons/copy-plus.svg"),
             Self::Download => include_str!("../assets/icons/download.svg"),
             Self::Ellipsis => include_str!("../assets/icons/ellipsis.svg"),
+            Self::EllipsisVertical => {
+                include_str!("../assets/icons/ellipsis-vertical.svg")
+            }
             Self::ExternalLink => include_str!("../assets/icons/external-link.svg"),
             Self::Eye => include_str!("../assets/icons/eye.svg"),
             Self::EyeOff => include_str!("../assets/icons/eye-off.svg"),
@@ -211,6 +217,8 @@ impl Icon {
             Self::Pause => include_str!("../assets/icons/pause.svg"),
             Self::Pencil => include_str!("../assets/icons/pencil.svg"),
             Self::Pilcrow => include_str!("../assets/icons/pilcrow.svg"),
+            Self::Pin => include_str!("../assets/icons/pin.svg"),
+            Self::PinOff => include_str!("../assets/icons/pin-off.svg"),
             Self::Plus => include_str!("../assets/icons/plus.svg"),
             Self::Provider(icon) => icon.file(),
             Self::QrCode => include_str!("../assets/icons/qr-code.svg"),

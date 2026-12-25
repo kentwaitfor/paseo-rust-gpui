@@ -7,15 +7,17 @@
 //! toast::show(Toast::new("Agent archived").button(undo).stays(Duration::from_secs(6)), cx);
 //! ```
 //!
-//! As in the original, there is one at a time, and a new one takes the place of the old one.
+//! As in the original, there is one at a time, and a new one takes the place of the old one. What the
+//! list in the sidebar has to say has a place of its own at the end of that list, with
+//! [`show_in_sidebar`].
 
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, Global, Pixels, Role, SharedString, Stateful, Task,
-    Window, div, point, px, relative,
+    AnyElement, AnyView, App, Context, Div, Entity, Global, Pixels, Role, SharedString, Stateful,
+    Subscription, Task, Window, canvas, div, point, px, relative,
 };
 
 use crate::button::{Look, text_button};
@@ -30,6 +32,9 @@ use crate::theme::{ActiveTheme, Theme, radius};
 pub const TOAST: Name = Name::new("app-toast");
 pub const MESSAGE: Name = Name::new("app-toast-message");
 
+/// Below the last row of the list in the sidebar.
+pub const ROOM: Name = Name::new("sidebar-toast-clearance");
+
 const STAYS: Duration = Duration::from_millis(2200);
 const ERROR_STAYS: Duration = Duration::from_millis(3200);
 const FADE: Duration = Duration::from_millis(140);
@@ -37,6 +42,8 @@ const MOST: Pixels = px(480.);
 const ICON: Pixels = px(18.);
 /// Between a message with a button and its edge.
 const INSET: Pixels = px(6.);
+/// Between a message and the edges of the sidebar.
+const SIDEBAR_INSET: f32 = 8.;
 /// The row of tabs, and a little more.
 const TABS: f32 = 36. + 2.;
 
@@ -188,11 +195,35 @@ impl Toast {
 
 /// One of the messages that were ever shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Id(u64);
+pub struct Id {
+    place: Place,
+    count: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    App,
+    Sidebar,
+}
 
 /// Shows a message in place of the one that is there. One without text is not shown.
 pub fn show(toast: Toast, cx: &mut App) -> Id {
-    let toasts = Toasts::of(cx);
+    show_at(Place::App, toast, cx)
+}
+
+/// Shows a message over the end of the list in the sidebar, or where the others are if the sidebar
+/// is closed. It goes with the sidebar.
+pub fn show_in_sidebar(toast: Toast, cx: &mut App) -> Id {
+    let place = if cx.global::<Handle>().is_sidebar_open {
+        Place::Sidebar
+    } else {
+        Place::App
+    };
+    show_at(place, toast, cx)
+}
+
+fn show_at(place: Place, toast: Toast, cx: &mut App) -> Id {
+    let toasts = Toasts::at(place, cx);
     let (id, before) = toasts.update(cx, |toasts, cx| toasts.show(toast, cx));
     if let Some(gone) = before {
         gone(Gone::Replaced, cx);
@@ -202,31 +233,90 @@ pub fn show(toast: Toast, cx: &mut App) -> Id {
 
 /// Lets a message go, if it is still there.
 pub fn dismiss(id: Id, cx: &mut App) {
-    let toasts = Toasts::of(cx);
+    let toasts = Toasts::at(id.place, cx);
     if let Some(gone) = toasts.update(cx, |toasts, cx| toasts.dismiss(id, cx)) {
         gone(Gone::Dismissed, cx);
     }
 }
 
-pub(crate) fn init(cx: &mut App) {
-    let opened = cx.background_executor().now();
-    let toasts = cx.new(|_| Toasts {
-        current: None,
-        fade: Fade::HIDDEN,
-        count: 0,
-        clock: Box::new(move |cx| cx.background_executor().now() - opened),
-    });
-    cx.set_global(Handle(toasts));
+/// Tells whether the sidebar is there to show messages. They do not outlast it.
+pub(crate) fn follow_sidebar(is_open: bool, cx: &mut App) {
+    if cx.global::<Handle>().is_sidebar_open == is_open {
+        return;
+    }
+    cx.global_mut::<Handle>().is_sidebar_open = is_open;
+    let there = Toasts::at(Place::Sidebar, cx);
+    let shown = there.read(cx).current.as_ref().map(|shown| shown.id);
+    if let Some(id) = shown.filter(|_| !is_open) {
+        dismiss(id, cx);
+    }
 }
 
-struct Handle(Entity<Toasts>);
+/// Room at the end of the list in the sidebar, as high as what a message covers there, so that the
+/// last row can be scrolled clear of it.
+pub fn room_in_sidebar(cx: &mut App) -> AnyView {
+    let toasts = Toasts::at(Place::Sidebar, cx);
+    cx.new(|cx| Room {
+        _follow: cx.observe(&toasts, |_, _, cx| cx.notify()),
+        toasts,
+    })
+    .into()
+}
+
+pub(crate) fn init(cx: &mut App) {
+    let opened = cx.background_executor().now();
+    let mut toasts = |place| {
+        cx.new(|_| Toasts {
+            place,
+            current: None,
+            fade: Fade::HIDDEN,
+            height: 0.,
+            room: Fade::HIDDEN,
+            count: 0,
+            clock: Box::new(move |cx| cx.background_executor().now() - opened),
+        })
+    };
+    let handle = Handle {
+        app: toasts(Place::App),
+        sidebar: toasts(Place::Sidebar),
+        is_sidebar_open: false,
+    };
+    cx.set_global(handle);
+}
+
+struct Handle {
+    app: Entity<Toasts>,
+    sidebar: Entity<Toasts>,
+    is_sidebar_open: bool,
+}
 
 impl Global for Handle {}
 
+struct Room {
+    toasts: Entity<Toasts>,
+    _follow: Subscription,
+}
+
+impl Render for Room {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let toasts = self.toasts.read(cx);
+        let now = (toasts.clock)(cx);
+        if toasts.room.is_moving(now) {
+            window.request_animation_frame();
+        }
+        div().named(ROOM).flex_none().h(px(toasts.room.part(now)))
+    }
+}
+
 /// The place of the messages, which the shell draws.
 pub(crate) struct Toasts {
+    place: Place,
     current: Option<Shown>,
     fade: Fade,
+    /// Of the last message, as it was drawn.
+    height: f32,
+    /// What the message covers of the list below it.
+    room: Fade,
     count: u64,
     /// The time since the app started.
     clock: Box<dyn Fn(&App) -> Duration>,
@@ -253,7 +343,7 @@ enum Stay {
     Leaving,
 }
 
-/// Between nothing and all of it to see.
+/// From one number to another, such as between nothing and all of it to see.
 #[derive(Debug, Clone, Copy)]
 struct Fade {
     from: f32,
@@ -297,13 +387,52 @@ fn ease_in_out(time: f32) -> f32 {
 }
 
 impl Toasts {
-    pub(crate) fn of(cx: &App) -> Entity<Self> {
-        cx.global::<Handle>().0.clone()
+    pub(crate) fn of_app(cx: &App) -> Entity<Self> {
+        Self::at(Place::App, cx)
+    }
+
+    pub(crate) fn of_sidebar(cx: &App) -> Entity<Self> {
+        Self::at(Place::Sidebar, cx)
+    }
+
+    fn at(place: Place, cx: &App) -> Entity<Self> {
+        let handle = cx.global::<Handle>();
+        match place {
+            Place::App => handle.app.clone(),
+            Place::Sidebar => handle.sidebar.clone(),
+        }
+    }
+
+    /// Changes the room if there is a message now, or none, or a higher one.
+    fn cover(&mut self, now: Duration) {
+        let is_there = self
+            .current
+            .as_ref()
+            .is_some_and(|shown| !matches!(shown.stay, Stay::Leaving));
+        let covered = if is_there && self.height > 0. {
+            self.height + SIDEBAR_INSET
+        } else {
+            0.
+        };
+        if self.room.to != covered {
+            self.room = self.room.towards(covered, now);
+        }
+    }
+
+    fn measured(&mut self, height: f32, cx: &mut Context<Self>) {
+        if self.height != height {
+            self.height = height;
+            self.cover((self.clock)(cx));
+            cx.notify();
+        }
     }
 
     fn show(&mut self, toast: Toast, cx: &mut Context<Self>) -> (Id, Option<WhenGone>) {
         self.count += 1;
-        let id = Id(self.count);
+        let id = Id {
+            place: self.place,
+            count: self.count,
+        };
         if toast.text.trim().is_empty() {
             return (id, None);
         }
@@ -319,6 +448,7 @@ impl Toasts {
             None => Stay::On,
         };
         let before = self.current.replace(Shown { id, toast, stay });
+        self.cover((self.clock)(cx));
         cx.notify();
         // One that leaves has told it already.
         (id, before.and_then(|before| before.toast.gone))
@@ -347,8 +477,10 @@ impl Toasts {
             _timer.detach();
         }
         self.fade = self.fade.towards(0., now);
+        let gone = shown.toast.gone.take();
+        self.cover(now);
         cx.notify();
-        shown.toast.gone.take()
+        gone
     }
 
     /// While the mouse is on a message, it stays.
@@ -500,20 +632,44 @@ impl Render for Toasts {
         let Some(shown) = &self.current else {
             return div();
         };
+        let boundary = match self.place {
+            Place::App => div().w(relative(0.92)).max_w(MOST),
+            Place::Sidebar => div().w_full(),
+        };
+        let toasts = cx.entity();
+        let measure = canvas(
+            move |bounds, _, cx| {
+                let height = bounds.size.height.into();
+                if toasts.read(cx).height != height {
+                    cx.defer(move |cx| toasts.update(cx, |toasts, cx| toasts.measured(height, cx)));
+                }
+            },
+            |_, (), _, _| {},
+        );
         div()
+            .relative()
             .w_full()
             .flex()
             .justify_center()
             .opacity(self.fade.part(now))
+            .child(measure.absolute().size_full())
             .child(
-                div()
-                    .w(relative(0.92))
-                    .max_w(MOST)
+                boundary
                     .flex()
                     .justify_center()
                     .child(self.card(shown, window, cx)),
             )
     }
+}
+
+/// Over the end of the list in the sidebar, or of what is left of it above what floats over it.
+pub(crate) fn over_list(end: f32, cx: &App) -> Div {
+    div()
+        .absolute()
+        .left(px(SIDEBAR_INSET))
+        .right(px(SIDEBAR_INSET))
+        .bottom(px(end + SIDEBAR_INSET))
+        .child(Toasts::of_sidebar(cx))
 }
 
 /// Where messages are: below the header, and below the tabs if there are any, in the middle of what
