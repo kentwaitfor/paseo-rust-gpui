@@ -4330,6 +4330,7 @@ dependencies = [
  "paseo-composer-view",
  "paseo-highlight",
  "paseo-hosts",
+ "paseo-notifications",
  "paseo-profiles-view",
  "paseo-protocol",
  "paseo-settings",
