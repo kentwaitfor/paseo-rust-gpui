@@ -486,6 +486,14 @@ Copyright (C) 2018-2021 by Marijn Haverbeke and others
 6.7.1 and `@codemirror/search` 6.7.1, and `clients/paseo-ui/src/content/source` after `@codemirror/view` 6.43.6. All are
 available under the MIT License, with the same text as above.
 
+## Vim keys for CodeMirror
+
+<https://github.com/replit/codemirror-vim>\
+Copyright (C) 2018-2021 by Marijn Haverbeke and others
+
+`clients/paseo-vim` is a translation of `@replit/codemirror-vim` 6.3.0 to Rust. It is under the MIT License, with the same
+text as above.
+
 ## Grammars for C#, Nix, HCL, Elixir and Svelte
 
 Paseo reads these languages with grammars for Lezer from others. The `grammar.rs` files in
