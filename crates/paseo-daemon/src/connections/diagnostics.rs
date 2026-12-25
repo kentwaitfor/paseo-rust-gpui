@@ -42,7 +42,7 @@ pub async fn answer(daemon: &Daemon, request: DiagnosticsRequest, outbox: &Outbo
         ),
         section("Session observations", observations(outbox)),
         section("Daemon process", process),
-        section("Runtime config", vec![("Listen", "direct TCP".into())]),
+        section("Runtime config", runtime(daemon)),
         section("System", system),
         section("Disk", disk),
         section("Agents", agents(daemon).await),
@@ -60,7 +60,13 @@ pub async fn answer(daemon: &Daemon, request: DiagnosticsRequest, outbox: &Outbo
         Err(error) => format!("  Error: {error}"),
     };
     parts.push(format!("Daemon log tail\n  Path: {shown}\n{tail}"));
-    let text = parts.join("\n\n").replace(&daemon.listen, HIDDEN);
+    let mut text = parts.join("\n\n").replace(&daemon.listen, HIDDEN);
+    let relay = daemon.relay.status();
+    for place in [relay.endpoint, relay.public_endpoint] {
+        if !place.is_empty() {
+            text = text.replace(&place, HIDDEN);
+        }
+    }
     let payload = DiagnosticsResponsePayload {
         request_id: request.request_id,
         diagnostic: without_secrets(&text),
@@ -70,6 +76,22 @@ pub async fn answer(daemon: &Daemon, request: DiagnosticsRequest, outbox: &Outbo
         r#type: Default::default(),
         payload,
     }))
+}
+
+fn runtime(daemon: &Daemon) -> Entries {
+    let relay = daemon.relay.status();
+    let is_set = |place: &str| (!place.is_empty()).to_string();
+    vec![
+        ("Listen", "direct TCP".into()),
+        ("Relay enabled", relay.enabled.to_string()),
+        ("Relay endpoint configured", is_set(&relay.endpoint)),
+        (
+            "Relay public endpoint configured",
+            is_set(&relay.public_endpoint),
+        ),
+        ("Relay TLS", relay.use_tls.to_string()),
+        ("Relay public TLS", relay.public_use_tls.to_string()),
+    ]
 }
 
 fn section(title: &str, entries: Entries) -> String {
