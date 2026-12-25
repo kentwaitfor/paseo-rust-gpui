@@ -83,6 +83,17 @@ impl Driver {
         self.window.simulate_click(place, Modifiers::default());
     }
 
+    /// Clicks with the right button in the middle of an element.
+    pub fn right_click(&mut self, name: &Name) {
+        let place = self
+            .find(name)
+            .unwrap_or_else(|| panic!("there is no {name:?} to click on"))
+            .center();
+        let (button, none) = (MouseButton::Right, Modifiers::default());
+        self.window.simulate_mouse_down(place, button, none);
+        self.window.simulate_mouse_up(place, button, none);
+    }
+
     /// Moves the mouse to the middle of an element.
     pub fn hover(&mut self, name: &Name) {
         let Some(place) = self.find(name) else {
@@ -245,6 +256,8 @@ pub enum Step {
     Drag(Point<Pixels>, Point<Pixels>),
     /// The left button is pressed quickly so many times.
     Click(Point<Pixels>, usize),
+    /// The right button is pressed once.
+    RightClick(Point<Pixels>),
     /// Goes on by so much to the right and down.
     Scroll(Point<Pixels>, Point<Pixels>),
     Wait(Duration),
@@ -281,6 +294,21 @@ impl Step {
                 });
                 [moved(position, None)].into_iter().chain(clicks).collect()
             }
+            Self::RightClick(position) => vec![
+                moved(position, None),
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Right,
+                    position,
+                    click_count: 1,
+                    ..MouseDownEvent::default()
+                }),
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Right,
+                    position,
+                    click_count: 1,
+                    ..MouseUpEvent::default()
+                }),
+            ],
             Self::Scroll(position, by) => vec![
                 moved(position, None),
                 PlatformInput::Scroll(ScrollEvent {

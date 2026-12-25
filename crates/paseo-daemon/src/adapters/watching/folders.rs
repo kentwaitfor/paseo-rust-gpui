@@ -2,6 +2,7 @@
 //! Ignored folders cost nothing then.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -20,14 +21,34 @@ const SOON: Duration = Duration::from_millis(50);
 /// How often a folder is looked at again that was replaced in the meantime.
 const TRIES: usize = 3;
 
+/// Whether the system starts all over when a folder is added or left out. For a while, it then tells
+/// late or not at all what happens, in every folder.
+const STARTS_OVER: bool = cfg!(target_os = "macos");
+
+/// How long after such a start something can be missing.
+const UNSURE: Duration = Duration::from_secs(4);
+
 /// What stays the same if a folder is renamed.
 type Identity = (u64, u64);
+
+/// When a file was last changed in any way. `None` if it is gone.
+type Changed = Option<(i64, i64)>;
+
+fn changed(file: &Path) -> Changed {
+    let about = fs::symlink_metadata(file).ok()?;
+    Some((about.ctime(), about.ctime_nsec()))
+}
 
 pub struct Folders {
     shared: Arc<Shared>,
     watcher: RecommendedWatcher,
     limit: usize,
     watched: HashMap<PathBuf, Identity>,
+    /// The folders that were made since the first look, with the files in them as they were told.
+    /// Only kept if the system starts over.
+    made: HashMap<PathBuf, HashMap<OsString, Changed>>,
+    /// When the system last started over. `None` if nothing can be missing.
+    started_over: Option<Instant>,
     /// To be looked at again.
     pending: HashSet<PathBuf>,
     due: Option<Instant>,
@@ -40,14 +61,42 @@ impl Folders {
             watcher,
             limit,
             watched: HashMap::new(),
+            made: HashMap::new(),
+            started_over: None,
             pending: HashSet::new(),
             due: None,
         }
     }
 
     fn look_again(&mut self, path: PathBuf) {
+        self.look_in(path, SOON);
+    }
+
+    fn look_in(&mut self, path: PathBuf, wait: Duration) {
         self.pending.insert(path);
-        self.due.get_or_insert_with(|| Instant::now() + SOON);
+        let due = Instant::now() + wait;
+        self.due = Some(self.due.map_or(due, |before| before.min(due)));
+    }
+
+    fn has_started_over(&mut self) {
+        self.started_over = STARTS_OVER.then(Instant::now);
+    }
+
+    /// Remembers how a file is now, if its folder was made since the first look. Returns how it was told before.
+    fn remember(&mut self, file: &Path) -> Option<Option<Changed>> {
+        let told = self.made.get_mut(file.parent()?)?;
+        Some(told.insert(file.file_name()?.to_owned(), changed(file)))
+    }
+
+    /// Whether nobody was told of this file yet.
+    fn is_missed(&mut self, file: &Path) -> bool {
+        self.remember(file) == Some(None)
+    }
+
+    /// Whether an event is late, and a look at the folder has told the same already.
+    fn is_late(&mut self, file: &Path) -> bool {
+        let before = self.remember(file).flatten();
+        before.is_some_and(|before| before.is_some() && before == changed(file))
     }
 
     /// `None` if there is no such folder. The watched folder itself has to be there.
@@ -61,7 +110,9 @@ impl Folders {
     }
 
     fn forget(&mut self, folder: &Path) {
+        self.made.remove(folder);
         if self.watched.remove(folder).is_some() {
+            self.has_started_over();
             // The system stops by itself if the folder is gone.
             let _ = self.watcher.unwatch(folder);
         }
@@ -82,6 +133,7 @@ impl Folders {
             if self.watched.len() >= self.limit {
                 return Err(self.too_many());
             }
+            self.has_started_over();
             if let Err(error) = self.watcher.watch(folder, RecursiveMode::NonRecursive) {
                 if self.identity(folder)?.is_none() {
                     return Ok(None);
@@ -106,7 +158,7 @@ impl Folders {
     }
 
     /// Watches everything from this folder on, and nothing that is gone. If it is not the first look,
-    /// files in new folders are new too.
+    /// files in new folders are new too, and so are those that were missed in there.
     fn scan(&mut self, from: &Path, first: bool) -> Result<(), WatchError> {
         let mut found = HashSet::new();
         let mut left = vec![from.to_path_buf()];
@@ -121,6 +173,9 @@ impl Folders {
             let Some(is_new) = self.attend(&folder)? else {
                 continue;
             };
+            if is_new && !first && STARTS_OVER {
+                self.made.insert(folder.clone(), HashMap::new());
+            }
             let entries = match fs::read_dir(&folder) {
                 Ok(entries) => entries,
                 Err(error) if is_missing(&error) && folder != self.shared.root => {
@@ -136,7 +191,7 @@ impl Folders {
                 let path = entry.path();
                 if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                     left.push(path);
-                } else if is_new && !first {
+                } else if !first && (self.is_missed(&path) || is_new) {
                     self.shared.add(&path, ChangeKind::Created);
                 }
             }
@@ -151,6 +206,18 @@ impl Folders {
         }
         Ok(())
     }
+
+    /// Looks at everything again if the system started over, and waits longer each time.
+    fn look_for_missed(&mut self) {
+        let Some(since) = self.started_over.map(|start| start.elapsed()) else {
+            return;
+        };
+        if since < UNSURE {
+            self.look_in(self.shared.root.clone(), since.max(SOON));
+        } else {
+            self.started_over = None;
+        }
+    }
 }
 
 impl Follower for Folders {
@@ -158,7 +225,9 @@ impl Follower for Folders {
         self.pending.clear();
         self.due = None;
         let root = self.shared.root.clone();
-        self.scan(&root, first)
+        self.scan(&root, first)?;
+        self.look_for_missed();
+        Ok(())
     }
 
     fn take(&mut self, event: notify::Event) -> Result<(), WatchError> {
@@ -173,10 +242,23 @@ impl Follower for Folders {
                 continue;
             }
             if only_updated {
+                if self.is_late(&path) {
+                    continue;
+                }
                 self.shared.add(&path, ChangeKind::Updated);
                 continue;
             }
             let is_folder = self.shared.look_at(&path)?;
+            match (is_folder, path.parent(), path.file_name()) {
+                (Some(false), ..) => drop(self.remember(&path)),
+                // If it comes back, it is new again.
+                (None, Some(folder), Some(name)) => {
+                    if let Some(told) = self.made.get_mut(folder) {
+                        told.remove(name);
+                    }
+                }
+                _ => {}
+            }
             let was_folder = self.watched.contains_key(&path);
             if matches!(event.kind, EventKind::Remove(_)) {
                 // A new folder at this path can get the same identity, but it is not watched.
@@ -205,6 +287,7 @@ impl Follower for Folders {
                 done.push(folder);
             }
         }
+        self.look_for_missed();
         Ok(())
     }
 }

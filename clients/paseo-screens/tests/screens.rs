@@ -1,11 +1,12 @@
 //! The app with a made-up daemon.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Entity, Pixels, Size, px, size};
+use gpui::{Entity, Pixels, Size, Task, px, size};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use paseo_chat_view::names as chat;
@@ -16,9 +17,14 @@ use paseo_client::directory::{
 use paseo_client::prompts::When;
 use paseo_client::questions::Failure;
 use paseo_client::synced::{self, AgentQueue, Collection};
+use paseo_client::terminals::{List, Place, Terminal};
 use paseo_composer_view::names as composer;
-use paseo_protocol::{ActiveTurnBehavior, AgentPermissionResponse};
-use paseo_screens::{Answer, Daemon, Screens, Told, Withdrawn, names};
+use paseo_protocol::{
+    ActiveTurnBehavior, AgentPermissionResponse, SessionInboundMessage, SubscribeTerminalRequest,
+    TerminalInputMessage,
+};
+use paseo_screens::{Answer, Daemon, FromTerminal, Hear, Screens, Told, Withdrawn, names};
+use paseo_terminal::session::Abilities;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
 use paseo_ui::shell::Shell;
@@ -26,7 +32,7 @@ use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::storage;
 use paseo_ui::theme::Preference;
 use paseo_ui::window_buttons::WindowButtons;
-use paseo_workspaces::{HostId, WorkspaceKey};
+use paseo_workspaces::{HostId, Subject, WorkspaceKey};
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
 
@@ -38,7 +44,28 @@ const TIME: &str = "2026-01-01T00:00:00.000Z";
 #[derive(Default)]
 struct Asked {
     notes: RefCell<Vec<String>>,
+    lists: Heard<List>,
+    terminals: Heard<FromTerminal>,
     is_broken: Cell<bool>,
+}
+
+/// Who wants to hear what, by the workspace or the terminal.
+type Heard<T> = Rc<RefCell<BTreeMap<String, Hear<T>>>>;
+
+/// Listens until the task is dropped.
+fn listen<T: 'static>(all: &Heard<T>, id: String, hear: Hear<T>, cx: &mut gpui::App) -> Task<()> {
+    struct Listening<T>(Heard<T>, String);
+    impl<T> Drop for Listening<T> {
+        fn drop(&mut self) {
+            self.0.borrow_mut().remove(&self.1);
+        }
+    }
+    all.borrow_mut().insert(id.clone(), hear);
+    let listening = Listening(all.clone(), id);
+    cx.spawn(async move |_| {
+        let _listening = listening;
+        std::future::pending().await
+    })
 }
 
 impl Asked {
@@ -78,6 +105,35 @@ impl Daemon for Asked {
 
     fn clear_attention(&self, agent: &str) {
         self.note(format!("seen {agent}"));
+    }
+
+    fn list_terminals(&self, place: Place, hear: Hear<List>, cx: &mut gpui::App) -> Task<()> {
+        listen(&self.lists, place.workspace, hear, cx)
+    }
+
+    fn attach(
+        &self,
+        asked: SubscribeTerminalRequest,
+        hear: Hear<FromTerminal>,
+        cx: &mut gpui::App,
+    ) -> Task<()> {
+        self.note(format!("attach {}", asked.terminal_id));
+        listen(&self.terminals, asked.terminal_id, hear, cx)
+    }
+
+    fn tell_terminal(&self, message: SessionInboundMessage) {
+        let SessionInboundMessage::TerminalInput(told) = message else {
+            panic!("{message:?} is not for a terminal");
+        };
+        let id = &told.terminal_id;
+        self.note(match &told.message {
+            TerminalInputMessage::Input(input) => format!("type {id} {}", input.data),
+            TerminalInputMessage::Resize(size) => {
+                format!("resize {id} {:?}", size.intent.expect("an intent"))
+            }
+            TerminalInputMessage::Palette(_) => format!("colors {id}"),
+            other => panic!("{other:?}"),
+        });
     }
 
     fn send(&self, agent: &str, text: String, when: When) -> Answer<()> {
@@ -148,10 +204,19 @@ impl App {
     }
 
     fn tell(&mut self, agents: Vec<Agent>) {
+        self.tell_while(agents, true);
+    }
+
+    fn tell_while(&mut self, agents: Vec<Agent>, is_connected: bool) {
         self.follow(Told {
             host: Some("host".into()),
-            is_connected: true,
+            is_connected,
             has_times: true,
+            terminals: Abilities {
+                restores: true,
+                owns_sizes: true,
+                owns_colors: true,
+            },
             has_queue: true,
             directory: directory(agents),
             ..Told::default()
@@ -177,6 +242,34 @@ impl App {
         self.driver.update(|window, cx| {
             screens.update(cx, |screens, cx| screens.follow_chats(chats, window, cx));
         });
+    }
+
+    /// The daemon names the terminals of a workspace.
+    fn list(&mut self, workspace: &str, terminals: &[&str]) {
+        let terminal = |id: &&str| Terminal {
+            id: (*id).into(),
+            name: (*id).into(),
+            title: None,
+            mark: None,
+        };
+        let list = List {
+            progress: Progress::Ready,
+            terminals: terminals.iter().map(terminal).collect(),
+        };
+        let (lists, workspace) = (self.asked.lists.clone(), workspace.to_owned());
+        // Nobody holds the window when a daemon tells something.
+        self.driver
+            .update(|_, cx| cx.defer(move |cx| tell(&lists, &workspace, list, cx)));
+    }
+
+    fn show(&mut self, terminal: &str, what: FromTerminal) {
+        let terminals = self.asked.terminals.clone();
+        self.driver
+            .update(|_, cx| tell(&terminals, terminal, what, cx));
+    }
+
+    fn attached(&self) -> Vec<String> {
+        self.asked.terminals.borrow().keys().cloned().collect()
     }
 
     fn open_chat(turn: Turn) -> Self {
@@ -221,6 +314,16 @@ impl App {
 
     fn is_there(&mut self, name: &Name) -> bool {
         self.driver.find(name).is_some()
+    }
+}
+
+fn tell<T>(all: &Heard<T>, id: &str, what: T, cx: &mut gpui::App) {
+    // Who hears it may stop or begin to listen.
+    let mut hear = all.borrow_mut().remove(id).expect("somebody listens");
+    all.borrow_mut().insert(id.into(), Box::new(|_, _| {}));
+    hear(what, cx);
+    if let Some(own) = all.borrow_mut().get_mut(id) {
+        *own = hear;
     }
 }
 
@@ -301,13 +404,13 @@ fn a_press_on_a_workspace_opens_the_chat_of_its_first_agent() {
     app.driver.click(&row("one"));
     assert_eq!(app.asked.take(), ["view a", "keep a b"]);
     assert!(app.is_there(&list::HEADER_TITLE));
-    assert!(app.is_there(&list::tab("b")));
+    assert!(app.is_there(&list::tab(&Subject::Agent("b".into()))));
     assert!(app.is_there(&names::CHAT_LOADING));
 
     app.load("a", Status::Ready, true);
     assert!(!app.is_there(&names::CHAT_LOADING));
 
-    app.driver.click(&list::tab("b"));
+    app.driver.click(&list::tab(&Subject::Agent("b".into())));
     assert_eq!(app.asked.take(), ["view b"]);
     app.driver.click(&row("two"));
     assert_eq!(app.asked.take(), ["view c", "keep a b c"]);
@@ -401,6 +504,78 @@ fn a_workspace_that_is_gone_closes() {
     assert!(!app.is_there(&list::HEADER_LOADING));
 }
 
+fn terminal(id: &str) -> Name {
+    list::tab(&Subject::Terminal(id.into()))
+}
+
+fn granted(id: &str) -> FromTerminal {
+    FromTerminal::Answer(from(
+        json!({ "terminalId": id, "slot": 7, "error": null, "requestId": "1" }),
+    ))
+}
+
+#[test]
+fn a_terminal_is_followed_while_its_workspace_is_open() {
+    let mut app = App::open(WIDE);
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.list("one", &["t", "u"]);
+    assert_eq!(app.asked.take(), ["view a", "keep a b"]);
+
+    app.driver.click(&terminal("t"));
+    app.driver.wait(Duration::from_millis(150));
+    let told = app.asked.take();
+    assert!(told.contains(&"view nothing".into()), "{told:?}");
+    assert!(told.contains(&"attach t".into()), "{told:?}");
+    assert!(told.contains(&"resize t Claim".into()), "{told:?}");
+    assert!(told.contains(&"colors t".into()), "{told:?}");
+    assert!(app.is_there(&names::TERMINAL_LOADING));
+    app.show("t", granted("t"));
+    assert!(!app.is_there(&names::TERMINAL_LOADING));
+
+    // It has the keyboard without a press.
+    app.driver.type_text("ls");
+    app.driver.press("enter");
+    assert_eq!(app.asked.take(), ["type t l", "type t s", "type t \r"]);
+
+    // Behind another tab it goes on.
+    app.driver.click(&terminal("u"));
+    assert_eq!(app.attached(), ["t", "u"]);
+    app.driver.click(&row("two"));
+    app.driver.wait(Duration::from_millis(150));
+    assert_eq!(app.attached(), [""; 0]);
+    app.asked.take();
+    app.driver.click(&row("one"));
+    assert_eq!(app.attached(), ["t", "u"]);
+}
+
+#[test]
+fn a_terminal_says_what_is_wrong() {
+    let mut app = App::open(WIDE);
+    app.tell(vec![]);
+    app.driver.click(&row("one"));
+    assert!(app.is_there(&names::WORKSPACE_LOADING));
+    app.list("one", &["t"]);
+    app.driver.wait(Duration::from_millis(150));
+    app.show("t", granted("t"));
+    app.tell_while(vec![], false);
+    assert!(app.is_there(&names::TERMINAL_DISCONNECTED));
+    assert_eq!(app.attached(), [""; 0]);
+    app.tell(vec![]);
+    app.driver.wait(Duration::from_millis(150));
+    assert_eq!(app.attached(), ["t"]);
+    assert!(app.is_there(&names::TERMINAL_LOADING));
+    let end = json!({ "terminalId": "t" });
+    app.show("t", granted("t"));
+    assert!(!app.is_there(&names::TERMINAL_PROBLEM));
+    app.show("t", FromTerminal::Ended(from(end)));
+    assert!(app.is_there(&names::TERMINAL_PROBLEM));
+    // The daemon does not have it any more.
+    app.list("one", &[]);
+    assert!(!app.is_there(&terminal("t")));
+    assert!(!app.is_there(&names::TERMINAL_PROBLEM));
+}
+
 #[test]
 fn a_message_goes_to_the_agent_whose_chat_is_open() {
     let mut app = App::open_chat(Turn::default());
@@ -422,12 +597,12 @@ fn a_message_goes_to_the_agent_whose_chat_is_open() {
 fn each_agent_has_a_box_of_its_own() {
     let mut app = App::open_chat(Turn::default());
     app.driver.type_text("To a");
-    app.driver.click(&list::tab("b"));
+    app.driver.click(&agent_tab("b"));
     app.load("b", Status::Ready, true);
     assert_eq!(app.written(), "");
     app.driver.type_text("To b");
     app.load("a", Status::Ready, true);
-    app.driver.click(&list::tab("a"));
+    app.driver.click(&agent_tab("a"));
     assert_eq!(app.written(), "To a");
 }
 
@@ -522,4 +697,8 @@ fn what_an_agent_asks_is_answered_in_its_chat() {
     assert_eq!(app.asked.take(), ["deny a r"]);
     app.driver.wait(Duration::from_millis(16));
     assert!(app.is_there(&chat::questions_error("r")));
+}
+
+fn agent_tab(id: &str) -> Name {
+    list::tab(&Subject::Agent(id.into()))
 }
