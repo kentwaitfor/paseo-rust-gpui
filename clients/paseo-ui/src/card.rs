@@ -14,7 +14,7 @@ use crate::floating::Side;
 use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
-use crate::loader::spinner_of;
+use crate::loader::{pulsing, spinner_of};
 use crate::names::{Name, Named};
 use crate::switch::switch;
 use crate::theme::{ActiveTheme, Theme, icon, radius};
@@ -374,14 +374,75 @@ fn beside(
         .child(control)
 }
 
-/// What the line under the title of a [`folding_row`] says.
+/// What the line under the title of a row says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hint {
     Usual(SharedString),
+    /// It is not known yet. The line has its place.
+    Pending,
     /// Something is being done.
     Busy(SharedString),
     /// What went wrong.
     Wrong(SharedString),
+}
+
+impl<T: Into<SharedString>> From<T> for Hint {
+    fn from(text: T) -> Self {
+        Self::Usual(text.into())
+    }
+}
+
+impl Hint {
+    /// `row` is the name of the row.
+    fn draw(self, row: &Name, theme: &Theme, window: &Window) -> Div {
+        let (small, colors) = (theme.font_sizes.sm, &theme.colors);
+        let (muted, wrong) = (colors.foreground_muted, colors.signals.status_danger);
+        let text = |text: SharedString, color: Color| {
+            div()
+                .named(text_name(&text))
+                .text_size(small)
+                .line_height(line(small, window))
+                .text_color(color)
+                .child(text)
+        };
+        let marked = |mark: AnyElement, text: Stateful<Div>| {
+            div()
+                .mt_1()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(div().flex_none().child(mark))
+                .child(text.min_w_0().truncate())
+        };
+        match self {
+            Self::Usual(hint) => div().mt_1().child(text(hint, muted)),
+            Self::Pending => {
+                let place = div().w(px(128.)).h_full().rounded(radius::SM);
+                let place = place.bg(colors.surface2);
+                let place = pulsing(Name::of(row.as_str(), "pending"), place);
+                let line = div().h(line(small, window)).py_0p5();
+                div().mt_1().child(line.child(place))
+            }
+            Self::Busy(hint) => {
+                let name = Name::of(row.as_str(), "busy");
+                let turning = spinner_of(name, px(14.), muted).into_any_element();
+                marked(turning, text(hint, muted))
+            }
+            Self::Wrong(hint) => {
+                let dot = div().size_2().rounded(radius::FULL).bg(wrong);
+                marked(dot.into_any_element(), text(hint, wrong))
+            }
+        }
+    }
+}
+
+/// A control in a row that can be pressed. A press there is not one on the row.
+fn apart(control: AnyElement) -> Div {
+    div()
+        .flex_none()
+        .mr_3()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(control)
 }
 
 /// A row that shows and hides others below it, and has a control of its own.
@@ -406,38 +467,9 @@ pub fn folding_row(row: Folding, sizing: Sizing, theme: &Theme, window: &Window)
         turn,
     } = row;
     let colors = &theme.colors;
-    let (base, small) = (theme.font_sizes.base, theme.font_sizes.sm);
+    let base = theme.font_sizes.base;
     let (foreground, muted) = (colors.foreground, colors.foreground_muted);
-    let wrong = colors.signals.status_danger;
-    let text = |text: SharedString, color: Color| {
-        div()
-            .named(text_name(&text))
-            .text_size(small)
-            .line_height(line(small, window))
-            .text_color(color)
-            .child(text)
-    };
-    let marked = |mark: AnyElement, text: Stateful<Div>| {
-        div()
-            .mt_1()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .child(div().flex_none().child(mark))
-            .child(text.min_w_0().truncate())
-    };
-    let hint = match hint {
-        Hint::Usual(hint) => div().mt_1().child(text(hint, muted)),
-        Hint::Busy(hint) => {
-            let name = Name::of(name.as_str(), "busy");
-            let turning = spinner_of(name, px(14.), muted).into_any_element();
-            marked(turning, text(hint, muted))
-        }
-        Hint::Wrong(hint) => {
-            let dot = div().size_2().rounded(radius::FULL).bg(wrong);
-            marked(dot.into_any_element(), text(hint, wrong))
-        }
-    };
+    let hint = hint.draw(&name, theme, window);
     let texts = div()
         .flex_1()
         .min_w_0()
@@ -451,12 +483,7 @@ pub fn folding_row(row: Folding, sizing: Sizing, theme: &Theme, window: &Window)
                 .child(title.clone()),
         )
         .child(hint);
-    // A press there is not one on the row.
-    let control = div()
-        .flex_none()
-        .mr_3()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(control);
+    let control = apart(control);
     let arrow = if nested.is_some() {
         Icon::ChevronDown
     } else {
@@ -543,8 +570,10 @@ pub fn opening_row(
 #[derive(Default)]
 pub struct Detail {
     pub label: SharedString,
-    pub hint: Option<SharedString>,
+    pub hint: Option<Hint>,
     pub icon: Option<AnyElement>,
+    /// Before the summary.
+    pub control: Option<AnyElement>,
     /// What is chosen there.
     pub summary: Option<SharedString>,
     pub summary_icon: Option<AnyElement>,
@@ -561,12 +590,13 @@ pub fn detail_row(
     theme: &Theme,
     window: &Window,
 ) -> Control {
-    let (base, small) = (theme.font_sizes.base, theme.font_sizes.sm);
+    let base = theme.font_sizes.base;
     let (foreground, muted) = (theme.colors.foreground, theme.colors.foreground_muted);
     let Detail {
         label,
         hint,
         icon,
+        control,
         summary,
         summary_icon,
         spoken,
@@ -577,18 +607,12 @@ pub fn detail_row(
     });
     let has_hint = hint.is_some();
     let label = div()
+        .named(text_name(&label))
         .text_size(base)
         .line_height(line(base, window))
         .text_color(foreground)
         .child(label);
-    let hint = hint.map(|hint| {
-        div()
-            .mt_1()
-            .text_size(small)
-            .line_height(line(small, window))
-            .text_color(muted)
-            .child(hint)
-    });
+    let hint = hint.map(|hint| hint.draw(&name, theme, window));
     let text = if has_hint {
         div().flex_1().min_w_0().mr_3()
     } else {
@@ -624,7 +648,9 @@ pub fn detail_row(
         .children(summary)
         .children(arrow);
     let row = opening_row(name, spoken, icon, open, density, theme);
-    row(vec![text.into_any_element(), end.into_any_element()])
+    let control = control.map(|control| apart(control).into_any_element());
+    let parts = [text.into_any_element()].into_iter().chain(control);
+    row(parts.chain([end.into_any_element()]).collect())
 }
 
 /// The row of a sheet for something that is on or off. Without `turn` it can't be changed now.

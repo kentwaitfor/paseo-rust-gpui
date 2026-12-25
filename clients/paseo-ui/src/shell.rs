@@ -30,6 +30,7 @@ use crate::sheet::{self, Filling, Form, Gone};
 use crate::shortcut::Keyboard;
 use crate::shortcuts;
 use crate::sidebar;
+pub use crate::sidebar::Menus;
 use crate::slide::Slide;
 use crate::startup::splash;
 use crate::storage::{Kept, Panels};
@@ -135,6 +136,7 @@ pub struct Shell {
     /// Below the header there is a row of tabs.
     has_tabs: bool,
     has_usage: bool,
+    menus: Menus,
     /// None to ask the window.
     window_buttons: Option<WindowButtons>,
     scrollers_keep_fingers: bool,
@@ -173,6 +175,8 @@ pub enum Asked {
     OpenSettings,
     /// By the key, which also leaves them.
     ToggleSettings,
+    /// The report about the app.
+    Diagnostics,
 }
 
 impl EventEmitter<Asked> for Shell {}
@@ -231,6 +235,7 @@ impl Shell {
             toasts: Toasts::of(cx),
             has_tabs: false,
             has_usage: true,
+            menus: Menus::default(),
             window_buttons: None,
             scrollers_keep_fingers: MOBILE_APP,
             intent: Intent {
@@ -395,6 +400,12 @@ impl Shell {
             self.has_usage = has_usage;
             cx.notify();
         }
+    }
+
+    /// Puts the menus into the sidebar.
+    pub fn show_menus(&mut self, menus: Menus, cx: &mut Context<Self>) {
+        self.menus = menus;
+        cx.notify();
     }
 
     /// What scrolls away with the list of workspaces: on a phone the logo, its buttons and the usage,
@@ -756,6 +767,7 @@ impl Shell {
         let content = sidebar::wide(
             layout,
             self.workspaces.clone(),
+            &self.menus,
             self.has_usage,
             Self::press_toggle(cx),
             Self::press_settings(cx.weak_entity()),
@@ -904,6 +916,7 @@ impl Shell {
             sidebar::compact(
                 layout,
                 self.workspaces.clone(),
+                &self.menus,
                 above,
                 || {
                     let close = Self::press_close(cx.weak_entity());
@@ -916,6 +929,7 @@ impl Shell {
             sidebar::wide(
                 layout,
                 self.workspaces.clone(),
+                &self.menus,
                 self.has_usage,
                 Self::press_toggle(cx),
                 Self::press_settings(cx.weak_entity()),

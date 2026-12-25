@@ -3939,6 +3939,8 @@ dependencies = [
  "gpui_platform_web",
  "jiff",
  "paseo-client",
+ "paseo-diagnostics",
+ "paseo-help-view",
  "paseo-hosts",
  "paseo-hosts-view",
  "paseo-network",
@@ -4099,12 +4101,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-diagnostics"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "regex",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-git-actions"
 version = "0.22.4-alpha.1"
 dependencies = [
  "paseo-protocol",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "paseo-help-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-ui",
 ]
 
 [[package]]
@@ -4216,10 +4235,12 @@ name = "paseo-settings-view"
 version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
+ "jiff",
  "paseo-highlight",
  "paseo-hosts",
  "paseo-settings",
  "paseo-shortcuts",
+ "paseo-text-match",
  "paseo-ui",
  "serde",
  "serde_json",
@@ -4289,6 +4310,7 @@ dependencies = [
  "gpui_platform",
  "icu_segmenter",
  "image",
+ "jiff",
  "paseo-content",
  "paseo-highlight",
  "paseo-shortcuts",

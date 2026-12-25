@@ -116,6 +116,63 @@ pub fn skill(name: &str) -> Name {
     Name::of("skill-selection-skill", name)
 }
 
+pub const PROVIDERS: Name = Name::new("host-page-providers-card");
+pub const PROVIDER_LIST: Name = Name::new("provider-list");
+pub const NO_PROVIDERS_YET: Name = Name::new("providers-skeleton");
+pub(crate) const NO_PROVIDERS: &str = "Connect to this host to see providers";
+pub const PROVIDER_PAGE: Name = Name::new("provider-detail-page");
+pub const PROVIDER_BACK: Name = Name::new("provider-detail-back");
+pub const PROVIDER_TITLE: Name = Name::new("provider-detail-title");
+pub const PROVIDER_DETAIL: Name = Name::new("provider-detail");
+pub const PROVIDER_PROBLEM: Name = Name::new("provider-error");
+/// Paseo has no name for it.
+pub const PROVIDER_ON: Name = Name::new("provider-enabled");
+pub const PROVIDER_DOCS: Name = Name::new("provider-docs");
+pub const LOOK_AGAIN: Name = Name::new("provider-refresh");
+/// Paseo has this name for both lists of models together.
+pub const MODELS_SECTION: Name = Name::new("provider-models");
+pub const MODELS: Name = Name::new("provider-discovered-models");
+pub const MODEL_SEARCH: Name = Name::new("provider-settings-search");
+/// Paseo has no name for it.
+pub const CLEAR_MODEL_SEARCH: Name = Name::new("provider-settings-search-clear");
+pub const SHOWN_BAR: Name = Name::new("provider-shown-models-bar");
+pub const RESET_SHOWN: Name = Name::new("provider-shown-models-reset");
+pub const RESET_TOAST: Name = Name::new("provider-shown-reset-toast");
+pub const UNDO_RESET: Name = Name::new("provider-shown-reset-undo");
+pub const ADD_MODEL: Name = Name::new("provider-add-model");
+pub const ADD_MODEL_SHEET: Name = Name::new("add-custom-model-sheet");
+pub const MODEL_ID: Name = Name::new("add-custom-model-input");
+// Paseo has no names for these.
+pub const MODEL_PROBLEM: Name = Name::new("add-custom-model-error");
+pub const CANCEL_MODEL: Name = Name::new("add-custom-model-cancel");
+pub const SAVE_MODEL: Name = Name::new("add-custom-model-save");
+
+pub fn provider(id: &str) -> Name {
+    Name::of("provider-row", id)
+}
+
+/// Paseo has no name for it.
+pub fn provider_switch(id: &str) -> Name {
+    Name::of("provider-switch", id)
+}
+
+pub fn shown_model(id: &str) -> Name {
+    Name::of("provider-shown-model", id)
+}
+
+/// Paseo has no name for it.
+pub fn remove_model(id: &str) -> Name {
+    Name::of("provider-remove-model", id)
+}
+
+pub(crate) fn model_label(id: &str) -> Name {
+    Name::of("provider-model-label", id)
+}
+
+pub(crate) fn model_id(id: &str) -> Name {
+    Name::of("provider-model-id", id)
+}
+
 pub const TERMINAL_HOOKS_CARD: Name = Name::new("host-page-terminal-agent-hooks-card");
 pub const TERMINAL_HOOKS: Name = Name::new("host-page-terminal-agent-hooks-switch");
 pub const PROFILES: Name = Name::new("terminal-profiles-section");

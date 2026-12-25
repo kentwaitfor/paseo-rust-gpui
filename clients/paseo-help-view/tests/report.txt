@@ -1,0 +1,34 @@
+Paseo app diagnostics
+  Collected at: 2026-12-25T18:11:12.274Z
+  App version: 0.22.4
+  Platform: web
+  Desktop app: false
+  Saved hosts: 1
+
+Host: box
+  Server ID: srv_parity
+  Status: online
+  Active connection: direct TCP
+  Last online: 2026-12-25T18:11:10.896Z
+  Last error: none
+  Agent directory: ready
+  Connection 1: direct TCP, active, probe=pending
+
+Server info
+  Server ID: srv_parity
+  Hostname: box
+  Version: 0.22.4
+  Desktop managed: no
+  Features: agentActiveTurnBehaviors, agentBackgroundWork, agentMessageQueue, agentProviderSwitching, daemonDiagnostics
+
+Host latency: box
+  Active RTT: 8ms
+
+Paseo diagnostics
+  Collected at: 2026-12-25T18:11:12.283Z
+  Server ID: srv_parity
+  Daemon version: 0.22.4
+
+Daemon log tail
+  Path: /box/daemon.log
+  No log lines found

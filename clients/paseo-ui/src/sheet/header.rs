@@ -40,6 +40,8 @@ pub(super) struct Heading {
     pub(super) title: SharedString,
     /// Below the title.
     pub(super) subtitle: Option<SharedString>,
+    /// Before the button that closes the sheet.
+    pub(super) actions: Vec<Control>,
 }
 
 /// How far a button goes beyond where the content begins or ends, because its icon is there.
@@ -69,6 +71,7 @@ pub(super) fn heading(
         has_logo,
         title,
         subtitle,
+        actions,
     } = words;
     let (hang, muted) = (hang(sizing), theme.colors.foreground_muted);
     let close = close_button(close, sizing, theme);
@@ -117,7 +120,17 @@ pub(super) fn heading(
         .children(has_logo.then(|| logo(px(20.), theme)))
         .children(back)
         .child(title)
-        .child(div().flex_none().my(hang).mr(hang).child(close));
+        .child(
+            div()
+                .flex_none()
+                .my(hang)
+                .mr(hang)
+                .flex()
+                .items_center()
+                .gap_2()
+                .children(actions)
+                .child(close),
+        );
     div()
         .flex_none()
         .border_b_1()

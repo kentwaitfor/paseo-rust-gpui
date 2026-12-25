@@ -13,6 +13,7 @@ mod files;
 mod last;
 pub mod names;
 mod provider_subagent;
+mod rewind;
 mod screens;
 mod subagents;
 mod terminal;

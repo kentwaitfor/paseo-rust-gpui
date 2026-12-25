@@ -1,6 +1,7 @@
 //! The pane of a subagent that a provider runs inside of an agent. It shows what the subagent said
 //! and did, and nobody can write to it.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::*;
@@ -79,9 +80,9 @@ impl Screens {
             window,
             move |screens, _, event, window, cx| match event {
                 ChatEvent::LoadOlder => screens.daemon.load_older_of_subagent(&own),
-                // There is no view of a file yet, and a provider's subagent asks nobody.
-                ChatEvent::OpenFile(_) | ChatEvent::Answer { .. } => {}
                 ChatEvent::Enlarge(picture) => screens.enlarge(picture.clone(), window, cx),
+                // There is no view of a file yet. The rest is only for the chats of agents.
+                ChatEvent::OpenFile(_) | ChatEvent::Answer { .. } | ChatEvent::Rewind { .. } => {}
                 ChatEvent::OpenPage(url) => cx.open_url(url),
             },
         )
@@ -108,6 +109,7 @@ impl Screens {
             waits_for_permission: false,
             approvals: Vec::new(),
             known: self.known(folder.or_else(starter)),
+            rewinds: Rc::default(),
         }
     }
 

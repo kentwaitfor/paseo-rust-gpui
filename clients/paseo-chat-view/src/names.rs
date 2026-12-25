@@ -40,6 +40,16 @@ pub fn copy_prompt(id: &str) -> Name {
     of_prompt("copy", id)
 }
 
+/// The button that goes back to before a message.
+pub fn rewind(id: &str) -> Name {
+    Name::of("rewind-menu-trigger", id)
+}
+
+pub const REWIND_MENU: Name = Name::new("rewind-menu-content");
+pub const REWIND_CONVERSATION: Name = Name::new("rewind-menu-conversation");
+pub const REWIND_FILES: Name = Name::new("rewind-menu-files");
+pub const REWIND_BOTH: Name = Name::new("rewind-menu-both");
+
 pub fn copy_turn(id: &str) -> Name {
     Name::of("turn-footer-copy", id)
 }
