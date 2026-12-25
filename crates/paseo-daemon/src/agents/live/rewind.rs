@@ -6,8 +6,8 @@
 
 use std::sync::Arc;
 
-use paseo_core::agents::Capabilities;
 use paseo_core::agents::subagents::started_by;
+use paseo_core::agents::{Capabilities, Status};
 use paseo_core::timeline::{Cut, Intent, Item, Verdict};
 use thiserror::Error;
 use uuid::Uuid;
@@ -57,6 +57,14 @@ impl Live {
         by: Option<Uuid>,
     ) -> Result<(), AgentError> {
         let _lane = self.lane.lock().await;
+        {
+            // Like Paseo, which only rewinds an agent that something else has opened. One whose
+            // provider ended by itself is still open.
+            let agent = &self.state.lock().await.agent;
+            if agent.status() == Status::Closed {
+                return Err(AgentError::UnknownAgent(agent.id.clone()));
+            }
+        }
         let handle = self.open().await?;
         if extent != Extent::Files {
             self.settle_rewind(by).await?;

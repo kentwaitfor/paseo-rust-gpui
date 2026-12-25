@@ -4,6 +4,7 @@
 //   in:  {id, command, ...}, with a command from `commands` below
 //   out: {reply: id, ok: true, result} | {reply: id, ok: false, error}
 //        {event: "message" | "asked" | "withdrawn" | "thinks" | "finished", ...}
+// If Claude Code cannot be opened, "finished" comes before the reply.
 // The end of stdin ends the conversation.
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { spawn } from "node:child_process";
@@ -127,9 +128,12 @@ const commands = {
     try {
       await conversation.initializationResult();
       if (flags) await conversation.applyFlagSettings(flags);
-    } catch (error) {
+    } catch (reason) {
       conversation.close();
-      throw new Error([describe(error), words.trim()].filter(Boolean).join("\n"));
+      // The SDK adds what the program wrote for people, which the daemon gets by itself.
+      const error = describe(reason).replace(/^(Claude Code process .*?)\. stderr: .*$/s, "$1");
+      send({ event: "finished", error, words });
+      throw new Error(error);
     }
     void passOn();
   },

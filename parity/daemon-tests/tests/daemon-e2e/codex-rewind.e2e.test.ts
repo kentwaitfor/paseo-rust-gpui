@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { CodexStandIn } from "../../support/codex-stand-in.ts";
+import { CodexStandIn, isRunning } from "../../support/codex-stand-in.ts";
 import { createDaemonTestContext, type DaemonTestContext } from "../../support/daemon-test-context.ts";
 import { type ModelEvent, OwnModel, send } from "../../support/own-model.ts";
 import { fetchTimelineItems, textsOf, userMessageIdForToken } from "../../support/rewind-helpers.ts";
@@ -196,6 +196,31 @@ describe("what else Paseo does", () => {
     expect(await said(agentId)).toEqual(["One", "RUN sleep 3", "steered"]);
     await back(agentId, "steered");
     expect(await said(agentId)).toEqual(["One"]);
+  }, 60_000);
+
+  test("an agent whose program crashed is still open, and an archived one is not", async () => {
+    const own = await createDaemonTestContext();
+    try {
+      const codex = new CodexStandIn(own.daemon.userHome);
+      const { id } = await own.client.createAgent({ provider: "codex", cwd: own.daemon.workDir, title: "Rewind" });
+      for (const text of ["One", "Two"]) {
+        await own.client.sendMessage(id, text);
+        await own.client.waitForFinish(id, TURN_TIMEOUT_MS);
+      }
+      const { pid } = codex.requests("turn/start").at(-1)!;
+      process.kill(pid, "SIGKILL");
+      await expect.poll(() => isRunning(pid)).toBe(false);
+      const target = async (text: string) => userMessageIdForToken(await fetchTimelineItems(own.client, id), text);
+      await own.client.rewindAgent(id, await target("Two"), "conversation");
+      expect(textsOf(await fetchTimelineItems(own.client, id), "user_message")).toEqual(["One"]);
+
+      await own.client.archiveAgent(id);
+      await expect(own.client.rewindAgent(id, await target("One"), "conversation")).rejects.toThrow(
+        `Unknown agent '${id}'`,
+      );
+    } finally {
+      await own.cleanup();
+    }
   }, 60_000);
 
   // Codex before 0.156 copies the whole conversation, and then takes turns off its end.

@@ -84,6 +84,22 @@ pub async fn fork(file: &Path, session: &str, last: &str) -> Result<String, Prov
     Err(ProviderError(why))
 }
 
+/// Why there is no helper.
+pub enum Unopened {
+    /// Claude Code started and ended again. With its last lines for people.
+    Ended {
+        error: String,
+        words: String,
+    },
+    Other(ProviderError),
+}
+
+impl From<ProviderError> for Unopened {
+    fn from(error: ProviderError) -> Self {
+        Self::Other(error)
+    }
+}
+
 impl Helper {
     /// Opens a conversation. `launch` is for `claude`. With the options for the SDK, and settings for Claude Code or `null`.
     pub async fn open(
@@ -91,7 +107,7 @@ impl Helper {
         launch: &Launch,
         options: &Value,
         flags: &Value,
-    ) -> Result<(Self, mpsc::UnboundedReceiver<Incoming>), ProviderError> {
+    ) -> Result<(Self, mpsc::UnboundedReceiver<Incoming>), Unopened> {
         let folder = folder().ok_or_else(|| ProviderError("Claude's helper is missing".into()))?;
         let mut command = program::command("node");
         for name in INHERITED {
@@ -108,12 +124,12 @@ impl Helper {
             ended: |end| Incoming::Ended(end.to_string()),
         };
         let started = Program::start(command, language)?;
-        let (program, incoming) = started
+        let (program, mut incoming) = started
             .ok_or_else(|| ProviderError("Claude needs Node.js, which is not installed".into()))?;
         let helper = Self(program);
         let mut environment = launch.environment.clone();
         environment.retain(|name, _| !INHERITED.contains(&name.as_str()));
-        helper
+        let opened = helper
             .ask(
                 OPEN_LIMIT,
                 "open",
@@ -124,7 +140,16 @@ impl Helper {
                     "environment": environment,
                 }),
             )
-            .await?;
+            .await;
+        if let Err(refused) = opened {
+            while let Ok(news) = incoming.try_recv() {
+                if let Incoming::Finished { error, words } = news {
+                    let error = error.unwrap_or_default();
+                    return Err(Unopened::Ended { error, words });
+                }
+            }
+            return Err(refused.into());
+        }
         Ok((helper, incoming))
     }
 
