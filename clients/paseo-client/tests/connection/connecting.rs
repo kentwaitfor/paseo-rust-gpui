@@ -294,3 +294,18 @@ fn a_closed_client_stays_closed() {
     assert_eq!(rig.settled(), [&Err(Failure::Closed)]);
     assert_eq!(rig.connection.state(), &State::Closed);
 }
+
+#[test]
+fn another_daemon_at_the_same_address_does_not_count() {
+    let mut settings = settings();
+    settings.server_id = Some("srv_other".into());
+    let mut rig = Rig::new(settings);
+    rig.connect();
+    rig.welcome(0);
+    assert!(!rig.is_connected() && rig.connection.server().is_none());
+    let reason = "Connection resolved to srv_test, expected srv_other.";
+    assert_eq!(rig.connection.last_error(), Some(reason));
+    // The right one may come back.
+    rig.advance(1500);
+    assert_eq!(rig.attempts(), 2);
+}

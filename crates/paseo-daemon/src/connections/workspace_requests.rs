@@ -521,6 +521,7 @@ async fn see(daemon: &Daemon, workspace: &str) -> Result<Vec<String>, String> {
     let here: Vec<_> = here.map(|agent| agent.id).collect();
     let seen = daemon.agents.seen(&here).await;
     seen.map_err(|error| error.to_string())?;
-    daemon.terminals.seen_in(workspace);
+    let seen = daemon.terminals.seen_in(workspace).await;
+    seen.map_err(|error| error.to_string())?;
     Ok(here)
 }
