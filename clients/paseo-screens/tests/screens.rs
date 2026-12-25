@@ -50,6 +50,10 @@ use serde_json::{Value, json};
 
 #[path = "screens/adding.rs"]
 mod adding;
+#[path = "screens/find.rs"]
+mod find;
+#[path = "screens/outline.rs"]
+mod outline;
 #[path = "screens/pictures.rs"]
 mod pictures;
 #[path = "screens/rewind.rs"]
@@ -354,6 +358,40 @@ impl Daemon for Asked {
     fn detach(&self, agent: &str) -> Answer<()> {
         self.note(format!("detach {agent}"));
         self.answer(())
+    }
+
+    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<paseo_screens::Page> {
+        self.note(format!("search {agent} from {cursor:?}: {query}"));
+        let hit = |seq| paseo_chat::find::Hit {
+            seq,
+            role: paseo_chat::find::Role::Assistant,
+            count: 1,
+        };
+        self.answer(paseo_screens::Page {
+            epoch: "epoch".into(),
+            hits: vec![hit(1), hit(9)],
+            next: None,
+        })
+    }
+
+    fn list_prompts(&self, agent: &str) -> Answer<paseo_screens::Prompts> {
+        self.note(format!("prompts of {agent}"));
+        let prompt = |seq| paseo_chat::outline::Prompt {
+            seq,
+            preview: format!("Prompt {seq}").into(),
+        };
+        self.answer(paseo_screens::Prompts {
+            epoch: "epoch".into(),
+            prompts: [prompt(1), prompt(9)].into(),
+        })
+    }
+
+    fn return_to_end(&self, agent: &str) {
+        self.note(format!("end of {agent}"));
+    }
+
+    fn jump(&self, agent: &str, to: paseo_client::chat::Place) {
+        self.note(format!("jump {agent} to {}", to.seq));
     }
 
     fn rewind(
