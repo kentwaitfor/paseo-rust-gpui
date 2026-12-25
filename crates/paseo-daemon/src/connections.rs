@@ -108,6 +108,7 @@ use crate::passwords::{Cut, Passwords};
 use crate::scripts::Scripts;
 use crate::terminals::Terminals;
 use crate::updates::Updates;
+use crate::watches::Watches;
 use crate::workspaces::Directory;
 pub use config_requests::follow_projects;
 pub use creations::Creations;
@@ -158,7 +159,8 @@ pub struct Daemon {
     pub followers: Followers,
     pub icons: Icons,
     pub installations: Installations,
-    pub code_hosts: CodeHosts,
+    pub code_hosts: Arc<CodeHosts>,
+    pub watches: Arc<Watches>,
     pub creations: Creations,
     pub diffs: Arc<LiveDiffs>,
     pub lists: Lists,

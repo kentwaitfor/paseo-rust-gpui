@@ -17,8 +17,8 @@ use paseo_core::agents::letters::{Sender, delivered, shown};
 use paseo_core::agents::mailbox::{Haste, Mail, Mailbox, Next, Now, Release, Way};
 use paseo_core::agents::news::{End, about_message};
 use paseo_core::agents::{
-    Agent, Answer, Change, Command, Outcome, Reason, Request, Session, Status, Visibility, notices,
-    patch,
+    Agent, Answer, Change, Command, Going, Outcome, Reason, Request, Session, Status, Visibility,
+    notices, patch,
 };
 use paseo_core::timeline::{Difference, Entry, Grouping, Item, Metric, ToolStatus};
 use serde_json::{Map, Value};
@@ -1086,7 +1086,10 @@ impl Live {
             let mut state = self.state.lock().await;
             let can_steer = self.can_steer();
             state.history()?;
-            let is_news = matches!(message.sender, Some(Sender::Notice(..)));
+            let is_news = matches!(
+                message.sender,
+                Some(Sender::Notice(..) | Sender::ChangeRequest(_))
+            );
             if is_news && state.agent.archived_at.is_some() {
                 // News alone does not bring an agent back.
                 return Ok(None);
@@ -1474,10 +1477,8 @@ impl Live {
     /// Stops one thing that goes on in the background.
     pub async fn stop_work(&self, id: &str, token: &str) -> Result<(), AgentError> {
         let handle = self.handle().ok_or(AgentError::NoStop)?;
-        if !self.state.lock().await.agent.may_stop(id, token) {
-            return Err(AgentError::WorkIsOver);
-        }
-        Ok(handle.stop_work(id).await?)
+        let id = self.state.lock().await.agent.may_stop(id, token);
+        Ok(handle.stop_work(id.ok_or(AgentError::WorkIsOver)?).await?)
     }
 
     /// Stops what the agent does. Messages that wait stay where they are until the next one.
@@ -1957,7 +1958,7 @@ impl State {
             && !self.moving
             && self.starting.is_none()
             && self.queue.is_empty()
-            && agent.waits_for() == 0
+            && !agent.needs_its_program()
             && !self.subagents.work()
             && agent.visibility != Visibility::Internal
     }
@@ -2244,6 +2245,13 @@ impl State {
         }
     }
 
+    /// The daemon does this for the agent now.
+    pub(super) fn has_errands(&mut self, all: Vec<Going>) {
+        if self.agent.has_errands(all) {
+            self.publish_background();
+        }
+    }
+
     /// Calls the user, unless the agent works for another one or in the background.
     fn publish_notice(&self, reason: Reason, turn: &str) {
         let shown = self.agent.visibility == Visibility::Shown && self.agent.parent().is_none();
@@ -2353,7 +2361,8 @@ impl State {
     }
 
     fn publish_background(&self) {
-        let items = self.agent.background().unwrap_or_default().to_vec();
+        let items = self.agent.background().unwrap_or_default();
+        let items = items.into_iter().cloned().collect();
         let agent = self.agent.id.clone();
         self.updates.publish(Update::Background { agent, items });
         self.publish_agent();

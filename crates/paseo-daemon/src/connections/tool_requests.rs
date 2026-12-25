@@ -19,7 +19,7 @@ use crate::agents::{AgentError, When, ambiguous};
 use crate::followers::Follow;
 
 /// The tools that work so far.
-const READY: [&str; 33] = [
+const READY: [&str; 35] = [
     "create_workspace",
     "list_workspaces",
     "inspect_workspace",
@@ -45,6 +45,8 @@ const READY: [&str; 33] = [
     "kill_terminal",
     "capture_terminal",
     "send_terminal_keys",
+    "subscribe_change_request",
+    "unsubscribe_change_request",
     "get_agent_activity",
     "set_agent_mode",
     "list_providers",
@@ -61,8 +63,10 @@ const DISPATCHED: &str = "Dispatch acknowledged. Observe completion using get_ag
 const FOLLOWS_ACTIVE: &str = "Subscribed. This agent is currently active; you will be notified when it settles, errors, needs input, or closes. Call unsubscribe_agent to stop receiving updates.";
 const FOLLOWS_IDLE: &str = "Subscribed. This agent is currently idle; you will be notified on future turns when it settles, errors, needs input, or closes while active. Call unsubscribe_agent to stop receiving updates.";
 
-/// The user follows agents in the app.
-const FOR_AGENTS: [&str; 3] = [
+/// The user follows agents and pull requests in the app.
+const FOR_AGENTS: [&str; 5] = [
+    "subscribe_change_request",
+    "unsubscribe_change_request",
     "subscribe_agent",
     "unsubscribe_agent",
     "list_agent_subscriptions",
@@ -101,6 +105,12 @@ struct Letter {
 struct Look {
     agent_id: String,
     limit: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct Request {
+    /// The address of a pull request.
+    url: String,
 }
 
 #[derive(Deserialize)]
@@ -212,6 +222,8 @@ impl Toolbox for Tools {
                 "kill_terminal" => self.kill_terminal(read(arguments)?),
                 "capture_terminal" => self.capture(read(arguments)?).await,
                 "send_terminal_keys" => self.send_keys(read(arguments)?),
+                "subscribe_change_request" => self.watch(read(arguments)?).await,
+                "unsubscribe_change_request" => self.unwatch(read(arguments)?).await,
                 "get_agent_activity" => self.activity(read(arguments)?).await,
                 "set_agent_mode" => self.set_mode(read(arguments)?).await,
                 "list_providers" => self.providers().await,
@@ -244,6 +256,25 @@ impl Tools {
 
     async fn meant(&self, id: &str) -> Result<String, String> {
         self.daemon.agents.meant(id).await
+    }
+
+    async fn watch(&self, request: Request) -> Outcome {
+        let caller = self.calling().await?;
+        let caller = caller.ok_or("subscribe_change_request requires an agent-scoped session")?;
+        let begun = self.daemon.watches.watch(&caller.id, &request.url).await?;
+        serde_json::to_value(begun).map_err(|error| error.to_string())
+    }
+
+    async fn unwatch(&self, request: Request) -> Outcome {
+        let caller = self.calling().await?;
+        let caller = caller.ok_or("unsubscribe_change_request requires an agent-scoped session")?;
+        let ended = self
+            .daemon
+            .watches
+            .unwatch(&caller.id, &request.url)
+            .await?;
+        let (url, removed) = ended;
+        Ok(json!({ "url": url, "removed": removed }))
     }
 
     async fn send(&self, letter: Letter) -> Outcome {

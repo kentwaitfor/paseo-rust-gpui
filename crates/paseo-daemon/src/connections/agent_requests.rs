@@ -11,7 +11,7 @@ use paseo_core::agents::letters::{self, Sender};
 use paseo_core::agents::mailbox::Haste;
 use paseo_core::agents::{
     Agent, Config, NoAgent, Plan, Reach, Target, ToolPolicy, ToolRef, ToolServers, Visibility,
-    title_from,
+    Watch, title_from,
 };
 use paseo_core::search::{Closeness, Search};
 use paseo_core::timeline::{End, Finder, Item, items_until, retell};
@@ -1109,8 +1109,16 @@ pub async fn stop_work(
         request_id,
         ..
     } = request;
-    let stopped = daemon.agents.stop_work(&agent_id, &item_id, &stop_token);
-    let error = stopped.await.err().map(|error| error.to_string());
+    let error = match Watch::url_in(&item_id) {
+        Some(url) => {
+            let stopped = daemon.watches.stop(&agent_id, url, &stop_token);
+            stopped.await.err()
+        }
+        None => {
+            let stopped = daemon.agents.stop_work(&agent_id, &item_id, &stop_token);
+            stopped.await.err().map(|error| error.to_string())
+        }
+    };
     SessionOutboundMessage::AgentBackgroundWorkStopResponse(Box::new(
         AgentBackgroundWorkStopResponseMessage {
             r#type: Default::default(),

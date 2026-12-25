@@ -33,7 +33,7 @@ use serde_json::{Map, Value, json};
 use crate::updates::{News, Notice, Stream};
 
 /// What goes on in the background, for a client.
-pub fn background(items: &[Going]) -> Vec<AgentBackgroundWorkItem> {
+pub fn background<'a>(items: impl IntoIterator<Item = &'a Going>) -> Vec<AgentBackgroundWorkItem> {
     let item = |Going { work, since, stop }: &Going| AgentBackgroundWorkItem {
         id: work.id.clone(),
         kind: work.kind.clone(),
@@ -43,7 +43,7 @@ pub fn background(items: &[Going]) -> Vec<AgentBackgroundWorkItem> {
         can_stop: work.can_stop.then_some(true),
         stop_token: stop.clone(),
     };
-    items.iter().map(item).collect()
+    items.into_iter().map(item).collect()
 }
 
 pub fn agent(agent: &Agent) -> AgentSnapshotPayload {

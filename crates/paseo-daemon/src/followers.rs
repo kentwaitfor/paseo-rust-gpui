@@ -258,9 +258,6 @@ impl Desk {
             Update::Agent(agent) => self.see(agent),
             Update::Removed { agent, .. } => drop(self.sights.agents.remove(agent)),
             Update::Stream(stream) => self.read(stream),
-            Update::Background { agent, .. } => {
-                self.follows.happened(&self.sights, agent, Event::Changed);
-            }
             Update::Queue { agent, senders } => {
                 if let Some(seen) = self.sights.agents.get_mut(agent) {
                     seen.waiting.clone_from(senders);
@@ -311,6 +308,8 @@ impl Desk {
         };
         let fails = agent.status() == Status::Error && seen.agent.status() != Status::Error;
         let expected = seen.agent.next_turn() && !agent.next_turn();
+        let goes_on = |agent: &Agent| agent.background().is_some_and(|all| !all.is_empty());
+        let rests = goes_on(&seen.agent) && !goes_on(agent);
         let alone = seen.agent.parent().is_some() && seen.agent.parent() != agent.parent();
         seen.agent.clone_from(agent);
         let running = seen.running;
@@ -329,7 +328,7 @@ impl Desk {
                 answer,
                 next_turn: false,
             })
-        } else if expected {
+        } else if expected || rests {
             Event::Changed
         } else {
             return;
@@ -480,7 +479,7 @@ mod tests {
     use std::sync::Mutex;
 
     use futures_util::FutureExt;
-    use paseo_core::agents::{Plan, Session};
+    use paseo_core::agents::{Plan, Session, Watch};
     use paseo_core::timeline::ToolCall;
     use serde_json::json;
 
@@ -667,6 +666,27 @@ mod tests {
         assert_eq!(counts.last(), Some(&("a".into(), 0)), "{counts:?}");
         assert!(counts.contains(&("a".into(), 1)), "{counts:?}");
         assert!(scene.storage.subscriptions.all().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_agent_is_done_when_its_work_in_the_background_is() {
+        let (a, mut b) = (agent("a"), agent("b"));
+        let scene = Scene::new(&[&a, &b]).await;
+        scene.follow("a", "b").await;
+        let watch = Watch {
+            url: "https://github.com/a/b/pull/1".into(),
+            description: "a/b #1".into(),
+            since: "then".into(),
+            token: "secret".into(),
+        };
+        assert!(b.has_errands(vec![watch.into()]));
+        scene.turn(&mut b, "1", asked());
+        assert_eq!(scene.letters().await, []);
+        assert!(b.has_errands(vec![]));
+        scene.updates.publish(Update::Agent(Box::new(b)));
+        let letters = scene.letters().await;
+        assert_eq!(letters.len(), 1, "{letters:?}");
+        assert!(letters[0].1.text.contains("1 done"));
     }
 
     #[tokio::test]

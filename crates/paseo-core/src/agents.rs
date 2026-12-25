@@ -30,7 +30,7 @@ use serde_json::{Map, Value};
 
 use crate::timeline::Metric;
 
-pub use background::{Going, Work};
+pub use background::{Going, Watch, Work};
 pub use catalog::{About, Catalog, Command, CommandKind, Earlier, Model, OwnModel, Thinking};
 pub use change::{Change, patch};
 pub use family::parent_in;
@@ -274,6 +274,7 @@ pub struct Agent {
     next_turn: bool,
     last_turn: Option<String>,
     background: Option<Vec<Going>>,
+    errands: Vec<Going>,
     awaited: usize,
     /// The title in [`Session::metadata`] before the provider put its own there. Not saved.
     title_before: Option<Value>,
@@ -354,6 +355,7 @@ impl Agent {
             next_turn: false,
             last_turn: None,
             background: None,
+            errands: vec![],
             awaited: 0,
             title_before: None,
             subagents_work_since: None,
