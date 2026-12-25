@@ -173,6 +173,7 @@ impl App {
                 workspaces: Workspaces::new([project("repo")], ["one", "two"].map(workspace)),
                 agents_progress: Progress::Ready,
                 workspaces_progress: Progress::Ready,
+                ..Shown::default()
             },
             ..Told::default()
         };

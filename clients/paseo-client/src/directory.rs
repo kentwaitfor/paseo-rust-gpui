@@ -5,6 +5,7 @@
 //! until then, also without a connection.
 
 mod agents;
+mod choices;
 mod kept;
 mod place;
 mod refresh;
@@ -12,6 +13,7 @@ mod turn;
 mod workspaces;
 
 pub use agents::{Agent, Agents, Placement};
+pub use choices::{Choice, Done, Notice, Tone, Wanted};
 pub use kept::KeptAgent;
 pub(crate) use turn::TurnNews;
 pub use turn::{OpenTurn, StopId, Turn};
@@ -19,6 +21,7 @@ pub use workspaces::{Intent, IntentId, Workspaces};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use paseo_protocol::{
     AgentSnapshotPayload, AgentUpdateMessagePayload, FetchAgentsRequestMessage,
@@ -38,6 +41,7 @@ use crate::cache::{Content, DirectoryNews, KeptDirectory, Kind};
 use crate::connection::{Connection, Effect, QuestionId, State, SubscriptionId};
 use crate::questions::{Failure, Question};
 use crate::time::Moment;
+use choices::Choices;
 use place::{Place, advance};
 use refresh::{AgentsRefresh, WorkspacesRefresh};
 use workspaces::Change;
@@ -62,6 +66,8 @@ pub struct Shown {
     pub workspaces: Workspaces,
     pub agents_progress: Progress,
     pub workspaces_progress: Progress,
+    /// What the user chose for the agents, before they say so themselves.
+    pub wanted: Wanted,
 }
 
 /// Keeps the directory of one daemon up to date over its connection, for as long as it is wanted.
@@ -82,6 +88,7 @@ pub struct Directory {
     had_agents: bool,
     had_workspaces: bool,
     stops: u64,
+    choices: Choices,
     /// It waits for what was kept on the disk. Nothing is asked for before.
     awaits_kept: bool,
     early: Option<Early>,
@@ -167,7 +174,42 @@ impl Directory {
 
     /// Whether anything is different since the last call.
     pub fn take_changed(&mut self) -> bool {
-        std::mem::take(&mut self.has_changed)
+        let has_changed = std::mem::take(&mut self.has_changed);
+        if has_changed && self.choices.follow(&self.shown.agents) {
+            self.shown.wanted = self.choices.wanted();
+        }
+        has_changed
+    }
+
+    /// Chooses something for an agent, and shows it before the daemon agrees.
+    pub fn choose(
+        &mut self,
+        now: Moment,
+        connection: &mut Connection,
+        agent: &str,
+        choice: Choice,
+        done: Done,
+    ) {
+        let agents = &self.shown.agents;
+        self.choices
+            .choose(now, connection, agents, agent, choice, done);
+        self.show_choices();
+    }
+
+    fn show_choices(&mut self) {
+        self.shown.wanted = self.choices.wanted();
+        self.has_changed = true;
+    }
+
+    /// When [`Self::tick`] has something to do.
+    pub fn wake_at(&self) -> Option<Duration> {
+        self.choices.wake_at()
+    }
+
+    pub fn tick(&mut self, now: Moment) {
+        if self.choices.tick(now) {
+            self.show_choices();
+        }
     }
 
     /// Whether an agent or its workspace is archived, as far as that is known.
@@ -428,6 +470,14 @@ impl Directory {
             }
             _ => {}
         }
+        let effect = match effect {
+            Effect::Answer(id, answer) if self.choices.is_asked(id) => {
+                self.choices.answered(now, connection, id, answer);
+                self.show_choices();
+                return None;
+            }
+            effect => effect,
+        };
         if let Some(early) = &mut self.early {
             match &effect {
                 Effect::Snapshot(id, _) | Effect::Refused(id, _) if early.events.contains(id) => {}

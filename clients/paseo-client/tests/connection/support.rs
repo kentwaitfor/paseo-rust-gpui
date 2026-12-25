@@ -320,8 +320,12 @@ impl Rig {
             let pong = self.coming.iter().map(|(due, _)| *due).min();
             let wake = self.connection.wake_at();
             let lists = self.lists.wake_at();
+            let directory = self.directory.wake_at();
             let chats = self.chats.wake_at();
-            let next = [wake, lists, chats, pong].into_iter().flatten().min();
+            let next = [wake, lists, directory, chats, pong]
+                .into_iter()
+                .flatten()
+                .min();
             let Some(next) = next.filter(|next| *next <= end) else {
                 break;
             };
@@ -334,6 +338,8 @@ impl Rig {
                 self.does(Connection::tick);
             } else if lists == Some(next) {
                 self.does_with_lists(|lists, connection, now| lists.tick(now, connection));
+            } else if directory == Some(next) {
+                self.directory.tick(self.now);
             } else {
                 self.chats.tick(self.now);
             }

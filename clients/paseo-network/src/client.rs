@@ -30,6 +30,7 @@ use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::network::{Network, Report, Reports, Socket};
 use crate::prompts::refused;
+use crate::providers::Held;
 use crate::shelf::{Answer, Kept};
 
 /// How many bytes may wait in the socket before a file has to.
@@ -44,6 +45,7 @@ pub struct Client {
     status: watch::Receiver<Status>,
     directory: watch::Receiver<directory::Shown>,
     chats: watch::Receiver<chats::Shown>,
+    pub(crate) held: Arc<Held>,
 }
 
 /// How the connection is right now.
@@ -368,8 +370,14 @@ impl Client {
     }
 
     fn with_directory(&self, act: impl FnOnce(&mut Directory) + Send + 'static) {
-        let act: DirectoryWork = Box::new(move |directory, _, _| act(directory));
-        let _ = self.orders.send(Order::WithDirectory(act));
+        self.with_directory_connected(move |directory, _, _| act(directory));
+    }
+
+    pub(crate) fn with_directory_connected(
+        &self,
+        act: impl FnOnce(&mut Directory, &mut Connection, Moment) + Send + 'static,
+    ) {
+        let _ = self.orders.send(Order::WithDirectory(Box::new(act)));
     }
 
     fn with_chats(&self, act: impl FnOnce(&mut Chats, &mut Around<'_>) + Send + 'static) {
@@ -767,6 +775,7 @@ impl<N: Network> Driver<N> {
             status: watched,
             directory,
             chats,
+            held: Arc::default(),
         };
         (client, driver)
     }
@@ -781,7 +790,8 @@ impl<N: Network> Driver<N> {
     async fn run(mut self) {
         while self.connection.state() != &State::Closed {
             let (own, lists) = (self.connection.wake_at(), self.lists.wake_at());
-            let wake = [own, lists, self.chats.wake_at()]
+            let directory = self.directory.wake_at();
+            let wake = [own, lists, directory, self.chats.wake_at()]
                 .into_iter()
                 .flatten()
                 .min();
@@ -821,6 +831,8 @@ impl<N: Network> Driver<N> {
                         self.connection.tick(now);
                     } else if wake == lists {
                         self.lists.tick(now, &mut self.connection);
+                    } else if wake == directory {
+                        self.directory.tick(now);
                     } else {
                         self.chats.tick(now);
                     }

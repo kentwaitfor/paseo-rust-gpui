@@ -10,18 +10,20 @@ use std::time::Duration;
 use paseo_client::chat::{Content, Picture};
 use paseo_client::chats::{self, Activity, OpenChat};
 use paseo_client::connection::State;
-use paseo_client::directory::{self, Intent, Placement, Progress};
+use paseo_client::directory::{self, Choice, Intent, Placement, Progress};
 use paseo_client::hello::{ClientId, Introduction, Password};
 use paseo_client::prompts::Draft;
 use paseo_client::synced::{Shown, Status, WorkspaceArchive};
 use paseo_client::upload::File;
 use paseo_client::{Failure, Settings};
 use paseo_network::{
-    Client, Event, Followed, FollowedChats, News, Queue, Shelf, Shows, Subscription, Synced,
+    Client, Event, Followed, FollowedChats, News, Providers, Queue, Shelf, Shows, Subscription,
+    Synced,
 };
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentStatus, ArchiveWorkspaceRequest, CreateTerminalRequest,
-    FetchWorkspacesRequestMessage, OpenProjectRequest, SendAgentMessageRequest,
+    ActiveTurnBehavior, AgentSnapshotPayload, AgentStatus, ArchiveWorkspaceRequest,
+    CreateTerminalRequest, FetchWorkspacesRequestMessage, OpenProjectRequest,
+    ProviderSnapshotEntry, ProviderSnapshotEntryStatus, SendAgentMessageRequest,
     SessionOutboundMessage, SubscribeTerminalRequest, WSClientType, WorkspaceUpdateMessagePayload,
 };
 use paseo_terminal::attachment::{self, Attachment, TerminalId};
@@ -595,6 +597,74 @@ async fn prompts_go_now_or_later() {
     assert!(gone.is_none_or(|open| said(&open).is_empty()));
 
     drop((queue, viewer, client));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+/// Waits until this provider is ready.
+async fn ready(providers: &mut Providers, id: &str) -> ProviderSnapshotEntry {
+    let ready = async {
+        loop {
+            let catalog = providers.changed().await.expect("an open client").unwrap();
+            let own = catalog.iter().find(|entry| entry.provider == id);
+            if let Some(own) = own.filter(|own| own.status == ProviderSnapshotEntryStatus::Ready) {
+                return own.clone();
+            }
+        }
+    };
+    let ready = tokio::time::timeout(PATIENCE, ready).await;
+    ready.expect("a provider that is ready")
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn an_agent_gets_another_model_and_mode() {
+    let daemon = Daemon::start(None).await;
+    let client = daemon.client("chooser", None);
+    let mut directory = client.directory();
+    client.connect().await.unwrap();
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-choices-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let workspace = open_project(&client, &folder).await;
+    create_agent(&client, &workspace, "mock", &folder).await;
+    looks(&mut directory, |shown| shown.agents.iter().count() == 1).await;
+    let shown = directory.shown();
+    let agent = shown.agents.iter().next().unwrap().said.id.clone();
+
+    let own = ready(&mut client.providers(folder.to_str()), "mock").await;
+    let modes: Vec<_> = own.modes.iter().flatten().map(|mode| &*mode.id).collect();
+    assert_eq!(modes, ["load-test", "approval-test"]);
+    let models = own.models.unwrap();
+    let slow = models.iter().find(|model| model.id == "ten-second-stream");
+    let levels = slow.and_then(|model| model.thinking_options.as_ref());
+    assert!(levels.unwrap().iter().any(|level| level.id == "high"));
+    // The catalog for another folder is the same, so only its name comes.
+    let again = ready(&mut client.providers(None), "mock").await;
+    assert_eq!(again.models.as_ref(), Some(&models));
+
+    // One after the other, but all of them show at once.
+    let choose = |choice| client.choose(&agent, choice);
+    let chosen = tokio::join!(
+        choose(Choice::Model("ten-second-stream".into())),
+        choose(Choice::Mode("approval-test".into())),
+        choose(Choice::Thinking("high".into())),
+    );
+    assert_eq!(chosen, (Ok(None), Ok(None), Ok(None)));
+    let has_all = |agent: &AgentSnapshotPayload| {
+        agent.model.as_deref() == Some("ten-second-stream")
+            && agent.current_mode_id.as_deref() == Some("approval-test")
+            && agent.thinking_option_id == Some(Some("high".into()))
+    };
+    let shown = directory.shown();
+    let said = &shown.agents.get(&agent).unwrap().said;
+    assert!(has_all(&shown.wanted.of(said)));
+    looks(&mut directory, |shown| {
+        has_all(&shown.agents.get(&agent).unwrap().said)
+    })
+    .await;
+
+    drop(client);
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
 }

@@ -6,6 +6,7 @@
 mod client;
 mod network;
 mod prompts;
+mod providers;
 mod shelf;
 #[cfg(not(target_family = "wasm"))]
 mod sqlite;
@@ -22,4 +23,5 @@ pub use client::{
     Synced, Viewer,
 };
 pub use prompts::{Delivered, Missed, Queue, Shows, Undelivered};
+pub use providers::Providers;
 pub use shelf::{Kept, Shelf, StoreError};
