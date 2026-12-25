@@ -4,6 +4,7 @@
 
 pub mod access;
 pub mod agents;
+pub mod asking;
 pub mod copies;
 pub mod files;
 pub mod git;
