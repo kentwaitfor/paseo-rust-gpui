@@ -1,8 +1,12 @@
 //! The app for macOS, Linux, iOS and browsers.
 
+mod adding;
 mod daemon;
+mod host_config;
 mod hosts;
 mod profiles;
+mod project_config;
+mod settings;
 mod storage;
 
 use gpui::prelude::*;
@@ -13,7 +17,6 @@ use paseo_ui::device::Device;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::{self, Shell};
 use paseo_ui::shortcut::Keyboard;
-use paseo_ui::theme::Preference;
 
 fn main() {
     #[cfg(target_family = "wasm")]
@@ -35,14 +38,17 @@ fn main() {
             pointer: pointer(),
             storage: storage.clone(),
         };
-        shell::init(Preference::default(), device, cx);
+        let choices = settings::load(&storage, cx);
+        shell::init(choices.read(cx).preference(), device, cx);
+        choices.update(cx, |choices, cx| choices.set_fonts(cx));
         paseo_screens::init(cx);
         let options = window_options(cx);
         cx.open_window(options, move |window, cx| {
             #[cfg(target_os = "ios")]
             status_bar(window);
             let shell = cx.new(|cx| Shell::new(window, cx));
-            daemon::connect(&shell, &storage, window, cx);
+            let settings = settings::follow(&shell, choices, window, cx);
+            daemon::connect(&shell, settings, &storage, window, cx);
             shell
         })
         .detach_and_log_err(cx);

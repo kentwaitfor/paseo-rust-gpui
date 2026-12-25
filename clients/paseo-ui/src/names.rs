@@ -73,6 +73,7 @@ pub const SIDEBAR_WORKSPACES: Name = Name::new("sidebar-workspaces-section-heade
 pub const SIDEBAR_FOOTER: Name = Name::new("sidebar-footer");
 pub const SIDEBAR_FOOTER_LINE: Name = Name::new("sidebar-footer-bottom-line");
 pub const SIDEBAR_USAGE: Name = Name::new("sidebar-usage");
+pub const SIDEBAR_USAGE_ICON: Name = Name::new("sidebar-usage-icon");
 pub const SIDEBAR_ADD_PROJECT: Name = Name::new("sidebar-add-project");
 pub const SIDEBAR_HOSTS: Name = Name::new("sidebar-hosts-trigger");
 pub const SIDEBAR_SCHEDULES: Name = Name::new("sidebar-schedules");

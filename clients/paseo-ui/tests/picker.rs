@@ -232,6 +232,28 @@ fn the_keyboard_searches_and_picks_and_then_goes_back() {
 }
 
 #[test]
+fn nothing_is_picked_before_another_search_is_done() {
+    let mut person = Person::new(&["Plan", "Edits"], 300., |picker| {
+        picker.search("Search...", Finds::Elsewhere)
+    })
+    .open();
+    let picker = person.picker.clone();
+    let search = |person: &mut Person, is_searching| {
+        person.driver.update(|_, cx| {
+            picker.update(cx, |picker, cx| picker.set_searching(is_searching, cx));
+        });
+    };
+    search(&mut person, true);
+    person.driver.type_text("none of them");
+    assert!(person.option(0).is_some() && person.option(1).is_some());
+    person.driver.press("enter");
+    assert!(person.is_open());
+    search(&mut person, false);
+    person.driver.press("enter");
+    assert_eq!(person.picked(), [0]);
+}
+
+#[test]
 fn a_list_without_a_search_has_the_keyboard_itself() {
     let mut person = Person::new(&["Low", "High"], 300., |picker| picker).open();
     assert!(person.driver.has_focus(&PICKER));

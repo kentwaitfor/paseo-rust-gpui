@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 use paseo_core::agents::{Agent, Reason, Visibility, patch};
+use paseo_core::git::Urgency;
 use paseo_core::workspaces::Workspace;
 use paseo_protocol::{
     ArchiveWorkspaceRequest, ArchiveWorkspaceResponseMessage,
@@ -32,6 +33,7 @@ use super::clearing::{self, Lost, Stopped};
 use super::lanes::{Cancel, Ended};
 use super::outbox::Outbox;
 use super::sessions::Session;
+use crate::adapters::git;
 use crate::agents::now;
 use crate::workspaces::Cleared;
 
@@ -189,7 +191,8 @@ pub fn put_away(
                 return Ended::Away(Put::Blocked(warnings));
             }
         }
-        put_away_now(&daemon_, &id_, force, &by, &cancel)
+        let work = Box::pin(put_away_now(&daemon_, &id_, force, &by, &cancel));
+        git::with_urgency(Urgency::High, work)
             .await
             .unwrap_or_else(|error| Ended::Failed(error.to_string()))
     })

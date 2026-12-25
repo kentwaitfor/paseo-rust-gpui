@@ -16,12 +16,16 @@ pub struct Choice<T> {
     pub icon: Option<Icon>,
     /// Its icon says nothing new, and is small and muted.
     pub has_quiet_icon: bool,
+    /// Its icon is muted, and as large as others.
+    pub has_muted_icon: bool,
     /// Nobody sees it, but a search finds it as well as the label.
     pub id: Option<SharedString>,
     /// Nobody sees it, and a search finds it like the description.
     pub also_found_by: Option<SharedString>,
     /// It stays above the others, behind a line.
     pub is_pinned: bool,
+    /// It has a check mark, also if it is not what is picked now.
+    pub is_checked: bool,
 }
 
 impl<T> Choice<T> {
@@ -32,9 +36,11 @@ impl<T> Choice<T> {
             description: None,
             icon: None,
             has_quiet_icon: false,
+            has_muted_icon: false,
             id: None,
             also_found_by: None,
             is_pinned: false,
+            is_checked: false,
         }
     }
 
@@ -57,6 +63,12 @@ impl<T> Choice<T> {
     }
 
     #[must_use]
+    pub fn muted_icon(mut self, icon: Icon) -> Self {
+        self.has_muted_icon = true;
+        self.icon(icon)
+    }
+
+    #[must_use]
     pub fn id(mut self, id: impl Into<SharedString>) -> Self {
         self.id = Some(id.into());
         self
@@ -71,6 +83,12 @@ impl<T> Choice<T> {
     #[must_use]
     pub fn pinned(mut self) -> Self {
         self.is_pinned = true;
+        self
+    }
+
+    #[must_use]
+    pub const fn checked(mut self, is_checked: bool) -> Self {
+        self.is_checked = is_checked;
         self
     }
 
@@ -94,6 +112,8 @@ pub enum Finds {
     BestFirst,
     /// Only labels that contain the text, and they keep their order. Paseo does this for modes.
     InOrder,
+    /// Whoever hears of [`Searched`](super::Searched) searches, and shows other choices then.
+    Elsewhere,
 }
 
 impl Finds {
@@ -105,6 +125,7 @@ impl Finds {
         }
         let choices = choices.iter().enumerate();
         match self {
+            Self::Elsewhere => choices.map(|(index, _)| index).collect(),
             Self::InOrder => {
                 let search = search.to_lowercase();
                 let fits = |choice: &Choice<T>| choice.label.to_lowercase().contains(&search);
