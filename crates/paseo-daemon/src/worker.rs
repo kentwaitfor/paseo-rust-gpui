@@ -10,6 +10,7 @@ use axum::serve::{ListenerExt, TapIo};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::signal::unix::{SignalKind, signal};
 
+use crate::adapters::agent_hooks::AgentHooks;
 use crate::adapters::catalog_file::CatalogFile;
 use crate::adapters::equipped::{self, Door};
 use crate::adapters::lock_file::Endpoints;
@@ -119,8 +120,13 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         reports,
         Arc::clone(&updates),
     );
+    let agent_hooks = AgentHooks::new(&config.user_home, |name| std::env::var(name).ok());
+    agent_hooks
+        .follow(|| config.settings.wants_agent_hooks())
+        .await;
     let daemon = Arc::new(Daemon {
         terminals: terminals.await,
+        agent_hooks,
         scripts: Scripts::new(Arc::clone(&updates)),
         agents,
         followers,

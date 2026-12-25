@@ -49,7 +49,7 @@ pub fn setup(config: &Value) -> Vec<String> {
 }
 
 /// JavaScript writes 1.0 as 1.
-fn whole_numbers(value: &mut Value) {
+pub fn whole_numbers(value: &mut Value) {
     match value {
         Value::Number(number) => {
             let whole = number.as_f64().filter(|_| number.is_f64());

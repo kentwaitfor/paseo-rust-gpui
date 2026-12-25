@@ -6,6 +6,7 @@ use paseo_protocol::SessionInboundMessage as Request;
 use serde_json::{Map, Value, json};
 
 use super::*;
+use crate::adapters::agent_hooks::AgentHooks;
 use crate::adapters::files::TestFolder;
 use crate::adapters::mock::Mock;
 use crate::adapters::storage::Storage;
@@ -77,6 +78,7 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         diffs: Arc::default(),
         lists: Lists::default(),
         terminals,
+        agent_hooks: AgentHooks::new(&folder.0, |_| None),
         scripts: Scripts::new(Arc::clone(&updates)),
         updates,
         screens: Screens::default(),
