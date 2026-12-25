@@ -38,7 +38,6 @@ use paseo_workspaces_view::{
 };
 
 use crate::adding::Projects;
-use crate::archiving::Archives;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
@@ -51,6 +50,7 @@ use crate::sidebar_view;
 use crate::subagents::Subagents;
 use crate::terminal::TerminalPane;
 use crate::terminals::{Making, copy_id};
+use crate::workspace_archives::Archives;
 use crate::{last, names, waiting};
 
 type Clock = Rc<dyn Fn(&App) -> Zoned>;
