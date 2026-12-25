@@ -26,3 +26,8 @@ mod shrink;
 pub mod storage;
 pub mod suggest;
 pub mod uploads;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "following Git and files needs it next")
+)]
+pub mod watching;
