@@ -243,7 +243,7 @@ fn workspace_id(agent: &Agent) -> Option<&str> {
 }
 
 /// The original starts agents with a name that says nothing.
-fn own_title(title: &str) -> Option<String> {
+pub(crate) fn own_title(title: &str) -> Option<String> {
     let title = title.trim();
     let says_nothing = title.is_empty() || title.to_lowercase() == "new agent";
     (!says_nothing).then(|| title.into())
@@ -277,34 +277,11 @@ pub fn tab_widths(room: f32, titles: &[f32]) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
-    use paseo_client::directory::{Placement, Turn};
     use serde_json::{Value, json};
 
     use super::*;
     use crate::key::HostId;
-
-    fn agent(id: &str, workspace: &str, minute: u32, more: &Value) -> Agent {
-        let time = format!("2026-01-01T00:{minute:02}:00.000Z");
-        let mut said = json!({
-            "id": id, "provider": "mock", "cwd": "/", "workspaceId": workspace, "model": null,
-            "createdAt": time, "updatedAt": time, "lastUserMessageAt": null, "status": "idle",
-            "capabilities": {
-                "supportsStreaming": true, "supportsSessionPersistence": true,
-                "supportsDynamicModes": true, "supportsMcpServers": true,
-                "supportsReasoningStream": true, "supportsToolInvocations": true,
-            },
-            "currentModeId": null, "availableModes": [], "pendingPermissions": [],
-            "persistence": null, "title": null, "labels": {},
-        });
-        let more = more.as_object().unwrap().clone();
-        said.as_object_mut().unwrap().extend(more);
-        Agent {
-            said: serde_json::from_value(said).unwrap(),
-            placement: Placement::Unsaid,
-            turn: Turn::default(),
-            stopping: None,
-        }
-    }
+    use crate::testing::agent;
 
     fn own(ids: &[&str]) -> Vec<Subject> {
         let agent = |id: &&str| Subject::Agent((*id).into());

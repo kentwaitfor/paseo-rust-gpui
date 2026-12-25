@@ -19,6 +19,7 @@ pub mod hello;
 mod liveness;
 pub mod prompts;
 pub mod questions;
+pub mod subagents;
 pub mod synced;
 pub mod terminals;
 pub mod time;
