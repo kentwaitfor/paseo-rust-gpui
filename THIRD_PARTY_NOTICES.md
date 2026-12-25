@@ -35,11 +35,14 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-screen/src/screen.rs`, `palette.rs`, `save.rs`, `input_modes.rs` and `text.rs` | Written in Rust after the terminals of Paseo's daemon and its protocol package |
 | `crates/paseo-screen/tests/original.json` | What the terminal of the published `@getpaseo/server` package did with random output, recorded for tests |
 | `crates/paseo-terminals` | Written in Rust after the terminals of Paseo's server |
+| `crates/paseo-daemon/src/terminals.rs`, `crates/paseo-daemon/src/terminals`, `crates/paseo-daemon/src/connections/terminal_streams.rs`, `crates/paseo-daemon/src/connections/terminal_streams` | Written in Rust after the way Paseo's server shows terminals to its clients |
 | `crates/paseo-terminals/src/zsh` | The scripts that make zsh tell about its commands, copied without changes from Paseo's server |
 | `clients/paseo-client/src`, `clients/paseo-network/src` | Written in Rust after Paseo's client library and the parts of its app that keep projects, workspaces and agents and make the rows of a chat, with their texts |
 | `clients/paseo-client/tests` | Written in Rust after Paseo's tests of its client library. `original.jsonl` and `original-lists.jsonl` record what the published `@getpaseo/client` package did, and `original-directory.jsonl`, `original-chat.jsonl` and `original-following.jsonl` what the app did |
 | `clients/paseo-chat/src` | Written in Rust after the part of Paseo's app that decides which rows a chat shows, with its texts |
 | `clients/paseo-chat/tests/original-shown.jsonl` | What Paseo's app showed of 60 random chats, recorded from its source |
+| `clients/paseo-content/src` | Written in Rust after the way Paseo's app reads markdown |
+| `clients/paseo-content/tests/original-markdown.json` | What Paseo's reader of markdown made of the samples there and of random texts, recorded for tests |
 | `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen and sidebar |
 | `clients/paseo-ui/assets`, except its `fonts` and `icons` folders | Paseo's logo, copied from its app without changes to the shapes |
 | `clients/paseo-ui/tests/original-themes.json` | The colors and sizes that Paseo's app computes, recorded from its source |
@@ -277,6 +280,16 @@ after them.
 
 `crates/paseo-highlight/src/languages/astro.rs` was written in Rust after Paseo's version of `@fazelstudio/codemirror-lang-astro`
 0.2.0, Copyright (c) 2026 Zulfazli (Fazelllyyy). It is available under the MIT License, with the same text as above.
+
+## md4c and react-native-enriched-markdown
+
+`clients/paseo-content/src/markdown/parser` was written in Rust after the reader of markdown in Paseo's version of
+react-native-enriched-markdown, which contains a changed md4c. Both are available under the MIT License, with the same
+text as above.
+
+- md4c, <https://github.com/mity/md4c>, Copyright (c) 2016-2026 Martin Mitáš
+- react-native-enriched-markdown, <https://github.com/software-mansion/enriched-markdown>, Copyright (c) 2025
+  Software Mansion
 
 ## Packages in the plugin for OpenCode
 

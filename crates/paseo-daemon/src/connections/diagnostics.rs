@@ -78,17 +78,18 @@ fn section(title: &str, entries: Entries) -> String {
     title.to_owned() + &lines.collect::<String>()
 }
 
-/// Of the connection that asks. The daemon does not watch repositories, forges or terminals yet.
+/// Of the connection that asks. The daemon does not watch repositories or forges yet.
 fn observations(outbox: &Outbox) -> Entries {
     let (subscriptions, kinds) = outbox.followed();
+    let (lists, shown) = outbox.followed_terminals();
     vec![
         ("Registrations", subscriptions.to_string()),
         ("Source registrations", subscriptions.to_string()),
         ("Producer listeners", kinds.to_string()),
         ("Git observations", "0".into()),
         ("Forge observations", "0".into()),
-        ("Terminal directories", "0".into()),
-        ("Terminal output", "0".into()),
+        ("Terminal directories", lists.to_string()),
+        ("Terminal output", shown.to_string()),
     ]
 }
 

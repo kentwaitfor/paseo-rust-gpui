@@ -8,7 +8,7 @@ use paseo_terminals::{
     Attention, CannotStart, Environment, Exit, Host, Id, News, Reported, Request, Start, Starter,
     Working,
 };
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::timeout;
 
 const LONG: Duration = Duration::from_secs(10);
@@ -49,16 +49,21 @@ fn running(id: &str, script: &str) -> Request {
 
 impl Terminals {
     fn new() -> Self {
-        let (host, news) = Host::new(Starter {
+        Self::started_by(Starter {
             program: env!("CARGO_BIN_EXE_paseo-terminal-starter").into(),
             arguments: vec![],
-        });
+        })
+    }
+
+    fn started_by(starter: Starter) -> Self {
+        let (listener, news) = unbounded_channel();
+        let host = Host::new(starter, move |news| drop(listener.send(news)));
         Self { host, news }
     }
 
     async fn open(request: Request) -> (Self, Id) {
         let terminals = Self::new();
-        let opened = terminals.host.open(request).await.unwrap();
+        let (opened, _) = terminals.host.open(request).await.unwrap();
         (terminals, opened.id)
     }
 
@@ -266,7 +271,7 @@ async fn a_program_that_fails_at_once_still_had_a_terminal() {
         command: Some(("false".into(), vec![])),
         ..request("a")
     };
-    let opened = terminals.host.open(failing).await.unwrap();
+    let (opened, _) = terminals.host.open(failing).await.unwrap();
     assert!(
         matches!(terminals.news.recv().await, Some(News::Opened { terminal, .. }) if terminal == opened)
     );
@@ -344,7 +349,7 @@ async fn terminals_are_numbered_by_folder() {
             cwd: cwd.into(),
             ..request(id)
         };
-        terminals.host.open(request).await.unwrap().name
+        terminals.host.open(request).await.unwrap().0.name
     };
     assert_eq!(name("a", "/tmp").await, "Terminal 1");
     assert_eq!(name("b", "/tmp").await, "Terminal 2");
@@ -355,7 +360,7 @@ async fn terminals_are_numbered_by_folder() {
         name: Some("Mine".into()),
         ..request("e")
     };
-    assert_eq!(terminals.host.open(named).await.unwrap().name, "Mine");
+    assert_eq!(terminals.host.open(named).await.unwrap().0.name, "Mine");
 }
 
 #[tokio::test]
@@ -391,7 +396,6 @@ async fn a_program_that_does_not_end_is_ended_by_force() {
 /// The daemon may run under `nohup`.
 #[tokio::test]
 async fn a_program_hears_the_signals_that_the_daemon_ignores() {
-    let mut terminals = Terminals::new();
     let starter = Starter {
         program: "/bin/sh".into(),
         arguments: [
@@ -402,12 +406,13 @@ async fn a_program_hears_the_signals_that_the_daemon_ignores() {
         .map(Into::into)
         .into(),
     };
-    (terminals.host, terminals.news) = Host::new(starter);
+    let mut terminals = Terminals::started_by(starter);
     let id = terminals
         .host
         .open(running("a", "echo ready; sleep 60"))
         .await
         .unwrap()
+        .0
         .id;
     terminals.shows(&id, "ready").await;
     terminals.host.end(&id, LONG, LONG).await;

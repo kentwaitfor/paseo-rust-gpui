@@ -10,7 +10,7 @@ use gpui::{
 const MARGIN: Pixels = px(8.);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Side {
+pub enum Side {
     Top,
     Bottom,
     Left,

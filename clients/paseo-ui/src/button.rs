@@ -12,7 +12,7 @@ use crate::theme::{Theme, icon, radius};
 
 /// Where a button is, which decides its size and shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Place {
+pub enum Place {
     /// At the top of a region.
     Header,
     /// In the row at the bottom of the sidebar.
@@ -37,17 +37,17 @@ impl Place {
         }
     }
 
-    pub(crate) fn size(self, sizing: Sizing) -> Pixels {
+    pub fn size(self, sizing: Sizing) -> Pixels {
         self.sizes(sizing).0
     }
 
-    pub(crate) fn glyph(self, sizing: Sizing) -> Pixels {
+    pub fn glyph(self, sizing: Sizing) -> Pixels {
         self.sizes(sizing).1
     }
 }
 
 /// A button and its icon, whose `color` turns into the foreground's under a mouse.
-pub(crate) fn icon_button(
+pub fn icon_button(
     (name, label): (Name, &'static str),
     drawing: Icon,
     color: Color,
@@ -78,11 +78,7 @@ pub(crate) fn icon_button(
 }
 
 /// A button in a header, for something that is not an icon of Lucide.
-pub(crate) fn header_button(
-    named: (Name, &'static str),
-    sizing: Sizing,
-    theme: &Theme,
-) -> Stateful<Div> {
+pub fn header_button(named: (Name, &'static str), sizing: Sizing, theme: &Theme) -> Stateful<Div> {
     frame(named, Place::Header, Place::Header.size(sizing), theme)
 }
 

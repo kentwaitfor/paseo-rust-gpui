@@ -21,8 +21,8 @@ const RUST = /^(Cargo\.(toml|lock)|rust-toolchain\.toml|\.cargo\/.*|crates\/.*)$
 const EVERY_CRATE = /^(Cargo\.(toml|lock)|rust-toolchain\.toml|\.cargo\/.*|parity\/captures\/.*)$/;
 /** A change to the checks themselves runs all of them. */
 const CHECKS = /^(scripts\/.*|\.github\/(workflows|actions)\/.*)$/;
-/** The clients have a workspace of their own, and share only the protocol crate with the daemon. */
-const CLIENTS = /^(clients\/.*|crates\/paseo-protocol\/.*|rust-toolchain\.toml|\.cargo\/.*)$/;
+/** The clients have a workspace of their own, and share only these crates with the daemon. */
+const CLIENTS = /^(clients\/.*|crates\/paseo-(protocol|screen)\/.*|rust-toolchain\.toml|\.cargo\/.*)$/;
 const WEB = "wasm32-unknown-unknown";
 const PARITY = /^parity\/(src|captures)\/|^parity\/[^/]+\.json$/;
 

@@ -22,6 +22,14 @@ pub trait Engine {
     fn cursor(&self) -> Cursor;
     fn modes(&self) -> Modes;
 
+    /// How many lines were ever lost at the top of the screen that was in use then: because its
+    /// history was full or erased, or it got smaller. Whoever remembers a line by its number has to
+    /// subtract what was lost since. A reset and a switch to the other screen do not count.
+    fn lost_lines(&self) -> u64;
+
+    /// How often a program reset the terminal, which leaves nothing of what was there.
+    fn resets(&self) -> u64;
+
     /// The style of the text that comes next.
     fn pen(&self) -> Style;
 
@@ -96,6 +104,8 @@ pub struct Modes {
     pub wraparound: bool,
     pub mouse_tracking: Option<MouseTracking>,
     pub mouse_encoding: MouseEncoding,
+    /// Mode 2026: a program writes a whole picture, and what is shown changes only at its end.
+    pub synchronized: bool,
 }
 
 /// Which movements of the mouse a program hears about.

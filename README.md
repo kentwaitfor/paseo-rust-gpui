@@ -17,6 +17,7 @@ Early. There is nothing to install or use yet. So far the repository holds:
 | `crates/paseo-highlight` | Which part of code is what, and its colors, for the daemon and the clients. Languages are still being added |
 | `crates/paseo-protocol` | The messages between Paseo's clients and daemon, as Rust types |
 | `clients/paseo-client` | The rules for a client's connection to a daemon, without any network or interface |
+| `clients/paseo-content` | What the clients show of markdown, without drawing it. Nothing uses it yet |
 | `clients/paseo-network` | The same connection over real WebSockets, on Mac, Linux, iOS and in the browser |
 | `clients/paseo-ui` | The interface, drawn with GPUI: themes, names for elements, screens, and a driver for its tests |
 | `clients/paseo-app` | The app for Mac, Linux, iOS and the browser |

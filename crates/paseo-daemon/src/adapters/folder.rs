@@ -34,7 +34,7 @@ pub enum FolderError {
 }
 
 /// An error in the words that clients know.
-fn said(error: &io::Error, call: &str, path: &Path) -> String {
+pub fn said(error: &io::Error, call: &str, path: &Path) -> String {
     let (code, words) = match error
         .raw_os_error()
         .map(rustix::io::Errno::from_raw_os_error)
@@ -43,6 +43,8 @@ fn said(error: &io::Error, call: &str, path: &Path) -> String {
         Some(rustix::io::Errno::NOTDIR) => ("ENOTDIR", "not a directory"),
         Some(rustix::io::Errno::ACCESS) => ("EACCES", "permission denied"),
         Some(rustix::io::Errno::PERM) => ("EPERM", "operation not permitted"),
+        Some(rustix::io::Errno::NAMETOOLONG) => ("ENAMETOOLONG", "name too long"),
+        Some(rustix::io::Errno::NOTEMPTY) => ("ENOTEMPTY", "directory not empty"),
         Some(rustix::io::Errno::LOOP) => ("ELOOP", "too many symbolic links encountered"),
         _ => return error.to_string(),
     };

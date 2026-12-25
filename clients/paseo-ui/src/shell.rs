@@ -4,13 +4,14 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, Div, FocusHandle, IntoElement, KeyBinding,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollEvent,
-    ScrollSource, Subscription, Task, TouchEvent, TouchId, TouchPhase, Window, actions, canvas,
-    div, point, px,
+    AnyElement, AnyView, App, Bounds, Context, CursorStyle, Div, FocusHandle, IntoElement,
+    KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
+    ScrollEvent, ScrollSource, Subscription, Task, TouchEvent, TouchId, TouchPhase, Window,
+    actions, canvas, div, point, px,
 };
 
 use crate::control::Press;
+use crate::device::Device;
 use crate::floating::Side;
 use crate::font;
 use crate::layout::{
@@ -23,15 +24,18 @@ use crate::shortcut::Keyboard;
 use crate::sidebar::{self, moves_window};
 use crate::slide::Slide;
 use crate::startup::splash;
+use crate::storage::{Kept, Panels};
 use crate::swipe::{self, Step, Swipe};
 use crate::theme::{self, ActiveTheme, Preference};
 
 actions!(shell, [ToggleSidebar, FocusNext, FocusPrevious]);
 
 /// Sets up what every window needs.
-pub fn init(preference: Preference, keyboard: Keyboard, pointer: Pointer, cx: &mut App) {
+pub fn init(preference: Preference, device: Device, cx: &mut App) {
+    let keyboard = device.keyboard;
     cx.set_global(keyboard);
-    cx.set_global(pointer);
+    cx.set_global(device.pointer);
+    cx.set_global(Kept(device.storage));
     font::init(cx);
     theme::init(preference, cx);
     let toggle = |keys| KeyBinding::new(keys, ToggleSidebar, None);
@@ -54,11 +58,24 @@ const HIGHLIGHT_DELAY: Duration = Duration::from_millis(100);
 /// Paseo's app for phones and tablets differs from its web app in a few places.
 const MOBILE_APP: bool = cfg!(target_os = "ios");
 
+/// What fills the main area.
+#[derive(Clone)]
+pub struct Screen {
+    /// Beside the button that opens the sidebar, and as high as the line at the top.
+    pub header: Option<AnyView>,
+    /// Everything below that line.
+    pub body: AnyView,
+}
+
 /// The root of every window. The screens come into it.
 pub struct Shell {
     started: bool,
+    screen: Option<Screen>,
+    workspaces: Option<AnyView>,
     window_buttons_at_left: bool,
     intent: Intent,
+    /// As they were last kept.
+    panels: Panels,
     slide: Slide,
     /// When `slide` was last looked at.
     looked_at: Duration,
@@ -92,14 +109,20 @@ impl Shell {
         let opened = cx.background_executor().now();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        // Paseo's app for tablets starts without the sidebar.
+        let panels = Panels::read(&*Kept::of(cx), !MOBILE_APP);
         Self {
             started: false,
+            screen: None,
+            workspaces: None,
             window_buttons_at_left: cfg!(target_os = "macos"),
             intent: Intent {
-                sidebar_open: !MOBILE_APP,
+                sidebar_open: panels.sidebar_open,
+                sidebar_width: panels.sidebar_width,
                 touch: Pointer::of(cx).is_finger(),
                 ..Intent::default()
             },
+            panels,
             slide: Slide::OUT,
             looked_at: Duration::ZERO,
             swipe: None,
@@ -139,12 +162,26 @@ impl Shell {
         cx.notify();
     }
 
+    /// Fills the main area, in place of what was there.
+    pub fn show(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        self.screen = Some(screen);
+        cx.notify();
+    }
+
+    /// Puts the list of workspaces below its title in the sidebar. It scrolls by itself, and on a
+    /// phone it leaves room at its end for [`covered_end_of_list`].
+    pub fn list_workspaces(&mut self, list: AnyView, cx: &mut Context<Self>) {
+        self.workspaces = Some(list);
+        cx.notify();
+    }
+
     pub fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
         if viewport(window).is_compact() {
             let open = self.intent.overlay != Overlay::Sidebar;
             self.cover(open, cx);
         } else {
             self.intent.sidebar_open = !self.intent.sidebar_open;
+            self.keep_panels(cx);
             cx.notify();
         }
     }
@@ -290,7 +327,22 @@ impl Shell {
 
     fn release_edge(&mut self, cx: &mut Context<Self>) {
         self.resize = None;
+        self.keep_panels(cx);
         cx.notify();
+    }
+
+    fn keep_panels(&mut self, cx: &App) {
+        let Intent {
+            sidebar_open,
+            sidebar_width,
+            ..
+        } = self.intent;
+        let kept = (self.panels.sidebar_open, self.panels.sidebar_width);
+        if kept != (sidebar_open, sidebar_width) {
+            self.panels.sidebar_open = sidebar_open;
+            self.panels.sidebar_width = sidebar_width;
+            self.panels.write(&*Kept::of(cx));
+        }
     }
 
     fn hover_edge(&mut self, hovered: &bool, _: &mut Window, cx: &mut Context<Self>) {
@@ -317,7 +369,12 @@ impl Shell {
     }
 
     fn docked_sidebar(&self, layout: &Layout, cx: &Context<Self>) -> impl IntoElement {
-        let content = sidebar::wide(layout, Self::press_toggle(cx), cx.theme());
+        let content = sidebar::wide(
+            layout,
+            self.workspaces.clone(),
+            Self::press_toggle(cx),
+            cx.theme(),
+        );
         div()
             .named(names::SIDEBAR)
             .relative()
@@ -448,9 +505,21 @@ impl Shell {
             } else {
                 0.
             };
-            sidebar::compact(layout, above, !self.intent.touch, close(), theme)
+            sidebar::compact(
+                layout,
+                self.workspaces.clone(),
+                above,
+                !self.intent.touch,
+                close(),
+                theme,
+            )
         } else {
-            sidebar::wide(layout, Self::press_toggle(cx), theme)
+            sidebar::wide(
+                layout,
+                self.workspaces.clone(),
+                Self::press_toggle(cx),
+                theme,
+            )
         };
         div()
             .absolute()
@@ -514,8 +583,15 @@ impl Shell {
             .h_full()
             .flex()
             .items_center()
+            .gap_2()
             .border_b_1()
-            .children(toggle);
+            .children(toggle)
+            .children(
+                self.screen
+                    .as_ref()
+                    .and_then(|screen| screen.header.clone())
+                    .map(|header| div().flex_1().min_w_0().h_full().child(header)),
+            );
         div().child(
             moves_window(div())
                 .named(names::HEADER)
@@ -565,6 +641,16 @@ fn end_momentum(window: &mut Window, cx: &mut App) {
             ..TouchEvent::default()
         };
         window.dispatch_event(PlatformInput::Touch(finger), cx);
+    }
+}
+
+/// How much of the end of the list of workspaces lies below the buttons that float over it.
+pub fn covered_end_of_list(window: &Window) -> Pixels {
+    let viewport = viewport(window);
+    if viewport.is_compact() {
+        px(sidebar::FLOATING_BAR_HEIGHT + viewport.safe_area.bottom)
+    } else {
+        px(0.)
     }
 }
 
@@ -623,7 +709,16 @@ impl Render for Shell {
                         .flex_1()
                         .min_w_0()
                         .h_full()
-                        .child(self.header(&layout, cx)),
+                        .flex()
+                        .flex_col()
+                        .child(self.header(&layout, cx))
+                        .children(self.screen.as_ref().map(|screen| {
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_hidden()
+                                .child(screen.body.clone())
+                        })),
                 ),
         )
         .when(covering, |root| {

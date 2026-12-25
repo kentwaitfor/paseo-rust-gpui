@@ -2,11 +2,13 @@
 
 use std::time::Duration;
 
-use gpui::{Bounds, Pixels, Size, point, px, size};
+use gpui::prelude::*;
+use gpui::{Bounds, Context, Pixels, Size, Window, div, point, px, size};
+use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
-use paseo_ui::names::{self, Name, STARTUP_SPLASH};
+use paseo_ui::names::{self, Name, Named, STARTUP_SPLASH};
 use paseo_ui::pointer::Pointer;
-use paseo_ui::shell::Shell;
+use paseo_ui::shell::{Screen, Shell, covered_end_of_list};
 use paseo_ui::theme::{ActiveTheme, Preference, Scheme, ThemeName, prefer};
 
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -418,7 +420,11 @@ fn a_finger_leaves_the_sidebar_beside_the_main_area_alone() {
 
 #[test]
 fn a_touch_screen_needs_no_button_to_close_the_sidebar() {
-    let mut driver = Driver::open_with(Pointer::Finger, PHONE, Preference::Auto, |window, cx| {
+    let device = Device {
+        pointer: Pointer::Finger,
+        ..Device::forgetful()
+    };
+    let mut driver = Driver::open_on(device, PHONE, Preference::Auto, |window, cx| {
         let mut shell = Shell::new(window, cx);
         shell.leave_room_for_window_buttons(false, cx);
         shell.start(cx);
@@ -433,4 +439,86 @@ fn a_touch_screen_needs_no_button_to_close_the_sidebar() {
         &mut driver,
         &[(names::SIDEBAR_TOP_CAPSULE, [286., 8., 88., 48.])],
     );
+}
+
+/// Something as large as its place.
+struct Filling(Name);
+
+impl Render for Filling {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().named(self.0.clone()).size_full()
+    }
+}
+
+const BODY: Name = Name::new("body");
+const TITLE: Name = Name::new("title");
+const LIST: Name = Name::new("list");
+
+fn filled(size: Size<Pixels>) -> Driver {
+    Driver::open(size, Preference::Auto, |window, cx| {
+        let mut shell = Shell::new(window, cx);
+        shell.leave_room_for_window_buttons(false, cx);
+        let screen = Screen {
+            header: Some(cx.new(|_| Filling(TITLE)).into()),
+            body: cx.new(|_| Filling(BODY)).into(),
+        };
+        shell.show(screen, cx);
+        shell.list_workspaces(cx.new(|_| Filling(LIST)).into(), cx);
+        shell.start(cx);
+        shell
+    })
+}
+
+#[test]
+fn the_screen_and_the_list_of_workspaces_get_the_rest_of_the_window() {
+    let mut wide = filled(DESKTOP);
+    assert_places(
+        &mut wide,
+        &[
+            (BODY, [320., 36., 880., 764.]),
+            (TITLE, [332., 0., 856., 35.]),
+        ],
+    );
+    let title = wide.find(&names::SIDEBAR_WORKSPACES).unwrap();
+    let footer = wide.find(&names::SIDEBAR_FOOTER).unwrap();
+    let list = wide.find(&LIST).unwrap();
+    assert_eq!((list.top(), list.bottom()), (title.bottom(), footer.top()));
+    assert_eq!(wide.update(|window, _| covered_end_of_list(window)), px(0.));
+
+    let mut phone = filled(PHONE);
+    assert_places(
+        &mut phone,
+        &[(BODY, [0., 64., 390., 780.]), (TITLE, [64., 8., 314., 55.])],
+    );
+    phone.click(&names::MENU_BUTTON);
+    phone.wait(ARRIVED);
+    assert_places(&mut phone, &[(LIST, [0., 144., 390., 700.])]);
+    let covered = phone.update(|window, _| covered_end_of_list(window));
+    let bar = phone.find(&names::SIDEBAR_FLOATING_BAR).unwrap();
+    assert_eq!(covered, bar.size.height);
+}
+
+#[test]
+fn the_next_start_has_the_sidebar_as_it_was() {
+    let device = Device::forgetful();
+    let start = || {
+        Driver::open_on(device.clone(), DESKTOP, Preference::Auto, |window, cx| {
+            let mut shell = Shell::new(window, cx);
+            shell.start(cx);
+            shell
+        })
+    };
+    let mut first = start();
+    first.drag(&names::SIDEBAR_RESIZE_HANDLE, 57);
+    let left = first.find(&names::SIDEBAR).unwrap();
+    assert_eq!(left.size.width, px(370.));
+    let mut second = start();
+    assert_eq!(second.find(&names::SIDEBAR), Some(left));
+    second.press(if cfg!(target_os = "macos") {
+        "cmd-b"
+    } else {
+        "ctrl-b"
+    });
+    let mut third = start();
+    assert_eq!(third.find(&names::SIDEBAR), None);
 }

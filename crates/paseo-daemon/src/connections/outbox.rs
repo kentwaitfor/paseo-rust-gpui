@@ -26,16 +26,20 @@ mod conversations;
 mod creations;
 mod host;
 mod notices;
+mod terminals;
 mod workspaces;
 
 pub use agents::WantedAgents;
+pub use terminals::{NoSlot, TerminalFilter, WantedTerminals};
 
 /// Messages a slow client may be behind. After that it is cut off, and reads the conversation
 /// again when it comes back, so that it cannot fill the daemon's memory.
 const LIMIT: usize = 4096;
 
 pub enum Outgoing {
-    Text(Waiting),
+    Text(Waiting<String>),
+    /// What a terminal shows.
+    Frame(Waiting<Vec<u8>>),
     Update(Arc<Update>),
     /// Bytes, and whom to tell when they are out.
     Bytes(Vec<u8>, oneshot::Sender<()>),
@@ -44,18 +48,18 @@ pub enum Outgoing {
 }
 
 /// A message that waits for its turn. It counts as waiting until this is dropped.
-pub struct Waiting {
-    text: String,
+pub struct Waiting<T> {
+    what: T,
     size: usize,
     all: Arc<AtomicUsize>,
 }
 
-impl Waiting {
+impl<T: AsRef<[u8]> + Default> Waiting<T> {
     /// `None` if too much waits already.
-    fn new(text: String, all: &Arc<AtomicUsize>) -> Option<Self> {
-        let size = text.len();
+    fn new(what: T, all: &Arc<AtomicUsize>) -> Option<Self> {
+        let size = what.as_ref().len();
         let one = Self {
-            text,
+            what,
             size,
             all: Arc::clone(all),
         };
@@ -63,13 +67,13 @@ impl Waiting {
         (before + size <= wire::LARGEST).then_some(one)
     }
 
-    /// Leaves the message without its text. It still counts.
-    pub fn take(&mut self) -> String {
-        std::mem::take(&mut self.text)
+    /// Leaves the message empty. It still counts.
+    pub fn take(&mut self) -> T {
+        std::mem::take(&mut self.what)
     }
 }
 
-impl Drop for Waiting {
+impl<T> Drop for Waiting<T> {
     fn drop(&mut self) {
         self.all.fetch_sub(self.size, Ordering::Relaxed);
     }
@@ -108,6 +112,10 @@ struct Wanted {
     clients: Vec<(String, bool)>,
     /// Dropped when the client wants no more news of a file.
     files: Vec<(String, oneshot::Sender<()>)>,
+    /// Lists of terminals.
+    terminals: Vec<WantedTerminals>,
+    /// The terminals that the client shows.
+    shown: terminals::Shown,
 }
 
 pub struct Inbox {
@@ -237,6 +245,8 @@ impl Outbox {
             wanted.creations.len(),
             wanted.clients.len(),
             wanted.files.len(),
+            wanted.terminals.len(),
+            wanted.shown.count(),
         ];
         let used = kinds.iter().filter(|count| **count > 0);
         (kinds.iter().sum(), used.count())
@@ -261,6 +271,8 @@ impl Outbox {
         wanted.clients.retain(|(id, _)| id != subscription);
         wanted.timelines.retain(|(id, _)| id != subscription);
         wanted.files.retain(|(id, _)| id != subscription);
+        wanted.terminals.retain(|one| one.id != subscription);
+        wanted.shown.leave(|one| one.subscription == subscription);
         wanted
             .workspaces
             .retain(|wanted| wanted.subscription != subscription);
@@ -298,6 +310,7 @@ impl Outbox {
             Update::Settings => self.settings(daemon),
             Update::Providers(offer) => self.providers(offer),
             Update::Mark(_) => Vec::new(),
+            Update::Terminals { cwd } => self.terminals(cwd, daemon).await,
             Update::Password => self.password(daemon),
             Update::Retired(retired) => self.retired(retired, daemon).await,
             Update::Clients => self.client_list(daemon),

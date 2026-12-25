@@ -1,9 +1,11 @@
 //! The app for macOS, Linux, iOS and browsers.
 
 mod daemon;
+mod storage;
 
 use gpui::prelude::*;
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px, size};
+use paseo_ui::device::Device;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::{self, Shell};
 use paseo_ui::shortcut::Keyboard;
@@ -23,7 +25,12 @@ fn main() {
     let _guard = runtime.enter();
 
     application().run(|cx| {
-        shell::init(Preference::default(), keyboard(), pointer(), cx);
+        let device = Device {
+            keyboard: keyboard(),
+            pointer: pointer(),
+            storage: storage::storage(),
+        };
+        shell::init(Preference::default(), device, cx);
         let options = window_options(cx);
         cx.open_window(options, |window, cx| {
             #[cfg(target_os = "ios")]

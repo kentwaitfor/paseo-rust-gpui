@@ -24,7 +24,7 @@ use crate::adapters::storage::digest;
 use crate::adapters::uploads::{Content, Words};
 use crate::agents::{AgentError, Agents, When, modernize};
 use crate::updates::{Update, Updates};
-use crate::workspaces::{Directory, OpenError};
+use crate::workspaces::{Directory, OpenError, resolved};
 
 pub struct Creations {
     folder: PathBuf,
@@ -473,7 +473,7 @@ impl Run<'_, '_> {
             let in_new_folder = workspace.project_id.is_none() && plan.cwd.trim().is_empty();
             plan.cwd = match in_new_folder {
                 true => folder.to_owned(),
-                false => self.makers.workspaces.absolute(&plan.cwd),
+                false => resolved(Path::new(&plan.cwd)),
             };
             if !Path::new(&plan.cwd).starts_with(folder) {
                 return Err(StepError::Outside);
@@ -511,7 +511,8 @@ impl Run<'_, '_> {
                 background: Some(plan.visibility == Visibility::Background),
                 ..Wishes::default()
             };
-            let made = self.makers.workspaces.create(&plan.cwd, wishes).await;
+            let folder = resolved(Path::new(&plan.cwd));
+            let made = self.makers.workspaces.create(&folder, wishes).await;
             let workspace = made.map_err(StepError::of_an_agent)?.workspace;
             plan.cwd.clone_from(&workspace.cwd);
             plan.workspace_id = Some(workspace.workspace_id.clone());

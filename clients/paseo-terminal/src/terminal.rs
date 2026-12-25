@@ -115,6 +115,7 @@ impl<E: Engine> Terminal<E> {
     pub fn write(&mut self, output: &[u8], now: Duration) {
         let (modes, cursor) = (self.engine.modes(), self.engine.cursor());
         let (history, forgotten) = (self.engine.history(), self.engine.forgotten());
+        let resets = self.engine.resets();
         self.tracker.feed(output);
         self.engine.write(output);
         let after = self.engine.modes();
@@ -124,7 +125,12 @@ impl<E: Engine> Terminal<E> {
         } else {
             self.selection.forget(forgotten);
         }
-        if after.full_screen != modes.full_screen {
+        let was_reset = self.engine.resets() != resets;
+        if was_reset {
+            self.selection.clear();
+            self.scroll = Scroll::default();
+            self.normal_row = 0;
+        } else if after.full_screen != modes.full_screen {
             let row = if after.full_screen {
                 self.normal_row = self.scroll.row();
                 self.engine.history()
@@ -136,8 +142,8 @@ impl<E: Engine> Terminal<E> {
         if history > 0 && self.engine.history() == 0 && !after.full_screen {
             self.scroll.let_go();
         }
-        let scrolled = forgotten > 0 || self.engine.history() != history;
-        if scrolled && self.scroll.follow(forgotten, self.extent()) {
+        let scrolled = was_reset || forgotten > 0 || self.engine.history() != history;
+        if scrolled && self.scroll.follow(history, forgotten, self.extent()) {
             self.scrollbar.scrolled(now);
         }
         let moved = self.engine.cursor();
@@ -157,7 +163,7 @@ impl<E: Engine> Terminal<E> {
         self.scroll = Scroll::default();
         self.normal_row = 0;
         self.engine.write(b"\x1bc");
-        self.scroll.follow(0, self.extent());
+        self.scroll.follow(0, 0, self.extent());
         self.blinking.show(now);
     }
 

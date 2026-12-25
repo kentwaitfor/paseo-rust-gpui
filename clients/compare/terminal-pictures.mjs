@@ -13,6 +13,7 @@ const require = createRequire(new URL("../../parity/package.json", import.meta.u
 const { chromium } = require("playwright");
 const themes = JSON.parse(readFileSync(new URL("../paseo-ui/tests/original-themes.json", import.meta.url)));
 const E = "\x1b[";
+const HIDE = `${E}?25l`;
 const FONT = "Liberation Mono";
 
 const styles = ["", "1", "2", "3", "7", "8", "9", "53", "1;3", "2;7", "9;53"];
@@ -34,9 +35,9 @@ const screens = {
 };
 const cursors = { bar: "abc\r\ndef", block: `${E}2 qabc\r\ndef${E}2D`, line: `${E}4 qabc\r\ndef${E}2D`, wide: `${E}2 q中文${E}4D`, away: `${E}2 qabc${E}2D` };
 const pictures = [
-  ...Object.entries(screens).map(([name, text]) => ({ name, text, cols: 64, rows: 24, hidden: true })),
+  ...Object.entries(screens).map(([name, text]) => ({ name, text: HIDE + text, cols: 64, rows: 24 })),
   ...Object.entries(cursors).map(([name, text]) => ({ name: `cursor-${name}`, text, cols: 12, rows: 3, focused: name !== "away" })),
-  { name: "selection", text: screens.styles.replaceAll("over", "─█中"), cols: 64, rows: 24, hidden: true, selection: [4, 1, 64 * 17 + 30], focused: true },
+  { name: "selection", text: HIDE + screens.styles.replaceAll("over", "─█中"), cols: 64, rows: 24, selection: [4, 1, 64 * 17 + 30], focused: true },
 ];
 
 mkdirSync(folder, { recursive: true });
@@ -77,15 +78,14 @@ try {
   await browser.close();
 }
 
-/** Runs in the page: draws one screen and tells what is in its cells. */
-async function draw({ text, cols, rows, colors, font, fontSize, hidden, focused, selection }) {
+/** Runs in the page: draws one screen and tells how big it is. */
+async function draw({ text, cols, rows, colors, font, fontSize, focused, selection }) {
   globalThis.terminal?.dispose();
   const options = { cursorBlink: false, cursorStyle: "bar", fontFamily: font, fontSize, lineHeight: 1, minimumContrastRatio: 1, rescaleOverlappingGlyphs: true, theme: colors, scrollback: 0, allowProposedApi: true };
   const terminal = (globalThis.terminal = new Terminal({ cols, rows, ...options }));
   terminal.open(document.getElementById("at"));
   terminal.loadAddon(new UnicodeGraphemesAddon.UnicodeGraphemesAddon());
   terminal.loadAddon(new WebglAddon.WebglAddon({ preserveDrawingBuffer: true }));
-  if (hidden) terminal.write("\x1b[?25l");
   await new Promise((done) => terminal.write(text, done));
   if (focused === undefined || focused) terminal.focus();
   else {
@@ -96,28 +96,8 @@ async function draw({ text, cols, rows, colors, font, fontSize, hidden, focused,
   await new Promise((done) => setTimeout(done, 250));
   const core = terminal._core;
   const { device } = core._renderService.dimensions;
-  const color = (is, value) => (is === "rgb" ? { rgb: value } : is === "palette" ? { palette: value } : null);
-  const kind = (cell, side) => (cell[`is${side}RGB`]() ? "rgb" : cell[`is${side}Palette`]() ? "palette" : "default");
-  const lines = [];
-  for (let y = 0; y < rows; y++) {
-    const line = core.buffer.lines.get(y);
-    const cells = [];
-    for (let x = 0; x < cols; x++) {
-      const cell = line.loadCell(x, new core._renderService._renderer.value._workCell.constructor());
-      cells.push({
-        text: cell.getChars(), width: cell.getWidth(),
-        fg: color(kind(cell, "Fg"), cell.getFgColor()), bg: color(kind(cell, "Bg"), cell.getBgColor()),
-        line: cell.isUnderline() ? cell.extended.underlineStyle || 1 : 0,
-        lineColor: cell.isUnderline() && !cell.isUnderlineColorDefault() ? color(cell.isUnderlineColorRGB() ? "rgb" : "palette", cell.getUnderlineColor()) : null,
-        flags: ["Bold", "Dim", "Italic", "Inverse", "Invisible", "Strikethrough", "Overline"].filter((name) => cell[`is${name}`]()),
-      });
-    }
-    lines.push(cells);
-  }
-  const { cursorX, cursorY } = terminal.buffer.active;
-  const shape = core.coreService.decPrivateModes.cursorStyle ?? null;
   const scale = devicePixelRatio;
-  return { lines, cursor: hidden ? null : { x: cursorX, y: cursorY, shape }, cell: [device.cell.width, device.cell.height], width: (cols * device.cell.width) / scale, height: (rows * device.cell.height) / scale };
+  return { cell: [device.cell.width, device.cell.height], width: (cols * device.cell.width) / scale, height: (rows * device.cell.height) / scale };
 }
 
 /** Runs in the page: compares two pictures. */

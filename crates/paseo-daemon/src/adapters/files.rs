@@ -56,6 +56,12 @@ pub fn same_folder(a: &str, b: &str) -> bool {
     a == b || real(a) == real(b)
 }
 
+/// A path with every link followed, or the path itself if it is gone.
+pub fn real_path(path: &str) -> String {
+    let real = fs::canonicalize(path);
+    real.map_or_else(|_| path.into(), |real| real.to_string_lossy().into_owned())
+}
+
 /// Whether two paths are the same entry on disk, such as two spellings that differ in case.
 pub fn same_file(a: &Path, b: &Path) -> bool {
     let entry = |path| fs::symlink_metadata(path).map(|found| (found.dev(), found.ino()));

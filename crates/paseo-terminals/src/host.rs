@@ -7,7 +7,6 @@ use std::time::{Duration, SystemTime};
 
 use paseo_screen::{Palette, Size};
 use tokio::process::Command;
-use tokio::sync::mpsc;
 
 use crate::activity::{Activity, Reported};
 use crate::command;
@@ -41,14 +40,16 @@ pub struct Request {
     pub palette: Palette,
 }
 
-/// What happens to the terminals, in order.
+/// Hears what happens to the terminals, in order. A terminal waits while this runs, so this must be
+/// quick, and it must not use the [`Host`].
+pub(crate) type Listener = Arc<dyn Fn(News) + Send + Sync>;
+
+/// What happens to the terminals.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum News {
     Opened {
         terminal: Opened,
         title: Option<String>,
-        size: Size,
-        revision: Revision,
         /// Brings the keyboard of a client that joins now up to date.
         preamble: String,
     },
@@ -78,10 +79,9 @@ pub enum CannotStart {
     System(#[from] std::io::Error),
 }
 
-#[derive(Debug)]
 pub struct Host {
     starter: Starter,
-    news: mpsc::UnboundedSender<News>,
+    listener: Listener,
     /// With those that are closed while their programs still end.
     terminals: Arc<Mutex<Vec<Arc<Terminal>>>>,
 }
@@ -89,18 +89,16 @@ pub struct Host {
 type Terminals = Vec<Arc<Terminal>>;
 
 impl Host {
-    pub fn new(starter: Starter) -> (Self, mpsc::UnboundedReceiver<News>) {
-        let (news, listener) = mpsc::unbounded_channel();
-        let host = Self {
+    pub fn new(starter: Starter, listener: impl Fn(News) + Send + Sync + 'static) -> Self {
+        Self {
             starter,
-            news,
+            listener: Arc::new(listener),
             terminals: Arc::default(),
-        };
-        (host, listener)
+        }
     }
 
-    /// The terminal can be gone again when this returns, if its program ended at once.
-    pub async fn open(&self, request: Request) -> Result<Opened, CannotStart> {
+    /// Returns the terminal and its title. It can be gone again, if its program ended at once.
+    pub async fn open(&self, request: Request) -> Result<(Opened, Option<String>), CannotStart> {
         // Counted before it starts, so two that start together get the same number, as in Paseo.
         let number = {
             let same_place = |one: &&Arc<Terminal>| one.opened.cwd == request.cwd;
@@ -170,11 +168,11 @@ impl Host {
         tokio::time::sleep(PROMPT).await;
 
         let mut terminals = lock(&self.terminals);
-        terminal.announce(self.news.clone());
+        let title = terminal.announce(Arc::clone(&self.listener));
         if !terminal.has_ended() {
             terminals.push(terminal);
         }
-        Ok(opened)
+        Ok((opened, title))
     }
 
     fn find(&self, id: &Id) -> Option<Arc<Terminal>> {
