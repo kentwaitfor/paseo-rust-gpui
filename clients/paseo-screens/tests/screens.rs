@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Entity, Pixels, Size, px, size};
+use gpui::{Entity, Pixels, Point, Size, point, px, size};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use paseo_chat_view::names as chat;
@@ -49,6 +49,8 @@ struct Asked {
     notes: RefCell<Vec<String>>,
     folders: RefCell<Vec<Option<String>>>,
     is_broken: Cell<bool>,
+    /// Its answers do not come.
+    is_slow: Cell<bool>,
 }
 
 impl Asked {
@@ -65,7 +67,13 @@ impl Asked {
             true => Err(Failure::TimedOut("It took too long".into())),
             false => Ok(what),
         };
-        Box::pin(async move { answer })
+        let is_slow = self.is_slow.get();
+        Box::pin(async move {
+            if is_slow {
+                std::future::pending::<()>().await;
+            }
+            answer
+        })
     }
 }
 
@@ -798,4 +806,68 @@ fn a_message_from_the_queue_brings_its_provider_back() {
     app.driver.wait(Duration::from_millis(16));
     assert_eq!(app.written(), "waited");
     assert!(app.is_there(&composer::SWITCH));
+}
+
+const OVER_THE_CHAT: Point<Pixels> = point(px(900.), px(300.));
+
+impl App {
+    fn drag(&mut self, files: Option<Vec<PathBuf>>) {
+        self.driver.drag_files(files.expect("files"), OVER_THE_CHAT);
+        self.driver.wait(Duration::from_millis(200));
+    }
+
+    fn drop(&mut self, files: Option<Vec<PathBuf>>) {
+        self.drag(files);
+        self.driver.drop_files(OVER_THE_CHAT);
+        self.driver.wait(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn files_dropped_on_a_chat_go_into_its_box() {
+    let files = Files::new("drop", &["a.csv", "b.png"]);
+    let mut app = App::open_chat(Turn::default());
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    app.drag(files.paths(&["a.csv", "b.png"]));
+    assert!(app.is_there(&shell::DROP_BACKDROP));
+    app.driver.drop_files(OVER_THE_CHAT);
+    app.driver.wait(Duration::from_millis(200));
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    assert_eq!(app.asked.take(), ["keep a.csv"]);
+    app.driver.press("enter");
+    assert_eq!(
+        app.asked.take(),
+        ["send a:  + b.png + a.csv"],
+        "the box has the caret"
+    );
+}
+
+#[test]
+fn the_backdrop_goes_with_the_files() {
+    let files = Files::new("leave", &["a.csv"]);
+    let mut app = App::open_chat(Turn::default());
+    app.drag(files.paths(&["a.csv"]));
+    app.driver.move_files(point(px(20.), px(300.)));
+    app.driver.wait(Duration::from_millis(200));
+    assert!(!app.is_there(&shell::DROP_BACKDROP), "over the sidebar");
+    app.driver.move_files(OVER_THE_CHAT);
+    app.driver.wait(Duration::from_millis(200));
+    assert!(app.is_there(&shell::DROP_BACKDROP));
+    app.driver.take_files_away();
+    app.driver.wait(Duration::from_millis(200));
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    assert!(app.asked.take().is_empty());
+}
+
+#[test]
+fn a_box_that_sends_takes_no_files() {
+    let files = Files::new("busy", &["a.csv"]);
+    let mut app = App::open_chat(Turn::default());
+    app.asked.is_slow.set(true);
+    app.drop(files.paths(&["a.csv"]));
+    assert_eq!(app.asked.take(), ["keep a.csv"]);
+    app.drag(files.paths(&["a.csv"]));
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    app.driver.drop_files(OVER_THE_CHAT);
+    assert!(app.asked.take().is_empty());
 }

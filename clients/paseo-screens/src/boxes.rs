@@ -62,6 +62,10 @@ impl Boxes {
         }
     }
 
+    pub(crate) fn of(&self, agent: &str) -> Option<&Entity<MessageBox>> {
+        self.all.get(agent)
+    }
+
     pub(crate) fn keep(&mut self, agents: &BTreeSet<String>) {
         self.all.retain(|agent, _| agents.contains(agent));
     }
