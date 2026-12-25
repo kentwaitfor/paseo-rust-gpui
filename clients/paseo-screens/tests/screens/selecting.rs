@@ -9,7 +9,8 @@ use paseo_ui::shortcut::Keyboard;
 use paseo_workspaces_view::names as list;
 
 use super::{
-    App, WIDE, agents, archiving::ARCHIVE, archiving::loss, changing::key, directory_with, row,
+    App, WIDE, agents, changing::key, directory_with, row, workspace_archives::ARCHIVE,
+    workspace_archives::loss,
 };
 
 const ALL: [&str; 4] = ["four", "one", "three", "two"];
