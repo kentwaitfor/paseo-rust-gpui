@@ -4008,12 +4008,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-collation"
+version = "0.22.4-alpha.1"
+
+[[package]]
 name = "paseo-content"
 version = "0.22.4-alpha.1"
 dependencies = [
  "icu_segmenter",
  "serde_json",
  "url",
+]
+
+[[package]]
+name = "paseo-files"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-collation",
+]
+
+[[package]]
+name = "paseo-files-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-content",
+ "paseo-files",
+ "paseo-highlight",
+ "paseo-ui",
+ "serde_json",
 ]
 
 [[package]]

@@ -18,6 +18,7 @@ use super::paint::Painter;
 use super::passage::Line;
 use super::selection::Seen;
 use super::style::Style;
+use crate::menu::on_long_press;
 
 /// It is as wide as it can be.
 pub(crate) struct Sheet {
@@ -310,6 +311,15 @@ impl Sheet {
             link_at(window).map(Pressable::Link).or_else(picture)
         };
 
+        for (link, hitbox) in links.iter() {
+            let (link, markdown) = (*link, self.markdown.clone());
+            on_long_press(hitbox.clone(), window, move |at, _, cx| {
+                markdown.update(cx, |markdown, cx| {
+                    markdown.follow(link, Press::Menu(at), cx)
+                });
+                true
+            });
+        }
         let (markdown, at) = (self.markdown.clone(), pressable_at.clone());
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
             let Some(pressed) = at(window).filter(|_| phase.bubble()) else {

@@ -16,6 +16,7 @@ use super::Diffs;
 use super::header::{self, Header};
 use super::paint::{Look, Painter};
 use crate::control::{Control, Ring};
+use crate::menu::on_long_press;
 use crate::names::{Named, diff_header};
 use crate::scrollbar::track;
 use crate::theme::ActiveTheme;
@@ -210,6 +211,11 @@ impl Page {
                     _ => {}
                 });
             }
+        });
+        let diffs = self.diffs.clone();
+        on_long_press(hitbox.clone(), window, move |place, _, cx| {
+            let at = place - bounds.origin;
+            diffs.update(cx, |diffs, cx| diffs.rest_finger(at, place, cx))
         });
         let diffs = self.diffs.clone();
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
