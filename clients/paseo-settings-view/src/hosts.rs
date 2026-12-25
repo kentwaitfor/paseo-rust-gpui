@@ -246,6 +246,7 @@ impl Hosts {
             .child(dot(host.reach, theme))
             .child(glyph);
         let detail = Detail {
+            spoken: None,
             label: host.label.clone(),
             hint: host.hint(),
             icon: Some(leading.into_any_element()),
