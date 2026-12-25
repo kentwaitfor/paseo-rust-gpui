@@ -15,6 +15,7 @@ use paseo_client::directory::{self, Directory, Intent, IntentId, StopId};
 use paseo_client::hello::{Introduction, ServerInfo};
 use paseo_client::prompts::{Draft, check_size};
 use paseo_client::synced::{Collection, Lists, Overlay, OverlayId, Resource, Shown, WatchId};
+use paseo_client::terminals::{self, Terminals};
 use paseo_client::time::Moment;
 use paseo_client::upload::File;
 use paseo_client::{Ask, Connection, Failure, Question, Settings, State};
@@ -44,6 +45,7 @@ pub struct Client {
     status: watch::Receiver<Status>,
     directory: watch::Receiver<directory::Shown>,
     chats: watch::Receiver<chats::Shown>,
+    pub(crate) terminals: watch::Receiver<terminals::Shown>,
 }
 
 /// How the connection is right now.
@@ -70,6 +72,7 @@ pub enum News {
 type ListWork = Box<dyn FnOnce(&mut Lists, &mut Connection, Moment) + Send>;
 type DirectoryWork = Box<dyn FnOnce(&mut Directory, &mut Connection, Moment) + Send>;
 type ChatWork = Box<dyn FnOnce(&mut Chats, &mut Around<'_>) + Send>;
+type TerminalWork = Box<dyn FnOnce(&mut Terminals, &mut Connection, Moment) + Send>;
 type Answered = oneshot::Sender<Result<Arc<SessionOutboundMessage>, Failure>>;
 
 enum Order {
@@ -93,6 +96,7 @@ enum Order {
     WantDirectory(bool),
     WithDirectory(DirectoryWork),
     WithChats(ChatWork),
+    WithTerminals(TerminalWork),
 }
 
 /// Names a subscription before the connection knows of it.
@@ -374,6 +378,13 @@ impl Client {
 
     fn with_chats(&self, act: impl FnOnce(&mut Chats, &mut Around<'_>) + Send + 'static) {
         let _ = self.orders.send(Order::WithChats(Box::new(act)));
+    }
+
+    pub(crate) fn with_terminals(
+        &self,
+        act: impl FnOnce(&mut Terminals, &mut Connection, Moment) + Send + 'static,
+    ) {
+        let _ = self.orders.send(Order::WithTerminals(Box::new(act)));
     }
 
     fn with_lists(&self, act: impl FnOnce(&mut Lists, &mut Connection, Moment) + Send + 'static) {
@@ -691,10 +702,12 @@ struct Driver<N: Network> {
     lists: Lists,
     directory: Directory,
     chats: Chats,
+    terminals: Terminals,
     /// How many want the directory.
     wanting: usize,
     shown: watch::Sender<directory::Shown>,
     shown_chats: watch::Sender<chats::Shown>,
+    shown_terminals: watch::Sender<terminals::Shown>,
     network: N,
     started: Instant,
     socket: Option<(SocketId, N::Socket)>,
@@ -726,15 +739,18 @@ impl<N: Network> Driver<N> {
         });
         let (shown, directory) = watch::channel(directory::Shown::default());
         let (shown_chats, chats) = watch::channel(chats::Shown::default());
+        let (shown_terminals, terminals) = watch::channel(terminals::Shown::default());
         let (answers, answered) = unbounded_channel();
         let mut driver = Self {
             connection: Connection::new(settings),
             lists: Lists::default(),
             directory: Directory::default(),
             chats: Chats::default(),
+            terminals: Terminals::default(),
             wanting: 0,
             shown,
             shown_chats,
+            shown_terminals,
             network,
             started: Instant::now(),
             socket: None,
@@ -762,6 +778,7 @@ impl<N: Network> Driver<N> {
             status: watched,
             directory,
             chats,
+            terminals,
         };
         (client, driver)
     }
@@ -885,6 +902,7 @@ impl<N: Network> Driver<N> {
                 self.directory.set_wanted(now, &mut self.connection, wanted);
             }
             Order::WithDirectory(act) => act(&mut self.directory, &mut self.connection, now),
+            Order::WithTerminals(act) => act(&mut self.terminals, &mut self.connection, now),
             Order::WithChats(act) => {
                 let mut around = Around {
                     now,
@@ -913,6 +931,7 @@ impl<N: Network> Driver<N> {
             let effect = self
                 .lists
                 .hear(now, connection, effect)
+                .and_then(|effect| self.terminals.hear(now, connection, effect))
                 .and_then(|effect| self.directory.hear(now, connection, effect));
             let mut around = Around {
                 now,
@@ -991,6 +1010,10 @@ impl<N: Network> Driver<N> {
         if self.chats.take_changed() {
             self.shown_chats
                 .send_replace(self.chats.shown(&self.connection));
+        }
+        if self.terminals.take_changed() {
+            self.shown_terminals
+                .send_replace(self.terminals.shown().clone());
         }
     }
 
