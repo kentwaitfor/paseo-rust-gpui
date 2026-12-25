@@ -1140,6 +1140,9 @@ pub(crate) fn viewport(window: &Window) -> Viewport {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = self.arrange(window, cx);
+        if let Some(menu) = self.menus.rest.clone().filter(|_| !layout.compact) {
+            (menu.show)(&layout.footer(self.has_usage).rest, cx);
+        }
         let buttons = self.window_buttons(window);
         let drawn = buttons == WindowButtons::Drawn;
         // A window that fills the screen has no edge to grab.
