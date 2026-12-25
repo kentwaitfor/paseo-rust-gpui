@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, AnyWindowHandle, App, Context, Entity, Subscription, Task, WeakEntity,
-    Window, div,
+    AnyElement, AnyView, AnyWindowHandle, App, ClipboardItem, Context, Entity, Subscription, Task,
+    WeakEntity, Window, div,
 };
 use jiff::Zoned;
 use paseo_chat::approval;
@@ -22,11 +22,14 @@ use paseo_ui::layout::Viewport;
 use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
+use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::{
     Activities, Arrangement, Heading, Host, HostId, Layouts, List, Subject, Tabs, WorkspaceKey,
     list,
 };
-use paseo_workspaces_view::{HeaderView, ListEvent, ListView, NewTab, TabsEvent, TabsView};
+use paseo_workspaces_view::{
+    HeaderEvent, HeaderView, ListEvent, ListView, NewTab, TabsEvent, TabsView,
+};
 
 use crate::attention::Attention;
 use crate::boxes::Boxes;
@@ -76,7 +79,7 @@ pub struct Screens {
     /// What the daemon knows of this.
     viewed: Option<String>,
     kept_open: BTreeSet<String>,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 impl Screens {
@@ -107,6 +110,7 @@ impl Screens {
                 _subscriptions: [
                     cx.subscribe_in(&list, window, Self::hear_list),
                     cx.subscribe_in(&row, window, Self::hear_tabs),
+                    cx.subscribe(&header, Self::hear_header),
                     cx.subscribe_in(&scripts, window, Self::hear_scripts),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
@@ -524,6 +528,15 @@ impl Screens {
             | ListEvent::ClearFilters => return,
         }
         self.show(window, cx);
+    }
+
+    fn hear_header(&mut self, _: Entity<HeaderView>, event: &HeaderEvent, cx: &mut Context<Self>) {
+        let (text, what) = match event {
+            HeaderEvent::CopyFolder(folder) => (folder, "Workspace path"),
+            HeaderEvent::CopyBranch(branch) => (branch, "Branch name"),
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        toast::show(Toast::copied(Some(what)), cx);
     }
 
     fn hear_tabs(

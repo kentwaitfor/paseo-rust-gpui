@@ -42,6 +42,9 @@ pub struct Heading {
     pub title: String,
     /// The name of its project.
     pub project: Option<String>,
+    /// The path of its folder.
+    pub folder: Option<String>,
+    pub branch: Option<String>,
 }
 
 impl Heading {
@@ -49,6 +52,8 @@ impl Heading {
         Self {
             title: said.name.clone(),
             project: project_name(said),
+            folder: said.workspace_directory.clone(),
+            branch: branch(said),
         }
     }
 
@@ -59,6 +64,17 @@ impl Heading {
         let project = self.project.as_deref().map(plain);
         project.is_some_and(|project| project.is_empty() || project != title)
     }
+}
+
+/// The one that is checked out, if there is one.
+fn branch(said: &CreationSnapshotWorkspace) -> Option<String> {
+    let git = said.git_runtime.as_ref().and_then(Option::as_ref);
+    let branch = git
+        .and_then(|git| git.current_branch.clone())
+        .unwrap_or_else(|| said.branch.clone().flatten());
+    branch
+        .map(|branch| branch.trim().to_owned())
+        .filter(|branch| !branch.is_empty() && branch != "HEAD")
 }
 
 fn project_name(said: &CreationSnapshotWorkspace) -> Option<String> {
@@ -105,10 +121,6 @@ impl Workspace {
     ) -> Self {
         let time = |time: Option<&str>| time.and_then(Time::parse);
         let flat = |text: &Option<Option<String>>| text.clone().flatten();
-        let git = said.git_runtime.as_ref().and_then(Option::as_ref);
-        let branch = git
-            .and_then(|git| git.current_branch.clone())
-            .unwrap_or_else(|| flat(&said.branch));
         let request = said.github_runtime.as_ref().and_then(Option::as_ref);
         let request = request.and_then(|request| request.pull_request.as_ref()?.as_ref());
         let (state, since) = match (State::from(&said.status), activity) {
@@ -126,9 +138,7 @@ impl Workspace {
             project_name: project_name(said),
             name: said.name.clone(),
             kind: said.workspace_kind.into(),
-            branch: branch
-                .map(|branch| branch.trim().to_owned())
-                .filter(|branch| !branch.is_empty() && branch != "HEAD"),
+            branch: branch(said),
             state,
             since,
             waits_for: said.waiting_on.unwrap_or_default(),
@@ -190,6 +200,8 @@ mod tests {
             let heading = Heading {
                 title: title.into(),
                 project: project.map(Into::into),
+                folder: None,
+                branch: None,
             };
             assert_eq!(heading.is_project_news(), is_news, "{title:?} {project:?}");
         }

@@ -440,7 +440,7 @@ fn directory_with(agents: Vec<Agent>, scripts: &Value) -> Shown {
     let workspace = |id: &str| {
         from(json!({
             "id": id, "projectId": "repo", "projectDisplayName": "repo",
-            "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": "/",
+            "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": "/here", "branch": "feature",
             "projectKind": "git", "workspaceKind": "local_checkout", "name": id,
             "status": "done", "statusEnteredAt": null, "activityAt": null, "diffStat": null,
             "archivingAt": null, "scripts": scripts, "createdAt": TIME,
@@ -1395,4 +1395,19 @@ fn the_address_of_a_service_can_be_copied() {
     assert_eq!(copied.as_deref(), Some("http://localhost:3000"));
     assert!(app.is_there(&TOAST));
     assert!(!app.is_there(&list::SCRIPTS_MENU));
+}
+
+#[test]
+fn the_folder_and_the_branch_of_a_workspace_can_be_copied() {
+    let mut app = with_terminals(&[]);
+    let mut copied = |item: &Name| {
+        app.driver.click(&list::HEADER_MENU_BUTTON);
+        app.driver.click(item);
+        app.driver.wait(Duration::ZERO);
+        assert!(app.is_there(&TOAST));
+        let copied = app.driver.update(|_, cx| cx.read_from_clipboard());
+        copied.and_then(|item| item.text())
+    };
+    assert_eq!(copied(&list::COPY_FOLDER).as_deref(), Some("/here"));
+    assert_eq!(copied(&list::COPY_BRANCH).as_deref(), Some("feature"));
 }
