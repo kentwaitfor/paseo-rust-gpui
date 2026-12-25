@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
+use indexmap::IndexMap;
 use jiff::Timestamp;
 use paseo_core::agents::letters::{Letter, Sender};
 use paseo_core::agents::{Going, Watch};
@@ -17,18 +18,21 @@ use paseo_core::watches::{self, Saved, Snapshot, State, Status, Watched, Watcher
 use serde::Serialize;
 use tokio::sync::{Mutex, Notify, oneshot};
 use tokio::time::{Instant, sleep_until};
-use url::Url;
 use uuid::Uuid;
 
 use crate::adapters::files::{read_optional, write_private};
 use crate::agents::now;
-use crate::code_hosts::{AskedRequest, Pause};
+use crate::code_hosts::{AskedRequest, Failure, Pace, Pause};
 
 /// The first look waits a moment, so that one question can be about several pull requests.
 const FIRST: Duration = Duration::from_millis(25);
 const BETWEEN: Duration = Duration::from_secs(15);
 /// Looks fall on multiples of this, for the same reason.
 const STEP: Duration = Duration::from_secs(5);
+/// The same for pull requests that are looked at one by one. It counts from the end of the last look.
+const BETWEEN_APART: Duration = Duration::from_secs(20);
+/// It doubles with each failure, but not beyond this.
+const LONGEST: Duration = Duration::from_secs(300);
 /// Far away, but not so far that it does not fit into a time.
 const LATER: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -56,6 +60,11 @@ pub trait Sources: Send + Sync + 'static {
 
     fn describe(&self, forge: &str, url: &str) -> String;
 
+    /// The host that is asked about a pull request.
+    fn host(&self, forge: &str, url: &str) -> String;
+
+    fn pace(&self, forge: &str, host: &str) -> Pace;
+
     /// Whether the host should not be asked for a while.
     fn pause(&self, forge: &str, host: &str) -> Option<Pause>;
 
@@ -65,7 +74,7 @@ pub trait Sources: Send + Sync + 'static {
         forge: &'a str,
         host: &'a str,
         asked: &'a [AskedRequest],
-    ) -> BoxFuture<'a, Vec<Result<Snapshot, String>>>;
+    ) -> BoxFuture<'a, Vec<Result<Snapshot, Failure>>>;
 }
 
 /// The agents of the daemon.
@@ -104,15 +113,20 @@ struct Looks {
     /// `None` while somebody looks.
     due: Option<Duration>,
     is_stale: bool,
+    /// How often in a row it failed.
+    failures: u32,
+    /// Ends a look that nobody needs any more. Only for those that are not shared.
+    stop: Option<oneshot::Sender<()>>,
     /// Those who wait for the first answer, because nobody watched it before.
     waiting: Vec<(String, oneshot::Sender<Result<Begun, String>>)>,
 }
 
 struct Desk {
     watches: watches::Watches,
-    looks: HashMap<String, Looks>,
-    /// The hosts that are being asked now, with their kinds.
-    asked: HashSet<(String, String)>,
+    /// Whoever comes first is first if a host has too many of them.
+    looks: IndexMap<String, Looks>,
+    /// How many looks go on now, by the kinds and names of their hosts.
+    asked: HashMap<(String, String), usize>,
     /// Whether the file has everything that is in `watches`.
     is_saved: bool,
     /// The file could not be read. Nobody can watch anything then, so that it stays as it is.
@@ -139,8 +153,8 @@ impl Watches {
         let this = Arc::new(Self {
             desk: Mutex::new(Desk {
                 watches: watches::Watches::default(),
-                looks: HashMap::new(),
-                asked: HashSet::new(),
+                looks: IndexMap::new(),
+                asked: HashMap::new(),
                 is_saved: true,
                 is_broken: false,
                 is_closed: false,
@@ -181,7 +195,9 @@ impl Watches {
             }
             let (answer, answered) = oneshot::channel();
             let is_new = !desk.looks.contains_key(&found.url);
-            let pause = self.sources.pause(&found.forge, &host(&found.url));
+            let pause = self
+                .sources
+                .pause(&found.forge, &self.sources.host(&found.forge, &found.url));
             if let Some(pause) = pause.filter(|_| is_new) {
                 return Err(pause.why);
             }
@@ -291,6 +307,8 @@ impl Watches {
             forge: forge.to_owned(),
             due: Some(self.elapsed() + FIRST),
             is_stale: true,
+            failures: 0,
+            stop: None,
             waiting: vec![],
         };
         desk.looks.entry(url.to_owned()).or_insert_with(new)
@@ -548,10 +566,19 @@ impl Watches {
         let mut next = desk.watches.next().unwrap_or(now + LATER);
         let mut due: HashMap<_, Vec<(Uuid, AskedRequest)>> = HashMap::new();
         for (url, looks) in &mut desk.looks {
-            let place = (looks.forge.clone(), host(url));
-            let Some(mut at) = looks.due.filter(|_| !desk.asked.contains(&place)) else {
+            let Some(mut at) = looks.due else {
                 continue;
             };
+            let place = (looks.forge.clone(), self.sources.host(&looks.forge, url));
+            let count = desk.asked.get(&place).copied().unwrap_or_default();
+            let pace = self.sources.pace(&place.0, &place.1);
+            let most = match pace {
+                Pace::Together => 1,
+                Pace::Apart(most) => most,
+            };
+            if count >= most {
+                continue;
+            }
             if let Some(pause) = self.sources.pause(&place.0, &place.1) {
                 let left = pause.until.duration_since(Timestamp::now());
                 at = at.max(now + Duration::try_from(left).unwrap_or_default());
@@ -562,45 +589,106 @@ impl Watches {
             }
             looks.due = None;
             let known = desk.watches.get(url);
-            let known = known.and_then(|known| known.revisions.clone());
             let asked = AskedRequest {
                 url: url.clone(),
-                known: known.unwrap_or_default(),
+                known: known
+                    .and_then(|known| known.revisions.clone())
+                    .unwrap_or_default(),
+                seen: known
+                    .map(|known| known.seen.iter().cloned().collect())
+                    .unwrap_or_default(),
             };
-            due.entry(place).or_default().push((looks.series, asked));
+            let asked = (looks.series, asked);
+            match pace {
+                Pace::Together => due.entry(place).or_default().push(asked),
+                Pace::Apart(_) => {
+                    let (stop, stopped) = oneshot::channel();
+                    looks.stop = Some(stop);
+                    desk.asked.insert(place.clone(), count + 1);
+                    tokio::spawn(Arc::clone(self).look(place, vec![asked], Some(stopped)));
+                }
+            }
         }
         for (place, asked) in due {
-            desk.asked.insert(place.clone());
-            tokio::spawn(Arc::clone(self).look(place, asked));
+            desk.asked.insert(place.clone(), 1);
+            tokio::spawn(Arc::clone(self).look(place, asked, None));
         }
         next
     }
 
-    async fn look(self: Arc<Self>, place: (String, String), asked: Vec<(Uuid, AskedRequest)>) {
+    /// `stopped` ends when nobody needs the answers any more.
+    async fn look(
+        self: Arc<Self>,
+        place: (String, String),
+        asked: Vec<(Uuid, AskedRequest)>,
+        stopped: Option<oneshot::Receiver<()>>,
+    ) {
+        let is_apart = stopped.is_some();
         let (series, asked): (Vec<_>, Vec<_>) = asked.into_iter().unzip();
         let (this, at) = (Arc::clone(&self), place.clone());
         let urls: Vec<_> = asked.iter().map(|one| one.url.clone()).collect();
         // In a task of its own, so that a mistake there does not end the looks.
-        let answers = tokio::spawn(async move { this.sources.look(&at.0, &at.1, &asked).await });
-        let answers = answers.await.unwrap_or_default().into_iter().map(Some);
+        let mut looking =
+            tokio::spawn(async move { this.sources.look(&at.0, &at.1, &asked).await });
+        let stopped = async {
+            match stopped {
+                Some(stopped) => drop(stopped.await),
+                None => std::future::pending().await,
+            }
+        };
+        let answers = tokio::select! {
+            answers = &mut looking => answers.unwrap_or_default(),
+            () = stopped => {
+                looking.abort();
+                vec![]
+            }
+        };
+        let answers = answers.into_iter().map(Some);
         let mut answers = answers.chain(std::iter::repeat_with(|| None));
         let mut desk = self.desk.lock().await;
         for (url, series) in urls.into_iter().zip(series) {
             let answer = answers.next().flatten();
-            let answer = answer.unwrap_or_else(|| Err(format!("Could not read {url}.")));
+            let nothing = || Err(Failure::Useless(format!("Could not read {url}.")));
+            let answer = answer.unwrap_or_else(nothing);
+            let is_seen = answer.is_ok();
+            let is_busy = matches!(answer, Err(Failure::Busy { .. }));
             let is_current = |looks: &Looks| looks.series == series;
             if !desk.is_closed && desk.looks.get(&url).is_some_and(is_current) {
                 self.hear(&mut desk, &url, answer).await;
             }
-            if let Some(looks) = desk.looks.get_mut(&url).filter(|looks| is_current(looks)) {
+            let Some(looks) = desk.looks.get_mut(&url).filter(|looks| is_current(looks)) else {
+                continue;
+            };
+            if !is_apart {
                 looks.due = Some(aligned(self.elapsed() + BETWEEN));
+                continue;
+            }
+            if is_seen {
+                looks.failures = 0;
+            } else if !is_busy {
+                looks.failures += 1;
+            }
+            let times = 1 << looks.failures.saturating_sub(1).min(8);
+            let wait = match is_busy {
+                true => BETWEEN_APART,
+                false => (BETWEEN_APART * times).min(LONGEST),
+            };
+            looks.due = Some(self.elapsed() + wait);
+            looks.stop = None;
+            // The others have their turn first.
+            let last = desk.looks.len() - 1;
+            if let Some(at) = desk.looks.get_index_of(&url) {
+                desk.looks.move_index(at, last);
             }
         }
-        desk.asked.remove(&place);
+        match desk.asked.get_mut(&place) {
+            Some(count) if *count > 1 => *count -= 1,
+            _ => drop(desk.asked.remove(&place)),
+        }
         self.wake.notify_one();
     }
 
-    async fn hear(&self, desk: &mut Desk, url: &str, answer: Result<Snapshot, String>) {
+    async fn hear(&self, desk: &mut Desk, url: &str, answer: Result<Snapshot, Failure>) {
         let is_watched = desk.watches.get(url).is_some();
         let snapshot = match answer {
             Ok(snapshot) => snapshot,
@@ -608,6 +696,7 @@ impl Watches {
                 let Some(looks) = desk.looks.get_mut(url) else {
                     return;
                 };
+                let error = error.to_string();
                 if !std::mem::replace(&mut looks.is_stale, true) {
                     tracing::warn!(error, url, "a watched pull request cannot be read");
                 }
@@ -615,7 +704,7 @@ impl Watches {
                     for (_, answer) in std::mem::take(&mut looks.waiting) {
                         let _ = answer.send(Err(error.clone()));
                     }
-                    desk.looks.remove(url);
+                    desk.looks.shift_remove(url);
                 }
                 return;
             }
@@ -650,25 +739,13 @@ impl Watches {
             let _ = answer.send(self.begin(desk, &agent, &found, first).await);
         }
         if desk.watches.get(url).is_none() {
-            desk.looks.remove(url);
+            desk.looks.shift_remove(url);
         }
     }
 }
 
 fn forge(watched: &Watched) -> &str {
     watched.forge.as_deref().unwrap_or_default()
-}
-
-fn host(url: &str) -> String {
-    let url = Url::parse(url).ok();
-    let host = url.as_ref().and_then(|url| {
-        let host = url.host_str()?;
-        Some(match url.port() {
-            Some(port) => format!("{host}:{port}"),
-            None => host.to_owned(),
-        })
-    });
-    host.unwrap_or_default()
 }
 
 fn aligned(at: Duration) -> Duration {

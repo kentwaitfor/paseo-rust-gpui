@@ -6,7 +6,7 @@ use paseo_core::remotes::{Address, HostKind, Transport};
 use paseo_core::watches::Snapshot;
 use url::Url;
 
-use super::{AskedRequest, CodeHosts, Pause, Watching};
+use super::{AskedRequest, CodeHosts, Failure, Pace, Pause, Watching};
 use crate::watches::{Found, Sources};
 
 const NO_URL: &str = "Enter a supported change request URL.";
@@ -83,6 +83,16 @@ impl Sources for CodeHosts {
         watching.map_or_else(|| url.to_owned(), |watching| watching.describe(url))
     }
 
+    fn host(&self, forge: &str, url: &str) -> String {
+        let watching = self.watching(forge);
+        watching.map_or_else(String::new, |watching| watching.host(url))
+    }
+
+    fn pace(&self, forge: &str, host: &str) -> Pace {
+        let watching = self.watching(forge);
+        watching.map_or(Pace::Together, |watching| watching.pace(host))
+    }
+
     fn pause(&self, forge: &str, host: &str) -> Option<Pause> {
         self.watching(forge)?.pause(host)
     }
@@ -92,7 +102,7 @@ impl Sources for CodeHosts {
         forge: &'a str,
         host: &'a str,
         asked: &'a [AskedRequest],
-    ) -> BoxFuture<'a, Vec<Result<Snapshot, String>>> {
+    ) -> BoxFuture<'a, Vec<Result<Snapshot, Failure>>> {
         match self.watching(forge) {
             Some(watching) => watching.look(host, asked),
             None => std::future::ready(vec![]).boxed(),
