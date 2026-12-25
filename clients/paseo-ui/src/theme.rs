@@ -183,6 +183,9 @@ pub mod icon {
     pub const SM: Pixels = px(14.);
     pub const MD: Pixels = px(16.);
     pub const LG: Pixels = px(20.);
+    /// Where a finger uses them.
+    pub const TOUCH_MD: Pixels = px(20.);
+    pub const TOUCH_LG: Pixels = px(24.);
 }
 
 /// What a theme picks.

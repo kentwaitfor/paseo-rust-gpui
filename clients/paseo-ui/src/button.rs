@@ -1,0 +1,110 @@
+//! Buttons that are only an icon.
+
+use gpui::prelude::*;
+use gpui::{Div, MouseButton, Pixels, Role, Stateful, div, px};
+
+use crate::color::Color;
+use crate::icon::Icon;
+use crate::layout::Sizing;
+use crate::names::{Name, Named};
+use crate::theme::{Theme, icon, radius};
+
+/// Where a button is, which decides its size and shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// At the top of a region.
+    Header,
+    /// In the row at the bottom of the sidebar.
+    Footer,
+    /// Beside the title of a section.
+    Section,
+    /// Among others in a round bar that floats over a list.
+    Capsule,
+}
+
+impl Place {
+    /// The size of the button and of its icon.
+    fn sizes(self, sizing: Sizing) -> (Pixels, Pixels) {
+        match (self, sizing) {
+            (Self::Header, Sizing::Pointer) => (px(26.), icon::MD),
+            (Self::Footer, Sizing::Pointer) => (px(28.), icon::MD),
+            (Self::Section, Sizing::Pointer) => (px(28.), icon::SM),
+            (Self::Header | Self::Footer | Self::Section, Sizing::Touch) => {
+                (px(44.), icon::TOUCH_MD)
+            }
+            (Self::Capsule, _) => (px(40.), icon::TOUCH_LG),
+        }
+    }
+
+    pub(crate) fn size(self, sizing: Sizing) -> Pixels {
+        self.sizes(sizing).0
+    }
+
+    pub(crate) fn glyph(self, sizing: Sizing) -> Pixels {
+        self.sizes(sizing).1
+    }
+}
+
+/// A button and its icon, whose `color` turns into the foreground's under a mouse.
+pub(crate) fn icon_button(
+    (name, label): (Name, &'static str),
+    drawing: Icon,
+    color: Color,
+    place: Place,
+    sizing: Sizing,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let (size, glyph) = place.sizes(sizing);
+    // Its two boxes fill more of the square than the other icons.
+    let glyph = match (drawing, place) {
+        (Icon::Server, Place::Footer) => glyph - px(1.),
+        _ => glyph,
+    };
+    let drawing = drawing
+        .draw(glyph, sizing)
+        .text_color(color)
+        .group_hover(name.as_str().to_owned(), |style| {
+            style.text_color(theme.colors.foreground)
+        });
+    frame((name, label), place, size, theme).child(drawing)
+}
+
+/// A button in a header, for something that is not an icon of Lucide.
+pub(crate) fn header_button(
+    named: (Name, &'static str),
+    sizing: Sizing,
+    theme: &Theme,
+) -> Stateful<Div> {
+    frame(named, Place::Header, Place::Header.size(sizing), theme)
+}
+
+fn frame(
+    (name, label): (Name, &'static str),
+    place: Place,
+    size: Pixels,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let highlight = theme.colors.interaction_highlight;
+    let button = div()
+        .group(name.as_str().to_owned())
+        .named(name)
+        .role(Role::Button)
+        .aria_label(label)
+        .size(size)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        // Otherwise pressing it would also move the window.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .active(move |style| style.bg(highlight));
+    match place {
+        Place::Header | Place::Section => button
+            .rounded(radius::MD)
+            .hover(move |style| style.bg(highlight)),
+        Place::Footer => button.rounded(radius::FULL),
+        Place::Capsule => button
+            .rounded(radius::FULL)
+            .hover(move |style| style.bg(highlight)),
+    }
+}

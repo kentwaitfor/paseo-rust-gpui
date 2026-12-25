@@ -1,0 +1,391 @@
+//! The sidebar around its list of workspaces. The list itself is still missing, and most of the
+//! buttons wait for what they open.
+
+use gpui::prelude::*;
+use gpui::{
+    App, Background, ClickEvent, Div, MouseButton, Role, Stateful, Window, div, linear_color_stop,
+    linear_gradient, px, svg,
+};
+
+use crate::button::{Place, header_button, icon_button};
+use crate::icon::Icon;
+use crate::layout::{Layout, Sizing, ToggleOwner};
+use crate::names::{self, Name, Named};
+use crate::theme::{Theme, icon, radius};
+
+const LOCKUP: &[u8] = include_bytes!("../assets/lockup.svg");
+
+/// What a button of the sidebar does.
+pub(crate) type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// Beside the main area, or over it in a wide window.
+pub(crate) fn wide(layout: &Layout, toggle: Press, theme: &Theme) -> Div {
+    let insets = layout.sidebar.region.insets;
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .pt(px(insets.top))
+        .pb(px(insets.bottom))
+        .pl(px(insets.left))
+        .pr(px(insets.right))
+        .bg(theme.colors.surface_sidebar)
+        .when(layout.spine.is_none(), |sidebar| {
+            sidebar.border_r_1().border_color(theme.colors.border)
+        })
+        .child(top_line(layout, toggle, theme))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .pt(px(10.))
+                .child(workspaces_header(Sizing::Pointer, theme)),
+        )
+        .child(footer(layout, theme))
+}
+
+/// The sidebar of a phone, or of a window as narrow as one. It keeps clear of what the window has
+/// `above`.
+pub(crate) fn compact(
+    layout: &Layout,
+    above: f32,
+    has_mouse: bool,
+    close: Press,
+    theme: &Theme,
+) -> Div {
+    let insets = layout.sidebar.region.insets;
+    div()
+        .size_full()
+        .relative()
+        .pt(px(insets.top + above))
+        .bg(theme.colors.surface_sidebar)
+        .child(
+            div()
+                .pt_2()
+                .mb(px(2.))
+                .child(logo_line(insets.right, has_mouse, close, theme)),
+        )
+        .child(
+            div()
+                .px_2()
+                .pt_1()
+                .pb(px(2.))
+                .child(usage(Sizing::Touch, theme)),
+        )
+        .child(workspaces_header(Sizing::Touch, theme))
+        .child(floating_bar(insets.bottom, theme))
+}
+
+/// Opens or closes the sidebar, in a wide window.
+pub(crate) fn toggle(
+    open: bool,
+    dim: bool,
+    sizing: Sizing,
+    press: Press,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let color = if dim {
+        theme.colors.foreground_extra_muted
+    } else {
+        theme.colors.foreground_muted
+    };
+    let button = header_button((names::MENU_BUTTON, menu_label(open)), sizing, theme);
+    button.aria_expanded(open).on_click(press).child(
+        Icon::PanelLeft
+            .draw(Place::Header.glyph(sizing), sizing)
+            .text_color(color),
+    )
+}
+
+/// Opens the sidebar on a phone. Its three lines are Paseo's own.
+pub(crate) fn compact_toggle(open: bool, press: Press, theme: &Theme) -> Stateful<Div> {
+    let line = |width| {
+        div()
+            .w(px(width))
+            .h(px(1.5))
+            .rounded(radius::FULL)
+            .bg(theme.colors.foreground_muted)
+    };
+    header_button((names::MENU_BUTTON, menu_label(open)), Sizing::Touch, theme)
+        .aria_expanded(open)
+        .on_click(press)
+        .child(
+            div()
+                .w(px(16.))
+                .h(px(12.))
+                .flex()
+                .flex_col()
+                .justify_between()
+                .children([line(16.), line(16.), line(8.)]),
+        )
+}
+
+const fn menu_label(open: bool) -> &'static str {
+    if open { "Close menu" } else { "Open menu" }
+}
+
+/// Lets a person move the window by an empty part of its top.
+pub(crate) fn moves_window(part: Div) -> Div {
+    part.on_mouse_down(MouseButton::Left, |event, window, _| {
+        if event.click_count == 2 {
+            window.titlebar_double_click();
+        } else {
+            window.start_window_move();
+        }
+    })
+}
+
+fn top_line(layout: &Layout, press: Press, theme: &Theme) -> Div {
+    let sizing = layout.sizing;
+    let action = |named, icon| {
+        let color = theme.colors.foreground_muted;
+        icon_button(named, icon, color, Place::Header, sizing, theme)
+    };
+    let beyond_icon = (Place::Header.size(sizing) - Place::Header.glyph(sizing)) / 2.;
+    // The middles of the last icons of all rows are on one line.
+    let to_edge = px(22.) - Place::Header.size(sizing) / 2.;
+    moves_window(div())
+        .h(px(36.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_between()
+        .pl_4()
+        .pr(to_edge)
+        .border_b_1()
+        .child(
+            div().when(layout.toggle_owner != ToggleOwner::Window, |place| {
+                place.child(toggle(true, true, sizing, press, theme).ml(-beyond_icon))
+            }),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .child(action((names::SIDEBAR_SEARCH, "Search"), Icon::Search))
+                .child(action(
+                    (names::SIDEBAR_NEW_WORKSPACE, "New workspace"),
+                    Icon::Plus,
+                )),
+        )
+}
+
+fn workspaces_header(sizing: Sizing, theme: &Theme) -> Div {
+    let header = div()
+        .flex()
+        .flex_none()
+        .justify_between()
+        .pl_4()
+        .text_size(theme.font_sizes.sm)
+        .line_height(px(16.))
+        .text_color(theme.colors.foreground_muted)
+        .child("Workspaces");
+    let row = match sizing {
+        Sizing::Touch => header.h(px(36.)).items_end().pb_1(),
+        Sizing::Pointer => header.h(px(32.)).items_center().pr_2().child(icon_button(
+            (names::SIDEBAR_DISPLAY, "Display preferences"),
+            Icon::Sliders,
+            theme.colors.foreground_muted,
+            Place::Section,
+            sizing,
+            theme,
+        )),
+    };
+    div().child(row.named(names::SIDEBAR_WORKSPACES))
+}
+
+fn usage(sizing: Sizing, theme: &Theme) -> Stateful<Div> {
+    let (height, glyph) = match sizing {
+        Sizing::Touch => (px(44.), icon::TOUCH_MD),
+        Sizing::Pointer => (px(28.), icon::SM),
+    };
+    let foreground = theme.colors.foreground;
+    let (hovered, pressed) = (
+        theme.colors.surface_sidebar_hover,
+        theme.colors.surface_sidebar_selected,
+    );
+    let muted = theme.colors.foreground_muted;
+    div()
+        .group("usage")
+        .named(names::SIDEBAR_USAGE)
+        .role(Role::Button)
+        .aria_label("Usage")
+        .w_full()
+        .h(height)
+        .px_2()
+        .flex()
+        .items_center()
+        .gap_2()
+        .rounded(radius::LG)
+        .text_size(theme.font_sizes.base)
+        .text_color(muted)
+        .hover(move |row| row.bg(hovered).text_color(foreground))
+        .active(move |row| row.bg(pressed))
+        .child(
+            Icon::CircleGauge
+                .draw(glyph, sizing)
+                .text_color(muted)
+                .group_hover("usage", move |icon| icon.text_color(foreground)),
+        )
+        .child("Usage")
+}
+
+/// The buttons of the footer, in their order.
+const FOOTER: [(Name, &str, Icon); 6] = [
+    (names::SIDEBAR_ADD_PROJECT, "Add project", Icon::FolderPlus),
+    (names::SIDEBAR_HOSTS, "Hosts", Icon::Server),
+    (names::SIDEBAR_SCHEDULES, "Schedules", Icon::CalendarClock),
+    (names::SIDEBAR_ARCHIVED, "Archived", Icon::Archive),
+    (
+        names::SIDEBAR_HELP,
+        "Help and support",
+        Icon::CircleQuestionMark,
+    ),
+    (names::SIDEBAR_SETTINGS, "Settings", Icon::Settings),
+];
+
+/// They always fit, because the sidebar is at least 200 points wide and they need 184. With a
+/// finger's larger ones or with those of plugins they may not, and Paseo then puts some in a menu.
+fn footer(layout: &Layout, theme: &Theme) -> Div {
+    let sizing = layout.sizing;
+    let mut buttons = FOOTER.into_iter().map(|(name, label, icon)| {
+        let color = theme.colors.foreground_muted;
+        icon_button((name, label), icon, color, Place::Footer, sizing, theme)
+    });
+    let line = div()
+        .flex()
+        .items_center()
+        .px_2()
+        .py(px(6.))
+        .children(buttons.by_ref().take(4))
+        .child(div().flex_1())
+        .children(buttons);
+    div().child(
+        div()
+            .named(names::SIDEBAR_FOOTER)
+            .border_t_1()
+            .child(div().px_2().py(px(6.)).child(usage(sizing, theme)))
+            .child(div().h(px(1.)))
+            .child(line.named(names::SIDEBAR_FOOTER_LINE)),
+    )
+}
+
+fn logo_line(inset: f32, has_mouse: bool, close: Press, theme: &Theme) -> Div {
+    let button = |named, icon| floating_button(named, icon, theme);
+    div()
+        .h(px(48.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .pl_4()
+        .pr(px(16. + inset))
+        .child(
+            div()
+                .named(names::SIDEBAR_LOGO)
+                // The drawing has some room around it. This puts its line on the edge of the rest.
+                .ml(px(-1.0625))
+                .child(
+                    svg()
+                        .data(LOCKUP)
+                        .w(px(88.61))
+                        .h(px(22.))
+                        .text_color(theme.colors.foreground),
+                ),
+        )
+        .child(
+            capsule(theme)
+                .named(names::SIDEBAR_TOP_CAPSULE)
+                .child(button(
+                    (names::SIDEBAR_DISPLAY, "Display preferences"),
+                    Icon::ListFilter,
+                ))
+                .child(button((names::SIDEBAR_HOSTS, "Hosts"), Icon::Server))
+                .when(has_mouse, |capsule| {
+                    capsule.child(
+                        button((names::SIDEBAR_CLOSE, "Close sidebar"), Icon::X).on_click(close),
+                    )
+                }),
+        )
+}
+
+/// Lies over the end of the list, which fades below it.
+fn floating_bar(inset: f32, theme: &Theme) -> Stateful<Div> {
+    let button = |named, icon| floating_button(named, icon, theme);
+    let bright = theme.colors.accent_bright;
+    div()
+        .named(names::SIDEBAR_FLOATING_BAR)
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(px(108. + inset))
+        .child(div().absolute().size_full().opacity(0.7).bg(fade_up(theme)))
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(12. + inset))
+                .px_4()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    capsule(theme)
+                        .child(button((names::SIDEBAR_SEARCH, "Search"), Icon::Search))
+                        .child(button(
+                            (names::SIDEBAR_SETTINGS, "Settings"),
+                            Icon::Settings,
+                        ))
+                        .child(button((names::SIDEBAR_MORE, "More"), Icon::Ellipsis)),
+                )
+                .child(
+                    div()
+                        .named(names::SIDEBAR_NEW_WORKSPACE)
+                        .role(Role::Button)
+                        .aria_label("New workspace")
+                        .size(px(48.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(radius::FULL)
+                        .bg(theme.colors.accent)
+                        .active(move |button| button.bg(bright))
+                        .child(
+                            Icon::Plus
+                                .draw(icon::TOUCH_LG, Sizing::Touch)
+                                .text_color(theme.colors.accent_foreground),
+                        ),
+                ),
+        )
+}
+
+fn fade_up(theme: &Theme) -> Background {
+    let color = theme.colors.surface_sidebar;
+    linear_gradient(
+        0.,
+        linear_color_stop(color, 0.3),
+        linear_color_stop(color.alpha(0.), 1.),
+    )
+}
+
+fn floating_button(named: (Name, &'static str), icon: Icon, theme: &Theme) -> Stateful<Div> {
+    let color = theme.colors.foreground;
+    icon_button(named, icon, color, Place::Capsule, Sizing::Touch, theme)
+}
+
+/// A round bar with buttons in it.
+fn capsule(theme: &Theme) -> Div {
+    div()
+        .h(px(48.))
+        .px(px(3.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .rounded(radius::FULL)
+        .bg(theme.colors.surface2)
+        .border_1()
+        .border_color(theme.colors.border_accent)
+}

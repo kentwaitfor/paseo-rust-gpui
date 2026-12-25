@@ -3897,6 +3897,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "gpui_platform_ios",
+ "gpui_platform_web",
  "paseo-client",
  "paseo-network",
  "paseo-protocol",
