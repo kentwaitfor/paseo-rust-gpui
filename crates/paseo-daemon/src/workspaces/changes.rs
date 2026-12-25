@@ -207,6 +207,7 @@ impl Directory {
         let mut next = known.clone();
         if next.archive(id, at, head) {
             self.save(&mut known, next)?;
+            self.setups.forget(id);
             drop(known);
             self.publish(Update::Workspace(id.into()));
         }
@@ -273,6 +274,9 @@ impl Directory {
         next.remove_project(id);
         let was_known = next != *known;
         self.save(&mut known, next)?;
+        for id in &workspaces {
+            self.setups.forget(id);
+        }
         drop(known);
         if was_known {
             self.publish(Update::Project(id.into()));

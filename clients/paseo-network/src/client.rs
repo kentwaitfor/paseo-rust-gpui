@@ -197,15 +197,28 @@ impl Client {
     }
 
     pub async fn ask<A: Ask>(&self, asked: A) -> Result<Reply<A>, Failure> {
-        let question = asked.into();
-        let answer = self.order(|answered| Order::Ask(question, answered)).await;
-        answer.map(Reply::new)
+        self.ask_any(asked.into()).await.map(Reply::new)
+    }
+
+    /// For questions whose kind is only known when the program runs.
+    pub(crate) async fn ask_any(
+        &self,
+        question: Question,
+    ) -> Result<Arc<SessionOutboundMessage>, Failure> {
+        self.order(|answered| Order::Ask(question, answered)).await
     }
 
     /// Tells the daemon something that has no answer.
     pub async fn tell(&self, message: SessionInboundMessage) -> Result<(), Failure> {
         let message = Box::new(message);
         self.order(|done| Order::Tell(message, done)).await
+    }
+
+    /// As [`Self::tell`], for messages that are of no use later. It goes out before all that
+    /// follows, and nobody hears whether it did.
+    pub fn tell_now(&self, message: SessionInboundMessage) {
+        let (done, _) = oneshot::channel();
+        let _ = self.orders.send(Order::Tell(Box::new(message), done));
     }
 
     pub async fn send_bytes(&self, bytes: Vec<u8>) -> Result<(), Failure> {

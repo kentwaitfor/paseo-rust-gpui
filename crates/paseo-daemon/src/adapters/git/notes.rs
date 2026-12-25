@@ -4,6 +4,7 @@ use std::fs::OpenOptions;
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use paseo_core::git::{BadNote, LONGEST_NOTE, NOTE, Note};
 
@@ -89,13 +90,23 @@ pub(super) fn kept_base(folder: &str, all: &Path) -> Result<Option<String>, Unre
     }
 }
 
+/// Changes the note about the worktree around a folder. `false` if there is no note, or nothing to
+/// change.
+pub fn change(folder: &str, change: impl FnOnce(Note) -> Option<Note>) -> Result<bool, UnreadNote> {
+    /// Held while a note changes, because different things write into it at the same time.
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(noted) = noted(folder)? else {
+        return Ok(false);
+    };
+    let changed = change(noted.note.clone());
+    if let Some(note) = &changed {
+        noted.keep(note)?;
+    }
+    Ok(changed.is_some())
+}
+
 /// Writes down that the branch of the worktree around a folder has another name.
 pub(super) fn rename(folder: &str, before: &str, now: &str) -> Result<(), UnreadNote> {
-    let Some(noted) = noted(folder)? else {
-        return Ok(());
-    };
-    if let Some(note) = noted.note.clone().renamed(before, now) {
-        noted.keep(&note)?;
-    }
-    Ok(())
+    change(folder, |note| note.renamed(before, now)).map(drop)
 }

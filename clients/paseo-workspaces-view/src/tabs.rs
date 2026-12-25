@@ -14,9 +14,10 @@ use jiff::Zoned;
 use paseo_ui::control::{Control, Details, Press, Ring};
 use paseo_ui::floating::Side;
 use paseo_ui::font::line_height;
+use paseo_ui::icon::Icon;
 use paseo_ui::names::Named;
 use paseo_ui::theme::{ActiveTheme, Theme, radius};
-use paseo_workspaces::{Tab, tab_widths};
+use paseo_workspaces::{Subject, Tab, tab_widths};
 
 use crate::ago::ago;
 use crate::mark::{self, Backdrop};
@@ -34,8 +35,7 @@ const DELAY: Duration = Duration::from_millis(400);
 /// What the user wants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabsEvent {
-    /// To see the chat with this agent.
-    Select(String),
+    Select(Subject),
 }
 
 pub struct TabsView {
@@ -61,8 +61,8 @@ impl TabsView {
             return;
         }
         let selected = |tabs: &[Tab]| tabs.iter().position(|tab| tab.is_selected);
-        let agent = |tabs: &[Tab]| selected(tabs).map(|at| tabs[at].agent.clone());
-        if agent(&self.tabs) != agent(&tabs)
+        let subject = |tabs: &[Tab]| selected(tabs).map(|at| tabs[at].subject.clone());
+        if subject(&self.tabs) != subject(&tabs)
             && let Some(at) = selected(&tabs)
         {
             self.scroll.scroll_to_item(at);
@@ -71,11 +71,11 @@ impl TabsView {
         cx.notify();
     }
 
-    fn on_press(agent: &str, cx: &Context<Self>) -> Press {
-        let (view, agent) = (cx.weak_entity(), agent.to_owned());
+    fn on_press(subject: &Subject, cx: &Context<Self>) -> Press {
+        let (view, subject) = (cx.weak_entity(), subject.clone());
         Box::new(move |_, _, cx| {
             // It is there, because somebody pressed something in it.
-            let _ = view.update(cx, |_, cx| cx.emit(TabsEvent::Select(agent.clone())));
+            let _ = view.update(cx, |_, cx| cx.emit(TabsEvent::Select(subject.clone())));
         })
     }
 
@@ -93,7 +93,7 @@ impl TabsView {
             div()
                 .flex_none()
                 .mx(px(2.))
-                .child(button.on_click(Self::on_press(&tab.agent, cx)))
+                .child(button.on_click(Self::on_press(&tab.subject, cx)))
         });
         div()
             .named(names::TABS_SCROLL)
@@ -131,9 +131,13 @@ impl Render for TabsView {
     }
 }
 
-/// While an agent has none, its tab is as wide as this needs.
+/// While it has none, its tab is as wide as this needs.
 fn title(tab: &Tab) -> &str {
-    tab.title.as_deref().unwrap_or("Agent")
+    let unnamed = match tab.subject {
+        Subject::Agent(_) => "Agent",
+        Subject::Terminal(_) => "Terminal",
+    };
+    tab.title.as_deref().unwrap_or(unnamed)
 }
 
 fn text_width(text: &str, size: Pixels, window: &Window) -> Pixels {
@@ -148,7 +152,7 @@ fn one_line(text: &str) -> String {
 }
 
 fn draw_tab(tab: &Tab, width: Pixels, now: &Zoned, window: &Window, theme: &Theme) -> Control {
-    let name = names::tab(&tab.agent);
+    let name = names::tab(&tab.subject);
     let group = SharedString::from(name.as_str().to_owned());
     let colors = &theme.colors;
     let (hovered, foreground) = (colors.surface_hover, colors.foreground);
@@ -178,6 +182,10 @@ fn draw_tab(tab: &Tab, width: Pixels, now: &Zoned, window: &Window, theme: &Them
     };
     let whole = one_line(tab.title.as_deref().unwrap_or("Loading..."));
     let backdrop = Backdrop::of_tab(group.clone(), tab.is_selected);
+    let icon = match tab.subject {
+        Subject::Agent(_) => Icon::Bot,
+        Subject::Terminal(_) => Icon::Terminal,
+    };
     let button = div()
         .group(group)
         .named(name.clone())
@@ -195,9 +203,16 @@ fn draw_tab(tab: &Tab, width: Pixels, now: &Zoned, window: &Window, theme: &Them
             true => button.bg(colors.surface_selected),
             false => button.hover(move |button| button.bg(hovered)),
         })
-        .child(mark::agent(tab.state, color, &backdrop, theme))
+        .child(mark::tab(icon, tab.state, color, &backdrop, theme))
         .child(label);
-    let details = details(tab, whole, now, window, theme);
+    let details = match &tab.subject {
+        Subject::Agent(id) => details_of_agent(id, tab, whole, now, window, theme),
+        Subject::Terminal(_) => div()
+            .text_size(base)
+            .line_height(line_height(base, window))
+            .text_color(foreground)
+            .child(whole),
+    };
     Control::new(name, button, Ring::Around(radius::MD)).details(Details {
         side: Side::Bottom,
         delay: DELAY,
@@ -206,10 +221,17 @@ fn draw_tab(tab: &Tab, width: Pixels, now: &Zoned, window: &Window, theme: &Them
 }
 
 /// What a tab tells while a mouse rests on it.
-fn details(tab: &Tab, title: String, now: &Zoned, window: &Window, theme: &Theme) -> Div {
+fn details_of_agent(
+    id: &str,
+    tab: &Tab,
+    title: String,
+    now: &Zoned,
+    window: &Window,
+    theme: &Theme,
+) -> Div {
     let colors = &theme.colors;
     let (base, small) = (theme.font_sizes.base, theme.font_sizes.sm);
-    let id: String = tab.agent.chars().take(7).collect();
+    let id: String = id.chars().take(7).collect();
     let activity = tab.last_activity.map(|time| in_words(ago(time, now).0));
     div()
         .max_w(px(420.))

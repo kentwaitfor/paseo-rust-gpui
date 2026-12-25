@@ -192,6 +192,7 @@ async fn put_away_now(
     if cancel.is_wanted() {
         return Ok(Ended::Canceled(at));
     }
+    daemon.workspaces.setups.stop(id).await;
     let ids = [id.to_owned()];
     daemon.workspaces.show_archiving(&ids, Some(&at));
     let ended = match put_record_away(daemon, id, &at, by, cancel).await {

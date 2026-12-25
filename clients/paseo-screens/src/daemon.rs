@@ -1,11 +1,17 @@
 //! What the screens need of a daemon.
 
 use std::pin::Pin;
+use std::sync::Arc;
 
+use gpui::{App, Task};
 use paseo_client::directory::{Choice, Notice};
 use paseo_client::prompts::When;
-use paseo_client::{Failure, directory};
-use paseo_protocol::{ActiveTurnBehavior, AgentPermissionResponse};
+use paseo_client::{Failure, directory, terminals};
+use paseo_protocol::{
+    ActiveTurnBehavior, AgentPermissionResponse, SessionInboundMessage, SubscribeTerminalRequest,
+    SubscribeTerminalResponsePayload, TerminalStreamExitPayload,
+};
+use paseo_terminal::session::Abilities;
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Failure>>>>;
@@ -31,6 +37,22 @@ pub trait Daemon {
     fn retry(&self, agent: &str);
     /// The user has seen that the agent is done or has failed.
     fn clear_attention(&self, agent: &str);
+    /// Tells which terminals a workspace has, now and after each change, until the task is dropped.
+    fn list_terminals(
+        &self,
+        place: terminals::Place,
+        hear: Hear<terminals::List>,
+        cx: &mut App,
+    ) -> Task<()>;
+    /// Follows what a terminal shows, until the task is dropped.
+    fn attach(
+        &self,
+        terminal: SubscribeTerminalRequest,
+        hear: Hear<FromTerminal>,
+        cx: &mut App,
+    ) -> Task<()>;
+    /// Something for a terminal. It keeps its place among these and what [`Self::attach`] asks.
+    fn tell_terminal(&self, message: SessionInboundMessage);
     fn send(&self, agent: &str, text: String, when: When) -> Answer<()>;
     /// Stops the agent's turn.
     fn stop(&self, agent: &str) -> Answer<()>;
@@ -51,7 +73,20 @@ pub trait Daemon {
     fn retry_queue(&self, agent: &str);
 }
 
-/// All that is known of a daemon, but for the chats.
+/// Gets what comes later.
+pub type Hear<T> = Box<dyn FnMut(T, &mut App)>;
+
+#[derive(Debug, Clone)]
+pub enum FromTerminal {
+    Answer(SubscribeTerminalResponsePayload),
+    /// It can't be followed, for this reason. Nothing more comes.
+    Refused(String),
+    Ended(TerminalStreamExitPayload),
+    /// What the program wrote, as `paseo-terminal` reads it.
+    Frame(Arc<[u8]>),
+}
+
+/// All that is known of a daemon, but for the chats and the terminals.
 #[derive(Debug, Clone, Default)]
 pub struct Told {
     /// The id that it gives itself. `None` as long as it is away. What it said about itself before
@@ -65,5 +100,7 @@ pub struct Told {
     /// Whether it can add a workspace to a project without Git, and to none.
     pub adds_workspaces: bool,
     pub adds_loose_workspaces: bool,
+    /// What it can do with terminals.
+    pub terminals: Abilities,
     pub directory: directory::Shown,
 }
