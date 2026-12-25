@@ -550,9 +550,11 @@ impl MessageBox {
             // The keyboard of a phone has no other key for a new line. While a message is on its
             // way, there is a new line too, as in Paseo.
             "enter" if !keys.shift && !Pointer::of(cx).is_finger() && !self.is_busy() => {
-                let otherwise = keys.control || keys.platform;
-                self.send(otherwise, window, cx);
-                return true;
+                let when = self.feed.situation.press(keys.control || keys.platform);
+                if let Some(when) = when {
+                    self.send(when, window, cx);
+                }
+                return when.is_some();
             }
             _ => return false,
         };
@@ -582,7 +584,7 @@ impl MessageBox {
         true
     }
 
-    fn send(&mut self, otherwise: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn send(&mut self, when: When, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.text(cx).trim().to_owned();
         if text.is_empty() && !self.basket.has_items() || self.is_busy() {
             return;
@@ -592,12 +594,6 @@ impl MessageBox {
             self.run(own, window, cx);
             return;
         }
-        let situation = self.feed.situation;
-        let when = if otherwise {
-            situation.send_otherwise()
-        } else {
-            situation.send()
-        };
         let items = self.basket.replace(Vec::new());
         self.replace("", window, cx);
         self.error = None;
@@ -621,7 +617,8 @@ impl MessageBox {
             // The box may be gone by then.
             let _ = own.update(cx, |own, cx| match own.button(cx) {
                 Button::Send => {
-                    own.send(false, window, cx);
+                    let when = own.feed.situation.send();
+                    own.send(when, window, cx);
                     // On a phone, this would only bring the keyboard back.
                     if !Pointer::of(cx).is_finger() {
                         own.focus(window, cx);

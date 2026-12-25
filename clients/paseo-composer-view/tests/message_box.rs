@@ -17,7 +17,7 @@ use paseo_client::references::Found;
 use paseo_completion::{File, Own, Provided};
 use paseo_composer::controls::{Chosen, Controls, Level, Mode, ModeSign, Shape, ToggleOption};
 use paseo_composer::models::{Models, Offer, Provider, Row as Model};
-use paseo_composer::{Context as Held, Queue, Situation, Waiting};
+use paseo_composer::{Context as Held, Queue, SendKey, Situation, Waiting};
 use paseo_composer_view::{
     BoxEvent, Commands, Feed, MessageBox, Offers, Repository, Wanted, names,
 };
@@ -1058,4 +1058,20 @@ fn a_link_brings_what_it_leads_to_until_that_is_taken_away() {
     writer.driver.wait(Duration::from_millis(310));
     assert!(writer.heard().is_empty());
     assert!(writer.items().is_empty(), "the user did not want it");
+}
+
+#[test]
+fn return_can_be_for_new_lines_only() {
+    let mut feed = feed();
+    feed.situation.key = SendKey::WithCommand;
+    let mut writer = Writer::at_desk(feed);
+    writer.driver.type_text("Hello");
+    writer.driver.press("enter");
+    assert_eq!(writer.text(), "Hello\n");
+    assert!(writer.heard().is_empty());
+    writer.driver.press(match Keyboard::NATIVE {
+        Keyboard::Mac => "cmd-enter",
+        Keyboard::Other => "ctrl-enter",
+    });
+    assert_eq!(writer.heard(), [send("Hello", NOW)]);
 }

@@ -244,8 +244,8 @@ impl Screens {
             is_connected: self.told.is_connected,
             is_stopping: agent.is_some_and(|agent| agent.stopping.is_some()),
             situation: Situation {
-                // There are no settings yet.
-                behavior: SendBehavior::default(),
+                behavior: self.sending.behavior,
+                key: self.sending.key,
                 is_working,
                 waits_for_permission: agent
                     .is_some_and(|agent| !agent.said.pending_permissions.is_empty()),
@@ -442,9 +442,11 @@ impl Screens {
                 });
             }
             BoxEvent::SendNow(message) => {
-                // There are no settings yet, so it never interrupts.
-                let steers = ActiveTurnBehavior::Steer;
-                let answer = self.daemon.send_now(agent, message, steers);
+                let if_working = match self.sending.behavior {
+                    SendBehavior::Interrupt => ActiveTurnBehavior::Interrupt,
+                    SendBehavior::Steer | SendBehavior::Queue => ActiveTurnBehavior::Steer,
+                };
+                let answer = self.daemon.send_now(agent, message, if_working);
                 self.answer(
                     agent,
                     answer,

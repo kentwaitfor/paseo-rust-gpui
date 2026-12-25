@@ -39,6 +39,7 @@ use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
 use crate::profiles::Profiles;
+use crate::sending::Sending;
 use crate::terminal::TerminalPane;
 use crate::terminals::{Making, copy_id};
 use crate::web::Web;
@@ -51,6 +52,7 @@ pub struct Screens {
     pub(crate) daemon: Rc<dyn Daemon>,
     clock: Clock,
     pub(crate) shell: WeakEntity<Shell>,
+    pub(crate) sending: Sending,
     pub(crate) told: Told,
     pub(crate) loaded: chats::Shown,
     activities: Activities,
@@ -93,7 +95,7 @@ pub struct Screens {
     viewed: Option<String>,
     folder: Option<String>,
     kept_open: BTreeSet<String>,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 impl Screens {
@@ -138,10 +140,17 @@ impl Screens {
                     cx.subscribe_in(&switcher, window, Self::hear_tabs),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
+                    cx.observe_global_in::<Sending>(window, |screens, window, cx| {
+                        screens.sending = Sending::of(cx);
+                        if let Some(agent) = screens.shown_agent() {
+                            screens.refresh_box(&agent, window, cx);
+                        }
+                    }),
                 ],
                 daemon,
                 clock,
                 shell: weak,
+                sending: Sending::of(cx),
                 told: Told::default(),
                 loaded: chats::Shown::default(),
                 activities: Activities::default(),

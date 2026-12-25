@@ -36,7 +36,7 @@ use paseo_protocol::{
 };
 use paseo_screens::{
     Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, Page, Prompts, Screens,
-    Setup, Switched, Told, Waited, Web, Withdrawn, names,
+    SendBehavior, SendKey, Sending, Setup, Switched, Told, Waited, Web, Withdrawn, names,
 };
 use paseo_terminal::session::Abilities;
 use paseo_ui::driver::Driver;
@@ -432,8 +432,12 @@ impl Daemon for Asked {
         })
     }
 
-    fn send_now(&self, agent: &str, message: &str, _: ActiveTurnBehavior) -> Answer<bool> {
-        self.note(format!("now {agent} {message}"));
+    fn send_now(&self, agent: &str, message: &str, behavior: ActiveTurnBehavior) -> Answer<bool> {
+        let how = match behavior {
+            ActiveTurnBehavior::Interrupt => "interrupt",
+            ActiveTurnBehavior::Steer => "now",
+        };
+        self.note(format!("{how} {agent} {message}"));
         self.answer(true)
     }
 
@@ -1902,4 +1906,27 @@ fn a_link_to_an_issue_goes_with_the_message() {
     assert!(app.asked.forges.borrow().contains_key("/"));
     app.driver.click(&chip);
     assert!(app.asked.forges.borrow().is_empty());
+}
+
+#[test]
+fn messages_are_sent_as_the_user_set_it() {
+    let mut app = App::open_chat(Turn::Open(OpenTurn::default()));
+    let label = |app: &mut App| {
+        app.driver
+            .heard(&composer::SEND)
+            .and_then(|send| send.label)
+    };
+    app.driver.type_text("Go");
+    assert_eq!(label(&mut app).as_deref(), Some("Send and steer"));
+    let sending = Sending {
+        behavior: SendBehavior::Interrupt,
+        key: SendKey::WithCommand,
+    };
+    app.driver.update(|_, cx| sending.set(cx));
+    assert_eq!(label(&mut app).as_deref(), Some("Send and interrupt"));
+    app.driver.press("enter");
+    assert_eq!(app.written(), "Go\n");
+    app.queue("a", &["one"]);
+    app.driver.click(&composer::send_now("one"));
+    assert_eq!(app.asked.take(), ["interrupt a one"]);
 }
