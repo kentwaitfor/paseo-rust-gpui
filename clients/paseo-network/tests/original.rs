@@ -11,6 +11,7 @@ use paseo_client::chat::{Content, Picture};
 use paseo_client::chats::{self, Activity, OpenChat};
 use paseo_client::connection::State;
 use paseo_client::directory::{self, Intent, Placement, Progress};
+use paseo_client::files::{FileKind, Read, ReadFile};
 use paseo_client::hello::{ClientId, Introduction, Password};
 use paseo_client::prompts::Draft;
 use paseo_client::synced::{Shown, Status, WorkspaceArchive};
@@ -230,6 +231,60 @@ async fn a_list_stays_the_same_as_the_daemons() {
     let read = client.read(WorkspaceArchive).await.unwrap();
     assert_eq!(read.items().len(), 2);
     drop((client, writer));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn files_come_as_they_are() {
+    let daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-files-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    // More than one piece.
+    let bytes: Vec<_> = (0..700_000_u32).flat_map(u32::to_le_bytes).collect();
+    std::fs::write(folder.join("src/data.bin"), &bytes).unwrap();
+    std::fs::write(folder.join("a.txt"), "é\n").unwrap();
+
+    let client = daemon.client("reader", None);
+    client.connect().await.unwrap();
+    open_project(&client, &folder).await;
+    let root = folder.to_str().unwrap();
+
+    let listed = client.list_folder(root, ".").await.unwrap();
+    let mut names: Vec<_> = listed.entries.iter().map(|entry| &*entry.name).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["a.txt", "src"]);
+    let missing = client.list_folder(root, "gone").await.unwrap_err();
+    assert!(matches!(missing, Failure::Refused { .. }), "{missing}");
+
+    let wanted = ReadFile::new(root, "src/data.bin");
+    let Read::File(file) = client.read_file(wanted.clone()).await.unwrap() else {
+        panic!("a file that nobody has yet");
+    };
+    assert!(*file.bytes == *bytes);
+    assert_eq!(file.about.kind, FileKind::Binary);
+
+    let mut again = wanted.clone();
+    again.unless.clone_from(&file.about.revision);
+    let same = client.read_file(again).await.unwrap();
+    assert_eq!(same, Read::Same(file.about));
+    let mut small = wanted;
+    small.at_most = Some(1000);
+    let too_large = client.read_file(small).await.unwrap_err();
+    assert_eq!(too_large.to_string(), "File is too large to display");
+
+    let text = client.read_file(ReadFile::new(root, "a.txt")).await;
+    let Read::File(text) = text.unwrap() else {
+        panic!("a file that nobody has yet");
+    };
+    assert_eq!(
+        (&*text.bytes, text.about.kind),
+        ("é\n".as_bytes(), FileKind::Text)
+    );
+
+    drop(client);
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
 }
