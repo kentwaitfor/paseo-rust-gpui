@@ -72,6 +72,7 @@ pub enum Icon {
     ListChevronsDownUp,
     ListChevronsUpDown,
     ListFilter,
+    ListTodo,
     Maximize,
     MessageSquarePlus,
     MicVocal,
@@ -96,6 +97,13 @@ pub enum Icon {
     Search,
     Server,
     Settings,
+    Shield,
+    ShieldAlert,
+    ShieldCheck,
+    ShieldEllipsis,
+    ShieldOff,
+    ShieldPlus,
+    ShieldQuestionMark,
     Sliders,
     Sparkles,
     SquareCheckBig,
@@ -112,6 +120,7 @@ pub enum Icon {
     Upload,
     Wrench,
     X,
+    Zap,
 }
 
 impl Icon {
@@ -187,6 +196,7 @@ impl Icon {
             Self::ListChevronsDownUp => include_str!("../assets/icons/list-chevrons-down-up.svg"),
             Self::ListChevronsUpDown => include_str!("../assets/icons/list-chevrons-up-down.svg"),
             Self::ListFilter => include_str!("../assets/icons/list-filter.svg"),
+            Self::ListTodo => include_str!("../assets/icons/list-todo.svg"),
             Self::Maximize => include_str!("../assets/icons/maximize.svg"),
             Self::MessageSquarePlus => include_str!("../assets/icons/message-square-plus.svg"),
             Self::MicVocal => include_str!("../assets/icons/mic-vocal.svg"),
@@ -209,6 +219,13 @@ impl Icon {
             Self::Search => include_str!("../assets/icons/search.svg"),
             Self::Server => include_str!("../assets/icons/server.svg"),
             Self::Settings => include_str!("../assets/icons/settings.svg"),
+            Self::Shield => include_str!("../assets/icons/shield.svg"),
+            Self::ShieldAlert => include_str!("../assets/icons/shield-alert.svg"),
+            Self::ShieldCheck => include_str!("../assets/icons/shield-check.svg"),
+            Self::ShieldEllipsis => include_str!("../assets/icons/shield-ellipsis.svg"),
+            Self::ShieldOff => include_str!("../assets/icons/shield-off.svg"),
+            Self::ShieldPlus => include_str!("../assets/icons/shield-plus.svg"),
+            Self::ShieldQuestionMark => include_str!("../assets/icons/shield-question-mark.svg"),
             Self::Sliders => include_str!("../assets/icons/settings-2.svg"),
             Self::Sparkles => include_str!("../assets/icons/sparkles.svg"),
             Self::SquareCheckBig => include_str!("../assets/icons/square-check-big.svg"),
@@ -225,6 +242,7 @@ impl Icon {
             Self::Upload => include_str!("../assets/icons/upload.svg"),
             Self::Wrench => include_str!("../assets/icons/wrench.svg"),
             Self::X => include_str!("../assets/icons/x.svg"),
+            Self::Zap => include_str!("../assets/icons/zap.svg"),
         }
     }
 

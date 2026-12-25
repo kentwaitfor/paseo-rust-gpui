@@ -1,7 +1,8 @@
 //! How large the parts of the box are, for a mouse and for a finger.
 
-use gpui::{Pixels, px};
-use paseo_ui::layout::Sizing;
+use gpui::{App, Pixels, Window, px};
+use paseo_ui::layout::{Sizing, Viewport};
+use paseo_ui::pointer::Pointer;
 use paseo_ui::theme::icon;
 
 #[derive(Debug, Clone, Copy)]
@@ -23,8 +24,22 @@ pub(crate) struct Sizes {
     pub(crate) overhang: Pixels,
 }
 
+/// Whether the window is as narrow as a phone.
+pub(crate) fn is_compact(window: &Window) -> bool {
+    let size = window.viewport_size();
+    Viewport::new(size.width.into(), size.height.into()).is_compact()
+}
+
 impl Sizes {
-    pub(crate) fn of(sizing: Sizing) -> Self {
+    pub(crate) fn now(window: &Window, cx: &App) -> Self {
+        Self::of(if is_compact(window) || Pointer::of(cx).is_finger() {
+            Sizing::Touch
+        } else {
+            Sizing::Pointer
+        })
+    }
+
+    fn of(sizing: Sizing) -> Self {
         let row = px(sizing.toolbar_control());
         match sizing {
             Sizing::Pointer => Self {

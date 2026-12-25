@@ -15,6 +15,7 @@ mod committing;
 pub mod diffs;
 mod discarding;
 mod files;
+mod lines;
 mod looks;
 mod making;
 mod merging;
@@ -38,6 +39,7 @@ pub use committed::committed;
 pub use committing::commit;
 pub use discarding::discard;
 pub use files::rename_file;
+pub use lines::changed_lines;
 pub use making::{
     Again, Made, NotMade, Tip, is_made, made_worktrees, main_checkout, make, make_again, remotes,
     set_base, undo,
