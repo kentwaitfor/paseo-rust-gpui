@@ -29,6 +29,7 @@ mod order;
 mod outbox;
 mod pairing;
 mod password_requests;
+mod pieces;
 mod project_requests;
 mod projectless;
 mod provider_requests;
@@ -60,6 +61,7 @@ mod wire;
 mod wording;
 mod workspace_requests;
 mod worktree_archives;
+mod written;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -562,6 +564,7 @@ async fn deliver(
             wire.send(out, Message::Binary(frame.take().into())).await?;
         }
         Outgoing::Text(mut text) => wire.send(out, Message::Text(text.take().into())).await?,
+        Outgoing::Page(mut page) => wire.send_page(out, page.take()).await?,
         Outgoing::List(list, text) => {
             if let Some(answer) = requests::list(daemon, *list, &text, outbox).await {
                 tell(out, wire, outbox, answer).await?;

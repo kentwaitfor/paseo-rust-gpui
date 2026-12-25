@@ -1,4 +1,5 @@
-//! How well a text fits what somebody searches for. Paseo's pickers rank their choices by it.
+//! How well a text fits what somebody searches for. Paseo ranks by it wherever one can pick
+//! something from a list.
 
 /// How it fits, with the best first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -14,7 +15,7 @@ enum Fit {
 
 /// A smaller one is better. Several searched words add up.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Score {
+pub struct Score {
     tier: usize,
     at: usize,
     /// How many letters it goes over.
@@ -23,7 +24,7 @@ pub(super) struct Score {
 
 impl Score {
     /// Behind everything that was found in a better place.
-    pub(super) fn behind(self) -> Self {
+    pub fn behind(self) -> Self {
         const BEHIND: usize = 99;
         Self {
             tier: self.tier + BEHIND,
@@ -93,7 +94,7 @@ fn word(wanted: &[char], text: &[char]) -> Option<Score> {
 }
 
 /// `None` unless every word of the search is somewhere in these texts.
-pub(super) fn score<'a>(search: &str, texts: impl IntoIterator<Item = &'a str>) -> Option<Score> {
+pub fn score<'a>(search: &str, texts: impl IntoIterator<Item = &'a str>) -> Option<Score> {
     let texts: Vec<Vec<char>> = texts.into_iter().map(lower).collect();
     let mut sum = Score::default();
     for wanted in search.split_whitespace().map(lower) {

@@ -56,5 +56,6 @@ impl CodeHosts {
         self.timelines.forget(|(one, _)| one == folder);
         self.offers.forget(|(one, _)| one == folder);
         self.checks.forget(|asked| asked.folder == folder);
+        self.searches.forget(|asked| asked.folder == folder);
     }
 }
