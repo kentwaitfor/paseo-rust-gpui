@@ -3,6 +3,8 @@
 use paseo_client::directory::Choice;
 use paseo_protocol::{AgentSnapshotPayload, ProviderSnapshotEntry, ProviderSnapshotEntryStatus};
 
+use crate::models::Offer;
+
 use super::{Chosen, Parts, Runs, Shape, mode_label, model_name, next, options};
 
 /// A way for an agent to work, such as asking before it changes anything.
@@ -48,6 +50,10 @@ impl ModeSign {
 pub struct Controls {
     /// The name of the model.
     pub model: String,
+    /// The model by the name that the agent has for it.
+    pub runs: Option<String>,
+    /// All that it could have instead.
+    pub models: Offer,
     /// It, and how much it thinks.
     pub chosen: Chosen,
     pub modes: Vec<Mode>,
@@ -64,7 +70,8 @@ impl Controls {
         let is_loading = provider.map_or(providers.is_none(), |provider| {
             provider.status == ProviderSnapshotEntryStatus::Loading
         });
-        let chosen = Chosen::of(provider, Runs::of(agent));
+        let runs = Runs::of(agent);
+        let chosen = Chosen::of(provider, runs);
         let listed = provider.and_then(|provider| provider.modes.as_ref());
         let modes = agent.available_modes.iter().map(|mode| Mode {
             id: mode.id.clone(),
@@ -73,6 +80,8 @@ impl Controls {
             sign: ModeSign::of(listed.into_iter().flatten().find(|one| one.id == mode.id)),
         });
         Self {
+            runs: runs.model.or(runs.chosen_model).map(Into::into),
+            models: Offer::own(providers, &agent.provider, chosen.model.as_deref()),
             model: model_name(provider, chosen.model.as_deref(), is_loading),
             chosen,
             modes: modes.collect(),

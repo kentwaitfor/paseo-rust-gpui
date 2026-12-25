@@ -60,7 +60,7 @@ fn find<'a>(models: &[&'a Model], id: Option<&str>) -> Option<&'a Model> {
 }
 
 /// The models that the user can choose.
-fn selectable(provider: &ProviderSnapshotEntry) -> Vec<&Model> {
+pub(crate) fn selectable(provider: &ProviderSnapshotEntry) -> Vec<&Model> {
     let models = provider.models.iter().flatten();
     models
         .filter(|model| model.is_selectable != Some(false))

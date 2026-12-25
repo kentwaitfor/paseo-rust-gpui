@@ -258,6 +258,12 @@ impl Daemon for Shared {
         }
     }
 
+    fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()> {
+        let (client, folder) = (self.client.clone(), folder.to_owned());
+        let provider = provider.to_owned();
+        Box::pin(async move { client.retry_provider(&folder, provider).await })
+    }
+
     fn retry_queue(&self, agent: &str) {
         if let Some(queue) = self.queue(agent) {
             queue.retry();

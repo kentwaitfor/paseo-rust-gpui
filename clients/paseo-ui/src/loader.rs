@@ -184,6 +184,8 @@ impl RenderOnce for RunningRing {
 /// How large a [`spinner`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpinnerSize {
+    /// Beside a row of small text.
+    Tiniest,
     Tiny,
     Small,
     Large,
@@ -196,6 +198,7 @@ pub fn spinner(name: Name, size: SpinnerSize, color: Color) -> impl IntoElement 
 <circle cx="16" cy="16" r="14" stroke-dasharray="80" stroke-dashoffset="60"/>
 </svg>"##;
     let size = match size {
+        SpinnerSize::Tiniest => px(9.8),
         SpinnerSize::Tiny => px(14.),
         SpinnerSize::Small => px(20.),
         SpinnerSize::Large => px(36.),

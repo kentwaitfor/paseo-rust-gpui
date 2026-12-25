@@ -6,7 +6,8 @@ use paseo_client::Failure;
 use paseo_client::directory::{Choice, Notice};
 use paseo_client::providers::{Catalog, Catalogs, Told};
 use paseo_protocol::{
-    SessionEventSubscription, SessionEventsSetSubscriptionRequest, SessionOutboundMessage,
+    RefreshProvidersSnapshotRequestMessage, SessionEventSubscription,
+    SessionEventsSetSubscriptionRequest, SessionOutboundMessage,
 };
 use tokio::sync::oneshot;
 
@@ -102,6 +103,18 @@ impl Client {
             folder: plain(folder).map(Into::into),
             events,
         }
+    }
+
+    /// Lets the daemon look again whether a provider works. What it finds comes with
+    /// [`Self::providers`].
+    pub async fn retry_provider(&self, folder: &str, provider: String) -> Result<(), Failure> {
+        let question = RefreshProvidersSnapshotRequestMessage {
+            r#type: Default::default(),
+            cwd: plain(Some(folder)).map(Into::into),
+            providers: Some(vec![provider]),
+            request_id: String::new(),
+        };
+        self.ask(question).await.map(drop)
     }
 
     /// Chooses something for an agent, which shows before the daemon agrees. Let this run to its

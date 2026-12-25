@@ -14,7 +14,6 @@
 //! ```
 
 mod choices;
-mod matching;
 
 use gpui::prelude::*;
 use gpui::{

@@ -249,6 +249,16 @@ impl Screens {
                     }
                 });
             }
+            BoxEvent::RetryProvider(provider) => {
+                let Some(folder) = self.agent(agent).map(|agent| &agent.said.cwd) else {
+                    return;
+                };
+                let answer = self.daemon.retry_provider(folder, provider);
+                self.answer(agent, answer, window, cx, |own, _, _, _, cx| {
+                    // If it still fails, the list says why.
+                    own.retried(cx);
+                });
+            }
             BoxEvent::Edit(message) => {
                 let answer = self.daemon.withdraw(agent, message, false);
                 self.answer(agent, answer, window, cx, |own, result, _, window, cx| {

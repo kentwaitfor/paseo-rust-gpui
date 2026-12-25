@@ -3,8 +3,8 @@
 use std::cmp::Ordering;
 
 use gpui::SharedString;
+use paseo_search::{Score, score};
 
-use super::matching::{Score, score};
 use crate::icon::Icon;
 
 /// One thing to pick, which stands for the value `T`.

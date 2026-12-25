@@ -2,26 +2,34 @@
 //! and the options of its provider.
 
 mod button;
+mod models;
 
 use std::collections::BTreeMap;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, EventEmitter, Pixels, SharedString, Window, canvas, div, px};
+use gpui::{
+    App, Context, Entity, EventEmitter, Pixels, SharedString, WeakEntity, Window, canvas, div, px,
+};
 use paseo_client::directory::Choice;
 use paseo_composer::controls::{
     Controls, Density, Presentation, Room, Shape, density, short_model_label, thinking_fits,
 };
+use paseo_composer::models::Offer;
 use paseo_ui::control::Press;
 use paseo_ui::icon::Icon;
 use paseo_ui::names::{Name, Named};
 use paseo_ui::picker::{self, Finds, Opens, Picker, PickerEvent};
+use paseo_ui::popover::{Popover, PopoverEvent};
 use paseo_ui::shortcut::Shortcut;
 use paseo_ui::theme::ActiveTheme;
 
 use self::button::{Button, mode_icon, option_icon, tooltip};
+pub(crate) use self::models::is_toggle;
+use self::models::{ModelList, size_for};
 use crate::names;
 use crate::sizes::{Sizes, is_compact};
 
+const MODELS: Shortcut = Shortcut::same("/");
 const MODE: Shortcut = Shortcut::alone("Tab").shifted();
 const LEVEL: Shortcut = Shortcut::same("/").shifted();
 /// With more levels than this there is a search.
@@ -30,6 +38,8 @@ const FEW_LEVELS: usize = 6;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum RowEvent {
     Choose(Choice),
+    /// Look again whether this provider works.
+    Retry(String),
     /// The user is done here, and goes on writing.
     Done,
 }
@@ -63,6 +73,11 @@ pub(crate) struct Row {
     /// How wide it was drawn.
     width: Option<f32>,
     density: Density,
+    models: Entity<Popover>,
+    /// What is in it while it is open.
+    model_list: WeakEntity<ModelList>,
+    /// The daemon looks at a provider again.
+    is_retrying: bool,
     levels: List,
     modes: List,
     /// By the keys of the options that have a list.
@@ -87,12 +102,74 @@ impl Row {
             is_connected,
             width: None,
             density: Density::default(),
+            models: Self::models(cx),
+            model_list: WeakEntity::new_invalid(),
+            is_retrying: false,
             levels: list((names::LEVELS, "Thinking"), levels, Choice::Thinking, cx),
             modes: list((names::MODES, "Mode"), modes, Choice::Mode, cx),
             options: BTreeMap::new(),
         };
         row.show(controls, is_connected, cx);
         row
+    }
+
+    fn models(cx: &mut Context<Self>) -> Entity<Popover> {
+        let row = cx.weak_entity();
+        let make = move |window: &mut Window, cx: &mut Context<ModelList>| {
+            let (own, list) = (row.clone(), cx.weak_entity());
+            let now = row.update(cx, |row, _| {
+                row.model_list = list;
+                let offer = row
+                    .controls
+                    .as_ref()
+                    .map(|controls| controls.models.clone());
+                (offer.unwrap_or_default(), row.is_retrying)
+            });
+            // The row has the box that it is in.
+            let (offer, is_retrying) = now.unwrap_or_default();
+            ModelList::new(offer, is_retrying, own, window, cx)
+        };
+        let size = size_for(&Offer::default());
+        let models = cx.new(|cx| Popover::new(names::MODEL_BOX, Opens::Above, size, make, cx));
+        let hear =
+            |_: &mut Self, _: Entity<Popover>, event: &PopoverEvent, cx: &mut Context<Self>| {
+                if *event == PopoverEvent::Closed {
+                    cx.emit(RowEvent::Done);
+                }
+                cx.notify();
+            };
+        cx.subscribe(&models, hear).detach();
+        models
+    }
+
+    /// The list of models, if it can open.
+    pub(crate) fn list_of_models(&self) -> Option<Entity<Popover>> {
+        let is_there = self.is_connected && !self.density.presentation().folds;
+        let is_there = is_there && self.controls.is_some();
+        is_there.then(|| self.models.clone())
+    }
+
+    fn choose_model(&self, provider: &str, model: &str, cx: &mut Context<Self>) {
+        let Some(controls) = &self.controls else {
+            return;
+        };
+        let is_new = !model.is_empty() && controls.runs.as_deref() != Some(model);
+        if controls.models.provider == provider && is_new {
+            cx.emit(RowEvent::Choose(Choice::Model(model.into())));
+        }
+    }
+
+    fn retry_provider(&mut self, provider: &str, cx: &mut Context<Self>) {
+        self.is_retrying = true;
+        cx.emit(RowEvent::Retry(provider.into()));
+    }
+
+    /// The daemon has looked again.
+    pub(crate) fn retried(&mut self, cx: &mut Context<Self>) {
+        self.is_retrying = false;
+        if let Some(controls) = &self.controls {
+            self.show_models(controls, cx);
+        }
     }
 
     pub(crate) fn show(
@@ -106,12 +183,23 @@ impl Row {
         }
         self.is_connected = is_connected;
         if let Some(controls) = &controls {
+            self.show_models(controls, cx);
             self.show_levels(controls, cx);
             self.show_modes(controls, cx);
             self.show_options(controls, cx);
         }
         self.controls = controls;
         cx.notify();
+    }
+
+    fn show_models(&self, controls: &Controls, cx: &mut Context<Self>) {
+        let offer = &controls.models;
+        self.models
+            .update(cx, |models, cx| models.set_size(size_for(offer), cx));
+        // It is only there while the list is open.
+        let _ = self.model_list.update(cx, |list, cx| {
+            list.show(offer.clone(), self.is_retrying, cx);
+        });
     }
 
     fn show_levels(&self, controls: &Controls, cx: &mut Context<Self>) {
@@ -189,6 +277,8 @@ impl Row {
         self.density = next;
         // What was open belongs to a button that is gone.
         if before.folds != after.folds {
+            self.models
+                .update(cx, |models, cx| models.close(window, cx));
             for list in [&self.levels, &self.modes] {
                 list.update(cx, |list, cx| list.close(window, cx));
             }
@@ -213,8 +303,17 @@ impl Row {
             let has_level = shown.thinking && level_fits(controls, self.width, window, cx);
             return vec![(model(controls, shown, has_level), None)];
         }
-        // The list of models and the sheet for the options are not there yet.
-        let model = Some((model(controls, shown, false), None));
+        // The sheet for the options is not there yet.
+        let model = Button {
+            is_open: self.models.read(cx).is_open(),
+            opens: Some(self.models.clone().into_any_element()),
+            ..model(controls, shown, false)
+        };
+        let models = self.models.clone();
+        let press: Press = Box::new(move |_, window, cx| {
+            models.update(cx, |models, cx| models.toggle(window, cx));
+        });
+        let model = Some((model, Some(press)));
         let level = thinking(controls, shown).map(|button| opening(button, &self.levels, cx));
         let mode = mode(controls, shown).map(|button| opening(button, &self.modes, cx));
         let mut buttons: Vec<_> = model.into_iter().chain(level).chain(mode).collect();
@@ -321,7 +420,7 @@ fn model(controls: &Controls, shown: Presentation, has_level: bool) -> Button {
     Button {
         name: names::MODEL,
         label: format!("Select model ({})", controls.model).into(),
-        tooltip: Some(tooltip("Change model")),
+        tooltip: Some(tooltip("Change model").shortcut(MODELS)),
         // The marks of the providers are not drawn yet.
         icon: Icon::Bot,
         highlight: None,

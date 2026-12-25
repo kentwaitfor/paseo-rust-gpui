@@ -11,8 +11,16 @@ pub const MODEL: Name = Name::new("combined-model-selector");
 pub const THINKING: Name = Name::new("agent-thinking-selector");
 pub const MODE: Name = Name::new("mode-control");
 pub const OPTIONS: Name = Name::new("agent-controls-features");
+pub const MODEL_LIST: Name = Name::new("model-picker");
+pub const MODEL_SEARCH: Name = Name::new("model-search-input");
+pub const MODEL_RAIL: Name = Name::new("model-picker-rail");
+pub const MODEL_ROWS: Name = Name::new("model-picker-model-list");
+pub const NO_MODELS_FOUND: Name = Name::new("model-search-empty");
 
 // Not in Paseo, where they have no names.
+pub const MODEL_BOX: Name = Name::new("model-picker-box");
+pub const MODELS_LOADING: Name = Name::new("model-picker-spinner");
+pub const MODELS_RETRY: Name = Name::new("model-picker-retry");
 pub const TEXT: Name = Name::new("message-input-text");
 pub const FOCUS_HINT: Name = Name::new("message-input-focus-hint");
 pub const SEND: Name = Name::new("message-input-send");
@@ -26,6 +34,19 @@ pub const QUEUE_RETRY: Name = Name::new("composer-queue-retry");
 
 pub fn option(key: &str) -> Name {
     Name::of("agent-feature", key)
+}
+
+/// A provider in the rail of the list of models.
+pub fn provider(id: &str) -> Name {
+    Name::of("model-provider", id)
+}
+
+pub fn model(provider: &str, id: &str) -> Name {
+    Name::of("model-row", format!("{provider}-{id}"))
+}
+
+pub fn model_fold(provider: &str) -> Name {
+    Name::of("model-fold", provider)
 }
 
 pub fn waiting(id: &str) -> Name {

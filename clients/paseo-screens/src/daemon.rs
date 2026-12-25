@@ -47,6 +47,8 @@ pub trait Daemon {
     /// Tells [`Screens::follow_providers`](crate::Screens::follow_providers) from now on which
     /// providers there are for agents in this folder, and in no other.
     fn follow_providers(&self, folder: Option<&str>);
+    /// Looks again whether a provider works for agents in this folder.
+    fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()>;
     /// Tries again to load the messages that wait.
     fn retry_queue(&self, agent: &str);
 }

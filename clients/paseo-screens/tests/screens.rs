@@ -124,6 +124,11 @@ impl Daemon for Asked {
         self.folders.borrow_mut().push(folder.map(Into::into));
     }
 
+    fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()> {
+        self.note(format!("retry {provider} in {folder}"));
+        self.answer(())
+    }
+
     fn retry_queue(&self, agent: &str) {
         self.note(format!("retry the queue of {agent}"));
     }
