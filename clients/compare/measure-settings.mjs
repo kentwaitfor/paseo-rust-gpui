@@ -14,6 +14,8 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { Daemon, originalDaemon } from "../../parity/src/daemon.ts";
+import { PROVIDERS_OFF } from "../../parity/src/programs.ts";
+import { sandboxed } from "../../parity/src/sandbox.ts";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -70,13 +72,16 @@ const files = {
   broken: "{",
 };
 
+const parity = createRequire(path.join(import.meta.dirname, "../../parity/package.json"));
+const { chromium } = parity("playwright");
+// Before the daemon, which would run on if there is no browser.
+const browser = await chromium.launch({ executablePath: values.browser });
 const home = await mkdtemp(path.join(await realpath(os.tmpdir()), "paseo-client-test-"));
-// Nobody's account may be used, so no provider is on.
-const off = ["claude", "codex", "copilot", "opencode", "pi", "omp", "antigravity", "mistral-vibe", "muse"];
 // These are stand-ins. One says what it is told, and one ends at once.
 const echo = path.join(import.meta.dirname, "../../parity/daemon-tests/stand-ins/acp-echo-fixture.cjs");
 const providers = {
-  ...Object.fromEntries(off.map((id) => [id, { enabled: false }])),
+  // Nobody's account may be used.
+  ...PROVIDERS_OFF,
   echo: {
     extends: "acp", label: "Echo", command: [process.execPath, echo, path.join(home, "echo-pids")],
     additionalModels: [{ id: "own/large", label: "Own large" }],
@@ -85,14 +90,11 @@ const providers = {
 };
 await mkdir(path.join(home, ".paseo"));
 await writeFile(path.join(home, ".paseo/config.json"), JSON.stringify({ version: 1, agents: { providers } }));
-const daemon = await Daemon.start(originalDaemon(), {
+const daemon = await Daemon.start(sandboxed(originalDaemon()), {
   userHome: home, logFile: path.join(home, "daemon.log"), env: { PASEO_WEB_UI_ENABLED: "true" },
 });
-const parity = createRequire(path.join(import.meta.dirname, "../../parity/package.json"));
 const { DaemonClient } = await import(pathToFileURL(parity.resolve("@getpaseo/client/internal/daemon-client")));
 const client = new DaemonClient({ url: daemon.url, clientId: "measure", clientType: "cli" });
-const { chromium } = parity("playwright");
-const browser = await chromium.launch({ executablePath: values.browser });
 try {
   if (values.pictures) await mkdir(values.pictures, { recursive: true });
   await client.connect();
