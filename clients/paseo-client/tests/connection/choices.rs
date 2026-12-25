@@ -250,3 +250,37 @@ fn another_provider_ends_it() {
     story.answer(&json!({}));
     assert_eq!(story.asked(), ["build"]);
 }
+
+#[test]
+fn several_choices_go_together_and_end_by_themselves() {
+    let mut story = Story::new();
+    let several = vec![
+        Choice::Model("new".into()),
+        mode("build"),
+        thinking("high"),
+        Choice::Option("fast_mode".into(), true.into()),
+    ];
+    story.choose(mode("ask"));
+    story.choose(Choice::Several(several));
+    assert_eq!(story.shown(), ["new", "build", "high", "true"]);
+    story.choose(mode("plan"));
+    story.answer(&json!({}));
+    let asked = story.rig.asked(0);
+    assert_eq!(asked["type"], "agent.config.apply.request");
+    let config = json!({
+        "modelId": "new", "modeId": "build", "thinkingOptionId": "high",
+        "options": { "fast_mode": true },
+    });
+    assert_eq!(asked["config"], config);
+    assert_eq!(story.shown(), ["new", "plan", "high", "true"]);
+
+    // What the agent does not take goes back, but not what was chosen since.
+    story.answer(&json!({ "accepted": false, "error": "no" }));
+    assert_eq!(story.shown(), ["old", "plan", "", "false"]);
+    let results = story.results();
+    assert_eq!(results[0], (0, Ok(None)));
+    assert!(
+        matches!(&results[1], (1, Err(why)) if why.contains("no")),
+        "{results:?}"
+    );
+}

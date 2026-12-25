@@ -8,9 +8,10 @@ use std::rc::{Rc, Weak};
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, ClipboardItem, Context, Entity, FocusHandle, KeyBinding, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, actions, canvas, div,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, actions, canvas, div, px,
 };
-use paseo_content::markdown::copy::{self, Spot};
+use paseo_content::markdown::copy::{self, Plain, Spot};
+use paseo_content::markdown::find::Query;
 use paseo_content::markdown::{Kind, Node};
 
 use super::document::Document;
@@ -42,6 +43,13 @@ pub struct Place {
 struct Caret {
     place: Place,
     spot: Spot,
+}
+
+/// Where a text has what somebody looks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Match {
+    place: Place,
+    range: Range<Spot>,
 }
 
 /// How much a selection grows at once.
@@ -81,14 +89,27 @@ pub(crate) struct Seen {
 pub(crate) enum Content {
     Markdown(Weak<RefCell<Document>>),
     Rows(Weak<Rows>),
+    Text(Weak<str>),
+}
+
+/// The same while it is looked at.
+enum HeldContent {
+    Markdown(Rc<RefCell<Document>>),
+    Rows(Rc<Rows>),
+    Text(Rc<str>),
 }
 
 impl Content {
     fn is_there(&self) -> bool {
-        match self {
-            Self::Markdown(document) => document.strong_count() > 0,
-            Self::Rows(rows) => rows.strong_count() > 0,
-        }
+        self.held().is_some()
+    }
+
+    fn held(&self) -> Option<HeldContent> {
+        Some(match self {
+            Self::Markdown(document) => HeldContent::Markdown(document.upgrade()?),
+            Self::Rows(rows) => HeldContent::Rows(rows.upgrade()?),
+            Self::Text(text) => HeldContent::Text(text.upgrade()?),
+        })
     }
 }
 
@@ -104,15 +125,15 @@ impl From<&Rc<Rows>> for Content {
     }
 }
 
+impl From<&Rc<str>> for Content {
+    fn from(text: &Rc<str>) -> Self {
+        Self::Text(Rc::downgrade(text))
+    }
+}
+
 struct Shown {
     content: Content,
     seen: Option<Seen>,
-}
-
-/// What is copied of a message, or of something else.
-enum Copied {
-    Message(usize, Node, Range<Spot>),
-    Rows(String),
 }
 
 pub struct Selection {
@@ -120,6 +141,8 @@ pub struct Selection {
     held: Option<Held>,
     is_dragging: bool,
     texts: BTreeMap<Place, Shown>,
+    /// The match that is marked.
+    found: Option<Match>,
 }
 
 impl Selection {
@@ -129,7 +152,43 @@ impl Selection {
             held: None,
             is_dragging: false,
             texts: BTreeMap::new(),
+            found: None,
         }
+    }
+
+    /// Where a text has what somebody looks for, from its start to its end. Code of a tool and changes are not searched.
+    pub fn matches(&self, place: Place, query: &Query) -> Vec<Match> {
+        let text = self.texts.get(&place);
+        let ranges = match text.and_then(|shown| shown.content.held()) {
+            Some(HeldContent::Markdown(document)) => query.in_document(document.borrow().node()),
+            Some(HeldContent::Text(text)) => {
+                let spot = |at| Spot { leaf: 0, at };
+                let ranges = query.in_text(&text).into_iter();
+                ranges.map(|own| spot(own.start)..spot(own.end)).collect()
+            }
+            Some(HeldContent::Rows(_)) | None => Vec::new(),
+        };
+        let ranges = ranges.into_iter();
+        ranges.map(|range| Match { place, range }).collect()
+    }
+
+    /// Marks only this match, or none.
+    pub fn mark(&mut self, found: Option<Match>, cx: &mut Context<Self>) {
+        if self.found != found {
+            self.found = found;
+            cx.notify();
+        }
+    }
+
+    /// Where the letters of a match start in the window, from above. `None` if its text was not drawn last.
+    pub fn top_of(&self, found: &Match) -> Option<Pixels> {
+        let seen = self.texts.get(&found.place)?.seen.as_ref()?;
+        Some(seen.bounds.top() + px(seen.page.top_of(found.range.start)?))
+    }
+
+    pub(crate) fn found_in(&self, place: Place) -> Option<Range<Spot>> {
+        let found = self.found.as_ref().filter(|found| found.place == place);
+        found.map(|found| found.range.clone())
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
@@ -139,67 +198,30 @@ impl Selection {
         }
     }
 
-    /// What copying gives now.
+    /// What copying gives now. A part of one message is Markdown again. When there is anything else, only the letters are
+    /// copied.
     pub fn copied(&self) -> Option<String> {
         let range = self.held.as_ref()?.range();
-        let mut parts: Vec<Copied> = Vec::new();
-        for (place, shown) in &self.texts {
-            let Some(selected) = within(&range, *place) else {
-                continue;
-            };
-            let document = match &shown.content {
-                Content::Markdown(document) => document.upgrade(),
-                Content::Rows(rows) => {
-                    parts.extend(
-                        rows.upgrade()
-                            .map(|rows| Copied::Rows(rows.copied(selected))),
-                    );
-                    continue;
-                }
-            };
-            let Some(document) = document else {
-                continue;
-            };
-            let document = document.borrow();
-            let node = document.node();
-            match parts.last_mut() {
-                // The parts of a message are one text.
-                Some(Copied::Message(message, whole, range)) if *message == place.message => {
-                    let before = copy::count_leaves(whole);
-                    range.end = Spot {
-                        leaf: selected.end.leaf.saturating_add(before),
-                        ..selected.end
-                    };
-                    whole.children.extend(node.children.iter().cloned());
-                }
-                _ => {
-                    let mut whole = Node::new(Kind::Document);
-                    whole.children.clone_from(&node.children);
-                    parts.push(Copied::Message(place.message, whole, selected));
-                }
+        let selected = self.texts.iter().filter_map(|(place, shown)| {
+            let selected = within(&range, *place)?;
+            Some((place.message, shown.content.held()?, selected))
+        });
+        let selected: Vec<_> = selected.collect();
+        let is_one_message = selected.iter().all(|(message, content, _)| {
+            *message == selected[0].0 && matches!(content, HeldContent::Markdown(_))
+        });
+        if is_one_message {
+            return copied_markdown(&selected);
+        }
+        let mut plain = Plain::default();
+        for (_, content, range) in selected {
+            match content {
+                HeldContent::Markdown(document) => plain.document(document.borrow().node(), range),
+                HeldContent::Rows(rows) => plain.text(&rows.copied(range)),
+                HeldContent::Text(text) => plain.text(part_of(&text, range)),
             }
         }
-        let mut copied: Option<String> = None;
-        let mut is_after_message = false;
-        for part in parts {
-            let (is_message, part) = match part {
-                Copied::Message(_, node, range) => (true, copy::selection(&node, range)),
-                Copied::Rows(text) => (false, Some(text).filter(|text| !text.is_empty())),
-            };
-            let Some(part) = part else {
-                continue;
-            };
-            match &mut copied {
-                Some(copied) => {
-                    let is_between_messages = is_after_message && is_message;
-                    copied.push_str(if is_between_messages { "\n\n" } else { "\n" });
-                    copied.push_str(&part);
-                }
-                None => copied = Some(part),
-            }
-            is_after_message = is_message;
-        }
-        copied
+        plain.finish()
     }
 
     /// What is selected of a text.
@@ -329,10 +351,15 @@ impl Selection {
             Unit::Word => spots(passage.word(letter)),
             Unit::Line => {
                 let mut spots = spots(passage.whole_line(letter));
-                if let Content::Rows(rows) = content
-                    && let Some(rows) = rows.upgrade()
-                {
-                    spots.end = rows.line_end(spots.start.leaf);
+                match content.held() {
+                    Some(HeldContent::Rows(rows)) => {
+                        spots.end = rows.line_end(spots.start.leaf);
+                    }
+                    // With the line break after it.
+                    Some(HeldContent::Text(text)) if spots.end.at < text.len() => {
+                        spots.end.at += 1;
+                    }
+                    _ => {}
                 }
                 spots
             }
@@ -376,6 +403,35 @@ impl Selection {
             cx.notify();
         }
     }
+}
+
+/// The parts of a message are one text.
+fn copied_markdown(parts: &[(usize, HeldContent, Range<Spot>)]) -> Option<String> {
+    let mut whole = Node::new(Kind::Document);
+    let mut range: Option<Range<Spot>> = None;
+    for (_, content, selected) in parts {
+        let HeldContent::Markdown(document) = content else {
+            continue;
+        };
+        let end = Spot {
+            leaf: selected.end.leaf.saturating_add(copy::count_leaves(&whole)),
+            ..selected.end
+        };
+        let start = range.map_or(selected.start, |range| range.start);
+        range = Some(start..end);
+        let document = document.borrow();
+        whole
+            .children
+            .extend(document.node().children.iter().cloned());
+    }
+    copy::selection(&whole, range?)
+}
+
+/// What is selected of a text without Markdown.
+fn part_of(text: &str, selected: Range<Spot>) -> &str {
+    let place = |spot: Spot| if spot.leaf > 0 { text.len() } else { spot.at };
+    text.get(place(selected.start)..place(selected.end))
+        .unwrap_or_default()
 }
 
 fn within(range: &Range<Caret>, place: Place) -> Option<Range<Spot>> {

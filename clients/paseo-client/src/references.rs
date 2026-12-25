@@ -5,7 +5,7 @@ use paseo_protocol::{
     ForgeSearchResponse, GitHubIssueAttachment, GitHubPrAttachment, GitHubSearchRequest,
     GitHubSearchResponse,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::hello::ServerInfo;
@@ -14,7 +14,7 @@ const AT_MOST: i64 = 20;
 /// What is at a host that did not say which one it is.
 const GITHUB: &str = "github";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Issue,
@@ -45,7 +45,7 @@ impl Reference {
 }
 
 /// An issue or change request that a search found.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Found {
     pub kind: Kind,

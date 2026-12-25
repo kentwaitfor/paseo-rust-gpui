@@ -87,7 +87,7 @@ export async function buildApp(source, exports, standIns = {}, screens = []) {
       resolveDir: app,
     },
     bundle: true, format: "esm", platform: "node", outfile, plugins: [plugin], logLevel: "error",
-    jsx: "automatic", define: { __DEV__: "false" }, resolveExtensions: [".ts", ".tsx", ".js", ".json", ".web.ts", ".web.tsx"],
+    loader: { ".png": "empty" }, jsx: "automatic", define: { __DEV__: "false" }, resolveExtensions: [".ts", ".tsx", ".js", ".json", ".web.ts", ".web.tsx"],
   });
   try {
     return await import(pathToFileURL(outfile));

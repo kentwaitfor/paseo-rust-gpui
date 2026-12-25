@@ -503,7 +503,7 @@ impl Handle for Talk {
         &'a self,
         request: &'a str,
         answer: &'a Answer,
-    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
         Box::pin(async move {
             let (session, happened) = {
                 let mut conversation = lock(&self.conversation);
@@ -520,7 +520,7 @@ impl Handle for Talk {
                 let told = self.server.tell("session/cancel", &stop);
                 told.map_err(|error| self.failed(error))?;
             }
-            Ok(())
+            Ok(None)
         })
     }
 

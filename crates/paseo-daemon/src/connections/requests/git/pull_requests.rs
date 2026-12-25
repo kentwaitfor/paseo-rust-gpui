@@ -18,10 +18,15 @@ use super::unknown;
 use crate::code_hosts::Said;
 use crate::connections::Daemon;
 use crate::connections::describe::{number, traits};
+use crate::workspaces::Looker;
 
-pub async fn status(daemon: &Daemon, request: CheckoutPrStatusRequest) -> CheckoutPrStatusResponse {
+pub async fn status(
+    daemon: &Daemon,
+    request: CheckoutPrStatusRequest,
+    by: Looker,
+) -> CheckoutPrStatusResponse {
     let folder = daemon.workspaces.absolute(&request.cwd);
-    daemon.workspaces.look(&folder);
+    daemon.workspaces.look(&folder, by);
     let said = match daemon.workspaces.repository(&folder).await {
         Ok(Some(report)) => Ok(daemon.code_hosts.ask(&folder, &report).await),
         Ok(None) => Ok(Said::none()),

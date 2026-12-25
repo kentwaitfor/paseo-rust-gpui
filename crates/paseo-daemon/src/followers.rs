@@ -308,6 +308,7 @@ impl Desk {
         };
         let fails = agent.status() == Status::Error && seen.agent.status() != Status::Error;
         let expected = seen.agent.next_turn() && !agent.next_turn();
+        // The list itself comes before the agent that has it.
         let goes_on = |agent: &Agent| agent.background().is_some_and(|all| !all.is_empty());
         let rests = goes_on(&seen.agent) && !goes_on(agent);
         let alone = seen.agent.parent().is_some() && seen.agent.parent() != agent.parent();
@@ -479,7 +480,7 @@ mod tests {
     use std::sync::Mutex;
 
     use futures_util::FutureExt;
-    use paseo_core::agents::{Plan, Session, Watch};
+    use paseo_core::agents::{Plan, Session, Watch, Work};
     use paseo_core::timeline::ToolCall;
     use serde_json::json;
 
@@ -673,6 +674,33 @@ mod tests {
         let (a, mut b) = (agent("a"), agent("b"));
         let scene = Scene::new(&[&a, &b]).await;
         scene.follow("a", "b").await;
+        let work = Work {
+            id: "1".into(),
+            kind: "shell".into(),
+            description: None,
+            command: None,
+            can_stop: false,
+        };
+        assert!(b.works_on(vec![work], "then", String::new));
+        scene.turn(&mut b, "1", asked());
+        assert_eq!(scene.letters().await, []);
+        assert!(b.works_on(vec![], "now", String::new));
+        // As a live agent tells it.
+        scene.updates.publish(Update::Background {
+            agent: "b".into(),
+            items: vec![],
+        });
+        scene.updates.publish(Update::Agent(Box::new(b)));
+        let letters = scene.letters().await;
+        assert_eq!(letters.len(), 1, "{letters:?}");
+        assert!(letters[0].1.text.contains("1 done"));
+    }
+
+    #[tokio::test]
+    async fn an_agent_is_not_done_while_it_follows_a_pull_request() {
+        let (a, mut b) = (agent("a"), agent("b"));
+        let scene = Scene::new(&[&a, &b]).await;
+        scene.follow("a", "b").await;
         let watch = Watch {
             url: "https://github.com/a/b/pull/1".into(),
             description: "a/b #1".into(),
@@ -684,9 +712,7 @@ mod tests {
         assert_eq!(scene.letters().await, []);
         assert!(b.has_errands(vec![]));
         scene.updates.publish(Update::Agent(Box::new(b)));
-        let letters = scene.letters().await;
-        assert_eq!(letters.len(), 1, "{letters:?}");
-        assert!(letters[0].1.text.contains("1 done"));
+        assert_eq!(scene.letters().await.len(), 1);
     }
 
     #[tokio::test]
