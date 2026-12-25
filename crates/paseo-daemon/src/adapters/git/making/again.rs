@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use paseo_core::git::{Refs, free_name, note_again};
+use paseo_core::git::{Note, Refs, free_name};
 
 use serde_json::Value;
 
@@ -68,9 +68,9 @@ pub async fn make_again(gone: Again<'_>, all: &Path) -> Result<(), NotMade> {
     let add = Call::new(repository, &["worktree", "add", &root]).and(&args);
     add.changes().run().await?;
     let made = real(&root);
-    let mut note = note_again(plan.branch.as_deref(), &plan.base, plan.known.as_deref());
+    let mut note = Note::again(plan.branch.as_deref(), &plan.base, plan.known.as_deref());
     if let Some(source) = gone.untrusted {
-        note["untrustedSource"] = source.clone();
+        note = note.from_untrusted(source);
     }
     write_note(&made, &note).await?;
     copy_settings(repository, &made).await?;

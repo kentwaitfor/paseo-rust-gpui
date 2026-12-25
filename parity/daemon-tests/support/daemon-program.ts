@@ -106,6 +106,8 @@ export class TestDaemon {
           PATH: [programs, withoutProviders("/usr/bin:/bin:/usr/sbin:/sbin")].join(path.delimiter),
           // Daemons that connect to each other need different names, and one that restarts needs the same.
           PASEO_SERVER_ID: `srv_${createHash("sha256").update(userHome).digest("hex").slice(0, 12)}`,
+          // Git reaches no other machine, whatever the address of a remote is.
+          GIT_ALLOW_PROTOCOL: "file",
           ...(model && claudeEnv(model, path.join(userHome, ".claude"))),
           ...options.env,
         }),
