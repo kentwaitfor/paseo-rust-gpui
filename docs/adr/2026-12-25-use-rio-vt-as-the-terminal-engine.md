@@ -37,6 +37,7 @@ embedded in other programs, as xterm.js is, and that it needs no build tools bey
 | --- | --- |
 | A full-screen program's terminal gets narrower and then wider again. xterm.js shows the cells that did not fit again, and the port has dropped them | Such programs normally draw the screen anew after a resize |
 | `CSI u` without a saved cursor, and links left open while the cursor is restored or the screen is switched | It changes the style or character set of a little text, after unusual output |
+| After a terminal got lower, xterm.js can give some lines of the history to the next full-screen program. The port does not | It is rare. [The issue](https://github.com/kentwaitfor/paseo-rust-gpui/issues/187) stays open, to match it if there is a simple way |
 | A few edits of wide characters at the right edge: 4 of 1,000 random cases. Not all were traced | It needs an edit exactly at the edge |
 
 These are not exceptions, and are still to be done with the width table of xterm.js's add-on: vowel signs of Indian
