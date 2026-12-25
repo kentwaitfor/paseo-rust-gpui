@@ -666,6 +666,42 @@ fn matches_are_found_and_replaced() {
 }
 
 #[test]
+fn a_line_is_gone_to_by_its_number() {
+    let mut person = Person::writes(&"some words\n".repeat(200));
+    person.presses("ctrl-home down down ctrl-alt-g");
+    let field = names::FILE_LINE_FIELD;
+    assert!(person.driver.has_focus(&field));
+    let line = person.driver.heard(&field).unwrap().value;
+    assert_eq!(line.as_deref(), Some("3"));
+    // It replaces what is there.
+    person.types("150:4");
+    person.presses("enter");
+    assert!(!person.sees(&names::FILE_LINE));
+    assert!(person.driver.has_focus(&names::EDITOR));
+    assert_eq!(person.cursor(), "150:5");
+    person.types("!");
+    person.driver.wait(PAUSE);
+    assert_eq!(person.disk().lines().nth(149), Some("some! words"));
+
+    person.presses("ctrl-alt-g");
+    person.types("-49");
+    person.click(&names::FILE_LINE_GO);
+    assert_eq!(person.cursor(), "101:1");
+    // Nothing happens to what nobody understands, and with Escape.
+    for (written, key) in [("here", "enter"), ("7", "escape")] {
+        person.presses("ctrl-alt-g");
+        person.types(written);
+        person.presses(key);
+        assert!(!person.sees(&names::FILE_LINE));
+        assert_eq!(person.cursor(), "101:1");
+        assert!(person.driver.has_focus(&names::EDITOR));
+    }
+    person.presses("ctrl-alt-g");
+    person.click(&names::FILE_LINE_CLOSE);
+    assert!(!person.sees(&names::FILE_LINE));
+}
+
+#[test]
 fn what_is_selected_is_looked_for() {
     let mut person = Person::writes("one two\none");
     person.presses("ctrl-home ctrl-shift-right ctrl-f");

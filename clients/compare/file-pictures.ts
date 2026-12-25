@@ -142,6 +142,13 @@ const cases: Record<string, [string, ((page: any) => Promise<void>)?]> = {
   find: ["long.rs", (page) => find(page, "value_4")],
   // Through several colors.
   "find-pieces": ["long.rs", (page) => find(page, ' = "t')],
+  "go-to-line": [
+    "long.rs",
+    async (page) => {
+      await seen(page, "file-source-editor").locator(".cm-content").click({ position: { x: 100, y: 25 } });
+      await page.keyboard.press("Control+Alt+g");
+    },
+  ],
   replace: [
     "long.rs",
     async (page) => {
@@ -180,7 +187,7 @@ async function take(openChat: any) {
       await page.screenshot({ path: path.join(folder!, `file-${name}-${theme}-original.png`) });
       const boxes = await page.evaluate(() => {
         const wanted =
-          '[data-testid*="file"], [data-testid*="zoom"], [data-testid*="image"], .cm-gutters, .cm-content, .cm-line, .cm-gutterElement, iframe, [aria-label="Find"] *, [data-testid="workspace-file-pane"] *';
+          '[data-testid*="file"], [data-testid*="zoom"], [data-testid*="image"], .cm-gutters, .cm-content, .cm-line, .cm-gutterElement, iframe, .cm-panels, .cm-panels *, [aria-label="Find"] *, [data-testid="workspace-file-pane"] *';
         return [...document.querySelectorAll(wanted)]
           .map((element) => [element, element.getBoundingClientRect()] as const)
           .filter(([, box]) => box.width > 0)

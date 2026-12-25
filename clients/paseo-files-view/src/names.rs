@@ -65,3 +65,7 @@ pub const FILE_OVERWRITE: Name = Name::new("file-overwrite");
 pub const FILE_RELOAD: Name = Name::new("file-reload");
 /// Not in Paseo, where it has only a label.
 pub const FILE_FIND: Name = Name::new("file-find");
+pub const FILE_LINE: Name = Name::new("file-go-to-line");
+pub const FILE_LINE_FIELD: Name = Name::new("file-go-to-line-field");
+pub const FILE_LINE_GO: Name = Name::new("file-go-to-line-go");
+pub const FILE_LINE_CLOSE: Name = Name::new("file-go-to-line-close");

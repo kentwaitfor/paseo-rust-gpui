@@ -2,6 +2,7 @@
 
 mod editing;
 mod finding;
+mod going;
 mod page;
 mod states;
 
@@ -35,6 +36,7 @@ use crate::names;
 pub use editing::Disk;
 use editing::Editing;
 use finding::Finding;
+use going::Going;
 use page::Preview;
 
 /// Which file it is.
@@ -137,6 +139,8 @@ pub struct FileView {
     finding: Option<Finding>,
     /// The editor asked for the bar to find a text.
     wants_find: bool,
+    going: Option<Going>,
+    asks_for_line: bool,
 }
 
 impl EventEmitter<FileEvent> for FileView {}
@@ -158,6 +162,8 @@ impl FileView {
             is_compact: false,
             finding: None,
             wants_find: false,
+            going: None,
+            asks_for_line: false,
         }
     }
 
@@ -436,6 +442,10 @@ impl FileView {
                     cx.notify();
                 }
                 SourceEvent::StopsFinding => file.stop_finding(cx),
+                SourceEvent::AsksForLine => {
+                    file.asks_for_line = true;
+                    cx.notify();
+                }
             });
             (source, [changes, events])
         });
@@ -473,6 +483,7 @@ impl FileView {
         self.view = view;
         // The original starts another editor each time.
         self.stop_finding(cx);
+        self.going = None;
         self.fill(cx);
         cx.notify();
     }
@@ -678,6 +689,7 @@ impl FileView {
                     .child(shown)
                     .children(self.find_bar(cx)),
             )
+            .children(self.line_dialog(window, cx))
             .into_any_element()
     }
 }
@@ -737,6 +749,12 @@ impl Render for FileView {
             // Not while it is drawn. It may be closed by then.
             window.defer(cx, move |window, cx| {
                 let _ = view.update(cx, |view, cx| view.find(window, cx));
+            });
+        }
+        if std::mem::take(&mut self.asks_for_line) {
+            let view = cx.weak_entity();
+            window.defer(cx, move |window, cx| {
+                let _ = view.update(cx, |view, cx| view.ask_for_line(window, cx));
             });
         }
         let background = cx.theme().colors.surface0;

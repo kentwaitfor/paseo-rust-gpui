@@ -56,6 +56,8 @@ pub(super) enum Command {
     Save,
     /// Goes to the next match, or to the one before.
     Find(Direction),
+    /// Asks for a line to go to.
+    GoToLine,
 }
 
 /// `None` for a key that writes something or that the editor has no use for.
@@ -174,6 +176,7 @@ fn anywhere(key: &str, held: Held, shift: bool) -> Option<Command> {
         (Held::Main, "s", false) => Command::Save,
         (Held::Nothing, "f3", false) | (Held::Main, "g", false) => Command::Find(Ahead),
         (Held::Nothing, "f3", true) | (Held::Main, "g", true) => Command::Find(Back),
+        (Held::MainAlt, "g", false) => Command::GoToLine,
         (Held::Main, "c", false) => Command::Copy,
         (Held::Main, "x", false) => Command::Cut,
         (Held::Main, "v", _) => Command::Paste,
@@ -264,6 +267,8 @@ mod tests {
                 Some(Command::Find(Back)),
             ),
             ("cmd-g", Some(Command::Find(Ahead)), None),
+            ("cmd-alt-g", Some(Command::GoToLine), None),
+            ("ctrl-alt-g", None, Some(Command::GoToLine)),
             ("a", None, None),
             ("shift-a", None, None),
             ("f5", None, None),

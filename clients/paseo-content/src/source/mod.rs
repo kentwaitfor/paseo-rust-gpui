@@ -5,6 +5,7 @@
 pub mod buffer;
 pub mod commands;
 mod document;
+pub mod going;
 pub mod search;
 mod text;
 mod wrapping;

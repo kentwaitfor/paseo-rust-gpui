@@ -56,7 +56,7 @@ impl FileView {
     }
 
     /// Only the editor has it.
-    fn searchable(&self) -> Option<Entity<Source>> {
+    pub(super) fn searchable(&self) -> Option<Entity<Source>> {
         let Body::Text(Text {
             source: Some((source, _)),
             ..
