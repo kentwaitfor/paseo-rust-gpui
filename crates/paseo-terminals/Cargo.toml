@@ -1,0 +1,17 @@
+[package]
+name = "paseo-terminals"
+version.workspace = true
+description = "Programs in terminals, as Paseo's daemon runs them."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+paseo-screen = { path = "../paseo-screen" }
+rustix = { version = "1.1.7", features = ["fs", "process", "pty", "termios"] }
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["rt", "macros", "net", "process", "signal", "sync", "time"] }
+tracing = "0.1.45"
+
+[dev-dependencies]
+tokio = { version = "1.55.0", features = ["rt-multi-thread"] }
