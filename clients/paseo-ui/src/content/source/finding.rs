@@ -148,7 +148,9 @@ impl Source {
     /// The keys that look for something also work in a text that nobody can change. Tells whether it was one.
     pub(super) fn look_with(&mut self, key: &Keystroke, cx: &mut Context<Self>) -> bool {
         match command(key, Keyboard::of(cx)) {
-            Some(command @ (Command::Find(_) | Command::GoToLine)) => self.act(command, cx),
+            Some(command @ (Command::Find(_) | Command::GoToLine | Command::SelectWord)) => {
+                self.act(command, cx)
+            }
             Some(Command::Collapse) if self.finding.is_open => cx.emit(SourceEvent::StopsFinding),
             _ => return false,
         }

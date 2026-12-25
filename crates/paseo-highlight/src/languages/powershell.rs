@@ -200,8 +200,7 @@ impl PowerShell {
                         return Some(Kind::String);
                     }
                 }
-                // The original calls this an error, which has no color.
-                None
+                Some(Kind::Invalid)
             }
             '$' => self.variable(line),
             '"' => self.short_text(line),
@@ -222,10 +221,10 @@ impl PowerShell {
                     }
                     (_, Some('(' | '{')) => Some(Kind::Punctuation),
                     (_, Some(c)) if is_name(c) => self.variable(line),
-                    _ => None,
+                    _ => Some(Kind::Invalid),
                 }
             }
-            _ => None,
+            _ => Some(Kind::Invalid),
         }
     }
 
@@ -243,7 +242,7 @@ impl PowerShell {
                 return Some(Kind::String);
             }
         }
-        None
+        Some(Kind::Invalid)
     }
 
     fn long_text(&mut self, line: &mut Line, quote: char) -> Option<Kind> {
@@ -289,6 +288,10 @@ impl PowerShell {
             return self.token(line);
         }
         self.state = State::Code;
-        line.eat_while(is_name).then_some(Kind::Variable)
+        if line.eat_while(is_name) {
+            Some(Kind::Variable)
+        } else {
+            Some(Kind::Invalid)
+        }
     }
 }

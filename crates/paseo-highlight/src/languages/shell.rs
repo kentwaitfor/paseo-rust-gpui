@@ -20,7 +20,7 @@ enum Inside {
 #[derive(Clone, Copy)]
 struct Quote {
     open: char,
-    kind: Option<Kind>,
+    kind: Kind,
 }
 
 impl Mode for Shell {
@@ -63,7 +63,7 @@ impl Shell {
                 return None;
             }
             '\'' | '"' | '`' => {
-                let kind = (c != '`').then_some(Kind::String);
+                let kind = if c == '`' { Kind::Quote } else { Kind::String };
                 self.0.push(Inside::Quoted(Quote { open: c, kind }));
                 return self.token(line);
             }
@@ -147,7 +147,7 @@ impl Shell {
             if !is_escaped && matches!(c, '\'' | '"') && !matches!(open, '\'' | '"') {
                 let inner = Quote {
                     open: c,
-                    kind: Some(Kind::String),
+                    kind: Kind::String,
                 };
                 self.0.push(Inside::BeforeQuote(inner));
                 line.back_up(1);
@@ -155,7 +155,7 @@ impl Shell {
             }
             is_escaped = !is_escaped && c == '\\';
         }
-        kind
+        Some(kind)
     }
 
     fn dollar(&mut self, line: &mut Line) -> Option<Kind> {
@@ -165,9 +165,9 @@ impl Shell {
         let c = line.next();
         if let Some(open @ ('\'' | '"' | '(' | '{')) = c {
             let kind = match open {
-                '(' => None,
-                '{' => Some(Kind::Definition),
-                _ => Some(Kind::String),
+                '(' => Kind::Quote,
+                '{' => Kind::Definition,
+                _ => Kind::String,
             };
             self.replace(Inside::Quoted(Quote { open, kind }));
             return self.token(line);

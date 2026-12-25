@@ -1,10 +1,10 @@
-//! What an editor asks about code: which brackets belong together, how far a line is indented, and how a
-//! comment is written. It answers as the
-//! languages of Paseo do in CodeMirror.
+//! What an editor asks about code: which brackets belong together, how far a line is indented, how a comment is written,
+//! and where a part of the code begins and ends. It answers as the languages of Paseo do in CodeMirror.
 
 mod brackets;
 mod comments;
 mod indenting;
+mod moving;
 mod parts;
 
 use std::ops::Range;

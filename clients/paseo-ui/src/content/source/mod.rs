@@ -182,6 +182,8 @@ pub struct Source {
     clock: Clock,
     /// Until then, Tab goes on to what is after the editor.
     leaves_until: Duration,
+    /// It always does that.
+    leaves_with_tab: bool,
     /// Where it was drawn.
     origin: Point<Pixels>,
     /// Where the scrollbar was taken, and how far the page was scrolled then.
@@ -230,6 +232,7 @@ impl Source {
             blink: None,
             clock: Box::new(move |cx| cx.background_executor().now() - opened),
             leaves_until: Duration::ZERO,
+            leaves_with_tab: false,
             origin: Point::default(),
             bar_held: None,
         }

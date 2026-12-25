@@ -372,6 +372,39 @@ pub fn select_line(text: &Text, selection: Selection) -> Selection {
     }
 }
 
+/// The word that a place is in or beside.
+pub fn word(text: &Text, at: usize) -> Selection {
+    let line = text.range(text.line_at(at));
+    let content = &text.whole()[line.clone()];
+    let edge = |direction| {
+        let mut to = at - line.start;
+        while let Some(part) = beside(content, to, direction)
+            && category(&content[part.clone()]) == Category::Word
+        {
+            to = far_end(&part, direction);
+        }
+        line.start + to
+    };
+    Selection {
+        anchor: edge(Back),
+        head: edge(Ahead),
+    }
+}
+
+/// Where the text that is selected is next, from the start again after the end. A whole word is only looked for among
+/// whole words.
+pub fn next_like(text: &Text, selection: Selection) -> Option<Range<usize>> {
+    let (whole, range) = (text.whole(), selection.range());
+    let wanted = whole.get(range.clone()).filter(|text| !text.is_empty())?;
+    let is_word = word(text, selection.head).range() == range;
+    let places = |from: usize| {
+        let found = whole[from..].match_indices(wanted);
+        found.map(move |(at, _)| from + at..from + at + wanted.len())
+    };
+    let mut all = places(range.end).chain(places(0).take_while(|found| found.start < range.start));
+    all.find(|found| !is_word || word(text, found.start).range() == *found)
+}
+
 pub fn move_lines(text: &Text, selection: Selection, direction: Direction) -> Option<Edit> {
     let block = block(text, selection);
     let whole = text.whole();

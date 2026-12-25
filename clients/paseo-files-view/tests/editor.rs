@@ -237,6 +237,13 @@ impl Person {
         self.driver.update(|_, cx| copied(cx)).unwrap_or_default()
     }
 
+    /// What is selected in the editor.
+    fn selected(&mut self) -> String {
+        self.driver.press("secondary-c");
+        let copied = |cx: &mut App| cx.read_from_clipboard()?.text();
+        self.driver.update(|_, cx| copied(cx)).unwrap_or_default()
+    }
+
     fn label(&mut self, name: &Name) -> Option<String> {
         self.driver.heard(name)?.label
     }
@@ -521,6 +528,69 @@ fn lines_are_commented_out_and_back() {
 }
 
 #[test]
+fn keys_know_the_parts_of_the_code() {
+    let mut person = Person::opens("a.ts", "f(one, two);\nif (a) {\nb();\n}\n");
+    person.click(&names::EDITOR);
+    person.presses("ctrl-home alt-right");
+    assert_eq!(person.cursor(), "1:2");
+    person.presses("alt-right");
+    assert_eq!(person.cursor(), "1:12", "after both brackets");
+    person.presses("alt-left");
+    assert_eq!(person.cursor(), "1:2");
+    person.presses("alt-shift-right");
+    assert_eq!(person.selected(), "(one, two)");
+    person.presses("left ctrl-shift-\\");
+    assert_eq!(person.cursor(), "1:12");
+    person.presses("ctrl-|");
+    assert_eq!(person.cursor(), "1:2");
+    person.presses("right right");
+    for wanted in ["one", "(one, two)", "f(one, two)", "f(one, two);"] {
+        person.presses("ctrl-i");
+        assert_eq!(person.selected(), wanted);
+    }
+    person.presses("ctrl-i");
+    assert_eq!(
+        person.selected(),
+        "f(one, two);",
+        "all of the code is no part"
+    );
+    person.presses("ctrl-a ctrl-alt-\\");
+    let indented = "f(one, two);\nif (a) {\n  b();\n}\n";
+    assert_eq!(person.text(), indented);
+}
+
+#[test]
+fn a_word_is_selected_with_a_key() {
+    let mut person = Person::opens("a.txt", &format!("one two\n{}one", "\n".repeat(90)));
+    person.click(&names::EDITOR);
+    person.presses("ctrl-home right ctrl-d");
+    assert_eq!(person.selected(), "one");
+    // The next one comes into sight, but only one can be selected.
+    person.presses("ctrl-d");
+    assert_eq!((&*person.selected(), &*person.cursor()), ("one", "1:4"));
+    person.click(&names::EDITOR);
+    let line: usize = person.cursor().split(':').next().unwrap().parse().unwrap();
+    assert!(line > 50, "the page is still at line {line}");
+}
+
+#[test]
+fn the_caret_goes_to_another_line_over_wrapped_rows() {
+    let mut person = Person::opens("a.md", &format!("one\n{}\ntwo\n", "word ".repeat(300)));
+    person.click(&names::FILE_SOURCE);
+    person.click(&names::EDITOR);
+    person.presses("ctrl-home end ctrl-alt-up");
+    assert_eq!(person.cursor(), "1:4", "there is none above");
+    person.presses("down");
+    assert_eq!(person.cursor(), "2:4");
+    person.presses("ctrl-alt-down");
+    assert_eq!(person.cursor(), "3:4");
+    person.presses("ctrl-alt-up");
+    assert!(person.cursor().starts_with("2:"));
+    person.presses("ctrl-alt-up");
+    assert_eq!(person.cursor(), "1:4");
+}
+
+#[test]
 fn a_closing_bracket_moves_its_line_back() {
     let mut person = Person::opens("a.nix", "{\n  a = {\n    ");
     person.click(&names::EDITOR);
@@ -542,6 +612,20 @@ fn tab_leaves_the_editor_only_after_escape() {
     assert!(!person.driver.has_focus(&names::EDITOR));
     assert!(person.file(|file, _| file.is_modified()));
     person.click(&names::EDITOR);
+    assert_eq!(person.text(), "  one");
+}
+
+#[test]
+fn a_key_lets_tab_leave_the_editor() {
+    let mut person = Person::writes("one");
+    person.presses("ctrl-m shift-tab");
+    assert!(!person.driver.has_focus(&names::EDITOR));
+    person.click(&names::EDITOR);
+    person.presses("left shift-tab");
+    assert!(!person.driver.has_focus(&names::EDITOR), "it stays so");
+    person.click(&names::EDITOR);
+    person.presses("ctrl-m tab");
+    assert!(person.driver.has_focus(&names::EDITOR));
     assert_eq!(person.text(), "  one");
 }
 

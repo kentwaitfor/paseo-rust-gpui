@@ -88,7 +88,7 @@ const fn no_indent() -> Indent {
 impl Context<'_> {
     fn indent(&self) -> Indent {
         let nodes = self.nodes;
-        let mut around = nodes.stack(self.at);
+        let mut around = nodes.stack(self.at, Side::Around);
         let before = nodes.resolve(
             nodes.innermost(self.at, Side::Before),
             self.at,

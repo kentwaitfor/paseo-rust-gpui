@@ -130,7 +130,8 @@ impl Source {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.is_editable || (self.clock)(cx) < self.leaves_until {
+        let leaves = self.leaves_with_tab || (self.clock)(cx) < self.leaves_until;
+        if !self.is_editable || leaves {
             return false;
         }
         let press = KeyPress {
@@ -149,6 +150,16 @@ impl Source {
         let edit = match command {
             Command::Go(goal) => return self.go(goal, false, cx),
             Command::Extend(goal) => return self.go(goal, true, cx),
+            Command::CrossBrackets => {
+                let to = self
+                    .syntax(cx)
+                    .and_then(|syntax| syntax.across_brackets(selection.head));
+                if let Some(to) = to {
+                    self.select(Selection::at(to), false, cx);
+                }
+                return;
+            }
+            Command::GoToOtherLine(direction) => return self.go_to_other_line(direction, cx),
             Command::Delete(erased) => {
                 let to = self.erased(erased, cx);
                 commands::delete(selection, to)
@@ -166,10 +177,15 @@ impl Source {
             Command::SwapLetters => commands::swap_letters(&text, selection),
             Command::Indent(Ahead) => commands::indent_more(&text, selection),
             Command::Indent(Back) => commands::indent_less(&text, selection),
+            Command::IndentAnew => {
+                let indent = |place| self.line_indent(place, Break::None, cx);
+                commands::indent_lines(&text, selection, indent)
+            }
             Command::MoveLines(to) => commands::move_lines(&text, selection, to),
             Command::CopyLines(stays) => Some(commands::copy_lines(&text, selection, stays)),
             Command::DeleteLines => {
-                let below = self.beside_row(Ahead, cx).0.place;
+                let below = self.beside_row(self.spot(), self.wanted_x, Ahead, cx);
+                let below = below.0.place;
                 commands::delete_lines(&text, selection, below)
             }
             Command::CommentLines => {
@@ -182,6 +198,30 @@ impl Source {
             }
             Command::SelectLine => {
                 return self.select(commands::select_line(&text, selection), false, cx);
+            }
+            Command::SelectAround => {
+                let part = self
+                    .syntax(cx)
+                    .and_then(|syntax| syntax.around(selection.range()));
+                if let Some(part) = part {
+                    let selection = Selection {
+                        anchor: part.end,
+                        head: part.start,
+                    };
+                    self.select(selection, false, cx);
+                }
+                return;
+            }
+            Command::SelectWord if selection.is_empty() => {
+                return self.select(commands::word(&text, selection.head), false, cx);
+            }
+            Command::SelectWord => {
+                // Only one part can be selected, so in the original this one stays.
+                if let Some(next) = commands::next_like(&text, selection) {
+                    self.follows = Some(Follows::Place(next.end));
+                    cx.notify();
+                }
+                return;
             }
             Command::SelectAll => {
                 // It stays where it is, as in the original.
@@ -220,6 +260,10 @@ impl Source {
             Command::Find(Ahead) => return self.find_next(cx),
             Command::Find(Back) => return self.find_previous(cx),
             Command::GoToLine => return cx.emit(SourceEvent::AsksForLine),
+            Command::SwitchTab => {
+                self.leaves_with_tab = !self.leaves_with_tab;
+                return;
+            }
         };
         let Some(edit) = edit else { return };
         let has_changes = !edit.changes.is_empty();
@@ -326,7 +370,7 @@ impl Source {
         // Without Shift, keys that go only a little stop at the edge of what is selected.
         let edge = match goal {
             Goal::Letter(to) | Goal::Word(to) | Goal::Row(to) | Goal::Page(to) => Some(to),
-            Goal::RowEdge(_) | Goal::LineEdge(_) | Goal::All(_) => None,
+            Goal::Part(_) | Goal::RowEdge(_) | Goal::LineEdge(_) | Goal::All(_) => None,
         };
         if let Some(direction) = edge.filter(|_| !extends && !selection.is_empty()) {
             let range = selection.range();
@@ -337,7 +381,7 @@ impl Source {
             return self.select(Selection::at(to), false, cx);
         }
         let (spot, x) = match goal {
-            Goal::Row(direction) => self.beside_row(direction, cx),
+            Goal::Row(direction) => self.beside_row(self.spot(), self.wanted_x, direction, cx),
             Goal::Page(direction) => self.beside_page(direction, cx),
             _ => (self.beside(goal, cx), None),
         };
@@ -371,6 +415,16 @@ impl Source {
         Spot::at(match goal {
             Goal::Letter(direction) => commands::beside_letter(&text, at, direction),
             Goal::Word(direction) => commands::beside_word(&text, at, direction),
+            Goal::Part(direction) => {
+                let is_ahead = direction == Ahead;
+                let to = self
+                    .syntax(cx)
+                    .map(|syntax| syntax.beyond_part(at, is_ahead));
+                return Spot {
+                    place: to.unwrap_or(at),
+                    ends_row: is_ahead,
+                };
+            }
             Goal::LineEdge(Back) => text.range(line).start,
             Goal::LineEdge(Ahead) => text.range(line).end,
             Goal::All(Back) => 0,
@@ -406,13 +460,18 @@ impl Source {
     }
 
     /// The spot in the row above or below, and how far from the left the caret wants to be.
-    fn beside_row(&mut self, direction: Direction, cx: &App) -> (Spot, Option<f64>) {
-        let spot = self.spot();
-        let moved = self.measuring(cx, |source, laid, ruler| {
+    fn beside_row(
+        &mut self,
+        spot: Spot,
+        wanted_x: Option<f64>,
+        direction: Direction,
+        cx: &App,
+    ) -> (Spot, Option<f64>) {
+        let moved = self.measuring(cx, |_, laid, ruler| {
             let document = &mut laid.document;
             document.measure_at(spot.place, ruler);
             let (x, top) = document.position(spot);
-            let (x, height) = (source.wanted_x.unwrap_or(x), document.setting().line_height);
+            let (x, height) = (wanted_x.unwrap_or(x), document.setting().line_height);
             let middle = top + height / 2.;
             let y = match direction {
                 Back => middle - height,
@@ -431,6 +490,30 @@ impl Source {
             (to, Some(x))
         });
         moved.unwrap_or((spot, None))
+    }
+
+    /// The original adds a caret there. It only allows one, so the new one is the one that stays.
+    fn go_to_other_line(&mut self, direction: Direction, cx: &mut Context<Self>) {
+        let text = self.buffer.text().clone();
+        let mut at = (self.spot(), self.wanted_x);
+        let own = text.line_at(at.0.place);
+        let last = match direction {
+            Back => 0,
+            Ahead => text.line_count() - 1,
+        };
+        if own == last {
+            return;
+        }
+        while text.line_at(at.0.place) == own {
+            let next = self.beside_row(at.0, at.1, direction, cx);
+            if next.0.place == at.0.place {
+                return;
+            }
+            at = next;
+        }
+        self.select(Selection::at(at.0.place), at.0.ends_row, cx);
+        self.wanted_x = at.1;
+        self.side = Some(direction.other());
     }
 
     fn beside_page(&mut self, direction: Direction, cx: &App) -> (Spot, Option<f64>) {
