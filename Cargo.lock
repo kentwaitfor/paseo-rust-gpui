@@ -1234,8 +1234,10 @@ dependencies = [
  "paseo-core",
  "paseo-highlight",
  "paseo-protocol",
+ "paseo-relay",
  "paseo-screen",
  "paseo-terminals",
+ "qrcode",
  "rand 0.10.5",
  "rusqlite",
  "rustix",
@@ -1267,6 +1269,17 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "url",
+]
+
+[[package]]
+name = "paseo-relay"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "base64 0.23.1",
+ "serde",
+ "serde_json",
+ "thiserror",
  "url",
 ]
 
@@ -1410,6 +1423,12 @@ name = "pxfm"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea015e6c901a4b227b5ac92585b059d1720fe90df351638af4557da4823a5aca"
+
+[[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "quick-error"
@@ -1647,7 +1666,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
