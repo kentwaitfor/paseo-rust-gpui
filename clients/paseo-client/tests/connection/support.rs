@@ -8,7 +8,7 @@ use paseo_client::cache::{self, Cache, KeptDirectory, Key, Kind};
 use paseo_client::chats::{Around, Chats};
 use paseo_client::checkouts::Checkouts;
 use paseo_client::connection::{Connection, Effect, QuestionId, Settings, SocketId, State};
-use paseo_client::daemon_config::DaemonConfig;
+use paseo_client::daemon_config::{Change, DaemonConfig, Written};
 use paseo_client::directory::Directory;
 use paseo_client::frames::Frame;
 use paseo_client::hello::{ClientId, Introduction};
@@ -237,6 +237,12 @@ impl Rig {
 
     pub fn follow_config(&mut self) {
         self.config.follow(self.now, &mut self.connection);
+        self.run();
+    }
+
+    pub fn change_config(&mut self, change: Change, written: Written) {
+        self.config
+            .change(self.now, &mut self.connection, change, written);
         self.run();
     }
 
