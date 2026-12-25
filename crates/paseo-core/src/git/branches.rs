@@ -36,7 +36,7 @@ pub enum BadName {
 
 /// A name that a user may give to a branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewName(String);
+pub struct NewName(pub(super) String);
 
 impl NewName {
     pub fn new(name: &str) -> Result<Self, BadName> {

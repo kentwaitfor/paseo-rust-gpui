@@ -1,0 +1,160 @@
+// The way Paseo prepares markdown before its reader sees it, from a checkout of Paseo 0.22.4 whose packages are
+// installed with `npm ci`. `packages` names another folder with them, for a checkout without.
+
+import { existsSync } from "node:fs";
+import { registerHooks } from "node:module";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { originalReader, short } from "./original.mjs";
+
+/** Finds the files that Paseo's bundler finds, without the part of its app that draws, and `package:` names. */
+function findSources(checkout, packages) {
+  const inPaseo = path.join(checkout, "packages");
+  const app = path.join(inPaseo, "app/src");
+  const file = (name) => {
+    const found = [".ts", "/index.ts"].map((end) => name + end).find(existsSync);
+    return found && pathToFileURL(found).href;
+  };
+  const find = (name, parent) => {
+    if (name === "@/assistant-file-links") return file(path.join(app, "assistant-file-links/parse"));
+    if (name.startsWith("@/")) return file(path.join(app, name.slice(2)));
+    if (name.startsWith("@getpaseo/protocol/")) return file(path.join(inPaseo, "protocol/src", name.slice(19)));
+    if (name.startsWith(".")) return file(fileURLToPath(new URL(name.replace(/\.js$/, ""), parent)));
+  };
+  const outside = pathToFileURL(path.join(packages, "any.js")).href;
+  registerHooks({
+    resolve(name, context, next) {
+      if (name.startsWith("package:")) return next(name.slice(8), { ...context, parentURL: outside });
+      const parent = context.parentURL;
+      if (!parent?.startsWith("file:") || !fileURLToPath(parent).startsWith(inPaseo + path.sep)) return next(name, context);
+      const url = find(name, parent);
+      if (url) return { url, format: "module-typescript", shortCircuit: true };
+      return next(name, { ...context, parentURL: outside });
+    },
+  });
+  return (name) => import(file(path.join(inPaseo, name)));
+}
+
+const none = (value) => value ?? null;
+
+/** The parts of a node of mdast that matter, in the form of `tests/common/preparation.rs`. */
+const DETAILS = {
+  list: (node) => [node.ordered, none(node.start)],
+  heading: (node) => node.depth,
+  code: (node) => node.value,
+  inlineCode: (node) => node.value,
+  html: (node) => node.value,
+  text: (node) => node.value,
+  definition: (node) => [node.identifier, node.url, none(node.title)],
+  link: (node) => [node.url, none(node.title)],
+  image: (node) => [node.alt, node.url, none(node.title)],
+  linkReference: (node) => node.identifier,
+  imageReference: (node) => [node.alt, node.identifier],
+};
+
+function outline(node) {
+  const value = [node.type, node.position.start.offset, node.position.end.offset];
+  if (DETAILS[node.type]) value.push(DETAILS[node.type](node));
+  if (node.children?.length) value.push(node.children.map(outline));
+  return value;
+}
+
+/** What Paseo's `forgeReferencePattern` is for a host with these signs, such as `#12` or `team/project!3`. */
+function forgeReferences(sigils) {
+  if (!sigils) return undefined;
+  const project = String.raw`[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+`;
+  return String.raw`(?<![A-Za-z0-9_./@#!&-])(?:${project})?[${sigils}][1-9][0-9]{0,8}(?![A-Za-z0-9_])`;
+}
+
+/** Does a step as `run` in `tests/common/preparation.rs`. */
+export async function originalPreparation(checkout, packages = checkout) {
+  const load = findSources(path.resolve(checkout), path.resolve(packages));
+  const markdown = "app/src/components/markdown";
+  const [math, html, source, streaming, links, { recognizeTextLinks }] = await Promise.all([
+    load(`${markdown}/math`),
+    load(`${markdown}/html`),
+    load(`${markdown}/source`),
+    load(`${markdown}/streaming`),
+    load("app/src/assistant-file-links/parse"),
+    load("react-native-enriched-markdown/src/web/recognizeTextLinks"),
+  ]);
+  const [{ fromMarkdown }, { gfmTable }, { gfmTableFromMarkdown }] = await Promise.all([
+    import("package:mdast-util-from-markdown"),
+    import("package:micromark-extension-gfm-table"),
+    import("package:mdast-util-gfm-table"),
+  ]);
+  const read = await originalReader(checkout, (tree) => tree);
+
+  const places = (ranges) => ranges.map(({ start, end }) => [start, end === Infinity ? null : end]);
+  const target = ({ raw, path, lineStart, lineEnd }) => [raw, path, none(lineStart), none(lineEnd)];
+  const prepare = (text, { workspace, commands = [], sigils, https, hidesSvg }) =>
+    source.prepareMarkdownSource(text, workspace ?? undefined, {
+      supportsSvg: !hidesSvg,
+      commandNames: new Set(commands),
+      forgeReferencePattern: forgeReferences(sigils),
+      destinations: https ? "https" : "host",
+    });
+  const render = ({ images, render }) => {
+    const withRest = (rest) => images.map((image) => image.source).filter((name) => Buffer.byteLength(name) % 4 === rest);
+    return render(new Map(withRest(1).map((name) => [name, "blob:x y"])), new Set(withRest(3)), new Set(withRest(2)))
+      .replaceAll(source.PENDING_MARKDOWN_IMAGE, "PENDING");
+  };
+
+  const steps = {
+    outline(text, options) {
+      const extensions = [
+        ...(options.tables ? [gfmTable()] : []),
+        ...(options.html ? [] : [{ disable: { null: ["htmlFlow", "htmlText"] } }]),
+      ];
+      return outline(fromMarkdown(text, { extensions, mdastExtensions: options.tables ? [gfmTableFromMarkdown()] : [] }));
+    },
+    math(text) {
+      const adapted = math.adaptMarkdownMath(text);
+      return [adapted.source, places(adapted.mathRanges)];
+    },
+    blocks: (text) => places(math.findBlockMathSpans(text)),
+    html: (text) => html.normalizeMarkdownHtml(text),
+    find: (text, options) =>
+      [...text.matchAll(prepare("", options).linkRecognition.text)].map((match) => [match.index, match.index + match[0].length]),
+    classify(text, options) {
+      const link = links.classifyAssistantFileLink(text, {
+        workspaceRoot: options.workspace ?? undefined,
+        relativePathBase: options.folder ?? undefined,
+        explicitLink: options.written,
+        decodeHref: options.address,
+      });
+      const kind = link && { external: "external", directFile: "file" }[link.kind] || "maybe";
+      return [
+        !link ? null : kind === "external" ? kind : [kind, target(link.target)],
+        links.isFileLookingAssistantToken(text),
+      ];
+    },
+    source(text, options) {
+      const prepared = prepare(text, options);
+      return [render(prepared), prepared.images.map((image) => [image.source, image.alt, image.title || null])];
+    },
+    show(text, options) {
+      const prepared = prepare(text, options);
+      const { text: inText, inlineCode } = prepared.linkRecognition;
+      return short(recognizeTextLinks(read(render(prepared), "soft"), inText, inlineCode));
+    },
+    stream(text) {
+      const split = streaming.createStreamingMarkdownSplitter();
+      const [whole, tail] = [streaming.createStreamingMarkdownStabilizer(), streaming.createStreamingMarkdownStabilizer()];
+      const characters = [...text];
+      const step = Buffer.byteLength(text) > 2000 ? 97 : 1;
+      const texts = [];
+      let grown = "";
+      characters.forEach((character, index) => {
+        grown += character;
+        if (index % step === 0) texts.push(grown);
+      });
+      return [...texts, text, text.slice(characters[0]?.length ?? 0)].map((text) => {
+        const parts = split(text);
+        return [whole.stabilize(text), parts.head, tail.stabilize(parts.tail)];
+      });
+    },
+  };
+  return ([step, options, text]) => steps[step](text, options);
+}

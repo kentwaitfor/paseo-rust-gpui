@@ -24,6 +24,7 @@ mod providers;
 mod terminals;
 mod workspaces;
 
+pub use git::worktree;
 pub use terminals::typed;
 pub use workspaces::{fetch_workspaces, wanted};
 

@@ -92,7 +92,7 @@ impl Directory {
     }
 
     /// The same for a folder that may be missing.
-    async fn change_at(
+    pub(super) async fn change_at(
         &self,
         path: String,
         change: impl FnOnce(&mut Workspaces, &Folder, &Surroundings) -> Result<String, OpenError>,

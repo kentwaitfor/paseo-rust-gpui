@@ -58,6 +58,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         config.user_home.clone(),
         Arc::clone(&updates),
     )?;
+    let workspaces = workspaces.with_worktrees(config.worktrees.clone());
     let development = config.development;
     let network = TcpListener::bind(&config.listen)
         .await
