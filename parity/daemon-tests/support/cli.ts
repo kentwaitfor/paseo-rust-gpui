@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { readDaemonInstance } from "@getpaseo/server/daemon-control";
+import { withoutProviders } from "../../src/programs.ts";
 import { daemonUnderTest, type TestDaemon } from "./daemon-program.ts";
 
 const CLI = path.join(import.meta.dirname, "../../node_modules/@getpaseo/cli/bin/paseo");
@@ -13,6 +14,7 @@ const CLI = path.join(import.meta.dirname, "../../node_modules/@getpaseo/cli/bin
 interface CliOptions {
   daemon: Pick<TestDaemon, "port" | "paseoHome">;
   args: string[];
+  cwd?: string;
 }
 
 interface CliResult {
@@ -21,9 +23,9 @@ interface CliResult {
   stderr: string;
 }
 
-export function runPaseoCli({ daemon, args }: CliOptions): Promise<CliResult> {
+export function runPaseoCli({ daemon, args, cwd }: CliOptions): Promise<CliResult> {
   const env = { ...withoutPaseo(process.env), PASEO_HOME: daemon.paseoHome };
-  return run(["--host", `127.0.0.1:${daemon.port}`, ...args], env, undefined, 20_000);
+  return run(["--host", `127.0.0.1:${daemon.port}`, ...args], env, cwd, 20_000);
 }
 
 /** For commands that start and stop the daemon of a folder themselves, with `PASEO_HOME` in `env`. */
@@ -40,7 +42,7 @@ function local(env: Record<string, string>): NodeJS.ProcessEnv {
   return {
     ...withoutPaseo(process.env),
     // No provider program is in these folders, so the daemon finds none.
-    PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    PATH: withoutProviders("/usr/bin:/bin:/usr/sbin:/sbin"),
     ...env,
     HOME: userHome(),
   };

@@ -1,6 +1,6 @@
 //! Workspaces in worktrees that Paseo made for them.
 
-use super::{Checkout, CreateError, Folder, Managed, Surroundings, Wishes, Workspaces};
+use super::{Checkout, CreateError, Folder, Managed, Ours, Surroundings, Wishes, Workspaces};
 
 /// A worktree that was made for a new workspace.
 pub struct NewWorktree<'a> {
@@ -43,6 +43,9 @@ impl Workspaces {
             branch: Some(new.branch.into()),
             remote: None,
             main_root: Some(new.repository.path.into()),
+            ours: Some(Ours {
+                base: Some(new.base.into()),
+            }),
         };
         let folder = Folder {
             path: new.cwd,
@@ -53,7 +56,6 @@ impl Workspaces {
         let id = self.add(&folder, Some(project), around, wishes);
         if let Some(workspace) = self.workspaces.last_mut() {
             workspace.is_paseo_owned_worktree = true;
-            workspace.base_branch = Some(new.base.into());
         }
         Ok(id)
     }
@@ -89,6 +91,7 @@ mod tests {
         branch: None,
         remote: None,
         main_root: None,
+        ours: None,
     };
 
     fn create(known: &mut Workspaces, source: &str, wishes: Wishes) -> Result<String, CreateError> {
@@ -138,6 +141,50 @@ mod tests {
         create(&mut known, "/trees/fix/app", Wishes::default()).unwrap();
         assert_eq!(known.workspaces[1].project_id, made.project_id);
         assert_eq!(known.projects.len(), 1);
+    }
+
+    #[test]
+    fn only_a_workspace_in_a_worktree_that_was_made_owns_one() {
+        let mut known = Workspaces::default();
+        create(&mut known, "/code/repo", Wishes::default()).unwrap();
+        let around = Surroundings {
+            server_id: "srv",
+            now: "2026-01-01T00:00:00.000Z",
+            random_id: &|| "0".repeat(16),
+        };
+        let open = |known: &mut Workspaces, path: &str, root: &str, main: Option<&str>| {
+            let checkout = Checkout::Git {
+                root: root.into(),
+                branch: None,
+                remote: None,
+                main_root: main.map(str::to_owned),
+                // A note alone is no reason to delete a worktree with its workspace.
+                ours: main.map(|_| Ours::default()),
+            };
+            let folder = Folder {
+                path,
+                real_path: path,
+                checkout: &checkout,
+                managed: Managed::Outside,
+            };
+            known.open(&folder, &around);
+            let mut all = known.workspaces.iter();
+            let found = all.find(|one| one.cwd == path);
+            found.unwrap().is_paseo_owned_worktree
+        };
+        let repo = Some("/code/repo");
+        assert!(open(&mut known, "/trees/fix/lib", "/trees/fix", repo));
+        assert!(!open(&mut known, "/trees/own", "/trees/own", repo));
+        assert!(!open(
+            &mut known,
+            "/trees/fix/a",
+            "/trees/fix",
+            Some("/other")
+        ));
+        // The worktree is gone, and Git finds something of the user around it.
+        assert!(open(&mut known, "/trees/fix/app", "/trees/fix", repo));
+        assert!(!open(&mut known, "/trees/fix/app", "/trees", repo));
+        assert!(!open(&mut known, "/trees/fix/app", "/trees/fix", repo));
     }
 
     #[test]

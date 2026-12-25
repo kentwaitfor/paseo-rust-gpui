@@ -9,6 +9,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { expect, test } from "vitest";
+import { withoutProviders } from "../../../src/programs.ts";
 import { daemonUnderTest } from "../../support/daemon-program.ts";
 
 async function withDaemon(run: (listen: string, shutdown: () => Promise<void>) => Promise<void>) {
@@ -20,7 +21,7 @@ async function withDaemon(run: (listen: string, shutdown: () => Promise<void>) =
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       // No provider program is in these folders.
-      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+      PATH: withoutProviders("/usr/bin:/bin:/usr/sbin:/sbin"),
       HOME: home,
       PASEO_HOME: home,
       PASEO_LISTEN: `127.0.0.1:${port}`,

@@ -5,7 +5,7 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
-use paseo_core::git::{Change, Entry, Hunk, NotCounted, path_of, sections};
+use paseo_core::git::{Change, Entry, Hunk, NotCounted, OtherBase, path_of, sections};
 use paseo_core::names::by_language;
 
 use super::command::{Call, Failure, LONGEST, Printed, run};
@@ -15,6 +15,7 @@ mod colors;
 mod identities;
 mod index;
 mod sources;
+mod whole;
 
 pub use base::{base, commit as named_commit};
 #[cfg(test)]
@@ -23,6 +24,7 @@ pub use colors::Runs;
 pub use identities::{Rules, rules};
 use index::PrivateIndex;
 use sources::Sources;
+pub use whole::whole;
 
 /// What Git calls a folder without files.
 const NOTHING: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -63,6 +65,8 @@ pub enum Unread {
     NoBase(String),
     #[error("Base branch not found: {0}")]
     NoBaseBranch(String),
+    #[error(transparent)]
+    OtherBase(#[from] OtherBase),
     #[error(transparent)]
     NotCounted(#[from] NotCounted),
     #[error(transparent)]
@@ -327,6 +331,25 @@ impl Comparison {
         largest: usize,
         left: usize,
     ) -> Result<Option<Body>, Unread> {
+        let Some(patch) = self.patch(place, largest, left).await? else {
+            return Ok(None);
+        };
+        let size = patch.bytes.len();
+        let entry = &self.files[place].entry;
+        let patch = patch.text();
+        let parts = sections(&patch).filter(|part| path_of(part).as_ref() == Some(&entry.path));
+        let hunks: Vec<Hunk> = parts.flat_map(Hunk::read).collect();
+        let hunks = self.color(place, hunks).await?;
+        Ok(Some(Body { hunks, size }))
+    }
+
+    /// What Git prints about the file at `place`, with the same limits.
+    async fn patch(
+        &mut self,
+        place: usize,
+        largest: usize,
+        left: usize,
+    ) -> Result<Option<Printed>, Unread> {
         let file = &self.files[place];
         let patch = match file.unknown {
             // The patch has the whole file.
@@ -348,16 +371,8 @@ impl Comparison {
                 }
             },
         };
-        let size = patch.bytes.len();
-        if patch.is_cut || size > left {
-            return Ok(None);
-        }
-        let entry = &self.files[place].entry;
-        let patch = patch.text();
-        let parts = sections(&patch).filter(|part| path_of(part).as_ref() == Some(&entry.path));
-        let hunks: Vec<Hunk> = parts.flat_map(Hunk::read).collect();
-        let hunks = self.color(place, hunks).await?;
-        Ok(Some(Body { hunks, size }))
+        let fits = !patch.is_cut && patch.bytes.len() <= left;
+        Ok(fits.then_some(patch))
     }
 
     async fn color(&mut self, place: usize, hunks: Vec<Hunk>) -> Result<Vec<(Hunk, Runs)>, Unread> {

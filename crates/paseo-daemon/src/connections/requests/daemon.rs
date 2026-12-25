@@ -10,7 +10,7 @@ use super::{Reply, failed, not_done};
 use crate::adapters::log_file::LogFile;
 use crate::connections::outbox::Outbox;
 use crate::connections::server_info::{self, session, status};
-use crate::connections::{Daemon, diagnostics, password_requests, settings, voice};
+use crate::connections::{Daemon, diagnostics, pairing, password_requests, settings, voice};
 use crate::lifecycle::{Notice, TerminalFate};
 
 /// Gives the request back if it is about something else.
@@ -57,6 +57,10 @@ pub async fn answer(
                 }
                 Err(error) => not_done(text, &error.to_string()).into(),
             }
+        }
+        Request::DaemonGetPairingOfferRequest(request) => {
+            let answer = pairing::answer(daemon, *request).map(session);
+            answer.unwrap_or_else(|error| not_done(text, &error)).into()
         }
         Request::RestartServerRequest(request) => {
             let reason = request.reason.filter(|reason| !reason.trim().is_empty());
