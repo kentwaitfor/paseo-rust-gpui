@@ -21,7 +21,7 @@ pub use diffs::{Diffs, DiffsEvent};
 pub use listing::Listing;
 pub use markdown::{Enlarged, Followed, KnownPlace, Markdown, Press};
 pub use picture::{Bitmap, Picture, thumbnail};
-pub use rows::{Rows, Tone};
+pub use rows::{Rows, Tone, Wrapped};
 pub use selection::{Place, Selection, selectable};
 pub use style::{Choices, Density};
 

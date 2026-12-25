@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{Animation, AnimationExt, App, Context, Global, Pixels, Task, Transformation, Window};
-use gpui::{div, percentage, px, svg};
+use gpui::{Div, div, percentage, px, svg};
 
 use crate::color::Color;
 use crate::names::{Name, Named};
@@ -218,4 +218,14 @@ pub fn spinner_of(name: Name, size: Pixels, color: Color) -> impl IntoElement {
                 ring.with_transformation(Transformation::rotate(percentage(part)))
             }),
     )
+}
+
+/// Stands for something that is not there yet, and gets brighter and paler meanwhile.
+pub fn pulsing(name: Name, shape: Div) -> impl IntoElement {
+    let pulse = Animation::new(Duration::from_secs(2)).repeat();
+    shape
+        .named(name)
+        .with_animation("pulse", pulse, |shape, part| {
+            shape.opacity(0.4 + 0.4 * (1. - (2. * part - 1.).abs()))
+        })
 }

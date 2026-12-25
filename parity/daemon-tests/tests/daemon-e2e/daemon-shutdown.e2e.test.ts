@@ -9,26 +9,24 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { expect, test } from "vitest";
-import { withoutProviders } from "../../../src/programs.ts";
+import { refuseRealOnes, withoutProviders } from "../../../src/programs.ts";
 import { daemonUnderTest } from "../../support/daemon-program.ts";
 
 async function withDaemon(run: (listen: string, shutdown: () => Promise<void>) => Promise<void>) {
   const home = await mkdtemp(path.join(tmpdir(), "paseo-shutdown-"));
   const port = await freePort();
   const { command, args, cwd } = daemonUnderTest();
-  const daemon = spawn(command, args, {
-    cwd,
-    stdio: ["ignore", "pipe", "pipe"],
-    env: {
-      // No provider program is in these folders.
-      PATH: withoutProviders("/usr/bin:/bin:/usr/sbin:/sbin"),
-      HOME: home,
-      PASEO_HOME: home,
-      PASEO_LISTEN: `127.0.0.1:${port}`,
-      PASEO_RELAY_ENABLED: "false",
-      PASEO_LOCAL_SPEECH_AUTO_DOWNLOAD: "0",
-    },
-  });
+  const env = {
+    // No provider program is in these folders.
+    PATH: withoutProviders("/usr/bin:/bin:/usr/sbin:/sbin"),
+    HOME: home,
+    PASEO_HOME: home,
+    PASEO_LISTEN: `127.0.0.1:${port}`,
+    PASEO_RELAY_ENABLED: "false",
+    PASEO_LOCAL_SPEECH_AUTO_DOWNLOAD: "0",
+  };
+  refuseRealOnes(env);
+  const daemon = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env });
   let output = "";
   daemon.stdout.on("data", (chunk) => {
     output += String(chunk);

@@ -4,18 +4,27 @@
 //! Subagents that Paseo runs itself are agents like all others, so they are in the
 //! [directory](crate::directory).
 
+mod history;
+
+pub use history::SubagentKey;
+
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use paseo_protocol::{
     ProviderSubagentDescriptorPayload as Said, ProviderSubagentDescriptorPayloadStatus as Status,
-    ProviderSubagentListRequestMessage, ProviderSubagentUpdateMessagePayload as News,
+    ProviderSubagentListRequestMessage,
+    ProviderSubagentTimelineResponseMessagePayload as HistoryAnswer,
+    ProviderSubagentUpdateMessagePayload as News,
     ProviderSubagentsArchiveResponseMessagePayloadArchivedItem as Archived,
     SessionEventSubscription, SessionEventsSetSubscriptionRequest, SessionOutboundMessage,
 };
 
+use crate::chats::{Load, OpenChat};
 use crate::connection::{Connection, Effect, QuestionId, State, SubscriptionId};
 use crate::time::Moment;
+use history::History;
 
 /// The daemon has subagents of providers at all.
 const HAS_THEM: &str = "providerSubagents";
@@ -40,6 +49,7 @@ impl Subagent {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shown {
     of: Arc<BTreeMap<String, Arc<[Subagent]>>>,
+    chats: Arc<BTreeMap<SubagentKey, Arc<OpenChat>>>,
     nests: bool,
 }
 
@@ -54,8 +64,20 @@ impl Shown {
         let of = of.into_iter().map(|(agent, all)| (agent, all.into()));
         Self {
             of: Arc::new(of.collect()),
+            chats: Arc::default(),
             nests,
         }
+    }
+
+    #[must_use]
+    pub fn with_chat(mut self, key: SubagentKey, chat: Arc<OpenChat>) -> Self {
+        Arc::make_mut(&mut self.chats).insert(key, chat);
+        self
+    }
+
+    /// What a subagent said and did. `None` until somebody opened it and its first page came.
+    pub fn chat(&self, key: &SubagentKey) -> Option<&Arc<OpenChat>> {
+        self.chats.get(key)
     }
 
     /// Also those that are put away.
@@ -89,6 +111,9 @@ impl Shown {
 pub struct Subagents {
     shown: Shown,
     families: BTreeMap<String, Family>,
+    histories: BTreeMap<SubagentKey, History>,
+    /// The subagents that somebody looks at, with the newest page that each one waits for.
+    open: BTreeMap<SubagentKey, Option<QuestionId>>,
     news: Feed,
     questions: HashMap<QuestionId, Asked>,
     has_changed: bool,
@@ -103,11 +128,15 @@ enum Feed {
     Runs(SubscriptionId),
 }
 
-/// A list that the daemon was asked for.
-struct Asked {
-    agent: String,
-    /// How often something was archived before.
-    archivings: u64,
+/// What the daemon was asked for.
+enum Asked {
+    List {
+        agent: String,
+        /// How often something was archived before.
+        archivings: u64,
+    },
+    Newest(SubagentKey),
+    Older(SubagentKey),
 }
 
 /// The subagents of one agent.
@@ -144,6 +173,39 @@ impl Subagents {
             Feed::Asked(_) => {}
             Feed::Runs(_) => self.ask(now, connection, agent),
         }
+    }
+
+    /// Loads what a subagent said and did, and asks for whatever is missing until it is closed.
+    pub fn open(&mut self, now: Moment, connection: &mut Connection, key: &SubagentKey) {
+        self.follow(now, connection, &key.agent);
+        self.open.entry(key.clone()).or_default();
+        self.ask_for_newest(now, connection, key);
+    }
+
+    /// Nobody looks at the subagent any more. What is there stays, and goes on with what the
+    /// daemon tells.
+    pub fn close(&mut self, key: &SubagentKey) {
+        self.open.remove(key);
+    }
+
+    /// Asks for older rows, unless there are none or that runs already.
+    pub fn load_older(&mut self, now: Moment, connection: &mut Connection, key: &SubagentKey) {
+        if connection.state() != &State::Connected {
+            return;
+        }
+        let Some(history) = self.histories.get_mut(key) else {
+            return;
+        };
+        let Some(start) = history
+            .older()
+            .filter(|_| history.shown.older != Load::Loading)
+        else {
+            return;
+        };
+        history.load_older(Load::Loading);
+        let question = connection.ask(now, key.before(&start));
+        self.questions.insert(question, Asked::Older(key.clone()));
+        self.show_chat(key);
     }
 
     /// Hides subagents without telling the daemon, until they work again.
@@ -198,6 +260,10 @@ impl Subagents {
                 if is_wanted && matches!(self.news, Feed::None) {
                     self.subscribe(now, connection);
                 }
+                for key in self.open.keys().cloned().collect::<Vec<_>>() {
+                    self.open.insert(key.clone(), None);
+                    self.ask_for_newest(now, connection, &key);
+                }
                 Some(effect)
             }
             // The daemon tells of every change from here on, so nothing is missed.
@@ -209,6 +275,7 @@ impl Subagents {
             Effect::Update(id, message) if self.news.is(id) => {
                 if let SessionOutboundMessage::AgentProviderSubagentsUpdate(told) = &*message {
                     self.take_news(&told.payload);
+                    self.ask_for_missing(now, connection);
                 }
                 None
             }
@@ -222,16 +289,8 @@ impl Subagents {
                     return Some(Effect::Answer(id, answer));
                 };
                 // As in the original, nobody hears of a failure.
-                if let Ok(message) = answer
-                    && let SessionOutboundMessage::AgentProviderSubagentsListResponse(answer) =
-                        &*message
-                    && answer.payload.error.as_deref().is_none_or(str::is_empty)
-                {
-                    let subagents = &answer.payload.subagents;
-                    self.change(&asked.agent, |family| {
-                        family.take_list(subagents, asked.archivings);
-                    });
-                }
+                self.take_answer(id, asked, answer.ok().as_deref());
+                self.ask_for_missing(now, connection);
                 None
             }
             other => Some(other),
@@ -272,7 +331,9 @@ impl Subagents {
     }
 
     fn ask(&mut self, now: Moment, connection: &mut Connection, agent: &str) {
-        if self.questions.values().any(|asked| asked.agent == agent) {
+        let is_same =
+            |asked: &Asked| matches!(asked, Asked::List { agent: own, .. } if own == agent);
+        if self.questions.values().any(is_same) {
             return;
         }
         let question = ProviderSubagentListRequestMessage {
@@ -281,11 +342,99 @@ impl Subagents {
             request_id: String::new(),
             include_archived: None,
         };
-        let asked = Asked {
+        let asked = Asked::List {
             agent: agent.into(),
             archivings: self.families.get(agent).map_or(0, |own| own.archivings),
         };
         self.questions.insert(connection.ask(now, question), asked);
+    }
+
+    fn ask_for_newest(&mut self, now: Moment, connection: &mut Connection, key: &SubagentKey) {
+        if connection.state() != &State::Connected {
+            return;
+        }
+        if let Some(waits @ None) = self.open.get_mut(key) {
+            let question = connection.ask(now, key.newest());
+            *waits = Some(question);
+            self.questions.insert(question, Asked::Newest(key.clone()));
+        }
+    }
+
+    fn ask_for_missing(&mut self, now: Moment, connection: &mut Connection) {
+        let is_incomplete =
+            |key: &&SubagentKey| self.histories.get(key).is_some_and(|own| own.is_incomplete);
+        let keys: Vec<_> = self.open.keys().filter(is_incomplete).cloned().collect();
+        for key in keys {
+            self.ask_for_newest(now, connection, &key);
+        }
+    }
+
+    /// Takes an answer, or `None` for a failure.
+    fn take_answer(
+        &mut self,
+        id: QuestionId,
+        asked: Asked,
+        answer: Option<&SessionOutboundMessage>,
+    ) {
+        let (key, is_newest) = match asked {
+            Asked::List { agent, archivings } => {
+                if let Some(SessionOutboundMessage::AgentProviderSubagentsListResponse(answer)) =
+                    answer
+                    && answer.payload.error.as_deref().is_none_or(str::is_empty)
+                {
+                    let subagents = &answer.payload.subagents;
+                    self.change(&agent, |family| family.take_list(subagents, archivings));
+                }
+                return;
+            }
+            Asked::Newest(key) => (key, true),
+            Asked::Older(key) => (key, false),
+        };
+        if is_newest {
+            match self.open.get_mut(&key) {
+                Some(waits) if *waits == Some(id) => *waits = None,
+                // It was closed in the meantime.
+                _ => return,
+            }
+        } else if let Some(history) = self.histories.get_mut(&key) {
+            history.load_older(Load::Idle);
+        }
+        if let Some(SessionOutboundMessage::AgentProviderSubagentsTimelineGetResponse(answer)) =
+            answer
+        {
+            let answer = &answer.payload;
+            if is_newest || answer.error.as_deref().is_none_or(str::is_empty) {
+                self.take_page(&key, answer);
+            }
+        }
+        self.show_chat(&key);
+    }
+
+    fn take_page(&mut self, key: &SubagentKey, answer: &HistoryAnswer) {
+        if let Some(said) = answer.descriptor.iter().flatten().next() {
+            self.change(&key.agent, |family| family.take_with_page(said));
+        }
+        let family = self.families.get(&key.agent);
+        let said = family.and_then(|family| family.get(&key.id));
+        let history = self.histories.entry(key.clone()).or_default();
+        history.take(answer, said);
+        // Without a provider nobody can say how to show it, so there is still nothing.
+        if !history.shown.is_synced {
+            self.histories.remove(key);
+        }
+    }
+
+    fn show_chat(&mut self, key: &SubagentKey) {
+        let now = self.histories.get(key).map(|history| &history.shown);
+        if self.shown.chats.get(key) == now {
+            return;
+        }
+        let chats = Arc::make_mut(&mut self.shown.chats);
+        match now {
+            Some(now) => chats.insert(key.clone(), now.clone()),
+            None => chats.remove(key),
+        };
+        self.has_changed = true;
     }
 
     fn take_news(&mut self, news: &News) {
@@ -298,19 +447,55 @@ impl Subagents {
                 family.known.retain(|known| known.id != news.subagent_id);
                 family.leaving.remove(&news.subagent_id);
             }),
-            // Only an open subagent needs these.
-            News::Timeline(_) => {}
+            News::Timeline(news) => {
+                let key = SubagentKey {
+                    agent: news.parent_agent_id.clone(),
+                    id: news.subagent_id.clone(),
+                };
+                // What nobody opened does not pile up.
+                let Some(history) = self.histories.get_mut(&key) else {
+                    return;
+                };
+                let family = self.families.get(&key.agent);
+                history.hear(news, family.and_then(|family| family.get(&key.id)));
+                self.show_chat(&key);
+            }
         }
     }
 
     fn change(&mut self, agent: &str, act: impl FnOnce(&mut Family)) {
         let family = self.families.entry(agent.into()).or_default();
+        let statuses = family.known.iter();
+        let statuses: HashMap<_, _> = statuses.map(|own| (own.id.clone(), own.status)).collect();
         act(family);
         let now = family.shown();
         let before = self.shown.of.get(agent).map_or(&[][..], |before| before);
         if before != &*now {
             Arc::make_mut(&mut self.shown.of).insert(agent.into(), now.into());
             self.has_changed = true;
+        }
+        self.end_chats(agent, &statuses);
+    }
+
+    /// Brings the histories of an agent's subagents in line with what is known of them now.
+    fn end_chats(&mut self, agent: &str, before: &HashMap<String, Status>) {
+        let Some(family) = self.families.get(agent) else {
+            return;
+        };
+        let mut touched = Vec::new();
+        self.histories.retain(|key, history| {
+            if key.agent != agent {
+                return true;
+            }
+            let said = family.get(&key.id);
+            if said.map(|said| said.status) != before.get(&key.id).copied() {
+                history.end(said);
+                touched.push(key.clone());
+            }
+            said.is_some() || !before.contains_key(&key.id)
+        });
+        for key in touched {
+            self.show_chat(&key);
         }
     }
 }
@@ -372,6 +557,30 @@ impl Family {
             said.archived_at = known.archived_at.clone();
         }
         self.put(said);
+    }
+
+    /// Takes what a page of its history says about a subagent. What is known can be newer.
+    fn take_with_page(&mut self, said: &Said) {
+        let is_newer = match self.get(&said.id) {
+            None => true,
+            Some(known) => match said.updated_at.cmp(&known.updated_at) {
+                Ordering::Less => false,
+                Ordering::Greater => true,
+                Ordering::Equal if known.status == Status::Running => {
+                    is_archived(known) || !is_archived(said)
+                }
+                Ordering::Equal => {
+                    !is_archived(known) || is_archived(said) || said.status == Status::Running
+                }
+            },
+        };
+        if is_newer {
+            self.put(said.clone());
+        }
+        if self.get(&said.id).is_some_and(is_archived) {
+            self.leaving.remove(&said.id);
+            self.archivings += 1;
+        }
     }
 
     /// Takes a list that was asked for when this often something was archived.

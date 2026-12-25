@@ -54,7 +54,10 @@ pub(crate) fn follow(
                     let settings = settings.clone().into();
                     shell.update(cx, |shell, cx| shell.show_in_front(settings, window, cx));
                 }
-                Asked::DirectConnection | Asked::AddProject | Asked::Diagnostics => {}
+                Asked::DirectConnection
+                | Asked::PairingLink
+                | Asked::AddProject
+                | Asked::Diagnostics => {}
             }
         })
         .detach();

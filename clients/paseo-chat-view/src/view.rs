@@ -20,19 +20,20 @@ use paseo_chat::{
     Approval, Around, Asks, Display, Item, LiveTurn, Older, Placed, Reach, Seen, Shown, Status,
     show,
 };
-use paseo_client::chat::{Content, Place, Time};
+use paseo_client::chat::{Content, Place, Prompt as Written, Time};
 use paseo_client::chats::{Activity, Load, OpenChat};
 use paseo_client::directory::OpenTurn;
 use paseo_client::time::Moment;
 use paseo_content::links::{self, Address, Link};
 use paseo_content::markdown::prepare::Growth;
-use paseo_protocol::AgentPermissionResponse;
+use paseo_protocol::{AgentPermissionResponse, AgentRewindMode};
 use paseo_ui::content::{Bitmap, Followed, Press, selectable};
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::{Sizing, Viewport};
 use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::Named;
+use paseo_ui::pill;
 use paseo_ui::scrollbar::{Bar, track};
 use paseo_ui::theme::{ActiveTheme, radius};
 
@@ -44,6 +45,7 @@ use crate::known::Known;
 use crate::message::{self, Prompt};
 use crate::opened::{Fold, Opened};
 use crate::question_form::QuestionForm;
+use crate::rewind::Rewind;
 use crate::texts::{Shelf, Texts, TextsEvent};
 use crate::when::when;
 use crate::work::{Wish, Work};
@@ -54,8 +56,6 @@ const NEAR_END: Pixels = px(64.);
 /// The space above the first row, where older ones are announced.
 const START_SLOT: Pixels = px(32.);
 const PADDING: Pixels = px(16.);
-/// Over the end of the chat, the message box shows what else goes on. This stays free for it, also while there is nothing.
-const PILL: Pixels = px(32.);
 /// How far beyond the view rows are measured.
 const OVERDRAW: Pixels = px(400.);
 const FADE: Duration = Duration::from_millis(200);
@@ -71,6 +71,8 @@ pub struct Feed {
     /// What the agent asks the user.
     pub approvals: Vec<Approval>,
     pub known: Arc<Known>,
+    /// How the agent can go back to an earlier message, see [`rewinds`](crate::rewinds).
+    pub rewinds: Rc<[AgentRewindMode]>,
 }
 
 /// What the user wants.
@@ -89,10 +91,18 @@ pub enum ChatEvent {
         request: String,
         response: AgentPermissionResponse,
     },
+    /// The agent goes back to before a message. Tell that it is over with [`ChatView::rewound`].
+    Rewind {
+        message: String,
+        mode: AgentRewindMode,
+        /// What the user wrote there.
+        prompt: Box<Written>,
+    },
 }
 
 pub struct ChatView {
-    feed: Feed,
+    pub(crate) feed: Feed,
+    pub(crate) rewind: Rewind,
     display: Display,
     opened: Opened,
     /// Long prompts that show all of their text.
@@ -123,6 +133,8 @@ pub struct ChatView {
     clock: Clock,
     steady: Box<dyn Fn(&App) -> Duration>,
     focus: FocusHandle,
+    /// Something floats over its end.
+    has_bar: bool,
 }
 
 /// Older rows that the client was asked for.
@@ -196,6 +208,7 @@ impl ChatView {
         let mut view = Self {
             older: Older::new(feed.open.is_synced || has_rows),
             feed,
+            rewind: Rewind::new(cx),
             display: Display::default(),
             opened: Opened::default(),
             long: HashSet::new(),
@@ -218,10 +231,25 @@ impl ChatView {
             clock: Rc::new(clock),
             steady: Box::new(move |cx| cx.background_executor().now() - opened),
             focus: cx.focus_handle(),
+            has_bar: false,
         };
         view.look_again();
         view.live = view.shown.live_turn.clone();
         view
+    }
+
+    /// Leaves room for what floats over the end of the chat, as high as one [pill].
+    pub fn below_a_bar(mut self) -> Self {
+        self.has_bar = true;
+        self
+    }
+
+    /// Says whether something floats over the end of the chat now. See [`Self::below_a_bar`].
+    pub fn set_bar(&mut self, has_bar: bool, cx: &mut Context<Self>) {
+        if self.has_bar != has_bar {
+            self.has_bar = has_bar;
+            self.end_changed(cx);
+        }
     }
 
     /// Shows what is new.
@@ -413,7 +441,7 @@ impl ChatView {
         }
     }
 
-    fn rows(&self) -> &[Placed] {
+    pub(crate) fn rows(&self) -> &[Placed] {
         &self.shown.placed[self.first..]
     }
 
@@ -811,6 +839,7 @@ impl ChatView {
                 album: self.album.clone(),
                 view: view.clone(),
             });
+            let rewind = self.rewind_button(&placed.item, view, cx);
             let (view, own) = (view.clone(), id.to_owned());
             let prompt = Prompt {
                 id,
@@ -818,6 +847,8 @@ impl ChatView {
                 attached,
                 when: when(time_of(&placed.item), &(self.clock)(cx)),
                 is_sending: self.feed.open.sending.iter().any(|sent| sent == id),
+                rewind,
+                is_rewinding: self.offers_rewind(id, cx),
                 is_open: self.long.contains(id),
                 toggle: Box::new(move |_, window, cx| {
                     view.update(cx, |view, cx| view.toggle_prompt(&own, window, cx));
@@ -964,9 +995,11 @@ impl ChatView {
         let approvals = self.draw_approvals(view, is_compact, window, cx);
         let approvals =
             approvals.map(|cards| row::place_plain(cards.into_any_element(), is_compact));
+        let above = if is_compact { px(24.) } else { px(20.) };
+        let bar = above + pill::HEIGHT + pill::below(is_compact) - below;
         div()
             .w_full()
-            .pb(PADDING + space_for_pills(is_compact) - below)
+            .pb(PADDING + if self.has_bar { bar } else { px(0.) })
             .flex()
             .flex_col()
             .children(footer)
@@ -1090,11 +1123,12 @@ impl ChatView {
                 .with_animation(fade, Animation::new(FADE), move |button, part| {
                     button.opacity(if leaving { 1. - part } else { part })
                 });
+        let above_bar = pill::HEIGHT + pill::below(is_compact) * 2.;
         let place = div()
             .absolute()
             .left_0()
             .right_0()
-            .bottom(below_button(is_compact))
+            .bottom(if self.has_bar { above_bar } else { PADDING })
             .flex()
             .justify_center()
             .child(button);
@@ -1124,22 +1158,6 @@ impl ChatView {
                 .into_any_element()
         })
     }
-}
-
-/// Between the last row and the message box.
-fn space_for_pills(is_compact: bool) -> Pixels {
-    let (above, below) = if is_compact {
-        (px(24.), px(8.))
-    } else {
-        (px(20.), px(10.))
-    };
-    above + PILL + below
-}
-
-/// From the button that goes to the end to the message box.
-fn below_button(is_compact: bool) -> Pixels {
-    let around = if is_compact { px(8.) } else { px(10.) };
-    around + PILL + around
 }
 
 /// Whether this is the row where it opens.

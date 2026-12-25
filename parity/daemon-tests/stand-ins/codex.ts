@@ -16,7 +16,10 @@ const OTHER_VERSION = path.join(HOME, "stand-in-version");
 const VERSION = existsSync(OTHER_VERSION) ? readFileSync(OTHER_VERSION, "utf8") : "0.180.0";
 /** Later versions cannot take turns off the end of a conversation. */
 const HAS_ROLLBACK = Number(VERSION.split(".")[1]) < 156;
+/** The skills that a test gives the program. See support/codex-stand-in.ts. */
+const SKILLS = path.join(HOME, "stand-in-skills.json");
 const LOG = path.join(HOME, "stand-in.jsonl");
+const HAS_GOALS = process.argv.join(" ").includes("--enable goals");
 const INVALID_REQUEST = -32600;
 const METHOD_NOT_FOUND = -32601;
 const INTERNAL_ERROR = -32603;
@@ -62,6 +65,7 @@ interface Thread {
   /** The turns of the prompts. */
   turns: string[];
   turn: Turn | null;
+  goal?: string;
 }
 
 const threads = new Map<string, Thread>();
@@ -126,7 +130,7 @@ const answers: Record<string, (params: Fields) => Fields> = {
   "model/list": () => ({ data: MODELS, nextCursor: null }),
   "config/read": () => ({ config: {} }),
   "collaborationMode/list": () => ({ data: [] }),
-  "skills/list": () => ({ data: [] }),
+  "skills/list": () => ({ data: existsSync(SKILLS) ? [{ skills: JSON.parse(readFileSync(SKILLS, "utf8")) }] : [] }),
   "thread/loaded/list": () => ({ data: [...threads.keys()] }),
   "thread/start": (params) => {
     const thread: Thread = {
@@ -189,6 +193,24 @@ const answers: Record<string, (params: Fields) => Fields> = {
   },
   "thread/archive": (params) => setArchived(params, true),
   "thread/unarchive": (params) => setArchived(params, false),
+  "thread/compact/start": (params) => {
+    const thread = loaded(params);
+    setImmediate(() => compact(thread));
+    return {};
+  },
+  "thread/goal/set": (params) => {
+    if (!HAS_GOALS) throw new RpcError(INVALID_REQUEST, "goals feature is disabled");
+    const thread = loaded(params);
+    thread.goal = String(params.objective ?? thread.goal ?? "");
+    const { goal } = thread;
+    if (params.status === "active") setImmediate(() => ownTurn(thread, (about) => say(about, `Worked on: ${goal}`)));
+    return { goal: { threadId: thread.id, objective: goal, status: params.status } };
+  },
+  "thread/goal/clear": (params) => {
+    if (!HAS_GOALS) throw new RpcError(INVALID_REQUEST, "goals feature is disabled");
+    loaded(params).goal = undefined;
+    return { cleared: true };
+  },
   "thread/backgroundTerminals/list": () => ({
     data: [...processes.keys()].map((processId) => ({ processId })),
     nextCursor: null,
@@ -276,6 +298,23 @@ function fail(thread: Thread, turn: Turn): void {
   thread.turn = null;
   const error = { message: "Requested stand-in failure" };
   notify("turn/completed", { threadId: thread.id, turn: { ...shown(turn, "failed"), error } });
+}
+
+/** A whole turn that the program starts itself. */
+function ownTurn(thread: Thread, work: (about: Fields) => void): void {
+  const turnId = randomUUID();
+  const turn = (status: string) => ({ id: turnId, items: [], status, error: null });
+  notify("turn/started", { threadId: thread.id, turn: turn("inProgress") });
+  work({ threadId: thread.id, turnId });
+  notify("turn/completed", { threadId: thread.id, turn: turn("completed") });
+}
+
+function compact(thread: Thread): void {
+  ownTurn(thread, (about) => {
+    const item = { type: "contextCompaction", id: `compact_${randomUUID()}` };
+    notify("item/started", { ...about, item });
+    notify("item/completed", { ...about, item });
+  });
 }
 
 /** Turns that the program starts itself, as after a background command. See support/codex-stand-in.ts. */

@@ -64,6 +64,11 @@ impl Guide {
         self.setup.read(cx).is_deciding()
     }
 
+    /// Shows it once more, from its first step.
+    pub(crate) fn reopen(&self, cx: &mut Context<Self>) {
+        self.setup.update(cx, FirstSetup::reopen);
+    }
+
     /// The setup is for this daemon from now on.
     pub(crate) fn follow(&mut self, client: Client, cx: &mut Context<Self>) {
         let mut directory = client.directory();

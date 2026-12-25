@@ -52,6 +52,11 @@ export class CodexStandIn {
     rmSync(this.#file("stand-in-fail", method), { force: true });
   }
 
+  /** The program has these skills from now on. */
+  offerSkills(skills: Record<string, unknown>[]): void {
+    writeFileSync(path.join(this.#folder, "stand-in-skills.json"), JSON.stringify(skills));
+  }
+
   /** Adds text to the message of a turn that was started with the prompt SAY_WHAT_THE_TEST_SAYS. */
   say(text: string): void {
     this.#append("stand-in-say", text);

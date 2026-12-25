@@ -12,7 +12,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { readDaemonInstance, stopDaemonInstance } from "@getpaseo/server/daemon-control";
 import { originalDaemon } from "../../../src/daemon.ts";
-import { withoutProviders } from "../../../src/programs.ts";
+import { refuseRealOnes, withoutProviders } from "../../../src/programs.ts";
 import { DaemonClient } from "../../support/daemon-client.ts";
 import { daemonUnderTest } from "../../support/daemon-program.ts";
 import {
@@ -109,6 +109,7 @@ async function startSupervisor(options: { pathPrefix?: string } = {}): Promise<H
   }
   let output = "";
   const { command, args, cwd } = daemonUnderTest();
+  refuseRealOnes(env);
   const supervisor = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
   supervisor.stdout?.on("data", (chunk) => (output = (output + String(chunk)).slice(-20_000)));
   supervisor.stderr?.on("data", (chunk) => (output = (output + String(chunk)).slice(-20_000)));

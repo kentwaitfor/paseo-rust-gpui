@@ -447,9 +447,10 @@ pub trait Handle: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
-    /// Answers a command without a turn. `None` if the message needs one.
-    fn aside<'a>(&'a self, _text: &'a str) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async { None })
+    /// Runs a command beside the turns. `None` if the message needs a turn. The command may have
+    /// nothing to say.
+    fn aside<'a>(&'a self, _text: &'a str) -> Option<BoxFuture<'a, Option<String>>> {
+        None
     }
 
     /// Goes back to before a message, under the name that [`What::Named`] gave it. No turn runs.
@@ -481,6 +482,18 @@ pub trait Handle: Send + Sync {
     /// Stops one thing that goes on in the background, and waits until it is over.
     fn stop_work<'a>(&'a self, _id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
         Box::pin(async { Err(ProviderError("Background work cannot be stopped".into())) })
+    }
+
+    /// Whether nothing goes on in the provider's program that ends with it. An error if nobody
+    /// knows.
+    fn can_stop(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async { Ok(true) })
+    }
+
+    /// As in Paseo, some agents never count as idle after their conversation ended by itself. They
+    /// stay as they are until the next message.
+    fn stays_after_end(&self) -> bool {
+        false
     }
 
     /// Whether the conversation has ended, so that nothing can be sent any more. The end of its

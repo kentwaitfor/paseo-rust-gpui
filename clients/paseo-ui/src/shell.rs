@@ -171,6 +171,8 @@ struct OpenSheet {
 pub enum Asked {
     /// To type where a daemon is.
     DirectConnection,
+    /// To paste a link that pairs the app with a daemon.
+    PairingLink,
     AddProject,
     OpenSettings,
     /// By the key, which also leaves them.
@@ -1171,10 +1173,12 @@ impl Render for Shell {
             }
             Stage::Welcome => {
                 let bottom = viewport(window).safe_area.bottom;
-                let on_direct = cx.listener(|_, _, _, cx| cx.emit(Asked::DirectConnection));
-                let on_settings = cx.listener(|_, _, _, cx| cx.emit(Asked::OpenSettings));
-                let (on_direct, on_settings) = (Box::new(on_direct), Box::new(on_settings));
-                let start = welcome(on_direct, on_settings, layout.sizing, bottom, window, cx);
+                let shell = cx.entity();
+                let ask = |asked: Asked| -> Press {
+                    let shell = shell.clone();
+                    Box::new(move |_, _, cx| shell.update(cx, |_, cx| cx.emit(asked)))
+                };
+                let start = welcome(ask, layout.sizing, bottom, window, cx);
                 Some(start.into_any_element())
             }
             Stage::Started => None,

@@ -601,6 +601,11 @@ impl Handle for Talk {
         })
     }
 
+    fn can_stop(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        let is_busy = self.look(Conversation::is_busy) || self.runner.is_busy();
+        Box::pin(async move { Ok(!is_busy) })
+    }
+
     fn is_over(&self) -> bool {
         // Without a way back, the user keeps reading why nothing works any more.
         self.can.reopen() && (lock(&self.over).is_some() || self.server.has_ended())

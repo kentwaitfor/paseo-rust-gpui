@@ -142,6 +142,7 @@ impl Screens {
         if let Some(agent) = self.shown_agent() {
             self.refresh_box(&agent, window, cx);
         }
+        self.show_track(window, cx);
     }
 
     /// The providers for this agent. `None` until they came.
@@ -309,6 +310,11 @@ impl Screens {
         let Some(own) = self.shown_box().filter(|_| stops || focuses) else {
             return;
         };
+        // The settings cover it, and Escape is for them.
+        let shell = self.shell.upgrade();
+        if shell.is_some_and(|shell| shell.read(cx).has_front()) {
+            return;
+        }
         own.update(cx, |own, cx| {
             if stops {
                 own.stop(window, cx);
@@ -563,7 +569,7 @@ impl Screens {
         .detach();
     }
 
-    fn go_to_end(&self, agent: &str, cx: &mut Context<Self>) {
+    pub(crate) fn go_to_end(&self, agent: &str, cx: &mut Context<Self>) {
         if let Some(chat) = self.chats.get(agent) {
             chat.update(cx, |chat, cx| chat.go_to_end(cx));
         }

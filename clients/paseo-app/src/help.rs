@@ -53,6 +53,7 @@ pub(crate) fn follow(
             Asked::Diagnostics => open_report(&shell, &daemons, window, cx),
             Asked::AddProject
             | Asked::DirectConnection
+            | Asked::PairingLink
             | Asked::OpenSettings
             | Asked::ToggleSettings => {}
         })

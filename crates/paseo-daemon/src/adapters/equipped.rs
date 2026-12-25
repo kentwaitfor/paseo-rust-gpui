@@ -266,7 +266,7 @@ impl Handle for Holding {
         self.handle.commands()
     }
 
-    fn aside<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Option<String>> {
+    fn aside<'a>(&'a self, text: &'a str) -> Option<BoxFuture<'a, Option<String>>> {
         self.handle.aside(text)
     }
 
@@ -284,6 +284,14 @@ impl Handle for Holding {
 
     fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
         self.handle.stop_work(id)
+    }
+
+    fn can_stop(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        self.handle.can_stop()
+    }
+
+    fn stays_after_end(&self) -> bool {
+        self.handle.stays_after_end()
     }
 
     fn is_over(&self) -> bool {

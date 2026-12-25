@@ -4,6 +4,7 @@ use gpui::{Pixels, SharedString};
 
 use crate::color::Color;
 use crate::icon::Icon;
+use crate::menu::row::Row;
 use crate::names::Name;
 use crate::shortcut::Shortcut;
 use crate::theme::icon;
@@ -12,6 +13,8 @@ use crate::theme::icon;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry<A> {
     Item(Box<Item<A>>),
+    /// One that draws itself.
+    Row(Row<A>),
     /// Above the items that belong together.
     Label(SharedString),
     Separator,
@@ -42,6 +45,7 @@ pub struct Item<A> {
     pub(super) does: Does<A>,
     pub(super) description: Option<SharedString>,
     pub(super) front: Option<Front>,
+    pub(super) has_bright_icon: bool,
     pub(super) mark: Mark,
     pub(super) shortcut: Option<Shortcut>,
     pub(super) hint: Option<SharedString>,
@@ -125,6 +129,7 @@ impl<A> Item<A> {
             does,
             description: None,
             front: None,
+            has_bright_icon: false,
             mark: Mark::None,
             shortcut: None,
             hint: None,
@@ -164,6 +169,13 @@ impl<A> Item<A> {
     #[must_use]
     pub const fn swatch(mut self, color: Option<Color>) -> Self {
         self.front = Some(Front::Swatch(color));
+        self
+    }
+
+    /// The icon has the color of the text, and not a paler one.
+    #[must_use]
+    pub const fn bright_icon(mut self) -> Self {
+        self.has_bright_icon = true;
         self
     }
 

@@ -34,7 +34,13 @@ use std::process::ExitCode;
 
 use anyhow::bail;
 
-use crate::config::{Config, Places};
+use tracing::level_filters::LevelFilter;
+use tracing_subscriber::filter::Targets;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+
+use crate::adapters::log_lines::{FATAL, LogLines};
+use crate::config::{Config, LogLevel, LogPlace, LogStyle, Places, Variables};
 
 /// Options that count before what the environment says, with the variable and the value that they
 /// stand for. Where two name the same variable, the later one here wins.
@@ -48,6 +54,27 @@ const OPTIONS: [(&str, &str, &str); 5] = [
 
 /// The first option when this program becomes the one that runs in a terminal.
 const STARTER: &str = "terminal-starter";
+
+/// Sends what happens to the supervisor, which has the log.
+fn write_log(style: LogStyle) {
+    let level = match style.level {
+        LogLevel::Trace => LevelFilter::TRACE,
+        LogLevel::Debug => LevelFilter::DEBUG,
+        LogLevel::Info => LevelFilter::INFO,
+        LogLevel::Warn => LevelFilter::WARN,
+        LogLevel::Error => LevelFilter::ERROR,
+        LogLevel::Fatal => LevelFilter::OFF,
+    };
+    // Libraries say everything that goes over a connection at the lowest levels, with passwords and keys.
+    let shown = Targets::new()
+        .with_default(level.min(LevelFilter::INFO))
+        .with_target("paseo", level)
+        .with_target(FATAL, LevelFilter::ERROR);
+    tracing_subscriber::registry()
+        .with(shown)
+        .with(LogLines::new(style.format))
+        .init();
+}
 
 fn main() -> ExitCode {
     let mut arguments = std::env::args_os().skip(1);
@@ -68,50 +95,65 @@ fn main() -> ExitCode {
         .iter()
         .find(|option| OPTIONS.iter().all(|(known, ..)| known != option));
     let unknown = unknown.cloned();
-    let variable = |name: &str| {
+    let given = options.clone();
+    let variable = move |name: &str| {
         let mut chosen = OPTIONS.iter().rev().filter(|(_, set, _)| *set == name);
-        match chosen.find(|(option, ..)| options.iter().any(|given| given == option)) {
+        match chosen.find(|(option, ..)| given.iter().any(|given| given == option)) {
             Some((.., value)) => Some((*value).to_owned()),
             None => std::env::var(name).ok(),
         }
     };
     if is_worker {
-        tracing_subscriber::fmt()
-            .json()
-            .with_writer(std::io::stderr)
-            .init();
-        let ended = Config::load(variable).and_then(work);
+        let places = Places::find(&variable);
+        let style = places.map(|places| LogStyle::find(&places.home, &variable));
+        write_log(style.unwrap_or_default());
+        let config = Config::load(&variable).map(|mut config| {
+            config.settings = config.settings.with_variables(Variables::new(variable));
+            config
+        });
+        let ended = config.and_then(work);
         // Threads that wait for the disk or for input must not hold up the end.
         std::process::exit(match ended {
             Ok(()) => 0,
             Err(error) => {
-                tracing::error!("{error:#}");
+                tracing::error!(target: FATAL, "{error:#}");
                 1
             }
         });
     }
-    let places = Places::find(variable);
-    let home = places.as_ref().ok().map(|places| places.home.clone());
-    let ended = places.and_then(|places| match unknown {
-        Some(argument) => bail!("unknown option: {argument}"),
-        None => supervise(
+    let places = Places::find(&variable);
+    let mut log = None;
+    let ended = places.and_then(|places| {
+        // A failure is written there until the user's own place is known.
+        let usual = log.insert(LogPlace::usual(&places.home));
+        *usual = LogPlace::find(&places.home, &variable)?;
+        if let Some(argument) = unknown {
+            bail!("unknown option: {argument}");
+        }
+        supervise(
             &places,
+            usual.clone(),
             variable("PASEO_DESKTOP_MANAGED").as_deref() == Some("1"),
             &options,
-        ),
+        )
     });
     match ended {
         Ok(code) => code.into(),
         Err(error) => {
-            supervisor::report_failure(home.as_deref(), &error);
+            supervisor::report_failure(log, &error);
             ExitCode::FAILURE
         }
     }
 }
 
 #[tokio::main]
-async fn supervise(places: &Places, desktop: bool, options: &[String]) -> anyhow::Result<u8> {
-    supervisor::run(&places.home, desktop, options).await
+async fn supervise(
+    places: &Places,
+    log: LogPlace,
+    desktop: bool,
+    options: &[String],
+) -> anyhow::Result<u8> {
+    supervisor::run(&places.home, log, desktop, options).await
 }
 
 /// The stack of each thread. The usual 2 MiB are not enough for a build without optimization, which keeps far more there:

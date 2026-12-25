@@ -15,6 +15,9 @@ use crate::providers::ProviderError;
 /// The first version that tells everything about it.
 const TELLS_ALL: Version = Version(2, 1, 292);
 
+/// The tools that set and take away timers.
+const TIMER_TOOLS: [&str; 3] = ["CronCreate", "CronDelete", "ScheduleWakeup"];
+
 /// What one `claude` process runs.
 #[derive(Default)]
 pub struct Going {
@@ -27,6 +30,18 @@ pub struct Going {
     /// The calls that watch something.
     monitors: HashSet<String>,
     looks: HashMap<String, Looks>,
+    /// The process got a message, or began to work by itself.
+    is_used: bool,
+    /// It said that it began to work.
+    began: bool,
+    /// Tasks whose end Claude has not heard of. It begins a turn then.
+    unheard: HashSet<String>,
+    /// There are timers that end with the process.
+    has_timers: bool,
+    /// Claude changed them. It tells at the end of the turn, unless that is interrupted.
+    timers_changed: bool,
+    /// The process ended by itself.
+    is_lost: bool,
     /// Who waits for the end of a task that the user stopped.
     stops: HashMap<String, oneshot::Sender<String>>,
 }
@@ -41,6 +56,51 @@ impl Going {
     /// Whether somebody got a list.
     pub fn is_told(&self) -> bool {
         self.told.is_some()
+    }
+
+    /// What is left of a process that ended by itself. As in Paseo, nobody knows then what it
+    /// did, until the next one starts.
+    pub fn lost() -> Self {
+        Self {
+            is_lost: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn is_lost(&self) -> bool {
+        self.is_lost
+    }
+
+    /// The process gets a message.
+    pub fn asked(&mut self) {
+        self.is_used = true;
+    }
+
+    /// The process has no message any more. That makes no difference if it began with it.
+    pub fn taken_back(&mut self) {
+        self.is_used = self.began;
+    }
+
+    /// Takes over how many timers there are at the end of a turn. An older Claude Code does not
+    /// tell. As in Paseo, there are as many as before then.
+    pub fn stops(&mut self, timers: Option<u64>) {
+        self.timers_changed = false;
+        if let Some(count) = timers {
+            self.has_timers = count > 0;
+        }
+    }
+
+    /// Whether nothing ends with the process. One that worked and does not tell about its tasks can
+    /// have some.
+    pub fn can_stop(&self) -> bool {
+        if self.is_lost {
+            return false;
+        }
+        if !self.is_sure {
+            return !self.is_used;
+        }
+        let has_timers = self.has_timers || self.timers_changed;
+        !has_timers && self.tasks.is_empty() && self.unheard.is_empty()
     }
 
     /// Gets how a task ends that the user stops.
@@ -82,10 +142,14 @@ impl Going {
                     let version = message["claude_code_version"].as_str();
                     let version = version.and_then(Version::parse);
                     self.is_sure |= version.is_some_and(|version| version >= TELLS_ALL);
+                    self.is_used = true;
+                    self.began = true;
                 }
                 "background_tasks_changed" => {
                     self.is_sure = true;
                     self.tasks = message["tasks"].as_array().cloned().unwrap_or_default();
+                    let ids = self.tasks.iter().filter_map(|task| words(&task["task_id"]));
+                    self.unheard.extend(ids);
                 }
                 "task_started" => {
                     let call = words(&message["tool_use_id"])?;
@@ -93,6 +157,7 @@ impl Going {
                 }
                 "task_notification" => {
                     let task = message["task_id"].as_str()?;
+                    self.unheard.remove(task);
                     if let Some(stop) = self.stops.remove(task) {
                         // The user can have stopped waiting.
                         drop(stop.send(words(&message["status"]).unwrap_or_default()));
@@ -117,6 +182,10 @@ impl Going {
                 self.monitors.insert(id.clone());
             }
             Some("Bash") => {}
+            Some(name) if TIMER_TOOLS.contains(&name) => {
+                self.timers_changed = true;
+                return;
+            }
             _ => return,
         }
         let input = &block["input"];
@@ -192,7 +261,6 @@ mod tests {
 
     #[test]
     fn only_a_version_that_tells_all_has_a_list_from_the_start() {
-        let init = |version: &str| json!({ "type": "system", "subtype": "init", "claude_code_version": version });
         assert_eq!(Going::default().look(&init("2.1.291")), None);
         let mut going = Going::default();
         assert_eq!(going.look(&init("2.1.292")), Some(vec![]));
@@ -200,6 +268,71 @@ mod tests {
         assert_eq!(going.look(&tasks(&json!([]))), None);
         // An older one counts as soon as it tells about its work.
         assert_eq!(Going::default().look(&tasks(&json!([]))), Some(vec![]));
+    }
+
+    fn init(version: &str) -> Value {
+        json!({ "type": "system", "subtype": "init", "claude_code_version": version })
+    }
+
+    fn told_the_end(task: &str) -> Value {
+        json!({ "type": "system", "subtype": "task_notification", "task_id": task })
+    }
+
+    #[test]
+    fn work_and_news_about_its_end_keep_the_process() {
+        let mut going = Going::default();
+        going.look(&init("2.1.292"));
+        assert!(going.can_stop());
+        let running = json!([
+            { "task_id": "shell", "task_type": "local_bash" },
+            { "task_id": "helper", "task_type": "local_agent" },
+        ]);
+        going.look(&tasks(&running));
+        assert!(!going.can_stop());
+        going.look(&tasks(&json!([])));
+        assert!(!going.can_stop());
+        going.look(&told_the_end("shell"));
+        assert!(!going.can_stop());
+        going.look(&told_the_end("helper"));
+        assert!(going.can_stop());
+    }
+
+    #[test]
+    fn a_process_that_does_not_tell_about_its_work_stays_once_it_was_used() {
+        let mut going = Going::default();
+        assert!(going.can_stop());
+        going.asked();
+        assert!(!going.can_stop());
+        going.taken_back();
+        assert!(going.can_stop());
+
+        going.asked();
+        going.look(&init("2.1.220"));
+        going.taken_back();
+        assert!(!going.can_stop());
+        going.look(&tasks(&json!([])));
+        assert!(going.can_stop());
+        assert!(!Going::lost().can_stop());
+    }
+
+    #[test]
+    fn timers_keep_the_process() {
+        let mut going = Going::default();
+        going.look(&init("2.1.321"));
+        going.stops(Some(1));
+        assert!(!going.can_stop());
+        going.stops(None);
+        assert!(!going.can_stop());
+        going.stops(Some(0));
+        assert!(going.can_stop());
+
+        // A turn that is interrupted does not tell what became of them.
+        for name in TIMER_TOOLS {
+            going.look(&call(name, "c", &json!({})));
+            assert!(!going.can_stop());
+            going.stops(None);
+            assert!(going.can_stop());
+        }
     }
 
     #[test]

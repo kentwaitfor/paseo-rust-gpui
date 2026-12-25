@@ -16,6 +16,7 @@ use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, names};
 use paseo_client::Failure;
 use paseo_client::chat::{Row, ToolStatus};
 use paseo_client::chats::Load;
+use paseo_protocol::AgentRewindMode;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
 use paseo_ui::theme::Preference;
@@ -39,11 +40,15 @@ struct Chat {
 
 impl Chat {
     fn open(size: Size<Pixels>, feed: Feed) -> Self {
+        Self::open_as(size, feed, |view| view)
+    }
+
+    fn open_as(size: Size<Pixels>, feed: Feed, made: fn(ChatView) -> ChatView) -> Self {
         let asked = Rc::new(Cell::new(0));
         let files = Rc::<RefCell<Vec<String>>>::default();
         let mut entity = None;
         let mut driver = Driver::open(size, Preference::Auto, |_, cx| {
-            let view = ChatView::new(feed, album(cx), |_| at(100_000), cx);
+            let view = made(ChatView::new(feed, album(cx), |_| at(100_000), cx));
             let (asked, wanted) = (asked.clone(), files.clone());
             cx.subscribe_self(move |_, event, _| match event {
                 ChatEvent::LoadOlder => asked.set(asked.get() + 1),
@@ -51,6 +56,9 @@ impl Chat {
                 ChatEvent::OpenPage(url) => wanted.borrow_mut().push(url.clone()),
                 ChatEvent::Enlarge(_) => wanted.borrow_mut().push("a picture".into()),
                 ChatEvent::Answer { .. } => {}
+                ChatEvent::Rewind { message, mode, .. } => {
+                    wanted.borrow_mut().push(format!("{mode:?} {message}"));
+                }
             })
             .detach();
             entity = Some(cx.entity());
@@ -153,8 +161,22 @@ fn it_opens_at_the_end_and_stays_there() {
 }
 
 #[test]
+fn what_floats_over_the_end_hides_nothing() {
+    let mut plain = Chat::open(DESKTOP, feed(turns(1..9)));
+    let mut below = Chat::open_as(DESKTOP, feed(turns(1..9)), ChatView::below_a_bar);
+    let end = |chat: &mut Chat| chat.place(&answer(8)).bottom();
+    // The footer of the turn has room for the rest below it, as in Paseo.
+    assert_eq!(end(&mut plain) - end(&mut below), px(30.));
+    let button = |chat: &mut Chat| {
+        chat.scroll(400.);
+        chat.place(&names::TO_END).top()
+    };
+    assert_eq!(button(&mut plain) - button(&mut below), px(36.));
+}
+
+#[test]
 fn who_reads_above_is_not_moved_by_what_comes_in() {
-    let mut chat = Chat::open(DESKTOP, feed(turns(1..9)));
+    let mut chat = Chat::open_as(DESKTOP, feed(turns(1..9)), ChatView::below_a_bar);
     chat.scroll(400.);
     let before = chat.place(&question(6));
     chat.show(feed(turns(1..10)));
@@ -297,6 +319,49 @@ fn a_turn_tells_what_the_provider_counted() {
     assert_eq!(details.left(), button.left());
     assert_eq!(button.top() - details.bottom(), px(8.));
     assert_eq!(details.size.width, px(220.));
+}
+
+#[test]
+fn the_agent_goes_back_to_an_earlier_message() {
+    let button = names::rewind("row-2");
+    let mut own = feed(turns(1..3));
+    let mut chat = Chat::open(DESKTOP, own.clone());
+    assert!(!chat.has(&button));
+
+    own.rewinds = Rc::from([AgentRewindMode::Conversation, AgentRewindMode::Both]);
+    chat.show(own);
+    // Between the time and the button that copies.
+    let place = chat.place(&button);
+    assert_eq!(place.size, size(px(24.), px(24.)));
+    let time = chat.place(&names::prompt_time("row-2"));
+    let copy = chat.place(&names::copy_prompt("row-2"));
+    assert_eq!(place.left() - time.right(), px(8.));
+    assert_eq!(copy.left() - place.right(), px(8.));
+
+    chat.driver.click(&button);
+    let menu = chat.place(&names::REWIND_MENU);
+    // Paseo does not count the line around the menu.
+    assert_eq!(
+        (menu.right(), menu.top() - place.bottom()),
+        (place.right() + px(2.), px(4.))
+    );
+    assert!(!chat.has(&names::REWIND_FILES));
+    chat.driver.click(&names::REWIND_BOTH);
+    assert_eq!(chat.files.take(), ["Both message-2"]);
+
+    // It stays until the daemon is done, and nothing else can be asked for meanwhile.
+    chat.driver.press("escape");
+    chat.driver.click(&names::REWIND_CONVERSATION);
+    chat.driver.click(&names::REWIND_BOTH);
+    assert!(chat.files.take().is_empty());
+    assert!(chat.has(&names::REWIND_MENU));
+    let view = chat.view.clone();
+    chat.driver
+        .update(|window, cx| view.update(cx, |view, cx| view.rewound(window, cx)));
+    chat.settle();
+    assert!(!chat.has(&names::REWIND_MENU));
+    chat.driver.click(&button);
+    assert!(chat.has(&names::REWIND_MENU));
 }
 
 #[test]
@@ -713,6 +778,22 @@ fn a_picture_in_a_reply_can_be_written_out() {
         chat.settle();
         let place = chat.place(&names::reply("row-2"));
         let on_it = point(px(0.5), place.size.height - px(10.));
+        chat.driver.click_at(place.origin + on_it);
+        assert_eq!(*chat.files.borrow(), expected);
+    }
+}
+
+#[test]
+fn a_picture_in_a_reply_comes_from_the_web() {
+    for (site, expected) in [("pictures", vec!["a picture"]), ("nothing", vec![])] {
+        let text = format!("Look:\n\n![A sun](https://{site}.test/sun.svg)");
+        let mut chat = Chat::open(
+            DESKTOP,
+            feed(vec![prompt(1, 1, "Draw"), reply(2, 1, &text)]),
+        );
+        chat.settle();
+        let place = chat.place(&names::reply("row-2"));
+        let on_it = point(px(5.), place.size.height - px(15.));
         chat.driver.click_at(place.origin + on_it);
         assert_eq!(*chat.files.borrow(), expected);
     }

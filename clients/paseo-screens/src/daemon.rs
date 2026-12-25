@@ -4,16 +4,18 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use gpui::{App, Task};
-use paseo_client::directory::{Choice, Notice};
+use paseo_client::directory::{ArchiveWish, Choice, Notice};
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
+use paseo_client::subagents::SubagentKey;
 use paseo_client::upload::File;
 use paseo_client::{Failure, directory, terminals};
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, QueuedProviderSwitch,
-    SessionInboundMessage, SubscribeTerminalRequest, SubscribeTerminalResponsePayload,
-    TerminalDefaultColors, TerminalStreamExitPayload, UploadedFileAttachment,
+    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentRewindMode,
+    QueuedProviderSwitch, SessionInboundMessage, SubscribeTerminalRequest,
+    SubscribeTerminalResponsePayload, TerminalDefaultColors, TerminalStreamExitPayload,
+    UploadedFileAttachment,
 };
 use paseo_terminal::session::Abilities;
 use paseo_workspaces::adding;
@@ -59,12 +61,25 @@ pub enum Withdrawn {
     Busy,
 }
 
+/// Whether the provider still has the chat of an agent as the daemon knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum History {
+    Same,
+    /// The daemon loaded the agent again, and left its chat as it was.
+    Diverged,
+}
+
 pub trait Daemon: AddsProjects {
-    /// The user looks at the chat with this agent, and at no other.
+    /// The user looks at the chat with this agent, and at no other. What its provider started comes
+    /// to [`Screens::follow_subagents`](crate::Screens::follow_subagents) from now on.
     fn view(&self, agent: Option<&str>);
     /// These have a tab. The chats of all others can go.
     fn keep_open(&self, agents: Vec<String>);
     fn load_older(&self, agent: &str);
+    /// The user looks at the chat of this subagent of a provider, and at no other. What is in it
+    /// comes to [`Screens::follow_subagents`](crate::Screens::follow_subagents).
+    fn view_subagent(&self, subagent: Option<&SubagentKey>);
+    fn load_older_of_subagent(&self, subagent: &SubagentKey);
     /// Tries again to load a chat.
     fn retry(&self, agent: &str);
     /// The user has seen that the agent is done or has failed.
@@ -108,6 +123,21 @@ pub trait Daemon: AddsProjects {
     fn stop(&self, agent: &str) -> Answer<()>;
     /// Answers what the agent asked the user.
     fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()>;
+    /// Lets the agent go back to before a message. The chat follows when the daemon tells it.
+    fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()>;
+    /// Archives an agent, or makes it active again. It shows in the directory at once, and is as
+    /// before if the daemon says no. It goes on if the answer is dropped.
+    fn archive(&self, wish: ArchiveWish) -> Answer<History>;
+    /// The same for several agents, with as few requests as possible.
+    fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<History>>;
+    /// Archives what the provider of an agent started, but for what still runs. They are gone at
+    /// once, and come back if the daemon says no.
+    ///
+    /// `starter` is the subagent whose list they are in, if all that are done there are archived.
+    fn archive_subagents(&self, agent: &str, ids: Vec<String>, starter: Option<&str>)
+    -> Answer<()>;
+    /// Makes an agent that another one started stand for itself.
+    fn detach(&self, agent: &str) -> Answer<()>;
     /// Takes back a message that waits. If `at_once`, it is gone from the list before the daemon
     /// agrees.
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn>;
@@ -164,6 +194,10 @@ pub struct Told {
     /// Whether it can add a workspace to a project without Git, and to none.
     pub adds_workspaces: bool,
     pub adds_loose_workspaces: bool,
+    /// Whether it can make a subagent stand for itself.
+    pub detaches: bool,
+    /// Whether it tells what the subagents of a provider say and do.
+    pub shows_subagents: bool,
     /// What it can do with terminals.
     pub terminals: Abilities,
     /// What it can do for new projects.

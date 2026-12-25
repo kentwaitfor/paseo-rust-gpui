@@ -14,11 +14,13 @@ use jiff::tz::TimeZone;
 use paseo_chat_view::names as chat;
 use paseo_client::chats::{self, OpenChat, ShownChat, Status};
 use paseo_client::directory::{
-    Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
+    Agent, Agents, ArchiveWish, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Wanted,
+    Workspaces,
 };
 use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::questions::Failure;
+use paseo_client::subagents::SubagentKey;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::terminals::{List, Place, Terminal};
 use paseo_client::upload::{File, LARGEST_FILE};
@@ -50,6 +52,14 @@ use serde_json::{Value, json};
 mod adding;
 #[path = "screens/pictures.rs"]
 mod pictures;
+#[path = "screens/rewind.rs"]
+mod rewind;
+#[path = "screens/settings.rs"]
+mod settings;
+#[path = "screens/subagents.rs"]
+mod subagents;
+#[path = "screens/web.rs"]
+mod web;
 
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -150,6 +160,15 @@ impl Daemon for Asked {
 
     fn load_older(&self, agent: &str) {
         self.note(format!("older {agent}"));
+    }
+
+    fn view_subagent(&self, subagent: Option<&SubagentKey>) {
+        let id = subagent.map_or("nothing", |subagent| &subagent.id);
+        self.note(format!("view inside {id}"));
+    }
+
+    fn load_older_of_subagent(&self, subagent: &SubagentKey) {
+        self.note(format!("older inside {}", subagent.id));
     }
 
     fn retry(&self, agent: &str) {
@@ -304,6 +323,49 @@ impl Daemon for Asked {
         self.answer(())
     }
 
+    fn archive(&self, wish: ArchiveWish) -> Answer<paseo_screens::History> {
+        assert_eq!(wish.wanted, Wanted::Archived);
+        self.note(format!("archive {}", wish.agent));
+        self.answer(paseo_screens::History::Same)
+    }
+
+    fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<paseo_screens::History>> {
+        assert!(wishes.iter().all(|wish| wish.at_once));
+        let agents: Vec<_> = wishes.iter().map(|wish| &*wish.agent).collect();
+        self.note(format!("archive all {}", agents.join(" ")));
+        wishes
+            .iter()
+            .map(|_| self.answer(paseo_screens::History::Same))
+            .collect()
+    }
+
+    fn archive_subagents(
+        &self,
+        agent: &str,
+        ids: Vec<String>,
+        starter: Option<&str>,
+    ) -> Answer<()> {
+        let starter = starter.map(|starter| format!(" in {starter}"));
+        let starter = starter.unwrap_or_default();
+        self.note(format!("archive of {agent}{starter}: {}", ids.join(" ")));
+        self.answer(())
+    }
+
+    fn detach(&self, agent: &str) -> Answer<()> {
+        self.note(format!("detach {agent}"));
+        self.answer(())
+    }
+
+    fn rewind(
+        &self,
+        agent: &str,
+        message: &str,
+        mode: paseo_protocol::AgentRewindMode,
+    ) -> Answer<()> {
+        self.note(format!("rewind {agent} to {message} with {mode:?}"));
+        self.answer(())
+    }
+
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
         let how = if at_once { "cancel" } else { "edit" };
         self.note(format!("{how} {agent} {message}"));
@@ -369,7 +431,7 @@ impl App {
             let mut shell = Shell::new(window, cx);
             shell.set_window_buttons(WindowButtons::Outside, cx);
             let clock = |_: &gpui::App| Timestamp::UNIX_EPOCH.to_zoned(TimeZone::UTC);
-            let screens = Screens::open(&mut shell, daemon, clock, window, cx);
+            let screens = Screens::open(&mut shell, daemon.clone(), daemon, clock, window, cx);
             out.replace(Some(screens));
             shell.start(cx);
             shell
@@ -397,6 +459,8 @@ impl App {
                 owns_colors: true,
             },
             has_queue: true,
+            detaches: true,
+            shows_subagents: true,
             projects: paseo_workspaces::adding::Abilities {
                 adds: true,
                 browses: false,
@@ -420,6 +484,10 @@ impl App {
     fn load(&mut self, agent: &str, status: Status, is_synced: bool) {
         let mut open = OpenChat::default();
         open.is_synced = is_synced;
+        self.follow_open(agent, status, open);
+    }
+
+    fn follow_open(&mut self, agent: &str, status: Status, open: OpenChat) {
         let chat = ShownChat {
             status,
             open: Some(Arc::new(open)),

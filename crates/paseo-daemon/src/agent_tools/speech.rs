@@ -5,7 +5,7 @@
 use axum::http::{HeaderMap, StatusCode, header};
 use serde_json::{Map, Value, json};
 
-use super::{Toolbox, arguments, tools};
+use super::{Failure, Toolbox, arguments, tools};
 
 /// The newest comes first.
 const VERSIONS: [&str; 5] = [
@@ -17,8 +17,12 @@ const VERSIONS: [&str; 5] = [
 ];
 
 /// These also work on the agents of other daemons, so their results name the daemon.
-const ACROSS: [&str; 5] = [
+const ACROSS: [&str; 9] = [
     "create_agent",
+    "create_workspace",
+    "list_workspaces",
+    "inspect_workspace",
+    "update_workspace",
     "send_agent_prompt",
     "get_agent_status",
     "get_agent_activity",
@@ -243,10 +247,16 @@ async fn use_tool(params: Option<Value>, toolbox: &dyn Toolbox) -> Result<Value,
     if !ACROSS.contains(&&*name) {
         return Ok(match toolbox.call(&name, given).await {
             Ok(found) => told(found, false),
-            Err(error) => json!({
-                "content": [{ "type": "text", "text": error }],
-                "isError": true,
-            }),
+            Err(Failure { text, facts, .. }) => {
+                let mut result = json!({
+                    "content": [{ "type": "text", "text": text }],
+                    "isError": true,
+                });
+                if let Some(facts) = facts {
+                    result["structuredContent"] = facts;
+                }
+                result
+            }
         });
     }
     let own = toolbox.server();
@@ -262,7 +272,13 @@ async fn use_tool(params: Option<Value>, toolbox: &dyn Toolbox) -> Result<Value,
             found["serverId"] = own.into();
             told(found, false)
         }
-        Err(error) => told(json!({ "serverId": own, "error": error }), true),
+        Err(Failure { text, code, .. }) => {
+            let mut failure = json!({ "serverId": own, "error": text });
+            if let Some(code) = code {
+                failure["code"] = code.into();
+            }
+            told(failure, true)
+        }
     })
 }
 
@@ -306,7 +322,7 @@ mod tests {
     use futures_util::future::BoxFuture;
     use serde::Deserialize;
 
-    use super::super::{Outcome, TOOLS};
+    use super::super::TOOLS;
     use super::*;
 
     struct Empty;
@@ -324,10 +340,14 @@ mod tests {
             tool != "kill_agent"
         }
 
-        fn call<'a>(&'a self, tool: &'a str, _: Map<String, Value>) -> BoxFuture<'a, Outcome> {
+        fn call<'a>(
+            &'a self,
+            tool: &'a str,
+            _: Map<String, Value>,
+        ) -> BoxFuture<'a, Result<Value, Failure>> {
             let outcome = match tool {
                 "list_agents" => Ok(json!({ "agents": [1, 2], "more": false })),
-                _ => Err("nobody is here".into()),
+                _ => Err("nobody is here".to_owned().into()),
             };
             std::future::ready(outcome).boxed()
         }

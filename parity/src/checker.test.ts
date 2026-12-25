@@ -9,7 +9,7 @@ import { compare, describe } from "./compare.ts";
 import { captureFolder } from "./daemon.ts";
 import { type Frame, innerMessage, isObject } from "./frames.ts";
 import { normalize, type Normalized } from "./normalize.ts";
-import { withoutProviders } from "./programs.ts";
+import { refuseRealOnes, systemPrograms, withoutProviders } from "./programs.ts";
 import type { Recording } from "./record.ts";
 import { MASK_RULES } from "./rules.ts";
 import { scenarios } from "./scenarios/index.ts";
@@ -264,4 +264,12 @@ test("a daemon finds every program except those of providers", (context) => {
   assert.ok(!existsSync(path.join(folders[0]!, "copilot")));
   assert.equal(execFileSync(path.join(folders[0]!, "tool")).toString(), "tool\n");
   assert.equal(withoutProviders(mixed), folders[0]);
+});
+
+test("the programs for a daemon are Node's and the system's", () => {
+  const PATH = systemPrograms();
+  assert.equal(execFileSync("node", ["-p", "1 + 1"], { env: { PATH } }).toString(), "2\n");
+  const own = { HOME: os.tmpdir(), PASEO_HOME: os.tmpdir() };
+  refuseRealOnes({ ...own, PATH });
+  assert.throws(() => refuseRealOnes({ ...own, PATH, HOME: os.userInfo().homedir }), /Not started/);
 });
