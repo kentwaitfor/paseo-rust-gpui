@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Daemon, type DaemonProgram, originalDaemon } from "../../src/daemon.ts";
+import { withoutProviders } from "../../src/programs.ts";
 import { claudeEnv, startModel } from "../stand-ins.mjs";
 import { CodexStandIn, isRunning } from "./codex-stand-in.ts";
 
@@ -95,7 +96,7 @@ export class TestDaemon {
         userHome,
         logFile: path.join(root, "daemon-output.log"),
         env: defined({
-          PATH: [programs, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(path.delimiter),
+          PATH: [programs, withoutProviders("/usr/bin:/bin:/usr/sbin:/sbin")].join(path.delimiter),
           // Daemons that connect to each other need different names, and one that restarts needs the same.
           PASEO_SERVER_ID: `srv_${createHash("sha256").update(userHome).digest("hex").slice(0, 12)}`,
           ...(model && claudeEnv(model, path.join(userHome, ".claude"))),
