@@ -110,6 +110,10 @@ impl Boxes {
         self.pictures = now.into_iter().map(Into::into).collect();
     }
 
+    pub(crate) fn sides(&self) -> Sides {
+        self.sides
+    }
+
     pub(crate) fn of(&self, agent: &str) -> Option<&Entity<MessageBox>> {
         self.all.get(agent)
     }
