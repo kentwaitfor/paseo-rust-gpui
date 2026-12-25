@@ -37,6 +37,7 @@ impl Directory {
             workspace: workspace.clone(),
             project: project.and_then(|id| known.project(id)).cloned(),
             git: self.repositories.of(workspace),
+            setup: self.setups.stage(workspace),
             active: known.is_active(workspace),
             back_since: None,
             archiving_at: {

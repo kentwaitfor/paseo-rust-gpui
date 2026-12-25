@@ -47,9 +47,9 @@ const TIME: &str = "2026-01-01T00:00:00.000Z";
 #[derive(Default)]
 struct Asked {
     notes: RefCell<Vec<String>>,
-    is_broken: Cell<bool>,
     lists: Heard<List>,
     terminals: Heard<FromTerminal>,
+    is_broken: Cell<bool>,
     /// It makes no terminals and gives none a name, for this reason.
     refuses: RefCell<Option<String>>,
 }

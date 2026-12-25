@@ -21,6 +21,9 @@ pub const PROMPT_EYE: Name = Name::new("direct-uri-password-visibility-toggle");
 
 /// Not in Paseo.
 pub const FAILURE: Name = Name::new("direct-host-error");
+pub const REFUSAL: Name = Name::new("direct-host-refusal");
+pub const REFUSAL_DESCRIPTION: Name = Name::new("direct-host-refusal-description");
+pub const REFUSAL_FROM_HOST: Name = Name::new("direct-host-refusal-host-message");
 /// Not in Paseo.
 pub const CANCEL: Name = Name::new("direct-host-cancel");
 pub const SUBMIT: Name = Name::new("direct-host-submit");
