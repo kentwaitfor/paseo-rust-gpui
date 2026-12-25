@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use paseo_search::score;
+use paseo_text_match::{Leniency, Search, Text};
 
 use super::provider::{Fold, Models, Offer, Parts, Provider, Row};
 use crate::profiles::Profile;
@@ -554,10 +554,11 @@ fn by_name(one: &str, other: &str) -> Ordering {
 }
 
 fn find_profiles(offer: &Offer, search: &str) -> Vec<Item> {
+    let wanted = Search::new(search);
     let profiles = offer.profiles.iter().flatten();
     let found = profiles.filter_map(|profile| {
-        let texts = [&*profile.name, &*profile.summary];
-        Some((score(search, texts)?, profile))
+        let texts = [Text::new(&profile.name), Text::new(&profile.summary)];
+        Some((wanted.score(&texts, Leniency::SCATTERED)?, profile))
     });
     let mut found: Vec<_> = found.collect();
     found.sort_by(|(score, profile), (other_score, other)| {
@@ -572,6 +573,7 @@ fn find_profiles(offer: &Offer, search: &str) -> Vec<Item> {
 
 /// What fits best comes first, wherever it is. Of those that fit alike, the folded ones are last.
 pub(super) fn find(offer: &Offer, search: &str) -> Pane {
+    let wanted = Search::new(search);
     let mut found = Vec::new();
     for provider in &offer.providers {
         let Parts { first, folded } = provider.parts();
@@ -581,7 +583,8 @@ pub(super) fn find(offer: &Offer, search: &str) -> Pane {
         found.extend(first.chain(folded).filter_map(|(row, fold)| {
             let texts = [&*row.label, &*row.model, &*row.provider_label];
             let texts = texts.into_iter().chain(row.description.as_deref());
-            Some((score(search, texts)?, row, fold))
+            let texts: Vec<_> = texts.map(Text::new).collect();
+            Some((wanted.score(&texts, Leniency::SCATTERED)?, row, fold))
         }));
     }
     let mut items = find_profiles(offer, search);

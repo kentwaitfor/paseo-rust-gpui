@@ -20,6 +20,8 @@ paseo-protocol = { path = "../../crates/paseo-protocol" }
 paseo-screens = { path = "../paseo-screens" }
 paseo-settings = { path = "../paseo-settings" }
 paseo-settings-view = { path = "../paseo-settings-view" }
+paseo-setup = { path = "../paseo-setup" }
+paseo-setup-view = { path = "../paseo-setup-view" }
 paseo-terminal = { path = "../paseo-terminal" }
 paseo-ui = { path = "../paseo-ui" }
 paseo-workspaces = { path = "../paseo-workspaces" }

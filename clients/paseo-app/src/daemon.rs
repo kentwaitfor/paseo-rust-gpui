@@ -45,7 +45,9 @@ use paseo_screens::{
     Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Page, Prompts,
     Screens, Setup, Switched, Told, Waited, Web, Withdrawn,
 };
-use paseo_settings_view::{Host, HostChange, Known, Problem, Reach, SettingsScreen, Speed, Way};
+use paseo_settings_view::{
+    Host, HostChange, Known, Problem, Reach, SettingsScreen, Speed, Updates, Way,
+};
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
@@ -54,6 +56,7 @@ use paseo_workspaces::adding;
 use crate::host_config::settings as host_settings;
 use crate::hosts::Hosts;
 use crate::project_config::{Remote, projects};
+use crate::setup::Guide;
 use crate::workspaces::describe;
 use crate::{background_work, profiles, say};
 
@@ -826,6 +829,9 @@ const PATIENCE: Duration = Duration::from_secs(6);
 pub(crate) struct Daemons {
     shell: WeakEntity<Shell>,
     settings: Entity<SettingsScreen>,
+    guide: Entity<Guide>,
+    /// The link to the daemon that the setup is for.
+    set_up: Option<LinkId>,
     storage: Rc<dyn Storage>,
     hosts: Hosts,
     /// The host of the workspace that was open last. At the start, only this one is shown.
@@ -841,11 +847,12 @@ pub(crate) struct Daemons {
 pub(crate) fn connect(
     shell: &Entity<Shell>,
     settings: Entity<SettingsScreen>,
+    guide: Entity<Guide>,
     storage: &Rc<dyn Storage>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let daemons = cx.new(|cx| Daemons::new(shell, settings.clone(), storage, window, cx));
+    let daemons = cx.new(|cx| Daemons::new(shell, settings.clone(), guide, storage, window, cx));
     let changing = daemons.clone();
     window
         .subscribe(&settings, cx, move |_, change: &HostChange, window, cx| {
@@ -870,6 +877,7 @@ impl Daemons {
     fn new(
         shell: &Entity<Shell>,
         settings: Entity<SettingsScreen>,
+        guide: Entity<Guide>,
         storage: &Rc<dyn Storage>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -894,6 +902,8 @@ impl Daemons {
         let mut daemons = Self {
             shell: shell.downgrade(),
             settings,
+            guide,
+            set_up: None,
             hosts: Hosts::open(storage.clone()),
             storage: storage.clone(),
             links: BTreeMap::new(),
@@ -979,6 +989,7 @@ impl Daemons {
         match state {
             State::Connected => {
                 self.keep(id);
+                self.set_up(id, cx);
                 if may_show {
                     self.show(id, window, cx);
                 }
@@ -986,6 +997,10 @@ impl Daemons {
             // It goes on trying, and leaves the welcome behind when it connects.
             State::Disconnected { .. } if may_show => {
                 let _ = self.shell.update(cx, |shell, cx| shell.welcome(cx));
+            }
+            // The setup can't be decided then.
+            State::Disconnected { .. } if self.waits_for_setup(id, cx) => {
+                let _ = self.shell.update(cx, |shell, cx| shell.start(cx));
             }
             State::Idle | State::Connecting { .. } | State::Disconnected { .. } | State::Closed => {
             }
@@ -1221,8 +1236,29 @@ impl Daemons {
         let is_near = is_near(&link.connection);
         let screens = show_screens(&shell, &link.client, is_near, machine, window, cx);
         self.shown = Some((id, screens));
-        shell.update(cx, |shell, cx| shell.start(cx));
+        if !self.waits_for_setup(id, cx) {
+            shell.update(cx, |shell, cx| shell.start(cx));
+        }
         self.tell_settings(cx);
+    }
+
+    /// The setup is for the first known host.
+    fn set_up(&mut self, id: LinkId, cx: &mut Context<Self>) {
+        let Some(link) = self.links.get(&id) else {
+            return;
+        };
+        let host = self.hosts.at(&link.connection);
+        let is_first = host.is_some() && host == self.hosts.all().first();
+        if is_first && self.set_up != Some(id) {
+            self.set_up = Some(id);
+            let client = link.client.clone();
+            self.guide.update(cx, |guide, cx| guide.follow(client, cx));
+        }
+    }
+
+    /// Whether the logo stays until it is known if the setup opens.
+    fn waits_for_setup(&self, id: LinkId, cx: &App) -> bool {
+        self.set_up == Some(id) && self.guide.read(cx).is_deciding(cx)
     }
 
     /// Opens the form for a direct connection.
@@ -1278,6 +1314,7 @@ impl Daemons {
                     client.set_reconnects(true);
                     let id = daemons.follow(client, connection, password, window, cx);
                     daemons.keep(id);
+                    daemons.set_up(id, cx);
                     let _ = form.update(cx, |form, cx| form.succeed(cx));
                     daemons.show(id, window, cx);
                 }
@@ -1375,13 +1412,37 @@ fn known_host(host: &paseo_hosts::Host, link: Option<&Link>) -> Known {
 fn host(known: &paseo_hosts::Host, client: &Client) -> Host {
     let status = client.status();
     let server = status.server.as_ref();
+    let has = |feature| server.is_some_and(|server| server.can(feature));
+    let managed = server.and_then(|server| server.all.get("desktopManaged"));
+    let is_managed = managed.and_then(serde_json::Value::as_bool) == Some(true);
+    let version = server.and_then(|server| server.version.as_deref());
+    let updates = match version {
+        Some(version) if is_other_version(version) && is_managed => Updates::ByDesktopApp,
+        Some(version) if is_other_version(version) && has("daemonSelfUpdate") => Updates::ByItself,
+        _ => Updates::No,
+    };
     Host {
+        id: known.server_id().clone(),
         label: known.label().to_owned().into(),
         machine: known.appearance().machine_or(machine(&status)),
         reach: reach_of(&status.state),
-        has_mcp_server: server.is_some_and(|server| server.can("mcpServer")),
-        has_skills: server.is_some_and(|server| server.can("skillManagement")),
+        has_mcp_server: has("mcpServer"),
+        has_skills: has("skillManagement"),
+        keeps_terminals: has("terminalsSurviveRestart"),
+        updates,
     }
+}
+
+/// Whether a daemon is of another version of Paseo than the one this app follows. What stands
+/// after it, as in `0.22.4-alpha.1`, only counts the steps of the port.
+fn is_other_version(daemon: &str) -> bool {
+    fn followed(version: &str) -> &str {
+        let version = version.trim();
+        let version = version.strip_prefix(['v', 'V']).unwrap_or(version);
+        version.split('-').next().unwrap_or(version)
+    }
+    let daemon = followed(daemon);
+    !daemon.is_empty() && daemon != followed(env!("CARGO_PKG_VERSION"))
 }
 
 /// Why a daemon could not be added.

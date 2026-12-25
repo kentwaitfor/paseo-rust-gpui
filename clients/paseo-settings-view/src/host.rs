@@ -2,7 +2,7 @@
 
 use gpui::prelude::*;
 use gpui::{SharedString, Stateful, div, px};
-use paseo_hosts::Machine;
+use paseo_hosts::{Machine, ServerId};
 use paseo_ui::color::Color;
 use paseo_ui::layout::Sizing;
 use paseo_ui::names::Named;
@@ -13,6 +13,7 @@ use crate::names;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Host {
+    pub id: ServerId,
     pub label: SharedString,
     pub machine: Machine,
     pub reach: Reach,
@@ -20,6 +21,19 @@ pub struct Host {
     pub has_mcp_server: bool,
     /// Whether it can install the skills that come with Paseo.
     pub has_skills: bool,
+    /// Whether its terminals go on while it restarts.
+    pub keeps_terminals: bool,
+    pub updates: Updates,
+}
+
+/// How a daemon of another version than the app gets the same one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Updates {
+    /// It has that version, or can't be updated from here.
+    No,
+    ByItself,
+    /// Paseo's desktop app brought it, and brings the next one too.
+    ByDesktopApp,
 }
 
 /// Whether the app is connected to it.

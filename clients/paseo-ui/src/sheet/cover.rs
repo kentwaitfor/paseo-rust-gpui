@@ -8,7 +8,7 @@ use gpui::{
     SharedString, Subscription, Window, div, px,
 };
 
-use super::header::header_with;
+use super::header::{Heading, heading};
 use super::{Leave, Panel, Stops, panel};
 use crate::control::Press;
 use crate::icon::Icon;
@@ -174,7 +174,12 @@ impl Render for Cover {
             });
             let close = (raised.clone().unwrap_or(names::SHEET_CLOSE), press);
             let sizing = sizing(window, cx);
-            let header = header_with(Some(icon), title.clone(), None, close, sizing, window, cx);
+            let words = Heading {
+                icon: Some(icon),
+                title: title.clone(),
+                ..Heading::default()
+            };
+            let header = heading(words, None, close, sizing, window, cx);
             div()
                 .id("cover")
                 .role(Role::Dialog)

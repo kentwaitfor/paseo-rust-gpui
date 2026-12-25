@@ -68,8 +68,7 @@ impl Screens {
             });
             return;
         }
-        let clock = self.clock.clone();
-        let album = self.album.clone();
+        let (clock, album) = (self.clock.clone(), self.album.clone());
         let view = cx.new(|cx| {
             let mut view = ChatView::new(feed, album, move |cx| clock(cx), cx);
             view.set_bar(has_children, cx);
@@ -79,18 +78,23 @@ impl Screens {
         cx.subscribe_in(
             &view,
             window,
-            move |screens, _, event, window, cx| match event {
+            move |screens, view, event, window, cx| match event {
                 ChatEvent::LoadOlder => screens.daemon.load_older_of_subagent(&own),
-                ChatEvent::Enlarge(picture) => screens.enlarge(picture.clone(), window, cx),
-                // There is no view of a file yet. The rest is only for the chats of agents.
-                ChatEvent::OpenFile(_)
-                | ChatEvent::Answer { .. }
-                | ChatEvent::LoadEnd
+                // There is no view of a file yet, and a provider's subagent asks nobody.
+                ChatEvent::OpenFile(_) | ChatEvent::Answer { .. } => {}
+                // The daemon finds nothing in the chats of a provider's subagents and has no list of
+                // their prompts. Paseo asks for both, and gets an error.
+                ChatEvent::Search { run, .. } => {
+                    let run = *run;
+                    view.update(cx, |view, cx| view.found(run, None, cx));
+                }
+                ChatEvent::ListPrompts(_) => {}
+                // It cannot go back, and always has its newest rows.
+                ChatEvent::LoadEnd
+                | ChatEvent::Jump(_)
                 | ChatEvent::Rewind { .. }
-                | ChatEvent::Fork { .. }
-                | ChatEvent::Search { .. }
-                | ChatEvent::ListPrompts(_)
-                | ChatEvent::Jump(_) => {}
+                | ChatEvent::Fork { .. } => {}
+                ChatEvent::Enlarge(picture) => screens.enlarge(picture.clone(), window, cx),
                 ChatEvent::OpenPage(url) => cx.open_url(url),
             },
         )
@@ -117,7 +121,7 @@ impl Screens {
             waits_for_permission: false,
             approvals: Vec::new(),
             known: self.known(folder.or_else(starter)),
-            has_outline: false,
+            has_outline: self.has_outline(),
             forks: Forks::Nowhere,
             rewinds: Rc::default(),
         }

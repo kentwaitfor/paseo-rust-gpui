@@ -118,16 +118,21 @@ impl Shortcut {
 
     /// They look like this wherever they are written.
     pub fn badge(self, keyboard: Keyboard, line: Pixels, theme: &Theme) -> Div {
-        div()
-            .px_1()
-            .py(px(2.))
-            .rounded(radius::MD)
-            .bg(theme.colors.surface3.alpha(0.5))
-            .text_size(theme.font_sizes.sm)
-            .line_height(line)
-            .text_color(theme.colors.foreground_muted)
-            .child(tight(self.written(keyboard)))
+        badge(self.written(keyboard), line, theme)
     }
+}
+
+/// Keys that are written already.
+pub(crate) fn badge(keys: impl Into<SharedString>, line: Pixels, theme: &Theme) -> Div {
+    div()
+        .px_1()
+        .py(px(2.))
+        .rounded(radius::MD)
+        .bg(theme.colors.surface3.alpha(0.5))
+        .text_size(theme.font_sizes.sm)
+        .line_height(line)
+        .text_color(theme.colors.foreground_muted)
+        .child(tight(keys))
 }
 
 #[cfg(test)]
