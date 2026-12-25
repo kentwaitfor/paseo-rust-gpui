@@ -3,6 +3,7 @@
 mod blocks;
 mod breaks;
 mod code;
+mod diffs;
 mod document;
 mod face;
 mod listing;
@@ -16,6 +17,7 @@ mod selection;
 mod sheet;
 mod style;
 
+pub use diffs::{Diffs, DiffsEvent};
 pub use listing::Listing;
 pub use markdown::{Enlarged, Followed, KnownPlace, Markdown, Press};
 pub use picture::{Bitmap, Picture};

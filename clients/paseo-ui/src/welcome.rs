@@ -3,7 +3,7 @@
 use gpui::prelude::*;
 use gpui::{App, FontWeight, Role, Stateful, Window, div, px, svg};
 
-use crate::control::{Control, Ring};
+use crate::control::{Control, Press, Ring};
 use crate::font::lines;
 use crate::icon::Icon;
 use crate::layout::Sizing;
@@ -51,7 +51,14 @@ const WAYS: &[Way] = if cfg!(target_os = "ios") {
     &[DIRECT, SSH, PASTE]
 };
 
-pub(crate) fn welcome(sizing: Sizing, bottom: f32, window: &Window, cx: &App) -> impl IntoElement {
+/// The other ways do nothing yet.
+pub(crate) fn welcome(
+    on_direct: Press,
+    sizing: Sizing,
+    bottom: f32,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
     let (line, small_line) = lines(window);
     let theme = cx.theme();
     let copy = div()
@@ -75,7 +82,16 @@ pub(crate) fn welcome(sizing: Sizing, bottom: f32, window: &Window, cx: &App) ->
             copy.child(site(sizing, theme))
         });
     let ways = WAYS.iter().enumerate();
-    let ways = ways.map(|(place, way)| button(way, place == 0, sizing, theme));
+    let mut on_direct = Some(on_direct);
+    let ways = ways.map(|(place, way)| {
+        let button = button(way, place == 0, sizing, theme);
+        let on_press = on_direct.take_if(|_| way.name == names::WELCOME_DIRECT);
+        match on_press {
+            Some(on_press) => button.on_click(on_press),
+            None => button,
+        }
+    });
+    let ways: Vec<_> = ways.collect();
     let content = div()
         .w_full()
         .flex_grow(1.)
