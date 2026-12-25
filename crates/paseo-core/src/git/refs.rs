@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{HEADS, REMOTES, TAGS, Tracking, branch_name, sorted_remotes};
 
 /// Branch names that projects commonly use for their main branch, most common first.
-const USUAL: [&str; 4] = ["main", "master", "trunk", "develop"];
+pub(super) const USUAL: [&str; 4] = ["main", "master", "trunk", "develop"];
 
 /// Remotes that Paseo adds for a single pull request.
 const OF_PULL_REQUESTS: &str = "paseo-pr-";
@@ -335,6 +335,11 @@ impl Refs {
             .or_else(|| self.remote(asked))
             .or_else(|| known(format!("{HEADS}{asked}")));
         Ok(found.map_or_else(|| Start::Other(asked.to_owned()), Start::Branch))
+    }
+
+    /// Whether there is something with this full name.
+    pub fn has(&self, reference: &str) -> bool {
+        self.known.contains(reference)
     }
 
     pub fn has_local(&self, branch: &str) -> bool {
