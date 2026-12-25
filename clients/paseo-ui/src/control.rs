@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, App, ClickEvent, Context, Div, Entity, FocusHandle, Pixels, Role,
-    Stateful, Subscription, Task, Window, div, point, px,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle,
+    Pixels, Role, Stateful, Subscription, Task, Window, div, point, px,
 };
 
 use crate::floating::{Side, beside};
@@ -53,6 +53,41 @@ impl Tooltip {
         Self {
             delay: Duration::ZERO,
             ..self
+        }
+    }
+}
+
+/// A tooltip that tells more than what the button is called.
+pub struct Details {
+    pub side: Side,
+    pub delay: Duration,
+    pub content: AnyElement,
+}
+
+enum Hint {
+    Tooltip(Tooltip),
+    Details(Details),
+}
+
+impl Hint {
+    fn delay(&self) -> Duration {
+        match self {
+            Self::Tooltip(tooltip) => tooltip.delay,
+            Self::Details(details) => details.delay,
+        }
+    }
+
+    fn side(&self) -> Side {
+        match self {
+            Self::Tooltip(tooltip) => tooltip.side,
+            Self::Details(details) => details.side,
+        }
+    }
+
+    fn draw(self, name: Name, window: &Window, cx: &App) -> Stateful<Div> {
+        match self {
+            Self::Tooltip(tooltip) => tooltip.draw(name, window, cx),
+            Self::Details(details) => bubble(name, cx.theme()).child(details.content),
         }
     }
 }
@@ -198,7 +233,7 @@ pub struct Control {
     name: Name,
     button: Stateful<Div>,
     ring: Ring,
-    tooltip: Option<Tooltip>,
+    hint: Option<Hint>,
 }
 
 impl Control {
@@ -207,12 +242,17 @@ impl Control {
             name,
             button,
             ring,
-            tooltip: None,
+            hint: None,
         }
     }
 
     pub fn tooltip(mut self, tooltip: Tooltip) -> Self {
-        self.tooltip = Some(tooltip);
+        self.hint = Some(Hint::Tooltip(tooltip));
+        self
+    }
+
+    pub fn details(mut self, details: Details) -> Self {
+        self.hint = Some(Hint::Details(details));
         self
     }
 
@@ -234,14 +274,13 @@ impl RenderOnce for Control {
             name,
             button,
             ring,
-            tooltip,
+            hint,
         } = self;
         // A finger does not rest over anything.
-        let tooltip = tooltip.filter(|_| !Pointer::of(cx).is_finger());
+        let hint = hint.filter(|_| !Pointer::of(cx).is_finger());
         let id = Name::of(name.as_str(), "control").shared();
-        let state = window.use_keyed_state(id, cx, |window, cx| {
-            State::new(tooltip.is_some(), window, cx)
-        });
+        let state =
+            window.use_keyed_state(id, cx, |window, cx| State::new(hint.is_some(), window, cx));
         let State {
             focus,
             has_keyboard,
@@ -254,7 +293,7 @@ impl RenderOnce for Control {
             .relative()
             .cursor_pointer()
             .children(ring);
-        let Some(tooltip) = tooltip else {
+        let Some(hint) = hint else {
             return button;
         };
         let leaving = match stage.read(cx) {
@@ -264,17 +303,18 @@ impl RenderOnce for Control {
         };
         let stage = stage.clone();
         let name = Name::of(name.as_str(), "tooltip");
+        let (side, delay) = (hint.side(), hint.delay());
         button
             .on_hover(move |hovered, _, cx| {
-                state.update(cx, |state, cx| state.hover(*hovered, tooltip.delay, cx));
+                state.update(cx, |state, cx| state.hover(*hovered, delay, cx));
             })
             .on_click(move |_, _, cx| stage.update(cx, Stage::leave))
             .when_some(leaving, |button, leaving| {
                 let fade = if leaving { "leaving" } else { "coming" };
                 button.child(beside(
-                    tooltip.side,
+                    side,
                     px(8.),
-                    tooltip.draw(name, window, cx).with_animation(
+                    hint.draw(name, window, cx).with_animation(
                         fade,
                         Animation::new(FADE),
                         move |tooltip, part| {
@@ -286,31 +326,36 @@ impl RenderOnce for Control {
     }
 }
 
+/// What the tooltips are in.
+fn bubble(name: Name, theme: &Theme) -> Stateful<Div> {
+    let shadow = theme.shadows.md;
+    div()
+        .named(name)
+        .role(Role::Tooltip)
+        .px_2()
+        .py_1()
+        .rounded(radius::XL)
+        .border_1()
+        .border_color(theme.colors.border_accent)
+        .bg(theme.colors.popover)
+        .shadow(vec![gpui::BoxShadow {
+            color: shadow.color.into(),
+            offset: point(px(0.), shadow.drop),
+            blur_radius: shadow.blur,
+            spread_radius: px(0.),
+            inset: false,
+        }])
+}
+
 impl Tooltip {
     fn draw(self, name: Name, window: &Window, cx: &App) -> Stateful<Div> {
         let theme = cx.theme();
-        let shadow = theme.shadows.md;
         let (line, small_line) = lines(window);
-        div()
-            .named(name)
-            .role(Role::Tooltip)
+        bubble(name, theme)
             .max_w(px(280.))
             .flex()
             .items_center()
             .gap_2()
-            .px_2()
-            .py_1()
-            .rounded(radius::XL)
-            .border_1()
-            .border_color(theme.colors.border_accent)
-            .bg(theme.colors.popover)
-            .shadow(vec![gpui::BoxShadow {
-                color: shadow.color.into(),
-                offset: point(px(0.), shadow.drop),
-                blur_radius: shadow.blur,
-                spread_radius: px(0.),
-                inset: false,
-            }])
             .child(
                 div()
                     .text_size(theme.font_sizes.base)
