@@ -90,17 +90,16 @@ impl Setup {
         });
     }
 
-    /// The last command wrote this. `false` if there is nothing in it to show.
-    pub fn write(&mut self, stream: Stream, text: &str) -> bool {
+    /// The last command wrote this.
+    pub fn write(&mut self, stream: Stream, text: &str) {
         let text = without_codes(text);
-        let Some(command) = self.commands.last_mut().filter(|_| !text.is_empty()) else {
-            return false;
+        let Some(command) = self.commands.last_mut() else {
+            return;
         };
         command.log.write(&text);
         if stream == Stream::Errors {
             command.errors.write(&text);
         }
-        true
     }
 
     /// The last command ended. Returns why the next one may not start.
@@ -172,12 +171,12 @@ mod tests {
     fn a_command_that_fails_says_what_it_wrote_about_errors() {
         let mut setup = Setup::of(&workspace(json!(null)));
         setup.begin("one", "/a");
-        assert!(setup.write(Stream::Output, "fine\n"));
+        setup.write(Stream::Output, "fine\n");
         assert_eq!(setup.end(Some(0), Duration::from_millis(3)), Ok(()));
         setup.begin("two", "/a");
-        assert!(!setup.write(Stream::Errors, "\u{1b}[31m"));
-        assert!(setup.write(Stream::Output, "no "));
-        assert!(setup.write(Stream::Errors, "\u{1b}[31mluck\u{1b}[0m\n"));
+        setup.write(Stream::Errors, "\u{1b}[31m");
+        setup.write(Stream::Output, "no ");
+        setup.write(Stream::Errors, "\u{1b}[31mluck\u{1b}[0m\n");
         let why = "Worktree setup command failed: two\nluck";
         assert_eq!(setup.end(Some(2), Duration::ZERO), Err(why.into()));
         assert_eq!(setup.commands[1].log.shown(), ("no luck\n".into(), false));
