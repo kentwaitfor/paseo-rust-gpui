@@ -239,6 +239,25 @@ async fn a_command_in_the_background_is_stopped_with_the_program() {
     assert_eq!(opened.events.recv().await, None);
 }
 
+/// The program cannot tell that nothing happened.
+#[tokio::test]
+async fn files_and_commands_get_an_empty_answer() {
+    let script = r#"case $method in
+        session/prompt) turn=$id; for asked in fs/read_text_file fs/write_text_file terminal/create terminal/output \
+            terminal/release terminal/wait_for_exit terminal/kill other; do
+              say "\"id\":\"$asked\",\"method\":\"$asked\",\"params\":{}"; done; continue ;;
+        reply) case $line in
+          *'"result":null'*) text "null " ;;
+          *'"result":{}'*) text "{} " ;;
+          *-32601*) text refused; id=$turn; answer '{"stopReason":"end_turn"}' ;;
+        esac; continue ;; esac"#;
+    let mut opened = open(script).await;
+    opened.handle.prompt("1", &"x".into()).await.unwrap();
+    let (happened, _) = turn(&mut opened.events).await;
+    assert_eq!(said(&happened), "null {} null null {} null {} refused");
+    opened.handle.close().await;
+}
+
 #[tokio::test]
 async fn a_program_that_ends_says_how() {
     let mut opened = open("case $method in session/prompt) exit 3 ;; esac").await;

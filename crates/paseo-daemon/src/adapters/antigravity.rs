@@ -309,7 +309,7 @@ impl Asked {
                 self.conversation.update(&params, Instant::now());
             }
             Incoming::Request { id, method, .. } => {
-                self.server.answer(&id, Err(Refused::Unknown(method)));
+                self.server.answer(&id, not_offered(method));
             }
             Incoming::Ended(end) => return Err(ProviderError(ended(&end))),
             Incoming::Notice { .. } | Incoming::Finished { .. } => {}
@@ -519,6 +519,18 @@ impl Provider for Antigravity {
 /// What Antigravity may ask of the daemon.
 fn can() -> Value {
     json!({ "elicitation": { "form": {} } })
+}
+
+/// The answer to a request for something that the daemon does not offer. Files and commands get an
+/// empty one, as in Paseo, although nothing was done.
+fn not_offered(method: String) -> Result<Value, Refused> {
+    match &*method {
+        "fs/read_text_file" | "terminal/create" | "terminal/output" | "terminal/wait_for_exit" => {
+            Ok(Value::Null)
+        }
+        "fs/write_text_file" | "terminal/release" | "terminal/kill" => Ok(json!({})),
+        _ => Err(Refused::Unknown(method)),
+    }
 }
 
 async fn in_time<T>(
