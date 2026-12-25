@@ -10,6 +10,7 @@ use paseo_client::connection::State;
 use paseo_client::directory;
 use paseo_client::hello::{ClientId, Introduction};
 use paseo_client::terminals;
+use paseo_client::upload::File;
 use paseo_network::{Client, Event, NewTerminal, News, Viewer};
 use paseo_protocol::{
     ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId, SessionInboundMessage,
@@ -137,6 +138,14 @@ impl Daemon for Connected {
     fn rename_terminal(&self, id: &str, title: &str, cx: &mut App) -> Task<Result<(), String>> {
         let (client, id, title) = (self.client.clone(), id.to_owned(), title.to_owned());
         cx.spawn(async move |_| client.rename_terminal(&id, &title).await.map_err(why))
+    }
+
+    fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>> {
+        let client = self.client.clone();
+        cx.spawn(async move |_| {
+            let file = client.send_file(file).await.map_err(why)?;
+            Ok(file.path)
+        })
     }
 
     fn close_terminal(&self, id: &str) {

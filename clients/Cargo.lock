@@ -4082,6 +4082,7 @@ dependencies = [
  "paseo-protocol",
  "paseo-screen",
  "serde_json",
+ "url",
 ]
 
 [[package]]

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use gpui::{App, Task};
+use paseo_client::upload::File;
 use paseo_client::{directory, terminals};
 use paseo_protocol::{
     SessionInboundMessage, SubscribeTerminalRequest, SubscribeTerminalResponsePayload,
@@ -49,6 +50,8 @@ pub trait Daemon {
     ) -> Task<()>;
     /// Something for a terminal. It keeps its place among these and what [`Self::attach`] asks.
     fn tell_terminal(&self, message: SessionInboundMessage);
+    /// Gives a file to the daemon, which tells where it keeps it.
+    fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>>;
 }
 
 /// Gets what comes later.
