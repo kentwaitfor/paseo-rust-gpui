@@ -96,7 +96,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen, sidebar, pickers, menus, sheets and the way it shows markdown |
 | `clients/paseo-ui/assets/providers` | The icons of AI providers. See [Icons of AI providers](#icons-of-ai-providers) |
 | `clients/paseo-ui/assets/brands` | The mark of Discord, a part of the code of Paseo's app that is an SVG file here. The shape is not changed. The mark belongs to its owner and is used here only for the link to Paseo's page there |
-| `clients/paseo-ui/assets`, except its `brands`, `fonts`, `icons`, `file-icons` and `providers` folders | Paseo's logo, and the icon of a job that somebody has to start, which Paseo made after the one of GitLab. Copied from its app without changes to the shapes |
+| `clients/paseo-ui/assets`, except its `brands`, `fonts`, `icons`, `file-icons` and `providers` folders | Paseo's logo, and the icon of a job that somebody has to start, which Paseo made after the one of GitLab (see [GitLab SVGs](#gitlab-svgs)). Copied from its app without changes to the shapes |
 | `clients/paseo-ui/tests/original-themes.json` | The colors and sizes that Paseo's app computes, recorded from its source |
 | `clients/paseo-ui/tests/original-layouts.jsonl` | How Paseo's app divides 300 windows, recorded from its source |
 | `clients/paseo-terminal/src` | Written in Rust after the terminals of Paseo's app and the part of its protocol package about their input, with their texts |
@@ -592,6 +592,12 @@ same text as above, Copyright (c) 2012 Ryan Day.
 The files in `clients/paseo-ui/assets/icons/admonitions` are icons of <https://github.com/primer/octicons>, copied
 without changes to the shapes. They are available under the MIT License, with the same text as above, Copyright (c)
 GitHub Inc.
+
+## GitLab SVGs
+
+The gear in `clients/paseo-ui/assets/manual-status.svg` is that of the icon `status_manual` in
+<https://gitlab.com/gitlab-org/gitlab-svgs>. Paseo changed the circle around it. The icon is available under the MIT
+License, with the same text as above, Copyright (c) 2011-present GitLab Inc.
 
 ## Marks of hosts of repositories
 
