@@ -27,6 +27,8 @@ replaces decision 6 for screens. The daemon part stays as planned: built-in plug
   named in the log and marked on the screen.
 - **The engine has a port with two adapters.** QuickJS-ng, through `rquickjs`, runs plugins in the native apps. The web app
   uses the browser's own engine, in a worker.
+- **The renderer is ours, and borrows from Paseo's fork of `react-native-gpui`.** Useful parts of the fork are adapted to the
+  published GPUI 0.3.0 under its MIT license, and are named in `THIRD_PARTY_NOTICES.md`.
 - **Each plugin has an engine and a thread of its own**, with a limit on memory and on the time it may block. A stuck plugin
   is stopped, and the app goes on.
 - **Paseo's own components are the port's own.** When a plugin asks for a settings row or a dialog, it gets the GPUI one.
