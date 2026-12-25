@@ -2,13 +2,21 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
 use indexmap::IndexMap;
 use notify::event::{EventKind, EventKindMask, ModifyKind};
 use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
+
+use folders::Folders;
+use follower::{Follower, Message};
+use inventory::Inventory;
+
+mod folders;
+mod follower;
+mod inventory;
 
 /// Changes that come this close together are told together.
 const TOGETHER: Duration = Duration::from_millis(10);
@@ -42,10 +50,6 @@ pub enum WatchError {
     NotAFolder(PathBuf),
     /// [`Precision::Changes`] may still work.
     #[error("Recursive file observation exceeded {limit} entries under {}", root.display())]
-    #[expect(
-        dead_code,
-        reason = "the limits come with the list of everything in the folder"
-    )]
     TooLarge { root: PathBuf, limit: usize },
     #[error("{0}")]
     Failed(String),
@@ -54,8 +58,16 @@ pub enum WatchError {
 /// A folder that is watched until this is dropped.
 pub struct Watch {
     shared: Arc<Shared>,
-    /// `None` only while this is dropped.
-    watcher: Option<RecommendedWatcher>,
+    /// `None` only while the watch starts.
+    source: Option<Source>,
+}
+
+/// Where the changes come from.
+enum Source {
+    /// Straight from the system, which can watch a folder with everything in it.
+    System(RecommendedWatcher),
+    /// From what keeps track of the folder.
+    Follower(mpsc::Sender<Message>),
 }
 
 struct Shared {
@@ -85,31 +97,75 @@ pub async fn watch(
     if !about.map_err(|error| failed(&error))?.is_dir() {
         return Err(WatchError::NotAFolder(root.into()));
     }
-    let shared = Arc::new(Shared {
-        root: root.into(),
-        precision,
-        state: Mutex::default(),
-        news: Notify::new(),
-    });
+    let shared = Arc::new(Shared::new(root, precision));
+    // It ends also if nobody waits for its start any more.
     let mut watch = Watch {
         shared: Arc::clone(&shared),
-        watcher: None,
+        source: None,
     };
-    shared.ignore(ignored);
+    watch.shared.ignore(ignored);
+    let whole = cfg!(target_os = "macos");
+    watch.source = Some(match precision {
+        Precision::Changes if whole => Source::System(straight(shared).await?),
+        Precision::Exact if whole => {
+            let make = |shared: Arc<Shared>, mut watcher: RecommendedWatcher| {
+                watcher.watch(&shared.root, RecursiveMode::Recursive)?;
+                Ok(Inventory::new(shared, watcher, inventory::LIMIT))
+            };
+            Source::Follower(follow(shared, make).await?)
+        }
+        _ => {
+            let make = |shared, watcher| Ok(Folders::new(shared, watcher, folders::LIMIT));
+            Source::Follower(follow(shared, make).await?)
+        }
+    });
+    Ok(watch)
+}
+
+fn watcher(told: impl notify::EventHandler) -> notify::Result<RecommendedWatcher> {
+    // Linked folders can be anywhere, so they are not watched.
+    let config = Config::default()
+        .with_follow_symlinks(false)
+        .with_event_kinds(EventKindMask::CORE);
+    RecommendedWatcher::new(told, config)
+}
+
+/// Passes on what the system tells.
+async fn straight(shared: Arc<Shared>) -> Result<RecommendedWatcher, WatchError> {
     // The system can take a while.
     let start = tokio::task::spawn_blocking(move || {
         let told = Arc::clone(&shared);
-        // Linked folders can be anywhere, so they are not watched.
-        let config = Config::default()
-            .with_follow_symlinks(false)
-            .with_event_kinds(EventKindMask::CORE);
-        let mut watcher = RecommendedWatcher::new(move |event| told.take(event), config)?;
+        let mut watcher = watcher(move |event| told.take(event))?;
         watcher.watch(&shared.root, RecursiveMode::Recursive)?;
         Ok::<_, notify::Error>(watcher)
     });
     let watcher = start.await.map_err(|error| failed(&error))?;
-    watch.watcher = Some(watcher.map_err(|error| failed(&error))?);
-    Ok(watch)
+    watcher.map_err(|error| failed(&error))
+}
+
+/// Starts to keep track of a folder, and waits for the first look at everything in it.
+async fn follow<F: Follower>(
+    shared: Arc<Shared>,
+    make: impl FnOnce(Arc<Shared>, RecommendedWatcher) -> notify::Result<F> + Send + 'static,
+) -> Result<mpsc::Sender<Message>, WatchError> {
+    let (sender, messages) = mpsc::channel();
+    let (ready, is_ready) = oneshot::channel();
+    let events = sender.clone();
+    let run = move || {
+        let watcher = watcher(move |event| {
+            let _ = events.send(Message::Event(event));
+        });
+        match watcher.and_then(|watcher| make(Arc::clone(&shared), watcher)) {
+            Ok(follower) => follower::run(follower, &messages, &shared, ready),
+            Err(error) => {
+                let _ = ready.send(Err(failed(&error)));
+            }
+        }
+    };
+    let thread = std::thread::Builder::new().name("watch".into());
+    thread.spawn(run).map_err(|error| failed(&error))?;
+    is_ready.await.map_err(|error| failed(&error))??;
+    Ok(sender)
 }
 
 fn failed(error: &impl ToString) -> WatchError {
@@ -153,20 +209,42 @@ impl Watch {
     /// and paths that are not ignored any more are watched.
     pub async fn ignore(&self, paths: impl IntoIterator<Item = PathBuf>) -> Result<(), WatchError> {
         self.shared.ignore(paths);
-        Ok(())
+        let Some(Source::Follower(follower)) = &self.source else {
+            return Ok(());
+        };
+        let (done, is_done) = oneshot::channel();
+        // After an error, nobody answers, and there is nothing to ignore either.
+        let _ = follower.send(Message::Ignored(done));
+        is_done.await.unwrap_or(Ok(()))
     }
 }
 
 impl Drop for Watch {
     fn drop(&mut self) {
-        if let Some(watcher) = self.watcher.take() {
+        self.shared.state().ended = true;
+        match self.source.take() {
             // This waits for the system.
-            std::thread::spawn(move || drop(watcher));
+            Some(Source::System(watcher)) => {
+                std::thread::spawn(move || drop(watcher));
+            }
+            Some(Source::Follower(follower)) => {
+                let _ = follower.send(Message::End);
+            }
+            None => {}
         }
     }
 }
 
 impl Shared {
+    fn new(root: &Path, precision: Precision) -> Self {
+        Self {
+            root: root.into(),
+            precision,
+            state: Mutex::default(),
+            news: Notify::new(),
+        }
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -182,31 +260,43 @@ impl Shared {
         changes.retain(|path, _| !is_ignored(ignored, path));
     }
 
+    /// Nobody listens any more.
+    fn is_over(&self) -> bool {
+        self.state().ended
+    }
+
+    fn ignores(&self, path: &Path) -> bool {
+        is_ignored(&self.state().ignored, path)
+    }
+
+    /// Takes an event without a closer look.
     fn take(&self, event: notify::Result<notify::Event>) {
-        let event = match event {
-            Ok(event) => event,
-            Err(error) => return self.fail(&error),
-        };
-        if event.need_rescan() || event.paths.is_empty() {
-            return self.add(&self.root, ChangeKind::Updated);
+        match event {
+            Err(error) => self.fail(failed(&error)),
+            Ok(event) if event.need_rescan() || event.paths.is_empty() => {
+                self.add(&self.root, ChangeKind::Updated);
+            }
+            Ok(event) => {
+                for path in &event.paths {
+                    self.add(path, ChangeKind::Updated);
+                }
+            }
         }
-        let only_updated = match event.kind {
-            EventKind::Access(_) => return,
-            EventKind::Modify(ModifyKind::Name(_)) => false,
-            EventKind::Modify(_) => true,
-            _ => false,
-        };
-        for path in &event.paths {
-            if self.precision == Precision::Changes || only_updated {
-                self.add(path, ChangeKind::Updated);
-                continue;
+    }
+
+    /// Tells whether a path is there now. Events can be late and can stand for more than one change,
+    /// so only the disk knows. Says whether it is a folder, or `None` if it is gone.
+    fn look_at(&self, path: &Path) -> Result<Option<bool>, WatchError> {
+        match std::fs::metadata(path) {
+            Ok(about) => {
+                self.add(path, ChangeKind::Created);
+                Ok(Some(about.is_dir()))
             }
-            // Events can be late and can stand for more than one change, so only the disk knows.
-            match std::fs::metadata(path) {
-                Ok(_) => self.add(path, ChangeKind::Created),
-                Err(error) if is_missing(&error) => self.add(path, ChangeKind::Deleted),
-                Err(error) => self.fail(&error),
+            Err(error) if is_missing(&error) => {
+                self.add(path, ChangeKind::Deleted);
+                Ok(None)
             }
+            Err(error) => Err(failed(&error)),
         }
     }
 
@@ -215,16 +305,20 @@ impl Shared {
         if state.ended || is_ignored(&state.ignored, path) {
             return;
         }
+        let kind = match self.precision {
+            Precision::Exact => kind,
+            Precision::Changes => ChangeKind::Updated,
+        };
         let before = state.changes.get(path).copied();
         state.changes.insert(path.into(), merged(before, kind));
         drop(state);
         self.news.notify_one();
     }
 
-    fn fail(&self, error: &impl ToString) {
+    fn fail(&self, error: WatchError) {
         let mut state = self.state();
         if !state.ended && state.failed.is_none() {
-            state.failed = Some(failed(error));
+            state.failed = Some(error);
         }
         drop(state);
         self.news.notify_one();
@@ -233,6 +327,11 @@ impl Shared {
 
 fn is_ignored(ignored: &HashSet<PathBuf>, path: &Path) -> bool {
     !ignored.is_empty() && path.ancestors().any(|above| ignored.contains(above))
+}
+
+/// Whether an event is only about what is in a file, or about its rights and times.
+fn only_updates(kind: EventKind) -> bool {
+    matches!(kind, EventKind::Modify(kind) if !matches!(kind, ModifyKind::Name(_)))
 }
 
 fn is_missing(error: &std::io::Error) -> bool {
@@ -251,130 +350,4 @@ fn merged(before: Option<ChangeKind>, next: ChangeKind) -> ChangeKind {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::fs;
-
-    use super::*;
-    use crate::adapters::files::TestFolder;
-
-    const LONG: Duration = Duration::from_secs(20);
-
-    async fn watched(root: &Path, ignored: &[&str], precision: Precision) -> Watch {
-        // Otherwise the system may still tell how the folder was made.
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let ignored: Vec<_> = ignored.iter().map(|name| root.join(name)).collect();
-        watch(root, ignored, precision).await.unwrap()
-    }
-
-    /// Everything that is told until this path is among it.
-    async fn until(watch: &Watch, path: &Path) -> Vec<Change> {
-        let mut all = vec![];
-        let wait = async {
-            while !all.iter().any(|change: &Change| change.path == path) {
-                all.extend(watch.next().await.unwrap().unwrap());
-            }
-        };
-        let came = tokio::time::timeout(LONG, wait).await;
-        assert!(came.is_ok(), "{path:?} is not in {all:?}");
-        all
-    }
-
-    fn kind(changes: &[Change], path: &Path) -> Option<ChangeKind> {
-        let of_path = changes.iter().rfind(|change| change.path == path);
-        of_path.map(|change| change.kind)
-    }
-
-    #[tokio::test]
-    async fn tells_what_was_made_and_deleted() {
-        let folder = TestFolder::new();
-        let root = &*folder.0;
-        fs::create_dir_all(root.join("a/b")).unwrap();
-        fs::write(root.join("a/b/old"), "1").unwrap();
-        let watch = watched(root, &[], Precision::Exact).await;
-
-        fs::write(root.join("a/b/new"), "1").unwrap();
-        let told = until(&watch, &root.join("a/b/new")).await;
-        assert_eq!(
-            kind(&told, &root.join("a/b/new")),
-            Some(ChangeKind::Created)
-        );
-
-        fs::remove_file(root.join("a/b/old")).unwrap();
-        let told = until(&watch, &root.join("a/b/old")).await;
-        assert_eq!(
-            kind(&told, &root.join("a/b/old")),
-            Some(ChangeKind::Deleted)
-        );
-    }
-
-    #[tokio::test]
-    async fn tells_only_that_something_changed() {
-        let folder = TestFolder::new();
-        let root = &*folder.0;
-        let watch = watched(root, &[], Precision::Changes).await;
-        fs::write(root.join("new"), "1").unwrap();
-        let told = until(&watch, &root.join("new")).await;
-        assert!(told.iter().all(|change| change.kind == ChangeKind::Updated));
-    }
-
-    #[tokio::test]
-    async fn says_nothing_about_ignored_folders() {
-        let folder = TestFolder::new();
-        let root = &*folder.0;
-        for name in ["out", "out-of-it"] {
-            fs::create_dir(root.join(name)).unwrap();
-        }
-        let watch = watched(root, &["out"], Precision::Changes).await;
-        fs::write(root.join("out/1"), "1").unwrap();
-        fs::write(root.join("out-of-it/1"), "1").unwrap();
-        let told = until(&watch, &root.join("out-of-it/1")).await;
-        assert_eq!(kind(&told, &root.join("out/1")), None);
-
-        watch.ignore([root.join("out-of-it")]).await.unwrap();
-        fs::write(root.join("out-of-it/2"), "1").unwrap();
-        fs::write(root.join("out/2"), "1").unwrap();
-        let told = until(&watch, &root.join("out/2")).await;
-        assert_eq!(kind(&told, &root.join("out-of-it/2")), None);
-    }
-
-    #[tokio::test]
-    async fn watches_only_folders() {
-        let folder = TestFolder::new();
-        let file = folder.0.join("file");
-        let missing = watch(&file, [], Precision::Exact).await.err().unwrap();
-        assert!(matches!(missing, WatchError::Failed(_)));
-        fs::write(&file, "1").unwrap();
-        let error = watch(&file, [], Precision::Exact).await.err().unwrap();
-        assert_eq!(error, WatchError::NotAFolder(file));
-    }
-
-    #[tokio::test]
-    async fn tells_of_an_error_once_and_then_nothing() {
-        let folder = TestFolder::new();
-        let watch = watched(&folder.0, &[], Precision::Exact).await;
-        watch.shared.add(&folder.0.join("a"), ChangeKind::Created);
-        watch.shared.take(Err(notify::Error::generic("lost")));
-        let Some(Err(WatchError::Failed(error))) = watch.next().await else {
-            panic!("no error");
-        };
-        assert!(error.contains("lost"), "{error}");
-        watch.shared.add(&folder.0.join("b"), ChangeKind::Created);
-        assert_eq!(watch.next().await, None);
-    }
-
-    #[test]
-    fn changes_of_one_path_become_one() {
-        use ChangeKind::{Created, Deleted, Updated};
-        let cases = [
-            (None, Deleted, Deleted),
-            (Some(Created), Updated, Created),
-            (Some(Created), Deleted, Updated),
-            (Some(Deleted), Created, Updated),
-            (Some(Updated), Deleted, Deleted),
-            (Some(Updated), Created, Created),
-        ];
-        for (before, next, both) in cases {
-            assert_eq!(merged(before, next), both, "{before:?} and {next:?}");
-        }
-    }
-}
+mod tests;
