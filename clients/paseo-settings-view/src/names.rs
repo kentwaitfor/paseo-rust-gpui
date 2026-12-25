@@ -1,5 +1,6 @@
 //! The names of what this crate draws. They are Paseo's test IDs, except where it says so.
 
+use paseo_settings::Happening;
 use paseo_ui::names::Name;
 
 use crate::page::{AppPage, HostPage};
@@ -32,6 +33,70 @@ pub fn host_page(page: HostPage) -> Name {
 /// Not in Paseo.
 pub fn theme(id: &str) -> Name {
     Name::of("settings-theme", id)
+}
+
+/// Paseo gives the rest no test IDs, except for the width and the keys of Vim.
+pub const INTERFACE_FONT: Name = Name::new("settings-interface-font");
+pub const INTERFACE_SIZE: Name = Name::new("settings-interface-size");
+pub const CONTENT_SIZE: Name = Name::new("settings-content-size");
+pub const CODE_FONT: Name = Name::new("settings-code-font");
+pub const CODE_SIZE: Name = Name::new("settings-code-size");
+pub const CONTENT_WIDTH: Name = Name::new("content-width-options");
+pub const SCROLLBACK: Name = Name::new("settings-scrollback");
+pub const THOUGHTS: Name = Name::new("settings-expand-reasoning");
+pub const OUTLINE: Name = Name::new("settings-chat-outline");
+pub const VIM_KEYS: Name = Name::new("vim-keybindings-toggle");
+
+pub const NOTIFICATIONS: Name = Name::new("notifications-master-switch");
+pub const NOTIFICATIONS_CARD: Name = Name::new("notifications-master-card");
+pub const HAPPENINGS_CARD: Name = Name::new("notifications-events-card");
+pub const PLUGINS_CARD: Name = Name::new("notifications-plugins-card");
+pub const PLUGIN_NOTIFICATIONS: Name = Name::new("notifications-plugins-enabled-switch");
+pub const NO_PLUGINS: Name = Name::new("notifications-plugins-empty");
+
+pub fn happening(what: Happening) -> Name {
+    Name::new(match what {
+        Happening::AgentPermission => "notifications-event-agentPermission-switch",
+        Happening::AgentError => "notifications-event-agentError-switch",
+        Happening::AgentFinished => "notifications-event-agentFinished-switch",
+        Happening::TerminalNeedsInput => "notifications-event-terminalNeedsInput-switch",
+        Happening::TerminalFinished => "notifications-event-terminalFinished-switch",
+    })
+}
+
+pub(crate) fn plugin_notifications(id: &str) -> Name {
+    Name::of("notifications-plugin-switch", id)
+}
+
+pub fn content_width(id: &str) -> Name {
+    Name::of("settings-content-width", id)
+}
+
+/// The button that shows what is chosen.
+pub fn select(id: &str) -> Name {
+    Name::of("settings-select", id)
+}
+
+pub(crate) fn select_menu(id: &str) -> Name {
+    Name::of("settings-select-menu", id)
+}
+
+/// One of the choices in an open menu.
+pub fn answer(id: &str) -> Name {
+    Name::of("settings-answer", id)
+}
+
+/// The frame of a field.
+pub(crate) fn frame(field: &Name) -> Name {
+    Name::of("frame", field.as_str())
+}
+
+/// The text that shows how text looks.
+pub const SAMPLE: Name = Name::new("settings-preview-text");
+
+/// A line of the code that shows how code looks.
+pub fn preview(line: usize) -> Name {
+    Name::of("settings-preview", line)
 }
 
 /// The text of something. Not in Paseo.

@@ -17,7 +17,7 @@ const INSET: gpui::Pixels = px(2.);
 pub struct Segment {
     pub name: Name,
     pub label: &'static str,
-    pub icon: Icon,
+    pub icon: Option<Icon>,
     pub is_selected: bool,
     /// It can't be taken now, and a mouse that rests on it learns why.
     pub why_not: Option<Tooltip>,
@@ -33,6 +33,30 @@ pub fn segments(
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
+    let equal = |choice: Control| choice.flex_1().min_w_0();
+    row(name, choices, equal, sizing, window, cx)
+}
+
+/// Each is as wide as what it says.
+pub fn close_segments(
+    name: Name,
+    choices: impl IntoIterator<Item = Segment>,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let own = |choice: Control| choice.flex_none();
+    row(name, choices, own, sizing, window, cx)
+}
+
+fn row(
+    name: Name,
+    choices: impl IntoIterator<Item = Segment>,
+    fit: impl Fn(Control) -> Control,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
     let row = div()
         .named(name)
         .h(form::height(sizing))
@@ -44,7 +68,7 @@ pub fn segments(
     row.children(
         choices
             .into_iter()
-            .map(|choice| segment(choice, sizing, window, cx)),
+            .map(|choice| fit(segment(choice, sizing, window, cx))),
     )
 }
 
@@ -73,8 +97,6 @@ fn segment(choice: Segment, sizing: Sizing, window: &Window, cx: &App) -> Contro
         .role(Role::Button)
         .aria_label(label)
         .aria_selected(is_selected)
-        .flex_1()
-        .min_w_0()
         .h_full()
         .px_3()
         .flex()
@@ -108,7 +130,7 @@ fn segment(choice: Segment, sizing: Sizing, window: &Window, cx: &App) -> Contro
                     .active(move |style| style.bg(pressed))
             }
         })
-        .child(icon.draw(icon::SM, sizing).text_color(color))
+        .children(icon.map(|icon| icon.draw(icon::SM, sizing).text_color(color)))
         .child(div().min_w_0().truncate().child(label));
     let control = Control::new(name, button, Ring::Around(radius::FULL)).disabled(is_disabled);
     let control = match why_not {

@@ -53,7 +53,7 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
     let own = cx.entity();
     let choices = cx.new(|_| Choices::load(Device::Desk, storage.clone()));
     let screen = cx.new(|cx| {
-        let mut screen = SettingsScreen::new(&own, choices.clone(), cx);
+        let mut screen = SettingsScreen::new(&own, choices.clone(), window, cx);
         screen.set_host(Some(host(true)), cx);
         screen
     });

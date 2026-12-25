@@ -928,7 +928,7 @@ impl Render for Shell {
             .size_full()
             .bg(theme.colors.surface0)
             .text_color(theme.colors.foreground)
-            .font_family(font::family())
+            .font_family(font::interface(cx))
             .text_size(theme.font_sizes.base)
             .child(follow_mouse());
         let sheet = self.sheet.as_ref().map(|sheet| sheet.view.clone());

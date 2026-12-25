@@ -2,8 +2,7 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Div, Entity, EventEmitter, FontWeight, ScrollHandle, WeakEntity, Window,
-    div, px,
+    Context, Div, Entity, EventEmitter, FontWeight, ScrollHandle, WeakEntity, Window, div, px,
 };
 use paseo_ui::button::header_button;
 use paseo_ui::control::{Control, Press, Ring, Tooltip};
@@ -15,11 +14,13 @@ use paseo_ui::names::Named;
 use paseo_ui::shell::{Room, Shell};
 use paseo_ui::theme::{ActiveTheme, icon, radius};
 
-use crate::appearance::appearance;
+use crate::appearance::Appearance;
+use crate::chat::Chat;
 use crate::choices::Choices;
 use crate::host::Host;
 use crate::list::{back, groups};
 use crate::names;
+use crate::notifications::Notifications;
 use crate::page::{AppPage, Page};
 use crate::parts::line;
 
@@ -36,7 +37,9 @@ pub struct Leave;
 /// Fills the window, by [`Shell::show_in_front`].
 pub struct SettingsScreen {
     shell: WeakEntity<Shell>,
-    choices: Entity<Choices>,
+    appearance: Entity<Appearance>,
+    chat: Entity<Chat>,
+    notifications: Entity<Notifications>,
     host: Option<Host>,
     /// None for the list alone, which only a narrow window shows.
     page: Option<Page>,
@@ -47,12 +50,21 @@ pub struct SettingsScreen {
 impl EventEmitter<Leave> for SettingsScreen {}
 
 impl SettingsScreen {
-    pub fn new(shell: &Entity<Shell>, choices: Entity<Choices>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&choices, |_, _, cx| cx.notify()).detach();
+    pub fn new(
+        shell: &Entity<Shell>,
+        choices: Entity<Choices>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let appearance = cx.new(|cx| Appearance::new(choices.clone(), window, cx));
+        let chat = cx.new(|cx| Chat::new(choices.clone(), window, cx));
+        let notifications = cx.new(|cx| Notifications::new(choices, cx));
         cx.observe(shell, |_, _, cx| cx.notify()).detach();
         Self {
             shell: shell.downgrade(),
-            choices,
+            appearance,
+            chat,
+            notifications,
             host: None,
             page: None,
             list_at: ScrollHandle::new(),
@@ -115,7 +127,10 @@ impl SettingsScreen {
                 let list = div().named(names::LIST).p_2().child(list);
                 ("Settings", list.into_any_element())
             }
-            Some(page) => (page.label(), self.page(page, room, window, cx)),
+            Some(page) => (
+                page.label(),
+                column(self.content(page), None).into_any_element(),
+            ),
         };
         let at = match self.page {
             None => &self.list_at,
@@ -230,23 +245,18 @@ impl SettingsScreen {
                     .overflow_y_scroll()
                     .track_scroll(&self.page_at)
                     .child(
-                        column(self.content(page, room, window, cx), Some(title))
-                            .pb(px(16. + room.insets.bottom)),
+                        column(self.content(page), Some(title)).pb(px(16. + room.insets.bottom)),
                     ),
             );
         div().size_full().flex().child(list).child(detail)
     }
 
-    fn page(&self, page: Page, room: &Room, window: &Window, cx: &Context<Self>) -> AnyElement {
-        column(self.content(page, room, window, cx), None).into_any_element()
-    }
-
     /// Most pages are still missing.
-    fn content(&self, page: Page, room: &Room, window: &Window, cx: &Context<Self>) -> Option<Div> {
+    fn content(&self, page: Page) -> Option<Div> {
         match page {
-            Page::App(AppPage::Appearance) => {
-                Some(appearance(&self.choices, room.is_compact, window, cx))
-            }
+            Page::App(AppPage::Appearance) => Some(div().child(self.appearance.clone())),
+            Page::App(AppPage::Chat) => Some(div().child(self.chat.clone())),
+            Page::App(AppPage::Notifications) => Some(div().child(self.notifications.clone())),
             Page::App(_) | Page::Host(_) => None,
         }
     }
@@ -269,6 +279,12 @@ impl Render for SettingsScreen {
             return div().into_any_element();
         };
         let room = shell.read(cx).room(window);
+        self.appearance.update(cx, |appearance, _| {
+            appearance.fit(room.is_compact, room.sizing);
+        });
+        self.chat.update(cx, |chat, _| chat.fit(room.sizing));
+        self.notifications
+            .update(cx, |page, _| page.fit(room.sizing));
         let content = if room.is_compact {
             self.compact(&room, window, cx)
         } else {

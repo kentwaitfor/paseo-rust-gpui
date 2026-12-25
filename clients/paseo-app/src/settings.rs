@@ -26,7 +26,7 @@ pub(crate) fn follow(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<SettingsScreen> {
-    let screen = cx.new(|cx| SettingsScreen::new(shell, choices, cx));
+    let screen = cx.new(|cx| SettingsScreen::new(shell, choices, window, cx));
     let settings = screen.clone();
     window
         .subscribe(shell, cx, move |shell, asked, window, cx| {

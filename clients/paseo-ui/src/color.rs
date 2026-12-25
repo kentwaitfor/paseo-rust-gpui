@@ -32,6 +32,11 @@ impl Color {
         Self { alpha, ..self }
     }
 
+    /// This color at 0, `goal` at 1.
+    pub(crate) fn mix(self, goal: Self, part: f32) -> Self {
+        self.blend(goal, |from, to| from + (to - from) * f64::from(part))
+    }
+
     /// Its red, green and blue, and how opaque it is.
     pub const fn parts(self) -> ([u8; 3], f32) {
         (self.channels, self.alpha)

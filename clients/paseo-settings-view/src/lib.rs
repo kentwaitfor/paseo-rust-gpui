@@ -5,14 +5,19 @@
 //! [`paseo_ui::shell::Shell`].
 
 mod appearance;
+mod chat;
 mod choices;
 mod host;
 mod list;
 pub mod names;
+mod notifications;
 mod page;
 mod parts;
+mod preview;
 mod screen;
+mod select;
 mod theme_tile;
+mod typed;
 
 pub use choices::Choices;
 pub use host::{Host, Machine, Reach};

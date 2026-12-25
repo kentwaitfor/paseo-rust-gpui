@@ -620,6 +620,26 @@ impl ThemeName {
     }
 }
 
+impl FontSizes {
+    /// As Paseo's app scales them. The sizes of content and code do not follow the interface.
+    pub fn new(interface: u32, content: u32, code: u32) -> Self {
+        let own = Self::default();
+        let scale = f64::from(interface) / f64::from(own.base);
+        let scaled = |size: Pixels| px((f64::from(size) * scale).round() as f32);
+        Self {
+            code: px(code as f32),
+            content: px(content as f32),
+            sm: scaled(own.sm),
+            base: scaled(own.base),
+            lg: scaled(own.lg),
+            xl: scaled(own.xl),
+            xl2: scaled(own.xl2),
+            xl3: scaled(own.xl3),
+            xl4: scaled(own.xl4),
+        }
+    }
+}
+
 impl Default for FontSizes {
     fn default() -> Self {
         Self {
@@ -691,7 +711,19 @@ pub(crate) fn follow_system(window: &Window, cx: &mut App) {
     if name != active.name {
         let active = cx.global_mut::<Active>();
         active.name = name;
-        active.theme = name.theme();
+        let font_sizes = active.theme.font_sizes;
+        active.theme = Theme {
+            font_sizes,
+            ..name.theme()
+        };
+        cx.refresh_windows();
+    }
+}
+
+/// They stay when the theme changes.
+pub fn set_font_sizes(sizes: FontSizes, cx: &mut App) {
+    if cx.theme().font_sizes != sizes {
+        cx.global_mut::<Active>().theme.font_sizes = sizes;
         cx.refresh_windows();
     }
 }

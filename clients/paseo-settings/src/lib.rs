@@ -7,6 +7,7 @@
 mod choice;
 mod font;
 mod kept;
+mod notifications;
 mod number;
 mod settings;
 
@@ -16,5 +17,6 @@ pub use choice::{
 };
 pub use font::{FontFamily, FontSize, SizeOf};
 pub use kept::{Kept, Loaded, MIGRATIONS, SETTINGS, SETTINGS_BEFORE, Write, load};
+pub use notifications::{Happening, Notifications, Plugins};
 pub use number::whole;
 pub use settings::{Code, Content, Device, Interface, Scrollback, Settings, SidePane};

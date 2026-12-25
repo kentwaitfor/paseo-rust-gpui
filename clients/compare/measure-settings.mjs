@@ -21,7 +21,7 @@ const WIDE = { width: 1200, height: 1500 };
 const PHONE = { width: 390, height: 1800 };
 const looks = [
   { name: "root-phone", size: PHONE, page: "" },
-  ...["general", "appearance"].flatMap((page) => [
+  ...["general", "appearance", "chat", "notifications"].flatMap((page) => [
     { name: page, size: WIDE, page: `/${page}` },
     { name: `${page}-phone`, size: PHONE, page: `/${page}` },
   ]),
@@ -57,7 +57,8 @@ async function measure({ name, size, page: route }) {
   });
   await page.goto(`http://${new URL(daemon.url).host}/settings${route}`);
   const isAlonePage = size === PHONE && route !== "";
-  await (isAlonePage ? page.getByText("Theme").or(page.getByText("Language")) : page.getByTestId("settings-section-general")).first().waitFor();
+  const first = { general: "Language", appearance: "Theme", chat: "Sending" };
+  await (isAlonePage ? page.getByText(first[route.slice(1)]) : page.getByTestId("settings-section-general")).first().waitFor();
   await page.mouse.move(size.width - 1, size.height - 1);
   await page.waitForTimeout(1500);
   if (values.pictures) await page.screenshot({ path: path.join(values.pictures, `${name}.png`) });

@@ -213,7 +213,7 @@ impl AddHost {
         let form = Segment {
             name: names::MODE_FORM,
             label: "Form",
-            icon: Icon::Form,
+            icon: Some(Icon::Form),
             is_selected: mode == Mode::Form,
             why_not,
             on_choose: choose(Mode::Form),
@@ -221,7 +221,7 @@ impl AddHost {
         let uri = Segment {
             name: names::MODE_URI,
             label: "URI",
-            icon: Icon::Chain,
+            icon: Some(Icon::Chain),
             is_selected: mode == Mode::Uri,
             why_not: None,
             on_choose: choose(Mode::Uri),
