@@ -21,7 +21,7 @@ pub type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// How long the mouse rests on most buttons before their tooltip comes.
 pub const DELAY: Duration = Duration::from_millis(300);
-const FADE: Duration = Duration::from_millis(80);
+pub(crate) const FADE: Duration = Duration::from_millis(80);
 
 /// What a tooltip says and where.
 #[derive(Debug, Clone, Copy)]
@@ -30,6 +30,8 @@ pub struct Tooltip {
     pub shortcut: Option<Shortcut>,
     pub side: Side,
     pub delay: Duration,
+    /// Whether its text is of the small size.
+    pub is_small: bool,
 }
 
 impl Tooltip {
@@ -39,6 +41,15 @@ impl Tooltip {
             shortcut: None,
             side,
             delay: DELAY,
+            is_small: false,
+        }
+    }
+
+    #[must_use]
+    pub const fn small(self) -> Self {
+        Self {
+            is_small: true,
+            ..self
         }
     }
 
@@ -93,7 +104,7 @@ impl Ring {
     }
 }
 
-enum Stage {
+pub(crate) enum Stage {
     Hidden,
     Waiting { _show: Task<()> },
     Shown,
@@ -117,7 +128,7 @@ impl Stage {
         self.enter(Duration::ZERO, cx);
     }
 
-    fn enter(&mut self, delay: Duration, cx: &mut Context<Self>) {
+    pub(crate) fn enter(&mut self, delay: Duration, cx: &mut Context<Self>) {
         *self = if delay.is_zero() {
             Self::Shown
         } else {
@@ -128,7 +139,16 @@ impl Stage {
         cx.notify();
     }
 
-    fn leave(&mut self, cx: &mut Context<Self>) {
+    /// Whether it can be seen, and then whether it is leaving.
+    pub(crate) fn shown(&self) -> Option<bool> {
+        match self {
+            Self::Hidden | Self::Waiting { .. } => None,
+            Self::Shown => Some(false),
+            Self::Leaving { .. } => Some(true),
+        }
+    }
+
+    pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
         match self {
             Self::Shown => {
                 *self = Self::Leaving {
@@ -146,6 +166,8 @@ struct State {
     focus: FocusHandle,
     /// The keyboard went here, and not the mouse.
     has_keyboard: bool,
+    /// It was pressed since the mouse came. Then its tooltip has done its work.
+    was_pressed: bool,
     stage: Entity<Stage>,
     _focused: [Subscription; 2],
 }
@@ -176,11 +198,22 @@ impl State {
             ],
             focus,
             has_keyboard: false,
+            was_pressed: false,
             stage,
         }
     }
 
+    fn press(&mut self, cx: &mut Context<Self>) {
+        self.was_pressed = true;
+        self.stage.update(cx, Stage::leave);
+    }
+
     fn hover(&mut self, hovered: bool, delay: Duration, cx: &mut Context<Self>) {
+        // GPUI also tells this after a press, when the mouse was here all the time.
+        if hovered && self.was_pressed {
+            return;
+        }
+        self.was_pressed = false;
         let has_keyboard = self.has_keyboard;
         self.stage.update(cx, |stage, cx| match (hovered, stage) {
             (true, stage @ (Stage::Hidden | Stage::Leaving { .. })) => stage.enter(delay, cx),
@@ -213,6 +246,12 @@ impl Control {
 
     pub fn tooltip(mut self, tooltip: Tooltip) -> Self {
         self.tooltip = Some(tooltip);
+        self
+    }
+
+    /// Can't be seen, except while it has the focus.
+    pub(crate) fn hidden(mut self) -> Self {
+        self.button = self.button.opacity(0.).focus(|style| style.opacity(1.));
         self
     }
 
@@ -257,30 +296,19 @@ impl RenderOnce for Control {
         let Some(tooltip) = tooltip else {
             return button;
         };
-        let leaving = match stage.read(cx) {
-            Stage::Hidden | Stage::Waiting { .. } => None,
-            Stage::Shown => Some(false),
-            Stage::Leaving { .. } => Some(true),
-        };
-        let stage = stage.clone();
+        let leaving = stage.read(cx).shown();
+        let pressed = state.clone();
         let name = Name::of(name.as_str(), "tooltip");
         button
             .on_hover(move |hovered, _, cx| {
                 state.update(cx, |state, cx| state.hover(*hovered, tooltip.delay, cx));
             })
-            .on_click(move |_, _, cx| stage.update(cx, Stage::leave))
+            .on_click(move |_, _, cx| pressed.update(cx, State::press))
             .when_some(leaving, |button, leaving| {
-                let fade = if leaving { "leaving" } else { "coming" };
                 button.child(beside(
                     tooltip.side,
                     px(8.),
-                    tooltip.draw(name, window, cx).with_animation(
-                        fade,
-                        Animation::new(FADE),
-                        move |tooltip, part| {
-                            tooltip.opacity(if leaving { 1. - part } else { part })
-                        },
-                    ),
+                    faded(tooltip.draw(name, window, cx), leaving),
                 ))
             })
     }
@@ -289,31 +317,19 @@ impl RenderOnce for Control {
 impl Tooltip {
     fn draw(self, name: Name, window: &Window, cx: &App) -> Stateful<Div> {
         let theme = cx.theme();
-        let shadow = theme.shadows.md;
         let (line, small_line) = lines(window);
-        div()
-            .named(name)
-            .role(Role::Tooltip)
-            .max_w(px(280.))
+        let (size, line) = if self.is_small {
+            (theme.font_sizes.sm, small_line)
+        } else {
+            (theme.font_sizes.base, line)
+        };
+        tooltip(name, px(280.), theme)
             .flex()
             .items_center()
             .gap_2()
-            .px_2()
-            .py_1()
-            .rounded(radius::XL)
-            .border_1()
-            .border_color(theme.colors.border_accent)
-            .bg(theme.colors.popover)
-            .shadow(vec![gpui::BoxShadow {
-                color: shadow.color.into(),
-                offset: point(px(0.), shadow.drop),
-                blur_radius: shadow.blur,
-                spread_radius: px(0.),
-                inset: false,
-            }])
             .child(
                 div()
-                    .text_size(theme.font_sizes.base)
+                    .text_size(size)
                     .line_height(line)
                     .text_color(theme.colors.popover_foreground)
                     .child(self.label),
@@ -323,4 +339,34 @@ impl Tooltip {
                     .map(|shortcut| shortcut.badge(Keyboard::of(cx), small_line, theme)),
             )
     }
+}
+
+/// The box of a tooltip.
+pub(crate) fn tooltip(name: Name, most: Pixels, theme: &Theme) -> Stateful<Div> {
+    let shadow = theme.shadows.md;
+    div()
+        .named(name)
+        .role(Role::Tooltip)
+        .max_w(most)
+        .px_2()
+        .py_1()
+        .rounded(radius::XL)
+        .border_1()
+        .border_color(theme.colors.border_accent)
+        .bg(theme.colors.popover)
+        .shadow(vec![gpui::BoxShadow {
+            color: shadow.color.into(),
+            offset: point(px(0.), shadow.drop),
+            // GPUI's is how far half of it reaches, and that of a browser is twice as much.
+            blur_radius: shadow.blur / 2.,
+            spread_radius: px(0.),
+            inset: false,
+        }])
+}
+
+pub(crate) fn faded(tooltip: Stateful<Div>, is_leaving: bool) -> impl IntoElement {
+    let fade = if is_leaving { "leaving" } else { "coming" };
+    tooltip.with_animation(fade, Animation::new(FADE), move |tooltip, part| {
+        tooltip.opacity(if is_leaving { 1. - part } else { part })
+    })
 }

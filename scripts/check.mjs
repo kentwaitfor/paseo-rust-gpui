@@ -22,7 +22,7 @@ const EVERY_CRATE = /^(Cargo\.(toml|lock)|rust-toolchain\.toml|\.cargo\/.*|parit
 /** A change to the checks themselves runs all of them. */
 const CHECKS = /^(scripts\/.*|\.github\/(workflows|actions)\/.*)$/;
 /** The clients have a workspace of their own, and share only these crates with the daemon. */
-const CLIENTS = /^(clients\/.*|crates\/paseo-(protocol|screen)\/.*|rust-toolchain\.toml|\.cargo\/.*)$/;
+const CLIENTS = /^(clients\/.*|crates\/paseo-(highlight|protocol|screen)\/.*|rust-toolchain\.toml|\.cargo\/.*)$/;
 const WEB = "wasm32-unknown-unknown";
 const PARITY = /^parity\/(src|captures)\/|^parity\/[^/]+\.json$/;
 

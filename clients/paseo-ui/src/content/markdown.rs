@@ -1,0 +1,467 @@
+//! The view of a Markdown text.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::ops::Range;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::prelude::*;
+use gpui::{
+    App, ClipboardItem, Context, Entity, EventEmitter, Modifiers, MouseButton, MouseUpEvent,
+    Pixels, Point, Subscription, Task, Window, div, point, px,
+};
+use paseo_content::links::Tooltip as Said;
+use paseo_content::markdown::copy::{self, Spot};
+use paseo_content::markdown::prepare::{ImageState, Options, prepare};
+use paseo_content::markdown::{Breaks, parse};
+
+use super::blocks::Copies;
+use super::page::Page;
+use super::selection::{Place, Seen, Selection};
+use super::sheet::{Document, Sheet};
+use super::style::{Choices, Density, GLYPH_INSET, Style};
+use crate::button::{self, icon_button};
+use crate::control::{Control, Stage, Tooltip, faded, tooltip};
+use crate::floating::{Side, beside};
+use crate::font::lines;
+use crate::icon::Icon;
+use crate::layout::Sizing;
+use crate::names::Name;
+use crate::pointer::Pointer;
+use crate::theme::ActiveTheme;
+
+const LINK_DELAY: Duration = Duration::from_millis(400);
+/// How long a button tells that it has copied something.
+const COPIED: Duration = Duration::from_millis(1500);
+
+/// Tells where a link leads, if the text of the link alone does not. For files in a workspace.
+pub type KnownPlace = Rc<dyn Fn(&Followed, &App) -> Option<String>>;
+
+/// A link that somebody pressed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Followed {
+    pub url: String,
+    /// Whether nobody wrote it as a link.
+    pub is_found: bool,
+    pub is_code: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Press {
+    Click {
+        button: MouseButton,
+        modifiers: Modifiers,
+    },
+    /// The right button, for a menu at this place in the window.
+    Menu(Point<Pixels>),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Hover {
+    pub link: Option<usize>,
+    /// For each block with a button, whether the mouse is on it.
+    pub blocks: Vec<bool>,
+}
+
+pub struct Markdown {
+    document: Rc<RefCell<Document>>,
+    choices: Choices,
+    density: Density,
+    /// Where it is among other texts that can be selected with it.
+    place: Place,
+    selection: Option<(Entity<Selection>, Subscription)>,
+    known: Option<KnownPlace>,
+    hover: Hover,
+    pressed: Option<(usize, MouseButton)>,
+    tooltips: BTreeMap<usize, Entity<Stage>>,
+    scrolls: Vec<f32>,
+    /// The buttons that have just copied something.
+    copied: BTreeMap<usize, Task<()>>,
+}
+
+impl EventEmitter<(Followed, Press)> for Markdown {}
+
+impl Markdown {
+    pub fn new(source: &str, options: Options, choices: Choices, density: Density) -> Self {
+        let prepared = prepare(source, options);
+        let shown = prepared.render(|_| ImageState::Pending);
+        let mut node = parse(&shown, Breaks::Hard);
+        prepared.links.apply(&mut node);
+        Self {
+            document: Rc::new(RefCell::new(Document::new(node))),
+            choices,
+            density,
+            place: Place::default(),
+            selection: None,
+            known: None,
+            hover: Hover::default(),
+            pressed: None,
+            tooltips: BTreeMap::new(),
+            scrolls: Vec::new(),
+            copied: BTreeMap::new(),
+        }
+    }
+
+    /// Lets people select in it, together with the other texts of the selection.
+    #[must_use]
+    pub fn selected_in(
+        mut self,
+        selection: &Entity<Selection>,
+        place: Place,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let changes = cx.observe(selection, |_, _, cx| cx.notify());
+        self.selection = Some((selection.clone(), changes));
+        self.place = place;
+        self
+    }
+
+    #[must_use]
+    pub fn known_places(mut self, known: KnownPlace) -> Self {
+        self.known = Some(known);
+        self
+    }
+
+    /// How far each table is scrolled that is too wide for the page.
+    pub(crate) fn scrolls(&mut self, page: &Page) -> Vec<f32> {
+        self.scrolls.resize(page.scrolled.len(), 0.);
+        for (scroll, table) in self.scrolls.iter_mut().zip(&page.scrolled) {
+            *scroll = scroll.clamp(0., (table.width - table.area.width).max(0.));
+        }
+        self.scrolls.clone()
+    }
+
+    pub(crate) fn scroll(&mut self, table: usize, by: f32, cx: &mut Context<Self>) {
+        if let Some(scroll) = self.scrolls.get_mut(table) {
+            // Drawing keeps it within its limits.
+            *scroll += by;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn show(&self, seen: Seen, cx: &mut Context<Self>) {
+        if let Some((selection, _)) = &self.selection {
+            selection.update(cx, |selection, _| {
+                selection.show(self.place, &self.document, seen)
+            });
+        }
+    }
+
+    pub(crate) fn selected(&self, cx: &App) -> Option<Range<Spot>> {
+        self.selection.as_ref()?.0.read(cx).within(self.place)
+    }
+
+    pub(crate) fn hovered_link(&self) -> Option<usize> {
+        self.hover.link
+    }
+
+    pub(crate) fn hover(markdown: &Entity<Self>, hover: Hover, cx: &mut App) {
+        // A moving mouse tells all texts, and most have nothing new.
+        let last = &markdown.read(cx).hover;
+        let is_same = *last == hover
+            || last.link == hover.link
+                && !last.blocks.contains(&true)
+                && !hover.blocks.contains(&true);
+        if is_same {
+            return;
+        }
+        markdown.update(cx, |markdown, cx| {
+            let last = std::mem::replace(&mut markdown.hover, hover);
+            let link = markdown.hover.link;
+            if last.link != link {
+                if let Some(tooltip) = last.link.and_then(|link| markdown.tooltips.get(&link)) {
+                    tooltip.update(cx, Stage::leave);
+                }
+                if let Some(link) = link.filter(|_| !Pointer::of(cx).is_finger()) {
+                    markdown
+                        .tooltips
+                        .retain(|_, stage| stage.read(cx).shown().is_some());
+                    let tooltip = markdown.tooltips.entry(link).or_insert_with(|| {
+                        let stage = cx.new(|_| Stage::Hidden);
+                        cx.observe(&stage, |_, _, cx| cx.notify()).detach();
+                        stage
+                    });
+                    tooltip.update(cx, |stage, cx| stage.enter(LINK_DELAY, cx));
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn followed(&self, link: usize) -> Option<Followed> {
+        let document = self.document.borrow();
+        let link = document.blocks()?.links.get(link)?;
+        Some(Followed {
+            url: link.target.url.clone(),
+            is_found: link.is_found,
+            is_code: link.is_code,
+        })
+    }
+
+    pub(crate) fn follow(&self, link: usize, press: Press, cx: &mut Context<Self>) {
+        if let Some(followed) = self.followed(link) {
+            cx.emit((followed, press));
+        }
+    }
+
+    pub(crate) fn press(&mut self, link: usize, button: MouseButton) {
+        self.pressed = Some((link, button));
+    }
+
+    pub(crate) fn release(
+        &mut self,
+        link: Option<usize>,
+        event: &MouseUpEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pressed) = self.pressed.take() else {
+            return;
+        };
+        let Some(link) = link.filter(|link| pressed == (*link, event.button)) else {
+            return;
+        };
+        if let Some(tooltip) = self.tooltips.get(&link) {
+            tooltip.update(cx, Stage::leave);
+        }
+        if let Some((selection, _)) = &self.selection {
+            selection.update(cx, Selection::clear);
+        }
+        let press = Press::Click {
+            button: event.button,
+            modifiers: event.modifiers,
+        };
+        self.follow(link, press, cx);
+    }
+
+    /// Copies a block of code or a quote.
+    fn copy(&mut self, button: usize, copies: &Copies, cx: &mut Context<Self>) {
+        let text = match copies {
+            Copies::Code(code) => Some(code.to_string()),
+            Copies::Quote(quote) => self
+                .document
+                .borrow()
+                .quote(*quote)
+                .and_then(copy::contents),
+        };
+        let Some(text) = text else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let wait = cx.background_executor().timer(COPIED);
+        let reset = cx.spawn(async move |markdown, cx| {
+            wait.await;
+            // The text may be gone by then.
+            let _ = markdown.update(cx, |markdown, cx| {
+                markdown.copied.remove(&button);
+                cx.notify();
+            });
+        });
+        self.copied.insert(button, reset);
+        cx.notify();
+    }
+
+    fn name(&self, kind: &str, number: usize) -> Name {
+        let Place { message, part } = self.place;
+        Name::of(kind, format_args!("{message}-{part}-{number}"))
+    }
+
+    /// The button that copies a block, and where it is from the block's right corner.
+    pub(crate) fn copy_button(
+        markdown: &Entity<Self>,
+        number: usize,
+        copies: &Copies,
+        style: &Style,
+        cx: &App,
+    ) -> (Point<Pixels>, Control) {
+        let this = markdown.read(cx);
+        let is_narrow = style.density.is_narrow;
+        let is_copied = this.copied.contains_key(&number);
+        let label = match copies {
+            _ if is_copied => "Copied",
+            Copies::Code(_) => "Copy code",
+            Copies::Quote(_) => "Copy quote",
+        };
+        let sizing = if is_narrow {
+            Sizing::Touch
+        } else {
+            Sizing::Pointer
+        };
+        let place = button::Place::Block;
+        let icon = if is_copied { Icon::Check } else { Icon::Copy };
+        let theme = cx.theme();
+        let name = this.name("block-copy", number);
+        let is_code = matches!(copies, Copies::Code(_));
+        let is_shown = is_narrow
+            || this.hover.blocks.get(number) == Some(&true)
+            // The original forgets this for quotes.
+            || is_code && Pointer::of(cx).is_finger();
+        let (markdown, copies) = (markdown.clone(), copies.clone());
+        let button = icon_button(
+            (name, label),
+            icon,
+            theme.colors.foreground_muted,
+            place,
+            sizing,
+            theme,
+        )
+        .tooltip(Tooltip::new(label, Side::Bottom).small())
+        .on_click(Box::new(move |_, _, cx| {
+            markdown.update(cx, |markdown, cx| markdown.copy(number, &copies, cx));
+        }));
+        let (size, glyph) = (place.size(sizing), place.glyph(sizing));
+        // The icon is at this distance, and not the button.
+        let inset = px(GLYPH_INSET) - (size - glyph) / 2.;
+        let button = if is_shown { button } else { button.hidden() };
+        (point(inset + size, inset), button)
+    }
+
+    /// What links say about themselves now.
+    pub(crate) fn tooltips(
+        markdown: &Entity<Self>,
+        window: &Window,
+        cx: &App,
+    ) -> Vec<(usize, impl IntoElement + use<>)> {
+        let this = markdown.read(cx);
+        let document = this.document.borrow();
+        let Some(blocks) = document.blocks() else {
+            return Vec::new();
+        };
+        let shown = this.tooltips.iter().filter_map(|(link, stage)| {
+            let is_leaving = stage.read(cx).shown()?;
+            let followed = this.followed(*link)?;
+            let known = this.known.as_ref().and_then(|known| known(&followed, cx));
+            let said = blocks
+                .links
+                .get(*link)?
+                .written()
+                .tooltip(known.as_deref())?;
+            let tooltip = this.said(*link, said, window, cx);
+            Some((
+                *link,
+                beside(Side::Top, px(6.), faded(tooltip, is_leaving)).at_start(),
+            ))
+        });
+        shown.collect()
+    }
+
+    fn said(
+        &self,
+        link: usize,
+        said: Said,
+        window: &Window,
+        cx: &App,
+    ) -> gpui::Stateful<gpui::Div> {
+        let theme = cx.theme();
+        let colors = &theme.colors;
+        let is_both = said.title.is_some() && said.destination.is_some();
+        let (_, line) = lines(window);
+        let title = said.title.map(|title| {
+            let title = div().text_color(colors.foreground).child(title);
+            if is_both {
+                title.font_weight(gpui::FontWeight::MEDIUM)
+            } else {
+                title
+            }
+        });
+        let destination = said.destination.map(|destination| {
+            let color = if is_both {
+                colors.foreground_muted
+            } else {
+                colors.foreground
+            };
+            div().text_color(color).child(destination)
+        });
+        tooltip(self.name("link-tooltip", link), px(520.), theme)
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .text_size(theme.font_sizes.sm)
+            .line_height(line)
+            .children(title)
+            .children(destination)
+    }
+}
+
+impl Render for Markdown {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = Style::new(cx.theme(), self.choices.clone(), self.density);
+        Sheet {
+            markdown: cx.entity(),
+            document: self.document.clone(),
+            style: Rc::new(style),
+        }
+    }
+}
+
+#[cfg(feature = "driver")]
+impl Markdown {
+    /// How far one of the wide tables is scrolled.
+    pub fn scrolled(&self, table: usize) -> f32 {
+        self.scrolls[table]
+    }
+
+    /// The middle of the left edge of a text, where it comes first.
+    pub fn place_of(
+        &self,
+        said: &str,
+        width: f32,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Point<Pixels>> {
+        let style = Style::new(cx.theme(), self.choices.clone(), self.density);
+        let page = self.document.borrow_mut().page(&style, width, window);
+        page.texts.iter().map(|text| &text.item).find_map(|text| {
+            let at = text.passage.text.find(said)?;
+            let line = text.lines.iter().find(|line| line.range.contains(&at))?;
+            let left =
+                text.x + line.x + text.passage.letter_x(at) - text.passage.x(line.range.start);
+            Some(point(px(left), px(text.y + line.top + line.height / 2.)))
+        })
+    }
+
+    /// Where each piece of text is on each line, to compare it with the original: what it says, and
+    /// its left, top, width and height.
+    pub fn places(&self, width: f32, window: &Window, cx: &App) -> (f32, Vec<(String, [f32; 4])>) {
+        let style = Style::new(cx.theme(), self.choices.clone(), self.density);
+        let page = self.document.borrow_mut().page(&style, width, window);
+        let mut places: Vec<(String, [f32; 4])> = Vec::new();
+        for text in page
+            .texts
+            .iter()
+            .map(|text| &text.item)
+            .filter(|text| !text.is_marker)
+        {
+            let passage = &text.passage;
+            for line in &text.lines {
+                let mut last = None;
+                for stretch in passage.stretches_in(line.range.clone()) {
+                    let start = line.range.start.max(stretch.range.start);
+                    let end = line.range.end.min(stretch.range.end);
+                    for (at, _) in passage.text[start..end].char_indices() {
+                        let at = start + at;
+                        let next = at + passage.text[at..].chars().next().map_or(0, char::len_utf8);
+                        let x = |at| text.x + line.x + at - passage.x(line.range.start);
+                        let leaf = passage.origin(at).leaf;
+                        let right = if next == stretch.range.end {
+                            x(stretch.x + f32::from(stretch.glyphs.width))
+                        } else {
+                            x(passage.letter_x(next))
+                        };
+                        if last != Some((leaf, stretch.range.start)) {
+                            let top = text.y + line.baseline - stretch.reach.above;
+                            let height = stretch.reach.above + stretch.reach.below;
+                            let place = [x(passage.letter_x(at)), top, 0., height];
+                            places.push((String::new(), place));
+                            last = Some((leaf, stretch.range.start));
+                        }
+                        let (said, place) = places.last_mut().expect("one was added above");
+                        said.push_str(&passage.text[at..next]);
+                        place[2] = right - place[0];
+                    }
+                }
+            }
+        }
+        (page.height, places)
+    }
+}
