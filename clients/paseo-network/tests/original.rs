@@ -8,15 +8,17 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use paseo_client::Failure;
+use paseo_client::chat::Content;
+use paseo_client::chats::{self, OpenChat};
 use paseo_client::connection::State;
 use paseo_client::directory::{self, Intent, Placement, Progress};
 use paseo_client::hello::{ClientId, Introduction, Password};
 use paseo_client::synced::{Shown, Status, WorkspaceArchive};
-use paseo_network::{Client, Event, Followed, News, Subscription, Synced};
+use paseo_network::{Client, Event, Followed, FollowedChats, News, Subscription, Synced};
 use paseo_protocol::{
     ArchiveWorkspaceRequest, CreateTerminalRequest, FetchWorkspacesRequestMessage,
-    OpenProjectRequest, SessionOutboundMessage, SubscribeTerminalRequest, WSClientType,
-    WorkspaceUpdateMessagePayload,
+    OpenProjectRequest, SendAgentMessageRequest, SessionOutboundMessage, SubscribeTerminalRequest,
+    WSClientType, WorkspaceUpdateMessagePayload,
 };
 use paseo_terminal::attachment::{self, Attachment, TerminalId};
 use paseo_terminal::claims::Intent as SizeIntent;
@@ -287,6 +289,103 @@ async fn the_directory_follows_the_daemon() {
     })
     .await;
     hidden.agreed();
+
+    drop((client, writer));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+/// What was said, by whom, in a chat without loose ends.
+fn said(open: &OpenChat) -> Vec<(char, String)> {
+    let rows = open.chat.rows.settled.iter().chain(&open.chat.rows.live);
+    let rows = rows.filter_map(|row| match &row.content {
+        Content::Prompt(prompt) => Some(('>', prompt.text.clone())),
+        Content::Reply(reply) => Some(('<', reply.text.clone())),
+        _ => None,
+    });
+    rows.collect()
+}
+
+/// Waits until the chat is up to date and all of this was said in it.
+async fn tells(chats: &mut FollowedChats, agent: &str, prompts: &[&str]) {
+    let wanted: Vec<_> = (prompts.iter())
+        .flat_map(|text| [('>', (*text).to_owned()), ('<', format!("echo: {text}"))])
+        .collect();
+    let is_there = |shown: &chats::Shown| {
+        let chat = shown.get(agent);
+        let ready = chat.filter(|chat| chat.status == chats::Status::Ready);
+        let open = ready.and_then(|chat| chat.open.as_deref());
+        open.is_some_and(|open| open.is_synced && said(open) == wanted)
+    };
+    let done = async {
+        while !is_there(&chats.shown()) {
+            chats.changed().await.expect("an open client");
+        }
+    };
+    let done = tokio::time::timeout(PATIENCE, done).await;
+    done.unwrap_or_else(|_| panic!("{:?}", chats.shown()));
+}
+
+async fn prompt(client: &Client, agent: &str, text: &str) {
+    let send = json!({
+        "type": "send_agent_message_request", "requestId": "", "agentId": agent, "text": text,
+    });
+    let send: SendAgentMessageRequest = serde_json::from_value(send).unwrap();
+    let sent = client.ask(send).await.unwrap();
+    assert!(sent.payload.accepted, "{sent:?}");
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn a_chat_stays_up_to_date() {
+    let mut daemon = Daemon::start(None).await;
+    let client = daemon.client("reader", None);
+    let mut directory = client.directory();
+    let mut chats = client.chats();
+    let viewer = client.viewer();
+    client.connect().await.unwrap();
+
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-chat-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let writer = daemon.client("writer", None);
+    writer.connect().await.unwrap();
+    let workspace = open_project(&writer, &folder).await;
+    let create = json!({
+        "type": "create_agent_request", "requestId": "create", "workspaceId": workspace,
+        "config": { "provider": "echo", "cwd": folder },
+    });
+    writer
+        .tell(serde_json::from_value(create).unwrap())
+        .await
+        .unwrap();
+    looks(&mut directory, |shown| shown.agents.iter().count() == 1).await;
+    let shown = directory.shown();
+    let agent = shown.agents.iter().next().unwrap().said.id.clone();
+
+    // One comes as a page, and the next one while it is shown.
+    prompt(&writer, &agent, "one").await;
+    viewer.show([agent.clone()]);
+    tells(&mut chats, &agent, &["one"]).await;
+    prompt(&writer, &agent, "two").await;
+    tells(&mut chats, &agent, &["one", "two"]).await;
+
+    // A chat that nobody looks at any more stays up to date, also over a lost connection.
+    drop(viewer);
+    client.set_reconnects(false);
+    let lost = client.until(|status| status.state != State::Connected);
+    tokio::join!(daemon.order("restart"), lost);
+    writer.connect().await.unwrap();
+    prompt(&writer, &agent, "three").await;
+    client.connect().await.unwrap();
+    tells(&mut chats, &agent, &["one", "two", "three"]).await;
+
+    // Its tab closes. The rows stay, but nothing new comes.
+    client.keep_open([]);
+    prompt(&writer, &agent, "four").await;
+    let reopened = client.viewer();
+    reopened.show([agent.clone()]);
+    tells(&mut chats, &agent, &["one", "two", "three", "four"]).await;
 
     drop((client, writer));
     std::fs::remove_dir_all(folder).unwrap();

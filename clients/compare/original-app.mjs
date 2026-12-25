@@ -31,6 +31,9 @@ const STORE = `
     return Object.assign(() => state, api);
   };
   export const create = (init) => (init ? make(init) : make);
+  export const createStore = create;
+  export const useStore = (store, select) => select(store.getState());
+  export const useStoreWithEqualityFn = useStore;
   export const persist = (init) => init;
   export const subscribeWithSelector = persist;
   export const createJSONStorage = () => undefined;
@@ -38,12 +41,23 @@ const STORE = `
   export const shallow = Object.is;
 `;
 
+/** In place of what is left out. It takes any use. */
+const NOTHING = {
+  contents: `const nothing = new Proxy(function () {}, {
+    get: (_, name) => (name === "__esModule" ? false : name === Symbol.toPrimitive ? () => "" : nothing),
+    apply: () => nothing, construct: () => nothing, getPrototypeOf: () => nothing,
+  }); module.exports = nothing;`,
+  loader: "js",
+};
+
 /** Builds these parts of the app from its source. What has to do with a screen or a disk is left out. */
 export async function buildApp(source, exports) {
   const app = path.resolve(source, "packages/app/src");
   const plugin = {
     name: "paseo",
     setup(build) {
+      // Parts in Swift and Kotlin.
+      build.onResolve({ filter: /^\.\.\/.*\/modules\// }, ({ path: name }) => ({ path: name, namespace: "nothing" }));
       build.onResolve({ filter: /^[^./]/ }, ({ path: name, kind }) => {
         if (kind === "entry-point") return;
         if (name.startsWith("@/")) return build.resolve(`./${name.slice(2)}`, { resolveDir: app, kind });
@@ -52,13 +66,8 @@ export async function buildApp(source, exports) {
         return { path: pathToFileURL(require.resolve(name)).href, external: true };
       });
       build.onLoad({ filter: /.*/, namespace: "store" }, () => ({ contents: STORE }));
-      build.onLoad({ filter: /.*/, namespace: "nothing" }, () => ({
-        contents: `const nothing = new Proxy(function () {}, {
-          get: (_, name) => (name === "__esModule" ? false : name === Symbol.toPrimitive ? () => "" : nothing),
-          apply: () => nothing, construct: () => nothing, getPrototypeOf: () => nothing,
-        }); module.exports = nothing;`,
-        loader: "js",
-      }));
+      build.onLoad({ filter: /.*/, namespace: "nothing" }, () => NOTHING);
+      build.onLoad({ filter: /\.tsx$/ }, () => NOTHING);
     },
   };
   const folder = mkdtempSync(path.join(os.tmpdir(), "paseo-app-"));
@@ -69,7 +78,7 @@ export async function buildApp(source, exports) {
       resolveDir: app,
     },
     bundle: true, format: "esm", platform: "node", outfile, plugins: [plugin], logLevel: "error",
-    define: { __DEV__: "false" },
+    define: { __DEV__: "false" }, resolveExtensions: [".ts", ".tsx", ".js", ".json", ".web.ts", ".web.tsx"],
   });
   try {
     return await import(pathToFileURL(outfile));

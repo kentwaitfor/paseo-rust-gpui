@@ -12,5 +12,6 @@ mod browser;
 mod native;
 
 pub use client::{
-    Client, Early, Event, Followed, Intended, News, Reply, Status, Subscription, Synced,
+    Client, Early, Event, Followed, FollowedChats, Intended, News, Reply, Status, Subscription,
+    Synced, Viewer,
 };

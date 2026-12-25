@@ -112,7 +112,15 @@ class World {
       const metrics = random() < 0.2 ? { sessionMetrics: [{ label: "m", value: `${this.minute}` }] } : {};
       const owner = random() < 0.8 ? { workspaceId: workspace } : {};
       const old = random() < 0.25 ? 3 : 0;
-      const agent = agentOf(id, this.minute - old, { title: `t${this.minute}`, ...usage, ...metrics, ...owner });
+      const startedAt = pick([null, time(this.minute), time(1)]);
+      const turn = pick([
+        {}, { activeTurn: null }, { activeTurn: null, nextTurnPending: true }, { status: "running" },
+        { status: "running", lastUserMessageAt: time(this.minute) }, { status: "running", activeTurn: null },
+        { status: "running", activeTurn: { turnId: pick(["t1", "t2"]), startedAt } },
+      ]);
+      const agent = agentOf(id, this.minute - old, {
+        title: `t${this.minute}`, ...usage, ...metrics, ...owner, ...turn,
+      });
       const where = pick([undefined, null, project, project]);
       this.put(kind, id, { agent, project: placementOf(where ?? null) });
       return ["agents", "agent_update", {
@@ -357,9 +365,12 @@ async function play(seed) {
   /** What an app can see, in words that both clients have. */
   const describe = () => {
     const known = useSessionStore.getState().sessions[serverId];
+    const turn = ({ phase, turnId, startedAt }) =>
+      ({ idle: "idle", pending_next: "next" })[phase] ?? `${turnId ?? ""}@${startedAt?.getTime() ?? ""}`;
     const agent = (one) => [
       one.id, one.updatedAt.toISOString(), one.title, one.workspaceId ?? "", one.lastUsage?.inputTokens ?? "",
       one.sessionMetrics?.[0]?.value ?? "", one.projectPlacement ? one.projectPlacement.projectName : "nowhere",
+      turn(one.turn),
     ].join("|");
     const workspace = (one) => [
       one.id, one.name, one.projectId ?? "", one.projectDisplayName ?? "", one.projectCustomName ?? "",

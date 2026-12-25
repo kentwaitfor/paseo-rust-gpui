@@ -47,6 +47,8 @@ pub struct Taken {
     pub missing_after: Option<Place>,
     /// Whether there are older pages. `None` if this page does not say.
     pub has_older: Option<bool>,
+    /// The chat had all of it already.
+    pub is_known: bool,
 }
 
 /// One entry of a page.
@@ -140,6 +142,7 @@ impl Chat {
                 *self = before;
                 return Taken {
                     confirmed,
+                    is_known: true,
                     ..Taken::default()
                 };
             }
@@ -231,6 +234,7 @@ impl Chat {
             confirmed,
             missing_after: end.filter(|_| is_overtaken).map(place),
             has_older: Some(page.has_older),
+            is_known: false,
         }
     }
 
@@ -365,6 +369,7 @@ impl Chat {
             confirmed,
             missing_after: None,
             has_older: (start <= earliest).then_some(page.has_older),
+            is_known: false,
         }
     }
 

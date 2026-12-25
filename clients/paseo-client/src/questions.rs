@@ -142,6 +142,11 @@ pub enum Failure {
     /// The daemon's answer breaks the protocol.
     #[error("Response validation failed for {0}")]
     Broken(String),
+    #[error("Timeline page for {0} hasNewer without an end cursor")]
+    NoEnd(String),
+    /// Each page of this chat was from before a rewind.
+    #[error("Timeline page for {0} stayed behind a rewind")]
+    Rewound(String),
     #[error("Message is too large to send ({:.1} MiB). The limit is {:.1} MiB, so send fewer or smaller attachments.", mib(*.0), mib(crate::frames::LARGEST))]
     TooLarge(usize),
     #[error(transparent)]
