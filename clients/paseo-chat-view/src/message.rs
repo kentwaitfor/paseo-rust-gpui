@@ -10,6 +10,7 @@ use paseo_ui::names::Named;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::theme::{ActiveTheme, radius};
 
+use crate::attached::{self, Attached};
 use crate::copy::CopyButton;
 use crate::footer::DETAILS;
 use crate::row::is_compact;
@@ -26,6 +27,7 @@ const OPEN_GAP: Pixels = px(8.);
 pub(crate) struct Prompt<'a> {
     pub(crate) id: &'a str,
     pub(crate) text: &'a str,
+    pub(crate) attached: Option<Attached>,
     /// When it was sent, in words.
     pub(crate) when: String,
     /// The daemon does not have it yet.
@@ -39,7 +41,8 @@ impl Prompt<'_> {
     pub(crate) fn draw(self, width: Pixels, window: &Window, cx: &App) -> Stateful<Div> {
         let has_text = !self.text.trim().is_empty();
         let name = names::prompt(self.id);
-        let below = self.below(has_text, is_compact(window), cx);
+        let has_any = has_text || self.attached.is_some();
+        let below = self.below(has_text, has_any, is_compact(window), cx);
         let bubble = self.bubble(has_text, width, window, cx);
         // The mouse can be anywhere over the message, but not beside it.
         let content = div()
@@ -58,13 +61,15 @@ impl Prompt<'_> {
             .named(name)
     }
 
-    fn bubble(self, has_text: bool, width: Pixels, window: &Window, cx: &App) -> Div {
+    fn bubble(mut self, has_text: bool, width: Pixels, window: &Window, cx: &App) -> Div {
         let theme = cx.theme();
-        let height = text::plain_height(self.text, width - PADDING * 2., window, cx);
+        let above = attached::height(self.attached.is_some(), has_text);
+        let height = above + text::plain_height(self.text, room(width), window, cx);
         let is_long = has_text && height > PREVIEW;
         let body = div()
             .relative()
             .max_w_full()
+            .children(self.attached.take())
             .when(has_text, |body| body.child(text::plain(self.text, cx)))
             .when(is_long && !self.is_open, |body| {
                 let color = theme.colors.surface3;
@@ -120,17 +125,18 @@ impl Prompt<'_> {
     }
 
     /// Its place stays free while there is nothing to see.
-    fn below(&self, has_text: bool, is_compact: bool, cx: &App) -> Div {
-        let text = self.text.to_owned();
-        let copy = CopyButton::new(names::copy_prompt(self.id), "Copy message", move || {
-            text.clone()
+    fn below(&self, has_text: bool, has_any: bool, is_compact: bool, cx: &App) -> Div {
+        let copy = has_text.then(|| {
+            let text = self.text.to_owned();
+            let name = names::copy_prompt(self.id);
+            let copy = CopyButton::new(name, "Copy message", move || text.clone());
+            div().mr(px(-4.)).child(copy)
         });
-        let is_ready = !self.is_sending && has_text;
+        let is_ready = !self.is_sending && has_any;
         let row = div().flex().items_center().h_6().gap_2().mt_2();
         if !is_ready {
             return row;
         }
-        let copy = div().mr(px(-4.)).child(copy);
         let row = row.child(
             div()
                 .text_size(DETAILS)
@@ -139,18 +145,30 @@ impl Prompt<'_> {
                 .named(names::prompt_time(self.id)),
         );
         if is_compact || Pointer::of(cx).is_finger() {
-            return row.child(copy);
+            return row.children(copy);
         }
         let group = names::prompt(self.id).as_str().to_owned();
         row.opacity(0.)
             .group_hover(group, |style| style.opacity(1.))
-            .child(copy)
+            .children(copy)
     }
 }
 
 /// How much higher a long prompt is when it shows everything, in a row of this width.
-pub(crate) fn hidden_height(text: &str, width: Pixels, window: &Window, cx: &App) -> Pixels {
-    text::plain_height(text, width - PADDING * 2., window, cx) - PREVIEW + OPEN_GAP
+/// `above` is what the attachments take.
+pub(crate) fn hidden_height(
+    text: &str,
+    above: Pixels,
+    width: Pixels,
+    window: &Window,
+    cx: &App,
+) -> Pixels {
+    above + text::plain_height(text, room(width), window, cx) - PREVIEW + OPEN_GAP
+}
+
+/// What a bubble has inside, in a row of this width.
+pub(crate) fn room(width: Pixels) -> Pixels {
+    width - PADDING * 2.
 }
 
 pub(crate) fn reply(

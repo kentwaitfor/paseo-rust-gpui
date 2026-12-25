@@ -10,16 +10,21 @@ use gpui::{
     Window, div,
 };
 use jiff::Zoned;
+use paseo_attachments::There;
+use paseo_attachments_view::{Album, Fetched};
 use paseo_chat::approval;
 use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, Provider};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
 use paseo_client::directory::{Agent, Progress};
+use paseo_client::files::{Read, ReadFile};
 use paseo_client::providers::Catalog;
 use paseo_client::terminals;
 use paseo_protocol::{AgentSnapshotPayloadAttentionReason as Reason, CreationSnapshotWorkspace};
 use paseo_terminal::session::Place;
+use paseo_ui::content::Bitmap;
 use paseo_ui::control::Press;
 use paseo_ui::layout::Viewport;
+use paseo_ui::lightbox::Lightbox;
 use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
@@ -67,6 +72,10 @@ pub struct Screens {
     pub(crate) making: BTreeMap<WorkspaceKey, Making>,
     /// The tabs whose question is open.
     pub(crate) closing: BTreeSet<Subject>,
+    /// The pictures in all of them.
+    pub(crate) album: Entity<Album>,
+    /// One of them, over everything.
+    lightbox: Entity<Lightbox>,
     pub(crate) boxes: Boxes,
     /// By the folders. They stay for when the user comes back to one.
     pub(crate) providers: BTreeMap<String, Catalog>,
@@ -108,6 +117,17 @@ impl Screens {
             let row = cx.new(|cx| TabsView::new(move |cx| time(cx), cx));
             let switcher = cx.new(SwitcherView::new);
             Self::hear_keys(window, cx);
+            let files = daemon.clone();
+            let fetch = move |file: There| -> Fetched {
+                let wanted = ReadFile::named(&file.path, file.folder.as_deref());
+                let read = wanted.map(|wanted| files.read_file(wanted));
+                Box::pin(async move {
+                    match read?.await {
+                        Ok(Read::File(file)) => Some(file.bytes),
+                        _ => None,
+                    }
+                })
+            };
             let mut screens = Self {
                 _subscriptions: [
                     cx.subscribe_in(&list, window, Self::hear_list),
@@ -133,6 +153,8 @@ impl Screens {
                 making: BTreeMap::new(),
                 closing: BTreeSet::new(),
                 window: window.window_handle(),
+                album: cx.new(|_| Album::new(Rc::new(fetch))),
+                lightbox: cx.new(|cx| Lightbox::new(cx)),
                 boxes: Boxes::new(&*storage(cx)),
                 providers: BTreeMap::new(),
                 labels: BTreeMap::new(),
@@ -418,6 +440,17 @@ impl Screens {
 
     /// The open chat gets what is new, and those without a tab go. The others wait until the user
     /// comes back to them.
+    /// Shows a picture as large as the window allows.
+    pub(crate) fn enlarge(
+        &self,
+        picture: Arc<Bitmap>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.lightbox
+            .update(cx, |lightbox, cx| lightbox.open(picture, window, cx));
+    }
+
     pub(crate) fn show_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.open_agents();
         self.chats.retain(|agent, _| open.contains(agent));
@@ -439,7 +472,8 @@ impl Screens {
             return;
         }
         let clock = self.clock.clone();
-        let view = cx.new(|cx| ChatView::new(feed, move |cx| clock(cx), cx));
+        let album = self.album.clone();
+        let view = cx.new(|cx| ChatView::new(feed, album, move |cx| clock(cx), cx));
         let own = agent.clone();
         cx.subscribe_in(&view, window, move |screens, view, event, window, cx| {
             screens.hear_chat(&own, view, event, window, cx);
@@ -453,13 +487,17 @@ impl Screens {
         agent: &str,
         view: &Entity<ChatView>,
         event: &ChatEvent,
-        window: &Window,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
         match event {
             ChatEvent::LoadOlder => self.daemon.load_older(agent),
             // There is no view of a file yet.
             ChatEvent::OpenFile(_) => {}
+            ChatEvent::Enlarge(picture) => {
+                let picture = picture.clone();
+                self.enlarge(picture, window, cx);
+            }
             ChatEvent::OpenPage(url) => cx.open_url(url),
             ChatEvent::Answer { request, response } => {
                 let answer = self.daemon.answer(agent, request, response.clone());
@@ -650,5 +688,6 @@ impl Render for Screens {
             .bg(cx.theme().colors.surface0)
             .child(self.row.clone())
             .child(div().flex_1().min_h_0().child(self.body(window, cx)))
+            .child(self.lightbox.clone())
     }
 }
