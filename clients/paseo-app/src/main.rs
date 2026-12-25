@@ -27,18 +27,19 @@ fn main() {
     let _guard = runtime.enter();
 
     application().run(|cx| {
+        let storage = storage::storage();
         let device = Device {
             keyboard: keyboard(),
             pointer: pointer(),
-            storage: storage::storage(),
+            storage: storage.clone(),
         };
         shell::init(Preference::default(), device, cx);
         let options = window_options(cx);
-        cx.open_window(options, |window, cx| {
+        cx.open_window(options, move |window, cx| {
             #[cfg(target_os = "ios")]
             status_bar(window);
             let shell = cx.new(|cx| Shell::new(window, cx));
-            daemon::connect(shell.downgrade(), cx);
+            daemon::connect(&shell, &*storage, window, cx);
             shell
         })
         .detach_and_log_err(cx);

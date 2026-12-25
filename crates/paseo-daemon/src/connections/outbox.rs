@@ -26,6 +26,7 @@ mod conversations;
 mod creations;
 mod host;
 mod icons;
+mod labels;
 mod notices;
 mod terminals;
 mod workspaces;
@@ -36,6 +37,12 @@ pub use terminals::{NoSlot, TerminalFilter, WantedTerminals};
 /// Messages a slow client may be behind. After that it is cut off, and reads the conversation
 /// again when it comes back, so that it cannot fill the daemon's memory.
 const LIMIT: usize = 4096;
+
+/// What tells the user to look at something.
+const NOTICES: [Event; 2] = [
+    Event::AgentAttentionRequired,
+    Event::TerminalAttentionRequired,
+];
 
 pub enum Outgoing {
     Text(Waiting<String>),
@@ -104,14 +111,16 @@ struct Wanted {
     workspaces: Vec<workspaces::WantedWorkspaces>,
     queues: Vec<conversations::WantedQueue>,
     events: Vec<(String, Vec<Event>)>,
-    /// The subscriptions to notices about agents that may also notify the user.
-    notifying: Vec<String>,
+    /// The subscriptions to notices that may also notify the user, and what the notices are about.
+    notifying: Vec<(String, Event)>,
     /// Where the user is, once the client has said it.
     presence: Option<Presence>,
     /// Creations, by kind and by the key that the client gave them.
     creations: Vec<(String, CreationSnapshotKind, String)>,
     /// Lists of clients, and whether they have programs too.
     clients: Vec<(String, bool)>,
+    /// Copies of the labels, and the last change that each one has.
+    labels: Vec<(String, u64)>,
     /// Dropped when the client wants no more news of a file.
     files: Vec<(String, oneshot::Sender<()>)>,
     /// Lists of terminals.
@@ -230,8 +239,10 @@ impl Outbox {
     pub fn follow_events(&self, subscription: String, events: Vec<Event>, notifies: bool) {
         let mut wanted = self.wanted();
         self.make_room(&mut wanted.events);
-        if notifies && events.contains(&Event::AgentAttentionRequired) {
-            wanted.notifying.push(subscription.clone());
+        for event in NOTICES {
+            if notifies && events.contains(&event) {
+                wanted.notifying.push((subscription.clone(), event));
+            }
         }
         wanted.events.push((subscription, events));
     }
@@ -250,6 +261,7 @@ impl Outbox {
             wanted.files.len(),
             wanted.terminals.len(),
             wanted.shown.count(),
+            wanted.labels.len(),
         ];
         let used = kinds.iter().filter(|count| **count > 0);
         (kinds.iter().sum(), used.count())
@@ -269,13 +281,14 @@ impl Outbox {
         wanted.agents.retain(|one| one.subscription != subscription);
         wanted.queues.retain(|one| one.subscription != subscription);
         wanted.events.retain(|(id, _)| id != subscription);
-        wanted.notifying.retain(|id| id != subscription);
+        wanted.notifying.retain(|(id, _)| id != subscription);
         wanted.creations.retain(|(id, ..)| id != subscription);
         wanted.clients.retain(|(id, _)| id != subscription);
         wanted.timelines.retain(|(id, _)| id != subscription);
         wanted.files.retain(|(id, _)| id != subscription);
         wanted.terminals.retain(|one| one.id != subscription);
         wanted.shown.leave(|one| one.subscription == subscription);
+        wanted.labels.retain(|(id, _)| id != subscription);
         wanted
             .workspaces
             .retain(|wanted| wanted.subscription != subscription);
@@ -305,6 +318,7 @@ impl Outbox {
                 project,
                 workspaces,
             } => self.removed_project(project, workspaces, daemon).await,
+            Update::Label(news) => self.label(news),
             Update::Queue { agent, .. } => self.queue(agent, daemon).await,
             // These are for agents that follow other agents.
             Update::Message { .. } | Update::Leaves(_) | Update::Stays(_) | Update::Left(_) => {
@@ -314,6 +328,7 @@ impl Outbox {
             Update::Providers(offer) => self.providers(offer),
             Update::Mark(_) => Vec::new(),
             Update::Terminals { cwd } => self.terminals(cwd, daemon).await,
+            Update::TerminalNotice(notice) => self.terminal_notice(notice, daemon).await,
             Update::Password => self.password(daemon),
             Update::Retired(retired) => self.retired(retired, daemon).await,
             Update::Clients => self.client_list(daemon),

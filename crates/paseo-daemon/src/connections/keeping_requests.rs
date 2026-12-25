@@ -4,6 +4,7 @@ use futures_util::StreamExt;
 use paseo_protocol::{
     AgentArchivedMessage, AgentArchivedMessagePayload, AgentDeletedMessage,
     AgentDeletedMessagePayload, AgentDetachRequestMessage, AgentDetachResponseMessage,
+    AgentMetadataUpdateRequest, AgentMetadataUpdateResponse, AgentMetadataUpdateResponsePayload,
     AgentUnarchiveRequestMessage, AgentUnarchiveResponseMessage,
     AgentUnarchiveResponseMessagePayload, ArchiveAgentRequestMessage, CloseItemsRequestMessage,
     CloseItemsResponse, CloseItemsResponsePayload, CloseItemsResponsePayloadAgentsItem,
@@ -140,6 +141,25 @@ pub async fn update(
     Answer::UpdateAgentResponse(Box::new(UpdateAgentResponseMessage {
         r#type: Default::default(),
         payload: outcome(request.request_id, request.agent_id, error),
+    }))
+}
+
+/// Changes the notes that others keep on an agent.
+pub async fn note(daemon: &Daemon, request: AgentMetadataUpdateRequest) -> Answer {
+    let patch = request.patch.into_iter().collect();
+    let (metadata, error) = match daemon.agents.note(&request.agent_id, &patch).await {
+        Ok(notes) => (Some(notes.into_iter().collect()), None),
+        Err(error) => (None, Some(error.to_string())),
+    };
+    Answer::AgentMetadataUpdateResponse(Box::new(AgentMetadataUpdateResponse {
+        r#type: Default::default(),
+        payload: AgentMetadataUpdateResponsePayload {
+            request_id: request.request_id,
+            agent_id: request.agent_id,
+            accepted: error.is_none(),
+            metadata,
+            error,
+        },
     }))
 }
 

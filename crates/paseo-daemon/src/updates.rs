@@ -8,12 +8,15 @@ use paseo_protocol::CreationSnapshot;
 use tokio::sync::mpsc;
 
 use crate::catalogs::Offer;
+use crate::workspaces::LabelNews;
 
 mod agents;
 mod conversations;
+mod terminals;
 
 pub use agents::{Departure, Notice, SubagentNews, SubagentUpdate};
 pub use conversations::{News, Retired, Stream};
+pub use terminals::TerminalNotice;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Update {
@@ -40,6 +43,8 @@ pub enum Update {
         project: String,
         workspaces: Vec<String>,
     },
+    /// A label is new, not as before, or gone.
+    Label(Box<LabelNews>),
     /// The messages that wait for the agent are not as before.
     Queue {
         agent: String,
@@ -74,6 +79,8 @@ pub enum Update {
     Terminals {
         cwd: String,
     },
+    /// The user should look at a terminal.
+    TerminalNotice(Box<TerminalNotice>),
     /// No news. It only shows how far each connection came.
     Mark(Mark),
 }

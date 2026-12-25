@@ -30,7 +30,9 @@ impl Lists {
             standings.forget(id);
             return (None, number(workspaces.remove(id)));
         };
-        let workspace = describe::listed(entry, &daemon.agents.all(true).await, standings);
+        let agents = daemon.agents.all(true).await;
+        let terminals = daemon.terminals.all();
+        let workspace = describe::listed(entry, &agents, &terminals, standings);
         let seq = workspaces.set(id, workspace.clone());
         (Some(workspace), number(seq))
     }
@@ -95,13 +97,14 @@ async fn workspaces(
     let shown = found.iter().map(|entry| entry.workspace.clone());
     daemon.workspaces.look_at(shown.collect());
     let agents = daemon.agents.all(true).await;
+    let terminals = daemon.terminals.all();
     let standings = &outbox.session.standings;
     standings.keep_only(&daemon.workspaces.active().await);
     let mut told = HashMap::new();
     let mut all = vec![];
     for entry in found {
         let fits = filter.fits(&entry);
-        let workspace = describe::listed(entry, &agents, standings);
+        let workspace = describe::listed(entry, &agents, &terminals, standings);
         if fits {
             told.insert(workspace.id.clone(), workspace.clone());
         }

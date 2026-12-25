@@ -11,15 +11,20 @@ pub enum Icon {
     CalendarClock,
     CircleGauge,
     CircleQuestionMark,
+    ClipboardPaste,
     Ellipsis,
+    ExternalLink,
     FolderPlus,
+    Link,
     ListFilter,
     PanelLeft,
     Plus,
+    QrCode,
     Search,
     Server,
     Settings,
     Sliders,
+    Terminal,
     X,
 }
 
@@ -39,6 +44,11 @@ impl Icon {
             Self::Server => include_str!("../assets/icons/server.svg"),
             Self::Settings => include_str!("../assets/icons/settings.svg"),
             Self::Sliders => include_str!("../assets/icons/settings-2.svg"),
+            Self::ClipboardPaste => include_str!("../assets/icons/clipboard-paste.svg"),
+            Self::ExternalLink => include_str!("../assets/icons/external-link.svg"),
+            Self::Link => include_str!("../assets/icons/link-2.svg"),
+            Self::QrCode => include_str!("../assets/icons/qr-code.svg"),
+            Self::Terminal => include_str!("../assets/icons/terminal.svg"),
             Self::X => include_str!("../assets/icons/x.svg"),
         }
     }

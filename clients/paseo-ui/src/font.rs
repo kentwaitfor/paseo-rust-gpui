@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use gpui::{App, SharedString};
+use gpui::{App, Pixels, SharedString, Window, px};
 
 /// The system's own, as in the original.
 #[cfg(not(target_family = "wasm"))]
@@ -16,7 +16,10 @@ const FAMILY: &str = "Inter";
 const FILES: [&[u8]; 0] = [];
 
 #[cfg(target_family = "wasm")]
-const FILES: [&[u8]; 1] = [include_bytes!("../assets/fonts/Inter-Regular.ttf")];
+const FILES: [&[u8]; 2] = [
+    include_bytes!("../assets/fonts/Inter-Regular.ttf"),
+    include_bytes!("../assets/fonts/Inter-Medium.ttf"),
+];
 
 pub(crate) fn init(cx: &App) {
     if FILES.is_empty() {
@@ -29,4 +32,14 @@ pub(crate) fn init(cx: &App) {
 
 pub(crate) fn family() -> SharedString {
     FAMILY.into()
+}
+
+/// The height of a line of the base size and of the small one, where Paseo leaves it to the browser.
+/// Browsers round it to whole pixels. Measured on a Mac.
+pub(crate) fn lines(window: &Window) -> (Pixels, Pixels) {
+    if window.scale_factor() < 2. {
+        (px(17.), px(15.))
+    } else {
+        (px(16.5), px(14.))
+    }
 }

@@ -548,3 +548,70 @@ fn on_linux_the_app_draws_the_buttons_of_the_window() {
         &[(names::SIDEBAR_TOP_CAPSULE, [246., 44., 128., 48.])],
     );
 }
+
+fn welcomed(size: Size<Pixels>) -> Driver {
+    Driver::open(size, Preference::Auto, |window, cx| {
+        let mut shell = Shell::new(window, cx);
+        shell.set_window_buttons(WindowButtons::Outside, cx);
+        shell.welcome(cx);
+        shell
+    })
+}
+
+/// The app for the desktop has one more way to connect than the web page, whose places these are.
+/// It moves the first half as much as it moves the rest the other way.
+const ONE_MORE: f32 = if cfg!(target_family = "wasm") {
+    0.
+} else {
+    64.
+};
+
+#[test]
+fn without_a_daemon_there_are_the_ways_to_connect() {
+    let up = ONE_MORE / 2.;
+    let mut wide = welcomed(DESKTOP);
+    assert_places(
+        &mut wide,
+        &[
+            (names::WELCOME, [0., 0., 1200., 800.]),
+            (names::WELCOME_DIRECT, [390., 387.5 - up, 420., 52.]),
+            (names::WELCOME_SSH, [390., 451.5 - up, 420., 52.]),
+            (names::WELCOME_PASTE, [390., 451.5 + up, 420., 52.]),
+        ],
+    );
+    let settings = wide.find(&names::WELCOME_SETTINGS).unwrap();
+    assert_eq!(settings.top(), px(527.5 + up));
+    assert_eq!(settings.size.height, px(32.));
+
+    let mut phone = welcomed(PHONE);
+    assert_places(
+        &mut phone,
+        &[
+            (names::WELCOME_DIRECT, [24., 403.5 - up, 342., 52.]),
+            (names::WELCOME_PASTE, [24., 467.5 + up, 342., 52.]),
+        ],
+    );
+    let settings = phone.find(&names::WELCOME_SETTINGS).unwrap();
+    assert_eq!(settings.top(), px(543.5 + up));
+    assert_eq!(settings.size.height, px(44.));
+
+    // Without room it starts at the top and scrolls.
+    let mut short = welcomed(size(px(600.), px(380.)));
+    assert_places(
+        &mut short,
+        &[(names::WELCOME_DIRECT, [90., 209., 420., 52.])],
+    );
+}
+
+#[test]
+fn the_welcome_gives_way_and_does_not_come_back() {
+    let mut driver = Driver::open(DESKTOP, Preference::Auto, |window, cx| {
+        let mut shell = Shell::new(window, cx);
+        shell.welcome(cx);
+        shell.start(cx);
+        shell.welcome(cx);
+        shell
+    });
+    assert_eq!(driver.find(&names::WELCOME), None);
+    assert!(driver.find(&names::SIDEBAR).is_some());
+}

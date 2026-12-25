@@ -1,15 +1,20 @@
-//! Tells the client that the user should look at an agent.
+//! Tells the client that the user should look at an agent or a terminal.
 
 use paseo_core::agents::notices::Presence;
 use paseo_protocol::{
     ClientHeartbeatMessage, DaemonFrame, SessionEventSubscription as Event, SessionOutboundMessage,
+    TerminalAttentionRequired, TerminalAttentionRequiredPayload,
+    TerminalAttentionRequiredPayloadReason as TerminalReason,
 };
 
-use super::Outbox;
+use paseo_terminals::{Attention, Opened};
+
+use super::{Outbox, Wanted, WantedTerminals};
 use crate::connections::provider_requests::Old;
 use crate::connections::server_info::session;
 use crate::connections::{Daemon, describe_agent};
-use crate::updates::Notice;
+use crate::terminals::Places;
+use crate::updates::{Notice, TerminalNotice};
 
 impl Outbox {
     /// Notes what the client says about its user.
@@ -18,19 +23,84 @@ impl Outbox {
         self.wanted().presence = Some(Presence {
             visible: seen.app_visible,
             agent: seen.focused_agent_id,
+            terminal: seen.focused_terminal_id.flatten(),
             active_at: at.map(|at| at.as_millisecond()),
         });
     }
 
-    /// Where the user is. `None` if this client does not notify them.
+    /// Where the user is. `None` if this client does not notify them about agents.
     pub fn presence(&self) -> Option<Presence> {
         let wanted = self.wanted();
         let notifies = match self.form.old {
             Some(_) => !wanted.agents.is_empty(),
-            None => !wanted.notifying.is_empty(),
+            None => wanted.notifies(Event::AgentAttentionRequired),
         };
         let presence = wanted.presence.as_ref();
         presence.filter(|_| notifies).cloned()
+    }
+
+    /// The same about a terminal. An old client hears only of those in its lists.
+    pub fn presence_for(&self, terminal: &Opened, places: &Places) -> Option<Presence> {
+        let wanted = self.wanted();
+        let notifies = match self.form.old {
+            Some(_) => wanted.lists(terminal, places),
+            None => wanted.notifies(Event::TerminalAttentionRequired),
+        };
+        let presence = wanted.presence.as_ref();
+        presence.filter(|_| notifies).cloned()
+    }
+
+    fn may_notify(&self, subscription: &str, event: Event) -> bool {
+        let wanted = self.wanted();
+        let mut notifying = wanted.notifying.iter();
+        notifying.any(|(id, about)| id == subscription && *about == event)
+    }
+
+    /// Tells the client that the user should look at a terminal.
+    pub(super) async fn terminal_notice(
+        &self,
+        notice: &TerminalNotice,
+        daemon: &Daemon,
+    ) -> Vec<DaemonFrame> {
+        let event = Event::TerminalAttentionRequired;
+        let places = daemon.workspaces.places().await;
+        let notifies = daemon.screens.notifies_of_terminal(notice, &places);
+        let mut notifies = notifies == Some(self.id);
+        let followers = match self.form.old {
+            Some(_) if self.wanted().lists(&notice.terminal, &places) => vec![None],
+            Some(_) => vec![],
+            None => self.followers(event),
+        };
+        let mut messages = vec![];
+        for id in followers {
+            let may = id.as_ref().is_none_or(|id| self.may_notify(id, event));
+            let notify = notifies && may;
+            notifies &= !notify;
+            let (reason, title) = match notice.reason {
+                Attention::Finished => (TerminalReason::Finished, "Terminal finished"),
+                Attention::NeedsInput => (TerminalReason::NeedsInput, "Terminal needs input"),
+            };
+            let terminal = notice.terminal.clone();
+            let message = TerminalAttentionRequired {
+                r#type: Default::default(),
+                payload: TerminalAttentionRequiredPayload {
+                    subscription_id: id,
+                    server_id: Some(daemon.identity.server_id.clone()),
+                    terminal_id: terminal.id.to_string(),
+                    cwd: terminal.cwd,
+                    workspace_id: Some(terminal.workspace),
+                    reason,
+                    title: title.into(),
+                    body: terminal.name,
+                    should_notify: notify,
+                },
+            };
+            let message = Box::new(message);
+            messages.push(session(SessionOutboundMessage::TerminalAttentionRequired(
+                message,
+            )));
+        }
+        messages
     }
 
     /// Tells the client that the user should look at an agent. One subscription at most notifies.
@@ -41,7 +111,7 @@ impl Outbox {
         for id in self.followers(Event::AgentAttentionRequired) {
             let may = id
                 .as_ref()
-                .is_none_or(|id| self.wanted().notifying.contains(id));
+                .is_none_or(|id| self.may_notify(id, Event::AgentAttentionRequired));
             let notify = notifies && may;
             notifies &= !notify;
             let message = describe_agent::notice(notice, id, notify, server);
@@ -78,5 +148,21 @@ impl Outbox {
             SessionOutboundMessage::AgentStream(Box::new(message))
         };
         vec![session(message)]
+    }
+}
+
+impl Wanted {
+    fn notifies(&self, event: Event) -> bool {
+        self.notifying.iter().any(|(_, about)| *about == event)
+    }
+
+    /// Whether the client follows a list that has this terminal.
+    fn lists(&self, terminal: &Opened, places: &Places) -> bool {
+        self.terminals.iter().any(|WantedTerminals { filter, .. }| {
+            let workspace = filter.workspace.as_ref();
+            let folder = filter.cwd.as_ref();
+            workspace.is_none_or(|workspace| *workspace == terminal.workspace)
+                && folder.is_none_or(|folder| places.lists(folder, &terminal.cwd))
+        })
     }
 }

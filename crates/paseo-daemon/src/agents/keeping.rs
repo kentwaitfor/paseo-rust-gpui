@@ -48,6 +48,25 @@ impl Agents {
         live.saved().await
     }
 
+    /// Changes the notes that others keep on an agent. A note that is `null` goes. Returns all of
+    /// them when they are on the disk.
+    pub async fn note(
+        &self,
+        id: &str,
+        notes: &Map<String, Value>,
+    ) -> Result<Map<String, Value>, AgentError> {
+        let live = self.find(id).await?;
+        let mut state = live.state.lock().await;
+        let agent = &mut state.agent;
+        patch(&mut agent.metadata, notes);
+        agent.updated_at = now_after(&agent.updated_at);
+        let notes = agent.metadata.clone();
+        state.publish_agent();
+        drop(state);
+        live.saved().await?;
+        Ok(notes)
+    }
+
     /// Gives an agent its first workspace. For the user nothing happened to the agent.
     pub async fn move_in(&self, id: &str, workspace: String) -> Result<(), AgentError> {
         let live = self.find(id).await?;

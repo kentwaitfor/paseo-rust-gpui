@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use paseo_protocol::{DaemonFrame, SessionInboundMessage as Request, SessionOutboundMessage};
+use paseo_terminals::Id;
 
 use super::{Reply, failed, not_done};
 use crate::connections::outbox::Outbox;
@@ -36,7 +37,12 @@ pub async fn answer(
             diagnostics::answer(daemon, *request, outbox).await.into()
         }
         Request::ClientHeartbeat(presence) => {
+            let terminal = presence.focused_terminal_id.clone().flatten();
+            let looks_at = terminal.filter(|_| presence.app_visible);
             outbox.see(*presence);
+            if let Some(terminal) = looks_at {
+                daemon.terminals.seen(&Id::new(&terminal));
+            }
             Reply::Nothing
         }
         Request::SetVoiceMode(request) => voice::switch(*request).into(),

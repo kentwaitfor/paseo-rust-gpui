@@ -1,4 +1,4 @@
-//! Tells the user that an agent waits for them: what the notice says, and which screen shows it.
+//! Tells the user that something waits for them: what the notice says, and which screen shows it.
 
 use serde_json::to_string;
 
@@ -16,15 +16,34 @@ pub struct Presence {
     pub visible: bool,
     /// The agent on the screen.
     pub agent: Option<String>,
+    /// The terminal on the screen.
+    pub terminal: Option<String>,
     /// When the user last did something there. `None` if the client's time makes no sense.
     pub active_at: Option<i64>,
 }
 
+/// What the user should look at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Subject<'a> {
+    Agent(&'a str),
+    Terminal(&'a str),
+}
+
+impl Subject<'_> {
+    fn is_on_screen(self, presence: &Presence) -> bool {
+        let (shown, id) = match self {
+            Self::Agent(id) => (&presence.agent, id),
+            Self::Terminal(id) => (&presence.terminal, id),
+        };
+        presence.visible && shown.as_deref() == Some(id)
+    }
+}
+
 /// Picks the client that notifies the user, which is the one they used last. `None` if they look
-/// at the agent already, or if they are at none of the clients.
+/// at the subject already, or if they are at none of the clients.
 pub fn recipient<'a>(
     clients: impl IntoIterator<Item = Option<&'a Presence>>,
-    agent: &str,
+    subject: Subject,
     now: i64,
 ) -> Option<usize> {
     let mut best: Option<(usize, i64)> = None;
@@ -37,7 +56,7 @@ pub fn recipient<'a>(
         if now - at > PRESENT_MS {
             continue;
         }
-        if presence.visible && presence.agent.as_deref() == Some(agent) {
+        if subject.is_on_screen(presence) {
             return None;
         }
         if best.is_none_or(|(_, before)| at > before) {
@@ -129,12 +148,13 @@ mod tests {
         Some(Presence {
             visible,
             agent: agent.map(str::to_owned),
+            terminal: Some("t".into()),
             active_at: Some(NOW - ago),
         })
     }
 
     fn pick(clients: &[Option<Presence>]) -> Option<usize> {
-        recipient(clients.iter().map(Option::as_ref), "a", NOW)
+        recipient(clients.iter().map(Option::as_ref), Subject::Agent("a"), NOW)
     }
 
     #[test]
@@ -157,7 +177,9 @@ mod tests {
         // Behind another window, or long ago, they do not see it.
         assert_eq!(pick(&[other.clone(), at(9_000, false, Some("a"))]), Some(0));
         let gone = at(PRESENT_MS + 1, true, Some("a"));
-        assert_eq!(pick(&[other, gone]), Some(0));
+        assert_eq!(pick(&[other.clone(), gone]), Some(0));
+        let terminal = |id| recipient([other.as_ref()], Subject::Terminal(id), NOW);
+        assert_eq!((terminal("t"), terminal("a")), (None, Some(0)));
     }
 
     #[test]

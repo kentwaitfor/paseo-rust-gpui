@@ -16,6 +16,7 @@ mod text;
 mod tool_call;
 
 pub use live::{Heard, Live, LiveEvent};
+pub use metrics::starts_turn;
 pub use page::{Page, PageContext, Running, Taken};
 pub use row::{
     Compaction, Content, Image, Level, Notice, Picture, Plugin, Position, Prompt, ProviderSwitch,

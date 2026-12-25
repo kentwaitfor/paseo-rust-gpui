@@ -15,17 +15,22 @@ use crate::updates::Updates;
 
 mod changes;
 mod filter;
+mod labels;
 mod lists;
 mod managed;
 mod projects;
 mod repositories;
 
 pub use filter::{Filter, Query};
+use labels::Labels;
+pub use labels::{LabelNews, LabelsError};
 pub use managed::Cleared;
 use repositories::Repositories;
 
 pub struct Directory {
     known: Mutex<Workspaces>,
+    /// Locked before `known` if both are needed.
+    labels: Mutex<Labels>,
     registry: Registry,
     /// The folder in which Paseo makes workspaces itself.
     managed: PathBuf,
@@ -89,8 +94,11 @@ impl Directory {
         updates: Arc<Updates>,
     ) -> anyhow::Result<Self> {
         let registry = Registry::new(home);
+        let mut known = registry.load()?;
+        let labels = registry.load_labels(&mut known)?;
         Ok(Self {
-            known: Mutex::new(registry.load()?),
+            known: Mutex::new(known),
+            labels: Mutex::new(Labels::new(labels)),
             managed: home.join("workspaces"),
             registry,
             server_id,

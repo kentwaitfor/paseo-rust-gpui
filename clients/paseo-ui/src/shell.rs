@@ -27,6 +27,7 @@ use crate::startup::splash;
 use crate::storage::{Kept, Panels};
 use crate::swipe::{self, Step, Swipe};
 use crate::theme::{self, ActiveTheme, Preference};
+use crate::welcome::welcome;
 use crate::window_buttons::{self, WindowButtons};
 
 actions!(shell, [ToggleSidebar, FocusNext, FocusPrevious]);
@@ -70,7 +71,7 @@ pub struct Screen {
 
 /// The root of every window. The screens come into it.
 pub struct Shell {
-    started: bool,
+    stage: Stage,
     screen: Option<Screen>,
     workspaces: Option<AnyView>,
     /// None to ask the window.
@@ -90,6 +91,15 @@ pub struct Shell {
     edge: Edge,
     focus: FocusHandle,
     _subscriptions: [Subscription; 3],
+}
+
+/// How far the start got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Starting,
+    /// There is no daemon to show.
+    Welcome,
+    Started,
 }
 
 /// Somebody holds the edge of the sidebar.
@@ -114,7 +124,7 @@ impl Shell {
         // Paseo's app for tablets starts without the sidebar.
         let panels = Panels::read(&*Kept::of(cx), !MOBILE_APP);
         Self {
-            started: false,
+            stage: Stage::Starting,
             screen: None,
             workspaces: None,
             window_buttons: None,
@@ -160,8 +170,16 @@ impl Shell {
 
     /// Replaces the logo with the screens.
     pub fn start(&mut self, cx: &mut Context<Self>) {
-        self.started = true;
+        self.stage = Stage::Started;
         cx.notify();
+    }
+
+    /// Replaces the logo with the ways to connect, as long as there is no daemon to show.
+    pub fn welcome(&mut self, cx: &mut Context<Self>) {
+        if self.stage == Stage::Starting {
+            self.stage = Stage::Welcome;
+            cx.notify();
+        }
     }
 
     /// Fills the main area, in place of what was there.
@@ -706,9 +724,19 @@ impl Render for Shell {
             .text_size(theme.font_sizes.base);
         let window_buttons = drawn.then(|| window_buttons::draw(window, theme));
         let grips = has_grips.then(window_buttons::grips).into_iter().flatten();
-        if !self.started {
+        let front = match self.stage {
+            Stage::Starting => Some(splash(theme).into_any_element()),
+            Stage::Welcome => {
+                let bottom = viewport(window).safe_area.bottom;
+                Some(welcome(layout.sizing, bottom, window, cx).into_any_element())
+            }
+            Stage::Started => None,
+        };
+        if let Some(front) = front {
             return root
-                .child(splash(theme))
+                .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
+                .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
+                .child(front)
                 .children(window_buttons)
                 .children(grips)
                 .into_any_element();

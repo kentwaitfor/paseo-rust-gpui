@@ -1,12 +1,13 @@
 //! The daemon that the app connects to when it starts.
 
-use gpui::{App, WeakEntity};
+use gpui::{App, Entity, Window};
 use paseo_client::address::Address;
 use paseo_client::connection::State;
 use paseo_client::hello::{ClientId, Introduction};
 use paseo_network::{Client, News};
 use paseo_protocol::WSClientType;
 use paseo_ui::shell::Shell;
+use paseo_ui::storage::Storage;
 
 use crate::say;
 
@@ -29,10 +30,20 @@ fn address() -> Option<Address> {
     format!("ws://{place}/ws").parse().ok()
 }
 
-fn introduction() -> Introduction {
-    // Paseo keeps its id. This one can't store anything yet, so it is new at every start.
-    let id = format!("cid_{}", uuid::Uuid::new_v4().simple());
-    let id = ClientId::new(&id).expect("not empty");
+const CLIENT_ID: &str = "@paseo:client-id-v1";
+
+/// A daemon knows the app by it after a new start. As Paseo's, it is made once and then kept.
+fn client_id(storage: &dyn Storage) -> ClientId {
+    let kept = storage.read(CLIENT_ID).and_then(|id| ClientId::new(&id));
+    kept.unwrap_or_else(|| {
+        let id = format!("cid_{}", uuid::Uuid::new_v4().simple());
+        storage.write(CLIENT_ID, &id);
+        ClientId::new(&id).expect("not empty")
+    })
+}
+
+fn introduction(storage: &dyn Storage) -> Introduction {
+    let id = client_id(storage);
     let kind = if cfg!(target_os = "ios") {
         WSClientType::Mobile
     } else {
@@ -44,14 +55,30 @@ fn introduction() -> Introduction {
 }
 
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.
-pub(crate) fn connect(shell: WeakEntity<Shell>, cx: &App) {
+pub(crate) fn connect(
+    shell: &Entity<Shell>,
+    storage: &dyn Storage,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let Some(address) = address() else {
         say("There is no daemon to connect to.");
         return;
     };
-    let client = Client::start(address, introduction());
+    let client = Client::start(address, introduction(storage));
     let mut news = client.follow();
     client.came_to_front();
+    // A connection may have died unnoticed while nobody looked.
+    let returning = client.clone();
+    shell.update(cx, |_, cx| {
+        cx.observe_window_activation(window, move |_, window, _| {
+            if window.is_window_active() {
+                returning.came_to_front();
+            }
+        })
+        .detach();
+    });
+    let shell = shell.downgrade();
     cx.spawn(async move |cx| {
         while let Some(news) = news.recv().await {
             match news {
@@ -59,6 +86,10 @@ pub(crate) fn connect(shell: WeakEntity<Shell>, cx: &App) {
                     if state == State::Connected {
                         // There may be no window any more.
                         let _ = shell.update(cx, |shell, cx| shell.start(cx));
+                    }
+                    // It goes on trying, and leaves the welcome behind when it connects.
+                    if matches!(state, State::Disconnected { .. }) {
+                        let _ = shell.update(cx, |shell, cx| shell.welcome(cx));
                     }
                     let server = client.status().server;
                     let version = server.and_then(|server| server.version.clone());
@@ -73,4 +104,20 @@ pub(crate) fn connect(shell: WeakEntity<Shell>, cx: &App) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use paseo_ui::storage::Memory;
+
+    use super::*;
+
+    #[test]
+    fn the_id_stays_after_a_new_start() {
+        let storage = Memory::default();
+        let first = client_id(&storage);
+        assert_eq!(client_id(&storage), first);
+        storage.write(CLIENT_ID, " ");
+        assert_ne!(client_id(&storage), first);
+    }
 }

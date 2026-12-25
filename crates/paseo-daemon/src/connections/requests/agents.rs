@@ -62,6 +62,9 @@ pub async fn answer(
             let updated = keeping_requests::update(daemon, *request, outbox).await;
             updated.into()
         }
+        Request::AgentMetadataUpdateRequest(request) => {
+            keeping_requests::note(daemon, *request).await.into()
+        }
         Request::AgentDetachRequest(request) => {
             keeping_requests::detach(daemon, *request).await.into()
         }

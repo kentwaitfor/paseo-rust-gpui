@@ -15,6 +15,7 @@ mod guard;
 mod handshake;
 mod import_requests;
 mod keeping_requests;
+mod label_requests;
 mod lists;
 mod naming;
 mod order;
@@ -35,6 +36,7 @@ mod sessions;
 pub mod settings;
 mod subagent_requests;
 mod subscription_id;
+pub mod terminal_reports;
 mod terminal_streams;
 mod tool_requests;
 mod voice;
@@ -148,6 +150,10 @@ pub fn routes(daemon: Arc<Daemon>) -> Router {
         .route("/api/status", get(server_info::http_status))
         .route("/api/files/download", get(download))
         .route(agent_door::PATH, agent_door::route())
+        .route(
+            terminal_reports::PATH,
+            terminal_reports::route().fallback(web_app::serve),
+        )
         .fallback(web_app::serve)
         .layer(axum::middleware::from_fn_with_state(
             Arc::clone(&daemon),
