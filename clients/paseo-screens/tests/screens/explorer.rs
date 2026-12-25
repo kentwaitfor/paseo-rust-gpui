@@ -282,6 +282,43 @@ fn the_explorer_lists_files_and_opens_them_in_one_tab() {
 }
 
 #[test]
+fn files_are_kept_on_the_own_device() {
+    let mut app = beside(WIDE);
+    app.driver.click(&shell::EXPLORER_TOGGLE);
+    app.driver.click(&explorer_tab(ExplorerView::Files));
+    app.driver.wait(Duration::from_millis(500));
+    app.of_explorer();
+    let keep = |app: &mut App, row: &Name| {
+        app.driver.right_click(&pressed(row));
+        app.driver.click(&Name::of(row.as_str(), "download"));
+        // Nobody answers before the test waits.
+        app.asked.take()
+    };
+    assert_eq!(
+        keep(&mut app, &file::row(1)).last().map(String::as_str),
+        Some("download a.rs in /repo")
+    );
+    let status = app.label(&download::STATUS);
+    assert_eq!(status.as_deref(), Some("50% · 5 B/s · 1s"));
+    app.driver.wait(Duration::from_millis(500));
+    let status = app.label(&download::STATUS);
+    assert_eq!(status.as_deref(), Some("Download complete"));
+
+    app.asked.refuses.replace(Some("Not a file".into()));
+    app.show_checkout(in_git());
+    app.driver.click(&explorer_tab(ExplorerView::Changes));
+    app.show_checkout(changed_files());
+    let told = keep(&mut app, &changes::file(0));
+    assert_eq!(
+        told.last().map(String::as_str),
+        Some("download a.rs in /repo")
+    );
+    app.driver.wait(Duration::from_millis(500));
+    let status = app.label(&download::STATUS);
+    assert_eq!(status.as_deref(), Some("Not a file"));
+}
+
+#[test]
 fn a_tab_leads_to_its_file_in_the_explorer() {
     let mut app = with_files(&[json!({ "path": "src/a.rs" })]);
     let own = Subject::File("src/a.rs".into());

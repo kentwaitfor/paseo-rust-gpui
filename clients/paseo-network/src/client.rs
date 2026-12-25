@@ -53,7 +53,7 @@ const ROOM_AGAIN: Duration = Duration::from_millis(10);
 /// A connection to one daemon. Copies share it, and it closes when the last one is gone.
 #[derive(Clone)]
 pub struct Client {
-    address: Arc<Address>,
+    pub(crate) address: Arc<Address>,
     pub(crate) orders: UnboundedSender<Order>,
     status: watch::Receiver<Status>,
     directory: watch::Receiver<directory::Shown>,

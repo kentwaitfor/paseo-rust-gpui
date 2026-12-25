@@ -6,6 +6,7 @@ use paseo_ui::layout::Viewport;
 use paseo_ui::shell::{Explorer, ExplorerMoved, Shell};
 use paseo_workspaces::{Subject, Tabs, WantedFile, WorkspaceKey};
 
+use crate::download::download;
 use crate::explorer::{Around, ExplorerPane, From, Seen, Wanted};
 use crate::screens::Screens;
 
@@ -97,6 +98,7 @@ impl Screens {
                 }
                 self.show_soon(cx);
             }
+            (Wanted::Download(file), _) => download(file.clone(), &*self.daemon, cx),
             // As in Paseo, on a phone the explorer still covers it.
             (Wanted::Commit(sha), _) => {
                 if let Some(tabs) = self.open_tabs() {

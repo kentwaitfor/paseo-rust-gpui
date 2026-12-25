@@ -43,6 +43,7 @@ use paseo_screens::{
 use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
 use paseo_ui::device::{Device, PhoneApp};
+use paseo_ui::download;
 use paseo_ui::driver::Driver;
 use paseo_ui::find_bar::Names;
 use paseo_ui::names::{self as shell, Name};
@@ -765,6 +766,18 @@ impl Daemon for Asked {
             other => self.note(format!("{other:?}")),
         }
         self.answer(true)
+    }
+
+    fn download(
+        &self,
+        file: ReadFile,
+        mut hear: Hear<download::Progress>,
+        cx: &mut gpui::App,
+    ) -> Task<Result<(), String>> {
+        self.note(format!("download {} in {}", file.path, file.workspace));
+        let half = download::Progress::new(5, 10, Duration::from_secs(1));
+        hear(half.expect("something to come"), cx);
+        self.answer_later((), cx)
     }
 
     fn folders(

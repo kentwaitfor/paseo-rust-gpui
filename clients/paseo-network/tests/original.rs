@@ -374,6 +374,19 @@ async fn files_come_as_they_are() {
     let too_large = client.read_file(small).await.unwrap_err();
     assert_eq!(too_large.to_string(), "File is too large to display");
 
+    let wanted = ReadFile::new(root, "src/data.bin");
+    let announced = client.announce(&wanted).await.unwrap();
+    assert_eq!(announced.name.as_deref(), Some("data.bin"));
+    let mut download = announced.fetch().await.unwrap();
+    assert_eq!(download.size(), Some(bytes.len() as u64));
+    let mut kept = vec![];
+    while let Some(piece) = download.next().await.unwrap() {
+        kept.extend(piece);
+    }
+    assert!(kept == bytes);
+    let missing = client.announce(&ReadFile::new(root, "gone")).await;
+    assert!(missing.is_err());
+
     let text = client.read_file(ReadFile::new(root, "a.txt")).await;
     let Read::File(text) = text.unwrap() else {
         panic!("a file that nobody has yet");

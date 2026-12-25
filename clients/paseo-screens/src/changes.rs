@@ -4,6 +4,7 @@ use gpui::prelude::*;
 use gpui::{App, Context, Entity, EventEmitter, Subscription, Window};
 use paseo_changes::Comparison;
 use paseo_changes_view::{BranchEvent, Panel, PanelEvent, Preferences, Shows};
+use paseo_client::files::ReadFile;
 use paseo_client::files::folders::{Change, NotChanged};
 use paseo_content::diff::Arrangement;
 use paseo_ui::content::Choices;
@@ -127,6 +128,7 @@ impl ChangesPane {
             FileAction::Open,
             FileAction::CopyPath,
             FileAction::CopyRelativePath,
+            FileAction::Download,
         ];
         if can.duplicate_files {
             offers.push(FileAction::Duplicate);
@@ -258,6 +260,10 @@ impl ChangesPane {
             FileAction::CopyRelativePath => {
                 let own = place.in_workspace(path);
                 copy(own.as_deref().unwrap_or(path), "Relative path", cx);
+            }
+            FileAction::Download => {
+                let file = ReadFile::new(place.root(), path);
+                cx.emit(Wanted::Download(file));
             }
             FileAction::Duplicate => {
                 let folders = (self.folders)(place.root(), cx);

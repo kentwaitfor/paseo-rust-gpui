@@ -34,6 +34,29 @@ impl Address {
         self.0.host_str().unwrap_or_default()
     }
 
+    /// Where the same daemon hands out the file that a token stands for.
+    #[must_use]
+    pub fn download(&self, token: &str) -> String {
+        let scheme = if self.is_secure() { "https" } else { "http" };
+        let mut url = Url::parse(&format!("{scheme}://{}", self.authority()))
+            .expect("a host and a port that were in an address");
+        url.set_path("/api/files/download");
+        url.query_pairs_mut().append_pair("token", token);
+        url.into()
+    }
+
+    fn is_secure(&self) -> bool {
+        self.0.scheme() == "wss"
+    }
+
+    /// The host and the port, without a name or a password.
+    fn authority(&self) -> &str {
+        let authority = self.0.authority();
+        authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host)
+    }
+
     /// Whether what is sent there never leaves this machine.
     pub fn is_local(&self) -> bool {
         match self.0.host() {
@@ -79,6 +102,27 @@ mod tests {
             ("ws://[fd00::2]:6767/ws", "[fd00::2]"),
         ] {
             assert_eq!(address.parse::<Address>().unwrap().host(), host);
+        }
+    }
+
+    #[test]
+    fn a_daemon_hands_out_files_where_it_listens() {
+        for (address, download) in [
+            (
+                "ws://localhost:6869/ws",
+                "http://localhost:6869/api/files/download?token=a%26b",
+            ),
+            (
+                "wss://me:secret@example.com/paseo/ws?x=1",
+                "https://example.com/api/files/download?token=a%26b",
+            ),
+            (
+                "ws://[::1]:6869/ws",
+                "http://[::1]:6869/api/files/download?token=a%26b",
+            ),
+        ] {
+            let parsed: Address = address.parse().unwrap();
+            assert_eq!(parsed.download("a&b"), download);
         }
     }
 

@@ -4,11 +4,15 @@ use std::time::Duration;
 
 use js_sys::{ArrayBuffer, Function, Promise, Reflect, Uint8Array};
 use paseo_client::address::Address;
+use paseo_client::files::download::NotDownloaded;
 use paseo_client::frames::Frame;
 use paseo_client::hello::Password;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{BinaryType, CloseEvent, MessageEvent, WebSocket};
+use web_sys::{
+    BinaryType, CloseEvent, MessageEvent, RequestCredentials, RequestInit, RequestRedirect,
+    Response, WebSocket,
+};
 
 use crate::network::{Network, Report, Reports, Socket, code_to_send, subprotocol};
 
@@ -133,4 +137,45 @@ impl Drop for Listening {
         // Closing a closed socket does nothing.
         let _ = self.socket.close();
     }
+}
+
+/// A file over HTTP.
+pub(crate) struct Body {
+    size: u64,
+    all: Option<Vec<u8>>,
+}
+
+impl Body {
+    /// Sends the page's cookies, as for the WebSocket, so that a proxy lets it through. It follows no
+    /// redirects. They would lead to the page of a proxy, and not to the file.
+    pub(crate) async fn fetch(address: &str) -> Result<Self, NotDownloaded> {
+        let how = RequestInit::new();
+        how.set_credentials(RequestCredentials::Include);
+        how.set_redirect(RequestRedirect::Error);
+        let window = web_sys::window().ok_or(NotDownloaded::Lost)?;
+        let answer = finish(window.fetch_with_str_and_init(address, &how)).await?;
+        let answer: Response = answer.dyn_into().map_err(|_| NotDownloaded::Lost)?;
+        if !answer.ok() {
+            return Err(NotDownloaded::Status(answer.status()));
+        }
+        let bytes = finish(answer.array_buffer().map_err(|_| NotDownloaded::Lost)?).await?;
+        let all = Uint8Array::new(&bytes).to_vec();
+        Ok(Self {
+            size: all.len() as u64,
+            all: Some(all),
+        })
+    }
+
+    pub(crate) fn size(&self) -> Option<u64> {
+        Some(self.size)
+    }
+
+    pub(crate) async fn next(&mut self) -> Result<Option<Vec<u8>>, NotDownloaded> {
+        Ok(self.all.take())
+    }
+}
+
+async fn finish(promise: Promise) -> Result<JsValue, NotDownloaded> {
+    let done = JsFuture::from(promise).await;
+    done.map_err(|_| NotDownloaded::Lost)
 }
