@@ -16,7 +16,7 @@ use paseo_client::upload::File;
 use paseo_client::{Failure, directory, terminals};
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentRewindMode,
+    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentProfile, AgentRewindMode,
     ListCommandsResponsePayloadCommandsItem, QueuedProviderSwitch, SessionInboundMessage,
     SubscribeTerminalRequest, SubscribeTerminalResponsePayload, TerminalDefaultColors,
     TerminalStreamExitPayload, UploadedFileAttachment,
@@ -177,6 +177,12 @@ pub trait Daemon: AddsProjects {
     fn retry_queue(&self, agent: &str);
     /// Gives a file to the daemon, which tells where it keeps it.
     fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>>;
+    /// One that no profile has yet.
+    fn new_profile_id(&self) -> String;
+    /// Keeps one more agent profile. False if the daemon has not told its settings yet.
+    fn add_profile(&self, profile: AgentProfile) -> Answer<bool>;
+    /// Forgets an agent profile. False if there is none with this ID.
+    fn remove_profile(&self, id: &str) -> Answer<bool>;
 }
 
 /// Gets what comes later.
@@ -209,6 +215,8 @@ pub struct Told {
     pub switches_providers: bool,
     /// Whether it lists the prompts of a chat, for the outline beside it.
     pub lists_prompts: bool,
+    /// Whether it keeps agent profiles, and an agent can go on with one.
+    pub keeps_profiles: bool,
     /// Whether it can add a workspace to a project without Git, and to none.
     pub adds_workspaces: bool,
     pub adds_loose_workspaces: bool,

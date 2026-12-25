@@ -40,6 +40,7 @@ use crate::adding::Projects;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
+use crate::profiles::Profiles;
 use crate::subagents::Subagents;
 use crate::terminal::TerminalPane;
 use crate::terminals::{Making, copy_id};
@@ -87,6 +88,7 @@ pub struct Screens {
     pub(crate) subagents: Subagents,
     /// What they are called, by the same folders.
     pub(crate) labels: BTreeMap<String, Arc<HashMap<String, Provider>>>,
+    pub(crate) profiles: Profiles,
     attention: Attention,
     pub(crate) projects: Projects,
     window: AnyWindowHandle,
@@ -172,6 +174,7 @@ impl Screens {
                 providers: BTreeMap::new(),
                 subagents,
                 labels: BTreeMap::new(),
+                profiles: Profiles::default(),
                 attention: Attention::default(),
                 projects: Projects::default(),
                 list,

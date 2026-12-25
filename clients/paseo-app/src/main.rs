@@ -7,6 +7,7 @@ mod host_config;
 mod host_lifecycle;
 mod hosts;
 mod motion;
+mod profiles;
 mod project_config;
 mod settings;
 mod setup;

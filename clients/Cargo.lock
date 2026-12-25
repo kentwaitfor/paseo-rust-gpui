@@ -3988,6 +3988,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-ui-kit",
  "paseo-client",
+ "paseo-composer",
  "paseo-diagnostics",
  "paseo-help-view",
  "paseo-hosts",
