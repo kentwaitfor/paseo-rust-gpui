@@ -2,6 +2,7 @@
 
 mod daemon;
 mod hosts;
+mod profiles;
 mod settings;
 mod storage;
 

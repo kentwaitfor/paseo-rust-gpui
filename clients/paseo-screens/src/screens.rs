@@ -26,15 +26,22 @@ use paseo_workspaces_view::{HeaderView, ListEvent, ListView, SwitcherView, TabsE
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
+use crate::profiles::Profiles;
 use crate::{last, names, waiting};
 
 type Clock = Rc<dyn Fn(&App) -> Zoned>;
+
+/// Shows the open workspace, if `header` is there. Its tabs are right below that.
+fn put(shell: &mut Shell, header: Option<AnyView>, body: AnyView, cx: &mut Context<Shell>) {
+    shell.show_tabs(header.is_some(), cx);
+    shell.show(Screen { header, body }, cx);
+}
 
 /// It draws what is below the header of the open workspace.
 pub struct Screens {
     pub(crate) daemon: Rc<dyn Daemon>,
     clock: Clock,
-    shell: WeakEntity<Shell>,
+    pub(crate) shell: WeakEntity<Shell>,
     pub(crate) told: Told,
     pub(crate) loaded: chats::Shown,
     activities: Activities,
@@ -50,6 +57,7 @@ pub struct Screens {
     pub(crate) providers: BTreeMap<String, Catalog>,
     /// What they are called, by the same folders.
     pub(crate) labels: BTreeMap<String, Arc<HashMap<String, Provider>>>,
+    pub(crate) profiles: Profiles,
     attention: Attention,
     list: Entity<ListView>,
     header: Entity<HeaderView>,
@@ -104,6 +112,7 @@ impl Screens {
                 boxes: Boxes::new(&*storage(cx)),
                 providers: BTreeMap::new(),
                 labels: BTreeMap::new(),
+                profiles: Profiles::default(),
                 attention: Attention::default(),
                 list,
                 header: cx.new(|_| HeaderView::new(switcher.clone())),
@@ -123,8 +132,7 @@ impl Screens {
         let (list, header) = (own.list.clone(), own.header.clone());
         let header = own.selected.is_some().then(|| header.into());
         shell.list_workspaces(list.into(), cx);
-        let body = screens.clone().into();
-        shell.show(Screen { header, body }, cx);
+        put(shell, header, screens.clone().into(), cx);
         screens
     }
 
@@ -430,9 +438,10 @@ impl Screens {
 
     fn show_in_shell(&self, header: Option<AnyView>, cx: &mut Context<Self>) {
         let body = cx.entity().into();
+        // Without the shell there is nothing left to show it in.
         let _ = self
             .shell
-            .update(cx, |shell, cx| shell.show(Screen { header, body }, cx));
+            .update(cx, |shell, cx| put(shell, header, body, cx));
     }
 
     fn body(&self, window: &Window, cx: &Context<Self>) -> AnyElement {

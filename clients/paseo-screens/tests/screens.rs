@@ -15,10 +15,11 @@ use paseo_client::directory::{
     Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
 };
 use paseo_client::prompts::{Switch, When};
+use paseo_client::providers::Catalog;
 use paseo_client::questions::Failure;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_composer_view::names as composer;
-use paseo_protocol::{ActiveTurnBehavior, AgentPermissionResponse};
+use paseo_protocol::{ActiveTurnBehavior, AgentPermissionResponse, AgentProfile};
 use paseo_screens::{
     Answer, Available, Daemon, Delivery, Screens, Setup, Switched, Told, Withdrawn, names,
 };
@@ -43,6 +44,8 @@ struct Asked {
     notes: RefCell<Vec<String>>,
     folders: RefCell<Vec<Option<String>>>,
     is_broken: Cell<bool>,
+    /// What the last new profile is made of.
+    profile: RefCell<Option<AgentProfile>>,
 }
 
 impl Asked {
@@ -166,6 +169,21 @@ impl Daemon for Asked {
     fn retry_queue(&self, agent: &str) {
         self.note(format!("retry the queue of {agent}"));
     }
+
+    fn new_profile_id(&self) -> String {
+        "new".into()
+    }
+
+    fn add_profile(&self, profile: AgentProfile) -> Answer<bool> {
+        self.note(format!("add profile {}", profile.id));
+        self.profile.replace(Some(profile));
+        self.answer(true)
+    }
+
+    fn remove_profile(&self, id: &str) -> Answer<bool> {
+        self.note(format!("remove profile {id}"));
+        self.answer(true)
+    }
 }
 
 struct App {
@@ -203,6 +221,7 @@ impl App {
             has_times: true,
             has_queue: true,
             switches_providers: true,
+            keeps_profiles: true,
             directory: directory(agents),
             ..Told::default()
         });
@@ -682,4 +701,113 @@ fn a_message_from_the_queue_brings_its_provider_back() {
     app.driver.wait(Duration::from_millis(16));
     assert_eq!(app.written(), "waited");
     assert!(app.is_there(&composer::SWITCH));
+}
+
+impl App {
+    /// Opens a chat with an agent whose daemon has these profiles.
+    fn with_profiles(profiles: Value) -> Self {
+        let mut app = Self::open_chat(Turn::default());
+        let provider = |id: &str, model: &str| {
+            from(json!({
+                "provider": id, "status": "ready", "label": id,
+                "models": [{ "provider": id, "id": model, "label": model }],
+                "modes": [{ "id": "plan", "label": "Plan" }],
+            }))
+        };
+        let all: Catalog = vec![provider("mock", "small"), provider("other", "large")].into();
+        let screens = app.screens.clone();
+        app.driver.update(|window, cx| {
+            screens.update(cx, |own, cx| {
+                own.follow_providers("/", all.clone(), window, cx);
+                own.follow_host_providers(all, window, cx);
+                own.follow_profiles(Some(from(profiles)), window, cx);
+            });
+        });
+        app
+    }
+
+    fn pick_profile(&mut self, id: &str) {
+        self.driver.click(&composer::MODEL);
+        self.driver.click(&composer::RAIL_PROFILES);
+        self.driver.click(&composer::profile(id));
+        self.driver.wait(Duration::from_millis(16));
+    }
+
+    /// Makes a profile from the model of the agent's own provider.
+    fn create_profile(&mut self) {
+        self.driver.click(&composer::MODEL);
+        let row = composer::model("mock", "small");
+        self.driver.hover(&row);
+        let create = composer::model_profile("model-create-profile", "mock", "small");
+        self.driver.click(&create);
+        self.driver.wait(Duration::from_millis(16));
+    }
+}
+
+fn two_profiles() -> Value {
+    json!([
+        { "id": "own", "name": "Own", "provider": "mock", "model": "small", "modeId": "plan" },
+        { "id": "far", "name": "Far", "provider": "other", "model": "large" },
+    ])
+}
+
+#[test]
+fn a_profile_of_the_same_provider_counts_at_once() {
+    let mut app = App::with_profiles(two_profiles());
+    app.pick_profile("own");
+    let chosen = r#"choose Several([Model("small"), Mode("plan")]) for a"#;
+    assert_eq!(app.asked.take(), [chosen]);
+    assert!(!app.is_there(&composer::SWITCH));
+}
+
+#[test]
+fn a_profile_of_another_provider_goes_with_the_next_message() {
+    let mut app = App::with_profiles(two_profiles());
+    app.pick_profile("far");
+    assert_eq!(app.asked.take(), ["options of other"]);
+    assert!(app.is_there(&composer::SWITCH));
+    assert_eq!(app.model(), "Select model (large)");
+}
+
+#[test]
+fn a_new_profile_can_be_taken_back() {
+    let mut app = App::with_profiles(json!([]));
+    app.create_profile();
+    let asked = app.asked.take();
+    assert_eq!(asked.last().unwrap(), "add profile new");
+    let made = app.asked.profile.take().unwrap();
+    assert_eq!(
+        (&*made.name, made.mode_id.as_deref()),
+        ("small", Some("plan"))
+    );
+    let saved = app.driver.find(&names::PROFILE_SAVED).unwrap();
+    assert!(saved.top() > px(72.), "it leaves the tabs free");
+    app.driver.click(&names::PROFILE_UNDO);
+    assert_eq!(app.asked.take(), ["remove profile new"]);
+    app.driver.wait(Duration::from_secs(1));
+    assert!(!app.is_there(&names::PROFILE_SAVED));
+}
+
+#[test]
+fn a_profile_that_is_not_kept_shows_why() {
+    let mut app = App::with_profiles(json!([]));
+    app.asked.is_broken.set(true);
+    app.create_profile();
+    assert!(!app.is_there(&names::PROFILE_SAVED));
+    assert!(app.is_there(&paseo_ui::toast::TOAST));
+}
+
+#[test]
+fn a_daemon_that_keeps_no_profiles_offers_none() {
+    let mut app = App::with_profiles(two_profiles());
+    app.follow(Told {
+        host: Some("host".into()),
+        is_connected: true,
+        switches_providers: true,
+        directory: directory(vec![agent("a", "one", &json!({}))]),
+        ..Told::default()
+    });
+    app.driver.click(&composer::MODEL);
+    assert!(app.is_there(&composer::provider("other")));
+    assert!(!app.is_there(&composer::RAIL_PROFILES));
 }

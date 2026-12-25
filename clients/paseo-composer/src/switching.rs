@@ -8,13 +8,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use paseo_client::directory::Choice;
 use paseo_client::prompts::Switch;
 use paseo_protocol::{
-    AgentOptionControl, AgentSnapshotPayload, ListProviderFeaturesRequestMessageDraftConfig,
-    ProviderSnapshotEntry, QueuedProviderSwitch,
+    AgentOptionControl, AgentProfile, AgentSnapshotPayload,
+    ListProviderFeaturesRequestMessageDraftConfig, ProviderSnapshotEntry, QueuedProviderSwitch,
 };
 use serde_json::Value;
 
 use crate::controls::models::{selectable, usual};
 use crate::controls::{Chosen, Runs};
+use crate::profiles;
 
 /// How the user wants a provider to work. The daemon says which options it has then.
 pub type Setup = ListProviderFeaturesRequestMessageDraftConfig;
@@ -127,6 +128,28 @@ impl Staged {
         }
     }
 
+    /// All of it is chosen.
+    pub(crate) fn with(
+        provider: &str,
+        model: Option<String>,
+        mode: Option<String>,
+        thinking: Option<String>,
+        options: Vec<(String, Value)>,
+    ) -> Self {
+        Self {
+            number: 0,
+            revision: 0,
+            provider: provider.into(),
+            model,
+            mode,
+            thinking,
+            options: Options {
+                seed: options.into_iter().collect(),
+                ..Options::default()
+            },
+        }
+    }
+
     pub(crate) fn runs(&self) -> Runs<'_> {
         Runs {
             chosen_model: self.model.as_deref(),
@@ -164,6 +187,11 @@ impl Staged {
             Choice::Model(id) => (&mut self.model, id),
             Choice::Mode(id) => (&mut self.mode, id),
             Choice::Thinking(id) => (&mut self.thinking, id),
+            Choice::Several(all) => {
+                // Each of them counts, also after one that changed something.
+                let changed = all.into_iter().map(|one| self.change(one));
+                return changed.fold(false, |has_changed, one| has_changed | one);
+            }
         };
         *place = Some(id);
         true
@@ -239,18 +267,30 @@ impl Switching {
     pub fn take_back(&mut self, switch: &QueuedProviderSwitch) {
         let text = |id: &Option<Option<String>>| id.clone().flatten();
         let options = switch.provider_options.clone();
-        self.stage(Staged {
-            number: 0,
-            revision: 0,
-            provider: switch.provider.clone(),
-            model: text(&switch.model),
-            mode: text(&switch.mode_id),
-            thinking: text(&switch.thinking_option_id),
-            options: Options {
-                seed: options.into_iter().flatten().collect(),
-                ..Options::default()
-            },
-        });
+        self.stage(Staged::with(
+            &switch.provider,
+            text(&switch.model),
+            text(&switch.mode_id),
+            text(&switch.thinking_option_id),
+            options.into_iter().flatten().collect(),
+        ));
+    }
+
+    /// Takes a profile. As with [`Self::pick`], one of the agent's own provider counts at once, with
+    /// the choice that comes back. That is missing as long as the modes are not known.
+    pub fn pick_profile(
+        &mut self,
+        agent: &AgentSnapshotPayload,
+        providers: Option<&[ProviderSnapshotEntry]>,
+        profile: &AgentProfile,
+    ) -> Option<Choice> {
+        let provider = find(providers, profile.provider.trim());
+        if profile.provider.trim() == agent.provider && self.on_way == 0 {
+            self.staged = None;
+            return profiles::choices(profile, provider);
+        }
+        self.stage(profiles::staged(profile, provider));
+        None
     }
 
     /// Changes how the staged provider is to work.
@@ -648,5 +688,46 @@ mod tests {
         own.arrived();
         own.cancel();
         assert_eq!(says(&own, false), None);
+    }
+
+    #[test]
+    fn a_profile_of_another_provider_is_staged_as_it_is() {
+        let profile = |more: Value| {
+            let mut kept = json!({ "id": "p", "name": "Mine", "provider": "other" });
+            let more = more.as_object().unwrap().clone();
+            kept.as_object_mut().unwrap().extend(more);
+            serde_json::from_value::<AgentProfile>(kept).unwrap()
+        };
+        let staged = |more: Value| {
+            let mut own = Switching::default();
+            let choice = own.pick_profile(&agent("own"), Some(&providers()), &profile(more));
+            assert_eq!(choice, None);
+            sent(&own).switch
+        };
+        let full = staged(json!({
+            "model": "y", "modeId": "plan", "thinkingOptionId": "high", "options": { "fast": true },
+        }));
+        let chosen = [&full.model, &full.mode, &full.thinking].map(Option::as_deref);
+        assert_eq!(chosen, [Some("y"), Some("plan"), Some("high")]);
+        assert_eq!(full.options, Some(vec![("fast".into(), json!(true))]));
+        // As in Paseo, nothing usual takes the place of what it leaves open, but for the mode.
+        let open = staged(json!({ "modeId": "gone" }));
+        let chosen = [&open.model, &open.mode, &open.thinking].map(Option::as_deref);
+        assert_eq!(chosen, [Some(""), Some("build"), Some("")]);
+    }
+
+    #[test]
+    fn a_profile_of_the_own_provider_counts_at_once() {
+        let own_modes = json!([{
+            "provider": "own", "status": "ready", "modes": [{ "id": "ask", "label": "Ask" }],
+        }]);
+        let known: Vec<ProviderSnapshotEntry> = serde_json::from_value(own_modes).unwrap();
+        let profile = json!({ "id": "p", "name": "Mine", "provider": "own", "modeId": "ask" });
+        let profile: AgentProfile = serde_json::from_value(profile).unwrap();
+        let mut own = staged("x");
+        let choice = own.pick_profile(&agent("own"), Some(&known), &profile);
+        let ask = Choice::Mode("ask".into());
+        assert_eq!(choice, Some(Choice::Several(vec![ask])));
+        assert_eq!(own.next(&agent("own")), None);
     }
 }

@@ -25,7 +25,7 @@ use paseo_hosts_view::names::ADD_HOST;
 use paseo_hosts_view::{AddHost, Connect};
 use paseo_network::{Client, Delivered, News, Queue, Shows, Status, Viewer};
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
+    ActiveTurnBehavior, AgentPermissionResponse, AgentProfile, ClearAgentAttentionMessage,
     ClearAgentAttentionMessageAgentId, SessionInboundMessage, WSClientType,
 };
 use paseo_screens::{
@@ -36,7 +36,7 @@ use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 
 use crate::hosts::Hosts;
-use crate::say;
+use crate::{profiles, say};
 
 /// A page connects to the daemon that it came from.
 #[cfg(target_family = "wasm")]
@@ -336,6 +336,18 @@ impl Daemon for Shared {
             queue.retry();
         }
     }
+
+    fn new_profile_id(&self) -> String {
+        profiles::new_id()
+    }
+
+    fn add_profile(&self, profile: AgentProfile) -> Answer<bool> {
+        profiles::add(&self.client, profile)
+    }
+
+    fn remove_profile(&self, id: &str) -> Answer<bool> {
+        profiles::remove(&self.client, id)
+    }
 }
 
 /// The time zone is asked for each time, because people travel.
@@ -353,6 +365,7 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
         has_times: can("workspaceSortTimes"),
         has_queue: can("agentMessageQueue"),
         switches_providers: can("providerSwitching"),
+        keeps_profiles: can("agentProfiles") && can("agentConfigApply"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
         directory,
@@ -366,7 +379,7 @@ fn show_screens(
     client: &Client,
     window: &mut Window,
     cx: &mut App,
-) -> [Task<()>; 3] {
+) -> [Task<()>; 5] {
     let connected = Rc::new(Connected {
         client: client.clone(),
         viewer: client.viewer(),
@@ -409,13 +422,16 @@ fn show_screens(
         }
     });
 
+    let kept = profiles::follow(client, &screens, window, cx);
+    let providers = profiles::follow_providers(client, &screens, window, cx);
+
     let mut chats = client.chats();
     let chats = window.spawn(cx, async move |cx| {
         while let Some(shown) = chats.changed().await {
             let _ = screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
         }
     });
-    [directories, states, chats]
+    [directories, states, kept, providers, chats]
 }
 
 /// A daemon that the app is connected to, or tries to reach.
@@ -450,7 +466,7 @@ pub(crate) struct Daemons {
     last: Option<ServerId>,
     links: BTreeMap<LinkId, Link>,
     next: LinkId,
-    shown: Option<(LinkId, [Task<()>; 3])>,
+    shown: Option<(LinkId, [Task<()>; 5])>,
 }
 
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.

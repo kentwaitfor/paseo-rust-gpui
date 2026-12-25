@@ -8,6 +8,7 @@ mod boxes;
 mod daemon;
 mod last;
 pub mod names;
+mod profiles;
 mod screens;
 mod waiting;
 

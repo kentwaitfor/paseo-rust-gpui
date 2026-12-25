@@ -24,7 +24,7 @@ use paseo_ui::shortcut::{Keyboard, Shortcut};
 use paseo_ui::text_field::{Help, Kind, TextField, TextFieldEvent};
 use paseo_ui::theme::ActiveTheme;
 
-use crate::controls::{Row, RowEvent, is_toggle};
+use crate::controls::{ProfileAct, Row, RowEvent, is_toggle};
 use crate::sizes::{Sizes, is_compact, is_narrow};
 use crate::waiting::{self, Tell};
 use crate::{disc, meter, names, quiet};
@@ -79,6 +79,8 @@ pub enum BoxEvent {
     },
     /// Something else for the agent, such as another mode.
     Choose(Choice),
+    /// Something with the agent profiles of the daemon.
+    Profile(ProfileAct),
     /// Stay with the provider that the agent has.
     CancelSwitch,
     /// Look again whether a provider works. [`MessageBox::retried`] ends it.
@@ -264,6 +266,7 @@ impl MessageBox {
                 model: model.clone(),
             }),
             RowEvent::Choose(choice) => cx.emit(BoxEvent::Choose(choice.clone())),
+            RowEvent::Profile(act) => cx.emit(BoxEvent::Profile(act.clone())),
             RowEvent::Retry(provider) => cx.emit(BoxEvent::RetryProvider(provider.clone())),
             // On a phone, this would only bring the keyboard back.
             RowEvent::Done if Pointer::of(cx).is_finger() => {}

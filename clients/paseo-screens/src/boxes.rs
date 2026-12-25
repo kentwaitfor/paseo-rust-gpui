@@ -64,6 +64,10 @@ impl Boxes {
     pub(crate) fn keep(&mut self, agents: &BTreeSet<String>) {
         self.all.retain(|agent, _| agents.contains(agent));
     }
+
+    pub(crate) fn switching(&mut self, agent: &str) -> &mut Switching {
+        self.switching.entry(agent.to_owned()).or_default()
+    }
 }
 
 /// What agents are called in the messages that wait.
@@ -110,7 +114,7 @@ impl Screens {
     }
 
     /// Shows what is new in the box, if it is to see.
-    fn refresh_box(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_box(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.shown_agent().filter(|shown| shown == agent);
         let loaded = shown.and_then(|agent| self.loaded.get(&agent)?.open.clone());
         if let Some(chat) = loaded {
@@ -192,11 +196,11 @@ impl Screens {
         let agent = &self.agent(id)?.said;
         let providers = self.providers_of(id);
         if let Some(staged) = self.switching(id).and_then(|own| own.staged(agent)) {
-            return Some(Controls::staged(staged, providers));
+            return Some(self.with_profiles(Controls::staged(staged, providers)));
         }
         let agent = self.told.directory.wanted.of(agent);
         let can_switch = self.told.switches_providers;
-        Some(Controls::of(&agent, providers, can_switch))
+        Some(self.with_profiles(Controls::of(&agent, providers, can_switch)))
     }
 
     fn box_feed(&self, id: &str, chat: &OpenChat) -> Feed {
@@ -396,6 +400,7 @@ impl Screens {
                 );
             }
             BoxEvent::RetryQueue => self.daemon.retry_queue(agent),
+            BoxEvent::Profile(act) => self.hear_profile(agent, act, window, cx),
         }
     }
 
@@ -425,7 +430,7 @@ impl Screens {
         self.refresh_box(agent, window, cx);
     }
 
-    fn choose(&self, agent: &str, choice: Choice, window: &Window, cx: &Context<Self>) {
+    pub(crate) fn choose(&self, agent: &str, choice: Choice, window: &Window, cx: &Context<Self>) {
         let answer = self.daemon.choose(agent, choice);
         self.answer(agent, answer, window, cx, |own, result, _, _, cx| {
             match result {

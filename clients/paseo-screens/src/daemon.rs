@@ -6,7 +6,9 @@ use paseo_client::directory::{Choice, Notice};
 use paseo_client::prompts::{Switch, When};
 use paseo_client::{Failure, directory};
 use paseo_composer::{Available, Setup};
-use paseo_protocol::{ActiveTurnBehavior, AgentPermissionResponse, QueuedProviderSwitch};
+use paseo_protocol::{
+    ActiveTurnBehavior, AgentPermissionResponse, AgentProfile, QueuedProviderSwitch,
+};
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Failure>>>>;
@@ -81,6 +83,12 @@ pub trait Daemon {
     fn options(&self, setup: Setup) -> Answer<Available>;
     /// Tries again to load the messages that wait.
     fn retry_queue(&self, agent: &str);
+    /// One that no profile has yet.
+    fn new_profile_id(&self) -> String;
+    /// Keeps one more agent profile. False if the daemon has not told its settings yet.
+    fn add_profile(&self, profile: AgentProfile) -> Answer<bool>;
+    /// Forgets an agent profile. False if there is none with this ID.
+    fn remove_profile(&self, id: &str) -> Answer<bool>;
 }
 
 /// All that is known of a daemon, but for the chats.
@@ -96,6 +104,8 @@ pub struct Told {
     pub has_queue: bool,
     /// Whether an agent can go on with another provider.
     pub switches_providers: bool,
+    /// Whether it keeps agent profiles, and an agent can go on with one.
+    pub keeps_profiles: bool,
     /// Whether it can add a workspace to a project without Git, and to none.
     pub adds_workspaces: bool,
     pub adds_loose_workspaces: bool,

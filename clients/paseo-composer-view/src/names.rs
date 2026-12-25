@@ -17,6 +17,12 @@ pub const MODEL_LIST: Name = Name::new("model-picker");
 pub const MODEL_SEARCH: Name = Name::new("model-search-input");
 pub const MODEL_RAIL: Name = Name::new("model-picker-rail");
 pub const MODEL_ROWS: Name = Name::new("model-picker-model-list");
+pub const RAIL_PROFILES: Name = Name::new("model-picker-rail-profiles");
+pub const EDIT_PROFILES: Name = Name::new("model-profiles-edit");
+pub const CREATE_PROFILE: Name = Name::new("model-profiles-empty");
+pub const PROFILES_CARD: Name = Name::new("agent-controls-profiles-card");
+pub const PROFILES_HEADER: Name = Name::new("agent-controls-profiles");
+pub const PROFILES_LIST: Name = Name::new("agent-controls-profiles-list");
 pub const NO_MODELS_FOUND: Name = Name::new("model-search-empty");
 pub const SHEET: Name = Name::new("agent-controls-model-sheet");
 pub const GATHERED: Name = Name::new("agent-features-sheet");
@@ -71,6 +77,15 @@ pub fn model(provider: &str, id: &str) -> Name {
 
 pub fn model_fold(provider: &str) -> Name {
     Name::of("model-fold", provider)
+}
+
+pub fn profile(id: &str) -> Name {
+    Name::of("model-profile-row", id)
+}
+
+/// A button of a model for its profiles.
+pub fn model_profile(kind: &str, provider: &str, id: &str) -> Name {
+    Name::of(kind, format!("{provider}-{id}"))
 }
 
 pub fn waiting(id: &str) -> Name {

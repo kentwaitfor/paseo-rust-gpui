@@ -3,7 +3,10 @@
 
 mod button;
 mod gathered;
+mod look;
 mod models;
+mod profiles;
+mod rows;
 mod sheet;
 
 use std::collections::BTreeMap;
@@ -33,6 +36,7 @@ use self::button::{Button, mode_icon, option_icon, tooltip};
 use self::gathered::Gathered;
 pub(crate) use self::models::is_toggle;
 use self::models::{ModelList, size_for};
+pub use self::profiles::ProfileAct;
 use self::sheet::Sheet;
 use crate::names;
 use crate::sizes::Sizes;
@@ -50,6 +54,7 @@ pub(crate) enum RowEvent {
         model: String,
     },
     Choose(Choice),
+    Profile(ProfileAct),
     /// Look again whether this provider works.
     Retry(String),
     /// The user is done here, and goes on writing.
