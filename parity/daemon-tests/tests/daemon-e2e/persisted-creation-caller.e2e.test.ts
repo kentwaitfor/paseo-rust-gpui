@@ -1,6 +1,6 @@
 // After Paseo 0.22.4, packages/server/src/server/daemon-e2e/persisted-creation-caller.e2e.test.ts.
 // The setup was changed, and Paseo's look into the daemon for an open agent became a look at the agent's status.
-// Agents that create others belong to phase 2 of the port, as the titles say.
+// Agents that create others belong to phase 2 of the port.
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,7 +16,7 @@ async function isOpen({ client }: DaemonTestContext, agentId: string): Promise<b
 }
 
 test.each(["agent", "workspace"] as const)(
-  "%s creation recognizes an unopened persisted caller after restart (phase 2)",
+  "%s creation recognizes an unopened persisted caller after restart",
   async (kind) => {
         const root = await mkdtemp(path.join(tmpdir(), "persisted-caller-"));
     const cwd = path.join(root, "project");
@@ -70,7 +70,7 @@ test.each(["agent", "workspace"] as const)(
   60_000,
 );
 
-test("creation still rejects a caller removed by workspace archive (phase 2)", async () => {
+test("creation still rejects a caller removed by workspace archive", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "archived-caller-"));
   const cwd = path.join(root, "project");
   await mkdir(cwd);

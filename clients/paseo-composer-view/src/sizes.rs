@@ -1,7 +1,7 @@
 //! How large the parts of the box are, for a mouse and for a finger.
 
 use gpui::{App, Pixels, Window, px};
-use paseo_ui::layout::{Sizing, Viewport};
+use paseo_ui::layout::{COMPACT_CONTENT_WIDTH, Sizing, Viewport};
 use paseo_ui::pointer::Pointer;
 use paseo_ui::theme::icon;
 
@@ -32,6 +32,22 @@ pub(crate) struct Sizes {
 pub(crate) fn is_compact(window: &Window) -> bool {
     let size = window.viewport_size();
     Viewport::new(size.width.into(), size.height.into()).is_compact()
+}
+
+/// Between the box and the ends of the area that it is in.
+pub const BESIDE_BOX: Pixels = px(16.);
+
+/// Whether the area of the box is too narrow for more than one button and a short hint. The sizes
+/// don't depend on that. `width` is of the box, once it has been drawn.
+pub(crate) fn is_narrow(width: Option<Pixels>, window: &Window) -> bool {
+    let below = px(COMPACT_CONTENT_WIDTH);
+    if window.viewport_size().width < below {
+        return true;
+    }
+    width.map_or_else(
+        || is_compact(window),
+        |width| width + BESIDE_BOX * 2. < below,
+    )
 }
 
 impl Sizes {

@@ -116,8 +116,11 @@ impl Live {
         extent: Extent,
     ) -> Result<(String, Option<Intent>), AgentError> {
         let mut state = self.state.lock().await;
-        let entry = state.history()?.message(message);
-        let name = match entry.map(|entry| (&entry.item, &entry.provider_message_id)) {
+        let entry = state.history()?.message(message)?;
+        let name = match entry
+            .as_ref()
+            .map(|entry| (&entry.item, &entry.provider_message_id))
+        {
             Some((_, Some(name))) => name.clone(),
             Some((
                 Item::UserMessage {
@@ -210,7 +213,12 @@ impl Live {
         };
         if intent.cut.is_none() {
             let messages = handle.messages().await?;
-            let verdict = self.state.lock().await.history()?.judge(&intent, &messages);
+            let verdict = self
+                .state
+                .lock()
+                .await
+                .history()?
+                .judge(&intent, &messages)?;
             match verdict {
                 Verdict::Unknown => return Ok(Settled::Open),
                 Verdict::Unchanged => {
@@ -232,9 +240,9 @@ impl Live {
         state.flush();
         let agent = state.agent.id.clone();
         let history = state.history()?;
-        let from = history.cut_from(intent.target_seq, cut);
+        let from = history.cut_from(intent.target_seq, cut)?;
         let from = from.ok_or(RewindError::OtherConversation)?;
-        let (retirement, left) = history.retire(from);
+        let (retirement, left) = history.retire(from)?;
         let (epoch, count) = (history.epoch.clone(), history.retirements());
         let kept = self
             .storage

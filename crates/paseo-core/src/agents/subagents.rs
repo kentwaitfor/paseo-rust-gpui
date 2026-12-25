@@ -291,10 +291,10 @@ mod tests {
             }))
         };
         for id in ["first", "second"] {
-            history.append("p", call(id), None, "now");
+            history.append("p", call(id), None, "now").unwrap();
         }
-        history.append("other", call("third"), None, "now");
-        let (_, left) = history.retire(2);
+        history.append("other", call("third"), None, "now").unwrap();
+        let (_, left) = history.retire(2).unwrap();
         let mut earlier = from("1", Some("second"), None);
         earlier.retired = true;
         let children = vec![

@@ -1,54 +1,146 @@
 //! Fields as they look in a form.
 
 use gpui::prelude::*;
-use gpui::{App, Entity, Focusable, MouseButton, Pixels, Stateful, Window, div, px};
+use gpui::{App, Entity, Focusable, MouseButton, Pixels, Role, Stateful, Window, div, px};
 
+use crate::color::Color;
+use crate::control::{Control, Press, Ring};
+use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
 use crate::text_field::TextField;
-use crate::theme::{ActiveTheme, radius};
+use crate::theme::{ActiveTheme, icon, radius};
 
 /// How far the ring of the focus goes beyond a field.
 pub const RING_EXTENT: Pixels = px(3.);
 const RING: Pixels = px(2.);
 
-fn height(sizing: Sizing) -> Pixels {
+/// In every theme.
+pub const WRONG: Color = Color::hex(0xfc_a5_a5);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Usual,
+    /// What is in it can't be taken.
+    Wrong,
+    Disabled,
+}
+
+impl State {
+    pub const fn disabled(is_disabled: bool) -> Self {
+        if is_disabled {
+            Self::Disabled
+        } else {
+            Self::Usual
+        }
+    }
+}
+
+/// Of a field and of everything that stands beside one.
+pub(crate) fn height(sizing: Sizing) -> Pixels {
     match sizing {
         Sizing::Pointer => px(32.),
         Sizing::Touch => px(44.),
     }
 }
 
+/// Around a frame with this radius whose field has the focus.
+pub(crate) fn ring(radius: Pixels, color: Color) -> gpui::Div {
+    // It starts at the inside of the frame's own line.
+    let beyond = -(RING_EXTENT + px(1.));
+    div()
+        .absolute()
+        .top(beyond)
+        .right(beyond)
+        .bottom(beyond)
+        .left(beyond)
+        .rounded(radius + RING_EXTENT)
+        .border(RING)
+        .border_color(color)
+}
+
 /// A field for one line, in a frame. Whoever draws it has to do so again when it gets or loses the
 /// focus.
 pub fn field(
-    frame: Name,
+    name: Name,
     field: &Entity<TextField>,
-    is_disabled: bool,
+    state: State,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Stateful<gpui::Div> {
+    let text = div().flex_1().min_w_0().child(field.clone());
+    frame(name, field, state, sizing, window, cx).child(text)
+}
+
+/// The search at the end of a sheet. It is like the cards above it. `is_narrow` is for a window as
+/// narrow as a phone.
+pub fn search(
+    (frame_name, clear_name): (Name, Name),
+    field: &Entity<TextField>,
+    clear: Press,
+    is_narrow: bool,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Stateful<gpui::Div> {
+    let theme = cx.theme();
+    let glyph = |drawing: Icon| {
+        let drawing = drawing.draw(icon::SM, sizing);
+        drawing.text_color(theme.colors.foreground_muted)
+    };
+    let slot = div().flex_none().w_4().flex().justify_center();
+    let text = div().flex_1().min_w_0().child(field.clone());
+    let clear = (!field.read(cx).text().is_empty()).then(|| {
+        let (size, hang) = match sizing {
+            Sizing::Touch => (px(44.), px(12.)),
+            Sizing::Pointer => (px(24.), px(4.)),
+        };
+        let over = theme.colors.interaction_highlight;
+        let button = div()
+            .named(clear_name.clone())
+            .role(Role::Button)
+            .aria_label("Clear search")
+            .flex_none()
+            .size(size)
+            .mr(-hang)
+            .rounded(radius::MD)
+            .flex()
+            .items_center()
+            .justify_center()
+            .hover(move |style| style.bg(over))
+            .active(move |style| style.bg(over))
+            .child(glyph(Icon::X));
+        Control::new(clear_name, button, Ring::Inside(radius::MD)).on_click(clear)
+    });
+    frame(frame_name, field, State::Usual, sizing, window, cx)
+        .h(px(46.))
+        .w_full()
+        .when(is_narrow, Styled::px_4)
+        .gap_2()
+        .child(slot.child(glyph(Icon::Search)))
+        .child(text)
+        .children(clear)
+}
+
+fn frame(
+    name: Name,
+    field: &Entity<TextField>,
+    state: State,
     sizing: Sizing,
     window: &Window,
     cx: &App,
 ) -> Stateful<gpui::Div> {
     let theme = cx.theme();
     let size = theme.font_sizes.base;
+    let is_disabled = state == State::Disabled;
+    let wrong = (state == State::Wrong).then_some(WRONG);
     let is_focused = field.focus_handle(cx).is_focused(window) && !is_disabled;
-    let ring = is_focused.then(|| {
-        // It starts at the inside of the frame's own line.
-        let beyond = -(RING_EXTENT + px(1.));
-        div()
-            .absolute()
-            .top(beyond)
-            .right(beyond)
-            .bottom(beyond)
-            .left(beyond)
-            .rounded(radius::LG + RING_EXTENT)
-            .border(RING)
-            .border_color(theme.colors.accent)
-    });
-    let border = theme.colors.border_accent;
+    let ring = is_focused.then(|| ring(radius::LG, wrong.unwrap_or(theme.colors.accent)));
+    let border = wrong.unwrap_or(theme.colors.border_accent);
     let own = field.clone();
     div()
-        .named(frame)
+        .named(name)
         .relative()
         .min_h(height(sizing))
         .px_3()
@@ -56,11 +148,11 @@ pub fn field(
         .items_center()
         .rounded(radius::LG)
         .border_1()
-        .border_color(if is_focused {
+        .border_color(wrong.unwrap_or(if is_focused {
             theme.colors.border_focus
         } else {
-            crate::color::Color::TRANSPARENT
-        })
+            Color::TRANSPARENT
+        }))
         .bg(theme.colors.surface2)
         .text_size(size)
         .line_height((size * 1.4).round())
@@ -79,5 +171,4 @@ pub fn field(
                 })
         })
         .children(ring)
-        .child(div().flex_1().min_w_0().child(field.clone()))
 }

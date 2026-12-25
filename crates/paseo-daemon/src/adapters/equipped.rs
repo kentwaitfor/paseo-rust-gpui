@@ -12,7 +12,7 @@ use paseo_core::timeline::Item;
 use serde_json::{Map, Value};
 
 use crate::agent_keys::{AgentKey, AgentKeys, Holder};
-use crate::agent_tools::{Rules, are_served};
+use crate::agent_tools::{Rules, Switches};
 use crate::catalogs::Providers;
 use crate::providers::{
     Changed, Extent, Handle, Installation, Levels, Opened, Opening, Pages, Past, Provider,
@@ -33,7 +33,7 @@ pub struct Door {
 pub fn providers(all: Providers, settings: &Map<String, Value>, door: &Door) -> Providers {
     let equip = |(id, provider): (String, Arc<dyn Provider>)| {
         let rules = Rules::read(settings, Some(&id));
-        if !rules.is_on() || !are_served(settings) {
+        if !rules.is_on() || !Switches::read(settings).are_served {
             return (id, provider);
         }
         let equipped = Equipped {

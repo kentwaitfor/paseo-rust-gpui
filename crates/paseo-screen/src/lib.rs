@@ -10,6 +10,7 @@ mod cell;
 mod changes;
 mod engine;
 mod input_modes;
+pub mod keys;
 mod palette;
 mod rio;
 mod save;

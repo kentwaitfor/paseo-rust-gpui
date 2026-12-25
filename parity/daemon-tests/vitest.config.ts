@@ -9,5 +9,7 @@ export default defineConfig({
     hookTimeout: 60_000,
     pool: "forks",
     maxWorkers: 3,
+    // The Git of the tests themselves reaches no other machine either.
+    env: { GIT_ALLOW_PROTOCOL: "file" },
   },
 });

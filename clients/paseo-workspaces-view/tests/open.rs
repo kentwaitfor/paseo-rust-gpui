@@ -15,7 +15,7 @@ use paseo_ui::names::Name;
 use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::theme::Preference;
 use paseo_ui::window_buttons::WindowButtons;
-use paseo_workspaces::{Heading, State, Tab};
+use paseo_workspaces::{Heading, State, Subject, Tab};
 use paseo_workspaces_view::{HeaderView, SwitcherView, TabsEvent, TabsView, names};
 
 const WIDE: Size<Pixels> = size(px(1440.), px(900.));
@@ -59,10 +59,11 @@ fn opened(size: Size<Pixels>, heading: Option<Heading>, tabs: Vec<Tab>) -> (Driv
             header
         });
         let row = cx.new(|cx| {
-            let mut row = TabsView::new(|_| {
+            let clock = |_: &gpui::App| {
                 let now = Timestamp::from_millisecond(10 * MINUTE).expect("a time");
                 now.to_zoned(TimeZone::UTC)
-            });
+            };
+            let mut row = TabsView::new(clock, cx);
             row.show(tabs, cx);
             row
         });
@@ -95,11 +96,14 @@ fn heading(title: &str, project: Option<&str>) -> Option<Heading> {
     })
 }
 
-fn tab(agent: &str, title: Option<&str>, state: State) -> Tab {
+fn agent(id: &str) -> Subject {
+    Subject::Agent(id.into())
+}
+
+fn tab(id: &str, title: Option<&str>, state: State) -> Tab {
     Tab {
-        agent: agent.into(),
+        subject: agent(id),
         title: title.map(Into::into),
-        provider: Some("mock".into()),
         state: Some(state),
         is_selected: false,
         last_activity: Some(Time(5 * MINUTE)),
@@ -166,8 +170,8 @@ fn tabs_are_where_they_are_in_the_original() {
         row,
         Bounds::new(point(px(320.), px(36.)), size(px(1120.), px(36.)))
     );
-    let first = place(&mut driver, &names::tab("agent-0"));
-    let second = place(&mut driver, &names::tab("agent-1"));
+    let first = place(&mut driver, &names::tab(&agent("agent-0")));
+    let second = place(&mut driver, &names::tab(&agent("agent-1")));
     assert_eq!(first.origin, point(px(326.), px(39.5)));
     assert_eq!(first.size.height, px(28.));
     assert_eq!(second.left() - first.right(), px(4.));
@@ -176,15 +180,15 @@ fn tabs_are_where_they_are_in_the_original() {
 #[test]
 fn a_press_on_a_tab_selects_it() {
     let (mut driver, views) = opened(WIDE, None, tabs(3, 0));
-    driver.click(&names::tab("agent-2"));
-    let wanted = [TabsEvent::Select("agent-2".into())];
+    driver.click(&names::tab(&agent("agent-2")));
+    let wanted = [TabsEvent::Select(agent("agent-2"))];
     assert_eq!(views.borrow().events, wanted);
 }
 
 #[test]
 fn the_row_scrolls_to_the_selected_tab() {
     let (mut driver, views) = opened(WIDE, None, tabs(30, 0));
-    let last = names::tab("agent-29");
+    let last = names::tab(&agent("agent-29"));
     let row = place(&mut driver, &names::TABS);
     assert!(place(&mut driver, &last).left() > row.right());
     let view = views.borrow().tabs.clone().expect("the tabs");
@@ -196,9 +200,9 @@ fn the_row_scrolls_to_the_selected_tab() {
 #[test]
 fn a_tab_tells_more_after_the_mouse_rested_on_it() {
     let mut all = tabs(1, 0);
-    all[0].agent = "0123456789".into();
+    all[0].subject = agent("0123456789");
     let (mut driver, _) = opened(WIDE, None, all);
-    let tab = names::tab("0123456789");
+    let tab = names::tab(&agent("0123456789"));
     let tooltip = Name::of(tab.as_str(), "tooltip");
     driver.hover(&tab);
     driver.wait(Duration::from_millis(350));
@@ -206,6 +210,26 @@ fn a_tab_tells_more_after_the_mouse_rested_on_it() {
     driver.wait(Duration::from_millis(100));
     let (tab, tooltip) = (place(&mut driver, &tab), place(&mut driver, &tooltip));
     assert_eq!(tooltip.top() - tab.bottom(), px(8.));
+}
+
+#[test]
+fn a_terminal_has_a_tab_as_an_agent_does() {
+    let subject = Subject::Terminal("0123456789".into());
+    let terminal = Tab {
+        subject: subject.clone(),
+        last_activity: None,
+        ..tab("", Some("zsh"), State::Running)
+    };
+    let (mut driver, views) = opened(WIDE, None, vec![terminal]);
+    let name = names::tab(&subject);
+    assert!(driver.find(&names::TAB_BADGE).is_some());
+    driver.hover(&name);
+    driver.wait(Duration::from_millis(450));
+    // Only its title: one line with the space around it.
+    let tooltip = place(&mut driver, &Name::of(name.as_str(), "tooltip"));
+    assert!(tooltip.size.height < px(40.), "{tooltip:?}");
+    driver.click(&name);
+    assert_eq!(views.borrow().events, [TabsEvent::Select(subject)]);
 }
 
 #[test]
@@ -219,7 +243,7 @@ fn a_mark_tells_how_the_agent_is() {
         (State::Attention, 2., 8.),
     ] {
         let (mut driver, _) = opened(WIDE, None, vec![tab("a", Some("Title"), state)]);
-        let own = place(&mut driver, &names::tab("a"));
+        let own = place(&mut driver, &names::tab(&agent("a")));
         let badge = place(&mut driver, &names::TAB_BADGE);
         let icon = own.origin + point(px(8. + 14.), px(7. + 14.));
         assert_eq!(badge.bottom_right() - icon, point(px(beyond), px(beyond)));
@@ -235,8 +259,7 @@ fn on_a_phone_the_header_opens_a_list_of_the_tabs() {
     let button = place(&mut driver, &names::SWITCHER_BUTTON);
     // The original has the buttons for a menu and for the side panel behind it.
     assert_eq!(button.right(), px(378.));
-    // The shell keeps the place of a line below the header, so its middle is half a point higher.
-    assert!((button.top() - px(14.)).abs() <= px(0.5), "{button:?}");
+    assert_eq!(button.top(), px(14.));
     assert_eq!(button.size, size(px(44.), px(44.)));
 
     let option = |at: usize| Name::of("workspace-tab-switcher", format!("option-{at}"));
@@ -249,7 +272,7 @@ fn on_a_phone_the_header_opens_a_list_of_the_tabs() {
     assert_eq!(second.top(), first.bottom());
 
     driver.click(&option(2));
-    let chosen = [TabsEvent::Select("agent-2".into())];
+    let chosen = [TabsEvent::Select(agent("agent-2"))];
     assert_eq!(handle.borrow().events, chosen);
     driver.wait(Duration::from_secs(1));
     assert!(driver.find(&option(0)).is_none());
@@ -259,4 +282,26 @@ fn on_a_phone_the_header_opens_a_list_of_the_tabs() {
 fn a_wide_window_has_no_list_of_the_tabs() {
     let (mut driver, _) = opened(WIDE, heading("main", None), tabs(3, 1));
     assert!(driver.find(&names::SWITCHER_BUTTON).is_none());
+}
+
+#[test]
+fn a_tab_looks_hovered_while_its_menu_is_open() {
+    let subject = Subject::Terminal("t".into());
+    let own = Tab {
+        subject: subject.clone(),
+        ..tab("", Some("zsh"), State::Done)
+    };
+    let (mut driver, _) = opened(WIDE, None, vec![own, tab("a", Some("Title"), State::Done)]);
+    let (chip, cross) = (names::tab(&subject), names::close_tab(&subject));
+    assert!(driver.find(&cross).is_none());
+    driver.right_click(&chip);
+    driver.wait(Duration::ZERO);
+    assert!(driver.find(&cross).is_some());
+    // As in the original, it stays so until the mouse has been on it again.
+    driver.press("escape");
+    driver.hover(&names::tab(&agent("a")));
+    assert!(driver.find(&cross).is_some());
+    driver.hover(&chip);
+    driver.hover(&names::tab(&agent("a")));
+    assert!(driver.find(&cross).is_none());
 }
