@@ -75,7 +75,7 @@ pub struct Chat {
 impl Chat {
     /// Without a plugin it draws all itself.
     pub fn new(plugin: Option<Entity<Plugin>>, cx: &mut Context<Self>) -> Self {
-        let list = ListState::new(0, ListAlignment::Bottom, px(400.)).measure_all();
+        let list = ListState::new(0, ListAlignment::Top, px(400.)).measure_all();
         list.set_follow_mode(FollowMode::Tail);
         let heard = plugin.as_ref().map(|plugin| {
             // What a plugin draws may have another height now.
@@ -138,7 +138,12 @@ impl Chat {
 
     fn row(&self, at: usize, cx: &Context<Self>) -> gpui::AnyElement {
         let colors = &cx.theme().colors;
-        let frame = div().w_full().px_4().pb_4();
+        let frame = div().w_full().px_6().pb_4();
+        // Paseo folds up the tool calls that are done, under a line that says how many there were.
+        let frame = match &self.rows[at] {
+            Row::Tasks { is_running, .. } if !is_running => frame.pt(px(48.)).pl(px(45.)),
+            _ => frame,
+        };
         if let (Some(surface), Some(plugin)) = (self.surfaces.get(&at), &self.plugin)
             && draws(plugin, &format!("row {at}"), cx)
         {
@@ -146,19 +151,24 @@ impl Chat {
         }
         match &self.rows[at] {
             Row::Prompt(text) => frame
+                .pt_8()
+                .pb(px(48.))
                 .flex()
                 .justify_end()
+                .text_size(px(15.))
+                .line_height(px(21.))
                 .child(
                     div()
-                        .p_3()
-                        .rounded(px(12.))
-                        .bg(colors.surface2)
+                        .p_4()
+                        .rounded(px(16.))
+                        .rounded_tr(px(2.))
+                        .bg(colors.surface3)
                         .child(text.clone()),
                 )
                 .into_any_element(),
             Row::Reply(text) => frame
                 .text_size(px(15.))
-                .line_height(px(22.))
+                .line_height(px(21.))
                 .child(text.clone())
                 .into_any_element(),
             Row::Tasks { tasks, .. } => frame.child(card(tasks, cx)).into_any_element(),

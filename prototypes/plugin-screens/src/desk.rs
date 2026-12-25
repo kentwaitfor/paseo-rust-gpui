@@ -12,6 +12,7 @@ use crate::engine::Ask;
 use crate::icons;
 use crate::plugin::{Host, Plugin};
 use crate::view::Surface;
+use crate::words;
 
 /// What a plugin shows, and where.
 #[derive(Debug, Clone, PartialEq)]
@@ -271,7 +272,7 @@ impl Render for Desk {
                 .child(div().h(px(*top)).flex_none())
                 .child(div().flex_1().min_h_0().child(self.main.clone())),
             Place::Composer => main.child(div().flex_1()).child(self.composer(cx)),
-            Place::Chat => main.child(self.chat.clone()),
+            Place::Chat => main.pt(px(88.)).child(self.chat.clone()),
         };
         div()
             .size_full()
@@ -279,6 +280,7 @@ impl Render for Desk {
             .flex()
             .bg(colors.surface0)
             .text_color(colors.foreground)
+            .font_family(words::family())
             .text_size(px(14.))
             .child(sidebar)
             .child(main)

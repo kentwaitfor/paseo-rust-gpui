@@ -1,6 +1,7 @@
 //! Draws text. A text and the texts inside it are one run of words that wrap together.
 
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use gpui::prelude::*;
 use gpui::{
@@ -41,8 +42,16 @@ impl Part {
     }
 }
 
+/// The font of the interface. `FONT` names another one, so that pictures of both sides have the same.
+pub fn family() -> SharedString {
+    static FAMILY: LazyLock<SharedString> = LazyLock::new(|| {
+        std::env::var("FONT").map_or(".SystemUIFont".into(), SharedString::from)
+    });
+    FAMILY.clone()
+}
+
 pub fn font(style: &WordStyle) -> Font {
-    let system: SharedString = ".SystemUIFont".into();
+    let system = family();
     Font {
         family: style.family.clone().unwrap_or_else(|| system.clone()),
         weight: style.weight.unwrap_or(FontWeight::NORMAL),

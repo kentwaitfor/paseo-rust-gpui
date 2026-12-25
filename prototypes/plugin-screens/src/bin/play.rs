@@ -2,10 +2,12 @@
 //!
 //!   play <bundle> <<kind>:<id> | composer | chat> <folder> [<answers>.json] <steps>...
 //!
-//! Steps: `click:<name>`, `over:<name>`, `type:<text>`, `key:<key>`, `away`, `wait:<ms>`, `shot:<name>`.
+//! Steps: `click:<name>`, `over:<name>`, `type:<text>`, `key:<key>`, `away`, `wait:<ms>`, `shot:<name>`,
+//! and for a chat `tasks:<how many are done>`.
 //! A picture is what `import` of ImageMagick sees on the whole screen, so give it a screen of its own with Xvfb, 1200 wide.
 //! Without a window manager, GPUI puts a window 2 pixels from its left edge.
 
+use std::cmp::Ordering;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -14,6 +16,7 @@ use gpui::{AsyncApp, Bounds, WindowBounds, WindowOptions, px, size};
 use paseo_ui::device::Device;
 use paseo_ui::shell;
 use paseo_ui::theme::{Preference, ThemeName};
+use plugin_screens::chat::{Chat, Progress, Row};
 use plugin_screens::desk::{Desk, Place};
 use plugin_screens::hands::Hands;
 use plugin_screens::tree::Kind;
@@ -54,6 +57,31 @@ fn main() {
     });
 }
 
+/// The same as in `steps/timeline-items.mjs`.
+fn show_tasks(chat: &mut Chat, done: usize, cx: &mut gpui::Context<Chat>) {
+    let texts = [
+        "Read the code",
+        "Change the parser, and explain in the description why the old way of reading it lost lines",
+        "Run the tests",
+    ];
+    let progress = |at: usize| match at.cmp(&done) {
+        Ordering::Less => Progress::Completed,
+        Ordering::Equal => Progress::InProgress,
+        Ordering::Greater => Progress::Pending,
+    };
+    let tasks = texts.iter().enumerate();
+    let row = Row::Tasks {
+        tasks: tasks.map(|(at, text)| ((*text).into(), progress(at))).collect(),
+        is_running: done < texts.len(),
+    };
+    if chat.is_empty() {
+        chat.push(Row::Prompt("Hold a running shell tool call for 4000ms".into()), cx);
+        chat.push(row, cx);
+    } else {
+        chat.change(1, |before| *before = row, cx);
+    }
+}
+
 async fn take(hands: &mut Hands, step: &str, folder: &std::path::Path) {
     let (what, with) = step.split_once(':').unwrap_or((step, ""));
     match what {
@@ -73,6 +101,10 @@ async fn take(hands: &mut Hands, step: &str, folder: &std::path::Path) {
         "key" => hands.key(with),
         "away" => hands.leave(),
         "wait" => hands.wait(with.parse().expect("milliseconds")).await,
+        "tasks" => {
+            let done: usize = with.parse().expect("a number");
+            hands.desk(|desk, _, cx| desk.chat.update(cx, |chat, cx| show_tasks(chat, done, cx)));
+        }
         "shot" => {
             hands.wait(500).await;
             let picture = folder.join(format!("{with}.png"));
