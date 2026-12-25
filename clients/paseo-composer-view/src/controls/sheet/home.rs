@@ -11,6 +11,7 @@ use paseo_ui::control::{Control, Press};
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::names::{Name, Named};
+use paseo_ui::picker;
 use paseo_ui::segments::{Segment, close_segments};
 use paseo_ui::slider::{Slider, Stop, Take};
 use paseo_ui::theme::{ActiveTheme, icon};
@@ -284,17 +285,22 @@ impl Sheet {
             let choose = cx.listener(move |own, _, window, cx| {
                 own.choose(choice.clone(), window, cx);
             });
-            let icon = (selection.subject == Subject::Thinking)
-                .then(|| draw_icon(selection, icon::MD, cx));
+            let name = pick_name(&selection.subject, &pick.id);
+            let is_chosen = selection.chosen.as_ref() == Some(&pick.id);
+            if selection.subject == Subject::Thinking {
+                // As in the original, these look like the ones in the list of a wide window.
+                let level = picker::Choice::new((), pick.label.clone()).icon(Icon::Brain);
+                let row = picker::choice_button(name, &level, is_chosen, window, cx);
+                return row.on_click(Box::new(choose));
+            }
             let row = card::Choice {
                 label: pick.label.clone().into(),
                 hint: pick.description.clone().map(Into::into),
-                icon,
-                is_chosen: selection.chosen.as_ref() == Some(&pick.id),
+                icon: None,
+                is_chosen,
                 is_risky: false,
             };
             let choose: Option<Press> = self.is_connected.then(|| Box::new(choose) as Press);
-            let name = pick_name(&selection.subject, &pick.id);
             card::choice_row(name, row, choose, cx.theme(), window)
         });
         rows.collect()

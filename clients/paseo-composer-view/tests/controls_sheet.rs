@@ -586,3 +586,20 @@ fn gathered_options_show_what_changes() {
     on.show(fewer);
     assert!(!on.is_there(&names::GATHERED));
 }
+
+#[test]
+fn a_level_with_a_long_name_is_chosen_from_a_list() {
+    let mut own = controls();
+    own.chosen.levels[2] = Level {
+        id: "own".into(),
+        label: "Think for quite a while".into(),
+    };
+    let mut on = Try::on_phone(own);
+    let list = names::SHEET_THINKING;
+    let own = Name::of(list.as_str(), "own");
+    let [card, row] = [on.at(&list), on.at(&own)];
+    assert_eq!([row[0], row[2], row[3]], [card[0] + 1., card[2] - 2., 44.]);
+    on.click(&own);
+    let chosen = BoxEvent::Choose(Choice::Thinking("own".into()));
+    assert_eq!(on.heard(), [chosen]);
+}
