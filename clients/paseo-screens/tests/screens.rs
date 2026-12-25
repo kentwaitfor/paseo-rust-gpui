@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Entity, Pixels, Size, Task, px, size};
+use gpui::{ClipboardItem, Entity, Image, ImageFormat, Pixels, Size, Task, px, size};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use paseo_chat_view::names as chat;
@@ -18,6 +18,7 @@ use paseo_client::prompts::When;
 use paseo_client::questions::Failure;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::terminals::{List, Place, Terminal};
+use paseo_client::upload::{File, LARGEST_FILE};
 use paseo_composer_view::names as composer;
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, SessionInboundMessage, SubscribeTerminalRequest,
@@ -176,6 +177,11 @@ impl Daemon for Asked {
     ) -> Task<()> {
         self.note(format!("attach {}", asked.terminal_id));
         listen(&self.terminals, asked.terminal_id, hear, cx)
+    }
+
+    fn send_file(&self, file: File, cx: &mut gpui::App) -> Task<Result<String, String>> {
+        self.note(format!("send {file:?}"));
+        self.answer_later(format!("/kept/{}", file.name), cx)
     }
 
     fn tell_terminal(&self, message: SessionInboundMessage) {
@@ -832,6 +838,96 @@ fn nothing_has_the_keyboard_after_the_menu_of_a_tab() {
     app.driver.type_text("x");
     assert!(app.asked.take().is_empty());
     assert!(!app.driver.has_focus(&terminal("t")));
+}
+
+const SURFACE: Name = Name::new("terminal-surface");
+
+/// One that takes what is typed.
+fn with_terminal() -> App {
+    let mut app = with_terminals(&["t"]);
+    app.show("t", granted("t"));
+    app.asked.take();
+    app
+}
+
+fn copy(app: &mut App, item: ClipboardItem) {
+    app.driver.update(|_, cx| cx.write_to_clipboard(item));
+}
+
+#[test]
+fn the_right_button_opens_a_menu_to_paste() {
+    let mut app = with_terminal();
+    copy(&mut app, ClipboardItem::new_string("a\nb".into()));
+    app.driver.right_click(&SURFACE);
+    // Nothing is selected, so the keyboard begins with the second one.
+    app.driver.press("enter");
+    let told = app.asked.take();
+    assert!(told.contains(&"type t a\rb".into()), "{told:?}");
+    assert!(!app.is_there(&names::TERMINAL_MENU));
+    // The terminal goes on where it was.
+    app.driver.type_text("x");
+    assert_eq!(app.asked.take(), ["type t x"]);
+}
+
+fn paste_picture(app: &mut App, bytes: usize) {
+    let picture = Image::from_bytes(ImageFormat::Jpeg, vec![0; bytes]);
+    copy(app, ClipboardItem::new_image(&picture));
+    app.driver.right_click(&SURFACE);
+    app.driver.click(&names::TERMINAL_PASTE);
+}
+
+fn sent_files(app: &App) -> Vec<String> {
+    let mut told = app.asked.take();
+    told.retain(|told| told.starts_with("send") || told.starts_with("type"));
+    told
+}
+
+const NAME: &str = if cfg!(target_os = "macos") {
+    "image.jpg"
+} else {
+    "clipboard.jpg"
+};
+
+#[test]
+fn a_pasted_picture_becomes_the_path_of_a_file() {
+    let mut app = with_terminal();
+    paste_picture(&mut app, 1);
+    paste_picture(&mut app, 2);
+    let sent = |bytes| format!("send File({NAME}, image/jpeg, {bytes} bytes)");
+    let typed = format!("type t '/kept/{NAME}' ");
+    // One after the other.
+    assert_eq!(sent_files(&app), [sent(1)]);
+    assert!(app.is_there(&names::FILE_UPLOADING));
+    app.driver.wait(WHILE);
+    assert_eq!(sent_files(&app), [sent(2), typed.clone()]);
+    app.driver.wait(WHILE);
+    assert_eq!(sent_files(&app), [typed]);
+    assert!(!app.is_there(&names::FILE_UPLOADING));
+    assert!(app.is_there(&TOAST));
+}
+
+#[test]
+fn a_picture_may_not_arrive() {
+    let mut app = with_terminal();
+    paste_picture(&mut app, LARGEST_FILE + 1);
+    assert_eq!(sent_files(&app), [""; 0]);
+    assert!(!app.is_there(&names::FILE_UPLOADING));
+    assert!(app.is_there(&TOAST));
+
+    // Ctrl+C drops all that wait.
+    paste_picture(&mut app, 1);
+    paste_picture(&mut app, 2);
+    app.driver.press("ctrl-c");
+    assert!(!app.is_there(&names::FILE_UPLOADING));
+    app.driver.wait(WHILE * 3);
+    assert_eq!(sent_files(&app).len(), 2);
+
+    paste_picture(&mut app, 3);
+    app.tell_while(vec![], false);
+    app.driver.wait(WHILE);
+    assert!(!app.is_there(&names::FILE_UPLOADING));
+    assert!(app.is_there(&TOAST));
+    assert_eq!(sent_files(&app).len(), 1);
 }
 
 #[test]

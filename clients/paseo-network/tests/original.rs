@@ -1306,8 +1306,20 @@ async fn the_terminals_of_a_workspace_follow_the_daemon() {
     // It stays to see meanwhile, and what comes later is heard again.
     assert_eq!(names(&terminals.shown()), ["one"]);
     writer.connect().await.unwrap();
-    writer.create_terminal(here, program("new")).await.unwrap();
-    lists(&mut terminals, |list| names(list).contains(&"new")).await;
+    let mut news = vec![];
+    for name in ["new", "newer", "newest"] {
+        let made = writer.create_terminal(here, program(name)).await.unwrap();
+        news.push(made.unwrap().id);
+    }
+    lists(&mut terminals, |list| names(list).contains(&"newest")).await;
+
+    // The one who did not close them hears of it from the daemon.
+    writer.close_terminals(news.split_off(1)).await.unwrap();
+    lists(&mut terminals, |list| {
+        let names = names(list);
+        names.contains(&"new") && !names.iter().any(|name| name.starts_with("newe"))
+    })
+    .await;
 
     drop((terminals, client, writer));
     std::fs::remove_dir_all(folder).unwrap();

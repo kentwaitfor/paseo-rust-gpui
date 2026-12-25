@@ -81,6 +81,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-daemon/src/adapters/github/batch.rs` | The questions about many pull requests at once, from Paseo's daemon |
 | `crates/paseo-core/src/pull_requests/looks.rs` | Written in Rust after the times at which Paseo's daemon asks GitHub again |
 | `crates/paseo-core/src/pull_requests/merging.rs`, `crates/paseo-daemon/src/adapters/github/acting.rs` | Written in Rust after the way Paseo's daemon opens and merges pull requests, with its rules and texts |
+| `crates/paseo-daemon/src/adapters/github/writing.rs` | The question about the timeline of a pull request, from Paseo's daemon |
+| `crates/paseo-daemon/src/adapters/github/checks.rs`, `crates/paseo-daemon/src/adapters/github/pictures.rs`, `crates/paseo-core/src/pull_requests/details.rs` | Written in Rust after the way Paseo's daemon reads checks and the addresses of pictures |
 | `docs/process-contract.md` | A description of the behavior of Paseo's daemon |
 | `crates/paseo-daemon/src/adapters/git/removing.rs`, `crates/paseo-daemon/src/adapters/git/making/again.rs`, `crates/paseo-daemon/src/connections/clearing.rs`, `crates/paseo-daemon/src/connections/worktree_archives.rs` | Written in Rust after the way Paseo deletes worktrees and makes them again, with its texts |
 | `crates/paseo-core/src/asking.rs`, `crates/paseo-core/src/git/wording.rs`, `crates/paseo-daemon/src/connections/wording.rs` | Written in Rust after the way Paseo lets a small model write commit messages and pull requests, with its texts |
@@ -116,9 +118,10 @@ Copyright (c) 2014-2016, SourceLair Private Company\
 Copyright (c) 2012-2013, Christopher Jeffrey
 
 Parts of these files in `clients/paseo-terminal/src` were written in Rust after it: `blinking.rs`, `colors.rs`,
-`drawing.rs`, `drawn.rs`, `keyboard.rs`, `mouse.rs`, `moving.rs`, `paste.rs`, `scrolling.rs`, `selection.rs`, `size.rs`
-and `terminal.rs`. The shapes in `drawn-characters.txt` there are those of its package
-`@xterm/addon-webgl`, version 0.20.0-beta.329, Copyright (c) 2018, The xterm.js authors.
+`drawing.rs`, `drawn.rs`, `keyboard.rs`, `links.rs`, `mouse.rs`, `moving.rs`, `paste.rs`, `scrolling.rs`,
+`selection.rs`, `size.rs` and `terminal.rs`. The shapes in `drawn-characters.txt` there are those of its package
+`@xterm/addon-webgl`, version 0.20.0-beta.329, Copyright (c) 2018, The xterm.js authors. How it finds links to web pages
+follows its add-on `@xterm/addon-web-links`, version 0.13.0-beta.213, Copyright (c) 2017, The xterm.js authors.
 Parts of `crates/paseo-screen/src/save.rs` and of `crates/paseo-screen/src/rio` were written in Rust after it too.
 Its add-on for grapheme clusters contains <https://github.com/PerBothner/unicode-properties>, Copyright 2018, under the
 same license. `crates/paseo-screen/src/rio/clusters.rs` was written in Rust after both, and `characters.rs` next to it is

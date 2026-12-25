@@ -43,6 +43,12 @@ impl Row {
         }
         text
     }
+
+    /// The column after the last character.
+    pub(crate) fn written(&self) -> usize {
+        let last = self.cells.iter().rposition(|cell| cell.text != Text::Empty);
+        last.map_or(0, |last| last + self.cells[last].width.cells().max(1))
+    }
 }
 
 /// One place of the grid. A wide character has two: itself, and [`Width::Rest`].
@@ -69,6 +75,15 @@ impl Text {
             Self::Empty => None,
             Self::One(one) => Some(*one),
             Self::Many(all) => all.chars().next(),
+        }
+    }
+
+    /// How long JavaScript says that it is.
+    pub(crate) fn units(&self) -> usize {
+        match self {
+            Self::Empty => 0,
+            Self::One(one) => one.len_utf16(),
+            Self::Many(all) => all.encode_utf16().count(),
         }
     }
 
