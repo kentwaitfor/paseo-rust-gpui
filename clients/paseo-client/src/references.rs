@@ -2,8 +2,8 @@
 
 use paseo_protocol::{
     AgentAttachment, ChangeRequestCheckoutSource, ForgeChangeRequestAttachment,
-    ForgeIssueAttachment, ForgeSearchRequest, ForgeSearchResponse, GitHubIssueAttachment,
-    GitHubPrAttachment, GitHubSearchRequest, GitHubSearchResponse,
+    ForgeIssueAttachment, ForgeSearchKind, ForgeSearchRequest, ForgeSearchResponse,
+    GitHubIssueAttachment, GitHubPrAttachment, GitHubSearchRequest, GitHubSearchResponse,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -139,16 +139,19 @@ pub enum Search {
     GitHub(Box<GitHubSearchRequest>),
 }
 
-/// Asks for those that fit a text, or a number, in the repository of this folder.
-pub fn search(folder: &str, text: &str, server: Option<&ServerInfo>) -> Search {
+/// Asks for those that fit a text, or a number, in the repository of this folder. Without a kind,
+/// it asks for both.
+pub fn search(folder: &str, text: &str, kind: Option<Kind>, server: Option<&ServerInfo>) -> Search {
+    let knows_all = knows_all(server);
+    let kinds = kind.map(|kind| vec![wire(kind, knows_all)]);
     let (cwd, query) = (folder.to_owned(), text.trim().to_owned());
-    if knows_all(server) {
+    if knows_all {
         Search::Any(Box::new(ForgeSearchRequest {
             r#type: Default::default(),
             cwd,
             query,
             limit: Some(AT_MOST),
-            kinds: None,
+            kinds,
             request_id: String::new(),
         }))
     } else {
@@ -157,9 +160,18 @@ pub fn search(folder: &str, text: &str, server: Option<&ServerInfo>) -> Search {
             cwd,
             query,
             limit: Some(AT_MOST),
-            kinds: None,
+            kinds,
             request_id: String::new(),
         }))
+    }
+}
+
+const fn wire(kind: Kind, knows_all: bool) -> ForgeSearchKind {
+    match (kind, knows_all) {
+        (Kind::Issue, true) => ForgeSearchKind::Issue,
+        (Kind::Issue, false) => ForgeSearchKind::GithubIssue,
+        (Kind::ChangeRequest, true) => ForgeSearchKind::ChangeRequest,
+        (Kind::ChangeRequest, false) => ForgeSearchKind::GithubPr,
     }
 }
 
@@ -265,6 +277,8 @@ mod tests {
                 "number": 7, "title": "Fix it", "url": "https://example.com/7",
             })
         );
-        assert!(matches!(search("/a", " 7 ", None), Search::GitHub(asked) if asked.query == "7"));
+        assert!(
+            matches!(search("/a", " 7 ", None, None), Search::GitHub(asked) if asked.query == "7")
+        );
     }
 }
