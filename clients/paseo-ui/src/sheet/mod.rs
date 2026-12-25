@@ -149,6 +149,10 @@ impl Sheet {
         self.heights = Heights::default();
     }
 
+    pub(crate) const fn scroll(&self) -> &ScrollHandle {
+        &self.scroll
+    }
+
     /// Also while it leaves.
     pub(crate) const fn is_shown(&self) -> bool {
         self.shown
@@ -332,23 +336,23 @@ pub(crate) fn sheet(
     sheet: Entity<Sheet>,
     name: Name,
     leave: Leave,
-    make: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static,
+    make: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
 ) -> impl IntoElement {
     Drawing {
         sheet,
         name,
         leave,
-        make: Some(Box::new(make)),
+        make: Box::new(make),
     }
 }
 
-type Make = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
+type Make = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 struct Drawing {
     sheet: Entity<Sheet>,
     name: Name,
     leave: Leave,
-    make: Option<Make>,
+    make: Make,
 }
 
 impl Element for Drawing {
@@ -386,25 +390,23 @@ impl Element for Drawing {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let Some(make) = self.make.take() else {
-            return;
-        };
         let area = window.viewport_size();
         let height = f32::from(area.height);
         let keyboard = window.insets().ime.bottom;
         let stops = self.sheet.read(cx).stops;
-        let content = make(window, cx);
+        let content = (self.make)(window, cx);
         let mut body = div().w_full().flex().flex_col().child(content);
         let (lowest, highest) = match stops {
             Stops::Two(lowest, highest) => (lowest * height, highest * height),
             Stops::Content(most) => {
                 let room = (px(most * height) - HANDLE_HEIGHT).max(px(0.));
                 body = body.max_h(room);
-                let mut measured = body.into_any_element();
+                // What has been measured cannot be drawn, so it is made twice.
+                let measured = div().w_full().flex().flex_col().max_h(room);
+                let mut measured = measured.child((self.make)(window, cx)).into_any_element();
                 let width = AvailableSpace::Definite(area.width);
                 let any = AvailableSpace::MaxContent;
                 let content = measured.layout_as_root(size(width, any), window, cx);
-                body = div().w_full().child(measured);
                 let high = f32::from(content.height.min(room) + HANDLE_HEIGHT);
                 (high, high)
             }

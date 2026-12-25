@@ -65,11 +65,13 @@ impl Opening {
     }
 }
 
-/// On which side of its button a picker opens.
+/// On which side of its button a picker or a menu opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opens {
     /// Above it, and both begin at the left.
     Above,
+    /// Above it, and both end at the right.
+    AboveAtEnd,
     /// Below it, and both begin at the left.
     Below,
     /// Below it, and both end at the right.
@@ -80,12 +82,22 @@ pub enum Opens {
 pub(crate) const IS_NATIVE: bool = cfg!(target_os = "ios");
 
 impl Opens {
+    /// Where a picker goes.
     pub(crate) fn spot(self) -> Spot {
+        if IS_NATIVE {
+            Self::Below.spot_everywhere()
+        } else {
+            self.spot_everywhere()
+        }
+    }
+
+    /// Where a menu goes, which is not different in the phone app.
+    pub(crate) const fn spot_everywhere(self) -> Spot {
         let (side, align) = match self {
-            _ if IS_NATIVE => (Side::Bottom, Align::Start),
             Self::Above => (Side::Top, Align::Start),
             Self::Below => (Side::Bottom, Align::Start),
             Self::BelowAtEnd => (Side::Bottom, Align::End),
+            Self::AboveAtEnd => (Side::Top, Align::End),
         };
         Spot {
             side,

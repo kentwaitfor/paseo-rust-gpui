@@ -618,7 +618,9 @@ impl<T: Clone + PartialEq + 'static> Render for Picker<T> {
             let leave: Leave = Rc::new(close);
             let from_button = leave.clone();
             return sheet(self.sheet.clone(), SHEET, leave, move |window, cx| {
-                own.update(cx, |own, cx| own.draw_in_sheet(from_button, window, cx))
+                own.update(cx, |own, cx| {
+                    own.draw_in_sheet(from_button.clone(), window, cx)
+                })
             })
             .into_any_element();
         }

@@ -14,6 +14,7 @@ mod grab;
 pub mod icon;
 pub mod layout;
 pub mod loader;
+pub mod menu;
 pub mod names;
 pub mod picker;
 pub mod pointer;

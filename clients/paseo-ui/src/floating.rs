@@ -36,7 +36,7 @@ impl Side {
     }
 }
 
-/// Which edge of the content is above or below which of the anchor.
+/// Which edge of the content is in one line with which of the anchor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
     Start,
@@ -91,6 +91,11 @@ impl Spot {
             Align::Center => middle.x,
             Align::End => anchor.right() - content.width,
         };
+        let y = match self.align {
+            Align::Start => anchor.top(),
+            Align::Center => middle.y,
+            Align::End => anchor.bottom() - content.height,
+        };
         let side = if self.turns {
             self.side.with_room(anchor, content, window)
         } else {
@@ -99,8 +104,8 @@ impl Spot {
         let wanted = match side {
             Side::Bottom => point(x, anchor.bottom() + self.distance),
             Side::Top => point(x, anchor.top() - content.height - self.distance),
-            Side::Left => point(anchor.left() - content.width - self.distance, middle.y),
-            Side::Right => point(anchor.right() + self.distance, middle.y),
+            Side::Left => point(anchor.left() - content.width - self.distance, y),
+            Side::Right => point(anchor.right() + self.distance, y),
         };
         let last = point(window.width, window.height) - point(content.width, content.height);
         point(
@@ -112,9 +117,14 @@ impl Spot {
 
 /// Puts `content` beside the element that this is a child of.
 pub(crate) fn beside(side: Side, distance: Pixels, content: impl IntoElement) -> Beside {
+    beside_at(Spot::centered(side, distance), content)
+}
+
+pub(crate) fn beside_at(spot: Spot, content: impl IntoElement) -> Beside {
     let content = content.into_any_element();
     Beside {
-        spot: Spot::centered(side, distance),
+        spot,
+        anchor: None,
         behind: None,
         content: Some(Box::new(|_, _, _| content)),
     }
@@ -132,6 +142,7 @@ pub(crate) fn over(
 ) -> Beside {
     Beside {
         spot,
+        anchor: None,
         behind: Some(behind.into_any_element()),
         content: Some(Box::new(make)),
     }
@@ -139,11 +150,21 @@ pub(crate) fn over(
 
 pub(crate) struct Beside {
     spot: Spot,
+    /// None for the element that this is a child of.
+    anchor: Option<Bounds<Pixels>>,
     behind: Option<AnyElement>,
     content: Option<Make>,
 }
 
 impl Beside {
+    /// Beside a point in the window.
+    pub(crate) fn from_point(self, place: Option<Point<Pixels>>) -> Self {
+        Self {
+            anchor: place.map(|place| Bounds::new(place, Size::default())),
+            ..self
+        }
+    }
+
     /// Where the other one starts, and not centered.
     pub(crate) fn at_start(self) -> Self {
         let spot = Spot {
@@ -197,6 +218,7 @@ impl Element for Beside {
         let Some(make) = self.content.take() else {
             return;
         };
+        let bounds = self.anchor.unwrap_or(bounds);
         let area = window.viewport_size();
         if let Some(mut behind) = self.behind.take() {
             behind.layout_as_root(area.map(AvailableSpace::Definite), window, cx);
