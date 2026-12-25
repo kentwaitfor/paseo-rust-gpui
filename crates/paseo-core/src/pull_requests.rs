@@ -2,7 +2,7 @@
 
 use std::cmp::Reverse;
 
-use crate::remotes::Repository;
+use crate::remotes::ProjectPath;
 
 mod checks;
 mod details;
@@ -89,7 +89,7 @@ pub struct PullRequest {
     /// The branch that has them.
     pub head: String,
     /// Where the pull request is. `None` if its address does not say.
-    pub repository: Option<Repository>,
+    pub repository: Option<ProjectPath>,
     pub mergeable: Mergeable,
     pub checks: Vec<Check>,
     pub review: Option<Review>,
@@ -150,10 +150,6 @@ mod tests {
     use super::*;
 
     fn candidate(number: u64, state: &str, owner: &str, day: u32) -> Candidate {
-        let repository = Repository {
-            owner: "team".into(),
-            name: "app".into(),
-        };
         Candidate {
             pull_request: PullRequest {
                 number: Some(number),
@@ -164,7 +160,7 @@ mod tests {
                 is_draft: false,
                 base: "main".into(),
                 head: "work".into(),
-                repository: Some(repository),
+                repository: ProjectPath::read("team/app"),
                 mergeable: Mergeable::Unknown,
                 checks: vec![],
                 review: None,

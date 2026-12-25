@@ -72,6 +72,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-content/tests/original-copies.jsonl` | What Paseo's app copied when parts of random texts were selected, recorded for tests |
 | `clients/paseo-shortcuts/src` | Written in Rust after the part of Paseo's app that knows its keyboard shortcuts, with its texts and names |
 | `clients/paseo-shortcuts/tests/original-shortcuts.jsonl` | Which shortcuts Paseo's app ran for random keys and how it listed them, in 100 random stories recorded from its source |
+| `clients/paseo-text-match/src` | Written in Rust after the way Paseo searches in texts and marks what it found |
+| `clients/paseo-text-match/tests/original-matches.jsonl` | How Paseo rated and marked random searches in random texts, in 150 random stories recorded from its source |
 | `clients/paseo-hosts/src` | Written in Rust after the rules of Paseo's app and its protocol package for addresses, links for pairing, the form for a direct connection and the list of kept hosts, with their texts |
 | `clients/paseo-hosts/tests/original-forms.jsonl` | What Paseo's form for a direct connection made of 400 random stories, recorded from its source |
 | `clients/paseo-hosts-view/src` | Written in Rust after the form of Paseo's app for a direct connection |
@@ -129,9 +131,10 @@ Copyright (c) 2014-2016, SourceLair Private Company\
 Copyright (c) 2012-2013, Christopher Jeffrey
 
 Parts of these files in `clients/paseo-terminal/src` were written in Rust after it: `blinking.rs`, `colors.rs`,
-`drawing.rs`, `drawn.rs`, `keyboard.rs`, `mouse.rs`, `moving.rs`, `paste.rs`, `scrolling.rs`, `selection.rs`, `size.rs`
-and `terminal.rs`. The shapes in `drawn-characters.txt` there are those of its package
-`@xterm/addon-webgl`, version 0.20.0-beta.329, Copyright (c) 2018, The xterm.js authors.
+`drawing.rs`, `drawn.rs`, `keyboard.rs`, `links.rs`, `mouse.rs`, `moving.rs`, `paste.rs`, `scrolling.rs`,
+`selection.rs`, `size.rs` and `terminal.rs`. The shapes in `drawn-characters.txt` there are those of its package
+`@xterm/addon-webgl`, version 0.20.0-beta.329, Copyright (c) 2018, The xterm.js authors. How it finds links to web pages
+follows its add-on `@xterm/addon-web-links`, version 0.13.0-beta.213, Copyright (c) 2017, The xterm.js authors.
 Parts of `crates/paseo-screen/src/save.rs` and of `crates/paseo-screen/src/rio` were written in Rust after it too.
 Its add-on for grapheme clusters contains <https://github.com/PerBothner/unicode-properties>, Copyright 2018, under the
 same license. `crates/paseo-screen/src/rio/clusters.rs` was written in Rust after both, and `characters.rs` next to it is
