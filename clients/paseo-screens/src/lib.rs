@@ -13,6 +13,7 @@ mod files;
 mod last;
 pub mod names;
 mod provider_subagent;
+mod removing;
 mod screens;
 mod subagents;
 mod terminal;
@@ -27,6 +28,7 @@ pub use daemon::{
 };
 pub use last::last_host;
 pub use paseo_composer::{Available, Setup};
+pub use removing::{Removal, RemovesProjects};
 pub use screens::Screens;
 pub use terminals::{CloseTab, NewTerminal, init};
 pub use workspaces::ChangesWorkspaces;

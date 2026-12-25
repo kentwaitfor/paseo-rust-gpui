@@ -18,7 +18,7 @@ use crate::names;
 use crate::renaming::TitleField;
 use crate::sizes::{END, GAP, Item, PADDING, Sizes, TITLE_LINE};
 
-type Heard<E> = Box<dyn Fn(&E, &mut Window, &mut App)>;
+pub(crate) type Heard<E> = Box<dyn Fn(&E, &mut Window, &mut App)>;
 
 /// What pressing it does.
 pub(crate) struct Presses {

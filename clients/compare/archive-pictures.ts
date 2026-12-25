@@ -1,4 +1,4 @@
-// Draws how a workspace is archived from the sidebar, in Paseo's web app and in ours, and saves the pictures side by
+// Draws how a workspace is archived and a project removed from the sidebar, in Paseo's web app and in ours, and saves the pictures side by
 // side. `side-by-side.ts` tells what it needs.
 //
 //   node archive-pictures.ts <folder for the pictures>
@@ -78,6 +78,17 @@ try {
     both.ours("xdotool", "key", "ctrl+z");
     await page.getByTestId(row).waitFor({ timeout: 20_000 });
     await look("back-by-ours");
+
+    const project = (await page.locator('[data-testid^="sidebar-project-row-"]').getAttribute("data-testid")) as string;
+    await both.click(project, "right");
+    await look("project-menu");
+    await page.keyboard.press("Escape");
+    // The last item, and the only one of ours.
+    both.ours("xdotool", "key", "Down", "Return");
+    await look("project-question");
+    both.ours("xdotool", "key", "Return");
+    await page.getByTestId(project).waitFor({ state: "detached", timeout: 20_000 });
+    await look("project-gone");
   } finally {
     await both.close();
   }

@@ -17,6 +17,7 @@ mod key;
 mod layouts;
 mod list;
 mod project;
+mod removing;
 mod renaming;
 mod retry;
 mod state;
@@ -33,10 +34,13 @@ pub use arrangement::{Arrangement, Fold, Grouping, Order, Sort};
 pub use change::{ChangeRequest, ChangeState, Checks};
 pub use closing::{Closing, Loss, Question, can_close};
 pub use elsewhere::Elsewhere;
-pub use key::{HostId, ProjectKey, WorkspaceKey};
+pub use key::{HostId, ProjectHome, ProjectKey, WorkspaceKey};
 pub use layouts::Layouts;
 pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
 pub use project::{Host, Told};
+pub use removing::{
+    Impact, REMOVE_TITLE, WorkspaceLoss, active_workspaces, question_before_removing,
+};
 pub use renaming::{Renaming, Written};
 pub use retry::Retry;
 pub use state::State;

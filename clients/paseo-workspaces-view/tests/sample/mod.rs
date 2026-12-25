@@ -79,11 +79,12 @@ pub struct App {
     view: Entity<ListView>,
     /// What the user wanted.
     pub events: Vec<ListEvent>,
-    pub archiving: std::collections::BTreeSet<String>,
+    pub archiving: BTreeSet<String>,
+    pub removing: BTreeSet<String>,
 }
 
 impl App {
-    fn list(&mut self) -> List {
+    pub fn list(&mut self) -> List {
         let id = HostId("srv_parity".into());
         let told = match self.is_empty {
             true => Told {
@@ -107,8 +108,11 @@ impl App {
                 pins: true,
                 marks_unread: true,
                 archives: true,
+                tells_losses: true,
+                removes_projects: true,
             },
             archiving: &self.archiving,
+            removing: &self.removing,
         };
         list(&[host], &mut self.arrangement, self.selected.as_ref())
     }
@@ -130,7 +134,7 @@ impl App {
         self.show(cx);
     }
 
-    fn show(&mut self, cx: &mut Context<Self>) {
+    pub fn show(&mut self, cx: &mut Context<Self>) {
         let (list, selected) = (self.list(), self.selected.clone());
         self.view
             .update(cx, |view, cx| view.show(list, selected, cx));
@@ -191,6 +195,7 @@ pub fn shell(
                 arrangement,
                 selected: None,
                 archiving: BTreeSet::new(),
+                removing: BTreeSet::new(),
                 is_empty: look.is_empty,
                 view,
                 events: vec![],

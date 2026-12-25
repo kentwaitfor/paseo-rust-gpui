@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use paseo_client::directory::Intent;
-use paseo_client::workspaces::Archived;
+use paseo_client::workspaces::{Archived, Removed};
 use paseo_client::{Failure, workspaces};
 use paseo_protocol::{CreationSnapshotWorkspace, WorkspaceArchiveWarning};
 
@@ -77,5 +77,11 @@ impl Client {
             Err(_) => intended.refused(),
         }
         undone
+    }
+
+    /// Archives the workspaces of a project and forgets it.
+    pub async fn remove_project(&self, project: &str, force: bool) -> Result<Removed, Failure> {
+        let answer = self.ask(workspaces::remove_project(project, force)).await?;
+        workspaces::removed(&answer.payload)
     }
 }

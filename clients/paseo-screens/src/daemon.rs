@@ -20,6 +20,7 @@ use paseo_workspaces::{Abilities as WorkspaceAbilities, adding};
 
 use crate::adding::AddsProjects;
 use crate::archiving::ArchivesWorkspaces;
+use crate::removing::RemovesProjects;
 use crate::workspaces::ChangesWorkspaces;
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
@@ -64,7 +65,7 @@ pub enum History {
     Diverged,
 }
 
-pub trait Daemon: AddsProjects + ArchivesWorkspaces + ChangesWorkspaces {
+pub trait Daemon: AddsProjects + ArchivesWorkspaces + ChangesWorkspaces + RemovesProjects {
     /// The user looks at the chat with this agent, and at no other. What its provider started comes
     /// to [`Screens::follow_subagents`](crate::Screens::follow_subagents) from now on.
     fn view(&self, agent: Option<&str>);

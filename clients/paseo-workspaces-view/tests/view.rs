@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::{Entity, px, size};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
-use paseo_workspaces::{Action, Fold, GroupKey, HostId, ProjectKey, State, WorkspaceKey};
+use paseo_workspaces::{Action, Body, Fold, GroupKey, HostId, ProjectKey, State, WorkspaceKey};
 use paseo_workspaces_view::{ListEvent, names};
 use sample::{App, look, started};
 
@@ -289,6 +289,52 @@ fn a_workspace_is_archived_with_one_press() {
     driver.wait(Duration::from_secs(1));
     driver.click(&names::menu_item("archive", &own));
     assert_eq!(events(&mut driver, &app), wanted);
+}
+
+#[test]
+fn a_project_has_a_menu_at_the_mouse() {
+    let (mut driver, app) = started(&look("projects"));
+    let (key, title) = driver.update(|_, cx| {
+        let list = app.update(cx, |app, _| app.list());
+        let Body::Groups(groups) = list.workspaces.body else {
+            panic!("no groups");
+        };
+        let mut projects = groups.into_iter().filter_map(|own| match own.key {
+            GroupKey::Project(key) => Some((key, own.title.unwrap(), own.homes)),
+            _ => None,
+        });
+        let (key, title, homes) = projects.next().unwrap();
+        assert_eq!(homes.len(), 1);
+        ((key, homes), title)
+    });
+    let (key, homes) = key;
+    let header = names::group_header(&GroupKey::Project(key.clone()));
+    let item = names::remove_project(&key);
+    driver.right_click(&header);
+    driver.wait(Duration::from_secs(1));
+    let menu = driver.find(&names::project_menu(&key)).unwrap();
+    assert_eq!(menu.size.width, px(220.));
+    assert_eq!(menu.left(), driver.find(&header).unwrap().center().x);
+    driver.click(&item);
+    driver.wait(Duration::from_secs(1));
+    let wanted = [ListEvent::RemoveProject(homes[0].clone(), title)];
+    assert_eq!(events(&mut driver, &app), wanted, "it does not fold");
+
+    // While that goes on, it says so and can't be chosen again.
+    driver.update(|_, cx| {
+        app.update(cx, |app, cx| {
+            app.removing.insert(homes[0].id.clone());
+            app.show(cx);
+        });
+    });
+    driver.wait(FRAME);
+    assert!(driver.find(&names::REMOVING).is_some());
+    driver.right_click(&header);
+    driver.wait(Duration::from_secs(1));
+    let heard = driver.heard(&item).unwrap();
+    assert_eq!(heard.label.as_deref(), Some("Removing..."));
+    driver.click(&item);
+    assert_eq!(events(&mut driver, &app), []);
 }
 
 fn begin_to_rename(driver: &mut Driver, key: &WorkspaceKey) {
