@@ -15,6 +15,7 @@ use paseo_settings::providers::{
     Choices, Chosen, Lists, Model, Provider, ProviderChange, Status, Summary, UNKNOWN, count_shown,
     shown_first, toggled,
 };
+use paseo_text_match::{Leniency, Search, Text};
 use paseo_ui::ago::ago;
 use paseo_ui::alert::{Alert, Kind, Size};
 use paseo_ui::button::{Place, icon_button};
@@ -821,10 +822,11 @@ fn find<'a>(models: &'a [Model], searched: &str) -> Vec<&'a Model> {
     if searched.is_empty() {
         return models.iter().collect();
     }
+    let searched = Search::new(searched);
     let scored = models.iter().filter_map(|model| {
         let about = model.description.as_deref().unwrap_or_default();
-        let texts = [&*model.label, &*model.id, about];
-        Some((paseo_search::score(searched, texts)?, model))
+        let texts = [&*model.label, &*model.id, about].map(Text::new);
+        Some((searched.score(&texts, Leniency::SCATTERED)?, model))
     });
     let mut scored: Vec<_> = scored.collect();
     scored.sort_by_key(|(score, _)| *score);

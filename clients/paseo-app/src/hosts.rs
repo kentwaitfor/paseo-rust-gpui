@@ -74,7 +74,7 @@ impl Hosts {
 }
 
 /// As JavaScript writes it.
-fn now() -> String {
+pub(crate) fn now() -> String {
     Timestamp::now()
         .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string()

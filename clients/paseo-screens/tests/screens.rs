@@ -64,6 +64,8 @@ struct Asked {
     lists: Heard<List>,
     terminals: Heard<FromTerminal>,
     is_broken: Cell<bool>,
+    /// What a provider says about the next choice.
+    notice: Cell<Option<Notice>>,
     /// Its answers do not come.
     is_slow: Cell<bool>,
     /// It makes no terminals and gives none a name, for this reason.
@@ -325,7 +327,7 @@ impl Daemon for Asked {
 
     fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>> {
         self.note(format!("choose {choice:?} for {agent}"));
-        self.answer(None)
+        self.answer(self.notice.take())
     }
 
     fn follow_providers(&self, folder: Option<&str>) {
@@ -496,6 +498,12 @@ impl App {
         for _ in 0..60 {
             self.driver.wait(Duration::from_millis(16));
         }
+    }
+
+    /// The short message over the app.
+    fn said(&mut self) -> String {
+        let heard = self.driver.heard(&TOAST);
+        heard.and_then(|heard| heard.label).expect("a message")
     }
 
     fn is_there(&mut self, name: &Name) -> bool {
@@ -1148,8 +1156,11 @@ fn escape_stops_the_agent_from_anywhere() {
     app.driver.press("escape");
     assert_eq!(app.asked.take(), ["stop a"]);
     app.driver.click(&shell::SIDEBAR_USAGE);
+    app.asked.is_broken.set(true);
     app.driver.press("escape");
     assert_eq!(app.asked.take(), ["stop a"]);
+    assert_eq!(app.said(), "It took too long");
+    assert!(!app.is_there(&composer::ERROR), "every message was sent");
 
     let mut app = App::open_chat(Turn::default());
     app.driver.press("escape");
@@ -1181,7 +1192,7 @@ fn messages_that_wait_can_be_changed_sent_and_taken_back() {
     let asked = ["now a one", "cancel a one", "edit a late"];
     assert_eq!(app.asked.take(), asked);
     assert_eq!(app.written(), "");
-    assert!(app.is_there(&composer::ERROR), "the agent gets it already");
+    assert_eq!(app.said(), "Message is already sending");
     app.driver.click(&composer::edit("one"));
     assert_eq!(app.written(), "waited");
 }
@@ -1246,15 +1257,12 @@ fn what_can_not_be_added_is_not() {
     app.driver.click(&composer::ATTACH);
     app.driver.click(&composer::ADD_PICTURE);
     app.driver.choose_files(None);
-    assert!(
-        !app.is_there(&composer::ERROR),
-        "the user thought better of it"
-    );
+    assert!(!app.is_there(&TOAST), "the user thought better of it");
 
     app.driver.click(&composer::ATTACH);
     app.driver.click(&composer::ADD_PICTURE);
     app.driver.choose_files(files.paths(&["a.csv"]));
-    assert!(app.is_there(&composer::ERROR));
+    assert_eq!(app.said(), "Failed to select image");
     assert!(!app.is_there(&composer::TRAY));
 
     app.driver.click(&composer::ATTACH);
@@ -1333,8 +1341,14 @@ fn another_mode_is_chosen_for_the_agent_whose_chat_is_to_see() {
 
     app.asked.take();
     app.driver.click(&composer::TEXT);
+    app.asked.notice.set(Some(Notice {
+        tone: paseo_client::directory::Tone::Warning,
+        text: "From the next turn on".into(),
+    }));
     app.driver.press("shift-tab");
     assert_eq!(app.asked.take(), [r#"choose Mode("build") for a"#]);
+    app.driver.wait(Duration::from_secs(4));
+    assert_eq!(app.said(), "From the next turn on");
     app.driver.click(&composer::MODE);
     assert!(app.is_there(&paseo_ui::picker::PICKER));
 }

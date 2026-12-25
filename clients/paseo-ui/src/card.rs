@@ -190,13 +190,25 @@ pub fn row(
     theme: &Theme,
     window: &Window,
 ) -> Div {
+    row_with(None, texts, control, sizing, theme, window)
+}
+
+/// A row with an icon before the text.
+pub fn row_with(
+    icon: Option<AnyElement>,
+    texts: impl Into<Texts>,
+    control: (AnyElement, Room),
+    sizing: Sizing,
+    theme: &Theme,
+    window: &Window,
+) -> Div {
     // As tall as one with a switch.
     let switch = match sizing {
         Sizing::Pointer => px(20.),
         Sizing::Touch => px(26.),
     };
     beside(
-        None,
+        icon,
         texts.into(),
         control,
         theme.font_sizes.base,
