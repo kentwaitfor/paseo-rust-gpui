@@ -496,7 +496,7 @@ impl Screens {
                     own.change(choice.clone());
                     self.refresh_box(agent, window, cx);
                 } else {
-                    self.choose(agent, choice.clone(), window, cx);
+                    self.choose_and_keep(agent, choice.clone(), window, cx);
                 }
             }
             BoxEvent::CancelSwitch => {
@@ -613,7 +613,7 @@ impl Screens {
         let wanted = self.told.directory.wanted.of(said);
         let own = self.boxes.switching.entry(agent.to_owned()).or_default();
         if let Some(choice) = own.pick(&wanted, providers, provider, model) {
-            self.choose(agent, choice, window, cx);
+            self.choose_and_keep(agent, choice, window, cx);
         }
         self.refresh_box(agent, window, cx);
     }
@@ -868,7 +868,7 @@ pub(crate) fn dock(own: Entity<MessageBox>, sides: Sides, window: &Window, cx: &
         )
 }
 
-fn toast_of(notice: Notice) -> Toast {
+pub(crate) fn toast_of(notice: Notice) -> Toast {
     match notice.tone {
         Tone::Info => Toast::info(notice.text),
         Tone::Warning => Toast::warning(notice.text).stays(WARNING),

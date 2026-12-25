@@ -148,7 +148,7 @@ pub struct Switching {
 }
 
 /// What the agent works with.
-fn running_model(agent: &AgentSnapshotPayload) -> Option<&str> {
+pub(crate) fn running_model(agent: &AgentSnapshotPayload) -> Option<&str> {
     let runs = Runs::of(agent);
     runs.model.or(runs.chosen_model)
 }
