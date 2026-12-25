@@ -16,6 +16,7 @@ mod collation;
 mod draft_setup;
 mod elsewhere;
 mod everywhere;
+mod explorer;
 mod filter;
 pub mod importing;
 mod key;
@@ -56,6 +57,7 @@ pub use closing::{Closing, Loss, Question};
 pub use draft_setup::DraftSetup;
 pub use elsewhere::Elsewhere;
 pub use everywhere::{Everywhere, Found};
+pub use explorer::{Explorer, ExplorerView};
 pub use filter::{Filter, Labelled};
 pub use key::{HostId, ProjectHome, ProjectKey, WorkspaceKey};
 pub use labels::{

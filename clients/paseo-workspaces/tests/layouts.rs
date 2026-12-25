@@ -4,7 +4,9 @@
 use paseo_client::directory::Progress;
 use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals::{List, Terminal};
-use paseo_workspaces::{DraftSetup, FileSpot, HostId, Layouts, Subject, Tabs, WorkspaceKey};
+use paseo_workspaces::{
+    DraftSetup, Explorer, ExplorerView, FileSpot, HostId, Layouts, Subject, Tabs, WorkspaceKey,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -208,6 +210,67 @@ fn what_the_port_does_not_use_stays() {
     assert_eq!(panes[0]["pane"]["tabs"][0], agent);
     assert_eq!(panes[0]["pane"]["tabs"][1]["createdAt"], 9);
     assert_eq!(panes[1]["pane"], explorer);
+}
+
+#[test]
+fn the_files_and_changes_stay_as_the_user_left_them() {
+    let mut layouts = Layouts::read(None);
+    let mut explorer = layouts.explorer(&key());
+    assert_eq!(explorer, Explorer::default());
+    assert!(!layouts.keep_explorer(&key(), &explorer, 0));
+    explorer.is_open = true;
+    explorer.width = 300.;
+    explorer.select(ExplorerView::Files);
+    assert!(layouts.keep_explorer(&key(), &explorer, 0));
+    assert!(!layouts.keep_explorer(&key(), &explorer, 0));
+
+    // The tabs of the main area come and go without a change here.
+    let mut tabs = layouts.tabs(&key());
+    tabs.go_to(Subject::Agent("a".into()));
+    assert!(layouts.keep(&tabs, 0));
+    let mut again = Layouts::read(Some(&layouts.text()));
+    assert_eq!(again.explorer(&key()), explorer);
+    explorer.is_open = false;
+    assert!(again.keep_explorer(&key(), &explorer, 0));
+    assert_eq!(again.tabs(&key()).open(), tabs.open());
+
+    let kept = &written(&again)["state"];
+    assert_eq!(kept["explorerSidebarWidthByWorkspace"]["host:here"], 300.);
+    let panes = &kept["layoutByWorkspace"]["host:here"]["root"]["group"]["children"];
+    let tab = |kind: &str| json!({ "tabId": kind, "target": { "kind": kind }, "createdAt": 0 });
+    let pane = json!({
+        "id": "explorer", "tabIds": ["files", "changes_tree"], "focusedTabId": "files",
+        "tabs": [tab("files"), tab("changes_tree")], "hidden": true,
+    });
+    assert_eq!(panes[1]["pane"], pane);
+}
+
+#[test]
+fn other_tabs_beside_the_files_stay() {
+    let tab =
+        |id: &str, kind: &str| json!({ "tabId": id, "target": { "kind": kind }, "createdAt": 5 });
+    let pane = json!({
+        "id": "pane_7", "tabIds": ["files", "x"], "focusedTabId": "x",
+        "tabs": [tab("files", "files"), tab("x", "pull_request")],
+    });
+    let kept = json!({ "version": 2, "state": {
+        "layoutByWorkspace": { "host:here": { "focusedPaneId": "main", "root": {
+            "kind": "pane", "pane": pane,
+        } } },
+        "explorerSidebarPaneIdByWorkspace": { "host:here": "pane_7" },
+    } });
+    let mut layouts = Layouts::read(Some(&kept.to_string()));
+    let mut explorer = layouts.explorer(&key());
+    assert!(explorer.is_open);
+    assert_eq!(explorer.views, [ExplorerView::Files]);
+    assert_eq!(explorer.selected, Some(ExplorerView::Files));
+    explorer.select(ExplorerView::Changes);
+    assert!(layouts.keep_explorer(&key(), &explorer, 9));
+    let now = &written(&layouts)["state"]["layoutByWorkspace"]["host:here"]["root"]["pane"];
+    assert_eq!(now["tabIds"], json!(["files", "x", "changes_tree"]));
+    assert_eq!(now["focusedTabId"], "changes_tree");
+    assert_eq!(now["tabs"][1], tab("x", "pull_request"));
+    assert_eq!(now["tabs"][2]["createdAt"], 9);
 }
 
 #[test]
