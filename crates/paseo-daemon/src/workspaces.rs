@@ -83,6 +83,8 @@ pub enum OpenError {
     Worktree(Box<git::NotMade>),
     #[error("{0}")]
     NotUndone(String),
+    #[error(transparent)]
+    Note(#[from] git::UnreadNote),
     #[error("Failed to save the workspace: {0}")]
     Save(#[from] io::Error),
 }

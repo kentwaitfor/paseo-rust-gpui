@@ -39,6 +39,14 @@ impl From<Option<ProjectPlacementPayload>> for Placement {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Agents(Arc<BTreeMap<String, Arc<Agent>>>);
 
+impl FromIterator<Agent> for Agents {
+    fn from_iter<I: IntoIterator<Item = Agent>>(agents: I) -> Self {
+        let agents = agents.into_iter();
+        let own = agents.map(|agent| (agent.said.id.clone(), Arc::new(agent)));
+        Self(Arc::new(own.collect()))
+    }
+}
+
 impl Agents {
     pub fn get(&self, id: &str) -> Option<&Agent> {
         self.0.get(id).map(|agent| &**agent)
@@ -79,6 +87,10 @@ impl Agents {
             stopping: None,
         };
         Arc::make_mut(&mut self.0).insert(entry.agent.id.clone(), Arc::new(agent));
+    }
+
+    pub(super) fn insert(&mut self, agent: Agent) {
+        Arc::make_mut(&mut self.0).insert(agent.said.id.clone(), Arc::new(agent));
     }
 
     pub(super) fn remove(&mut self, id: &str) {

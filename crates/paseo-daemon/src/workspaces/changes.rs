@@ -97,7 +97,7 @@ impl Directory {
         path: String,
         change: impl FnOnce(&mut Workspaces, &Folder, &Surroundings) -> Result<String, OpenError>,
     ) -> Result<Entry, OpenError> {
-        let checkout = self.checkout(&path).await;
+        let checkout = self.checkout(&path).await?;
         let real = real_path(&path);
         let mut known = self.known.lock().await;
         let mut next = known.clone();
@@ -311,7 +311,7 @@ impl Directory {
             let folder = Folder {
                 path: &one.cwd,
                 real_path: real,
-                checkout: &git::checkout(&one.cwd).await,
+                checkout: &git::checkout(&one.cwd, &self.worktrees).await?,
                 managed: Managed::Outside,
             };
             next.place(&folder, since, until, &self.around());

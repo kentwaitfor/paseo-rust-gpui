@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, Bounds, Context, CursorStyle, Div, Entity, FocusHandle, IntoElement,
-    KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
-    ScrollEvent, ScrollSource, Subscription, Task, TouchEvent, TouchId, TouchPhase, WeakEntity,
-    Window, actions, canvas, div, point, px,
+    AnyElement, AnyView, App, Bounds, Context, CursorStyle, Div, Entity, EventEmitter, FocusHandle,
+    IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, ScrollEvent, ScrollSource, Subscription, Task, TouchEvent, TouchId, TouchPhase,
+    WeakEntity, Window, actions, canvas, div, point, px,
 };
 
 use crate::content;
@@ -22,6 +22,7 @@ use crate::layout::{
 };
 use crate::names::{self, Name, Named};
 use crate::pointer::Pointer;
+use crate::question;
 use crate::scroller;
 use crate::sheet::{self, Filling, Form, Gone};
 use crate::shortcut::Keyboard;
@@ -46,6 +47,7 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
     font::init(cx);
     sheet::init(cx);
     theme::init(preference, cx);
+    question::init(cx);
     toast::init(cx);
     content::init(keyboard, cx);
     let toggle = |keys| KeyBinding::new(keys, ToggleSidebar, None);
@@ -111,6 +113,15 @@ struct OpenSheet {
     focus: FocusHandle,
     _gone: Subscription,
 }
+
+/// What the user wants, and the shell can't do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// To type where a daemon is.
+    DirectConnection,
+}
+
+impl EventEmitter<Asked> for Shell {}
 
 /// How far the start got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -851,7 +862,9 @@ impl Render for Shell {
             Stage::Starting => Some(splash(theme).into_any_element()),
             Stage::Welcome => {
                 let bottom = viewport(window).safe_area.bottom;
-                Some(welcome(layout.sizing, bottom, window, cx).into_any_element())
+                let on_direct = cx.listener(|_, _, _, cx| cx.emit(Asked::DirectConnection));
+                let on_direct = Box::new(on_direct);
+                Some(welcome(on_direct, layout.sizing, bottom, window, cx).into_any_element())
             }
             Stage::Started => None,
         };

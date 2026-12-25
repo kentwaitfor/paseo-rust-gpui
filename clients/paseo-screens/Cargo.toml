@@ -1,0 +1,25 @@
+[package]
+name = "paseo-screens"
+description = "The screens of the app, and what they show of a daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+jiff = { version = "0.2.46", default-features = false, features = ["std"] }
+paseo-chat = { path = "../paseo-chat" }
+paseo-chat-view = { path = "../paseo-chat-view" }
+paseo-client = { path = "../paseo-client" }
+paseo-composer = { path = "../paseo-composer" }
+paseo-composer-view = { path = "../paseo-composer-view" }
+paseo-protocol = { path = "../../crates/paseo-protocol" }
+paseo-ui = { path = "../paseo-ui" }
+paseo-workspaces = { path = "../paseo-workspaces" }
+paseo-workspaces-view = { path = "../paseo-workspaces-view" }
+serde_json = "1"
+
+[dev-dependencies]
+serde = "1"
+paseo-ui = { path = "../paseo-ui", features = ["driver"] }

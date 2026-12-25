@@ -1,8 +1,8 @@
 //! What the answers of `gh` mean. A value of a wrong kind counts as missing where Paseo takes it so.
 
 use paseo_core::pull_requests::{
-    AutoMerge, Candidate, Check, CheckResult, GitHubFacts, MergeRules, Mergeable, PullRequest,
-    Review, Run, lasted, newest,
+    AutoMerge, Candidate, Check, CheckResult, Facts, GitHubFacts, MergeRules, Mergeable,
+    PullRequest, Review, Run, lasted, newest,
 };
 use paseo_core::remotes::Repository;
 use serde::de::DeserializeOwned;
@@ -154,10 +154,16 @@ struct Suite {
 #[serde(rename_all = "camelCase")]
 struct WorkflowRun {
     database_id: Option<u64>,
+    workflow: Option<Workflow>,
+}
+
+#[derive(Deserialize)]
+struct Workflow {
+    name: Option<String>,
 }
 
 /// The checks of the newest commit. An old `gh` puts them one level deeper.
-fn checks(rollup: &Value, now: i64) -> Vec<Check> {
+pub fn checks(rollup: &Value, now: i64) -> Vec<Check> {
     let contexts = rollup.as_array();
     let Some(contexts) = contexts.or_else(|| rollup.get("contexts")?.as_array()) else {
         return vec![];
@@ -182,9 +188,13 @@ impl Context {
                 completed_at,
                 check_suite,
             } => {
-                let workflow_run = check_suite
-                    .and_then(|suite| suite.workflow_run)
-                    .and_then(|run| run.database_id);
+                let workflow_run = check_suite.and_then(|suite| suite.workflow_run);
+                let (workflow_run, workflow) = match workflow_run {
+                    Some(run) => (run.database_id, run.workflow),
+                    None => (None, None),
+                };
+                // `gh` puts the name at the top, and GitHub itself deep down.
+                let workflow = workflow_name.or(workflow.and_then(|workflow| workflow.name));
                 let end = moment(completed_at.as_deref());
                 let duration = lasted(
                     moment(started_at.as_deref()),
@@ -207,7 +217,7 @@ impl Context {
                             _ => CheckResult::Pending,
                         },
                         url: details_url,
-                        workflow: workflow_name.filter(|name| !name.trim().is_empty()),
+                        workflow: workflow.filter(|name| !name.trim().is_empty()),
                         duration,
                         run: database_id,
                         workflow_run,
@@ -380,9 +390,15 @@ struct FactsAutoMerge {
 impl FactsAnswer {
     /// `None` if the pull request is gone.
     pub fn facts(self) -> Option<GitHubFacts> {
-        let repository = self.data.repository?;
-        let request = repository.pull_request?;
-        Some(GitHubFacts {
+        let mut repository = self.data.repository?;
+        let request = repository.pull_request.take()?;
+        Some(repository.facts(request))
+    }
+}
+
+impl FactsRepository {
+    fn facts(&self, request: FactsPullRequest) -> GitHubFacts {
+        GitHubFacts {
             merge_state: request.merge_state_status,
             auto_merge: request.auto_merge_request.map(|auto| AutoMerge {
                 enabled_at: auto.enabled_at,
@@ -394,14 +410,110 @@ impl FactsAnswer {
             can_merge_as_admin: request.viewer_can_merge_as_admin,
             can_update_branch: request.viewer_can_update_branch,
             rules: MergeRules {
-                auto_merge: repository.auto_merge_allowed,
-                merge_commit: repository.merge_commit_allowed,
-                squash: repository.squash_merge_allowed,
-                rebase: repository.rebase_merge_allowed,
-                usual_method: repository.viewer_default_merge_method,
+                auto_merge: self.auto_merge_allowed,
+                merge_commit: self.merge_commit_allowed,
+                squash: self.squash_merge_allowed,
+                rebase: self.rebase_merge_allowed,
+                usual_method: self.viewer_default_merge_method.clone(),
             },
             has_merge_queue: request.is_merge_queue_enabled,
             is_in_merge_queue: request.is_in_merge_queue,
+        }
+    }
+}
+
+/// A repository in an answer about many pull requests.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Batched {
+    #[serde(default, deserialize_with = "lenient")]
+    owner: Option<Named>,
+    #[serde(default, deserialize_with = "lenient")]
+    is_fork: bool,
+    #[serde(default, deserialize_with = "lenient")]
+    parent: Option<Parent>,
+    #[serde(default, deserialize_with = "lenient")]
+    default_branch_ref: Option<Branch>,
+    #[serde(flatten)]
+    rules: FactsRepository,
+    pull_requests: Nodes<Value>,
+}
+
+#[derive(Deserialize)]
+struct Nodes<T> {
+    nodes: Vec<T>,
+}
+
+impl Batched {
+    pub fn owner(&self) -> Option<&str> {
+        self.owner.as_ref()?.login.as_deref()
+    }
+
+    pub fn is_fork(&self) -> bool {
+        self.is_fork
+    }
+
+    pub fn parent(&self) -> Option<Repository> {
+        let parent = self.parent.as_ref()?;
+        Some(Repository {
+            owner: parent.owner.as_ref()?.login.clone()?,
+            name: parent.name.clone()?,
         })
     }
+
+    pub fn main_branch(&self) -> Option<&str> {
+        Some(&self.default_branch_ref.as_ref()?.name)
+    }
+
+    /// How many pull requests were in the answer, also those that are not usable.
+    pub fn count(&self) -> usize {
+        self.pull_requests.nodes.len()
+    }
+
+    /// Without their checks, which are in another answer.
+    pub fn candidates(&self, branch: &str) -> Vec<Candidate> {
+        let nodes = self.pull_requests.nodes.iter();
+        let read = nodes.filter_map(|node| {
+            let mut candidate = Found::deserialize(node).ok()?.candidate(branch, 0)?;
+            let request = FactsPullRequest::deserialize(node).ok()?;
+            let facts = self.rules.facts(request);
+            candidate.pull_request.facts = Some(Facts::GitHub(facts));
+            Some(candidate)
+        });
+        read.collect()
+    }
+}
+
+/// The main branch of a repository in an answer about many.
+pub fn main_branch(repository: &Value) -> Option<String> {
+    let branch = Branch::deserialize(repository.get("defaultBranchRef")?);
+    Some(branch.ok()?.name)
+}
+
+/// The checks of a pull request in an answer about many. `None` if it is not there.
+pub fn batched_checks(repository: &Value, now: i64) -> Option<Vec<Check>> {
+    let request = repository.get("pullRequest").filter(|it| it.is_object())?;
+    let contexts = request.pointer("/commits/nodes/0/commit/statusCheckRollup/contexts/nodes");
+    Some(contexts.map_or(vec![], |contexts| checks(contexts, now)))
+}
+
+/// What GitHub says about its limits beside an answer.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Limits {
+    pub limit: u64,
+    pub remaining: u64,
+    reset_at: String,
+}
+
+impl Limits {
+    pub fn reset(&self) -> Option<jiff::Timestamp> {
+        self.reset_at.parse().ok()
+    }
+}
+
+/// When the limit of the questions in GraphQL starts again. This is what `gh api rate_limit` says.
+pub fn reset(answer: &Value) -> Option<jiff::Timestamp> {
+    let seconds = answer.pointer("/resources/graphql/reset")?.as_i64()?;
+    jiff::Timestamp::from_second(seconds).ok()
 }

@@ -8,6 +8,7 @@ use paseo_client::cache::{self, Cache, KeptDirectory, Key, Kind};
 use paseo_client::chats::{Around, Chats};
 use paseo_client::checkouts::Checkouts;
 use paseo_client::connection::{Connection, Effect, QuestionId, Settings, SocketId, State};
+use paseo_client::daemon_config::DaemonConfig;
 use paseo_client::directory::Directory;
 use paseo_client::frames::Frame;
 use paseo_client::hello::{ClientId, Introduction};
@@ -46,6 +47,7 @@ pub struct Rig {
     pub directory: Directory,
     pub chats: Chats,
     pub checkouts: Checkouts,
+    pub config: DaemonConfig,
     /// Where those who watch lists write what they are told.
     pub told: Arc<Mutex<Vec<String>>>,
     pub now: Moment,
@@ -114,6 +116,7 @@ impl Rig {
             directory: Directory::default(),
             chats: Chats::default(),
             checkouts: Checkouts::default(),
+            config: DaemonConfig::default(),
             told: Arc::default(),
             now: Moment {
                 steady: ms(0),
@@ -232,6 +235,11 @@ impl Rig {
         self.run();
     }
 
+    pub fn follow_config(&mut self) {
+        self.config.follow(self.now, &mut self.connection);
+        self.run();
+    }
+
     pub fn does_with_chats(&mut self, act: impl FnOnce(&mut Chats, &mut Around<'_>)) {
         let mut around = Around {
             now: self.now,
@@ -258,6 +266,7 @@ impl Rig {
                 .lists
                 .hear(now, connection, effect)
                 .and_then(|effect| self.checkouts.hear(now, connection, effect))
+                .and_then(|effect| self.config.hear(now, connection, effect))
                 .and_then(|effect| self.directory.hear(now, connection, effect));
             let mut around = Around {
                 now,
@@ -334,7 +343,8 @@ impl Rig {
             let lists = self.lists.wake_at();
             let checkouts = self.checkouts.wake_at();
             let chats = self.chats.wake_at();
-            let next = [wake, lists, checkouts, chats, pong]
+            let directory = self.directory.wake_at();
+            let next = [wake, lists, checkouts, directory, chats, pong]
                 .into_iter()
                 .flatten()
                 .min();
@@ -353,6 +363,10 @@ impl Rig {
             } else if checkouts == Some(next) {
                 self.does_with_checkouts(|checkouts, connection, now| {
                     checkouts.tick(now, connection);
+                });
+            } else if directory == Some(next) {
+                self.does_with_directory(|directory, connection, now| {
+                    directory.tick(now, connection);
                 });
             } else {
                 self.chats.tick(self.now);
@@ -492,6 +506,36 @@ impl Requests {
     /// The same, by kind of request and then by folder.
     pub fn take_by_kind(&mut self, rig: &mut Rig) -> Vec<Value> {
         self.take_in_order(rig, |text| (text("type"), text("cwd")))
+    }
+
+    /// The same, by what they are about, as `record-directory.mjs` has them.
+    pub fn take_by_content(&mut self, rig: &mut Rig) -> Vec<Value> {
+        let messages = std::mem::take(&mut rig.sent).into_iter();
+        let own = messages.filter(|(_, message)| message["type"] == "session");
+        let mut requests: Vec<_> = own
+            .map(|(_, mut message)| message["message"].take())
+            .collect();
+        requests.sort_by_cached_key(|request| {
+            let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+            let agents = request["agentIds"].as_array().into_iter().flatten();
+            let agents: Vec<_> = agents.map(text).collect();
+            let is_live = !request["subscribe"].is_null();
+            [
+                text(&request["type"]),
+                text(&request["agentId"]),
+                agents.join(","),
+                text(&request["events"][0]),
+                text(&request["subscriptionId"]),
+                text(&request["page"]["cursor"]),
+                if is_live { "live" } else { "" }.into(),
+            ]
+            .join(" ")
+        });
+        for request in &mut requests {
+            let id = request.as_object_mut().unwrap().remove("requestId");
+            self.0.push(id.unwrap().as_str().unwrap().to_owned());
+        }
+        requests
     }
 
     fn take_in_order<K: Ord>(

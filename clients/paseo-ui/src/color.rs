@@ -32,6 +32,18 @@ impl Color {
         Self { alpha, ..self }
     }
 
+    /// How it looks half as strong on this one. A whole button with an opacity would show its
+    /// background through its label, because GPUI makes each part of it pale by itself.
+    #[must_use]
+    pub fn half_on(self, surface: Self) -> Self {
+        self.blend(surface, f64::midpoint)
+    }
+
+    /// Its red, green and blue, and how opaque it is.
+    pub const fn parts(self) -> ([u8; 3], f32) {
+        (self.channels, self.alpha)
+    }
+
     /// Moves towards `goal` until it has this contrast with where it started, or is there.
     pub(crate) fn step(self, goal: Self, contrast: f64) -> Self {
         let (start, end) = (self.luminance(), goal.luminance());
@@ -64,6 +76,11 @@ impl Color {
         }
         // Paseo writes three digits.
         self.alpha(((high * 1000.).round() / 1000.) as f32)
+    }
+
+    /// How it looks on `surface` when only this much of it is there.
+    pub(crate) fn over(self, surface: Self, part: f32) -> Self {
+        surface.blend(self, |from, to| from + (to - from) * f64::from(part))
     }
 
     /// The contrast of the WCAG, from 1 to 21. It takes both as opaque.

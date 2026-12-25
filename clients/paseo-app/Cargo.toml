@@ -10,9 +10,13 @@ publish.workspace = true
 gpui = { version = "=0.3.0", default-features = false }
 # Shaders are compiled when it starts, because compiling them ahead needs a download for Xcode.
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
+jiff = { version = "0.2.46", features = ["js"] }
 paseo-client = { path = "../paseo-client" }
+paseo-hosts = { path = "../paseo-hosts" }
+paseo-hosts-view = { path = "../paseo-hosts-view" }
 paseo-network = { path = "../paseo-network" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
+paseo-screens = { path = "../paseo-screens" }
 paseo-ui = { path = "../paseo-ui" }
 uuid = { version = "1", features = ["v4"] }
 
