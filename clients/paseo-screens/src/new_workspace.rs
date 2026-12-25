@@ -15,7 +15,7 @@ use paseo_composer::{For, Isolation as Kept, LastUsed, new_draft};
 use paseo_composer_view::MessageBox;
 use paseo_protocol::{
     AgentAttachmentText, CheckoutWorktree, CreationSnapshotWorkspace,
-    ProjectCheckoutLitePayload as Checkout,
+    ProjectCheckoutLitePayload as Checkout, WorkspaceProjectDescriptorPayload,
 };
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
@@ -221,6 +221,27 @@ impl Screens {
         let wish = Wish {
             no_project: project.is_none(),
             project,
+        };
+        self.open_page(wish, window, cx);
+    }
+
+    /// In a project that the daemon just added, and may not have told of with all others yet.
+    pub(crate) fn new_workspace_in_added(
+        &mut self,
+        said: &WorkspaceProjectDescriptorPayload,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (id, folder) = (&said.project_id, &said.project_root_path);
+        let told = self.candidates().all.into_iter();
+        let mut told = told.filter(|project| project.id == *id);
+        let untold = |host| Candidate::untold(host, id, &said.project_display_name, folder);
+        let project = told
+            .next()
+            .or_else(|| self.told.host.as_deref().map(untold));
+        let wish = Wish {
+            project,
+            no_project: false,
         };
         self.open_page(wish, window, cx);
     }
@@ -637,8 +658,9 @@ impl Screens {
                     .shell
                     .update(cx, |_, cx| cx.emit(Asked::DirectConnection));
             }
-            // The app has one daemon at a time, and there is no form for a project yet.
-            FieldsEvent::Host(_) | FieldsEvent::AddProject => {}
+            FieldsEvent::AddProject => self.ask_for_project(window, cx),
+            // The app has one daemon at a time.
+            FieldsEvent::Host(_) => {}
             FieldsEvent::Isolation(isolation) => {
                 if let Some(page) = &mut self.page {
                     page.setup.choose_isolation(*isolation);
