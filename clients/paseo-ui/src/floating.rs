@@ -140,6 +140,19 @@ pub(crate) fn beside_at(spot: Spot, content: impl IntoElement) -> Beside {
     }
 }
 
+/// As [`beside_at`], with what `make` makes.
+pub(crate) fn beside_made(
+    spot: Spot,
+    make: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> AnyElement + 'static,
+) -> Beside {
+    Beside {
+        spot,
+        anchor: None,
+        behind: None,
+        content: Some(Box::new(make)),
+    }
+}
+
 /// Makes the content once it is known where the anchor is.
 type Make = Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> AnyElement>;
 

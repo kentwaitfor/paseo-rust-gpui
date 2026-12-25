@@ -9,7 +9,7 @@ import { Daemon, type DaemonProgram, originalDaemon } from "../../src/daemon.ts"
 import { withoutProviders } from "../../src/programs.ts";
 import { claudeEnv, startModel } from "../stand-ins.mjs";
 import { CodexStandIn, isRunning } from "./codex-stand-in.ts";
-import { GhStandIn } from "./gh-stand-in.ts";
+import { HostProgramStandIn } from "./host-program-stand-in.ts";
 
 const STAND_INS = path.join(import.meta.dirname, "..", "stand-ins");
 /** Programs that Paseo looks for. Without a stand-in they must not be found, not even the user's own. */
@@ -19,9 +19,10 @@ const NOT_INSTALLED = ["opencode", "copilot", "cursor-agent", "pi", "omp", "agy"
 const CLAUDE_STARTS = "claude-starts.log";
 /** Each Git command of the daemon: its folder, a tab and its arguments. */
 const GIT_COMMANDS = "git-commands.log";
+/** The programs of code hosts. */
+const HOST_PROGRAMS = ["gh", "glab"] as const;
 /** While this file exists, `git fetch` of the daemon does not begin. */
 const HELD_FETCH = "hold-git-fetch";
-const GH_FOLDER = "gh";
 
 /** The daemon under test: the program in PARITY_DAEMON, or the original. */
 export function daemonUnderTest(): DaemonProgram {
@@ -52,6 +53,8 @@ export interface TestDaemonOptions {
   codexSettings?: string;
   /** Install a stand-in for GitHub's `gh`. Without it there is none, not even the user's own. */
   gh?: boolean;
+  /** The same for GitLab's `glab`. */
+  glab?: boolean;
   /** Keep a list of the Git commands that the daemon runs. */
   logsGit?: boolean;
   /** More variables for the daemon. `undefined` takes one away. */
@@ -71,14 +74,17 @@ export class TestDaemon {
   /** An empty folder for the agents. */
   readonly workDir: string;
   /** Only with the option `gh`. */
-  readonly gh: GhStandIn;
+  readonly gh: HostProgramStandIn;
+  /** Only with the option `glab`. */
+  readonly glab: HostProgramStandIn;
   readonly #root: string;
   readonly #daemon: Daemon;
   readonly #model: Model | null;
 
   private constructor(root: string, userHome: string, workDir: string, daemon: Daemon, model: Model | null) {
     this.#root = root;
-    this.gh = new GhStandIn(path.join(root, GH_FOLDER));
+    this.gh = new HostProgramStandIn(path.join(root, "gh"));
+    this.glab = new HostProgramStandIn(path.join(root, "glab"));
     this.userHome = userHome;
     this.workDir = workDir;
     this.#daemon = daemon;
@@ -224,7 +230,7 @@ function claudeProgram(): string {
 async function installStandIns(
   root: string,
   userHome: string,
-  { claude = false, codexSettings, gh, logsGit }: TestDaemonOptions,
+  { claude = false, codexSettings, logsGit, ...options }: TestDaemonOptions,
 ): Promise<string> {
   const folder = path.join(root, "bin");
   await mkdir(folder);
@@ -238,9 +244,9 @@ async function installStandIns(
   // The settings folder is given to `codex` itself, so that it can never use another one.
   const realCodex = `CODEX_HOME="${path.join(userHome, ".codex")}" exec "${process.env.PARITY_CODEX}" "$@"`;
   await script("codex", codexSettings === undefined ? codex : realCodex);
-  if (gh) {
-    const standIn = path.join(STAND_INS, "gh.ts");
-    await script("gh", `exec "${process.execPath}" "${standIn}" "${path.join(root, GH_FOLDER)}" "$@"`);
+  for (const name of HOST_PROGRAMS.filter((name) => options[name])) {
+    const standIn = path.join(STAND_INS, "host-program.ts");
+    await script(name, `exec "${process.execPath}" "${standIn}" "${path.join(root, name)}" "$@"`);
   }
   if (logsGit) {
     const note = `printf '%s\\t%s\\n' "$(pwd -P)" "$*" >> "${path.join(root, GIT_COMMANDS)}"`;

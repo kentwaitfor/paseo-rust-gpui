@@ -57,6 +57,7 @@ pub struct AskedCheck {
     pub name: Option<String>,
     pub run: Option<i64>,
     pub workflow_run: Option<i64>,
+    pub pull_request: Option<i64>,
 }
 
 /// What Paseo does differently for some kinds of hosts when it searches them.

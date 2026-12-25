@@ -56,6 +56,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-attachments/src` | Written in Rust after the parts of Paseo's app that decide what goes with a message and how it is named, with their texts |
 | `clients/paseo-attachments-view/src` | Written in Rust after the way Paseo's app shows what goes with a message, with its texts, sizes and test IDs |
 | `clients/paseo-composer/src` | Written in Rust after the parts of Paseo's app that decide what its message box does, with their texts |
+| `clients/paseo-composer/tests/original-new-agents.jsonl` | What Paseo's app chose for new agents in 80 random stories, recorded from its source |
 | `clients/paseo-composer-view/src` | Written in Rust after the message box of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-references/src` | Written in Rust after the parts of Paseo's app that find issues and pull requests to attach to a message |
 | `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the lists of workspaces and subagents and the sheet for adding a project show, with their texts |
@@ -105,6 +106,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-daemon/src/adapters/github/offered.rs` | The question about the branch of a pull request, from Paseo's daemon |
 | `crates/paseo-core/src/git/offered.rs`, `crates/paseo-core/src/git/provenance.rs`, `crates/paseo-daemon/src/adapters/git/making/offered.rs` | Written in Rust after the way Paseo's daemon makes worktrees for pull requests, with its names, settings and texts |
 | `crates/paseo-daemon/src/adapters/github/checks.rs`, `crates/paseo-daemon/src/adapters/github/pictures.rs`, `crates/paseo-core/src/pull_requests/details.rs` | Written in Rust after the way Paseo's daemon reads checks and the addresses of pictures |
+| `crates/paseo-daemon/src/adapters/gitlab.rs` and its folder, `crates/paseo-core/src/pull_requests/gitlab.rs`, `crates/paseo-core/src/pull_requests/pipelines.rs` | Written in Rust after the way Paseo's daemon asks GitLab about merge requests, with its texts |
 | `crates/paseo-core/src/tickets.rs`, `crates/paseo-daemon/src/adapters/github/tickets.rs` | Written in Rust after the way Paseo's daemon searches issues and pull requests |
 | `docs/process-contract.md` | A description of the behavior of Paseo's daemon |
 | `crates/paseo-daemon/src/adapters/git/removing.rs`, `crates/paseo-daemon/src/adapters/git/making/again.rs`, `crates/paseo-daemon/src/connections/clearing.rs`, `crates/paseo-daemon/src/connections/worktree_archives.rs` | Written in Rust after the way Paseo deletes worktrees and makes them again, with its texts |

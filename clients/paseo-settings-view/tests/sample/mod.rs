@@ -8,10 +8,12 @@ use gpui::prelude::*;
 use gpui::{Context, Entity, Task, Window};
 use paseo_hosts::{Appearance, Direct, Endpoint, Machine, ServerId};
 use paseo_settings::Device;
+use paseo_settings::host::{Change, HostSettings, Tools};
 use paseo_settings::project::{File, ReadProblem, Revision, SaveProblem};
+use paseo_settings::skills::{Saved, Selection, Skills, State};
 use paseo_settings_view::{
-    AppPage, Choices, Host, HostPage, Known, Leave, Page, Project, ProjectStore, Projects, Reach,
-    SettingsScreen, Speed, Way, names,
+    AppPage, Choices, Host, HostPage, HostStore, Known, Leave, Page, Project, ProjectStore,
+    Projects, Reach, SettingsScreen, Speed, Way, names,
 };
 use paseo_ui::names::Name;
 use paseo_ui::shell::Shell;
@@ -34,8 +36,9 @@ pub struct Look {
 impl Look {
     pub fn page(&self) -> Option<Page> {
         let id = self.page.as_deref()?;
-        if id == "hosts/projects" {
-            return Some(Page::Host(HostPage::Projects));
+        if let Some(id) = id.strip_prefix("hosts/") {
+            let page = HostPage::ALL.iter().find(|page| page.id() == id);
+            return page.copied().map(Page::Host);
         }
         let page = AppPage::ALL.iter().find(|page| page.id() == id);
         page.copied().map(Page::App)
@@ -46,6 +49,90 @@ pub fn looks() -> Vec<Look> {
     serde_json::from_str(include_str!("../original-places.json")).expect("a measurement")
 }
 
+/// The daemon with its own settings and the skills.
+pub struct Settings {
+    pub changes: RefCell<Vec<Change>>,
+    /// Why the next change can't be made.
+    pub refusal: Cell<Option<&'static str>>,
+    pub skills: RefCell<Skills>,
+    /// What was agreed to with each selection.
+    pub agreed: RefCell<Vec<Vec<String>>>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let skills = Skills {
+            state: State::NotInstalled,
+            work: vec![],
+            available: [
+                "paseo",
+                "paseo-advisor",
+                "paseo-committee",
+                "paseo-handoff",
+                "paseo-help",
+                "paseo-plugin",
+            ]
+            .map(Into::into)
+            .into(),
+            selection: Selection::All,
+        };
+        Self {
+            changes: RefCell::default(),
+            refusal: Cell::default(),
+            skills: skills.into(),
+            agreed: RefCell::default(),
+        }
+    }
+}
+
+impl Settings {
+    fn set(&self, state: State) -> Task<Result<Skills, String>> {
+        let mut skills = self.skills.borrow_mut();
+        skills.state = state;
+        skills.work.clear();
+        Task::ready(Ok(skills.clone()))
+    }
+}
+
+impl HostStore for Settings {
+    fn change(&self, change: Change, _: &gpui::App) -> Task<Result<(), String>> {
+        if let Some(why) = self.refusal.take() {
+            return Task::ready(Err(why.into()));
+        }
+        self.changes.borrow_mut().push(change);
+        Task::ready(Ok(()))
+    }
+
+    fn skills(&self, _: &gpui::App) -> Task<Result<Skills, String>> {
+        Task::ready(Ok(self.skills.borrow().clone()))
+    }
+
+    fn install_skills(&self, _: &gpui::App) -> Task<Result<Skills, String>> {
+        self.set(State::UpToDate)
+    }
+
+    fn uninstall_skills(&self, _: &gpui::App) -> Task<Result<Skills, String>> {
+        self.set(State::NotInstalled)
+    }
+
+    fn select_skills(
+        &self,
+        selection: Selection,
+        agreed: Vec<String>,
+        _: &gpui::App,
+    ) -> Task<Result<Saved, String>> {
+        let mut skills = self.skills.borrow_mut();
+        let gone = skills.available.iter().filter(|name| !selection.has(name));
+        let gone: Vec<_> = gone.cloned().collect();
+        self.agreed.borrow_mut().push(agreed.clone());
+        if gone != agreed {
+            return Task::ready(Ok(Saved::Deletes(gone)));
+        }
+        skills.selection = selection;
+        Task::ready(Ok(Saved::Done(skills.clone())))
+    }
+}
+
 /// What a test looks at.
 pub struct App {
     pub screen: Entity<SettingsScreen>,
@@ -53,6 +140,7 @@ pub struct App {
     pub storage: Rc<Memory>,
     pub has_left: Rc<Cell<bool>>,
     pub files: Rc<Files>,
+    pub settings: Rc<Settings>,
 }
 
 /// The daemon with the `paseo.json` of each project.
@@ -181,6 +269,9 @@ pub fn way(look: &str) -> Vec<Name> {
         "blank-project" => vec![project("blank")],
         "broken-project" => vec![project("broken")],
         "script" => vec![project("shop"), names::text("dev")],
+        "tool-groups" => vec![names::TOOLS_ROW],
+        "prompt" => vec![names::EDIT_PROMPT],
+        "skills" => vec![names::CHOOSE_SKILLS],
         _ => vec![],
     }
 }
@@ -190,6 +281,7 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
     let storage = Rc::new(Memory::default());
     let has_left = Rc::new(Cell::new(false));
     let files = files();
+    let settings = Rc::new(Settings::default());
     let mut shell = Shell::new(window, cx);
     shell.set_window_buttons(WindowButtons::Outside, cx);
     let own = cx.entity();
@@ -198,6 +290,13 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
         let mut screen = SettingsScreen::new(&own, choices.clone(), window, cx);
         screen.set_host(Some(host(true)), cx);
         screen.set_known(known(), cx);
+        screen.set_host_store(Some(settings.clone()), cx);
+        let tools = Tools::new(true, true, |_| None);
+        let own = HostSettings {
+            tools,
+            ..HostSettings::default()
+        };
+        screen.set_host_settings(own, cx);
         screen.set_project_store(Some(files.clone()), cx);
         screen.set_projects(projects(), cx);
         screen
@@ -213,6 +312,7 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
         storage,
         has_left,
         files,
+        settings,
     };
     (shell, app)
 }
@@ -223,6 +323,7 @@ pub fn host(has_mcp_server: bool) -> Host {
         machine: Machine::Server,
         reach: Reach::Online,
         has_mcp_server,
+        has_skills: true,
     }
 }
 

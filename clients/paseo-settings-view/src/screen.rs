@@ -8,6 +8,7 @@ use gpui::{
     div, px,
 };
 use paseo_hosts::{Direct, Look, Route, ServerId, address};
+use paseo_settings::host::HostSettings;
 use paseo_ui::button::header_button;
 use paseo_ui::control::{Control, Press, Ring, Tooltip};
 use paseo_ui::floating::Side;
@@ -32,6 +33,7 @@ use crate::notifications::Notifications;
 use crate::page::{AppPage, HostPage, Page};
 use crate::projects::{ProjectPages, ProjectStore, Projects};
 use crate::sidebar::Sidebar;
+use crate::tools::{HostStore, ToolsPage};
 use paseo_ui::card::line;
 
 /// A question before something goes.
@@ -73,6 +75,7 @@ pub struct SettingsScreen {
     about: Entity<About>,
     hosts: Entity<Hosts>,
     projects: Entity<ProjectPages>,
+    tools: Entity<ToolsPage>,
     host: Option<Host>,
     /// None for the list alone, which only a narrow window shows.
     page: Option<Page>,
@@ -108,6 +111,7 @@ impl SettingsScreen {
             about: cx.new(|_| About::new()),
             hosts,
             projects,
+            tools: cx.new(|cx| ToolsPage::new(shell, cx)),
             host: None,
             page: None,
             list_at: ScrollHandle::new(),
@@ -123,6 +127,9 @@ impl SettingsScreen {
                 .is_some_and(|host| host.reach == Reach::Online);
             self.projects
                 .update(cx, |projects, cx| projects.set_online(is_online, cx));
+            let has_skills = host.as_ref().is_some_and(|host| host.has_skills);
+            self.tools
+                .update(cx, |tools, cx| tools.set_online(is_online, has_skills, cx));
             self.host = host;
             cx.notify();
         }
@@ -132,6 +139,17 @@ impl SettingsScreen {
     pub fn set_known(&mut self, known: Vec<Known>, cx: &mut Context<Self>) {
         self.hosts
             .update(cx, |hosts, cx| hosts.set_known(known, cx));
+    }
+
+    /// Whose own settings the pages of a host show.
+    pub fn set_host_store(&mut self, store: Option<Rc<dyn HostStore>>, cx: &mut Context<Self>) {
+        self.tools
+            .update(cx, |tools, cx| tools.set_store(store, cx));
+    }
+
+    pub fn set_host_settings(&mut self, settings: HostSettings, cx: &mut Context<Self>) {
+        self.tools
+            .update(cx, |tools, cx| tools.set_settings(settings, cx));
     }
 
     /// Whose projects the settings show.
@@ -274,14 +292,21 @@ impl SettingsScreen {
         self.projects
             .update(cx, |projects, cx| projects.open(None, cx));
         if self.page != Some(page) {
+            self.show_tools(page == Page::Host(HostPage::Tools), cx);
             self.page = Some(page);
             self.page_at = ScrollHandle::new();
             cx.notify();
         }
     }
 
+    fn show_tools(&self, is_shown: bool, cx: &mut Context<Self>) {
+        self.tools
+            .update(cx, |tools, cx| tools.set_shown(is_shown, cx));
+    }
+
     /// As the settings open: with the list, or in a wide window with the first page.
     pub fn start_over(&mut self, cx: &mut Context<Self>) {
+        self.show_tools(false, cx);
         self.page = None;
         self.list_at = ScrollHandle::new();
         self.page_at = ScrollHandle::new();
@@ -300,6 +325,7 @@ impl SettingsScreen {
             self.projects
                 .update(cx, |projects, cx| projects.open(None, cx));
         } else if is_compact && self.page.take().is_some() {
+            self.show_tools(false, cx);
             cx.notify();
         } else {
             cx.emit(Leave);
@@ -459,6 +485,7 @@ impl SettingsScreen {
             Page::App(AppPage::About) => Some(div().child(self.about.clone())),
             Page::App(AppPage::Hosts) => Some(div().child(self.hosts.clone())),
             Page::Host(HostPage::Projects) => Some(div().child(self.projects.clone())),
+            Page::Host(HostPage::Tools) => Some(div().child(self.tools.clone())),
             Page::App(_) | Page::Host(_) => None,
         }
     }
@@ -495,6 +522,8 @@ impl Render for SettingsScreen {
             .update(cx, |hosts, _| hosts.fit(room.is_compact, room.sizing));
         self.projects
             .update(cx, |pages, _| pages.fit(room.is_compact, room.sizing));
+        self.tools
+            .update(cx, |tools, cx| tools.fit(room.sizing, cx));
         let content = if room.is_compact {
             self.compact(&room, window, cx)
         } else {

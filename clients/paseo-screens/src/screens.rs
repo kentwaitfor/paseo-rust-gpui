@@ -668,7 +668,7 @@ impl Screens {
             };
         };
         if let Some(chat) = self.chats.get(&agent) {
-            return div()
+            let whole = div()
                 .size_full()
                 .flex()
                 .flex_col()
@@ -680,8 +680,8 @@ impl Screens {
                         .child(chat.clone())
                         .child(self.subagents.view.clone()),
                 )
-                .children(self.draw_box(&agent, window))
-                .into_any_element();
+                .children(self.draw_box(&agent, window));
+            return self.with_drops(&agent, whole, cx).into_any_element();
         }
         match self.loaded.get(&agent).map(|chat| &chat.status) {
             Some(Status::Failed(why)) => {
