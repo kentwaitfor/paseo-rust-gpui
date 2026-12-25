@@ -9,7 +9,7 @@ use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::theme::ActiveTheme;
 
 use crate::names;
-use crate::parts::line;
+use paseo_ui::card::line;
 
 type Act = Box<dyn FnOnce(&mut App)>;
 

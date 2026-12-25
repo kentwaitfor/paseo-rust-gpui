@@ -140,15 +140,10 @@ pub fn preview(line: usize) -> Name {
     Name::of("settings-preview", line)
 }
 
-/// Tells more about a section. Only [`HOSTS_INFO`] is in Paseo.
+/// Tells more about a section. Not in Paseo.
 pub(crate) fn info(section: &str) -> Name {
-    match section {
-        "Saved hosts" => HOSTS_INFO,
-        _ => Name::of("settings-info", section),
-    }
+    Name::of("settings-info", section)
 }
 
 /// The text of something. Not in Paseo.
-pub fn text(what: &str) -> Name {
-    Name::of("settings-text", what)
-}
+pub use paseo_ui::card::text_name as text;

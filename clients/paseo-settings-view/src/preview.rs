@@ -13,7 +13,7 @@ use paseo_ui::names::{Name, Named};
 use paseo_ui::theme::{ActiveTheme, Scheme, Theme, radius};
 
 use crate::names;
-use crate::parts::card;
+use paseo_ui::card::card;
 
 const BEFORE: &str = r#"// Format a price for display
 export function formatPrice(cents: number) {

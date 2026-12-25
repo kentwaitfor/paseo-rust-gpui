@@ -27,7 +27,7 @@ use crate::list::{back, groups};
 use crate::names;
 use crate::notifications::Notifications;
 use crate::page::{AppPage, Page};
-use crate::parts::line;
+use paseo_ui::card::line;
 
 /// A question before something goes.
 struct Ask {

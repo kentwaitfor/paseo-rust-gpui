@@ -14,7 +14,7 @@ use paseo_ui::theme::ActiveTheme;
 
 use crate::choices::Choices;
 use crate::names;
-use crate::parts::{Room, line, row, rows, section};
+use paseo_ui::card::{Room, line, row, rows, section};
 
 /// Something that can be told or not.
 #[derive(Debug, Clone)]

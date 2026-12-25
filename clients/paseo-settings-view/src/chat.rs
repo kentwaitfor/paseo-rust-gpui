@@ -10,9 +10,9 @@ use paseo_ui::theme::ActiveTheme;
 
 use crate::choices::Choices;
 use crate::names;
-use crate::parts::{Room, row, rows, section};
 use crate::select::{Question, Select, Source};
 use crate::typed::{Typed, TypedField};
+use paseo_ui::card::{Room, row, rows, section};
 
 /// Paseo's phone app has none of what needs a keyboard or room beside the chat.
 const IS_PHONE: bool = cfg!(target_os = "ios");

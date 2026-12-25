@@ -14,7 +14,7 @@ use paseo_ui::theme::ActiveTheme;
 
 use crate::choices::Choices;
 use crate::names;
-use crate::parts::{Room, row};
+use paseo_ui::card::{Room, row};
 
 /// Something in a workspace that can open beside the rest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

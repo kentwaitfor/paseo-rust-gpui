@@ -11,7 +11,7 @@ use paseo_ui::theme::ActiveTheme;
 
 use crate::choices::Choices;
 use crate::names;
-use crate::parts::{Room, line, row};
+use paseo_ui::card::{Room, line, row};
 
 /// Paseo's list for a web page. Its phone app says "System default" there.
 const OWN_INTERFACE: &str = "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";

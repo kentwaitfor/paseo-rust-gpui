@@ -3,7 +3,7 @@
 //! Not there yet: changing the password of a host that refuses the app.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Div, Entity, FontWeight, Role, SharedString, Window, div, px};
+use gpui::{Context, Div, Entity, FontWeight, Role, SharedString, Window, div, px};
 use paseo_hosts::{
     Appearance, Badge, Color, Direct, Look, Machine, Refusal, Route, ServerId, address, latency,
 };
@@ -12,14 +12,19 @@ use paseo_ui::dropdown::dropdown_with;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::menu::{Entry, Item, Menu, MenuEvent, Opens, swatch};
-use paseo_ui::names::{Name, Named};
+use paseo_ui::names::Named;
 use paseo_ui::text_button::{Look as ButtonLook, TextButton};
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 
 use crate::host::Reach;
 use crate::host_look::{badge, color_name, disc, dot, front, icon_of, machine_name};
 use crate::names;
-use crate::parts::{Beside, Room, card, line, row, rows, section, section_with};
+use paseo_ui::card::{
+    Beside, Density, Detail, Room, card, detail_row, line, opening_row, row, rows, section,
+    section_with,
+};
+
+const ROUTES: &str = "How this device connects";
 
 /// A daemon that this device knows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,48 +202,18 @@ impl Hosts {
         Box::new(cx.listener(move |_, _, _, cx| cx.emit(wish.clone())))
     }
 
-    /// A row that opens something.
-    fn line(
-        &self,
-        name: Name,
-        label: SharedString,
-        leading: AnyElement,
-        press: Press,
-        theme: &Theme,
-    ) -> impl FnOnce(Vec<AnyElement>) -> Control + use<> {
-        let (hovered, pressed) = (theme.colors.surface2, theme.colors.surface3);
-        let least = match self.sizing {
-            Sizing::Pointer => px(52.),
-            Sizing::Touch => px(58.),
-        };
-        let row = div()
-            .named(name.clone())
-            .group("settings-line")
-            .role(Role::Button)
-            .aria_label(label)
-            .w_full()
-            .min_h(least)
-            .p_4()
-            .flex()
-            .items_center()
-            .hover(move |row| row.bg(hovered))
-            .active(move |row| row.bg(pressed))
-            .child(div().flex_none().mr_3().child(leading));
-        move |rest| Control::new(name, row.children(rest), Ring::Inside(px(0.))).on_click(press)
-    }
-
     fn list(&self, window: &Window, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         let hosts = self.known.iter().map(|host| self.host(host, window, cx));
         let plus = Icon::Plus
             .draw(icon::MD, self.sizing)
             .text_color(theme.colors.foreground_muted);
-        let press = Self::wish(Wish::Add, cx);
-        let add = self.line(
+        let add = opening_row(
             names::HOSTS_ADD,
             "Add host".into(),
-            plus.into_any_element(),
-            press,
+            Some(plus.into_any_element()),
+            Some(Self::wish(Wish::Add, cx)),
+            Density::Page(self.sizing),
             theme,
         );
         let size = theme.font_sizes.base;
@@ -250,18 +225,17 @@ impl Hosts {
         let add = div().child(add(vec![label.into_any_element()]));
         let card = rows(hosts.chain([add]), theme).named(names::HOSTS_CARD);
         let beside = Beside {
-            info: Some(
+            info: Some((
+                names::HOSTS_INFO,
                 "Hosts this device connects to. Names, icons, badges, and routes here only affect this device.",
-            ),
-            end: None,
+            )),
+            ..Beside::default()
         };
         div().child(section_with("Saved hosts", beside, card, theme, window).named(names::HOSTS))
     }
 
     fn host(&self, host: &Known, window: &Window, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
-        let (base, small) = (theme.font_sizes.base, theme.font_sizes.sm);
-        let muted = theme.colors.foreground_muted;
         let glyph = icon_of(host.machine())
             .draw(icon::MD, Sizing::Pointer)
             .text_color(front(host.appearance.color(), theme));
@@ -271,63 +245,21 @@ impl Hosts {
             .gap_2()
             .child(dot(host.reach, theme))
             .child(glyph);
-        let summary = host.summary();
-        let spoken = summary.as_ref().map_or_else(
-            || host.label.clone(),
-            |summary| format!("{}, {summary}", host.label).into(),
-        );
-        let hint = host.hint().map(|hint| {
-            div()
-                .mt_1()
-                .text_size(small)
-                .line_height(line(small, window))
-                .text_color(muted)
-                .child(hint)
-        });
-        let text = div()
-            .flex_1()
-            .min_w_0()
-            .mr_3()
-            .child(
-                div()
-                    .text_size(base)
-                    .line_height(line(base, window))
-                    .text_color(theme.colors.foreground)
-                    .child(host.label.clone()),
-            )
-            .children(hint);
-        let foreground = theme.colors.foreground;
-        let end = div()
-            .flex()
-            .items_center()
-            .flex_shrink(1.)
-            .min_w_0()
-            .children(summary.map(|summary| {
-                div()
-                    .mr_2()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(base)
-                    .line_height(line(base, window))
-                    .text_color(muted)
-                    .child(summary)
-            }))
-            .child(
-                div().flex_none().mr(px(-4.)).child(
-                    Icon::ChevronRight
-                        .draw(icon::SM, Sizing::Pointer)
-                        .text_color(muted)
-                        .group_hover("settings-line", move |icon| icon.text_color(foreground)),
-                ),
-            );
-        let row = self.line(
+        let detail = Detail {
+            label: host.label.clone(),
+            hint: host.hint(),
+            icon: Some(leading.into_any_element()),
+            summary: host.summary(),
+            summary_icon: None,
+        };
+        div().child(detail_row(
             names::known_host(host.id.as_str()),
-            spoken,
-            leading.into_any_element(),
-            Self::wish(Wish::Open(Some(host.id.clone())), cx),
+            detail,
+            Some(Self::wish(Wish::Open(Some(host.id.clone())), cx)),
+            Density::Page(self.sizing),
             theme,
-        );
-        div().child(row(vec![text.into_any_element(), end.into_any_element()]))
+            window,
+        ))
     }
 
     /// The name of the host, and in a wide window the way back to the list.
@@ -425,12 +357,14 @@ impl Hosts {
             .draw(self.sizing, window, cx)
             .on_click(Self::wish(Wish::Add, cx));
         let beside = Beside {
-            info: Some(
+            info: Some((
+                names::info(ROUTES),
                 "Saved routes this device uses to reach this host. Paseo picks the fastest available route.",
-            ),
+            )),
             end: Some(add.into_any_element()),
+            ..Beside::default()
         };
-        section_with("How this device connects", beside, card, theme, window)
+        section_with(ROUTES, beside, card, theme, window)
     }
 
     fn way(

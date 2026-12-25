@@ -11,11 +11,11 @@ use paseo_ui::theme::{ActiveTheme, prefer};
 
 use crate::choices::{Choices, preference};
 use crate::names;
-use crate::parts::{Room, card, row, rows, section};
 use crate::preview::{Look, preview};
 use crate::select::{Question, Select, colors};
 use crate::theme_tile::themes;
 use crate::typed::{Typed, TypedField, digits};
+use paseo_ui::card::{Room, card, row, rows, section};
 
 /// Nobody can keep a larger one, but it can be typed.
 const LARGEST_SHOWN: u32 = 200;

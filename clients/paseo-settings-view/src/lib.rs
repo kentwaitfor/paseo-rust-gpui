@@ -15,7 +15,6 @@ mod list;
 pub mod names;
 mod notifications;
 mod page;
-mod parts;
 mod preview;
 mod screen;
 mod select;
