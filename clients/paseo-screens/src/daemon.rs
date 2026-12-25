@@ -4,6 +4,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use gpui::{App, Task};
+use paseo_client::directory::{Choice, Notice};
 use paseo_client::prompts::When;
 use paseo_client::{Failure, directory, terminals};
 use paseo_protocol::{
@@ -75,6 +76,12 @@ pub trait Daemon {
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn>;
     /// Sends a message that waits before its turn comes. False if there was nothing to send.
     fn send_now(&self, agent: &str, message: &str, if_working: ActiveTurnBehavior) -> Answer<bool>;
+    /// Chooses something for an agent, such as another model. The provider can have something to say
+    /// about it.
+    fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>>;
+    /// Tells [`Screens::follow_providers`](crate::Screens::follow_providers) from now on which
+    /// providers there are for agents in this folder, and in no other.
+    fn follow_providers(&self, folder: Option<&str>);
     /// Tries again to load the messages that wait.
     fn retry_queue(&self, agent: &str);
 }

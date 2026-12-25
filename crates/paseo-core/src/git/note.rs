@@ -6,7 +6,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use super::branch_name;
+use super::{Offered, branch_name};
 
 /// The file, seen from the worktree's own Git folder.
 pub const NOTE: &str = "paseo/worktree.json";
@@ -75,7 +75,7 @@ struct Target {
 }
 
 /// Somebody else's repository, from which the code comes.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Source {
     kind: SourceKind,
@@ -84,13 +84,23 @@ pub struct Source {
     head_repository: Text,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum SourceKind {
     ChangeRequest,
 }
 
 impl Source {
+    /// `None` without a number or a name.
+    pub fn of_pull_request(forge: &str, number: u64, repository: &str) -> Option<Self> {
+        Some(Self {
+            kind: SourceKind::ChangeRequest,
+            forge: Text::try_from(forge.to_owned()).ok()?,
+            number: NonZeroU64::new(number)?,
+            head_repository: Text::try_from(repository.to_owned()).ok()?,
+        })
+    }
+
     /// The kind of code host.
     pub fn forge(&self) -> &str {
         &self.forge.0
@@ -139,7 +149,7 @@ struct Runtime {
 }
 
 /// A text that is not empty.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String")]
 struct Text(String);
 
@@ -199,7 +209,25 @@ impl Note {
         }
     }
 
+    /// The note about a worktree with the branch of a pull request. `branch` is its name here.
+    pub fn offered(offered: &Offered, branch: &str, base: &str, known: Option<&str>) -> Self {
+        let mut note = Self::again(Some(branch), base, known);
+        let owner = offered.fork.as_ref().and_then(|fork| fork.owner.clone());
+        if let Some(target) = &mut note.more.change_request_lookup_target {
+            target.head_ref = Text(offered.head.clone());
+            target.head_repository_owner = owner.and_then(|owner| Text::try_from(owner).ok());
+            target.change_request_number = NonZeroU64::new(offered.number);
+        }
+        note
+    }
+
     /// Remembers where the files came from, because the user does not trust them.
+    pub fn untrusted(mut self, source: Option<Source>) -> Self {
+        self.more.untrusted_source = source;
+        self
+    }
+
+    /// The same with a source that was saved with a workspace.
     pub fn from_untrusted(mut self, source: &Value) -> Result<Self, BadNote> {
         self.more.untrusted_source = Some(Source::deserialize(source)?);
         Ok(self)
@@ -247,6 +275,11 @@ impl Note {
         self.version = 2;
         self.newer.runtime = Some(Runtime { worktree_port });
         self
+    }
+
+    /// Whose files these are, if the user does not trust them.
+    pub fn untrusted_source(&self) -> Option<&Source> {
+        self.more.untrusted_source.as_ref()
     }
 
     /// The note after the user allowed the code to run. `None` if that was so before.

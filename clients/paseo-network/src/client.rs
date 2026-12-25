@@ -36,6 +36,7 @@ use web_time::{Instant, SystemTime, UNIX_EPOCH};
 use crate::archiving::Wishes;
 use crate::network::{Network, Report, Reports, Socket};
 use crate::prompts::refused;
+use crate::providers::Held;
 use crate::shelf::{Answer, Kept};
 
 /// How many bytes may wait in the socket before a file has to.
@@ -50,6 +51,7 @@ pub struct Client {
     status: watch::Receiver<Status>,
     directory: watch::Receiver<directory::Shown>,
     chats: watch::Receiver<chats::Shown>,
+    pub(crate) held: Arc<Held>,
     pub(crate) checkouts: watch::Receiver<checkouts::Shown>,
     pub(crate) terminals: watch::Receiver<terminals::Shown>,
     config: watch::Receiver<daemon_config::Shown>,
@@ -195,9 +197,15 @@ impl Client {
     }
 
     pub async fn ask<A: Ask>(&self, asked: A) -> Result<Reply<A>, Failure> {
-        let question = asked.into();
-        let answer = self.order(|answered| Order::Ask(question, answered)).await;
-        answer.map(Reply::new)
+        self.ask_any(asked.into()).await.map(Reply::new)
+    }
+
+    /// For questions whose kind is only known when the program runs.
+    pub(crate) async fn ask_any(
+        &self,
+        question: Question,
+    ) -> Result<Arc<SessionOutboundMessage>, Failure> {
+        self.order(|answered| Order::Ask(question, answered)).await
     }
 
     /// Tells the daemon something that has no answer.
@@ -418,8 +426,14 @@ impl Client {
     }
 
     fn with_directory(&self, act: impl FnOnce(&mut Directory) + Send + 'static) {
-        let act: DirectoryWork = Box::new(move |directory, _, _| act(directory));
-        let _ = self.orders.send(Order::WithDirectory(act));
+        self.with_directory_connected(move |directory, _, _| act(directory));
+    }
+
+    pub(crate) fn with_directory_connected(
+        &self,
+        act: impl FnOnce(&mut Directory, &mut Connection, Moment) + Send + 'static,
+    ) {
+        let _ = self.orders.send(Order::WithDirectory(Box::new(act)));
     }
 
     /// Waits until everything asked for so far shows.
@@ -878,6 +892,7 @@ impl<N: Network> Driver<N> {
             status: watched,
             directory,
             chats,
+            held: Arc::default(),
             checkouts,
             terminals,
             config,
