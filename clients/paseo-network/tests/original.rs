@@ -294,7 +294,15 @@ async fn a_checkout_follows_the_daemon() {
     git(&folder, &["checkout", "-q", "-b", "other"]);
     knows(&mut status, is("other", true)).await;
 
-    // Throwing the change away waits for the new status.
+    // Throwing the change away waits for the status. As in the original, that can be an answer from
+    // before the change if the client was asking already, so let that one come first.
+    let settled = async {
+        while status.shown().is_loading {
+            status.changed().await.expect("an open client");
+        }
+    };
+    tokio::time::timeout(PATIENCE, settled).await.unwrap();
+    assert!(is("other", true)(&status.shown().value.unwrap()));
     let discard = Action::Discard(vec!["a.txt".into()]);
     checkout.run(discard).await.unwrap();
     assert!(is("other", false)(&status.shown().value.unwrap()));
