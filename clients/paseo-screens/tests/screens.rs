@@ -138,6 +138,8 @@ struct Asked {
     /// It refuses to archive agents or to make them active again, for this reason.
     keeps_agents: RefCell<Option<&'static str>>,
     has_diverged: Cell<bool>,
+    /// What is in every file now.
+    revision: RefCell<Option<String>>,
     started: Rc<RefCell<Option<Started>>>,
     /// It makes no terminals and gives none a name, for this reason.
     refuses: RefCell<Option<String>>,
@@ -164,6 +166,7 @@ impl Default for Asked {
             started: Rc::default(),
             keeps_agents: RefCell::default(),
             has_diverged: Cell::default(),
+            revision: RefCell::default(),
         }
     }
 }
@@ -471,15 +474,22 @@ impl Daemon for Asked {
 
     fn read_file(&self, file: ReadFile) -> Answer<Read> {
         let path = file.path;
-        self.note(format!("read {path}"));
+        self.note(match &file.unless {
+            Some(known) => format!("read {path} unless {known}"),
+            None => format!("read {path}"),
+        });
+        let revision = self.revision.borrow().clone();
         let about = AboutFile {
             path,
             kind: FileKind::Image,
             mime: "image/svg+xml".into(),
             size: PICTURE.len() as u64,
             modified_at: String::new(),
-            revision: None,
+            revision,
         };
+        if file.unless.is_some() && file.unless == about.revision {
+            return self.answer(Read::Same(about));
+        }
         let bytes = Arc::from(PICTURE);
         self.answer(Read::File(FileRead { about, bytes }))
     }

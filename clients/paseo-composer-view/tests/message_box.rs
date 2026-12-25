@@ -78,7 +78,7 @@ impl Writer {
         let driver = Driver::open_on(device, size, Preference::Auto, move |window, cx| {
             let album = cx.new(|_| {
                 Album::new(
-                    Rc::new(|_| Box::pin(async { None })),
+                    Rc::new(|_, _| Box::pin(async { None })),
                     Rc::new(|_| Box::pin(async { None })),
                 )
             });

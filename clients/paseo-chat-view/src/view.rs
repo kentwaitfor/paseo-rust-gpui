@@ -21,7 +21,7 @@ use paseo_chat::{
     Approval, Around, Asks, Display, Footer, Item, LiveTurn, Older, Placed, Reach, Seen, Shown,
     Status, show,
 };
-use paseo_client::chat::{Content, Place, Prompt as Written, Time};
+use paseo_client::chat::{Content, Place, Prompt as Written, Row, Time};
 use paseo_client::chats::{Activity, Load, OpenChat};
 use paseo_client::directory::OpenTurn;
 use paseo_client::time::Moment;
@@ -358,22 +358,29 @@ impl ChatView {
 
     /// Tells the texts which rows there are, each of them once.
     fn arrange_texts(&self, cx: &mut Context<Self>) {
+        fn of(row: &Row) -> (&str, Option<Time>) {
+            (&row.id, Some(row.time))
+        }
         let rows = self.rows().iter().flat_map(|row| match &row.item {
-            Item::Group(group) => group.calls.iter().map(|call| call.id.as_str()).collect(),
-            Item::Row(row) => vec![row.id.as_str()],
-            Item::Message(message) => vec![message.id.as_str()],
+            Item::Group(group) => group.calls.iter().map(|call| of(call)).collect(),
+            Item::Row(row) => vec![of(row)],
+            Item::Message(message) => vec![(message.id.as_str(), Some(message.time))],
             Item::Folded(_) => vec![],
         });
-        let approvals = self.feed.approvals.iter().map(|own| own.id.as_str());
+        let approvals = self
+            .feed
+            .approvals
+            .iter()
+            .map(|own| (own.id.as_str(), None));
         let mut seen = HashSet::new();
         let ids: Vec<_> = rows
             .chain(approvals)
-            .filter(|id| seen.insert(*id))
+            .filter(|(id, _)| seen.insert(*id))
             .collect();
         let folder = self.feed.known.folder.as_deref();
         self.texts.update(cx, |texts, _| {
             texts.set_folder(folder);
-            texts.arrange(ids.into_iter());
+            texts.arrange(&ids);
         });
     }
 

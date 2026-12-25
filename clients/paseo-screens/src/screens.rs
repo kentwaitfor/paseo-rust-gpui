@@ -11,12 +11,12 @@ use gpui::{
 };
 use jiff::Zoned;
 use paseo_attachments::There;
-use paseo_attachments_view::{Album, Fetched};
+use paseo_attachments_view::{Album, Answered};
 use paseo_chat::approval;
 use paseo_chat_view::{ChatEvent, ChatView, Colleague, Feed, Forks, Known, Provider, rewinds};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
 use paseo_client::directory::{Agent, Progress};
-use paseo_client::files::{Read, ReadFile};
+use paseo_client::files::ReadFile;
 use paseo_client::providers::Catalog;
 use paseo_client::terminals;
 use paseo_protocol::{AgentSnapshotPayloadAttentionReason as Reason, CreationSnapshotWorkspace};
@@ -151,15 +151,10 @@ impl Screens {
             let switcher = cx.new(SwitcherView::new);
             Self::hear_keys(window, cx);
             let files = daemon.clone();
-            let fetch = move |file: There| -> Fetched {
+            let ask = move |file: There, unless: Option<String>| -> Answered {
                 let wanted = ReadFile::named(&file.path, file.folder.as_deref());
-                let read = wanted.map(|wanted| files.read_file(wanted));
-                Box::pin(async move {
-                    match read?.await {
-                        Ok(Read::File(file)) => Some(file.bytes),
-                        _ => None,
-                    }
-                })
+                let read = wanted.map(|wanted| files.read_file(ReadFile { unless, ..wanted }));
+                Box::pin(async move { read?.await.ok() })
             };
             let load = move |address: String| web.load(&address);
             let subagents = Subagents::new(clock.clone(), cx);
@@ -207,7 +202,7 @@ impl Screens {
                 making: BTreeMap::new(),
                 closing: BTreeSet::new(),
                 window: window.window_handle(),
-                album: cx.new(|_| Album::new(Rc::new(fetch), Rc::new(load))),
+                album: cx.new(|_| Album::new(Rc::new(ask), Rc::new(load))),
                 lightbox: cx.new(|cx| Lightbox::new(cx)),
                 enlarged_in: None,
                 boxes: Boxes::new(&*storage(cx)),
@@ -247,6 +242,9 @@ impl Screens {
 
     /// Takes over what a daemon tells now.
     pub fn follow(&mut self, told: Told, window: &mut Window, cx: &mut Context<Self>) {
+        if told.host.is_some() && told.host != self.told.host {
+            self.album.update(cx, |album, _| album.forget_files());
+        }
         self.told = if told.host.is_some() {
             told
         } else {
