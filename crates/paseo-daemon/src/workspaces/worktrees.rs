@@ -106,7 +106,9 @@ impl Directory {
             })
             .collect();
         around.sort_by_key(|root| std::cmp::Reverse(root.len()));
-        let noted = around.into_iter().find(|root| git::noted(root).is_some());
+        let noted = around
+            .into_iter()
+            .find(|root| git::noted(root).is_ok_and(|noted| noted.is_some()));
         let root = noted.or(place)?;
         let repository = match git::main_checkout(&root).await {
             Some(repository) => repository,
