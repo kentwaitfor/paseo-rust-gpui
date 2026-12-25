@@ -34,6 +34,7 @@ mod sessions;
 pub mod settings;
 mod subagent_requests;
 mod subscription_id;
+mod terminal_streams;
 mod tool_requests;
 mod voice;
 pub mod web_app;
@@ -75,6 +76,7 @@ use crate::followers::Followers;
 use crate::installations::Installations;
 use crate::lifecycle::{Stopping, begun};
 use crate::passwords::{Cut, Passwords};
+use crate::terminals::Terminals;
 use crate::updates::Updates;
 use crate::workspaces::Directory;
 pub use creations::Creations;
@@ -117,6 +119,7 @@ pub struct Daemon {
     pub installations: Installations,
     pub creations: Creations,
     pub lists: Lists,
+    pub terminals: Terminals,
     pub updates: Arc<Updates>,
     pub screens: Screens,
     pub sessions: Sessions,
@@ -369,6 +372,7 @@ async fn serve(
         warnings: says(|able| able.workspace_archive_warnings),
         background: says(|able| able.background_agents),
         projectless: says(|able| able.projectless_workspaces),
+        replays: names_it("terminal_chunked_replay"),
         rewinds: says(|able| able.timeline_rewind_operations),
         replacements: says(|able| able.timeline_replacement_invalidation),
         steers: names_it("agent_active_turn_behaviors"),
@@ -418,10 +422,14 @@ async fn serve(
                     }
                     let text = match incoming.take(message?).await {
                         Err(Malformed) => break Some(Goodbye::MALFORMED),
-                        // Only files come this way.
+                        // Only files and what the user types into terminals come this way.
                         Ok(Some(Message::Binary(bytes))) => {
-                            if outbox.session.rights().has(Permission::WorkspaceWrite) {
-                                receiving.take(&bytes).await;
+                            if !outbox.session.rights().has(Permission::WorkspaceWrite) {
+                                continue;
+                            }
+                            match terminal_streams::read(&bytes) {
+                                Some((slot, typed)) => requests::typed(daemon, slot, typed, &outbox),
+                                None => receiving.take(&bytes).await,
                             }
                             continue;
                         }
@@ -494,10 +502,14 @@ async fn deliver(
     outgoing: Outgoing,
 ) -> Result<(), axum::Error> {
     match outgoing {
+        Outgoing::Frame(mut frame) => {
+            wire.send(out, Message::Binary(frame.take().into())).await?;
+        }
         Outgoing::Text(mut text) => wire.send(out, Message::Text(text.take().into())).await?,
         Outgoing::List(list, text) => {
-            let answer = requests::list(daemon, *list, &text, outbox).await;
-            tell(out, wire, outbox, answer).await?;
+            if let Some(answer) = requests::list(daemon, *list, &text, outbox).await {
+                tell(out, wire, outbox, answer).await?;
+            }
         }
         Outgoing::Update(update) => {
             for frame in outbox.messages(&update, daemon).await {

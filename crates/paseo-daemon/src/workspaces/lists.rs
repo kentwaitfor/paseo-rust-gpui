@@ -6,6 +6,7 @@ use std::sync::PoisonError;
 use paseo_core::workspaces::{Project, Resident, Workspace, Workspaces};
 
 use super::{Directory, Entry, Filter};
+use crate::terminals::{Place, Places};
 
 impl Directory {
     /// Workspaces that pass the filter, the newest first.
@@ -65,6 +66,17 @@ impl Directory {
         active
             .map(|workspace| workspace.workspace_id.clone())
             .collect()
+    }
+
+    /// The folders of all workspaces that are not archived.
+    pub async fn places(&self) -> Places {
+        let known = self.known.lock().await;
+        let active = known.workspaces.iter().filter(|one| known.is_active(one));
+        let place = |one: &Workspace| Place {
+            workspace: one.workspace_id.clone(),
+            folder: one.cwd.clone(),
+        };
+        Places::new(active.map(place).collect())
     }
 
     /// Whether an agent in this workspace has a place in lists. It has none after its workspace or

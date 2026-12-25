@@ -21,8 +21,10 @@ mod daemon;
 mod files;
 mod git;
 mod providers;
+mod terminals;
 mod workspaces;
 
+pub use terminals::typed;
 pub use workspaces::{fetch_workspaces, wanted};
 
 /// What the client gets for a request.
@@ -82,6 +84,7 @@ async fn reply(
     let request = ask!(request, providers);
     let request = ask!(request, files);
     let request = ask!(request, git);
+    let request = ask!(request, terminals);
     daemon::answer(daemon, request, text, outbox).await
 }
 
@@ -96,22 +99,22 @@ fn unless_missing<T: Into<Reply>>(text: &str, answered: Result<T, &'static str>)
     }
 }
 
-/// Answers a list, or says why not.
-pub async fn list(daemon: &Daemon, list: List, text: &str, outbox: &Outbox) -> DaemonFrame {
+/// Answers a list, or says why not. Old clients can leave a list without an answer.
+pub async fn list(daemon: &Daemon, list: List, text: &str, outbox: &Outbox) -> Option<DaemonFrame> {
     // Paseo says more only if the client chose the order.
     let sorted = matches!(&list, List::Agents(request)
         if request.sort.as_ref().is_some_and(|sort| !sort.is_empty()));
     if let Err(refusal) = subscription_id::allow(outbox.form, list.named()) {
-        return not_done(text, &refusal.to_string());
+        return Some(not_done(text, &refusal.to_string()));
     }
-    match lists::answer(daemon, list, outbox).await {
-        Ok(answer) => session(answer),
+    Some(match lists::answer(daemon, list, outbox).await {
+        Ok(answer) => session(answer?),
         Err(ListError::Cursor(error)) if sorted => {
             let error = format!("Failed to fetch agents: {error}");
             failed(text, "invalid_cursor", error)
         }
         Err(error) => refused(text, error),
-    }
+    })
 }
 
 fn refused(text: &str, error: ListError) -> DaemonFrame {
@@ -155,6 +158,33 @@ pub async fn subscribe(request: Request, text: &str, outbox: &Outbox) -> Option<
         Request::CreationSubscribeRequest(request) => List::Creation(request),
         Request::DaemonClientsListRequest(request) => List::Clients(request),
         Request::SubscriptionReleaseRequest(request) => List::Release(request),
+        Request::SubscribeTerminalsRequest(request) => {
+            let is_modern = outbox.form.old.is_none();
+            let no_id = request.request_id.as_ref().is_none_or(String::is_empty);
+            let error = if is_modern && no_id {
+                terminals::NEEDS_REQUEST_ID
+            } else if request
+                .cwd
+                .as_ref()
+                .is_some_and(|cwd| !cwd.starts_with('/'))
+            {
+                terminals::NOT_WHOLE
+            } else {
+                outbox.list(List::Terminals(request), text.to_owned()).await;
+                return None;
+            };
+            if request.request_id.is_some() {
+                outbox.frame(not_done(text, error)).await;
+            }
+            outbox.log(&format!("Error: {error}")).await;
+            return None;
+        }
+        Request::UnsubscribeTerminalsRequest(_) if outbox.form.old.is_none() => {
+            let error = terminals::NEEDS_NAME;
+            outbox.log(&format!("Error: {error}")).await;
+            return None;
+        }
+        Request::UnsubscribeTerminalsRequest(request) => List::LeaveTerminals(request),
         request => return Some(request),
     };
     outbox.list(list, text.to_owned()).await;

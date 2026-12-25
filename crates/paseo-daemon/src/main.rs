@@ -16,6 +16,7 @@ mod older_agents;
 mod passwords;
 mod providers;
 mod supervisor;
+mod terminals;
 mod updates;
 mod worker;
 mod workspaces;
@@ -33,7 +34,14 @@ const OPTIONS: [(&str, &str, &str); 2] = [
     ("--no-web-ui", "PASEO_WEB_UI_ENABLED", "0"),
 ];
 
+/// The first option when this program becomes the one that runs in a terminal.
+const STARTER: &str = "terminal-starter";
+
 fn main() -> ExitCode {
+    let mut arguments = std::env::args_os().skip(1);
+    if arguments.next().is_some_and(|first| first == STARTER) {
+        return paseo_terminals::become_program(arguments);
+    }
     let mut options: Vec<String> = std::env::args().skip(1).collect();
     let is_worker = options
         .first()

@@ -14,7 +14,7 @@ use tokio::time::Instant;
 use crate::activity::{Reported, Tracker};
 use crate::decoder::Decoder;
 use crate::exit::{Exit, Recent};
-use crate::host::News;
+use crate::host::{Listener, News};
 use crate::pty::Pty;
 use crate::title::{chosen, is_space};
 
@@ -83,7 +83,6 @@ pub struct Lines {
     pub total: usize,
 }
 
-#[derive(Debug)]
 pub struct Terminal {
     pub opened: Opened,
     pty: Pty,
@@ -100,7 +99,6 @@ pub struct Running {
     signals: mpsc::UnboundedReceiver<Signal>,
 }
 
-#[derive(Debug)]
 struct State {
     screen: Screen<Rio>,
     revision: Revision,
@@ -110,7 +108,7 @@ struct State {
     /// Set once nobody has to hear from the terminal any more.
     exit: Option<Exit>,
     /// `None` until the terminal is known.
-    news: Option<mpsc::UnboundedSender<News>>,
+    listener: Option<Listener>,
 }
 
 #[derive(Debug, Default)]
@@ -124,9 +122,8 @@ struct Title {
 
 impl State {
     fn tell(&self, news: News) {
-        if let Some(listener) = &self.news {
-            // Nobody listens any more when the daemon ends.
-            drop(listener.send(news));
+        if let Some(listener) = &self.listener {
+            listener(news);
         }
     }
 }
@@ -152,7 +149,7 @@ impl Terminal {
             activity: Tracker::default(),
             recent: Recent::default(),
             exit: None,
-            news: None,
+            listener: None,
         };
         let terminal = Self {
             opened,
@@ -164,20 +161,20 @@ impl Terminal {
         (terminal, Running { child, signals })
     }
 
-    /// From now on `news` hears about it. If it ended already, that comes right after.
-    pub fn announce(&self, news: mpsc::UnboundedSender<News>) {
+    /// From now on `listener` hears about it. If it ended already, that comes right after. Returns
+    /// the title.
+    pub fn announce(&self, listener: Listener) -> Option<String> {
         let mut state = self.state();
-        state.news = Some(news);
+        state.listener = Some(listener);
         state.tell(News::Opened {
             terminal: self.opened.clone(),
             title: state.title.shown.clone(),
-            size: state.screen.engine().size(),
-            revision: state.revision,
             preamble: state.screen.input_modes().preamble(),
         });
         if let Some(exit) = &state.exit {
             state.tell(News::Exited(self.id(), exit.clone()));
         }
+        state.title.shown.clone()
     }
 
     /// Whether its end was told, even if the program is still there.
@@ -278,9 +275,10 @@ impl Terminal {
         self.pty.write(text.as_bytes());
     }
 
+    /// The program hears nothing if the size stays the same.
     pub fn resize(&self, size: Size) {
         let mut state = self.state();
-        if state.exit.is_some() {
+        if state.exit.is_some() || state.screen.engine().size() == size {
             return;
         }
         state.screen.resize(size);
@@ -424,6 +422,9 @@ fn send(signal: Signal, child: &Child) {
 /// Never returns without a time.
 async fn sleep_until(time: Option<Instant>) {
     match time {
+        // A new timer only fires when the runtime has nothing else to do, so output without a pause
+        // would keep it waiting.
+        Some(time) if time <= Instant::now() => {}
         Some(time) => tokio::time::sleep_until(time).await,
         None => std::future::pending().await,
     }

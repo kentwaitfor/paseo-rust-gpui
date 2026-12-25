@@ -7,9 +7,11 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use axum::Extension;
 use axum::serve::{ListenerExt, TapIo};
+use paseo_terminals::Starter;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::signal::unix::{SignalKind, signal};
 
+use crate::STARTER;
 use crate::adapters::catalog_file::CatalogFile;
 use crate::adapters::equipped::{self, Door};
 use crate::adapters::lock_file::Endpoints;
@@ -27,6 +29,7 @@ use crate::installations::Installations;
 use crate::lifecycle::{Notice, Stopping, begun};
 use crate::older_agents;
 use crate::passwords::Passwords;
+use crate::terminals::{self, Terminals};
 use crate::updates::Updates;
 use crate::workspaces::Directory;
 
@@ -103,12 +106,19 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         tokio::task::block_in_place(|| OwnerSocket::bind(&config.home, runtime.as_deref()))
             .context("cannot open the owner socket")?;
     let notice = owner_socket::Notice::write(&config.home, &socket, &server_id)?;
+    let starter = Starter {
+        program: std::env::current_exe().context("cannot find this program")?,
+        arguments: vec![STARTER.into()],
+    };
+    let cli = std::env::var("PASEO_CLI").ok();
+    let start = terminals::start(cli.as_deref());
     let daemon = Arc::new(Daemon {
         agents,
         followers,
         installations: Installations::default(),
         creations: Creations::new(config.home.join("creations"), Arc::clone(&updates)),
         lists: Lists::default(),
+        terminals: Terminals::new(starter, start, Arc::clone(&updates)),
         sessions: Sessions::new(Arc::clone(&updates)),
         updates,
         screens: Screens::default(),
@@ -169,7 +179,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         if daemon.settings.resume_prompt().is_some() {
             daemon.agents.note_interrupted().await;
         }
-        daemon.agents.close().await;
+        tokio::join!(daemon.agents.close(), daemon.terminals.close());
     };
     let ended = tokio::time::timeout(LIMIT, end).await;
     drop((notice, socket));
