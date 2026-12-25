@@ -23,6 +23,7 @@ use paseo_ui::content::Bitmap;
 use paseo_ui::control::Press;
 use paseo_ui::font::line_height;
 use paseo_ui::menu::{Menu, MenuEvent};
+use paseo_ui::metrics::Metric;
 use paseo_ui::names::Named;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::popover::Opens;
@@ -62,6 +63,8 @@ pub struct Feed {
     pub is_stopping: bool,
     pub situation: Situation,
     pub context: Held,
+    /// What the provider tells about the whole session.
+    pub session: Rc<[Metric]>,
     pub queue: Queue,
     /// That the agent goes on with another provider from the next message on.
     pub switch: Option<String>,
@@ -616,7 +619,7 @@ impl MessageBox {
                     .flex()
                     .items_center()
                     .gap(sizes.gap)
-                    .child(meter::draw(feed.context, sizes, window, cx))
+                    .child(meter::draw(feed.context, &feed.session, sizes, window, cx))
                     .child(button),
             )
     }
