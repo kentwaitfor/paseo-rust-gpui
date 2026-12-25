@@ -38,6 +38,7 @@ const pictures = [
   ...Object.entries(screens).map(([name, text]) => ({ name, text: HIDE + text, cols: 64, rows: 24 })),
   ...Object.entries(cursors).map(([name, text]) => ({ name: `cursor-${name}`, text, cols: 12, rows: 3, focused: name !== "away" })),
   { name: "selection", text: HIDE + screens.styles.replaceAll("over", "─█中"), cols: 64, rows: 24, selection: [4, 1, 64 * 17 + 30], focused: true },
+  { name: "link", text: `${HIDE}see https://a.example/gypsy/jumps ${E}31mnow`, cols: 20, rows: 4, link: [4, 0, 29], focused: true },
 ];
 
 mkdirSync(folder, { recursive: true });
@@ -79,7 +80,7 @@ try {
 }
 
 /** Runs in the page: draws one screen and tells how big it is. */
-async function draw({ text, cols, rows, colors, font, fontSize, focused, selection }) {
+async function draw({ text, cols, rows, colors, font, fontSize, focused, selection, link }) {
   globalThis.terminal?.dispose();
   const options = { cursorBlink: false, cursorStyle: "bar", fontFamily: font, fontSize, lineHeight: 1, minimumContrastRatio: 1, rescaleOverlappingGlyphs: true, theme: colors, scrollback: 0, allowProposedApi: true };
   const terminal = (globalThis.terminal = new Terminal({ cols, rows, ...options }));
@@ -93,6 +94,15 @@ async function draw({ text, cols, rows, colors, font, fontSize, focused, selecti
     terminal.blur();
   }
   if (selection) terminal.select(...selection);
+  if (link) {
+    const [column, row, length] = link;
+    const last = column + length;
+    const range = { start: { x: column + 1, y: row + 1 }, end: { x: last % cols, y: row + 1 + Math.floor(last / cols) } };
+    terminal.registerLinkProvider({ provideLinks: (_, found) => found([{ range, text: "", activate() {} }]) });
+    const screen = terminal.element.querySelector(".xterm-screen");
+    const { left, top } = screen.getBoundingClientRect();
+    screen.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: left + column * 8 + 12, clientY: top + 5 }));
+  }
   await new Promise((done) => setTimeout(done, 250));
   const core = terminal._core;
   const { device } = core._renderService.dimensions;

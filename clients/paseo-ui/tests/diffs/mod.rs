@@ -1,14 +1,14 @@
 //! The changed files that `compare/diff-pictures.ts` made, as the original's daemon tells them.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paseo_content::changes::Kind;
 use paseo_content::diff::{Body, Change, File, Hunk, Line, Piece, Span};
 use serde_json::Value;
 
-pub fn files() -> Vec<Rc<File>> {
+pub fn files() -> Vec<Arc<File>> {
     let files: Vec<Value> = serde_json::from_str(include_str!("files.json")).expect("files");
-    files.iter().map(|value| Rc::new(file(value))).collect()
+    files.iter().map(|value| Arc::new(file(value))).collect()
 }
 
 fn text(value: &Value) -> String {
@@ -23,6 +23,7 @@ fn file(value: &Value) -> File {
     let count = |name: &str| value[name].as_u64().expect("a number");
     File {
         path: text(&value["path"]),
+        old_path: value["oldPath"].as_str().map(String::from),
         change: match (&value["isNew"], &value["isDeleted"]) {
             (Value::Bool(true), _) => Change::Added,
             (_, Value::Bool(true)) => Change::Deleted,
