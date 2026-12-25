@@ -124,7 +124,7 @@ fn draw_row(choice: &Choice<Tab>, look: Look, window: &Window, cx: &App) -> AnyE
         true => colors.foreground,
         false => colors.foreground_muted,
     };
-    let icon = icon_of(&tab.subject);
+    let icon = icon_of(tab);
     let backdrop = Backdrop::of_choice(group.clone(), look.is_active);
     let slot = || {
         div()
@@ -153,7 +153,13 @@ fn draw_row(choice: &Choice<Tab>, look: Look, window: &Window, cx: &App) -> AnyE
         .id("tab")
         .hover(move |row| row.bg(highlight))
         .active(move |row| row.bg(highlight))
-        .child(slot().child(mark::tab(icon, tab.state, color, &backdrop, theme)))
+        .child(slot().child(mark::tab(
+            (icon, icon::SM),
+            tab.state,
+            color,
+            &backdrop,
+            theme,
+        )))
         .child(label);
     let check = look.is_chosen.then(|| {
         let check = Icon::Check.draw(icon::MD, Sizing::Touch);
