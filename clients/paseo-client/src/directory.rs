@@ -5,17 +5,20 @@
 //! until then, also without a connection.
 
 mod agents;
+mod kept;
 mod place;
 mod refresh;
 mod turn;
 mod workspaces;
 
 pub use agents::{Agent, Agents, Placement};
+pub use kept::KeptAgent;
 pub(crate) use turn::TurnNews;
 pub use turn::{OpenTurn, StopId, Turn};
 pub use workspaces::{Intent, IntentId, Workspaces};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use paseo_protocol::{
     AgentSnapshotPayload, AgentUpdateMessagePayload, FetchAgentsRequestMessage,
@@ -29,6 +32,9 @@ use paseo_protocol::{
     SessionEventsSetSubscriptionRequest, SessionOutboundMessage,
 };
 
+use serde::{Deserialize, Serialize};
+
+use crate::cache::{Content, DirectoryNews, KeptDirectory, Kind};
 use crate::connection::{Connection, Effect, QuestionId, State, SubscriptionId};
 use crate::questions::{Failure, Question};
 use crate::time::Moment;
@@ -76,11 +82,34 @@ pub struct Directory {
     had_agents: bool,
     had_workspaces: bool,
     stops: u64,
+    /// It waits for what was kept on the disk. Nothing is asked for before.
+    awaits_kept: bool,
+    early: Option<Early>,
+    /// Agents that somebody looked for on the disk since all of them came.
+    sought: HashSet<String>,
+    keeping: Keeping,
+}
+
+/// What is asked for already while the directory waits for the disk.
+struct Early {
+    events: [SubscriptionId; 2],
+    held: Vec<Change>,
+}
+
+/// What of the directory is on the disk, or on its way there.
+#[derive(Default)]
+struct Keeping {
+    agents: Agents,
+    workspaces: Workspaces,
+    places: Places,
+    /// A refresh was complete, so all of it can take the place of what is there.
+    is_whole: bool,
 }
 
 /// Up to where each kind is known without a gap.
-#[derive(Debug, Clone, Default)]
-struct Places {
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Places {
     agents: Option<Place>,
     projects: Option<Place>,
     workspaces: Option<Place>,
@@ -108,6 +137,15 @@ struct Can {
     list_projects: bool,
     sync: bool,
     background: bool,
+}
+
+fn can(connection: &Connection) -> Option<Can> {
+    let server = connection.server()?;
+    Some(Can {
+        list_projects: server.can("projectList"),
+        sync: server.can("directorySync"),
+        background: server.can("backgroundWorkspaces"),
+    })
 }
 
 struct Subscriptions {
@@ -169,6 +207,14 @@ impl Directory {
         self.versions.get(agent).copied().unwrap_or_default()
     }
 
+    /// Somebody looks for this agent on the disk. If it is not among those that the daemon has, what
+    /// was asked for before is not about it any more.
+    pub(crate) fn seek(&mut self, agent: &str) {
+        if self.shown.agents.get(agent).is_none() {
+            self.sought.insert(agent.into());
+        }
+    }
+
     /// Takes what came with a chat, unless the agent came or went since it had this version.
     pub(crate) fn take_agent(&mut self, version: u64, said: &AgentSnapshotPayload) {
         if self.version(&said.id) == version {
@@ -204,6 +250,92 @@ impl Directory {
         } else {
             self.stop(now, connection);
         }
+    }
+
+    /// From now on nothing is asked for until [`Self::restore`], so that the daemon only has to tell
+    /// what changed.
+    pub fn await_kept(&mut self) {
+        self.awaits_kept = true;
+    }
+
+    /// Shows what was kept on the disk, until the daemon tells more.
+    pub fn restore(&mut self, now: Moment, connection: &mut Connection, kept: KeptDirectory) {
+        if !std::mem::take(&mut self.awaits_kept) {
+            return;
+        }
+        let agents = Agents::of(kept.agents.into_iter().map(KeptAgent::into_agent));
+        let mut workspaces = Workspaces::default();
+        for workspace in kept.workspaces {
+            workspaces.put(workspace);
+        }
+        for project in kept.projects {
+            workspaces.put_project(project);
+        }
+        self.shown.agents.add_missing(&agents);
+        self.shown.workspaces.restore(&workspaces);
+        self.places = kept.places.clone();
+        self.keeping = Keeping {
+            agents,
+            workspaces,
+            places: kept.places,
+            is_whole: false,
+        };
+        self.has_changed = true;
+        if let Some((early, can)) = self.early.take().zip(can(connection)) {
+            let mut session = self.ask(now, connection, can, early.events);
+            if let Some(running) = &mut session.workspaces {
+                running.refresh.held = early.held;
+            }
+            self.session = Some(session);
+        }
+        self.start(now, connection);
+    }
+
+    /// What has to be kept on the disk since the last call.
+    pub fn take_unkept(&mut self) -> Option<DirectoryNews> {
+        if self.awaits_kept {
+            return None;
+        }
+        let next = Keeping {
+            agents: self.shown.agents.clone(),
+            workspaces: self.shown.workspaces.clone(),
+            places: self.places.clone(),
+            is_whole: false,
+        };
+        let mut before = std::mem::replace(&mut self.keeping, next);
+        let is_whole = before.is_whole;
+        if is_whole {
+            before = Keeping::default();
+        }
+        let next = &self.keeping;
+        let mut news = DirectoryNews {
+            is_whole,
+            ..DirectoryNews::default()
+        };
+        let (old, new) = (before.agents.all(), next.agents.all());
+        compare(&mut news, Kind::Agent, old, new, Content::Agent);
+        let (old, new) = (&before.workspaces, &next.workspaces);
+        let kind = Kind::Workspace;
+        compare(
+            &mut news,
+            kind,
+            &old.workspaces,
+            &new.workspaces,
+            Content::Workspace,
+        );
+        let kind = Kind::Project;
+        compare(
+            &mut news,
+            kind,
+            &old.projects,
+            &new.projects,
+            Content::Project,
+        );
+        if is_whole || before.places != next.places {
+            let places = Content::Places(next.places.clone());
+            news.puts.push((Kind::Places, String::new(), places));
+        }
+        (!news.puts.is_empty() || !news.deletes.is_empty()).then_some(news)
     }
 
     /// Asks for what is new again, unless that runs already.
@@ -296,6 +428,16 @@ impl Directory {
             }
             _ => {}
         }
+        if let Some(early) = &mut self.early {
+            match &effect {
+                Effect::Snapshot(id, _) | Effect::Refused(id, _) if early.events.contains(id) => {}
+                Effect::Update(id, message) if early.events.contains(id) => {
+                    early.held.extend(change_of(message));
+                }
+                _ => return Some(effect),
+            }
+            return None;
+        }
         let Some(session) = &mut self.session else {
             return Some(effect);
         };
@@ -353,16 +495,12 @@ impl Directory {
     }
 
     fn start(&mut self, now: Moment, connection: &mut Connection) {
-        if !self.wanted || self.session.is_some() || connection.state() != &State::Connected {
+        let runs = self.session.is_some() || self.early.is_some();
+        if !self.wanted || runs || connection.state() != &State::Connected {
             return;
         }
-        let Some(server) = connection.server() else {
+        let Some(can) = can(connection) else {
             return;
-        };
-        let can = Can {
-            list_projects: server.can("projectList"),
-            sync: server.can("directorySync"),
-            background: server.can("backgroundWorkspaces"),
         };
         let mut events = |event| {
             let request = SessionEventsSetSubscriptionRequest {
@@ -377,6 +515,11 @@ impl Directory {
             events(SessionEventSubscription::ProjectUpdate),
             events(SessionEventSubscription::ScriptStatusUpdate),
         ];
+        if self.awaits_kept {
+            let held = vec![];
+            self.early = Some(Early { events, held });
+            return;
+        }
         self.session = Some(self.ask(now, connection, can, events));
     }
 
@@ -427,6 +570,15 @@ impl Directory {
 
     /// Ends what runs. What waited for it still counts, but there may be a gap before it.
     fn stop(&mut self, now: Moment, connection: &mut Connection) {
+        if let Some(early) = self.early.take() {
+            for id in early.events {
+                connection.unsubscribe(now, id);
+            }
+            for change in early.held {
+                self.shown.workspaces.apply(change);
+            }
+            self.has_changed = true;
+        }
         let Some(session) = self.session.take() else {
             return;
         };
@@ -492,12 +644,14 @@ impl Directory {
                 .refresh
                 .finish(&mut self.shown.agents, &mut self.places.agents);
             let after = ids(&self.shown.agents);
-            for id in before.symmetric_difference(&after) {
-                *self.versions.entry(id.clone()).or_default() += 1;
+            let mut moved: HashSet<_> = before.symmetric_difference(&after).cloned().collect();
+            moved.extend(self.sought.drain().filter(|id| !after.contains(id)));
+            for id in moved {
+                *self.versions.entry(id).or_default() += 1;
             }
             self.gone.extend(before.difference(&after).cloned());
             self.had_agents = true;
-            session.finished_one();
+            self.keeping.is_whole |= session.finished_one();
             self.shown.agents_progress = Progress::Ready;
             self.has_changed = true;
         }
@@ -553,7 +707,7 @@ impl Directory {
                 .refresh
                 .finish(&mut self.shown.workspaces, &mut self.places);
             self.had_workspaces = true;
-            session.finished_one();
+            self.keeping.is_whole |= session.finished_one();
             self.shown.workspaces_progress = Progress::Ready;
             self.has_changed = true;
         }
@@ -586,20 +740,10 @@ impl Directory {
     }
 
     fn update(&mut self, message: &SessionOutboundMessage) {
-        match message {
-            SessionOutboundMessage::AgentUpdate(update) => {
-                self.update_agent(update.payload.clone());
-            }
-            SessionOutboundMessage::WorkspaceUpdate(update) => {
-                self.change(Change::Workspace(update.payload.clone()));
-            }
-            SessionOutboundMessage::ProjectUpdate(update) => {
-                self.change(Change::Project(update.payload.clone()));
-            }
-            SessionOutboundMessage::ScriptStatusUpdate(update) => {
-                self.change(Change::Scripts(update.payload.clone()));
-            }
-            _ => {}
+        if let SessionOutboundMessage::AgentUpdate(update) = message {
+            self.update_agent(update.payload.clone());
+        } else if let Some(change) = change_of(message) {
+            self.change(change);
         }
     }
 
@@ -632,13 +776,72 @@ impl Directory {
     }
 }
 
-impl Session {
-    fn finished_one(&mut self) {
-        self.is_complete |= self.agents.is_none() && self.workspaces.is_none() && !self.has_failed;
+fn change_of(message: &SessionOutboundMessage) -> Option<Change> {
+    match message {
+        SessionOutboundMessage::WorkspaceUpdate(update) => {
+            Some(Change::Workspace(update.payload.clone()))
+        }
+        SessionOutboundMessage::ProjectUpdate(update) => {
+            Some(Change::Project(update.payload.clone()))
+        }
+        SessionOutboundMessage::ScriptStatusUpdate(update) => {
+            Some(Change::Scripts(update.payload.clone()))
+        }
+        _ => None,
     }
 }
 
+impl Session {
+    /// Whether the refresh is complete now.
+    fn finished_one(&mut self) -> bool {
+        let is_complete = self.agents.is_none() && self.workspaces.is_none() && !self.has_failed;
+        self.is_complete |= is_complete;
+        is_complete
+    }
+}
+
+/// Adds what is different. Copies share what did not change, so this only looks at where it is.
+fn compare<T>(
+    news: &mut DirectoryNews,
+    kind: Kind,
+    old: &BTreeMap<String, Arc<T>>,
+    new: &BTreeMap<String, Arc<T>>,
+    content: impl Fn(Arc<T>) -> Content,
+) {
+    if std::ptr::eq(old, new) {
+        return;
+    }
+    for (id, one) in new {
+        if !old.get(id).is_some_and(|old| Arc::ptr_eq(old, one)) {
+            news.puts.push((kind, id.clone(), content(one.clone())));
+        }
+    }
+    let gone = old.keys().filter(|id| !new.contains_key(*id));
+    news.deletes.extend(gone.map(|id| (kind, id.clone())));
+}
+
 impl Places {
+    /// Asks for everything of this kind the next time.
+    pub(crate) fn forget(&mut self, kind: Kind) {
+        match kind {
+            Kind::Agent => self.agents = None,
+            Kind::Workspace => self.workspaces = None,
+            Kind::Project => self.projects = None,
+            Kind::Chat | Kind::Places => {}
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_for_test(&mut self) {
+        let place = || {
+            Some(Place {
+                generation: "g".into(),
+                seq: 1,
+            })
+        };
+        (self.agents, self.projects, self.workspaces) = (place(), place(), place());
+    }
+
     fn follow(&mut self, change: &Change) {
         match change {
             Change::Workspace(update) => advance(&mut self.workspaces, Place::of_workspace(update)),

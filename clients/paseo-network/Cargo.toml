@@ -16,6 +16,7 @@ web-time = "1.1"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "fallible_uint"] }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
 tokio = { version = "1", features = ["net", "rt", "time"] }
