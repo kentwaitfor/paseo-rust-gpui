@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 gpui = { version = "=0.3.0", default-features = false }
+paseo-attachments = { path = "../paseo-attachments" }
+paseo-attachments-view = { path = "../paseo-attachments-view" }
 paseo-client = { path = "../paseo-client" }
 paseo-composer = { path = "../paseo-composer" }
 paseo-git-actions = { path = "../paseo-git-actions" }

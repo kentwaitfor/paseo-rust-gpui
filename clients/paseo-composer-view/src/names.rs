@@ -3,6 +3,13 @@
 use paseo_ui::names::Name;
 
 pub const BOX: Name = Name::new("message-input-root");
+/// The attachments, above the text.
+pub const TRAY: Name = Name::new("composer-attachment-tray");
+pub const ATTACH: Name = Name::new("message-input-attach-button");
+pub const ATTACH_MENU: Name = Name::new("message-input-attachment-menu");
+pub const ADD_PICTURE: Name = Name::new("message-input-attachment-menu-item-image");
+pub const PASTE_PICTURE: Name = Name::new("message-input-attachment-menu-item-paste-image");
+pub const ADD_FILE: Name = Name::new("message-input-attachment-menu-item-file");
 pub const METER: Name = Name::new("context-window-meter");
 pub const METER_DETAILS: Name = Name::new("context-window-details");
 pub const ERROR: Name = Name::new("composer-error");

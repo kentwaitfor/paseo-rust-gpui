@@ -16,8 +16,9 @@ use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::connection::State;
 use paseo_client::directory::{self, Choice, Notice};
+use paseo_client::files::{Read, ReadFile};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
-use paseo_client::prompts::{Draft, Switch, When};
+use paseo_client::prompts::{Draft, When};
 use paseo_client::terminals;
 use paseo_client::upload::File;
 use paseo_hosts::{
@@ -29,11 +30,11 @@ use paseo_network::{Client, Delivered, Event, NewTerminal, News, Queue, Shows, S
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
     ClearAgentAttentionMessageAgentId, SessionInboundMessage, SessionOutboundMessage,
-    SubscribeTerminalRequest, TerminalDefaultColors, WSClientType,
+    SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
     Answer, Available, Daemon, Delivery, FromTerminal, Hear, Screens, Setup, Switched, Told,
-    Withdrawn,
+    Waited, Withdrawn,
 };
 use paseo_settings_view::{Host, HostChange, Known, Problem, Reach, SettingsScreen, Speed, Way};
 use paseo_terminal::session::Abilities;
@@ -260,16 +261,10 @@ impl Daemon for Shared {
     fn send(
         &self,
         agent: &str,
-        text: String,
-        switch: Option<Switch>,
+        draft: Draft,
         when: When,
     ) -> Pin<Box<dyn Future<Output = Delivery>>> {
         let (client, agent) = (self.client.clone(), agent.to_owned());
-        let draft = Draft {
-            text,
-            switch,
-            ..Draft::default()
-        };
         let wanted = draft.switch.as_ref().map(|switch| switch.provider.clone());
         Box::pin(async move {
             let sent = match when {
@@ -325,10 +320,11 @@ impl Daemon for Shared {
                 return Ok(Withdrawn::Busy);
             };
             Ok(match result? {
-                Ok(item) => Withdrawn::Message {
+                Ok(item) => Withdrawn::Message(Box::new(Waited {
                     text: item.text,
+                    attachments: item.attachments.unwrap_or_default(),
                     switch: item.provider_switch,
-                },
+                })),
                 Err(_) => Withdrawn::TooLate,
             })
         })
@@ -370,6 +366,16 @@ impl Daemon for Shared {
                 options: said.options.into_iter().flatten().collect(),
             })
         })
+    }
+
+    fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>> {
+        let client = self.client.clone();
+        Box::pin(async move { client.attach_files(files).await })
+    }
+
+    fn read_file(&self, file: ReadFile) -> Answer<Read> {
+        let client = self.client.clone();
+        Box::pin(async move { client.read_file(file).await })
     }
 
     fn retry_queue(&self, agent: &str) {

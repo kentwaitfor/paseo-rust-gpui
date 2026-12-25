@@ -5,9 +5,10 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use gpui::prelude::*;
 use gpui::{
-    App, DevicePixels, Global, Image, ImageFormat, ParsedSvg, RenderImage, Size, SvgRenderer,
-    SvgSize,
+    App, Bounds, Corners, DevicePixels, Global, Image, ImageFormat, ParsedSvg, Pixels, RenderImage,
+    Size, SvgRenderer, SvgSize, Window, canvas, size,
 };
 use image::{Frame, RgbaImage};
 
@@ -82,6 +83,29 @@ impl Picture {
             Self::Pending | Self::Unavailable => 1.,
         }
     }
+}
+
+/// A small square with as much of a picture as covers it. One that moves stands still.
+pub fn thumbnail(bitmap: Arc<Bitmap>, side: Pixels, radius: Pixels) -> impl IntoElement {
+    let draw = move |bounds: Bounds<Pixels>, (): (), window: &mut Window, _: &mut App| {
+        let aspect = bitmap.aspect();
+        let whole = size(side * aspect.max(1.), side * (1. / aspect).max(1.));
+        let whole = Bounds::centered_at(bounds.center(), whole);
+        let scale = window.scale_factor();
+        let pixels = whole
+            .size
+            .map(|length| DevicePixels((f32::from(length) * scale).round() as i32));
+        // One that can't be painted is left out.
+        let _ = window.paint_image(
+            bounds,
+            whole,
+            Corners::all(radius),
+            bitmap.at(pixels),
+            0,
+            false,
+        );
+    };
+    canvas(|_, _, _| (), draw).size(side)
 }
 
 /// Finds out what kind of picture it is, among those that a browser shows.
