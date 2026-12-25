@@ -313,7 +313,7 @@ impl Directory {
 }
 
 /// The ids of projects that are new or not as before.
-fn changed_projects(known: &Workspaces, next: &Workspaces) -> Vec<String> {
+pub(super) fn changed_projects(known: &Workspaces, next: &Workspaces) -> Vec<String> {
     let changed = next.projects.iter();
     let changed = changed.filter(|one| known.project(&one.project_id) != Some(one));
     changed.map(|one| one.project_id.clone()).collect()
