@@ -16,7 +16,6 @@ use super::{describe_agent, naming};
 use crate::adapters::uploads::Words;
 use crate::agent_tools::creation::{self, Asked, Place};
 use crate::agent_tools::{Arguments, Outcome};
-use crate::catalogs::Offered;
 use crate::followers::Follow;
 use crate::workspaces::OpenError;
 
@@ -193,16 +192,8 @@ impl Tools {
     async fn plan(&self, asked: Asked, caller: Option<&Agent>, seat: Seat) -> Result<Plan, String> {
         let id = &asked.provider;
         let catalogs = self.daemon.agents.catalogs();
-        let entry = catalogs.one(&Some(seat.cwd.clone()), id).await;
-        let entry = entry.ok_or_else(|| format!("Provider {id} is not configured"))?;
-        let catalog = match entry.offered {
-            _ if entry.about.disabled => return Err(format!("Provider '{id}' is disabled")),
-            Offered::Ready { catalog, .. } => catalog,
-            Offered::Broken(error) => return Err(error),
-            Offered::Missing | Offered::Loading => {
-                return Err(format!("Provider '{id}' is not available"));
-            }
-        };
+        let catalog = self.daemon.agents.offer(id, &seat.cwd).await;
+        let catalog = catalog.map_err(|error| error.to_string())?;
         let mut settings = asked.settings;
         // The same provider goes on with the caller's options.
         let options = caller.filter(|caller| caller.provider == *id);
