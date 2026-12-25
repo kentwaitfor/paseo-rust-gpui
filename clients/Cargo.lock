@@ -4027,6 +4027,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-command-center-entries"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-changes-view",
+ "paseo-client",
+ "paseo-command-center",
+ "paseo-command-center-view",
+ "paseo-composer",
+ "paseo-composer-view",
+ "paseo-git-actions",
+ "paseo-protocol",
+ "paseo-settings",
+ "paseo-shortcuts",
+ "paseo-ui",
+ "paseo-workspaces",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-command-center-view"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4035,7 +4055,10 @@ dependencies = [
  "jiff",
  "paseo-client",
  "paseo-command-center",
+ "paseo-command-center-entries",
+ "paseo-composer",
  "paseo-protocol",
+ "paseo-settings",
  "paseo-shortcuts",
  "paseo-text-match",
  "paseo-ui",

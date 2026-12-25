@@ -23,6 +23,8 @@ pub enum Glyph {
     Usual(Icon),
     Bold(Icon),
     Bolder(Icon),
+    /// In this color instead of the usual one, such as `0xfc6d26`.
+    Colored(Icon, u32),
     /// A dot in this color, such as `0xffffff`.
     Swatch(u32),
 }
@@ -84,6 +86,10 @@ impl Glyph {
     pub(crate) fn draw(self, size: Pixels, sizing: Sizing, theme: &Theme) -> AnyElement {
         let drawing = match self {
             Self::Usual(icon) => icon.draw(size, sizing),
+            Self::Colored(icon, color) => {
+                let drawing = icon.draw(size, sizing).text_color(rgb(color));
+                return drawing.into_any_element();
+            }
             Self::Bold(icon) => icon.draw_with(2.2, size),
             Self::Bolder(icon) => icon.draw_with(2.4, size),
             Self::Swatch(color) => {

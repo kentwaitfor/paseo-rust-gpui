@@ -377,6 +377,7 @@ fn controls() -> Controls {
         label: id.into(),
         description: None,
         sign: ModeSign::Check,
+        only_plans: false,
     };
     Controls {
         model: "somebody/Fast".into(),
@@ -392,6 +393,7 @@ fn controls() -> Controls {
         },
         modes: ["Build", "Plan"].map(mode).into(),
         mode: Some("Build".into()),
+        usual_mode: None,
         options: vec![Shape::Toggle(ToggleOption {
             key: "fast_mode".into(),
             label: "Fast".into(),

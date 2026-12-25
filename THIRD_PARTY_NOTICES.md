@@ -61,6 +61,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
 | `clients/paseo-workspaces-view/tests/original-places.json` | Where Paseo's app draws made-up workspaces in 12 looks of its list, measured in its web app |
+| `clients/paseo-command-center-entries/src` | Written in Rust after the actions and choices in Paseo's command center, with their texts and what they are found by |
+| `clients/paseo-command-center-entries/tests/original-entries.jsonl` | Which of them Paseo's app has in 60 random situations, recorded from its source |
 | `clients/paseo-command-center-view/src` | Written in Rust after the command center of Paseo's app, on wide windows and on phones, with its texts, sizes and test IDs |
 | `clients/paseo-command-center-view/tests/original-places.json` | Where Paseo's app draws its command center with made-up workspaces in 18 looks, measured in its web app |
 | `clients/paseo-changes/src` | Written in Rust after the parts of Paseo's app, client library and protocol package that follow changed files, with their texts |

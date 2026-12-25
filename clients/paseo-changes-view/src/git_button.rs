@@ -100,7 +100,7 @@ impl GitButton {
         let (icon, color) = drawing(action, &self.actions.forge);
         let item = item.icon(icon).disabled(offer.is_disabled);
         let item = match color {
-            Some(color) => item.icon_color(color),
+            Some(color) => item.icon_color(Color::hex(color)),
             None => item,
         };
         let item = match offer.progress {
@@ -162,7 +162,7 @@ impl GitButton {
                     true => content.gap_2(),
                     false => content.gap_1(),
                 })
-                .child(icon.text_color(color.unwrap_or(theme.colors.foreground_muted)))
+                .child(icon.text_color(color.map_or(theme.colors.foreground_muted, Color::hex)))
                 .child(
                     div()
                         .text_size(size)
@@ -273,8 +273,8 @@ fn part(name: Name, label: SharedString, theme: &Theme) -> Stateful<Div> {
         .active(move |part| part.bg(ground))
 }
 
-/// What stands for an action, and its color if it has one of its own.
-const fn drawing(action: Action, forge: &Forge) -> (Icon, Option<Color>) {
+/// What stands for an action, and its color, such as `0x20744A`, if it has one of its own.
+pub const fn drawing(action: Action, forge: &Forge) -> (Icon, Option<u32>) {
     let icon = match action {
         Action::Commit => Icon::GitCommit,
         Action::Pull => Icon::Download,
@@ -292,13 +292,13 @@ const fn drawing(action: Action, forge: &Forge) -> (Icon, Option<Color>) {
 }
 
 /// The mark of a host. Its color is the same in every theme.
-const fn mark(forge: &Forge) -> (Icon, Option<Color>) {
+const fn mark(forge: &Forge) -> (Icon, Option<u32>) {
     match forge {
         Forge::GitHub => (Icon::GitHub, None),
-        Forge::GitLab => (Icon::GitLab, Some(Color::hex(0xfc_6d_26))),
-        Forge::Gitea => (Icon::Gitea, Some(Color::hex(0x60_99_26))),
-        Forge::Forgejo => (Icon::Forgejo, Some(Color::hex(0xfb_92_3c))),
-        Forge::Codeberg => (Icon::Codeberg, Some(Color::hex(0x21_85_d0))),
+        Forge::GitLab => (Icon::GitLab, Some(0xfc_6d_26)),
+        Forge::Gitea => (Icon::Gitea, Some(0x60_99_26)),
+        Forge::Forgejo => (Icon::Forgejo, Some(0xfb_92_3c)),
+        Forge::Codeberg => (Icon::Codeberg, Some(0x21_85_d0)),
         Forge::Other(_) => (Icon::GitPullRequest, None),
     }
 }
