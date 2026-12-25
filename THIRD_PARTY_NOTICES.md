@@ -83,6 +83,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-core/src/remotes/cloning.rs`, `crates/paseo-daemon/src/adapters/git/cloning.rs`, `crates/paseo-daemon/src/adapters/github/repositories.rs` | Written in Rust after the way Paseo's daemon finds and clones repositories, with its texts |
 | `crates/paseo-daemon/src/adapters/github/writing.rs` | The question about the timeline of a pull request, from Paseo's daemon |
 | `crates/paseo-daemon/src/adapters/github/checks.rs`, `crates/paseo-daemon/src/adapters/github/pictures.rs`, `crates/paseo-core/src/pull_requests/details.rs` | Written in Rust after the way Paseo's daemon reads checks and the addresses of pictures |
+| `crates/paseo-core/src/tickets.rs`, `crates/paseo-daemon/src/adapters/github/tickets.rs` | Written in Rust after the way Paseo's daemon searches issues and pull requests |
 | `docs/process-contract.md` | A description of the behavior of Paseo's daemon |
 | `crates/paseo-daemon/src/adapters/git/removing.rs`, `crates/paseo-daemon/src/adapters/git/making/again.rs`, `crates/paseo-daemon/src/connections/clearing.rs`, `crates/paseo-daemon/src/connections/worktree_archives.rs` | Written in Rust after the way Paseo deletes worktrees and makes them again, with its texts |
 | `crates/paseo-core/src/asking.rs`, `crates/paseo-core/src/git/wording.rs`, `crates/paseo-daemon/src/connections/wording.rs` | Written in Rust after the way Paseo lets a small model write commit messages and pull requests, with its texts |

@@ -55,5 +55,6 @@ impl CodeHosts {
     pub(super) fn forget_details(&self, folder: &str) {
         self.timelines.forget(|(one, _)| one == folder);
         self.checks.forget(|asked| asked.folder == folder);
+        self.searches.forget(|asked| asked.folder == folder);
     }
 }
