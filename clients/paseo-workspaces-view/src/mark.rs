@@ -3,13 +3,15 @@
 use std::f32::consts::TAU;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Pixels, SharedString, Stateful, StyleRefinement, Svg, div, px, svg};
+use gpui::{
+    AnyElement, Div, FontWeight, Pixels, SharedString, Stateful, StyleRefinement, Svg, div, px, svg,
+};
 use paseo_ui::color::Color;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::loader::RunningRing;
 use paseo_ui::names::Named;
-use paseo_ui::theme::Theme;
+use paseo_ui::theme::{Theme, icon};
 use paseo_workspaces::{Kind, ProjectKey, State, Workspace};
 
 use crate::names;
@@ -293,6 +295,28 @@ const fn kind(kind: Kind) -> Icon {
     }
 }
 
+/// A square in the color of a project.
+fn tile(key: &ProjectKey, size: Pixels) -> Div {
+    div()
+        .size(size)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded((size / 4.).round())
+        .bg(identity(&key.0))
+        .text_color(Color::WHITE)
+}
+
+/// The picture of a project in a list or a field.
+pub(crate) fn picture(key: &ProjectKey, name: &str) -> Div {
+    tile(key, icon::MD)
+        .text_size(px(10.))
+        .line_height(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(initial(name).unwrap_or_else(|| "?".into()))
+}
+
 /// The picture of a project, with how it is in the corner.
 pub(crate) fn project(
     (key, name): (&ProjectKey, &str),
@@ -302,16 +326,9 @@ pub(crate) fn project(
     theme: &Theme,
 ) -> Div {
     let size = sizes.icon();
-    let tile = div()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded((size / 4.).round())
-        .bg(identity(&key.0))
+    let tile = tile(key, size)
         .text_size(px(9.))
         .line_height(px(11.))
-        .text_color(Color::WHITE)
         .children(initial(name));
     let badge = state.and_then(|state| badge(state, backdrop, sizes.sizing, theme));
     slot(sizes).child(
