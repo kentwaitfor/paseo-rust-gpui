@@ -14,7 +14,7 @@ use paseo_ui::layout::Sizing;
 use paseo_ui::loader::spinner_of;
 use paseo_ui::names::Named;
 use paseo_ui::text_button::{Look, TextButton};
-use paseo_ui::theme::{ActiveTheme, radius};
+use paseo_ui::theme::{ActiveTheme, icon, radius};
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::Subject;
 
@@ -131,7 +131,7 @@ impl Screens {
                 screens.unarchive(&own, window, cx);
             }));
             let button = TextButton::new(names::UNARCHIVE, "Unarchive", Look::Second)
-                .icon(Icon::ArchiveRestore)
+                .icon_of(Icon::ArchiveRestore, icon::SM)
                 .disabled(!self.told.is_connected);
             row.child("This agent is archived")
                 .child(button.draw(sizing, window, cx).on_click(press))
@@ -139,7 +139,8 @@ impl Screens {
         let why = self.failures.get(agent).filter(|_| !is_returning);
         div()
             .w_full()
-            .pt(SPACE)
+            // The one below comes on top of what every box has there.
+            .py(SPACE)
             .flex()
             .flex_col()
             .gap_2()

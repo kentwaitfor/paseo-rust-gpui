@@ -112,7 +112,7 @@ fn an_agent_that_somebody_else_archives_loses_its_tab() {
 }
 
 #[test]
-fn it_is_where_the_box_is() {
+fn it_is_a_little_higher_than_the_box() {
     let mut app = opened();
     let own = app.driver.find(&names::ARCHIVED).expect("the card");
     app.driver.click(&agent_tab("b"));
@@ -120,7 +120,7 @@ fn it_is_where_the_box_is() {
     let own_box = app.driver.find(&composer::BOX).expect("a box");
     assert_eq!(own.left(), own_box.left());
     assert_eq!(own.right(), own_box.right());
-    assert_eq!(own.bottom(), own_box.bottom());
+    assert_eq!(own.bottom(), own_box.bottom() - px(16.));
     // The button, with space and a line around it.
     assert_eq!(own.size.height, px(32. + 2. * 16. + 2.));
 }
