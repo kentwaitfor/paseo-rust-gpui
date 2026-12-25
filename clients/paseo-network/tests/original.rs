@@ -9,9 +9,10 @@ use std::time::Duration;
 
 use paseo_client::Failure;
 use paseo_client::connection::State;
+use paseo_client::directory::{self, Intent, Placement, Progress};
 use paseo_client::hello::{ClientId, Introduction, Password};
 use paseo_client::synced::{Shown, Status, WorkspaceArchive};
-use paseo_network::{Client, Event, Subscription, Synced};
+use paseo_network::{Client, Event, Followed, Subscription, Synced};
 use paseo_protocol::{
     ArchiveWorkspaceRequest, FetchWorkspacesRequestMessage, OpenProjectRequest,
     SessionOutboundMessage, WSClientType, WorkspaceUpdateMessagePayload,
@@ -203,6 +204,82 @@ async fn a_list_stays_the_same_as_the_daemons() {
 
     let read = client.read(WorkspaceArchive).await.unwrap();
     assert_eq!(read.items().len(), 2);
+    drop((client, writer));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+/// Waits until the directory is up to date and looks like this.
+async fn looks(directory: &mut Followed, looks: impl Fn(&directory::Shown) -> bool) {
+    let is_ready = |shown: &directory::Shown| {
+        let both = [&shown.agents_progress, &shown.workspaces_progress];
+        both == [&Progress::Ready; 2] && looks(shown)
+    };
+    let done = async {
+        while !is_ready(&directory.shown()) {
+            directory.changed().await.expect("an open client");
+        }
+    };
+    let done = tokio::time::timeout(PATIENCE, done).await;
+    done.unwrap_or_else(|_| panic!("{:?}", directory.shown()));
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn the_directory_follows_the_daemon() {
+    let mut daemon = Daemon::start(None).await;
+    let client = daemon.client("reader", None);
+    let mut directory = client.directory();
+    client.connect().await.unwrap();
+    looks(&mut directory, |shown| shown.workspaces.iter().count() == 0).await;
+
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-directory-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let writer = daemon.client("writer", None);
+    writer.connect().await.unwrap();
+    let workspace = open_project(&writer, &folder).await;
+    looks(&mut directory, |shown| {
+        let project = |id| shown.workspaces.project(id).is_some();
+        let own = shown.workspaces.get(&workspace);
+        own.is_some_and(|own| own.project_id.as_deref().is_some_and(project))
+    })
+    .await;
+
+    let create = json!({
+        "type": "create_agent_request", "requestId": "create", "workspaceId": workspace,
+        "config": { "provider": "echo", "cwd": folder },
+    });
+    writer
+        .tell(serde_json::from_value(create).unwrap())
+        .await
+        .unwrap();
+    let is_placed = |shown: &directory::Shown| {
+        let mut agents = shown.agents.iter();
+        let agent = agents.next().filter(|_| agents.next().is_none());
+        agent.is_some_and(|agent| {
+            agent.said.workspace_id.as_ref() == Some(&workspace)
+                && matches!(agent.placement, Placement::Project(_))
+        })
+    };
+    looks(&mut directory, is_placed).await;
+
+    // What happens while nobody listens comes with the next connection.
+    let lost = client.until(|status| status.state != State::Connected);
+    tokio::join!(daemon.order("restart"), lost);
+    looks(&mut directory, is_placed).await;
+
+    // It is gone at once, and stays so when the daemon followed.
+    let hidden = client.intend(&workspace, Intent::Archive);
+    looks(&mut directory, |shown| shown.workspaces.iter().count() == 0).await;
+    writer.connect().await.unwrap();
+    archive(&writer, &workspace).await;
+    looks(&mut directory, |shown| {
+        shown.workspaces.iter().count() == 0 && shown.agents.iter().count() == 0
+    })
+    .await;
+    hidden.agreed();
+
     drop((client, writer));
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;

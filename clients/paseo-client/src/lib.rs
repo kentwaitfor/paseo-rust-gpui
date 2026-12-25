@@ -6,6 +6,7 @@
 
 pub mod address;
 pub mod connection;
+pub mod directory;
 pub mod frames;
 pub mod hello;
 mod liveness;

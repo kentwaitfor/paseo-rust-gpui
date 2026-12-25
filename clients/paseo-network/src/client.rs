@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use paseo_client::address::Address;
 use paseo_client::connection::{Effect, MeasurementId, QuestionId, SocketId, SubscriptionId};
+use paseo_client::directory::{self, Directory, Intent, IntentId};
 use paseo_client::hello::{Introduction, ServerInfo};
 use paseo_client::synced::{Collection, Lists, Overlay, OverlayId, Resource, Shown, WatchId};
 use paseo_client::time::Moment;
@@ -27,6 +28,7 @@ use crate::network::{Network, Report, Reports, Socket};
 pub struct Client {
     orders: UnboundedSender<Order>,
     status: watch::Receiver<Status>,
+    directory: watch::Receiver<directory::Shown>,
 }
 
 /// How the connection is right now.
@@ -51,6 +53,7 @@ pub enum News {
 }
 
 type ListWork = Box<dyn FnOnce(&mut Lists, &mut Connection, Moment) + Send>;
+type DirectoryWork = Box<dyn FnOnce(&mut Directory, &mut Connection, Moment) + Send>;
 type Answered = oneshot::Sender<Result<Arc<SessionOutboundMessage>, Failure>>;
 
 enum Order {
@@ -69,6 +72,9 @@ enum Order {
     Unsubscribe(Ticket),
     Follow(UnboundedSender<News>),
     WithLists(ListWork),
+    /// Somebody wants the directory, or does not any more.
+    WantDirectory(bool),
+    WithDirectory(DirectoryWork),
 }
 
 /// Names a subscription before the connection knows of it.
@@ -218,6 +224,30 @@ impl Client {
         });
         Early {
             list,
+            id,
+            orders: self.orders.downgrade(),
+        }
+    }
+
+    /// Keeps the projects, workspaces and agents of the daemon up to date for as long as somebody
+    /// has this, over all connections to come.
+    pub fn directory(&self) -> Followed {
+        let _ = self.orders.send(Order::WantDirectory(true));
+        Followed {
+            shown: self.directory.clone(),
+            orders: self.orders.downgrade(),
+        }
+    }
+
+    /// Shows what the user wants of a workspace, before the daemon follows.
+    pub fn intend(&self, workspace: &str, intent: Intent) -> Intended {
+        let (tell_id, id) = oneshot::channel();
+        let workspace = workspace.to_owned();
+        let act: DirectoryWork = Box::new(move |directory, _, _| {
+            let _ = tell_id.send(directory.intend(&workspace, intent));
+        });
+        let _ = self.orders.send(Order::WithDirectory(act));
+        Intended {
             id,
             orders: self.orders.downgrade(),
         }
@@ -379,6 +409,74 @@ impl<R: Resource> Early<R> {
     }
 }
 
+/// The projects, workspaces and agents of a daemon.
+pub struct Followed {
+    shown: watch::Receiver<directory::Shown>,
+    orders: WeakUnboundedSender<Order>,
+}
+
+impl Followed {
+    pub fn shown(&self) -> directory::Shown {
+        self.shown.borrow().clone()
+    }
+
+    /// Waits until there is something else to see. `None` if the client is closed.
+    pub async fn changed(&mut self) -> Option<directory::Shown> {
+        self.shown.changed().await.ok()?;
+        Some(self.shown.borrow_and_update().clone())
+    }
+
+    /// Asks for what is new again, for example after a failure.
+    pub fn refresh(&self) {
+        if let Some(orders) = self.orders.upgrade() {
+            let _ = orders.send(Order::WithDirectory(Box::new(
+                |directory, connection, now| {
+                    directory.refresh(now, connection);
+                },
+            )));
+        }
+    }
+}
+
+impl Drop for Followed {
+    fn drop(&mut self) {
+        if let Some(orders) = self.orders.upgrade() {
+            let _ = orders.send(Order::WantDirectory(false));
+        }
+    }
+}
+
+/// Something the user wants of a workspace. It counts until one of these is called.
+#[must_use = "tell it what the daemon said"]
+pub struct Intended {
+    id: oneshot::Receiver<IntentId>,
+    orders: WeakUnboundedSender<Order>,
+}
+
+impl Intended {
+    pub fn agreed(self) {
+        self.end(Directory::agreed);
+    }
+
+    /// Everything is as before. This is also for an archive that somebody canceled.
+    pub fn refused(self) {
+        self.end(Directory::refused);
+    }
+
+    fn end(mut self, end: fn(&mut Directory, &IntentId)) {
+        let Some(orders) = self.orders.upgrade() else {
+            return;
+        };
+        let act: DirectoryWork = Box::new(move |directory, _, _| {
+            // Orders keep their order, so the one that sends it is done.
+            if let Ok(id) = self.id.try_recv() {
+                end(directory, &id);
+            }
+        });
+        let _ = orders.send(Order::WithDirectory(act));
+    }
+}
+
 fn order_later(
     orders: &WeakUnboundedSender<Order>,
     act: impl FnOnce(&mut Lists, &mut Connection, Moment) + Send + 'static,
@@ -396,6 +494,10 @@ fn new_id() -> String {
 struct Driver<N: Network> {
     connection: Connection,
     lists: Lists,
+    directory: Directory,
+    /// How many want the directory.
+    wanting: usize,
+    shown: watch::Sender<directory::Shown>,
     network: N,
     started: Instant,
     socket: Option<(SocketId, N::Socket)>,
@@ -421,9 +523,13 @@ impl<N: Network> Driver<N> {
             last_error: None,
             round_trip: None,
         });
+        let (shown, directory) = watch::channel(directory::Shown::default());
         let driver = Self {
             connection: Connection::new(settings),
             lists: Lists::default(),
+            directory: Directory::default(),
+            wanting: 0,
+            shown,
             network,
             started: Instant::now(),
             socket: None,
@@ -441,6 +547,7 @@ impl<N: Network> Driver<N> {
         let client = Client {
             orders: sender,
             status: watched,
+            directory,
         };
         (client, driver)
     }
@@ -529,6 +636,16 @@ impl<N: Network> Driver<N> {
             }
             Order::Follow(follower) => self.followers.push(follower),
             Order::WithLists(act) => act(&mut self.lists, &mut self.connection, now),
+            Order::WantDirectory(wanted) => {
+                self.wanting = if wanted {
+                    self.wanting + 1
+                } else {
+                    self.wanting - 1
+                };
+                let wanted = self.wanting > 0;
+                self.directory.set_wanted(now, &mut self.connection, wanted);
+            }
+            Order::WithDirectory(act) => act(&mut self.directory, &mut self.connection, now),
         }
     }
 
@@ -545,7 +662,12 @@ impl<N: Network> Driver<N> {
     fn carry_out(&mut self) {
         while let Some(effect) = self.connection.next_effect() {
             let now = self.now();
-            let Some(effect) = self.lists.hear(now, &mut self.connection, effect) else {
+            let connection = &mut self.connection;
+            let Some(effect) = self
+                .lists
+                .hear(now, connection, effect)
+                .and_then(|effect| self.directory.hear(now, connection, effect))
+            else {
                 continue;
             };
             match effect {
@@ -602,12 +724,15 @@ impl<N: Network> Driver<N> {
                     self.subscribed.remove(&id);
                     self.tickets.retain(|_, one| *one != id);
                 }
-                // Only the lists care, and they heard it above.
+                // Only the lists and the directory care, and they heard it above.
                 Effect::Interrupted => {}
                 Effect::Unreadable(what) => self.spread(&News::Unreadable(what)),
             }
         }
         self.publish();
+        if self.directory.take_changed() {
+            self.shown.send_replace(self.directory.shown().clone());
+        }
     }
 
     fn publish(&self) {

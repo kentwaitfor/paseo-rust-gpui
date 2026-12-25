@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use paseo_client::connection::{Connection, Effect, QuestionId, Settings, SocketId, State};
+use paseo_client::directory::Directory;
 use paseo_client::frames::Frame;
 use paseo_client::hello::{ClientId, Introduction};
 use paseo_client::questions::Failure;
@@ -39,6 +40,7 @@ pub struct Rig {
     default_pong: Pong,
     pub connection: Connection,
     pub lists: Lists,
+    pub directory: Directory,
     /// Where those who watch lists write what they are told.
     pub told: Arc<Mutex<Vec<String>>>,
     pub now: Moment,
@@ -74,6 +76,7 @@ impl Rig {
             default_pong: Pong::After(ms(0)),
             connection: Connection::new(settings),
             lists: Lists::default(),
+            directory: Directory::default(),
             told: Arc::default(),
             now: Moment {
                 steady: ms(0),
@@ -124,6 +127,14 @@ impl Rig {
         self.run();
     }
 
+    pub fn does_with_directory(
+        &mut self,
+        act: impl FnOnce(&mut Directory, &mut Connection, Moment),
+    ) {
+        act(&mut self.directory, &mut self.connection, self.now);
+        self.run();
+    }
+
     pub fn connect(&mut self) {
         self.does(Connection::connect);
     }
@@ -135,7 +146,12 @@ impl Rig {
     /// Does what the connection says.
     pub fn run(&mut self) {
         while let Some(effect) = self.connection.next_effect() {
-            let Some(effect) = self.lists.hear(self.now, &mut self.connection, effect) else {
+            let (now, connection) = (self.now, &mut self.connection);
+            let Some(effect) = self
+                .lists
+                .hear(now, connection, effect)
+                .and_then(|effect| self.directory.hear(now, connection, effect))
+            else {
                 continue;
             };
             match effect {
