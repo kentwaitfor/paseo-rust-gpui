@@ -31,9 +31,7 @@ pub struct Item<A> {
     pub(super) label: SharedString,
     pub(super) does: Does<A>,
     pub(super) description: Option<SharedString>,
-    pub(super) icon: Option<(Icon, Pixels)>,
-    /// Muted if there is none.
-    pub(super) icon_color: Option<Color>,
+    pub(super) front: Option<Front>,
     pub(super) mark: Mark,
     pub(super) shortcut: Option<Shortcut>,
     pub(super) hint: Option<SharedString>,
@@ -55,6 +53,14 @@ pub(super) enum Does<A> {
         has_dot: bool,
         on_hover: bool,
     },
+}
+
+/// What stands before the label.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Front {
+    /// Muted, if it has no color.
+    Icon(Icon, Pixels, Option<Color>),
+    Swatch(Option<Color>),
 }
 
 /// Whether an item is chosen, for one that can be.
@@ -108,8 +114,7 @@ impl<A> Item<A> {
             label,
             does,
             description: None,
-            icon: None,
-            icon_color: None,
+            front: None,
             mark: Mark::None,
             shortcut: None,
             hint: None,
@@ -131,16 +136,24 @@ impl<A> Item<A> {
         self.icon_of(icon, icon::MD)
     }
 
-    #[must_use]
-    pub const fn icon_color(mut self, color: Color) -> Self {
-        self.icon_color = Some(color);
-        self
-    }
-
     /// Paseo draws some of them smaller than others.
     #[must_use]
     pub const fn icon_of(mut self, icon: Icon, size: Pixels) -> Self {
-        self.icon = Some((icon, size));
+        self.front = Some(Front::Icon(icon, size, None));
+        self
+    }
+
+    /// An icon that has a color of its own.
+    #[must_use]
+    pub const fn colored_icon(mut self, icon: Icon, size: Pixels, color: Color) -> Self {
+        self.front = Some(Front::Icon(icon, size, Some(color)));
+        self
+    }
+
+    /// A disc in this color, or an empty one.
+    #[must_use]
+    pub const fn swatch(mut self, color: Option<Color>) -> Self {
+        self.front = Some(Front::Swatch(color));
         self
     }
 

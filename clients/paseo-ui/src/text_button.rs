@@ -3,6 +3,7 @@
 use gpui::prelude::*;
 use gpui::{App, FontWeight, Pixels, Role, SharedString, Window, div, px};
 
+use crate::color::Color;
 use crate::control::{Control, PALE, Ring};
 use crate::font::lines;
 use crate::form;
@@ -18,6 +19,12 @@ pub enum Look {
     Main,
     /// Everything else.
     Second,
+    /// What can't be undone.
+    Danger,
+    /// With a line around it.
+    Outlined,
+    /// Its text alone.
+    Bare,
 }
 
 /// Of what turns in a button without an icon.
@@ -29,6 +36,7 @@ pub struct TextButton {
     label: SharedString,
     icon: Option<Icon>,
     look: Look,
+    color: Option<Color>,
     is_disabled: bool,
     is_running: bool,
 }
@@ -40,6 +48,7 @@ impl TextButton {
             label: label.into(),
             icon: None,
             look,
+            color: None,
             is_disabled: false,
             is_running: false,
         }
@@ -48,6 +57,13 @@ impl TextButton {
     #[must_use]
     pub const fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Of the text and the icon, in place of the usual one.
+    #[must_use]
+    pub const fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
         self
     }
 
@@ -71,21 +87,33 @@ impl TextButton {
             label,
             icon,
             look,
+            color,
             is_disabled,
             is_running,
         } = self;
         let is_disabled = is_disabled || is_running;
         let theme = cx.theme();
+        let colors = &theme.colors;
         let (back, front) = match look {
-            Look::Main => (theme.colors.accent, theme.colors.accent_foreground),
-            Look::Second => (theme.colors.surface3, theme.colors.foreground),
+            Look::Main => (colors.accent, colors.accent_foreground),
+            Look::Second => (colors.surface3, colors.foreground),
+            Look::Danger => (colors.destructive, colors.destructive_foreground),
+            Look::Outlined => (Color::TRANSPARENT, colors.foreground),
+            Look::Bare => (Color::TRANSPARENT, colors.foreground_muted),
         };
+        let front = color.unwrap_or(front);
+        let hovered = (look == Look::Bare && !is_disabled).then_some(colors.foreground);
         // A browser fades the button as a whole. GPUI would fade the letters once more than what is behind them.
         let (back, front) = match is_disabled {
+            true if back == Color::TRANSPARENT => (back, front.over(theme.colors.surface0, PALE)),
             true => (back.alpha(PALE), front.over(theme.colors.surface0, PALE)),
             false => (back, front),
         };
         let size = theme.font_sizes.base;
+        let glyph = match look {
+            Look::Outlined | Look::Bare => icon::SM,
+            Look::Main | Look::Second | Look::Danger => icon::MD,
+        };
         let button = div()
             .named(name.clone())
             .role(Role::Button)
@@ -105,15 +133,24 @@ impl TextButton {
             .line_height(lines(window).0)
             .font_weight(FontWeight::MEDIUM)
             .text_color(front)
+            // The others have one that nobody sees.
+            .border_1()
+            .border_color(match look {
+                Look::Outlined => colors.border_accent,
+                _ => Color::TRANSPARENT,
+            })
+            .when_some(hovered, |button, color| {
+                button.hover(move |style| style.text_color(color))
+            })
             .when(!is_disabled, |button| {
                 button.active(|style| style.opacity(0.85))
             })
             .map(|button| match (is_running, icon) {
                 (true, icon) => {
-                    let size = icon.map_or(SPINNER, |_| icon::MD);
+                    let size = icon.map_or(SPINNER, |_| glyph);
                     button.child(spinner_of(Name::of(name.as_str(), "spinner"), size, front))
                 }
-                (false, Some(icon)) => button.child(icon.draw(icon::MD, sizing).text_color(front)),
+                (false, Some(icon)) => button.child(icon.draw(glyph, sizing).text_color(front)),
                 (false, None) => button,
             })
             .child(label);

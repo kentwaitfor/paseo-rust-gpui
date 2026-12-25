@@ -4,17 +4,33 @@
 //! [`Choices`] holds what a person chose and keeps it. [`SettingsScreen`] fills the window of a
 //! [`paseo_ui::shell::Shell`].
 
+mod about;
 mod appearance;
+mod chat;
 mod choices;
+mod confirm;
+mod heading;
 mod host;
+mod host_look;
+mod hosts;
 mod list;
 pub mod names;
+mod notifications;
 mod page;
-mod parts;
+mod preview;
+mod project_edit;
+mod project_form;
+mod projects;
 mod screen;
+mod script_form;
+mod select;
+mod sidebar;
 mod theme_tile;
+mod typed;
 
 pub use choices::Choices;
-pub use host::{Host, Machine, Reach};
+pub use host::{Host, Reach};
+pub use hosts::{Known, Problem, Speed, Way};
 pub use page::{AppPage, HostPage, Page};
-pub use screen::{Leave, SettingsScreen};
+pub use projects::{Project, ProjectStore, Projects};
+pub use screen::{HostChange, Leave, SettingsScreen};
