@@ -1,5 +1,7 @@
 //! Shows a terminal to a client: first its screen, then what its program writes.
 
+use std::collections::VecDeque;
+use std::pin::pin;
 use std::sync::Arc;
 
 use paseo_protocol::{
@@ -89,6 +91,8 @@ struct Stream {
     terminal: Id,
     restore: Restore,
     events: mpsc::UnboundedReceiver<Event>,
+    /// What came while the screen was on its way.
+    later: VecDeque<Event>,
     /// The client's screen has everything up to here.
     shown: Revision,
     gather: Gather,
@@ -111,18 +115,19 @@ pub fn show(
         terminal: seat.terminal,
         restore: Restore::new(asked, outbox.form.replays),
         events,
+        later: VecDeque::new(),
         shown: Revision::default(),
         gather: Gather::default(),
         since_screen: 0,
     };
     let outbox = outbox.clone();
     tokio::spawn(async move {
-        tokio::select! {
+        let error = tokio::select! {
             biased;
             _ = seat.left => return,
             () = outbox.gone() => return,
-            () = stream.run(&preamble) => {}
-        }
+            ended = stream.run(&preamble) => ended.err(),
+        };
         // The client can leave until here, and then it hears nothing.
         if !outbox.leave_terminal(stream.slot) {
             return;
@@ -132,7 +137,7 @@ pub fn show(
             payload: TerminalStreamExitPayload {
                 subscription_id: seat.subscription,
                 terminal_id: stream.terminal.to_string(),
-                error: None,
+                error,
             },
         };
         let message = SessionOutboundMessage::TerminalStreamExit(Box::new(message));
@@ -141,60 +146,140 @@ pub fn show(
 }
 
 impl Stream {
-    /// Returns when the terminal is gone.
-    async fn run(&mut self, preamble: &str) {
-        match self.restore.first {
-            First::Screen(history) => self.screen(history, &[]),
-            First::Nothing => self.add(preamble),
-        }
+    /// Returns when the terminal is gone, or why the client gets no more.
+    async fn run(&mut self, preamble: &str) -> Result<(), String> {
+        self.begin(preamble).await?;
         loop {
-            tokio::select! {
-                event = self.events.recv() => match event {
-                    Some(Event::Output(_, revision)) if revision <= self.shown => {}
-                    Some(Event::Output(text, _)) => self.add(&text),
-                    Some(Event::Ended) | None => break,
-                },
+            let event = tokio::select! {
+                event = next(&mut self.later, &mut self.events) => event,
                 () = self.gather.rested() => {
                     let output = self.gather.take(Instant::now());
-                    self.send(output);
+                    self.send(output).await?;
+                    continue;
                 }
+            };
+            match event {
+                Event::Output(_, revision) if revision <= self.shown => {}
+                Event::Output(text, _) => self.add(&text).await?,
+                Event::Again(preamble) => {
+                    self.flush();
+                    self.begin(&preamble).await?;
+                }
+                Event::Ended => break,
             }
         }
+        self.flush();
+        Ok(())
+    }
+
+    async fn begin(&mut self, preamble: &str) -> Result<(), String> {
+        match self.restore.first {
+            First::Screen(history) => self.screen(history, vec![]).await,
+            First::Nothing => self.add(preamble).await,
+        }
+    }
+
+    fn flush(&mut self) {
         if let Some(rest) = self.gather.take(Instant::now()) {
             self.outbox.terminal_frame(self.slot, Frame::Output(&rest));
         }
     }
 
-    fn add(&mut self, text: &str) {
+    async fn add(&mut self, text: &str) -> Result<(), String> {
         let output = self.gather.add(text.as_bytes(), Instant::now());
-        self.send(output);
+        self.send(output).await
     }
 
-    fn send(&mut self, output: Option<Vec<u8>>) {
-        let Some(output) = output else { return };
+    async fn send(&mut self, output: Option<Vec<u8>>) -> Result<(), String> {
+        let Some(output) = output else { return Ok(()) };
         self.since_screen += output.len();
         if self.since_screen > WORTH_A_SCREEN && self.outbox.waiting() > BEHIND {
-            self.screen(Some(self.restore.later), &output);
-        } else {
-            let output = Frame::Output(&output);
-            self.outbox.terminal_frame(self.slot, output);
+            return self.screen(Some(self.restore.later), output).await;
         }
+        let output = Frame::Output(&output);
+        self.outbox.terminal_frame(self.slot, output);
+        Ok(())
     }
 
     /// Sends the screen, which has the output of `instead_of` too.
-    fn screen(&mut self, history: Option<usize>, instead_of: &[u8]) {
-        let now = Instant::now();
-        // What follows waits a little, so that it does not come right behind the screen.
-        self.gather.rest(now);
-        let Some(cut) = self.daemon.terminals.cut(&self.terminal, history) else {
-            // The terminal has just ended. This goes out with the rest of the output.
-            self.gather.add(instead_of, now);
-            return;
-        };
-        self.replay(&cut.saved);
-        self.shown = cut.revision;
-        self.since_screen = 0;
-        self.gather.add(cut.saved.preamble.as_bytes(), now);
+    async fn screen(
+        &mut self,
+        mut history: Option<usize>,
+        instead_of: Vec<u8>,
+    ) -> Result<(), String> {
+        loop {
+            let daemon = Arc::clone(&self.daemon);
+            let terminal = self.terminal.clone();
+            let mut cut = pin!(daemon.terminals.cut(&terminal, history));
+            let cut = loop {
+                tokio::select! {
+                    biased;
+                    cut = &mut cut => break cut,
+                    event = self.events.recv() => {
+                        if self.keep(event.unwrap_or(Event::Ended))? {
+                            // Nothing follows, so only the screen is left.
+                            break cut.await;
+                        }
+                    }
+                }
+            };
+            // What follows waits a little, so that it does not come right behind the screen.
+            let now = Instant::now();
+            self.gather.rest(now);
+            let error = match cut {
+                Ok(Some(cut)) => {
+                    self.replay(&cut.saved);
+                    self.shown = cut.revision;
+                    self.since_screen = 0;
+                    self.gather.add(cut.saved.preamble.as_bytes(), now);
+                    return Ok(());
+                }
+                Ok(None) => {
+                    // The terminal has just ended. This goes out with the rest of the output.
+                    self.gather.add(&instead_of, now);
+                    return Ok(());
+                }
+                Err(error) => error,
+            };
+            tracing::warn!(%error, terminal = %self.terminal, "a client does not get the screen");
+            let is_over = |event: &Event| matches!(event, Event::Ended);
+            if !self.later.iter().any(is_over) {
+                // Old clients take the end of a stream for the end of the terminal, so theirs goes
+                // on. The worker says when the screen can be had again.
+                if self.outbox.form.old.is_none() {
+                    return Err(error.to_string());
+                }
+                while !self.later.iter().any(|one| matches!(one, Event::Again(_))) {
+                    let event = self.events.recv().await;
+                    if self.keep(event.unwrap_or(Event::Ended))? {
+                        break;
+                    }
+                }
+            }
+            if self.later.iter().any(is_over) {
+                self.gather.add(&instead_of, now);
+                return Ok(());
+            }
+            self.later.retain(|one| !matches!(one, Event::Again(_)));
+            history = match self.restore.first {
+                First::Screen(history) => history,
+                First::Nothing => return Ok(()),
+            };
+        }
+    }
+
+    /// Keeps something for after the screen. `true` if nothing follows.
+    fn keep(&mut self, event: Event) -> Result<bool, String> {
+        let is_over = matches!(event, Event::Ended);
+        self.later.push_back(event);
+        let output = self.later.iter().map(|event| match event {
+            Event::Output(text, _) => text.len(),
+            Event::Again(_) | Event::Ended => 0,
+        });
+        if output.sum::<usize>() > BEHIND {
+            return Err("Terminal replay live tail exceeded the buffer; attach again".into());
+        }
+        Ok(is_over)
     }
 
     fn replay(&self, saved: &Saved) {
@@ -211,6 +296,14 @@ impl Stream {
             send(Frame::ReplayData(piece));
         }
         send(Frame::ReplayEnd);
+    }
+}
+
+/// What was kept comes first.
+async fn next(later: &mut VecDeque<Event>, events: &mut mpsc::UnboundedReceiver<Event>) -> Event {
+    match later.pop_front() {
+        Some(event) => event,
+        None => events.recv().await.unwrap_or(Event::Ended),
     }
 }
 

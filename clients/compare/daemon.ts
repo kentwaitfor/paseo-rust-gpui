@@ -3,6 +3,8 @@
 //
 //   node daemon.ts [password]
 //
+// PASEO_CORS_ORIGINS names a page that may connect from a browser.
+//
 // Its providers "echo" and "patient" are stand-ins that say what they are told, so nobody's account is
 // used.
 
@@ -20,10 +22,11 @@ const patient = { extends: "acp", label: "Patient", command: [process.execPath, 
 await mkdir(path.join(home, ".paseo"));
 await writeFile(path.join(home, ".paseo/config.json"), JSON.stringify({ version: 1, agents: { providers: { echo, patient } } }));
 const password = process.argv[2];
+const origins = process.env.PASEO_CORS_ORIGINS;
 const daemon = await Daemon.start(originalDaemon(), {
   userHome: home,
   logFile: path.join(home, "daemon.log"),
-  env: password ? { PASEO_PASSWORD: password } : {},
+  env: { ...(password && { PASEO_PASSWORD: password }), ...(origins && { PASEO_CORS_ORIGINS: origins }) },
 });
 try {
   console.log(daemon.url);

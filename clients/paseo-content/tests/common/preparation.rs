@@ -3,7 +3,9 @@
 use std::ops::Range;
 
 use paseo_content::{
-    links::{Context, FileTarget, Finder, Link, classify, looks_like_file},
+    links::{
+        Context, FileTarget, Finder, Link, PicturePlace, classify, looks_like_file, picture_place,
+    },
     markdown::{
         Breaks, parse,
         prepare::{
@@ -42,6 +44,14 @@ pub fn run(case: &Value) -> Value {
         "html" => json!(normalize(text)),
         "find" => Places::new(text).ranges(&finder(options).find(text)),
         "classify" => classified(text, options),
+        "picture" => {
+            let option = |name: &str| options[name].as_str();
+            match picture_place(text, option("folder"), option("workspace")) {
+                None => Value::Null,
+                Some(PicturePlace::Address(address)) => json!(address),
+                Some(PicturePlace::File { folder, path }) => json!([folder, path]),
+            }
+        }
         "source" => source(text, options),
         "show" => {
             let prepared = prepared(text, options);

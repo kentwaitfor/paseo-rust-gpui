@@ -3,7 +3,9 @@
 pub mod agent_door;
 mod agent_making;
 mod agent_requests;
+mod archives;
 mod change_requests;
+mod config_requests;
 mod creations;
 mod describe;
 mod describe_agent;
@@ -17,6 +19,7 @@ mod handshake;
 mod import_requests;
 mod keeping_requests;
 mod label_requests;
+mod lanes;
 mod lists;
 mod naming;
 mod order;
@@ -28,10 +31,12 @@ mod provider_requests;
 mod provider_tools;
 mod queue_requests;
 mod receiving;
+mod recoveries;
 mod requests;
 mod rights;
 mod rows;
 mod screens;
+mod script_requests;
 mod server_info;
 mod sessions;
 pub mod settings;
@@ -47,6 +52,7 @@ mod wire;
 mod workspace_requests;
 
 use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -79,15 +85,21 @@ use crate::config::Settings;
 use crate::followers::Followers;
 use crate::icons::Icons;
 use crate::installations::Installations;
-use crate::lifecycle::{Stopping, begun};
+use crate::lifecycle::{Stopping, TerminalFate, begun};
 use crate::live_diffs::LiveDiffs;
 use crate::passwords::{Cut, Passwords};
+use crate::scripts::Scripts;
 use crate::terminals::Terminals;
 use crate::updates::Updates;
 use crate::workspaces::Directory;
+pub use config_requests::follow_projects;
 pub use creations::Creations;
 use creations::Makers;
 pub use downloads::Downloads;
+
+/// The turns of workspaces that are put away or brought back.
+pub type Lanes = lanes::Lanes<workspace_requests::Put>;
+
 pub use guard::Peer;
 pub use lists::Lists;
 pub use screens::Screens;
@@ -110,6 +122,8 @@ const LAST_CHANCE: Duration = Duration::from_secs(5);
 type MakeProviders = Box<dyn Fn(&Settings) -> anyhow::Result<Known> + Send + Sync>;
 
 pub struct Daemon {
+    /// The folder with everything that the daemon keeps.
+    pub home: PathBuf,
     pub identity: ServerIdentity,
     pub passwords: Passwords,
     /// The secrets of the agents that have an open conversation.
@@ -129,9 +143,11 @@ pub struct Daemon {
     pub diffs: Arc<LiveDiffs>,
     pub lists: Lists,
     pub terminals: Terminals,
+    pub scripts: Scripts,
     pub updates: Arc<Updates>,
     pub screens: Screens,
     pub downloads: Downloads,
+    pub lanes: Lanes,
     pub sessions: Sessions,
     /// The address that clients reach.
     pub listen: String,
@@ -144,6 +160,7 @@ impl Daemon {
         Makers {
             agents: &self.agents,
             workspaces: &self.workspaces,
+            scripts: &self.scripts,
         }
     }
 }
@@ -175,7 +192,7 @@ async fn open(
     upgrade: WebSocketUpgrade,
 ) -> Response {
     let stopping = daemon.stopping.follow();
-    if *stopping.borrow() {
+    if stopping.borrow().is_some() {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     // The password can change from here on.
@@ -218,7 +235,7 @@ async fn welcome(
     origin: Origin,
     password: Option<String>,
     cut: CutOff,
-    stopping: watch::Receiver<bool>,
+    stopping: watch::Receiver<Option<TerminalFate>>,
 ) -> Result<(), axum::Error> {
     let mut proof = (origin.peer == Peer::Owner).then_some(Proof::OwnerSocket);
     if let Some(password) = password.filter(|_| proof.is_none() && daemon.passwords.is_set()) {
@@ -313,7 +330,7 @@ async fn serve(
     origin: Origin,
     proof: Option<Proof>,
     mut cut: CutOff,
-    stopping: watch::Receiver<bool>,
+    stopping: watch::Receiver<Option<TerminalFate>>,
 ) -> Result<(), axum::Error> {
     let welcome = tokio::select! {
         goodbye = cut.comes(None) => Ok(Err(goodbye)),
@@ -423,7 +440,7 @@ async fn serve(
                 message = from.next() => {
                     let Some(message) = message else { return Ok(()) };
                     silence = Silence::default();
-                    if *stops.borrow() {
+                    if stops.borrow().is_some() {
                         continue;
                     }
                     let text = match incoming.take(message?).await {

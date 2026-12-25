@@ -630,10 +630,18 @@ mod tests {
 
     #[tokio::test]
     async fn a_named_port_is_shared() {
-        let free = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = free.local_addr().unwrap().port();
-        drop(free);
-        let one = Bridge::start(Some(port)).await.unwrap();
+        // Another test can take a free port before the bridge does.
+        let mut started = None;
+        for _ in 0..20 {
+            let free = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = free.local_addr().unwrap().port();
+            drop(free);
+            if let Ok(one) = Bridge::start(Some(port)).await {
+                started = Some((port, one));
+                break;
+            }
+        }
+        let (port, one) = started.unwrap();
         let two = Bridge::start(Some(port)).await.unwrap();
         assert!(Arc::ptr_eq(&one, &two));
     }

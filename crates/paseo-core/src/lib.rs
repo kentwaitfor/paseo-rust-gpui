@@ -10,6 +10,8 @@ pub mod git;
 pub mod icons;
 pub mod names;
 pub mod pictures;
+pub mod project_config;
+pub mod scripts;
 pub mod search;
 pub mod suggestions;
 pub mod timeline;

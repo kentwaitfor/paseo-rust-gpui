@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::agent_requests::{options, tool_policy, tool_servers};
 use super::outbox::Outbox;
 use super::server_info::status;
-use super::{Daemon, describe_agent};
+use super::{Daemon, describe_agent, recoveries};
 use crate::adapters::files::same_folder;
 use crate::agents::{AgentError, Resumption};
 use crate::workspaces::OpenError;
@@ -238,7 +238,8 @@ async fn make(
             };
             workspaces.create_beside(&cwd, wishes).await?
         } else {
-            workspaces.open_titled(&cwd, title).await?
+            let opened = workspaces.open_titled(&cwd, title).await?;
+            recoveries::with_agents(daemon, opened).await
         };
         entry.workspace.workspace_id
     };

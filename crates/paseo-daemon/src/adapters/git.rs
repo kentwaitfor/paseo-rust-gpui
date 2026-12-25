@@ -8,9 +8,12 @@ use paseo_core::workspaces::Checkout;
 mod branches;
 mod command;
 mod commits;
+mod committed;
 pub mod diffs;
 mod discarding;
 mod files;
+mod looks;
+mod making;
 mod merging;
 mod report;
 mod sending;
@@ -23,13 +26,15 @@ pub use branches::{
 pub use command::Failure;
 use command::run;
 pub use commits::commits;
+pub use committed::committed;
 pub use discarding::discard;
 pub use files::rename_file;
+pub use making::{Made, NotMade, made_worktrees, make, undo};
 pub use merging::{Merge, merge_from, merge_into};
 pub use report::{Report, Unreadable, report};
 pub use sending::{pull, send};
 pub use watching::{NotWatched, Told, Watched, watch};
-pub use worktrees::worktrees;
+pub use worktrees::{Place, worktrees};
 
 /// Runs a command that only reads. `None` if it fails.
 async fn git(folder: &str, args: &[&str]) -> Option<String> {

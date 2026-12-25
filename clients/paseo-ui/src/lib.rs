@@ -5,6 +5,7 @@
 
 pub mod button;
 pub mod color;
+pub mod content;
 pub mod control;
 pub mod device;
 pub mod floating;
@@ -15,6 +16,7 @@ pub mod layout;
 pub mod loader;
 pub mod names;
 pub mod pointer;
+pub mod scroller;
 pub mod shell;
 pub mod shortcut;
 mod sidebar;
@@ -22,6 +24,7 @@ mod slide;
 mod startup;
 pub mod storage;
 mod swipe;
+pub mod text_field;
 pub mod theme;
 mod welcome;
 pub mod window_buttons;
