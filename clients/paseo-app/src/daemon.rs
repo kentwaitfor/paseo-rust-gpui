@@ -17,6 +17,7 @@ use paseo_client::address::Address;
 use paseo_client::chat::Place;
 use paseo_client::connection::State;
 use paseo_client::directory::{self, ArchiveWish, Choice, Notice, WishNews};
+use paseo_client::files::folders::Found;
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, When};
@@ -33,8 +34,9 @@ use paseo_network::{
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, AgentRewindMode, ClearAgentAttentionMessage,
-    ClearAgentAttentionMessageAgentId, SessionInboundMessage, SessionOutboundMessage,
-    SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
+    ClearAgentAttentionMessageAgentId, ListCommandsResponsePayloadCommandsItem,
+    SessionInboundMessage, SessionOutboundMessage, SubscribeTerminalRequest, TerminalDefaultColors,
+    UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
     Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Page, Prompts,
@@ -473,6 +475,18 @@ impl Daemon for Shared {
     fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>> {
         let client = self.client.clone();
         Box::pin(async move { client.attach_files(files).await })
+    }
+
+    fn list_commands(&self, agent: &str) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move { client.list_commands(&agent).await })
+    }
+
+    fn search_files(&self, folder: &str, text: &str) -> Answer<Vec<Found>> {
+        // As many as Paseo asks for.
+        const MOST: u32 = 50;
+        let (folders, text) = (self.client.folders(folder), text.to_owned());
+        Box::pin(async move { folders.search(&text, MOST).await })
     }
 
     fn read_file(&self, file: ReadFile) -> Answer<Read> {

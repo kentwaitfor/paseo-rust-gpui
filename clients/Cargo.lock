@@ -4127,12 +4127,14 @@ dependencies = [
  "paseo-attachments",
  "paseo-attachments-view",
  "paseo-client",
+ "paseo-completion",
  "paseo-composer",
  "paseo-git-actions",
  "paseo-protocol",
  "paseo-references",
  "paseo-ui",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]
@@ -4242,6 +4244,7 @@ dependencies = [
  "paseo-chat",
  "paseo-chat-view",
  "paseo-client",
+ "paseo-completion",
  "paseo-composer",
  "paseo-composer-view",
  "paseo-protocol",
@@ -4252,6 +4255,7 @@ dependencies = [
  "paseo-workspaces-view",
  "serde",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]

@@ -8,6 +8,7 @@ use paseo_chat::find::Page;
 use paseo_chat::outline::Prompts;
 use paseo_client::chat::Place;
 use paseo_client::directory::{ArchiveWish, Choice, Notice};
+use paseo_client::files::folders::Found;
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::subagents::SubagentKey;
@@ -16,9 +17,9 @@ use paseo_client::{Failure, directory, terminals};
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentRewindMode,
-    QueuedProviderSwitch, SessionInboundMessage, SubscribeTerminalRequest,
-    SubscribeTerminalResponsePayload, TerminalDefaultColors, TerminalStreamExitPayload,
-    UploadedFileAttachment,
+    ListCommandsResponsePayloadCommandsItem, QueuedProviderSwitch, SessionInboundMessage,
+    SubscribeTerminalRequest, SubscribeTerminalResponsePayload, TerminalDefaultColors,
+    TerminalStreamExitPayload, UploadedFileAttachment,
 };
 use paseo_terminal::session::Abilities;
 use paseo_workspaces::adding;
@@ -164,6 +165,10 @@ pub trait Daemon: AddsProjects {
     fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()>;
     /// Asks which options an agent would have.
     fn options(&self, setup: Setup) -> Answer<Available>;
+    /// The commands that the provider of an agent knows.
+    fn list_commands(&self, agent: &str) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>>;
+    /// Files and folders in a folder that fit a text, best first.
+    fn search_files(&self, folder: &str, text: &str) -> Answer<Vec<Found>>;
     /// Keeps files on its machine, so that they can go with a message.
     fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>>;
     /// Gets a file from its machine.
