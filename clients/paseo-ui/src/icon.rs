@@ -79,6 +79,7 @@ pub enum Icon {
     /// Paseo's own: a folder with gaps in its line.
     NoProject,
     PanelLeft,
+    PanelRight,
     Paperclip,
     /// Paseo's own mark, whose lines keep their width.
     Paseo,
@@ -192,6 +193,7 @@ impl Icon {
             Self::Monitor => include_str!("../assets/icons/monitor.svg"),
             Self::NoProject => include_str!("../assets/no-project.svg"),
             Self::PanelLeft => include_str!("../assets/icons/panel-left.svg"),
+            Self::PanelRight => include_str!("../assets/icons/panel-right.svg"),
             Self::Paperclip => include_str!("../assets/icons/paperclip.svg"),
             Self::Paseo => include_str!("../assets/paseo.svg"),
             Self::Pause => include_str!("../assets/icons/pause.svg"),
