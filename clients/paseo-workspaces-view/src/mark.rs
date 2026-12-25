@@ -30,6 +30,8 @@ pub(crate) struct Backdrop {
     pub(crate) item: SharedString,
     pub(crate) is_selected: bool,
     is_tab: bool,
+    /// Whether it looks as if the mouse were on it.
+    is_lit: bool,
 }
 
 impl Backdrop {
@@ -38,14 +40,16 @@ impl Backdrop {
             item,
             is_selected,
             is_tab: false,
+            is_lit: false,
         }
     }
 
-    pub(crate) fn of_tab(item: SharedString, is_selected: bool) -> Self {
+    pub(crate) fn of_tab(item: SharedString, is_selected: bool, is_lit: bool) -> Self {
         Self {
             item,
             is_selected,
             is_tab: true,
+            is_lit,
         }
     }
 
@@ -61,6 +65,7 @@ impl Backdrop {
             ],
         };
         match (self.is_selected, self.is_tab) {
+            (false, _) if self.is_lit => [hovered, hovered, pressed],
             (false, _) => [plain, hovered, pressed],
             (true, false) => [pressed; 3],
             (true, true) => [colors.surface_selected; 3],

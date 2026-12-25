@@ -25,7 +25,7 @@ pub(crate) const FADE: Duration = Duration::from_millis(80);
 /// How opaque a disabled button is.
 pub(crate) const PALE: f32 = 0.5;
 /// How wide most tooltips can get.
-const MOST: Pixels = px(280.);
+pub const MOST: Pixels = px(280.);
 
 /// What a tooltip says and where.
 #[derive(Debug, Clone)]
@@ -76,6 +76,8 @@ impl Tooltip {
 pub struct Details {
     pub side: Side,
     pub delay: Duration,
+    /// How wide it can get.
+    pub most: Pixels,
     pub content: AnyElement,
 }
 
@@ -102,7 +104,9 @@ impl Hint {
     fn draw(self, name: Name, window: &Window, cx: &App) -> Stateful<Div> {
         match self {
             Self::Tooltip(tooltip) => tooltip.draw(name, window, cx),
-            Self::Details(details) => tooltip(name, MOST, cx.theme()).child(details.content),
+            Self::Details(details) => {
+                tooltip(name, details.most, cx.theme()).child(details.content)
+            }
         }
     }
 }
