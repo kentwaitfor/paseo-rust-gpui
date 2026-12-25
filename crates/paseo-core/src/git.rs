@@ -13,6 +13,7 @@ mod push;
 mod refs;
 mod stashes;
 mod status;
+pub mod wording;
 mod worktrees;
 
 pub use branches::{BadName, NewName, Search, Suggestion, plain_name};
