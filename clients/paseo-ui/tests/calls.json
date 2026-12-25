@@ -1,0 +1,40 @@
+{
+  "read-rust": {
+    "type": "read",
+    "filePath": "src/count.rs",
+    "content": "use std::collections::HashMap;\n\n/// Counts the words of a text, wherever they are.\npub fn count(text: &str) -> HashMap<&str, usize> {\n    let mut words = HashMap::new();\n\n    for word in text.split_whitespace() {\n        *words.entry(word).or_insert(0) += 1; // one more\n    }\n    words\n}\n\n#[test]\nfn counts() {\n\tlet found = count(\"one two two\");\n\tassert_eq!(found[\"two\"], 2);\t// a tab before this\n    let more = \"你好, 世界 🎉 and a line that is so long that nobody can see its end without going there first, even on a wide screen like this one is\";\n}\n",
+    "offset": 96
+  },
+  "read-plain": {
+    "type": "read",
+    "filePath": "settings.unknown",
+    "content": "[section]\nname = value\n\n\tindented = 1\na\ttab\tin\tthe middle\nlast line without an end"
+  },
+  "write-ts": {
+    "type": "write",
+    "filePath": "src/load.ts",
+    "content": "import { readFile } from \"node:fs/promises\";\n\nexport async function load(path: string): Promise<string[]> {\n  const text = await readFile(path, \"utf8\");\n\n  return text.split(/\\r?\\n/).filter((line) => line.length > 0);\n}\n"
+  },
+  "edit-diff": {
+    "type": "edit",
+    "filePath": "src/load.ts",
+    "unifiedDiff": "diff --git a/src/load.ts b/src/load.ts\nindex 1111111..2222222 100644\n--- a/src/load.ts\n+++ b/src/load.ts\n@@ -1,7 +1,8 @@\n import { readFile } from \"node:fs/promises\";\n \n-export async function load(path: string): Promise<string[]> {\n-  const text = await readFile(path, \"utf8\");\n+/** Reads all lines that are not empty. */\n+export async function load(path: string, limit = 100): Promise<string[]> {\n+  const text = await readFile(path, { encoding: \"utf8\" });\n\n\tconst tabbed = 1;\n@@ -20,3 +21,3 @@ export function save() {\n   return text.split(\"\\n\");\n-}\n\\ No newline at end of file\n+} // a very long line that goes on and on, so that the whole change has to be scrolled to the side before anybody sees it\n"
+  },
+  "edit-plain": {
+    "type": "edit",
+    "filePath": "notes.unknown",
+    "unifiedDiff": "diff --git a/src/load.ts b/src/load.ts\nindex 1111111..2222222 100644\n--- a/src/load.ts\n+++ b/src/load.ts\n@@ -1,7 +1,8 @@\n import { readFile } from \"node:fs/promises\";\n \n-export async function load(path: string): Promise<string[]> {\n-  const text = await readFile(path, \"utf8\");\n+/** Reads all lines that are not empty. */\n+export async function load(path: string, limit = 100): Promise<string[]> {\n+  const text = await readFile(path, { encoding: \"utf8\" });\n\n\tconst tabbed = 1;\n@@ -20,3 +21,3 @@ export function save() {\n   return text.split(\"\\n\");\n-}\n\\ No newline at end of file\n+} // a very long line that goes on and on, so that the whole change has to be scrolled to the side before anybody sees it\n"
+  },
+  "edit-text": {
+    "type": "edit",
+    "filePath": "src/greet.ts",
+    "oldString": "export function greet(name: string) {\n  const greeting = \"Hello, \" + name;\n\n  return greeting;\n}\n",
+    "newString": "export function greet(name: string, isLoud = false) {\n  const greeting = \"Hello there, \" + name + \"!\";\n\n  // Loud people like it loud.\n  return isLoud ? greeting.toUpperCase() : greeting;\n}\n"
+  },
+  "edit-text-plain": {
+    "type": "edit",
+    "filePath": "greet.unknown",
+    "oldString": "export function greet(name: string) {\n  const greeting = \"Hello, \" + name;\n\n  return greeting;\n}\n",
+    "newString": "export function greet(name: string, isLoud = false) {\n  const greeting = \"Hello there, \" + name + \"!\";\n\n  // Loud people like it loud.\n  return isLoud ? greeting.toUpperCase() : greeting;\n}\n"
+  }
+}

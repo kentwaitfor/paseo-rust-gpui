@@ -1,0 +1,157 @@
+[
+ {
+  "files": [],
+  "patch": "",
+  "repeated": 1,
+  "message": {
+   "length": 609,
+   "start": "Write a concise git commit message for the changes below.\n\nConcise, imperative mood, no trailing period.\n\nReturn JSON only with a single field 'message'.\n\nFiles changed: (unknown)\n\n(No diff available)\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"message\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72,\n      \"description\": \"Concise git commit message, imperative mood, no trailing period.\"\n    }\n  },\n  \"required\": [\n    \"message\"\n  ],\n  \"title\": \"CommitMessage\"\n}",
+   "end": "Write a concise git commit message for the changes below.\n\nConcise, imperative mood, no trailing period.\n\nReturn JSON only with a single field 'message'.\n\nFiles changed: (unknown)\n\n(No diff available)\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"message\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72,\n      \"description\": \"Concise git commit message, imperative mood, no trailing period.\"\n    }\n  },\n  \"required\": [\n    \"message\"\n  ],\n  \"title\": \"CommitMessage\"\n}"
+  },
+  "pullRequest": {
+   "length": 612,
+   "start": "Write a pull request title and body for the changes below.\n\nClear, descriptive title; body explaining what changed and why.\n\nReturn JSON only with fields 'title' and 'body'.\n\nFiles changed: (unknown)\n\n(No diff available)\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"title\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72\n    },\n    \"body\": {\n      \"type\": \"string\",\n      \"minLength\": 1\n    }\n  },\n  \"required\": [\n    \"title\",\n    \"body\"\n  ],\n  \"title\": \"PullRequest\"\n}",
+   "end": "Write a pull request title and body for the changes below.\n\nClear, descriptive title; body explaining what changed and why.\n\nReturn JSON only with fields 'title' and 'body'.\n\nFiles changed: (unknown)\n\n(No diff available)\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"title\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72\n    },\n    \"body\": {\n      \"type\": \"string\",\n      \"minLength\": 1\n    }\n  },\n  \"required\": [\n    \"title\",\n    \"body\"\n  ],\n  \"title\": \"PullRequest\"\n}"
+  }
+ },
+ {
+  "files": [
+   {
+    "path": "a b.txt",
+    "additions": 1,
+    "deletions": 2,
+    "isNew": false,
+    "isDeleted": false,
+    "status": "ok",
+    "hunks": []
+   },
+   {
+    "path": "new.rs",
+    "additions": 3,
+    "deletions": 0,
+    "isNew": true,
+    "isDeleted": false,
+    "status": "ok",
+    "hunks": []
+   },
+   {
+    "path": "gone",
+    "additions": 0,
+    "deletions": 4,
+    "isNew": false,
+    "isDeleted": true,
+    "status": "ok",
+    "hunks": []
+   },
+   {
+    "path": "p.png",
+    "additions": 0,
+    "deletions": 0,
+    "isNew": true,
+    "isDeleted": false,
+    "status": "binary",
+    "hunks": []
+   },
+   {
+    "path": "big",
+    "additions": 9,
+    "deletions": 9,
+    "isNew": false,
+    "isDeleted": false,
+    "status": "too_large",
+    "hunks": []
+   }
+  ],
+  "patch": "diff --git a/a b/a\n+x\n",
+  "repeated": 1,
+  "message": {
+   "length": 702,
+   "start": "Write a concise git commit message for the changes below.\n\nConcise, imperative mood, no trailing period.\n\nReturn JSON only with a single field 'message'.\n\nFiles changed:\nM\ta b.txt\t(+1 -2)\nA\tnew.rs\t(+3 -0)\nD\tgone\t(+0 -4)\nA\tp.png\t(+0 -0) [binary]\nM\tbig\t(+9 -9) [too_large]\n\ndiff --git a/a b/a\n+x\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"message\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72,\n      \"description\": \"Concise git commit message, imperative mood, no trailing period.\"\n    }\n  },\n  \"required\": [\n    \"message\"\n  ],\n  \"title\": \"CommitMessage\"",
+   "end": "ite a concise git commit message for the changes below.\n\nConcise, imperative mood, no trailing period.\n\nReturn JSON only with a single field 'message'.\n\nFiles changed:\nM\ta b.txt\t(+1 -2)\nA\tnew.rs\t(+3 -0)\nD\tgone\t(+0 -4)\nA\tp.png\t(+0 -0) [binary]\nM\tbig\t(+9 -9) [too_large]\n\ndiff --git a/a b/a\n+x\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"message\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72,\n      \"description\": \"Concise git commit message, imperative mood, no trailing period.\"\n    }\n  },\n  \"required\": [\n    \"message\"\n  ],\n  \"title\": \"CommitMessage\"\n}"
+  },
+  "pullRequest": {
+   "length": 705,
+   "start": "Write a pull request title and body for the changes below.\n\nClear, descriptive title; body explaining what changed and why.\n\nReturn JSON only with fields 'title' and 'body'.\n\nFiles changed:\nM\ta b.txt\t(+1 -2)\nA\tnew.rs\t(+3 -0)\nD\tgone\t(+0 -4)\nA\tp.png\t(+0 -0) [binary]\nM\tbig\t(+9 -9) [too_large]\n\ndiff --git a/a b/a\n+x\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"title\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72\n    },\n    \"body\": {\n      \"type\": \"string\",\n      \"minLength\": 1\n    }\n  },\n  \"required\": [\n    \"title\",\n    \"body\"\n  ],\n  \"title\": \"PullReque",
+   "end": " a pull request title and body for the changes below.\n\nClear, descriptive title; body explaining what changed and why.\n\nReturn JSON only with fields 'title' and 'body'.\n\nFiles changed:\nM\ta b.txt\t(+1 -2)\nA\tnew.rs\t(+3 -0)\nD\tgone\t(+0 -4)\nA\tp.png\t(+0 -0) [binary]\nM\tbig\t(+9 -9) [too_large]\n\ndiff --git a/a b/a\n+x\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"title\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72\n    },\n    \"body\": {\n      \"type\": \"string\",\n      \"minLength\": 1\n    }\n  },\n  \"required\": [\n    \"title\",\n    \"body\"\n  ],\n  \"title\": \"PullRequest\"\n}"
+  }
+ },
+ {
+  "files": [
+   {
+    "path": "a",
+    "additions": 1,
+    "deletions": 2,
+    "isNew": false,
+    "isDeleted": false,
+    "status": "ok",
+    "hunks": []
+   }
+  ],
+  "patch": "+one\n",
+  "repeated": 1,
+  "own": " Say it in French. ",
+  "everywhere": " Be nice.\n",
+  "message": {
+   "length": 666,
+   "start": "Write a concise git commit message for the changes below.\n\nSay it in French.\n\nAdditional host instructions (follow these too, unless the style above says otherwise):\nBe nice.\n\nReturn JSON only with a single field 'message'.\n\nFiles changed:\nM\ta\t(+1 -2)\n\n+one\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"message\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72,\n      \"description\": \"Concise git commit message, imperative mood, no trailing period.\"\n    }\n  },\n  \"required\": [\n    \"message\"\n  ],\n  \"title\": \"CommitMessage\"\n}",
+   "end": "Write a concise git commit message for the changes below.\n\nSay it in French.\n\nAdditional host instructions (follow these too, unless the style above says otherwise):\nBe nice.\n\nReturn JSON only with a single field 'message'.\n\nFiles changed:\nM\ta\t(+1 -2)\n\n+one\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"message\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72,\n      \"description\": \"Concise git commit message, imperative mood, no trailing period.\"\n    }\n  },\n  \"required\": [\n    \"message\"\n  ],\n  \"title\": \"CommitMessage\"\n}"
+  },
+  "pullRequest": {
+   "length": 651,
+   "start": "Write a pull request title and body for the changes below.\n\nSay it in French.\n\nAdditional host instructions (follow these too, unless the style above says otherwise):\nBe nice.\n\nReturn JSON only with fields 'title' and 'body'.\n\nFiles changed:\nM\ta\t(+1 -2)\n\n+one\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"title\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72\n    },\n    \"body\": {\n      \"type\": \"string\",\n      \"minLength\": 1\n    }\n  },\n  \"required\": [\n    \"title\",\n    \"body\"\n  ],\n  \"title\": \"PullRequest\"\n}",
+   "end": "Write a pull request title and body for the changes below.\n\nSay it in French.\n\nAdditional host instructions (follow these too, unless the style above says otherwise):\nBe nice.\n\nReturn JSON only with fields 'title' and 'body'.\n\nFiles changed:\nM\ta\t(+1 -2)\n\n+one\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"title\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72\n    },\n    \"body\": {\n      \"type\": \"string\",\n      \"minLength\": 1\n    }\n  },\n  \"required\": [\n    \"title\",\n    \"body\"\n  ],\n  \"title\": \"PullRequest\"\n}"
+  }
+ },
+ {
+  "files": [
+   {
+    "path": "a",
+    "additions": 1,
+    "deletions": 2,
+    "isNew": false,
+    "isDeleted": false,
+    "status": "ok",
+    "hunks": []
+   }
+  ],
+  "patch": "+one\n",
+  "repeated": 1,
+  "own": " ",
+  "everywhere": "Be nice.",
+  "message": {
+   "length": 631,
+   "start": "Write a concise git commit message for the changes below.\n\nConcise, imperative mood, no trailing period.\n\nAdditional instructions:\nBe nice.\n\nReturn JSON only with a single field 'message'.\n\nFiles changed:\nM\ta\t(+1 -2)\n\n+one\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"message\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72,\n      \"description\": \"Concise git commit message, imperative mood, no trailing period.\"\n    }\n  },\n  \"required\": [\n    \"message\"\n  ],\n  \"title\": \"CommitMessage\"\n}",
+   "end": "Write a concise git commit message for the changes below.\n\nConcise, imperative mood, no trailing period.\n\nAdditional instructions:\nBe nice.\n\nReturn JSON only with a single field 'message'.\n\nFiles changed:\nM\ta\t(+1 -2)\n\n+one\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"message\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72,\n      \"description\": \"Concise git commit message, imperative mood, no trailing period.\"\n    }\n  },\n  \"required\": [\n    \"message\"\n  ],\n  \"title\": \"CommitMessage\"\n}"
+  },
+  "pullRequest": {
+   "length": 634,
+   "start": "Write a pull request title and body for the changes below.\n\nClear, descriptive title; body explaining what changed and why.\n\nAdditional instructions:\nBe nice.\n\nReturn JSON only with fields 'title' and 'body'.\n\nFiles changed:\nM\ta\t(+1 -2)\n\n+one\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"title\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72\n    },\n    \"body\": {\n      \"type\": \"string\",\n      \"minLength\": 1\n    }\n  },\n  \"required\": [\n    \"title\",\n    \"body\"\n  ],\n  \"title\": \"PullRequest\"\n}",
+   "end": "Write a pull request title and body for the changes below.\n\nClear, descriptive title; body explaining what changed and why.\n\nAdditional instructions:\nBe nice.\n\nReturn JSON only with fields 'title' and 'body'.\n\nFiles changed:\nM\ta\t(+1 -2)\n\n+one\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"title\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72\n    },\n    \"body\": {\n      \"type\": \"string\",\n      \"minLength\": 1\n    }\n  },\n  \"required\": [\n    \"title\",\n    \"body\"\n  ],\n  \"title\": \"PullRequest\"\n}"
+  }
+ },
+ {
+  "files": [
+   {
+    "path": "a",
+    "additions": 1,
+    "deletions": 2,
+    "isNew": false,
+    "isDeleted": false,
+    "status": "ok",
+    "hunks": []
+   }
+  ],
+  "patch": "+é🙂\n",
+  "repeated": 50000,
+  "message": {
+   "length": 120630,
+   "start": "Write a concise git commit message for the changes below.\n\nConcise, imperative mood, no trailing period.\n\nReturn JSON only with a single field 'message'.\n\nFiles changed:\nM\ta\t(+1 -2)\n\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é",
+   "end": "🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n\n\n... (diff truncated to 120000 chars)\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"message\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72,\n      \"description\": \"Concise git commit message, imperative mood, no trailing period.\"\n    }\n  },\n  \"required\": [\n    \"message\"\n  ],\n  \"title\": \"CommitMessage\"\n}"
+  },
+  "pullRequest": {
+   "length": 200633,
+   "start": "Write a pull request title and body for the changes below.\n\nClear, descriptive title; body explaining what changed and why.\n\nReturn JSON only with fields 'title' and 'body'.\n\nFiles changed:\nM\ta\t(+1 -2)\n\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é",
+   "end": "+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n+é🙂\n\n\n... (diff truncated to 200000 chars)\n\nYou must respond with JSON only that matches this JSON Schema:\n{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \"type\": \"object\",\n  \"properties\": {\n    \"title\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 72\n    },\n    \"body\": {\n      \"type\": \"string\",\n      \"minLength\": 1\n    }\n  },\n  \"required\": [\n    \"title\",\n    \"body\"\n  ],\n  \"title\": \"PullRequest\"\n}"
+  }
+ }
+]

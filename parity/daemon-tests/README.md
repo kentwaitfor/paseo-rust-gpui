@@ -5,7 +5,8 @@ Here the daemon is a separate program, so the same test can check the original a
 
 The tests are the ones with daemon phase 1 and `adapter` or `rewrite` in [the scope list](../../docs/scope/README.md).
 All of them are here. Those of later phases are added with what they check. `tests/agent/agent-tools.e2e.test.ts` has
-the parts about the tools that agents use on other agents.
+the parts about the tools that agents use on other agents. `tests/cli` has tests of Paseo's command line program. The
+published program runs there. Only `paseo daemon start` is replaced, because it can start no daemon but the original.
 
 ## Run
 
@@ -55,6 +56,10 @@ that stay in its own folders.
 A test steers that stand-in with `daemon.codex`, from `support/codex-stand-in.ts`: it can hold a request, let one fail,
 write a message bit by bit, start a turn of its own, stay open when it should end, and see what the daemon asked. `daemon.claudeSessions()` lists the `claude` programs that were
 started for agents.
+
+With `gh`, the daemon finds `stand-ins/gh.ts` in the place of GitHub's program. A test writes down its answers with
+`daemon.gh`, from `support/gh-stand-in.ts`. Without that option there is no `gh`, and your own is hidden like the
+providers' programs, with `glab` and `tea`.
 
 `npm test` copies the `codex` program into the folder of the run. If you have none, the tests in
 `tests/agent/providers/codex-app-server-agent.local.e2e.test.ts` are skipped on both daemons.

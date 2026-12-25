@@ -55,34 +55,17 @@ packages/server/src/server/client-activity.e2e.test.ts	pushes when web is stale 
 packages/server/src/server/client-activity.e2e.test.ts	pushes error attention when clients are stale and filters per registered token preferences while preserving sidebar attention state	3	Push messages to phones
 packages/server/src/server/connected-clients.e2e.test.ts	reports outbound host scopes/version on A and flat servesHostLink + via sessions on B	7	Connected hosts
 packages/server/src/server/creation/creation.e2e.test.ts	combined worktree and agent creation owns setup on the workspace and replays one identity	3	Worktrees
-packages/server/src/server/creation/creation.e2e.test.ts	automatic workspace naming uses the draft model before any agent has focus (workspace.create, worktree)	3	Worktrees
 packages/server/src/server/creation/creation.e2e.test.ts	automatic workspace naming uses the draft model before any agent has focus (agent.create, worktree)	3	Worktrees
-packages/server/src/server/creation/creation.e2e.test.ts	directory creation rejects oversized image attachments before provisioning resources	3	Worktrees
-packages/server/src/server/creation/creation.e2e.test.ts	worktree creation rejects oversized image attachments before provisioning resources	3	Worktrees
-packages/server/src/server/creation/creation.e2e.test.ts	agent.create.request creation rejects oversized image attachments before provisioning resources	3	Worktrees
 packages/server/src/server/creation/creation.e2e.test.ts	Hub-shaped keyed agent worktree creation uses workspace setup and preserves resource identity	3	Worktrees
 packages/server/src/server/creation/creation.e2e.test.ts	legacy keyed creation preserves checkout error codes	3	Worktrees
-packages/server/src/server/creation/creation.e2e.test.ts	create_agent_request creation rejects oversized image attachments before provisioning resources	3	Worktrees
-packages/server/src/server/daemon-client.e2e.test.ts	supports git and file operations	3	Git status and file downloads
 packages/server/src/server/daemon-client.e2e.test.ts	handles session actions	7	Voice
 packages/server/src/server/daemon-client.e2e.test.ts	DaemonClient delivers uploaded image attachments to plugin providers without leaking uploadedImage metadata	7	Third-party plugins
 packages/server/src/server/daemon-e2e/agent-rpc-durability.e2e.test.ts	MCP discovery enforces compact output, cross-workspace search, inspect_workspace, and >200 remote parity	7	Connected hosts and the daemon's tools for agents
-packages/server/src/server/daemon-e2e/daemon-restart-resume.e2e.test.ts	durable finish subscriptions recover a running child after restart (abrupt=false)	2	The daemon's tools for agents
-packages/server/src/server/daemon-e2e/daemon-restart-resume.e2e.test.ts	durable finish subscriptions recover a running child after restart (abrupt=true)	2	The daemon's tools for agents
-packages/server/src/server/daemon-e2e/daemon-restart-resume.e2e.test.ts	a queued agent message survives a restart and runs before its finish notice (abrupt=false)	2	The daemon's tools for agents
-packages/server/src/server/daemon-e2e/daemon-restart-resume.e2e.test.ts	a queued agent message survives a restart and runs before its finish notice (abrupt=true)	2	The daemon's tools for agents
-packages/server/src/server/daemon-e2e/daemon-restart-resume.e2e.test.ts	Stop holds the queue and its finish notice across a restart until the next prompt	2	The daemon's tools for agents
 packages/server/src/server/daemon-e2e/frame-compression.e2e.test.ts	measures real wire bytes and latency over local E2EE relay (ProtectedChannel Noise_NK) on Paseo-shaped workloads	3	The relay
 packages/server/src/server/daemon-e2e/frame-compression.e2e.test.ts	compresses large timeline and file reads across a routed host channel with Web Streams codec	7	Connected hosts
-packages/server/src/server/owned-subscriptions.e2e.test.ts	provider child changes require explicit event ownership and leave an idle peer quiet	2	Subagents
-packages/server/src/server/owned-subscriptions.e2e.test.ts	same-workspace terminal directory observers do not share a teardown slot	3	Terminals
-packages/server/src/server/owned-subscriptions.e2e.test.ts	terminal output has separate server IDs and binary slots, including in a shared session (chunked=false)	3	Terminals
-packages/server/src/server/owned-subscriptions.e2e.test.ts	terminal output has separate server IDs and binary slots, including in a shared session (chunked=true)	3	Terminals
-packages/server/src/server/owned-subscriptions.e2e.test.ts	checkout diff reads are snapshots and identical observers release independently	3	Git diffs
 packages/server/src/server/owned-subscriptions.e2e.test.ts	browser capability advertisement is passive and explicit hosts own command delivery	7	The in-app browser
 packages/server/src/server/owned-subscriptions.e2e.test.ts	dictation failure belongs only to its requesting source and releases speech demand	7	Voice
 packages/server/src/server/owned-subscriptions.e2e.test.ts	Hub bootstrap sends its server ID before the producer's synchronous snapshot	7	Hub
-packages/server/src/server/selective-timeline-delivery.e2e.test.ts	a rewind reaches each client in the shape it can apply	2	Rewinding an agent
 packages/server/src/server/selective-timeline-delivery.e2e.test.ts	blocked setup remains readable on mixed-capability sockets sharing a session	3	Setup of workspaces from pull requests
 packages/server/src/server/selective-timeline-delivery.e2e.test.ts	plugin timeline items are sent only to clients that advertise support	7	Third-party plugins
 packages/server/src/server/selective-timeline-delivery.e2e.test.ts	plugin items are gated in provider child streams, child fetches, and rewind replay	7	Third-party plugins

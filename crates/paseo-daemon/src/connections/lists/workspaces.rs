@@ -14,6 +14,7 @@ use crate::connections::agent_requests::ListError;
 use crate::connections::describe::Standings;
 use crate::connections::outbox::Outbox;
 use crate::connections::{Daemon, describe, requests, subscription_id};
+use crate::scripts::Configured;
 use crate::workspaces::Filter;
 
 impl Lists {
@@ -24,6 +25,11 @@ impl Lists {
         id: &str,
         standings: &Standings,
     ) -> (Option<Workspace>, i64) {
+        // Nobody has to wait for the disk.
+        let configured = match daemon.workspaces.find(id).await {
+            Some(entry) if entry.active => daemon.scripts.read([&*entry.workspace.cwd]).await,
+            _ => Configured::default(),
+        };
         let mut workspaces = self.workspaces.lock().await;
         let entry = daemon.workspaces.find(id).await;
         let Some(entry) = entry.filter(|entry| entry.active) else {
@@ -32,7 +38,9 @@ impl Lists {
         };
         let agents = daemon.agents.all(true).await;
         let terminals = daemon.terminals.all();
-        let workspace = describe::listed(entry, &agents, &terminals, standings);
+        let scripts = daemon.scripts.shown(&configured, &entry.workspace);
+        let hosts = &daemon.code_hosts;
+        let workspace = describe::listed(entry, scripts, &agents, &terminals, standings, hosts);
         let seq = workspaces.set(id, workspace.clone());
         (Some(workspace), number(seq))
     }
@@ -87,6 +95,9 @@ async fn workspaces(
         let need = "Sequenced workspace directory reads do not support filters.";
         return Err(ListError::Invalid(need));
     }
+    let folders = daemon.workspaces.places().await.folders();
+    let configured = daemon.scripts.read(folders.iter().map(String::as_str));
+    let configured = configured.await;
     let lists = &daemon.lists;
     let mut tracked = lists.workspaces.lock().await;
     let everything = Filter {
@@ -102,7 +113,9 @@ async fn workspaces(
     let mut all = vec![];
     for entry in found {
         let fits = filter.fits(&entry);
-        let workspace = describe::listed(entry, &agents, &terminals, standings);
+        let scripts = daemon.scripts.shown(&configured, &entry.workspace);
+        let hosts = &daemon.code_hosts;
+        let workspace = describe::listed(entry, scripts, &agents, &terminals, standings, hosts);
         if fits {
             told.insert(workspace.id.clone(), workspace.clone());
         }

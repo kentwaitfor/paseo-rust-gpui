@@ -11,6 +11,7 @@ use paseo_protocol::{
 use paseo_terminals::{Activity, Attention, Working};
 
 use crate::connections::Daemon;
+use crate::connections::agent_requests::ListError;
 use crate::connections::outbox::{Outbox, TerminalFilter, WantedTerminals};
 use crate::terminals::Shown;
 
@@ -18,13 +19,16 @@ pub async fn answer(
     daemon: &Daemon,
     request: SubscribeTerminalsRequest,
     outbox: &Outbox,
-) -> SessionOutboundMessage {
+) -> Result<SessionOutboundMessage, ListError> {
+    if let Some(newer) = daemon.terminals.newer() {
+        return Err(newer.clone().into());
+    }
     let filter = TerminalFilter {
         cwd: request.cwd,
         workspace: request.workspace_id,
     };
     let wanted = outbox.follow_terminals(filter);
-    terminals_changed(daemon, wanted, request.request_id, outbox).await
+    Ok(terminals_changed(daemon, wanted, request.request_id, outbox).await)
 }
 
 /// The list as it is now. `request_id` is only for the first one.
@@ -42,7 +46,7 @@ pub async fn terminals_changed(
     } = wanted;
     let item = |shown: Shown| TerminalsChangedPayloadTerminalsItem {
         created_at: Some(Some(time(shown.opened.created))),
-        is_script: Some(false),
+        is_script: Some(is_script(daemon, &shown)),
         id: shown.opened.id.to_string(),
         name: shown.opened.name,
         // The client knows the folder that it asked for.
@@ -79,7 +83,7 @@ pub async fn once(daemon: &Daemon, request: ListTerminalsRequest) -> SessionOutb
     };
     let item = |shown: Shown| ListTerminalsResponsePayloadTerminalsItem {
         created_at: Some(Some(time(shown.opened.created))),
-        is_script: Some(false),
+        is_script: Some(is_script(daemon, &shown)),
         id: shown.opened.id.to_string(),
         name: shown.opened.name,
         cwd: Some(shown.opened.cwd),
@@ -113,6 +117,11 @@ async fn list(daemon: &Daemon, filter: &TerminalFilter) -> Vec<Shown> {
         found.retain(|one| one.opened.workspace == *workspace);
     }
     found
+}
+
+fn is_script(daemon: &Daemon, one: &Shown) -> bool {
+    let of_scripts = &daemon.scripts;
+    of_scripts.has_terminal(&one.opened.workspace, &one.opened.id)
 }
 
 fn time(time: SystemTime) -> String {

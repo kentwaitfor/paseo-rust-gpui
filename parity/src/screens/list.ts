@@ -1,5 +1,7 @@
 import type { Page } from "playwright";
-import type { Seeded } from "./seed.ts";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { World } from "../world.ts";
+import { type Seeded, seedApproval } from "./seed.ts";
 
 export interface Screen {
   name: string;
@@ -7,6 +9,8 @@ export interface Screen {
   needs: "empty" | "seeded";
   /** A first run shows the welcome steps. Every other screen starts after them. */
   firstRun?: boolean;
+  /** Adds what only this screen and those after it have on the daemon. */
+  prepare?(world: World, client: DaemonClient, seeded: Seeded): Promise<void>;
   path(seeded: Seeded): string;
   /** Playwright selector of something that shows the screen has arrived. */
   ready: string;
@@ -147,4 +151,13 @@ export const screens: Screen[] = [
   },
   ...["general", "appearance", "shortcuts", "about"].map(settings),
   ...["providers", "terminals", "daemon"].map(hostSettings),
+  {
+    // The last one, because its agent is in the lists of all screens after it.
+    name: "agent-approval",
+    needs: "seeded",
+    prepare: seedApproval,
+    path: agent("approvalAgentId"),
+    ready: id("permission-request-question"),
+    agent: "approvalAgentId",
+  },
 ];
