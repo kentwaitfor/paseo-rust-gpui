@@ -95,7 +95,7 @@ impl Socket for NativeSocket {
 }
 
 #[derive(Debug, thiserror::Error)]
-enum Failure {
+pub(crate) enum Failure {
     #[error(transparent)]
     Network(#[from] std::io::Error),
     #[error(transparent)]
@@ -138,7 +138,7 @@ fn request(address: &Address, password: Option<&Password>) -> Result<Request, Er
     Ok(request)
 }
 
-trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
+pub(crate) trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<S: AsyncRead + AsyncWrite + Send + Unpin> Stream for S {}
 
 type WebSocket = WebSocketStream<Box<dyn Stream>>;
@@ -172,21 +172,29 @@ async fn connect(request: Request) -> Result<WebSocket, Failure> {
     let is_secure = request.uri().scheme_str() == Some("wss");
     let port = request.uri().port_u16();
     let port = port.unwrap_or(if is_secure { 443 } else { 80 });
-
-    let stream = TcpStream::connect((host.as_str(), port)).await?;
-    stream.set_nodelay(true)?;
-    let stream: Box<dyn Stream> = if is_secure {
-        let config = Arc::new(ClientConfig::with_platform_verifier()?);
-        let name = ServerName::try_from(host)?;
-        Box::new(TlsConnector::from(config).connect(name, stream).await?)
-    } else {
-        Box::new(stream)
-    };
+    let stream = reach(host, port, is_secure).await?;
     let limits = WebSocketConfig::default()
         .max_message_size(Some(LARGEST))
         .max_frame_size(Some(LARGEST));
     let (socket, _) = client_async_with_config(request, stream, Some(limits)).await?;
     Ok(socket)
+}
+
+/// Connects to another computer. `host` has no brackets around it.
+pub(crate) async fn reach(
+    host: String,
+    port: u16,
+    is_secure: bool,
+) -> Result<Box<dyn Stream>, Failure> {
+    let stream = TcpStream::connect((host.as_str(), port)).await?;
+    stream.set_nodelay(true)?;
+    Ok(if is_secure {
+        let config = Arc::new(ClientConfig::with_platform_verifier()?);
+        let name = ServerName::try_from(host)?;
+        Box::new(TlsConnector::from(config).connect(name, stream).await?)
+    } else {
+        Box::new(stream)
+    })
 }
 
 /// Ends once it said goodbye, or cannot send any more. Then reading tells what happened.
