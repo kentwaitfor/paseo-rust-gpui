@@ -14,7 +14,8 @@ mod terminal;
 mod terminals;
 mod waiting;
 
-pub use daemon::{Answer, Daemon, FromTerminal, Hear, Told, Withdrawn};
+pub use daemon::{Answer, Daemon, Delivery, FromTerminal, Hear, Switched, Told, Withdrawn};
 pub use last::last_host;
+pub use paseo_composer::{Available, Setup};
 pub use screens::Screens;
 pub use terminals::{CloseTab, NewTerminal, init};
