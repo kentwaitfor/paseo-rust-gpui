@@ -1,5 +1,7 @@
 //! The names of what is drawn here. They are Paseo's test IDs.
 
+use std::fmt::Display;
+
 use paseo_ui::names::Name;
 use paseo_workspaces::{GroupKey, ProjectKey, State, Subject, WorkspaceKey};
 
@@ -69,6 +71,17 @@ pub const NEW_TERMINAL: Name = Name::new("workspace-new-tab-menu-terminal");
 
 pub fn terminal_profile(id: &str) -> Name {
     Name::of("workspace-new-tab-menu-terminal-profile", id)
+}
+
+/// What a new tab shows, and the list in it.
+pub const NEW_TAB_PAGE: Name = Name::new("workspace-new-tab-panel");
+pub const NEW_TAB_LIST: Name = Name::new("workspace-new-tab-launchers");
+/// Not in Paseo, where it has no name.
+pub(crate) const NEW_TAB_SCROLL: Name = Name::new("workspace-new-tab-scroll");
+
+/// One of its rows, such as `terminal`.
+pub fn new_tab_row(id: impl Display) -> Name {
+    Name::of("workspace-new-tab", id)
 }
 
 /// The cross on it.

@@ -10,6 +10,7 @@ mod header;
 mod mark;
 mod meta;
 pub mod names;
+mod new_tab;
 mod row;
 mod scripts;
 mod section;
@@ -18,6 +19,7 @@ mod tabs;
 mod view;
 
 pub use header::{HeaderEvent, HeaderView};
+pub use new_tab::NewTabView;
 pub use scripts::{Scripts, ScriptsEvent, ScriptsView};
 pub use tabs::{NewTab, NewTabs, TabsEvent, TabsView, TerminalProfile};
 pub use view::{ListEvent, ListView};

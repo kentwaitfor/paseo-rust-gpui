@@ -48,7 +48,7 @@ const SPARE: f32 = 4.;
 const DELAY: Duration = Duration::from_millis(400);
 /// Of what a tab tells while a mouse rests on it.
 const DETAILS: Pixels = px(720.);
-const NEW_TERMINAL: Shortcut = Shortcut::control("⇧`", "Shift+`");
+pub(crate) const NEW_TERMINAL: Shortcut = Shortcut::control("⇧`", "Shift+`");
 
 /// What the user wants.
 #[derive(Debug, Clone, PartialEq, Eq)]

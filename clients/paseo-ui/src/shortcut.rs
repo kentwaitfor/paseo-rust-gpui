@@ -76,7 +76,8 @@ impl Shortcut {
         }
     }
 
-    pub(crate) fn badge(self, keyboard: Keyboard, line: Pixels, theme: &Theme) -> Div {
+    /// As it stands at the end of a row.
+    pub fn badge(self, keyboard: Keyboard, line: Pixels, theme: &Theme) -> Div {
         div()
             .px_1()
             .py(px(2.))
