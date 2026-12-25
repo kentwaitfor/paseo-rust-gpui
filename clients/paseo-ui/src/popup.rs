@@ -114,6 +114,36 @@ pub(crate) fn is_compact(window: &Window) -> bool {
     Viewport::new(area.width.into(), area.height.into()).is_compact()
 }
 
+/// Goes to what is next inside, and never leaves it.
+pub(crate) fn focus_beside(
+    inside: &FocusHandle,
+    backwards: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let start = window.focused(cx);
+    let mut first = None;
+    loop {
+        if backwards {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        let here = window.focused(cx);
+        if here != start && inside.contains_focused(window, cx) {
+            return;
+        }
+        // Nothing else is there.
+        if here == start || here == first {
+            break;
+        }
+        first = first.or(here);
+    }
+    if let Some(start) = start {
+        window.focus(&start, cx);
+    }
+}
+
 /// Covers the rest of the window. A press on it does nothing else than what `close` does.
 pub(crate) fn backdrop(
     name: Name,
