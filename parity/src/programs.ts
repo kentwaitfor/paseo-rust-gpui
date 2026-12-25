@@ -18,10 +18,10 @@ const HIDDEN_PROGRAMS = new Set([...PROVIDER_PROGRAMS, ...CODE_HOST_PROGRAMS]);
 /** Where people install programs. A login shell can add these folders to a PATH that does not have them. */
 const USUAL_FOLDERS = [path.join(os.homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
 
-/** The files of all providers' programs on this machine, also where links to them lead. */
-export function installedProviders(searchPath: string): string[] {
+/** The files of all hidden programs on this machine, also where links to them lead. */
+export function hiddenPrograms(searchPath: string): string[] {
   const folders = [...searchPath.split(path.delimiter).filter((folder) => folder !== ""), ...USUAL_FOLDERS];
-  const places = folders.flatMap((folder) => [...PROVIDER_PROGRAMS].map((name) => path.resolve(folder, name)));
+  const places = folders.flatMap((folder) => [...HIDDEN_PROGRAMS].map((name) => path.resolve(folder, name)));
   const found = places.filter((place) => existsSync(place));
   return [...new Set(found.flatMap((place) => [place, realpathSync(place)]))];
 }

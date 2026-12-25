@@ -5,16 +5,16 @@
 // to the home folder of the user, nor read the settings of Paseo, Claude and Codex there. So its
 // test folders must be somewhere else, such as in the system's folder for temporary files.
 //
-// It also cannot start an AI provider's program that is installed on this machine, not even from a login shell, which
-// has a PATH of its own.
+// It also cannot start a program of an AI provider or for a code host that is installed on this machine, not even from a login
+// shell, which has a PATH of its own.
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import path from "node:path";
-import { installedProviders } from "../src/programs.ts";
+import { hiddenPrograms } from "../src/programs.ts";
 
 const home = homedir();
 const at = (...parts) => JSON.stringify(path.join(home, ...parts));
-const installed = installedProviders(process.env.PATH ?? "").map((program) => `(literal ${JSON.stringify(program)})`);
+const installed = hiddenPrograms(process.env.PATH ?? "").map((program) => `(literal ${JSON.stringify(program)})`);
 const rules = `(version 1)
 (allow default)
 (deny network-outbound (remote tcp "*:*"))
