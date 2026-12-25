@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, App, BoxShadow, Role, SharedString, Toggled, Window, div, ease_in_out,
-    point, px,
+    Animation, AnimationExt, App, BoxShadow, Pixels, Role, SharedString, Toggled, Window, div,
+    ease_in_out, point, px,
 };
 
 use crate::color::Color;
@@ -38,6 +38,41 @@ pub fn switch(
     is_on: bool,
     turn: Option<Press>,
     sizing: Sizing,
+    window: &mut Window,
+    cx: &mut App,
+) -> Control {
+    draw(
+        (name, label.into()),
+        (is_on, turn),
+        (sizing, form::height(sizing)),
+        window,
+        cx,
+    )
+}
+
+/// A [`switch`] for a [`nested_row`](crate::card::nested_row). It is as small on a phone.
+pub fn small_switch(
+    name: Name,
+    label: impl Into<SharedString>,
+    is_on: bool,
+    turn: Option<Press>,
+    sizing: Sizing,
+    window: &mut Window,
+    cx: &mut App,
+) -> Control {
+    let pressed = match sizing {
+        Sizing::Pointer => px(28.),
+        Sizing::Touch => px(32.),
+    };
+    let size = (Sizing::Pointer, pressed);
+    draw((name, label.into()), (is_on, turn), size, window, cx)
+}
+
+/// `pressed` is how high it takes presses.
+fn draw(
+    (name, label): (Name, SharedString),
+    (is_on, turn): (bool, Option<Press>),
+    (sizing, pressed): (Sizing, Pixels),
     window: &mut Window,
     cx: &mut App,
 ) -> Control {
@@ -87,13 +122,13 @@ pub fn switch(
             .into_any_element()
     };
     // It takes presses as high as every other control, and the row around it does not see that.
-    let taller = (f32::from(form::height(sizing)) - height) / 2.;
+    let taller = (f32::from(pressed) - height) / 2.;
     let button = div()
         .named(name.clone())
         .role(Role::Switch)
-        .aria_label(label.into())
+        .aria_label(label)
         .aria_toggled(if is_on { Toggled::True } else { Toggled::False })
-        .h(form::height(sizing))
+        .h(pressed)
         .my(px(-taller))
         .flex()
         .items_center()

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { GhStandIn } from "./gh-stand-in.ts";
+import type { HostProgramStandIn } from "./host-program-stand-in.ts";
 
 export interface GitHubRepository {
   fullName: string;
@@ -13,7 +13,7 @@ export interface GitHubRepository {
 }
 
 /** Makes it `origin` of a clone. It can get one pull request, for `branch`, which can only be squashed. */
-export function createGitHubRepository(gh: GhStandIn, clone: string, name: string, branch: string): GitHubRepository {
+export function createGitHubRepository(gh: HostProgramStandIn, clone: string, name: string, branch: string): GitHubRepository {
   const folder = mkdtempSync(path.join(tmpdir(), "github-repository-"));
   const git = (...args: string[]) => execFileSync("git", args, { cwd: clone, stdio: "pipe" });
   git("init", "-q", "--bare", "-b", "main", folder);

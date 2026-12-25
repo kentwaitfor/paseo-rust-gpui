@@ -9,7 +9,7 @@ use gpui::prelude::*;
 use gpui::{Context, Entity, KeystrokeEvent, Pixels, Task, Window, div, px};
 use jiff::Timestamp;
 use paseo_attachments::{Item, split};
-use paseo_chat_view::Provider;
+use paseo_chat_view::{Provider, reported};
 use paseo_client::Failure;
 use paseo_client::chats::{Activity, OpenChat};
 use paseo_client::directory::{Agents, Choice, Tone};
@@ -18,8 +18,8 @@ use paseo_client::providers::Catalog;
 use paseo_client::synced::{AgentQueue, Shown};
 use paseo_composer::controls::Controls;
 use paseo_composer::{
-    Context as Held, Drafts, Names, SendBehavior, Situation, Switching, describe, in_chat, present,
-    provider_label, sent,
+    Context as Held, Drafts, For, Names, SendBehavior, Situation, Switching, describe, in_chat,
+    present, provider_label, sent,
 };
 use paseo_composer_view::{BESIDE_BOX, BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox};
 use paseo_protocol::{ActiveTurnBehavior, ProviderSnapshotEntry, QueuedProviderSwitch};
@@ -60,6 +60,10 @@ impl Boxes {
             queue: None,
             greeted: None,
         }
+    }
+
+    pub(crate) fn of(&self, agent: &str) -> Option<&Entity<MessageBox>> {
+        self.all.get(agent)
     }
 
     pub(crate) fn keep(&mut self, agents: &BTreeSet<String>) {
@@ -230,6 +234,9 @@ impl Screens {
                 switches: self.has_staged(id),
             },
             context: Held::of(usage),
+            session: agent
+                .and_then(|agent| agent.said.session_metrics.as_deref())
+                .map_or_else(Rc::default, reported),
             queue: queue.unwrap_or_default(),
             switch,
             sent: Rc::from(sent(rows)),
@@ -252,7 +259,7 @@ impl Screens {
             own.clone()
         } else {
             let host = self.told.host.as_deref().unwrap_or_default();
-            let draft = self.boxes.drafts.of(host, agent);
+            let draft = self.boxes.drafts.of(host, For::Agent(agent));
             let album = self.album.clone();
             let own = cx.new(|cx| MessageBox::new(agent, feed, draft, album, window, cx));
             let id = agent.to_owned();
@@ -567,7 +574,7 @@ impl Screens {
         let own = own.read(cx);
         self.boxes
             .drafts
-            .edit(host, agent, own.text(cx), own.items(), now);
+            .edit(host, For::Agent(agent), own.text(cx), own.items(), now);
         self.boxes._save = Some(cx.spawn(async move |screens, cx| {
             cx.background_executor().timer(REST).await;
             let _ = screens.update(cx, |screens, cx| {

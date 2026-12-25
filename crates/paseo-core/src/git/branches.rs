@@ -5,6 +5,8 @@ use crate::names::by_language;
 
 const ORIGIN: &str = "origin/";
 const LONGEST_NAME: usize = 100;
+/// Paseo tries no more names than this.
+const MOST_SIMILAR: usize = 50;
 const MOST: usize = 200;
 const USUAL: usize = 50;
 
@@ -58,6 +60,14 @@ impl NewName {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// This name and similar ones, for when a branch has it already. `before` is the name that the branch has
+    /// now.
+    pub fn and_similar(&self, before: &str) -> impl Iterator<Item = Self> {
+        let numbered = (2..=MOST_SIMILAR).map(|number| Self(format!("{}-{number}", self.0)));
+        let others = numbered.filter(move |name| name.0 != before);
+        std::iter::once(self.clone()).chain(others)
     }
 }
 
@@ -262,5 +272,13 @@ mod tests {
         let main = main.map(|name| format!("refs/{name}"));
         assert_eq!(names(&found), main);
         assert!(found[1].local.is_none() && found[1].remote.is_some());
+    }
+
+    #[test]
+    fn similar_names_have_numbers() {
+        let name = NewName::new("fix").unwrap();
+        let all: Vec<_> = name.and_similar("fix-3").map(|name| name.0).collect();
+        assert_eq!(all[..3], ["fix", "fix-2", "fix-4"]);
+        assert_eq!((all.len(), all.last().unwrap().as_str()), (49, "fix-50"));
     }
 }

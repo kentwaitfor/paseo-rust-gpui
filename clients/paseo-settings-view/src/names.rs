@@ -4,6 +4,8 @@ use paseo_settings::Happening;
 use paseo_settings::project::ScriptId;
 use paseo_ui::names::Name;
 
+use paseo_settings::host::ToolGroup;
+
 use crate::page::{AppPage, HostPage};
 
 /// Not in Paseo.
@@ -69,6 +71,51 @@ pub const PROJECT_TITLE: Name = Name::new("page-title");
 /// What goes back when there is nothing to change.
 pub const PROJECT_LEAVE: Name = Name::new("project-settings-back-button");
 pub const EDIT_PROJECT: Name = Name::new("project-edit-button");
+pub const PROMPT_ROW: Name = Name::new("host-page-append-system-prompt-card");
+pub const EDIT_PROMPT: Name = Name::new("host-page-append-system-prompt-edit");
+pub const PROMPT_SHEET: Name = Name::new("host-page-append-system-prompt-sheet");
+pub const PROMPT: Name = Name::new("host-page-append-system-prompt-input");
+pub const RESET_PROMPT: Name = Name::new("host-page-append-system-prompt-reset");
+pub const SAVE_PROMPT: Name = Name::new("host-page-append-system-prompt-save");
+pub const TOOLS_CARD: Name = Name::new("host-page-inject-mcp-card");
+/// Shows and hides the groups.
+pub const TOOLS_ROW: Name = Name::new("host-page-tools-row-toggle");
+pub const TOOLS_SWITCH: Name = Name::new("host-page-tools-master-switch");
+
+pub fn tool_group(group: ToolGroup) -> Name {
+    match group {
+        ToolGroup::Browser => Name::new("host-page-browser-tools-card"),
+        group => Name::of("host-page-tool-group", group.id()),
+    }
+}
+
+pub fn tool_group_switch(group: ToolGroup) -> Name {
+    match group {
+        ToolGroup::Browser => Name::new("host-page-browser-tools-switch"),
+        group => Name::of(tool_group(group).as_str(), "switch"),
+    }
+}
+
+pub const SKILLS_CARD: Name = Name::new("host-agent-skills-card");
+pub const SKILLS_UNAVAILABLE: Name = Name::new("host-agent-skills-unavailable");
+// Paseo has no names for these.
+pub const SKILLS_PAGE: Name = Name::new("host-agent-skills-docs");
+pub const SKILLS_SWITCH: Name = Name::new("host-agent-skills-switch");
+pub const UPDATE_SKILLS: Name = Name::new("host-agent-skills-update");
+pub const CHOOSE_SKILLS: Name = Name::new("host-agent-skills-choose");
+pub const CANCEL_SKILLS: Name = Name::new("skill-selection-cancel");
+
+pub const SKILLS_SHEET: Name = Name::new("skill-selection-sheet");
+pub const ALL_SKILLS_CARD: Name = Name::new("skill-selection-all-card");
+pub const ALL_SKILLS: Name = Name::new("skill-selection-all");
+pub const EACH_SKILL_CARD: Name = Name::new("skill-selection-list-card");
+pub const SAVE_SKILLS: Name = Name::new("skill-selection-save");
+
+/// Turns one skill on and off. Not in Paseo.
+pub fn skill(name: &str) -> Name {
+    Name::of("skill-selection-skill", name)
+}
+
 pub const PROJECT_SHEET: Name = Name::new("project-edit-sheet");
 pub const PROJECT_NAME: Name = Name::new("project-edit-name");
 pub const SAVE_PROJECT_NAME: Name = Name::new("project-edit-save");

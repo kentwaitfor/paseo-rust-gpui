@@ -18,6 +18,8 @@ pub struct Host {
     pub reach: Reach,
     /// Whether it says that it has a server for MCP.
     pub has_mcp_server: bool,
+    /// Whether it can install the skills that come with Paseo.
+    pub has_skills: bool,
 }
 
 /// Whether the app is connected to it.
