@@ -8,6 +8,7 @@ use gpui::{
 
 use crate::color::Color;
 use crate::floating::{Align, Side, Spot};
+use crate::layout::Viewport;
 use crate::names::{Name, Named};
 use crate::theme::{Theme, radius};
 
@@ -76,7 +77,7 @@ pub enum Opens {
 }
 
 /// Paseo's phone app places its pickers in another way than its web page and its desktop app.
-const IS_NATIVE: bool = cfg!(target_os = "ios");
+pub(crate) const IS_NATIVE: bool = cfg!(target_os = "ios");
 
 impl Opens {
     pub(crate) fn spot(self) -> Spot {
@@ -94,6 +95,12 @@ impl Opens {
             turns: IS_NATIVE,
         }
     }
+}
+
+/// Whether they come from the end of the window as a sheet.
+pub(crate) fn is_compact(window: &Window) -> bool {
+    let area = window.viewport_size();
+    Viewport::new(area.width.into(), area.height.into()).is_compact()
 }
 
 /// Covers the rest of the window. A press on it does nothing else than what `close` does.

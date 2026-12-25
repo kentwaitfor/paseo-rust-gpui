@@ -3,6 +3,8 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use gpui::{App, PlatformInput, TouchEvent, TouchId, TouchPhase, Window, point, px};
+
 /// How far a finger goes before the sidebar follows it.
 const FOLLOW_AFTER: f32 = 15.;
 /// How far it may go the wrong way before then.
@@ -25,8 +27,47 @@ pub(crate) struct Swipe {
     /// Since the finger came down, and then since the sidebar began to follow.
     moved: f32,
     follow: Option<Follow>,
-    /// How far the finger moved, and when.
+    speed: Speed,
+}
+
+/// How fast a finger moves in one direction.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Speed {
+    /// How far it moved, and when.
     recent: VecDeque<(Duration, f32)>,
+}
+
+impl Speed {
+    pub(crate) const fn new() -> Self {
+        Self {
+            recent: VecDeque::new(),
+        }
+    }
+
+    pub(crate) fn add(&mut self, by: f32, now: Duration) {
+        self.recent.push_back((now, by));
+        while self
+            .recent
+            .front()
+            .is_some_and(|(at, _)| now.saturating_sub(*at) > SPEED_WINDOW)
+        {
+            self.recent.pop_front();
+        }
+    }
+
+    /// In points per second.
+    pub(crate) fn at(&self, now: Duration) -> f32 {
+        let (Some((first, by)), Some((last, _))) = (self.recent.front(), self.recent.back()) else {
+            return 0.;
+        };
+        let time = last.saturating_sub(*first);
+        if time.is_zero() || now.saturating_sub(*last) > RESTED {
+            return 0.;
+        }
+        // The first movement was over when the time began.
+        let way: f32 = self.recent.iter().map(|(_, by)| by).sum::<f32>() - by;
+        way / time.as_secs_f32()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -51,7 +92,7 @@ impl Swipe {
             first: None,
             moved: 0.,
             follow: None,
-            recent: VecDeque::new(),
+            speed: Speed::new(),
         }
     }
 
@@ -74,14 +115,7 @@ impl Swipe {
     /// The finger moved. `place` is where the sidebar is, and `width` how wide it is.
     pub(crate) fn step(&mut self, by: f32, now: Duration, place: f32, width: f32) -> Step {
         self.moved += by;
-        self.recent.push_back((now, by));
-        while self
-            .recent
-            .front()
-            .is_some_and(|(at, _)| now.saturating_sub(*at) > SPEED_WINDOW)
-        {
-            self.recent.pop_front();
-        }
+        self.speed.add(by, now);
         if self.follow.is_some() {
             return Step::Follow(self.place(place));
         }
@@ -107,26 +141,12 @@ impl Swipe {
         })
     }
 
-    /// In points per second, and to the right.
-    fn speed(&self, now: Duration) -> f32 {
-        let (Some((first, by)), Some((last, _))) = (self.recent.front(), self.recent.back()) else {
-            return 0.;
-        };
-        let time = last.saturating_sub(*first);
-        if time.is_zero() || now.saturating_sub(*last) > RESTED {
-            return 0.;
-        }
-        // The first movement was over when the time began.
-        let way: f32 = self.recent.iter().map(|(_, by)| by).sum::<f32>() - by;
-        way / time.as_secs_f32()
-    }
-
     /// The finger lifted. Whether the sidebar ends up over the main area.
     pub(crate) fn opens(&self, now: Duration) -> bool {
         let Some(Follow { width, .. }) = self.follow else {
             return !self.opening;
         };
-        let speed = self.speed(now);
+        let speed = self.speed.at(now);
         if speed.abs() > FLING {
             return speed > 0.;
         }
@@ -136,6 +156,21 @@ impl Swipe {
         } else {
             !(self.moved < -width / 3. || place < 0.5)
         }
+    }
+}
+
+/// GPUI lets a fast finger scroll on after it lifted, and until that is over it takes the next tap
+/// for a stop. There is nothing left to scroll after a swipe, so a finger beside the window stops
+/// it.
+pub(crate) fn end_momentum(window: &mut Window, cx: &mut App) {
+    for phase in [TouchPhase::Started, TouchPhase::Cancelled] {
+        let finger = TouchEvent {
+            id: TouchId(u64::MAX),
+            phase,
+            position: point(px(-1.), px(-1.)),
+            ..TouchEvent::default()
+        };
+        window.dispatch_event(PlatformInput::Touch(finger), cx);
     }
 }
 

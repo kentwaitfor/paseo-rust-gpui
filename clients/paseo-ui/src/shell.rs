@@ -5,9 +5,8 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, AnyView, App, Bounds, Context, CursorStyle, Div, FocusHandle, IntoElement,
-    KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
-    ScrollEvent, ScrollSource, Subscription, Task, TouchEvent, TouchId, TouchPhase, WeakEntity,
-    Window, actions, canvas, div, point, px,
+    KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent,
+    ScrollSource, Subscription, Task, TouchPhase, WeakEntity, Window, actions, canvas, div, px,
 };
 
 use crate::control::Press;
@@ -27,7 +26,7 @@ use crate::sidebar;
 use crate::slide::Slide;
 use crate::startup::splash;
 use crate::storage::{Kept, Panels};
-use crate::swipe::{self, Step, Swipe};
+use crate::swipe::{self, Step, Swipe, end_momentum};
 use crate::theme::{self, ActiveTheme, Preference};
 use crate::welcome::welcome;
 use crate::window_buttons::{self, WindowButtons};
@@ -262,7 +261,7 @@ impl Shell {
                 && f32::from(event.position.y) >= viewport.height - system;
             self.swipe = (!opening || in_reach && !at_bottom).then(|| Swipe::new(opening));
             scroller::forget(cx);
-        } else if self.scrollers_keep_fingers && scroller::is_kept(cx) {
+        } else if scroller::is_kept(self.scrollers_keep_fingers, cx) {
             self.swipe = None;
         }
         let Some(mut swipe) = self.swipe.take() else {
@@ -705,21 +704,6 @@ impl Shell {
                 )
                 .ml(px(-8.)),
             )
-    }
-}
-
-/// GPUI lets a fast finger scroll on after it lifted, and until that is over it takes the next tap
-/// for a stop. There is nothing left to scroll after a swipe, so a finger beside the window stops
-/// it.
-fn end_momentum(window: &mut Window, cx: &mut App) {
-    for phase in [TouchPhase::Started, TouchPhase::Cancelled] {
-        let finger = TouchEvent {
-            id: TouchId(u64::MAX),
-            phase,
-            position: point(px(-1.), px(-1.)),
-            ..TouchEvent::default()
-        };
-        window.dispatch_event(PlatformInput::Touch(finger), cx);
     }
 }
 

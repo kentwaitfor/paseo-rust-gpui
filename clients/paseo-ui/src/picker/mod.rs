@@ -16,21 +16,25 @@
 mod choices;
 mod matching;
 
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Empty, Entity, EventEmitter, Focusable, KeyDownEvent,
-    Keystroke, Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription, Window, div, px,
+    AnyElement, App, Bounds, Context, Div, Empty, Entity, EventEmitter, Focusable, FontWeight,
+    KeyDownEvent, Keystroke, Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription,
+    Window, div, px,
 };
 
 pub use self::choices::{Choice, Finds};
 use crate::floating::over;
 use crate::font::{lines, reach};
 use crate::icon::Icon;
-use crate::layout::{Sizing, Viewport};
+use crate::layout::Sizing;
 use crate::names::{Name, Named};
 use crate::pointer::Pointer;
 pub use crate::popup::Opens;
-use crate::popup::{INNER_RADIUS, Opening, backdrop, frame};
+use crate::popup::{INNER_RADIUS, IS_NATIVE, Opening, backdrop, frame, is_compact};
+use crate::sheet::{Gone, Leave, Sheet, Stops, close_button, sheet};
 use crate::text_field::{Kind, TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, icon};
 
@@ -38,11 +42,16 @@ use crate::theme::{ActiveTheme, icon};
 pub const PICKER: Name = Name::new("combobox-desktop-container");
 pub const NOTHING_FOUND: Name = Name::new("combobox-empty-text");
 
+/// The same in a narrow window.
+pub const PICKER_SHEET: Name = Name::new("combobox-sheet");
+const SHEET: Name = Name::new("combobox-sheet-frame");
 const BACKDROP: Name = Name::new("combobox-backdrop");
 const LINE: Name = Name::new("combobox-pinned-separator");
 /// It is no wider than this unless its button is.
 const MOST_WIDTH: Pixels = px(400.);
 const MOST_HEIGHT: Pixels = px(400.);
+/// As parts of the window, in a narrow one.
+const STOPS: Stops = Stops::Two(0.6, 0.9);
 /// The size of text for which a page asks no other.
 const BROWSER_SIZE: Pixels = px(16.);
 
@@ -82,6 +91,10 @@ pub struct Picker<T> {
     searching: Option<Searching>,
     scroll: ScrollHandle,
     opening: Opening,
+    /// In a narrow window it is in this.
+    sheet: Entity<Sheet>,
+    has_header: bool,
+    _sheet: [Subscription; 2],
 }
 
 impl<T: 'static> EventEmitter<PickerEvent<T>> for Picker<T> {}
@@ -94,7 +107,18 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         opens: Opens,
         cx: &mut Context<Self>,
     ) -> Self {
+        let sheet = cx.new(|cx| Sheet::new(STOPS, cx));
         Self {
+            _sheet: [
+                cx.observe(&sheet, |_, _, cx| cx.notify()),
+                cx.subscribe(&sheet, |own, _, _: &Gone, _| {
+                    if !own.is_open() {
+                        own.searching = None;
+                    }
+                }),
+            ],
+            sheet,
+            has_header: false,
             name,
             title: title.into(),
             opens,
@@ -131,6 +155,14 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
     #[must_use]
     pub fn nothing_found(mut self, text: impl Into<SharedString>) -> Self {
         self.nothing_found = text.into();
+        self
+    }
+
+    /// In a narrow window, its title gets the header of a settings page: with a button that closes
+    /// it, and without a search that is [`Finds::BestFirst`].
+    #[must_use]
+    pub const fn with_header(mut self) -> Self {
+        self.has_header = true;
         self
     }
 
@@ -176,7 +208,10 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
                     hear.unwrap_or(false)
                 })
             });
-            field.read(cx).focus_handle(cx).focus(window, cx);
+            // It would bring up the keyboard of a phone.
+            if !is_compact(window) {
+                field.read(cx).focus_handle(cx).focus(window, cx);
+            }
             Searching {
                 _changed: cx.subscribe(&field, |own, _, event, cx| {
                     if *event == TextFieldEvent::Changed {
@@ -187,12 +222,22 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             }
         });
         self.find(cx);
+        if IS_NATIVE && is_compact(window) {
+            self.active = None;
+        }
+        let scroll = self.scroll.clone();
+        self.sheet.update(cx, |sheet, cx| sheet.open(scroll, cx));
         cx.emit(PickerEvent::Opened);
     }
 
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.opening.close(window, cx) {
-            self.searching = None;
+            if is_compact(window) {
+                self.sheet.update(cx, Sheet::close);
+            } else {
+                self.sheet.update(cx, Sheet::hide);
+                self.searching = None;
+            }
             cx.emit(PickerEvent::Closed);
             cx.notify();
         }
@@ -279,38 +324,73 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         let field = self.searching.as_ref()?.field.clone();
         let theme = cx.theme();
         // Paseo has two of them.
-        let (glyph, above, background) = match self.search.as_ref()?.finds {
-            Finds::BestFirst => (icon::MD, px(12.), Some(theme.colors.surface1)),
-            Finds::InOrder => (icon::SM, px(8.), None),
+        let row = match self.search.as_ref()?.finds {
+            Finds::BestFirst => div().px_3().bg(theme.colors.surface1).child(search_field(
+                field,
+                icon::MD,
+                px(12.),
+                window,
+                cx,
+            )),
+            Finds::InOrder => {
+                div()
+                    .px_3()
+                    .py_2()
+                    .child(search_field(field, icon::SM, px(8.), window, cx))
+            }
         };
-        let outside = px(8.);
+        let row = row.flex_none().border_b_1();
+        Some(row.border_color(theme.colors.border))
+    }
+
+    /// What is above the list in a sheet.
+    fn draw_title(&self, leave: Leave, window: &Window, cx: &App) -> Div {
+        let theme = cx.theme();
+        let (line, _) = lines(window);
+        let title = div()
+            .min_w_0()
+            .truncate()
+            .text_size(theme.font_sizes.base)
+            .line_height(line)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.colors.foreground)
+            .child(self.title.clone());
+        let finds = self.search.as_ref().map(|search| search.finds);
+        if !self.has_header && finds != Some(Finds::InOrder) {
+            let search = self.draw_search(window, cx);
+            return div()
+                .flex_none()
+                .child(div().px_6().pb_2().child(title))
+                .children(search.map(|search| search.when(IS_NATIVE, |row| row.mx_1())));
+        }
+        let field = self
+            .searching
+            .as_ref()
+            .map(|searching| searching.field.clone());
+        let search = field
+            .filter(|_| finds == Some(Finds::InOrder))
+            .map(|field| {
+                div()
+                    .px_6()
+                    .pb_3()
+                    .child(search_field(field, icon::MD, px(8.), window, cx))
+            });
         let row = div()
-            .flex_none()
+            .min_h(px(64.))
+            .px_6()
+            .py_4()
             .flex()
             .items_center()
             .gap_2()
-            .px_3()
-            .when(background.is_none(), |row| row.py(outside))
+            .child(title.flex_1())
+            // Its icon ends where the title's line does.
+            .child(div().m(px(-12.)).child(close_button(leave, theme)));
+        div()
+            .flex_none()
             .border_b_1()
             .border_color(theme.colors.border)
-            .rounded_t(INNER_RADIUS)
-            .when_some(background, |row, color| row.bg(color))
-            .child(
-                Icon::Search
-                    .draw(glyph, sizing(window, cx))
-                    .text_color(theme.colors.foreground_muted),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .py(above)
-                    .text_size(theme.font_sizes.base)
-                    .line_height(lines(window).0)
-                    .text_color(theme.colors.foreground)
-                    .child(field),
-            );
-        Some(row)
+            .child(row)
+            .children(search)
     }
 
     fn draw_choice(&self, place: usize, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
@@ -358,6 +438,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             .gap_2()
             .px_3()
             .py_2()
+            .when(IS_NATIVE, |row| row.mx_1().mb_1())
             .cursor_pointer()
             .map(|row| {
                 if is_active {
@@ -388,7 +469,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             }))
     }
 
-    fn draw_list(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+    fn draw_list(&self, in_sheet: bool, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let line_at = self.line_at();
         let list = div()
@@ -396,7 +477,13 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             .min_h_0()
             .flex()
             .flex_col()
-            .py_1()
+            .map(|list| {
+                if in_sheet {
+                    list.flex_1().pt_1().px_2().pb_8()
+                } else {
+                    list.py_1()
+                }
+            })
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
         if self.shown.is_empty() {
@@ -435,9 +522,34 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         })
     }
 
+    fn draw_in_sheet(&self, leave: Leave, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let below = window.insets().safe_area.bottom - window.insets().ime.bottom;
+        div()
+            .named(PICKER_SHEET)
+            .role(Role::ListBox)
+            .aria_label(self.title.clone())
+            .track_focus(self.opening.focus())
+            .size_full()
+            .pb(below.max(px(0.)))
+            .flex()
+            .flex_col()
+            .on_key_down(cx.listener(Self::hear_key_down))
+            .child(self.draw_title(leave, window, cx))
+            .child(self.draw_list(true, window, cx))
+            .into_any_element()
+    }
+
+    fn hear_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hear_key(&event.keystroke, window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
     fn draw(&self, button: Bounds<Pixels>, window: &Window, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let room = self.opens.spot().room(button, window.viewport_size());
+        let search = self.draw_search(window, cx);
+        let search = search.map(|row| row.rounded_t(INNER_RADIUS));
         let least = self.least_width.unwrap_or_default().max(button.size.width);
         frame(PICKER, theme.colors.surface0, theme)
             .role(Role::ListBox)
@@ -446,21 +558,45 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             .min_w(least)
             .max_w(least.max(MOST_WIDTH))
             .max_h(room.min(MOST_HEIGHT))
-            .on_key_down(cx.listener(|own, event: &KeyDownEvent, window, cx| {
-                if own.hear_key(&event.keystroke, window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            .children(self.draw_search(window, cx))
-            .child(self.draw_list(window, cx))
+            .on_key_down(cx.listener(Self::hear_key_down))
+            .children(search)
+            .child(self.draw_list(false, window, cx))
             .into_any_element()
     }
 }
 
+/// The icon and the text of a search.
+fn search_field(
+    field: Entity<TextField>,
+    glyph: Pixels,
+    above: Pixels,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            Icon::Search
+                .draw(glyph, sizing(window, cx))
+                .text_color(theme.colors.foreground_muted),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .py(above)
+                .text_size(theme.font_sizes.base)
+                .line_height(lines(window).0)
+                .text_color(theme.colors.foreground)
+                .child(field),
+        )
+}
+
 fn sizing(window: &Window, cx: &App) -> Sizing {
-    let area = window.viewport_size();
-    let is_compact = Viewport::new(area.width.into(), area.height.into()).is_compact();
-    if is_compact || Pointer::of(cx).is_finger() {
+    if is_compact(window) || Pointer::of(cx).is_finger() {
         Sizing::Touch
     } else {
         Sizing::Pointer
@@ -468,15 +604,25 @@ fn sizing(window: &Window, cx: &App) -> Sizing {
 }
 
 impl<T: Clone + PartialEq + 'static> Render for Picker<T> {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.is_open() {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_compact = is_compact(window);
+        if !self.is_open() && !(is_compact && self.sheet.read(cx).is_shown()) {
             return Empty.into_any_element();
         }
         let own = cx.entity();
         let closing = own.clone();
-        let behind = backdrop(BACKDROP, move |window, cx| {
+        let close = move |window: &mut Window, cx: &mut App| {
             closing.update(cx, |own, cx| own.close(window, cx));
-        });
+        };
+        if is_compact {
+            let leave: Leave = Rc::new(close);
+            let from_button = leave.clone();
+            return sheet(self.sheet.clone(), SHEET, leave, move |window, cx| {
+                own.update(cx, |own, cx| own.draw_in_sheet(from_button, window, cx))
+            })
+            .into_any_element();
+        }
+        let behind = backdrop(BACKDROP, close);
         over(self.opens.spot(), behind, move |button, window, cx| {
             own.update(cx, |own, cx| own.draw(button, window, cx))
         })

@@ -19,6 +19,7 @@ pub mod pointer;
 pub mod popover;
 mod popup;
 pub mod scroller;
+pub(crate) mod sheet;
 pub mod shell;
 pub mod shortcut;
 mod sidebar;
