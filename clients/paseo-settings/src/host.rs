@@ -1,5 +1,6 @@
 //! What the clients of a daemon can change about it.
 
+use crate::providers::{Choices, ProviderChange};
 use crate::terminals::{Profile, ProfileChange};
 
 /// Some of the tools that Paseo gives to agents.
@@ -111,6 +112,7 @@ pub struct HostSettings {
     /// Whether the programs in its terminals tell what they do.
     pub has_terminal_hooks: bool,
     pub runtime: Runtime,
+    pub providers: Choices,
     /// None until the daemon told its settings.
     pub terminal_profiles: Option<Vec<Profile>>,
 }
@@ -126,6 +128,8 @@ pub enum Change {
     ReleaseIdle(bool),
     TerminalHooks(bool),
     TerminalProfile(ProfileChange),
+    /// Of the provider with this ID.
+    Provider(String, ProviderChange),
 }
 
 #[cfg(test)]

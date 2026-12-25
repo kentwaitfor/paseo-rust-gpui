@@ -34,7 +34,7 @@ use std::process::ExitCode;
 
 use anyhow::bail;
 
-use crate::config::{Config, Places};
+use crate::config::{Config, Places, Variables};
 
 /// Options that count before what the environment says, with the variable and the value that they
 /// stand for. Where two name the same variable, the later one here wins.
@@ -68,9 +68,10 @@ fn main() -> ExitCode {
         .iter()
         .find(|option| OPTIONS.iter().all(|(known, ..)| known != option));
     let unknown = unknown.cloned();
-    let variable = |name: &str| {
+    let given = options.clone();
+    let variable = move |name: &str| {
         let mut chosen = OPTIONS.iter().rev().filter(|(_, set, _)| *set == name);
-        match chosen.find(|(option, ..)| options.iter().any(|given| given == option)) {
+        match chosen.find(|(option, ..)| given.iter().any(|given| given == option)) {
             Some((.., value)) => Some((*value).to_owned()),
             None => std::env::var(name).ok(),
         }
@@ -80,7 +81,11 @@ fn main() -> ExitCode {
             .json()
             .with_writer(std::io::stderr)
             .init();
-        let ended = Config::load(variable).and_then(work);
+        let config = Config::load(&variable).map(|mut config| {
+            config.settings = config.settings.with_variables(Variables::new(variable));
+            config
+        });
+        let ended = config.and_then(work);
         // Threads that wait for the disk or for input must not hold up the end.
         std::process::exit(match ended {
             Ok(()) => 0,
@@ -90,7 +95,7 @@ fn main() -> ExitCode {
             }
         });
     }
-    let places = Places::find(variable);
+    let places = Places::find(&variable);
     let home = places.as_ref().ok().map(|places| places.home.clone());
     let ended = places.and_then(|places| match unknown {
         Some(argument) => bail!("unknown option: {argument}"),

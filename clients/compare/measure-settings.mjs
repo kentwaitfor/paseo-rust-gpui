@@ -50,6 +50,10 @@ const looks = [
   { name: "terminals-phone", size: PHONE, page: "/hosts/terminals" },
   // On a phone, the browser scrolls this one to its field in the middle of a movement.
   { name: "profile", size: WIDE, page: "/hosts/terminals" },
+  ...["providers", "provider", "broken-provider", "add-model"].flatMap((name) => [
+    { name, size: WIDE, page: "/hosts/providers" },
+    { name: `${name}-phone`, size: PHONE, page: "/hosts/providers" },
+  ]),
   ...["daemon", "resume"].flatMap((name) => [
     { name, size: WIDE, page: "/hosts/daemon" },
     { name: `${name}-phone`, size: PHONE, page: "/hosts/daemon" },
@@ -69,7 +73,16 @@ const files = {
 const home = await mkdtemp(path.join(await realpath(os.tmpdir()), "paseo-client-test-"));
 // Nobody's account may be used, so no provider is on.
 const off = ["claude", "codex", "copilot", "opencode", "pi", "omp", "antigravity", "mistral-vibe", "muse"];
-const providers = Object.fromEntries(off.map((id) => [id, { enabled: false }]));
+// These are stand-ins. One says what it is told, and one ends at once.
+const echo = path.join(import.meta.dirname, "../../parity/daemon-tests/stand-ins/acp-echo-fixture.cjs");
+const providers = {
+  ...Object.fromEntries(off.map((id) => [id, { enabled: false }])),
+  echo: {
+    extends: "acp", label: "Echo", command: [process.execPath, echo, path.join(home, "echo-pids")],
+    additionalModels: [{ id: "own/large", label: "Own large" }],
+  },
+  broken: { extends: "acp", label: "Broken", command: [process.execPath, "-e", "process.exit(1)"] },
+};
 await mkdir(path.join(home, ".paseo"));
 await writeFile(path.join(home, ".paseo/config.json"), JSON.stringify({ version: 1, agents: { providers } }));
 const daemon = await Daemon.start(originalDaemon(), {
@@ -156,6 +169,19 @@ async function measure({ name, size, page: route }) {
     if (name.startsWith("profile")) {
       await page.getByTestId("terminal-profile-edit-claude").click();
       await page.getByTestId("terminal-profile-save-button").waitFor();
+    }
+  }
+  if (hostPage === "providers") {
+    const row = (id) => page.getByTestId(`provider-row-${id}`);
+    await row("broken").getByTestId("settings-row-error-dot").waitFor({ timeout: 90_000 });
+    await row("echo").getByText("model").waitFor({ timeout: 90_000 });
+    if (!name.startsWith("providers")) {
+      await row(name.startsWith("broken") ? "broken" : "echo").click();
+      await page.getByTestId("provider-add-model").waitFor();
+      if (name.startsWith("add-model")) {
+        await page.getByTestId("provider-add-model").click();
+        await page.getByTestId("add-custom-model-input").waitFor();
+      }
     }
   }
   if (hostPage === "daemon") {

@@ -173,6 +173,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         move || own.settings.stops_idle_agents(),
     ));
     tokio::spawn(connections::host_looks::keep(Arc::clone(&daemon)));
+    tokio::spawn(connections::merge_archives::keep(Arc::clone(&daemon)));
     tokio::spawn(connections::agent_commands::follow(Arc::clone(&daemon)));
     tokio::spawn(connections::follow_projects(Arc::clone(&daemon)));
     let followed = Arc::clone(&daemon);

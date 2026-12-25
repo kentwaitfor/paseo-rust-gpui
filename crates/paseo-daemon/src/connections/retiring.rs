@@ -7,14 +7,14 @@ use tokio::sync::mpsc;
 use super::Daemon;
 use super::lanes::Ended;
 use super::outbox::Outbox;
-use super::workspace_requests::{Put, Warn, put_away, summary};
+use super::workspace_requests::{By, Put, Warn, put_away, summary};
 use crate::updates::{News, Update, Updates};
 
 /// How a new agent ends.
 pub struct Retiring {
     daemon: Arc<Daemon>,
-    /// The session that asked for the agent.
-    by: String,
+    /// The client that asked for the agent.
+    by: By,
     after_turn: bool,
 }
 
@@ -53,14 +53,14 @@ impl Retiring {
     pub fn new(daemon: &Arc<Daemon>, outbox: &Outbox, after_turn: bool) -> Self {
         Self {
             daemon: Arc::clone(daemon),
-            by: outbox.session.id.clone(),
+            by: By::client(outbox),
             after_turn,
         }
     }
 
     /// Archives the workspace of an agent that was not made after all, and deletes its worktree.
     pub async fn undo(&self, workspace: &str) {
-        put_unwanted_away(&self.daemon, workspace, None, &self.by).await;
+        put_unwanted_away(&self.daemon, workspace, None, self.by.clone()).await;
     }
 
     /// Has to be there before the agent begins, because its first turn can be short. `None` for an agent that stays.
@@ -94,7 +94,7 @@ impl Leaver<'_> {
                 return;
             }
             if let Some(workspace) = workspace {
-                put_unwanted_away(&daemon, &workspace, Some(agent), &by).await;
+                put_unwanted_away(&daemon, &workspace, Some(agent), by).await;
             } else if let Err(error) = daemon.agents.archive(&agent).await {
                 tracing::warn!(%error, agent, "an agent was not archived after its turn");
             }
@@ -103,7 +103,7 @@ impl Leaver<'_> {
 }
 
 /// Archives a workspace unless something would be lost with it. The `agent` that ends now does not count.
-async fn put_unwanted_away(daemon: &Arc<Daemon>, workspace: &str, agent: Option<String>, by: &str) {
+async fn put_unwanted_away(daemon: &Arc<Daemon>, workspace: &str, agent: Option<String>, by: By) {
     let why = match put_away(daemon, workspace, false, Warn::Except(agent), by).await {
         Ended::Away(Put::Away { .. }) => return,
         Ended::Away(Put::Blocked(warnings)) => summary(&warnings).unwrap_or_default(),

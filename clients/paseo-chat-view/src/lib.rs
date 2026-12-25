@@ -17,6 +17,7 @@ mod notes;
 mod opened;
 mod order;
 mod question_form;
+mod rewind;
 mod row;
 mod scroll;
 mod shimmer;
@@ -29,5 +30,6 @@ mod when;
 mod work;
 
 pub use known::{Known, Provider};
+pub use rewind::rewinds;
 pub use stats::reported;
 pub use view::{ChatEvent, ChatView, Feed};

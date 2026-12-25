@@ -564,7 +564,7 @@ impl Screens {
         .detach();
     }
 
-    fn go_to_end(&self, agent: &str, cx: &mut Context<Self>) {
+    pub(crate) fn go_to_end(&self, agent: &str, cx: &mut Context<Self>) {
         if let Some(chat) = self.chats.get(agent) {
             chat.update(cx, |chat, cx| chat.go_to_end(cx));
         }
