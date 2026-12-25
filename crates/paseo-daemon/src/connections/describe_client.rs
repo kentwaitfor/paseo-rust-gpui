@@ -34,6 +34,7 @@ pub fn clients<'a>(
 fn client(session: &Session, current: bool) -> DaemonSessionSummary {
     let (visit, connections) = session.seen();
     let transport = match visit.address {
+        _ if visit.over_relay => Transport::Relay,
         _ if session.is_local() => Transport::LocalIpc,
         Some(address) if address.to_canonical().is_loopback() => Transport::Local,
         Some(_) => Transport::Direct,

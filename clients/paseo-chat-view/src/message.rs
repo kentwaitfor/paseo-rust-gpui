@@ -12,6 +12,7 @@ use paseo_ui::theme::{ActiveTheme, radius};
 
 use crate::copy::CopyButton;
 use crate::footer::DETAILS;
+use crate::row::is_compact;
 use crate::texts::Shelf;
 use crate::{names, text};
 
@@ -38,7 +39,7 @@ impl Prompt<'_> {
     pub(crate) fn draw(self, width: Pixels, window: &Window, cx: &App) -> Stateful<Div> {
         let has_text = !self.text.trim().is_empty();
         let name = names::prompt(self.id);
-        let below = self.below(has_text, cx);
+        let below = self.below(has_text, is_compact(window), cx);
         let bubble = self.bubble(has_text, width, window, cx);
         // The mouse can be anywhere over the message, but not beside it.
         let content = div()
@@ -119,7 +120,7 @@ impl Prompt<'_> {
     }
 
     /// Its place stays free while there is nothing to see.
-    fn below(&self, has_text: bool, cx: &App) -> Div {
+    fn below(&self, has_text: bool, is_compact: bool, cx: &App) -> Div {
         let text = self.text.to_owned();
         let copy = CopyButton::new(names::copy_prompt(self.id), "Copy message", move || {
             text.clone()
@@ -137,7 +138,7 @@ impl Prompt<'_> {
                 .child(self.when.clone())
                 .named(names::prompt_time(self.id)),
         );
-        if Pointer::of(cx).is_finger() {
+        if is_compact || Pointer::of(cx).is_finger() {
             return row.child(copy);
         }
         let group = names::prompt(self.id).as_str().to_owned();

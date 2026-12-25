@@ -32,11 +32,44 @@ impl Color {
         Self { alpha, ..self }
     }
 
+    /// Keeps this part of its chroma, and looks as light as before.
+    pub(crate) fn muted(self, part: f64) -> Self {
+        let [red, green, blue] = self.channels.map(|channel| linear(unit(channel)));
+        let long =
+            (0.412_221_470_8 * red + 0.536_332_536_3 * green + 0.051_445_992_9 * blue).cbrt();
+        let middle =
+            (0.211_903_498_2 * red + 0.680_699_545_1 * green + 0.107_396_956_6 * blue).cbrt();
+        let short =
+            (0.088_302_461_9 * red + 0.281_718_837_6 * green + 0.629_978_700_5 * blue).cbrt();
+        // OKLab.
+        let light = 0.210_454_255_3 * long + 0.793_617_785 * middle - 0.004_072_046_8 * short;
+        let a = 1.977_998_495_1 * long - 2.428_592_205 * middle + 0.450_593_709_9 * short;
+        let b = 0.025_904_037_1 * long + 0.782_771_766_2 * middle - 0.808_675_766 * short;
+        let (a, b) = (a * part, b * part);
+        let long = (light + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
+        let middle = (light - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
+        let short = (light - 0.089_484_177_5 * a - 1.291_485_548 * b).powi(3);
+        let channels = [
+            4.076_741_662_1 * long - 3.307_711_591_3 * middle + 0.230_969_929_2 * short,
+            -1.268_438_004_6 * long + 2.609_757_401_1 * middle - 0.341_319_396_5 * short,
+            -0.004_196_086_3 * long - 0.703_418_614_7 * middle + 1.707_614_701 * short,
+        ];
+        Self {
+            channels: channels.map(|channel| byte(gamma(channel))),
+            alpha: self.alpha,
+        }
+    }
+
     /// How it looks half as strong on this one. A whole button with an opacity would show its
     /// background through its label, because GPUI makes each part of it pale by itself.
     #[must_use]
     pub fn half_on(self, surface: Self) -> Self {
         self.blend(surface, f64::midpoint)
+    }
+
+    /// Its red, green and blue, and how opaque it is.
+    pub const fn parts(self) -> ([u8; 3], f32) {
+        (self.channels, self.alpha)
     }
 
     /// Moves towards `goal` until it has this contrast with where it started, or is there.
@@ -73,6 +106,11 @@ impl Color {
         self.alpha(((high * 1000.).round() / 1000.) as f32)
     }
 
+    /// How it looks on `surface` when only this much of it is there.
+    pub(crate) fn over(self, surface: Self, part: f32) -> Self {
+        surface.blend(self, |from, to| from + (to - from) * f64::from(part))
+    }
+
     /// The contrast of the WCAG, from 1 to 21. It takes both as opaque.
     pub fn contrast(self, other: Self) -> f64 {
         let (one, two) = (self.luminance(), other.luminance());
@@ -85,10 +123,7 @@ impl Color {
     }
 
     fn blend(self, other: Self, mix: impl Fn(f64, f64) -> f64) -> Self {
-        let mixed = |at: usize| {
-            let channel = mix(unit(self.channels[at]), unit(other.channels[at]));
-            (channel * 255.).round().clamp(0., 255.) as u8
-        };
+        let mixed = |at: usize| byte(mix(unit(self.channels[at]), unit(other.channels[at])));
         Self {
             channels: [mixed(0), mixed(1), mixed(2)],
             alpha: 1.,
@@ -98,6 +133,10 @@ impl Color {
 
 fn unit(channel: u8) -> f64 {
     f64::from(channel) / 255.
+}
+
+fn byte(channel: f64) -> u8 {
+    (channel * 255.).round().clamp(0., 255.) as u8
 }
 
 fn linear(channel: f64) -> f64 {
