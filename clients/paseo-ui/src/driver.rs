@@ -74,6 +74,10 @@ impl Driver {
             .simulate_click(place.center(), Modifiers::default());
     }
 
+    pub fn click_at(&mut self, place: Point<Pixels>) {
+        self.window.simulate_click(place, Modifiers::default());
+    }
+
     /// Moves the mouse to the middle of an element.
     pub fn hover(&mut self, name: &Name) {
         let Some(place) = self.find(name) else {
@@ -90,6 +94,20 @@ impl Driver {
 
     /// Presses the mouse on an element, moves it sideways point by point, and lets go.
     pub fn drag(&mut self, name: &Name, points: i16) {
+        self.drag_along(name, points, |end| &mut end.x);
+    }
+
+    /// As [`Self::drag`], but downwards.
+    pub fn drag_down(&mut self, name: &Name, points: i16) {
+        self.drag_along(name, points, |end| &mut end.y);
+    }
+
+    fn drag_along(
+        &mut self,
+        name: &Name,
+        points: i16,
+        along: fn(&mut Point<Pixels>) -> &mut Pixels,
+    ) {
         let Some(place) = self.find(name) else {
             panic!("there is no {} to drag", name.as_str());
         };
@@ -98,7 +116,7 @@ impl Driver {
         self.window.simulate_mouse_down(start, button, none);
         let mut end = start;
         for _ in 0..points.abs() {
-            end.x += px(f32::from(points.signum()));
+            *along(&mut end) += px(f32::from(points.signum()));
             self.window.simulate_mouse_move(end, button, none);
         }
         self.window.simulate_mouse_up(end, button, none);

@@ -78,6 +78,7 @@ impl Repositories {
             }
             seen.insert(folder.to_owned(), Seen { turn, state });
         }
+        self.updates.publish(Update::Checkout(folder.to_owned()));
         for id in workspaces {
             self.updates.publish(Update::Workspace(id.clone()));
         }
@@ -89,6 +90,12 @@ impl Repositories {
             return None;
         }
         self.state(&workspace.cwd)
+    }
+
+    /// There is no repository any more.
+    pub(super) fn forget(&self, folder: &str) {
+        locked(&self.seen).remove(folder);
+        self.updates.publish(Update::Checkout(folder.to_owned()));
     }
 
     fn state(&self, folder: &str) -> Option<git::Report> {
@@ -196,7 +203,7 @@ impl Directory {
     }
 
     /// Whether Git may look for a repository around a folder.
-    fn has_repository(&self, path: &str) -> bool {
+    pub(super) fn has_repository(&self, path: &str) -> bool {
         let mut within = Path::new(path)
             .ancestors()
             .take_while(|folder| !self.is_managed(folder));

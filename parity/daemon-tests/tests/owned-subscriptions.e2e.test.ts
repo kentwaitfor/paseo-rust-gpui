@@ -531,7 +531,7 @@ test("workspace filters and identical queries coexist until their own release", 
   }
 });
 
-test("label lists are pure and label observers have independent lifetimes (phase 3)", async () => {
+test("label lists are pure and label observers have independent lifetimes", async () => {
   const daemon = await TestDaemon.start({ mcpEnabled: false });
   const admin = new DaemonClient({ url: daemon.url, appVersion: "0.8.0" });
   let peer: SubscriptionPeer | undefined;
@@ -648,7 +648,7 @@ test("identical file observations get server IDs and release independently", asy
   }
 });
 
-test("checkout diff reads are snapshots and identical observers release independently (phase 3)", async () => {
+test("checkout diff reads are snapshots and identical observers release independently", async () => {
   const daemon = await TestDaemon.start({ mcpEnabled: false });
   let peer: SubscriptionPeer | undefined;
   try {
@@ -856,7 +856,7 @@ test("timeline observers for the same agent survive an independent release", asy
   }
 });
 
-test("same-workspace terminal directory observers do not share a teardown slot (phase 3)", async () => {
+test("same-workspace terminal directory observers do not share a teardown slot", async () => {
   const daemon = await TestDaemon.start({ mcpEnabled: false });
   const admin = new DaemonClient({ url: daemon.url, appVersion: "0.8.0" });
   let peer: SubscriptionPeer | undefined;
@@ -937,7 +937,7 @@ test("same-workspace terminal directory observers do not share a teardown slot (
 });
 
 test.each([false, true])(
-  "terminal output has separate server IDs and binary slots, including in a shared session (chunked=%s) (phase 3)",
+  "terminal output has separate server IDs and binary slots, including in a shared session (chunked=%s)",
   async (chunked) => {
     const daemon = await TestDaemon.start({ mcpEnabled: false });
     const admin = new DaemonClient({
@@ -1754,7 +1754,7 @@ test("Hub bootstrap sends its server ID before the producer's synchronous snapsh
   }
 });
 
-test("provider child changes require explicit event ownership and leave an idle peer quiet (phase 2)", async () => {
+test("provider child changes require explicit event ownership and leave an idle peer quiet", async () => {
   const daemon = await TestDaemon.start({ mcpEnabled: false });
   const admin = new DaemonClient({ url: daemon.url });
   let idle: SubscriptionPeer | undefined;

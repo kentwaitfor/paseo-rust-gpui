@@ -7,29 +7,30 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use axum::Extension;
 use axum::serve::{ListenerExt, TapIo};
-use paseo_terminals::Starter;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::signal::unix::{SignalKind, signal};
 
-use crate::STARTER;
+use crate::adapters::agent_hooks::AgentHooks;
 use crate::adapters::catalog_file::CatalogFile;
 use crate::adapters::equipped::{self, Door};
 use crate::adapters::lock_file::Endpoints;
 use crate::adapters::owner_socket::{self, OwnerSocket};
 use crate::adapters::storage::Storage;
-use crate::adapters::{configured, identity, machine};
+use crate::adapters::{configured, identity, machine, opencode};
 use crate::agents::Agents;
 use crate::catalogs::{self, Catalogs, Known};
 use crate::config::{Config, Settings, catalog_limit};
 use crate::connections::{
-    self, Creations, Daemon, Downloads, Lists, Peer, Screens, ServerIdentity, Sessions, WebApp,
-    agent_door, settings, terminal_reports,
+    self, Creations, Daemon, Downloads, Lists, Pairing, Peer, Screens, ServerIdentity, Sessions,
+    WebApp, agent_door, settings, terminal_reports,
 };
 use crate::icons::Icons;
 use crate::installations::Installations;
-use crate::lifecycle::{Notice, Stopping, begun};
+use crate::lifecycle::{Notice, Stopping, TerminalFate, begun};
 use crate::older_agents;
 use crate::passwords::Passwords;
+use crate::scripts::Scripts;
+use crate::terminal_worker;
 use crate::terminals::{self, Terminals};
 use crate::updates::Updates;
 use crate::workspaces::Directory;
@@ -86,7 +87,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         })
     };
     let known = make(&config.settings).context("config.json: agents.providers")?;
-    identity::key_pair(&config.home)?;
+    let public_key = identity::key_pair(&config.home)?;
+    opencode::unpack_first(&config.home).context("cannot write the plugin for OpenCode")?;
     let storage = Storage::open(&config.home)?;
     let user_home = config.user_home.to_string_lossy().into_owned();
     let catalogs = Catalogs::new(known, user_home, Arc::clone(&updates));
@@ -108,25 +110,37 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         tokio::task::block_in_place(|| OwnerSocket::bind(&config.home, runtime.as_deref()))
             .context("cannot open the owner socket")?;
     let notice = owner_socket::Notice::write(&config.home, &socket, &server_id)?;
-    let starter = Starter {
-        program: std::env::current_exe().context("cannot find this program")?,
-        arguments: vec![STARTER.into()],
-    };
     let cli = std::env::var("PASEO_CLI").ok();
     let start = terminals::start(cli.as_deref());
     let reports = Some(format!("{near}{}", terminal_reports::PATH));
+    let launch = terminal_worker::launch(config.home.clone());
+    let terminals = Terminals::load(
+        config.home.clone(),
+        launch,
+        start,
+        reports,
+        Arc::clone(&updates),
+    );
+    let agent_hooks = AgentHooks::new(&config.user_home, |name| std::env::var(name).ok());
+    agent_hooks
+        .follow(|| config.settings.wants_agent_hooks())
+        .await;
     let daemon = Arc::new(Daemon {
+        terminals: terminals.await,
+        agent_hooks,
+        scripts: Scripts::new(Arc::clone(&updates)),
         agents,
         followers,
         icons: Icons::new(&config.home),
         installations: Installations::default(),
+        home: config.home.clone(),
         creations: Creations::new(config.home.join("creations"), Arc::clone(&updates)),
         lists: Lists::default(),
-        terminals: Terminals::new(starter, start, reports, Arc::clone(&updates)),
         sessions: Sessions::new(Arc::clone(&updates)),
         updates,
         screens: Screens::default(),
         downloads: Downloads::default(),
+        lanes: connections::Lanes::default(),
         diffs: Arc::default(),
         identity,
         passwords,
@@ -137,12 +151,21 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         workspaces,
         listen: listen.clone(),
         stopping: stopping.clone(),
+        pairing: Pairing {
+            public_key,
+            relay: config.relay,
+        },
         web_app: WebApp {
             folder: config.web_app,
             proxies: config.proxies,
         },
     });
     tokio::spawn(connections::watching::keep(Arc::clone(&daemon)));
+    let own = Arc::clone(&daemon);
+    tokio::spawn(async move { own.scripts.look_after().await });
+    tokio::spawn(connections::follow_projects(Arc::clone(&daemon)));
+    let followed = Arc::clone(&daemon);
+    tokio::spawn(async move { followed.workspaces.follow_repositories().await });
     let routes = connections::routes(Arc::clone(&daemon));
     let strangers = axum::serve(
         without_delay(network),
@@ -187,7 +210,18 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         if daemon.settings.resume_prompt().is_some() {
             daemon.agents.note_interrupted().await;
         }
-        tokio::join!(daemon.agents.close(), daemon.terminals.close());
+        let terminals = async {
+            match stopping.terminals() {
+                TerminalFate::Stay => daemon.terminals.leave().await,
+                // The supervisor tries again.
+                TerminalFate::End => {
+                    if let Err(error) = daemon.terminals.close().await {
+                        tracing::error!("{error}");
+                    }
+                }
+            }
+        };
+        tokio::join!(daemon.agents.close(), terminals);
     };
     let ended = tokio::time::timeout(LIMIT, end).await;
     drop((notice, socket));
@@ -215,7 +249,7 @@ fn stop_on_signals(stopping: Stopping) -> anyhow::Result<()> {
             _ = terminate.recv() => {}
             _ = interrupt.recv() => {}
         }
-        stopping.begin();
+        stopping.begin(TerminalFate::End);
     });
     Ok(())
 }

@@ -10,8 +10,25 @@ use tokio::sync::watch;
 
 use crate::adapters::lock_file::Endpoints;
 
-/// The line that asks the worker to end.
-pub const STOP: &str = "stop";
+/// What happens to the terminals when the worker ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TerminalFate {
+    /// They end too.
+    End,
+    /// They wait for the next daemon.
+    Stay,
+}
+
+impl TerminalFate {
+    /// The line that asks the worker to end.
+    pub fn stop(self) -> &'static str {
+        match self {
+            Self::End => "stop",
+            Self::Stay => "stop, but keep the terminals",
+        }
+    }
+}
 
 /// What the worker tells the supervisor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,9 +44,9 @@ pub enum Notice {
         owner: String,
     },
     /// A client asked for a new worker.
-    Restart,
+    Restart { terminals: TerminalFate },
     /// A client asked for the end of the whole daemon.
-    Stop,
+    Stop { terminals: TerminalFate },
 }
 
 impl Notice {
@@ -49,21 +66,31 @@ impl Notice {
     }
 }
 
-/// Becomes true once when the worker has to end.
+/// Is set once when the worker has to end.
 #[derive(Clone)]
-pub struct Stopping(watch::Sender<bool>);
+pub struct Stopping(watch::Sender<Option<TerminalFate>>);
 
 impl Stopping {
     pub fn new() -> Self {
-        Self(watch::Sender::new(false))
+        Self(watch::Sender::new(None))
     }
 
-    pub fn begin(&self) {
-        self.0.send_replace(true);
+    /// Only the first one counts.
+    pub fn begin(&self, terminals: TerminalFate) {
+        self.0.send_if_modified(|stop| {
+            let is_first = stop.is_none();
+            stop.get_or_insert(terminals);
+            is_first
+        });
+    }
+
+    /// They end if nobody said otherwise.
+    pub fn terminals(&self) -> TerminalFate {
+        self.0.borrow().unwrap_or(TerminalFate::End)
     }
 
     /// Whoever holds this is waited for.
-    pub fn follow(&self) -> watch::Receiver<bool> {
+    pub fn follow(&self) -> watch::Receiver<Option<TerminalFate>> {
         self.0.subscribe()
     }
 
@@ -78,11 +105,12 @@ impl Stopping {
         let stopping = self.clone();
         std::thread::spawn(move || {
             for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-                if line == STOP {
-                    stopping.begin();
+                let fates = [TerminalFate::End, TerminalFate::Stay];
+                if let Some(fate) = fates.into_iter().find(|fate| fate.stop() == line) {
+                    stopping.begin(fate);
                 }
             }
-            // The supervisor also took the log with it, so there is nobody left to tell. Its
+            // The terminals stay for the next daemon. The supervisor also took the log with it, so there is nobody left to tell. Its
             // successor needs the data folder at once.
             std::process::exit(0);
         });
@@ -90,7 +118,7 @@ impl Stopping {
 }
 
 /// Completes when a stop begins.
-pub async fn begun(mut stopping: watch::Receiver<bool>) {
+pub async fn begun(mut stopping: watch::Receiver<Option<TerminalFate>>) {
     // An error means that nobody can ask for a stop any more, which ends the worker as well.
-    let _ = stopping.wait_for(|stop| *stop).await;
+    let _ = stopping.wait_for(Option::is_some).await;
 }

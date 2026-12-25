@@ -52,9 +52,10 @@ const NOTHING = {
 
 /**
  * Builds these parts of the app from its source. What has to do with a screen or a disk is left out, unless `standIns`
- * has code for it, by the name of the package.
+ * has code for it, by the name of the package, or by the name in `@/` for a file of the app. `screens` names the files
+ * that draw something and are wanted anyway.
  */
-export async function buildApp(source, exports, standIns = {}) {
+export async function buildApp(source, exports, standIns = {}, screens = []) {
   const app = path.resolve(source, "packages/app/src");
   const plugin = {
     name: "paseo",
@@ -63,8 +64,8 @@ export async function buildApp(source, exports, standIns = {}) {
       build.onResolve({ filter: /^\.\.\/.*\/modules\// }, ({ path: name }) => ({ path: name, namespace: "nothing" }));
       build.onResolve({ filter: /^[^./]/ }, ({ path: name, kind }) => {
         if (kind === "entry-point") return;
-        if (name.startsWith("@/")) return build.resolve(`./${name.slice(2)}`, { resolveDir: app, kind });
         if (Object.hasOwn(standIns, name)) return { path: name, namespace: "stand-in" };
+        if (name.startsWith("@/")) return build.resolve(`./${name.slice(2)}`, { resolveDir: app, kind });
         if (name.startsWith("zustand")) return { path: name, namespace: "store" };
         if (!/^(@getpaseo\/|fast-deep-equal$|zod$)/.test(name)) return { path: name, namespace: "nothing" };
         return { path: pathToFileURL(require.resolve(name)).href, external: true };
@@ -72,7 +73,7 @@ export async function buildApp(source, exports, standIns = {}) {
       build.onLoad({ filter: /.*/, namespace: "store" }, () => ({ contents: STORE }));
       build.onLoad({ filter: /.*/, namespace: "stand-in" }, ({ path: name }) => ({ contents: standIns[name], resolveDir: app }));
       build.onLoad({ filter: /.*/, namespace: "nothing" }, () => NOTHING);
-      build.onLoad({ filter: /\.tsx$/ }, () => NOTHING);
+      build.onLoad({ filter: /\.tsx$/ }, ({ path: file }) => (screens.includes(path.basename(file)) ? undefined : NOTHING));
     },
   };
   const folder = mkdtempSync(path.join(os.tmpdir(), "paseo-app-"));
@@ -83,7 +84,7 @@ export async function buildApp(source, exports, standIns = {}) {
       resolveDir: app,
     },
     bundle: true, format: "esm", platform: "node", outfile, plugins: [plugin], logLevel: "error",
-    define: { __DEV__: "false" }, resolveExtensions: [".ts", ".tsx", ".js", ".json", ".web.ts", ".web.tsx"],
+    jsx: "automatic", define: { __DEV__: "false" }, resolveExtensions: [".ts", ".tsx", ".js", ".json", ".web.ts", ".web.tsx"],
   });
   try {
     return await import(pathToFileURL(outfile));

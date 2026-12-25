@@ -15,6 +15,8 @@ use super::super::child::lock;
 use super::super::files::write_private;
 use crate::providers::ProviderError;
 
+/// The plugin for OpenCode 1.
+const FIRST: &[u8] = include_bytes!("plugin/version-1.mjs");
 const PLUGIN: &[u8] = include_bytes!("plugin/server.js");
 /// What the plugin remembers while OpenCode loads it again.
 const STATE: &[u8] = include_bytes!("plugin/state.mjs");
@@ -44,11 +46,21 @@ fn write(path: &Path, content: impl AsRef<[u8]>) -> io::Result<()> {
     write_private(path, content)
 }
 
+fn digest(content: &[u8]) -> String {
+    let digest = Sha256::digest(content);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Puts the plugin for OpenCode 1 in the daemon's own folder. Paseo does so at every start, whether
+/// OpenCode is there or not. This daemon works only with OpenCode 2 and does not use the file.
+pub fn unpack_first(home: &Path) -> io::Result<()> {
+    let name = format!("runtime/opencode/paseo-{}.mjs", digest(FIRST));
+    write(&home.join(name), FIRST)
+}
+
 /// Keeps the plugin in the daemon's own folder, and returns where.
 pub fn unpack(home: &Path) -> io::Result<PathBuf> {
-    let digest = Sha256::digest(PLUGIN);
-    let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    let folder = home.join(format!("runtime/opencode/paseo-v2-{digest}"));
+    let folder = home.join(format!("runtime/opencode/paseo-v2-{}", digest(PLUGIN)));
     write(&folder.join("server.js"), PLUGIN)?;
     write(&folder.join("state.mjs"), STATE)?;
     write(&folder.join("package.json"), about("paseo-opencode-bridge"))?;
@@ -197,6 +209,17 @@ mod tests {
         fs::write(settings.join(MANAGED).join("state.mjs"), "other").unwrap();
         let error = install(&settings).unwrap_err().0;
         assert!(error.starts_with("Cannot update OpenCode bridge state module"));
+    }
+
+    #[test]
+    fn the_first_plugin_has_the_same_name_as_with_paseo() {
+        let folder = TestFolder::new();
+        unpack_first(&folder.0).unwrap();
+        unpack_first(&folder.0).unwrap();
+        let entries = fs::read_dir(folder.0.join("runtime/opencode")).unwrap();
+        let names: Vec<_> = entries.map(|entry| entry.unwrap().file_name()).collect();
+        let digest = "d02201db44bbe121a541882887352959ccca367084e10028fad4cb6dab769fc7";
+        assert_eq!(names, [format!("paseo-{digest}.mjs").as_str()]);
     }
 
     #[test]

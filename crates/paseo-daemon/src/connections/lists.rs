@@ -8,7 +8,8 @@ use std::collections::HashMap;
 use paseo_core::agents::Reach;
 use paseo_core::copies::{Tracked, Update, Whole};
 use paseo_protocol::{
-    AgentQueueSyncRequestMessage, CreationSnapshotWorkspace, CreationSubscribeRequest,
+    AgentQueueSyncRequestMessage, ArchivedAgentHeadSyncRequestMessage,
+    ArchivedWorkspaceHeadSyncRequestMessage, CreationSnapshotWorkspace, CreationSubscribeRequest,
     DaemonClientsListRequest, FetchAgentsRequestMessage, FetchAgentsRequestMessageSync,
     FetchAgentsResponseMessagePayloadEntriesItem, FetchWorkspacesRequestMessage,
     ProjectListRequestMessage, ProjectListResponseMessagePayloadSync,
@@ -16,7 +17,8 @@ use paseo_protocol::{
     ProjectListResponseMessagePayloadSyncRemovalsItem, SessionOutboundMessage,
     SetAgentTimelineSubscriptionRequestMessage, SubscribeTerminalsRequest,
     SubscriptionReleaseRequest, SubscriptionReleaseResponse, SubscriptionReleaseResponsePayload,
-    UnsubscribeTerminalsRequest, WorkspaceLabelListRequest, WorkspaceProjectDescriptorPayload,
+    SyncResponseMeta, SyncResponseMetaMode, SyncResponseMetaReason, UnsubscribeTerminalsRequest,
+    WorkspaceLabelListRequest, WorkspaceProjectDescriptorPayload,
 };
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -28,6 +30,7 @@ use super::outbox::{Outbox, TerminalFilter};
 mod agents;
 mod clients;
 mod creation;
+mod heads;
 mod labels;
 mod projects;
 mod queue;
@@ -35,6 +38,7 @@ mod terminals;
 mod timelines;
 mod workspaces;
 
+pub use heads::Of as HeadOf;
 pub use projects::project;
 pub use terminals::{once as terminals_once, terminals_changed};
 
@@ -44,6 +48,8 @@ pub enum List {
     Workspaces(Box<FetchWorkspacesRequestMessage>),
     Projects(Box<ProjectListRequestMessage>),
     Queue(Box<AgentQueueSyncRequestMessage>),
+    ArchivedWorkspaces(Box<ArchivedWorkspaceHeadSyncRequestMessage>),
+    ArchivedAgents(Box<ArchivedAgentHeadSyncRequestMessage>),
     Timelines(Box<SetAgentTimelineSubscriptionRequestMessage>),
     Creation(Box<CreationSubscribeRequest>),
     Labels(Box<WorkspaceLabelListRequest>),
@@ -69,6 +75,7 @@ pub struct Lists {
     projects: Mutex<Tracked<Project>>,
     /// Only the queues that somebody asked for, by agent.
     queues: Mutex<HashMap<String, Tracked<queue::Waiting>>>,
+    heads: heads::Heads,
 }
 
 impl Default for Lists {
@@ -79,6 +86,7 @@ impl Default for Lists {
             workspaces: Mutex::default(),
             projects: Mutex::default(),
             queues: Mutex::default(),
+            heads: heads::Heads::default(),
         }
     }
 }
@@ -101,6 +109,26 @@ impl Lists {
         }
         let after = sync.after_seq.ok_or(Whole::New)?;
         u64::try_from(after).map_err(|_| Whole::TooOld)
+    }
+
+    /// The same for the lists that are asked for with a cursor.
+    fn sync<T>(&self, epoch: String, update: &Update<T>) -> SyncResponseMeta {
+        SyncResponseMeta {
+            mode: match update.whole {
+                Some(_) => SyncResponseMetaMode::Snapshot,
+                None => SyncResponseMetaMode::Changes,
+            },
+            epoch,
+            head_seq: number(update.last),
+            start_seq: None,
+            has_older: None,
+            has_newer: None,
+            reason: update.whole.map(|why| match why {
+                Whole::New => SyncResponseMetaReason::NoCursor,
+                Whole::OtherCount => SyncResponseMetaReason::EpochChanged,
+                Whole::TooOld => SyncResponseMetaReason::CursorExpired,
+            }),
+        }
     }
 
     fn meta<T>(&self, update: &Update<T>, reach: Reach) -> Meta {
@@ -159,11 +187,13 @@ pub async fn answer(
         List::Workspaces(request) => workspaces::answer(daemon, *request, outbox).await?,
         List::Projects(request) => projects::answer(daemon, *request, outbox).await,
         List::Queue(request) => queue::answer(daemon, *request, outbox).await,
+        List::ArchivedWorkspaces(request) => heads::workspaces(daemon, *request, outbox).await,
+        List::ArchivedAgents(request) => heads::agents(daemon, *request, outbox).await,
         List::Timelines(request) => timelines::answer(daemon, *request, outbox).await,
         List::Creation(request) => creation::answer(daemon, *request, outbox).await,
         List::Labels(request) => labels::answer(daemon, *request, outbox).await,
         List::Clients(request) => clients::answer(daemon, *request, outbox),
-        List::Terminals(request) => terminals::answer(daemon, *request, outbox).await,
+        List::Terminals(request) => terminals::answer(daemon, *request, outbox).await?,
         List::LeaveTerminals(request) => {
             outbox.leave_terminals(&TerminalFilter {
                 cwd: request.cwd,

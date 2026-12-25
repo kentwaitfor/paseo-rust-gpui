@@ -13,7 +13,9 @@ use gpui::{
     ScrollEvent, Task, Window, canvas, container_query, div, list, point, px,
 };
 use jiff::Zoned;
-use paseo_chat::{Around, Display, Item, Older, Placed, Reach, Seen, Shown, Status, show};
+use paseo_chat::{
+    Around, Display, Item, LiveTurn, Older, Placed, Reach, Seen, Shown, Status, show,
+};
 use paseo_client::chat::{Content, Place, Time};
 use paseo_client::chats::{Activity, Load, OpenChat};
 use paseo_client::directory::OpenTurn;
@@ -28,9 +30,12 @@ use paseo_ui::theme::{ActiveTheme, radius};
 
 use crate::edits::edits;
 use crate::footer::{self, Clock};
+use crate::known::Known;
 use crate::message::{self, Prompt};
+use crate::opened::{Fold, Opened};
 use crate::when::when;
-use crate::{names, row, text};
+use crate::work::{Wish, Work};
+use crate::{names, notes, row, tasks};
 
 /// So close to the end, the button that goes there is not needed.
 const NEAR_END: Pixels = px(64.);
@@ -49,23 +54,27 @@ pub struct Feed {
     /// Of the rows, see [`Activity::in_chat`].
     pub activity: Activity,
     pub waits_for_permission: bool,
+    pub known: Arc<Known>,
 }
 
 /// What the user wants.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatEvent {
     /// The rows before the first one are needed.
     LoadOlder,
+    /// A file beside the chat. Its path is as the agent wrote it.
+    OpenFile(String),
 }
 
 pub struct ChatView {
     feed: Feed,
     display: Display,
-    opened: HashSet<String>,
-    kept: HashSet<String>,
+    opened: Opened,
     /// Long prompts that show all of their text.
     long: HashSet<String>,
     shown: Shown,
+    /// The turn that ran at the last look.
+    live: Option<LiveTurn>,
     window: paseo_chat::Window,
     /// The first of the shown items that is in the list.
     first: usize,
@@ -155,10 +164,10 @@ impl ChatView {
             older: Older::new(feed.open.is_synced || has_rows),
             feed,
             display: Display::default(),
-            opened: HashSet::new(),
-            kept: HashSet::new(),
+            opened: Opened::default(),
             long: HashSet::new(),
             shown: Shown::default(),
+            live: None,
             window: paseo_chat::Window::default(),
             first: 0,
             list,
@@ -174,6 +183,7 @@ impl ChatView {
             focus: cx.focus_handle(),
         };
         view.look_again();
+        view.live = view.shown.live_turn.clone();
         view
     }
 
@@ -182,6 +192,7 @@ impl ChatView {
         let had = self.reach().first;
         self.feed = feed;
         self.look_again();
+        self.keep_open();
         let came = match (&self.feed.open.older, self.asked) {
             (_, Asked::Nothing) => None,
             (Load::Loading, _) => {
@@ -204,6 +215,25 @@ impl ChatView {
     pub fn go_to_end(&mut self, cx: &mut Context<Self>) {
         self.list.set_follow_mode(FollowMode::Tail);
         cx.notify();
+    }
+
+    /// Opens the row with this ID, if it is closed.
+    pub fn open(&mut self, id: &str, cx: &mut Context<Self>) {
+        let own = |fold: &Fold| self.rows().iter().any(|row| holds(&row.item, fold));
+        let id = || id.to_owned();
+        let folds = [
+            Fold::Group(id()),
+            Fold::Turn(id()),
+            Fold::Call {
+                id: id(),
+                is_alone: true,
+            },
+            Fold::Row(id()),
+        ];
+        let fold = folds.into_iter().find(own);
+        if let Some(fold) = fold.filter(|fold| !self.opened.has(fold)) {
+            self.toggle(fold, cx);
+        }
     }
 
     fn rows(&self) -> &[Placed] {
@@ -268,14 +298,28 @@ impl ChatView {
         (self.shown, self.first) = (shown, start);
     }
 
+    /// A turn that ends while somebody looks into one of its calls stays as it is.
+    fn keep_open(&mut self) {
+        let live = self.shown.live_turn.as_ref();
+        let ended = self
+            .live
+            .take_if(|own| live.is_none_or(|live| live.host != own.host));
+        self.live = live.cloned();
+        let Some(ended) = ended else { return };
+        let calls = ended.calls.iter().map(|call| call.id.as_str());
+        if self.opened.looks_into(calls) && self.opened.kept.insert(ended.host) {
+            self.look_again();
+        }
+    }
+
     fn around<'a>(&'a self, turn: Option<&'a OpenTurn>) -> Around<'a> {
         Around {
             display: self.display,
             shows_thoughts: false,
             turn,
             waits_for_permission: self.feed.waits_for_permission,
-            opened: &self.opened,
-            kept: &self.kept,
+            opened: &self.opened.turns,
+            kept: &self.opened.kept,
         }
     }
 
@@ -504,6 +548,31 @@ impl ChatView {
         cx.notify();
     }
 
+    fn grant(&mut self, wish: Wish, cx: &mut Context<Self>) {
+        match wish {
+            Wish::Toggle(fold) => self.toggle(fold, cx),
+            Wish::OpenFile(path) => cx.emit(ChatEvent::OpenFile(path)),
+        }
+    }
+
+    /// Opens or closes something. Its own line stays where it is.
+    fn toggle(&mut self, fold: Fold, cx: &mut Context<Self>) {
+        self.list.pause_following_tail();
+        let is_turn = matches!(fold, Fold::Turn(_));
+        let rows = self.rows().iter();
+        let at = rows
+            .map(|row| &row.item)
+            .position(|item| holds(item, &fold));
+        self.opened.toggle(fold);
+        if is_turn {
+            self.look_again();
+        }
+        if let Some(at) = at {
+            self.list.remeasure_items(at + 1..at + 2);
+        }
+        cx.notify();
+    }
+
     /// The item of the list: the space at its start, a row, or what is at its end.
     fn draw(
         &self,
@@ -549,18 +618,34 @@ impl ChatView {
             let width = row::width_in(self.width, placed.indent);
             return prompt.draw(width, window, cx).into_any_element();
         }
-        match &placed.item {
-            Item::Row(row) => match &row.content {
-                Content::Reply(reply) => {
-                    message::reply(id, &reply.text, placed, cx).into_any_element()
-                }
-                Content::Notice(notice) => text::plain(&notice.message, cx),
-                Content::ToolCall(call) => text::plain(&call.name, cx),
-                _ => div().into_any_element(),
-            },
-            Item::Group(group) => text::plain(&group.work.sentence(), cx),
-            Item::Folded(folded) => text::plain(&folded.work.sentence(), cx),
-            Item::Message(_) => div().into_any_element(),
+        let view = view.clone();
+        let work = Work {
+            opened: &self.opened,
+            known: &self.feed.known,
+            wish: Rc::new(move |wish, cx| view.update(cx, |view, cx| view.grant(wish, cx))),
+        };
+        let row = match &placed.item {
+            Item::Row(row) => row,
+            Item::Group(group) => return work.group(group, window, cx),
+            Item::Folded(turn) => return work.turn(turn),
+            Item::Message(_) => return div().into_any_element(),
+        };
+        let fold = Fold::Row(id.to_owned());
+        let is_open = self.opened.has(&fold);
+        match &row.content {
+            Content::Reply(reply) => message::reply(id, &reply.text, placed, cx).into_any_element(),
+            Content::ToolCall(_) | Content::Thought(_) => work
+                .call(row, true, window, cx)
+                .unwrap_or_else(|| div().into_any_element()),
+            Content::Tasks(list) => tasks::tasks(id, list, is_open, work.toggle(fold), window, cx),
+            Content::Notice(notice) => notes::notice(id, notice, cx),
+            Content::Compaction(compaction) => notes::compaction(id, compaction, window, cx),
+            Content::ProviderSwitch(switch) => {
+                let toggle = work.toggle(fold);
+                notes::switch(id, switch, is_open, toggle, &self.feed.known, window, cx)
+            }
+            // Plugins draw their own rows.
+            Content::Prompt(_) | Content::Plugin(_) => div().into_any_element(),
         }
     }
 
@@ -777,6 +862,20 @@ impl ChatView {
                 .named(names::EMPTY)
                 .into_any_element()
         })
+    }
+}
+
+/// Whether this is the row where it opens.
+fn holds(item: &Item, fold: &Fold) -> bool {
+    match (item, fold) {
+        (Item::Folded(turn), Fold::Turn(host)) => turn.host == *host,
+        (Item::Group(group), Fold::Group(id)) => group.id == *id,
+        (Item::Group(group), Fold::Call { id, .. }) => group.calls.iter().any(|row| row.id == *id),
+        (Item::Row(row), Fold::Call { id, .. } | Fold::Row(id)) => {
+            let is_call = matches!(row.content, Content::ToolCall(_) | Content::Thought(_));
+            row.id == *id && is_call == matches!(fold, Fold::Call { .. })
+        }
+        _ => false,
     }
 }
 

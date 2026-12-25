@@ -1,0 +1,157 @@
+//! The folders that somebody works in, for an app.
+
+use std::sync::Arc;
+
+use paseo_client::checkouts::{
+    self, Action, ActionKind, CheckoutStatus, Checkouts, Commits, Fetched, Part, Progress,
+    PullRequestStatus, ShownCheckout,
+};
+use paseo_client::time::Moment;
+use paseo_client::{Connection, Failure};
+use tokio::sync::mpsc::WeakUnboundedSender;
+use tokio::sync::{oneshot, watch};
+
+use crate::client::{Client, Order};
+
+/// A folder that somebody works in. This alone asks the daemon for nothing.
+#[derive(Clone)]
+pub struct Checkout {
+    folder: Arc<str>,
+    shown: watch::Receiver<checkouts::Shown>,
+    orders: WeakUnboundedSender<Order>,
+}
+
+impl Client {
+    pub fn checkout(&self, folder: &str) -> Checkout {
+        Checkout {
+            folder: folder.into(),
+            shown: self.checkouts.clone(),
+            orders: self.orders.downgrade(),
+        }
+    }
+}
+
+impl Checkout {
+    /// How it is checked out.
+    pub fn status(&self) -> Watched<CheckoutStatus> {
+        self.watch(Part::Status, |shown| &shown.status)
+    }
+
+    /// The pull request of its branch.
+    pub fn pull_request(&self) -> Watched<PullRequestStatus> {
+        self.watch(Part::PullRequest, |shown| &shown.pull_request)
+    }
+
+    /// The newest commits. Nothing comes from a daemon for which
+    /// [`lists_commits`](checkouts::lists_commits) does not hold.
+    pub fn commits(&self) -> Watched<Commits> {
+        self.watch(Part::Commits, |shown| &shown.commits)
+    }
+
+    /// How far its actions are, whoever started them.
+    pub fn progress(&self) -> Progresses {
+        Progresses(self.clone())
+    }
+
+    /// Asks again for all that somebody watches here, after something else than an action changed it.
+    pub fn renew(&self) {
+        let folder = Arc::clone(&self.folder);
+        self.order(move |checkouts, connection, now| checkouts.renew(now, connection, &folder));
+    }
+
+    /// Waits until it is done and all that somebody watches here is up to date. If the same action
+    /// runs already, this waits for that one instead.
+    pub async fn run(&self, action: Action) -> Result<(), Failure> {
+        let (done, outcome) = oneshot::channel();
+        let folder = Arc::clone(&self.folder);
+        self.order(move |checkouts, connection, now| {
+            checkouts.run(now, connection, &folder, action, move |outcome| {
+                let _ = done.send(outcome);
+            });
+        });
+        // It only goes unanswered if nothing runs the client any more.
+        outcome.await.unwrap_or(Err(Failure::Closed))
+    }
+
+    fn watch<T>(&self, part: Part, of: fn(&ShownCheckout) -> &Fetched<T>) -> Watched<T> {
+        let folder = Arc::clone(&self.folder);
+        self.order(move |checkouts, connection, now| {
+            checkouts.watch(now, connection, &folder, part);
+        });
+        Watched {
+            checkout: self.clone(),
+            part,
+            of,
+        }
+    }
+
+    fn order(&self, act: impl FnOnce(&mut Checkouts, &mut Connection, Moment) + Send + 'static) {
+        if let Some(orders) = self.orders.upgrade() {
+            let _ = orders.send(Order::WithCheckouts(Box::new(act)));
+        }
+    }
+
+    /// Waits until this part of what there is to see is another one. `None` if the client is closed.
+    async fn changed<V: PartialEq>(&mut self, see: impl Fn(&ShownCheckout) -> V) -> Option<V> {
+        let folder = &self.folder;
+        let see = |shown: &checkouts::Shown| {
+            let nothing = ShownCheckout::default();
+            see(shown.get(folder).map_or(&nothing, |shown| shown))
+        };
+        let before = see(&self.shown.borrow_and_update());
+        loop {
+            self.shown.changed().await.ok()?;
+            let now = see(&self.shown.borrow_and_update());
+            if now != before {
+                return Some(now);
+            }
+        }
+    }
+}
+
+/// A part of what is known of a folder. The client keeps it up to date until this is dropped.
+pub struct Watched<T> {
+    checkout: Checkout,
+    part: Part,
+    of: fn(&ShownCheckout) -> &Fetched<T>,
+}
+
+impl<T: Clone + PartialEq> Watched<T> {
+    pub fn shown(&self) -> Fetched<T> {
+        let all = self.checkout.shown.borrow();
+        all.get(&self.checkout.folder)
+            .map(|shown| (self.of)(shown).clone())
+            .unwrap_or_default()
+    }
+
+    /// Waits until there is something else to see. `None` if the client is closed.
+    pub async fn changed(&mut self) -> Option<Fetched<T>> {
+        let of = self.of;
+        self.checkout.changed(|shown| of(shown).clone()).await
+    }
+}
+
+impl<T> Drop for Watched<T> {
+    fn drop(&mut self) {
+        let (folder, part) = (Arc::clone(&self.checkout.folder), self.part);
+        self.checkout
+            .order(move |checkouts, _, now| checkouts.unwatch(now, &folder, part));
+    }
+}
+
+/// How far the actions in a folder are.
+pub struct Progresses(Checkout);
+
+impl Progresses {
+    pub fn of(&self, action: ActionKind) -> Progress {
+        let all = self.0.shown.borrow();
+        let shown = all.get(&self.0.folder);
+        shown.map_or(Progress::Idle, |shown| shown.progress(action))
+    }
+
+    /// Waits until one of them is further. `None` if the client is closed.
+    pub async fn changed(&mut self) -> Option<()> {
+        self.0.changed(|shown| shown.actions.clone()).await?;
+        Some(())
+    }
+}
