@@ -11,3 +11,10 @@ publish = false
 # The generated message types are large, and full debug data doubles their build time.
 [profile.dev]
 debug = "line-tables-only"
+
+# Checking a password is slow on purpose. Without optimization it takes seconds, longer than clients wait.
+[profile.dev.package.bcrypt]
+opt-level = 3
+
+[profile.dev.package.blowfish]
+opt-level = 3
