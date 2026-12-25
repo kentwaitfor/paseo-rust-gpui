@@ -2,6 +2,7 @@
 
 mod header;
 mod measure;
+mod notes;
 mod page;
 mod paint;
 
@@ -16,16 +17,19 @@ use gpui::{
     ScrollEvent, Size, Task, Window, div, point, px,
 };
 use paseo_content::diff::{
-    Arrangement, Document, File, Hit, Position, Selection, Setting, Stretch, window_at,
+    Arrangement, Document, File, Hit, Position, Rooms, Selection, Setting, Spot, Stretch, window_at,
 };
 
 use super::face::{Face, Fonts};
 use super::selection::{CONTEXT, Copy};
 use super::style::{Choices, Density, Style};
 use crate::names::{self, Named};
+use crate::pointer::Pointer;
 use crate::scrollbar::Bar;
 use crate::theme::ActiveTheme;
 use measure::{Measure, Widths};
+use notes::Adding;
+pub use notes::{DrawNote, Notes};
 use paint::Look;
 
 /// How long a new size has to last before lines are broken for it.
@@ -48,6 +52,8 @@ pub enum DiffsEvent {
     TextMenu {
         at: Point<Pixels>,
     },
+    /// Somebody wants to write about this line.
+    Commented(Spot),
 }
 
 /// Shows changed files below each other. It fills its parent, and scrolls on its own.
@@ -77,6 +83,8 @@ pub struct Diffs {
     held: Option<(Pixels, Pixels)>,
     /// The line that the menu was opened on.
     menu: Option<Position>,
+    notes: Option<Notes>,
+    adding: Option<Adding>,
 }
 
 struct Laid {
@@ -136,6 +144,8 @@ impl Diffs {
             active: None,
             held: None,
             menu: None,
+            notes: None,
+            adding: None,
         }
     }
 
@@ -273,6 +283,11 @@ impl Diffs {
                 Some(document) if is_same => document,
                 before => Document::new(&self.files, &self.collapsed, setting, &ruler, before),
             };
+            if let Some(notes) = &self.notes {
+                document.make_room(&notes.rooms);
+            } else {
+                document.make_room(&Rooms::default());
+            }
             document.settle_at(&mut self.scroll, view, held, &ruler);
             before = Some(Laid {
                 window: window_at(self.scroll, view),
@@ -383,6 +398,7 @@ impl Diffs {
         if self.scroll != scroll {
             self.scroll = scroll;
             self.active = None;
+            self.adding = None;
             cx.notify();
         }
     }
@@ -477,7 +493,15 @@ impl Diffs {
     }
 
     fn move_mouse(&mut self, at: Point<Pixels>, is_here: bool, cx: &mut Context<Self>) {
-        let active = match self.hit(at) {
+        let hit = self.hit(at);
+        if is_here || self.drag.is_some() {
+            let position = match hit {
+                Some(Hit::Text { position, .. }) => Some(position),
+                _ => None,
+            };
+            self.point_at(position, cx);
+        }
+        let active = match hit {
             Some(Hit::Header(section)) if is_here && self.folds => {
                 let document = self.document().expect("something was hit");
                 Some(document.sections()[section].file.path.clone())
@@ -511,6 +535,13 @@ impl Diffs {
         let has_moved = drag.has_moved || (at - drag.from).magnitude() >= DRAGGED;
         if drag.dismisses && !has_moved {
             self.selection = None;
+        } else if !has_moved
+            && Pointer::of(cx).is_finger()
+            && let Some(Hit::Text { position, .. }) = self.hit(at)
+            && let Some(spot) = self.spot_at(position)
+        {
+            self.selection = None;
+            cx.emit(DiffsEvent::Commented(spot));
         }
         cx.notify();
     }
@@ -596,8 +627,11 @@ impl Render for Diffs {
             .bg(look.surface)
             .track_focus(&self.focus)
             .key_context(CONTEXT)
-            .on_action(cx.listener(|diffs, _: &Copy, _, cx| {
-                if let Some(text) = diffs.copied() {
+            .on_action(cx.listener(|diffs, _: &Copy, window, cx| {
+                // What is written over the page has text of its own.
+                if !diffs.focus.is_focused(window) {
+                    cx.propagate();
+                } else if let Some(text) = diffs.copied() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
             }))

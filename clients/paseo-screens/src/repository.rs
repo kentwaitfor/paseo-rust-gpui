@@ -339,6 +339,7 @@ impl Repository {
             },
             is_offline: !self.is_connected,
             sets_base: self.can.set_base,
+            agents: vec![],
         }
     }
 

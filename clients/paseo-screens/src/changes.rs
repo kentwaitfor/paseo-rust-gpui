@@ -185,6 +185,8 @@ impl ChangesPane {
             } => self.act(*action, path, old_path.as_deref(), window, cx),
             PanelEvent::OpenChanges(file) => cx.emit(Wanted::Changes(file.clone())),
             PanelEvent::OpenCommit(sha) => cx.emit(Wanted::Commit(sha.clone())),
+            // Nobody can write comments here yet.
+            PanelEvent::Feedback(_) | PanelEvent::Attached(_) => {}
         }
     }
 

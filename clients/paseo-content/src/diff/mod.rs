@@ -9,6 +9,7 @@ mod counts;
 pub(crate) mod document;
 pub(crate) mod fragments;
 mod lines;
+mod rooms;
 mod selection;
 pub(crate) mod shaping;
 
@@ -21,6 +22,7 @@ pub use document::{
 };
 pub use fragments::{Fragment, Letter};
 pub use lines::Cells;
+pub use rooms::Rooms;
 pub use selection::{Hit, Mark, Position, Selection};
 pub use shaping::Ruler;
 

@@ -10,6 +10,8 @@ use gpui::{
 use paseo_changes::{Checkout, Commits, Comparison, Diff, Git};
 use paseo_content::diff::Arrangement;
 use paseo_git_actions::Hosting;
+use paseo_protocol::ReviewAttachmentMode;
+use paseo_review::{About, Key};
 use paseo_ui::content::{Choices, Diffs, DiffsEvent};
 use paseo_ui::file_menu::{FileAction, Offers, file_menu};
 use paseo_ui::font::line_height;
@@ -22,16 +24,18 @@ use paseo_ui::theme::{ActiveTheme, radius};
 
 use crate::body::{Body, Says, Switched};
 use crate::branches::{BranchEvent, Branches, Repository};
+use crate::comments::{Comments, CommentsEvent, Subject};
 use crate::commit_list::{CommitList, CommitsEvent};
 use crate::files::{Files, FilesEvent, kind};
 use crate::git_button::GitButton;
 use crate::jump::{self, Jump, JumpEvent};
 use crate::names;
+use crate::reviews::{Attached, Feedback, Place, Recipient, Reviews};
 use crate::text_menu::TextMenu;
 use crate::toolbar::{Bar, Choice, Parts, comparison_menu, comparisons, option_menu};
 
 /// What a panel is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Shows {
     /// The changes, with the tree beside them.
     Both,
@@ -62,6 +66,8 @@ pub struct Told {
     pub is_offline: bool,
     /// The daemon can set the base of a worktree.
     pub sets_base: bool,
+    /// The agents that have a tab in the workspace, in the order of the tabs.
+    pub agents: Vec<Recipient>,
 }
 
 /// How a person likes to see changes, in every workspace.
@@ -129,6 +135,10 @@ pub enum PanelEvent {
         path: String,
         old_path: Option<String>,
     },
+    /// Send this to the agent, and tell [`Reviews::was_sent`] how that went.
+    Feedback(Feedback),
+    /// What goes with the next message in this workspace. None if there is nothing any more.
+    Attached(Option<Attached>),
 }
 
 /// It has the color of what it is in.
@@ -146,6 +156,7 @@ pub struct Panel {
     branches: Entity<Branches>,
     commits: Entity<CommitList>,
     jump: Entity<Jump>,
+    comments: Option<(Place, Entity<Comments>, Subscription)>,
     bar: Parts<Self>,
     header_menu: Entity<Menu<FileAction>>,
     /// The file that the menu is about.
@@ -233,6 +244,7 @@ impl Panel {
             branches,
             commits,
             jump,
+            comments: None,
             bar: Parts {
                 comparisons,
                 options,
@@ -245,6 +257,61 @@ impl Panel {
             text_menu,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Lets a person write about the changes, and send that to an agent. Without this, nobody can.
+    pub fn review(&mut self, reviews: Entity<Reviews>, place: Place, cx: &mut Context<Self>) {
+        let comments = cx.new(|cx| Comments::new(reviews, self.shows, cx));
+        self.body
+            .update(cx, |body, cx| body.float(comments.clone(), cx));
+        let heard = cx.subscribe(&comments, |_, _, event, cx| {
+            cx.emit(match event {
+                CommentsEvent::Send(feedback) => PanelEvent::Feedback(feedback.clone()),
+                CommentsEvent::Attached(attached) => PanelEvent::Attached(attached.clone()),
+            });
+        });
+        let seen = cx.observe(&comments, |_, _, cx| cx.notify());
+        self.comments = Some((place, comments, Subscription::join(heard, seen)));
+        self.follow(cx);
+        cx.notify();
+    }
+
+    /// Tells the comments which changes are shown.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let Some((place, comments, _)) = &self.comments else {
+            return;
+        };
+        let mode = match self.comparison {
+            Comparison::Uncommitted => ReviewAttachmentMode::Uncommitted,
+            Comparison::Base => ReviewAttachmentMode::Base,
+            Comparison::All => ReviewAttachmentMode::All,
+        };
+        let subject = self.git().map(|git| {
+            let base = git.comparison_base.as_deref().or(git.base.as_deref());
+            Subject {
+                key: Key::new(
+                    &place.host,
+                    place.workspace.as_deref(),
+                    &place.folder,
+                    mode,
+                    base,
+                    self.preferences.ignores_spaces,
+                ),
+                about: About {
+                    folder: place.folder.clone(),
+                    mode,
+                    base: base.map(str::to_owned),
+                },
+            }
+        });
+        let files = match &self.told.diff {
+            Diff::Files { files, .. } => files.clone(),
+            Diff::Loading(_) | Diff::Failed(_) => vec![],
+        };
+        let agents = (self.told.agents.clone(), self.told.is_offline);
+        comments.update(cx, |comments, cx| {
+            comments.follow(subject, files, agents, cx)
+        });
     }
 
     /// Shows what the daemon told. It can be called at every change.
@@ -271,6 +338,7 @@ impl Panel {
         });
         self.branches
             .update(cx, |branches, cx| branches.show(repository, cx));
+        self.follow(cx);
         self.say(cx);
     }
 
@@ -312,6 +380,7 @@ impl Panel {
     pub fn set_comparison(&mut self, comparison: Comparison, cx: &mut Context<Self>) {
         if self.comparison != comparison {
             self.comparison = comparison;
+            self.follow(cx);
             self.say(cx);
         }
     }
@@ -322,6 +391,7 @@ impl Panel {
             self.diffs.update(cx, |diffs, cx| {
                 diffs.set_wraps(preferences.wraps, cx);
             });
+            self.follow(cx);
             self.say(cx);
         }
     }
@@ -497,6 +567,11 @@ impl Panel {
     ) {
         match event {
             DiffsEvent::Pressed { .. } => self.keep_closed_files(cx),
+            DiffsEvent::Commented(spot) => {
+                if let Some((_, comments, _)) = &self.comments {
+                    comments.update(cx, |comments, cx| comments.start(spot.clone(), cx));
+                }
+            }
             DiffsEvent::HeaderMenu { path, at } => {
                 let Diff::Files { files, .. } = &self.told.diff else {
                     return;
@@ -608,11 +683,24 @@ impl Render for Panel {
         };
         let is_loaded = matches!(self.told.diff, Diff::Files { .. });
         let jumps = is_compact && self.shows == Shows::Both && has_files && is_loaded;
-        let room = match jumps {
-            true => jump::ROOM + window.insets().safe_area.bottom,
-            false => px(0.),
-        };
-        self.diffs.update(cx, |diffs, cx| diffs.set_inset(room, cx));
+        let jump = if jumps { jump::ROOM } else { px(0.) };
+        let mut room = jump;
+        let mut notes = None;
+        if let Some((_, comments, _)) = &self.comments {
+            comments.update(cx, |comments, cx| {
+                comments.prepare(is_compact, window, cx);
+                comments.set_below(jump, cx);
+                room += comments.covered(is_compact, window, cx);
+                notes = comments.notes(is_compact, cx);
+            });
+        }
+        if room > px(0.) {
+            room += window.insets().safe_area.bottom;
+        }
+        self.diffs.update(cx, |diffs, cx| {
+            diffs.set_inset(room, cx);
+            diffs.set_notes(notes, cx);
+        });
         let content = match self.shows {
             Shows::Tree if has_files => AnyView::from(self.files.clone()),
             Shows::Both if has_files && self.layout.shows_tree && !is_compact => {

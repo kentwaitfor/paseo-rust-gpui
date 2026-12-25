@@ -154,6 +154,27 @@ pub fn floating_button(
     Control::new(name, button, Ring::Around(radius::FULL))
 }
 
+/// As [`floating_button`], with a text beside the icon.
+pub fn floating_text_button(
+    name: Name,
+    label: impl Into<SharedString>,
+    drawing: Icon,
+    window: &Window,
+    theme: &Theme,
+) -> Control {
+    let (label, size) = (label.into(), theme.font_sizes.base);
+    let line = line_height(size, window);
+    floating_button((name, label.clone()), drawing, theme)
+        .w_auto()
+        .min_w(FLOATING)
+        .px_4()
+        .gap_2()
+        .text_size(size)
+        .line_height(line)
+        .text_color(theme.colors.foreground)
+        .child(label)
+}
+
 /// A small text that can be pressed, without a frame.
 pub fn ghost_button(
     named: (Name, impl Into<SharedString>),

@@ -109,6 +109,23 @@ pub fn area(
     frame.items_start().py_3().child(text)
 }
 
+/// Like [`area`], with room of the same width on all sides, another ground and text as large as `size`.
+pub fn lines_field(
+    name: Name,
+    field: &Entity<TextField>,
+    ground: Color,
+    size: Pixels,
+    window: &Window,
+    cx: &App,
+) -> Stateful<gpui::Div> {
+    framed(name, field, State::Usual, window, cx)
+        .p_3()
+        .bg(ground)
+        .text_size(size)
+        .line_height((size * 1.4).round())
+        .child(field.clone())
+}
+
 /// What an [`area`] of this many lines is made with. In a browser and on a desktop, longer text
 /// scrolls. On a phone, the field grows.
 pub fn lines_of(count: usize, cx: &App) -> Kind {
@@ -377,7 +394,25 @@ fn frame(
     cx: &App,
 ) -> Stateful<gpui::Div> {
     let theme = cx.theme();
-    let size = theme.font_sizes.base;
+    framed(name, field, state, window, cx)
+        .min_h(height(sizing))
+        .px_3()
+        .flex()
+        .items_center()
+        .bg(theme.colors.surface2)
+        .text_size(theme.font_sizes.base)
+        .line_height(line_of_text(cx))
+}
+
+/// The line around a field, with its ring.
+fn framed(
+    name: Name,
+    field: &Entity<TextField>,
+    state: State,
+    window: &Window,
+    cx: &App,
+) -> Stateful<gpui::Div> {
+    let theme = cx.theme();
     let is_disabled = state == State::Disabled;
     let wrong = (state == State::Wrong).then_some(WRONG);
     let is_focused = field.focus_handle(cx).is_focused(window) && !is_disabled;
@@ -387,10 +422,6 @@ fn frame(
     div()
         .named(name)
         .relative()
-        .min_h(height(sizing))
-        .px_3()
-        .flex()
-        .items_center()
         .rounded(radius::LG)
         .border_1()
         .border_color(wrong.unwrap_or(if is_focused {
@@ -398,9 +429,6 @@ fn frame(
         } else {
             Color::TRANSPARENT
         }))
-        .bg(theme.colors.surface2)
-        .text_size(size)
-        .line_height(line_of_text(cx))
         .text_color(theme.colors.foreground)
         .when(is_disabled, |frame| frame.opacity(0.5))
         .when(!is_disabled, |frame| {
