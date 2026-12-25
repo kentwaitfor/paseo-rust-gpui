@@ -50,6 +50,8 @@ use serde_json::{Value, json};
 
 #[path = "screens/adding.rs"]
 mod adding;
+#[path = "screens/pictures.rs"]
+mod pictures;
 #[path = "screens/subagents.rs"]
 mod subagents;
 

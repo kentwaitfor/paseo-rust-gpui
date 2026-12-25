@@ -719,6 +719,24 @@ fn attachments_count_for_a_long_prompt() {
 }
 
 #[test]
+fn a_picture_in_a_reply_can_be_written_out() {
+    // One of a single pixel, which is shown as it is, and one that is broken.
+    let pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    for (code, expected) in [(pixel, vec!["a picture"]), ("iVBORw0", vec![])] {
+        let text = format!("Look:\n\n![A pixel](data:image/png;base64,{code})");
+        let mut chat = Chat::open(
+            DESKTOP,
+            feed(vec![prompt(1, 1, "Draw"), reply(2, 1, &text)]),
+        );
+        chat.settle();
+        let place = chat.place(&names::reply("row-2"));
+        let on_it = point(px(0.5), place.size.height - px(10.));
+        chat.driver.click_at(place.origin + on_it);
+        assert_eq!(*chat.files.borrow(), expected);
+    }
+}
+
+#[test]
 fn a_picture_in_a_reply_comes_from_the_daemon() {
     let text = "Look:\n\n![A drawing](/work/drawing.svg)";
     let mut chat = Chat::open(DESKTOP, feed(vec![prompt(1, 1, "Draw"), reply(2, 1, text)]));

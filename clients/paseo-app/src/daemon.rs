@@ -39,7 +39,9 @@ use paseo_screens::{
     Answer, Available, Daemon, Delivery, FromTerminal, Hear, History, Screens, Setup, Switched,
     Told, Waited, Withdrawn,
 };
-use paseo_settings_view::{Host, HostChange, Known, Problem, Reach, SettingsScreen, Speed, Way};
+use paseo_settings_view::{
+    Host, HostChange, Known, Problem, Reach, SettingsScreen, Speed, Updates, Way,
+};
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
@@ -1208,13 +1210,37 @@ fn known_host(host: &paseo_hosts::Host, link: Option<&Link>) -> Known {
 fn host(known: &paseo_hosts::Host, client: &Client) -> Host {
     let status = client.status();
     let server = status.server.as_ref();
+    let has = |feature| server.is_some_and(|server| server.can(feature));
+    let managed = server.and_then(|server| server.all.get("desktopManaged"));
+    let is_managed = managed.and_then(serde_json::Value::as_bool) == Some(true);
+    let version = server.and_then(|server| server.version.as_deref());
+    let updates = match version {
+        Some(version) if is_other_version(version) && is_managed => Updates::ByDesktopApp,
+        Some(version) if is_other_version(version) && has("daemonSelfUpdate") => Updates::ByItself,
+        _ => Updates::No,
+    };
     Host {
+        id: known.server_id().clone(),
         label: known.label().to_owned().into(),
         machine: known.appearance().machine_or(machine(&status)),
         reach: reach_of(&status.state),
-        has_mcp_server: server.is_some_and(|server| server.can("mcpServer")),
-        has_skills: server.is_some_and(|server| server.can("skillManagement")),
+        has_mcp_server: has("mcpServer"),
+        has_skills: has("skillManagement"),
+        keeps_terminals: has("terminalsSurviveRestart"),
+        updates,
     }
+}
+
+/// Whether a daemon is of another version of Paseo than the one this app follows. What stands
+/// after it, as in `0.22.4-alpha.1`, only counts the steps of the port.
+fn is_other_version(daemon: &str) -> bool {
+    fn followed(version: &str) -> &str {
+        let version = version.trim();
+        let version = version.strip_prefix(['v', 'V']).unwrap_or(version);
+        version.split('-').next().unwrap_or(version)
+    }
+    let daemon = followed(daemon);
+    !daemon.is_empty() && daemon != followed(env!("CARGO_PKG_VERSION"))
 }
 
 /// Why a daemon could not be added.
