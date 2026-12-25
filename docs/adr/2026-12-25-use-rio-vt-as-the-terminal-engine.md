@@ -44,12 +44,12 @@ scripts, lone combining marks, characters without width, the soft hyphen, and ch
 
 ## Other options
 
-- **Ghostty (libghostty-vt 1.1.0)**, through Paseo's crate for the client and our own piece for the daemon. Without code around it, 52 of the 71 scenarios are the same as in 0.22.4, 6 differ only in blanks, and 13
-  really differ, most of them in answers to queries that the port could adjust. Paseo itself is moving to it, and its
-  crate already has input, selection and search. But the library is written in Zig. Paseo ships a ready-made build for
-  Macs only, so Linux would need the Zig compiler or a build that we publish and keep up to date, and the Rust side
-  needs bindgen. It was not tried in a browser. With rio-vt the same as 0.22.4 in all 71 scenarios, nothing makes up
-  for that.
+- **Ghostty (libghostty-vt 1.1.0)**, through Paseo's crate for the client and our own piece for the daemon. Without code
+  around it, 52 of the 71 scenarios are the same as in 0.22.4, 6 differ only in blanks, and 13 really differ, most of
+  them in answers to queries that the port could adjust. Paseo itself is moving to it, and its crate already has input,
+  selection and search. But the library is written in Zig. Paseo ships a ready-made build for Macs only, so Linux would
+  need the Zig compiler or a build that we publish and keep up to date, and the Rust side needs bindgen. It was not
+  tried in a browser. With rio-vt the same as 0.22.4 in all 71 scenarios, nothing makes up for that.
 - **Alacritty (alacritty_terminal 0.26.0)**, Apache-2.0. It is the engine of a widely used terminal. It was not run
   through the scenarios, so nothing is known about how close it comes.
 - **xterm.js in a Node helper for the daemon.** That would match 0.22.4 exactly on that side, and the daemon already has
