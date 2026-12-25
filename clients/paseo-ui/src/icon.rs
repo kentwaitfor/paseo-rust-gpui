@@ -7,8 +7,6 @@ use crate::layout::Sizing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
-    /// Paseo's own mark, whose lines keep their width.
-    /// Paseo's own: a folder with gaps in its line.
     Archive,
     ArchiveRestore,
     ArrowRightLeft,
@@ -48,8 +46,10 @@ pub enum Icon {
     ListFilter,
     MicVocal,
     Monitor,
+    /// Paseo's own: a folder with gaps in its line.
     NoProject,
     PanelLeft,
+    /// Paseo's own mark, whose lines keep their width.
     Paseo,
     Pencil,
     Plus,
