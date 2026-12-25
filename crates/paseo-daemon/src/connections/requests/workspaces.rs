@@ -14,8 +14,8 @@ use super::{Reply, failed, unless_missing};
 use crate::connections::order::{self, Basis, By, CursorError, Rank, Sorting};
 use crate::connections::outbox::Outbox;
 use crate::connections::{
-    Daemon, agent_requests, config_requests, describe, label_requests, lists, project_requests,
-    script_requests, workspace_requests,
+    Daemon, agent_requests, archives, config_requests, describe, label_requests, lists,
+    project_requests, recoveries, script_requests, workspace_requests,
 };
 use crate::workspaces::{Filter, LabelsError, OpenError, Query};
 
@@ -65,6 +65,16 @@ pub async fn answer(
         }
         Request::WorkspaceScriptTunnelCloseRequest(request) => {
             script_requests::close_tunnel(*request)
+        }
+        Request::WorkspaceArchiveListRequest(request) => {
+            archives::list(daemon, *request, outbox).await
+        }
+        Request::WorkspaceArchiveUndoRequest(request) => recoveries::undo(daemon, *request).await,
+        Request::WorkspaceRecoveryInspectRequest(request) => {
+            recoveries::inspect(daemon, *request).await
+        }
+        Request::WorkspaceRecoveryRestoreRequest(request) => {
+            recoveries::restore(daemon, *request).await
         }
         Request::ProjectAddRequest(request) => {
             project_requests::add(daemon, *request, outbox).await
@@ -151,6 +161,7 @@ async fn open_project(
     };
     let (workspace, error, error_code) = match opened {
         Ok(entry) => {
+            let entry = recoveries::with_agents(daemon, entry).await;
             let scripts = daemon.scripts.of(&entry.workspace).await;
             (Some(describe::workspace(entry, scripts)), None, None)
         }

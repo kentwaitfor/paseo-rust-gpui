@@ -1,6 +1,8 @@
 //! Answers to requests that show one workspace, put workspaces away, remove projects, and mark what happened in a
 //! workspace as seen or not.
 
+use std::sync::Arc;
+
 use indexmap::IndexMap;
 use paseo_core::agents::{Agent, Reason, Visibility, patch};
 use paseo_core::workspaces::Workspace;
@@ -25,7 +27,9 @@ use paseo_protocol::{
 };
 
 use super::Daemon;
+use super::lanes::{Cancel, Ended};
 use super::outbox::Outbox;
+use super::sessions::Session;
 use crate::agents::now;
 use crate::workspaces::Cleared;
 
@@ -40,6 +44,10 @@ enum ArchiveError {
     MadeByPaseo(String),
     #[error("{0}")]
     Save(#[from] std::io::Error),
+    #[error("{UNDONE}")]
+    Undone,
+    #[error("{0}")]
+    Other(String),
 }
 
 /// One workspace, as in the list. `null` if it is unknown or archived.
@@ -68,24 +76,30 @@ pub async fn fetch(
     }))
 }
 
-pub async fn archive(daemon: &Daemon, request: ArchiveWorkspaceRequest, outbox: &Outbox) -> Answer {
+pub async fn archive(
+    daemon: &Arc<Daemon>,
+    request: ArchiveWorkspaceRequest,
+    outbox: &Outbox,
+) -> Answer {
     let id = request.workspace_id;
+    let force = request.force == Some(true);
+    let ended = put_away(daemon, &id, force, outbox.form.warnings, &outbox.session).await;
     let mut warnings = vec![];
-    if outbox.form.warnings && request.force != Some(true) {
-        warnings = warnings_for(daemon, &id, std::slice::from_ref(&id)).await;
-    }
-    let archived = match summary(&warnings) {
-        Some(blocked) => Err(blocked),
-        None => put_away(daemon, &id, request.force == Some(true), outbox)
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, workspace = id, "a workspace was not archived");
-                error.to_string()
-            }),
-    };
-    let (archived_at, cleared, error) = match archived {
-        Ok(Away { at, cleared }) => (Some(at), cleared, None),
-        Err(error) => (None, None, Some(error)),
+    let mut canceled = None;
+    let (archived_at, cleared, error) = match ended {
+        Ended::Away(Put::Away { at, cleared }) => (Some(at), cleared, None),
+        Ended::Away(Put::Blocked(found)) => {
+            warnings = found;
+            (None, None, summary(&warnings))
+        }
+        Ended::Canceled(_) => {
+            canceled = Some(true);
+            (None, None, Some(UNDONE.into()))
+        }
+        Ended::Failed(error) => {
+            tracing::error!(%error, workspace = id, "a workspace was not archived");
+            (None, None, Some(error))
+        }
     };
     let left = match &cleared {
         Some((path, Cleared::Left(reason))) => Some(LeftBehind {
@@ -102,7 +116,7 @@ pub async fn archive(daemon: &Daemon, request: ArchiveWorkspaceRequest, outbox: 
         archived_at,
         error,
         directory_left_behind: left,
-        canceled: None,
+        canceled,
         warnings: Some(warnings).filter(|warnings| !warnings.is_empty()),
     };
     Answer::ArchiveWorkspaceResponse(Box::new(ArchiveWorkspaceResponseMessage {
@@ -111,44 +125,86 @@ pub async fn archive(daemon: &Daemon, request: ArchiveWorkspaceRequest, outbox: 
     }))
 }
 
-/// An archived workspace.
-struct Away {
-    at: String,
-    /// The folder that was made for it, and what became of that.
-    cleared: Option<(String, Cleared)>,
+const UNDONE: &str = "Workspace archive was undone";
+
+/// What became of a workspace that somebody archives.
+#[derive(Clone)]
+pub enum Put {
+    Away {
+        at: String,
+        /// The folder that was made for it, and what became of that.
+        cleared: Option<(String, Cleared)>,
+    },
+    /// Nothing happened, because the user should know this first.
+    Blocked(Vec<WorkspaceArchiveWarning>),
 }
 
-/// Archives a workspace and everything that works in it. `force` also deletes the files in a
-/// folder that was made for it.
-async fn put_away(
+/// Archives a workspace and everything that works in it, when its turn comes. `force` also deletes
+/// the files in a folder that was made for it, and nobody is `warned` then.
+fn put_away(
+    daemon: &Arc<Daemon>,
+    id: &str,
+    force: bool,
+    warned: bool,
+    by: &Arc<Session>,
+) -> impl Future<Output = Ended<Put>> + Send + 'static {
+    let (daemon_, id_, by) = (Arc::clone(daemon), id.to_owned(), Arc::clone(by));
+    daemon.lanes.leave(id, force, move |cancel| async move {
+        if warned && !force {
+            let warnings = warnings_for(&daemon_, &id_, std::slice::from_ref(&id_)).await;
+            if !warnings.is_empty() {
+                return Ended::Away(Put::Blocked(warnings));
+            }
+        }
+        put_away_now(&daemon_, &id_, force, &by, &cancel)
+            .await
+            .unwrap_or_else(|error| Ended::Failed(error.to_string()))
+    })
+}
+
+async fn put_away_now(
     daemon: &Daemon,
     id: &str,
     force: bool,
-    outbox: &Outbox,
-) -> Result<Away, ArchiveError> {
+    by: &Session,
+    cancel: &Cancel,
+) -> Result<Ended<Put>, ArchiveError> {
     let entry = daemon.workspaces.find(id).await;
     let entry = entry.ok_or_else(|| ArchiveError::Unknown(id.into()))?;
     if let Some(at) = entry.workspace.archived_at {
-        return Ok(Away { at, cleared: None });
+        return Ok(Ended::Away(Put::Away { at, cleared: None }));
     }
     can_go(&entry.workspace)?;
     let at = now();
+    if cancel.is_wanted() {
+        return Ok(Ended::Canceled(at));
+    }
     let ids = [id.to_owned()];
     daemon.workspaces.show_archiving(&ids, Some(&at));
+    let mut saved = Ok(());
     tokio::join!(
         daemon.agents.archive_all(id, &at),
-        daemon.terminals.end_all_of(id, &outbox.session.id),
+        daemon.terminals.end_all_of(id, &by.id),
     );
-    let saved = daemon.workspaces.archive(id, &at).await;
+    let canceled = cancel.is_wanted();
+    if !canceled {
+        saved = daemon.workspaces.archive(id, &at).await;
+    }
     daemon.workspaces.show_archiving(&ids, None);
     saved?;
-    daemon.scripts.put_away(id);
+    if !canceled {
+        daemon.scripts.put_away(id);
+    }
+    // The last chance to keep its folder.
+    if canceled || cancel.is_wanted() {
+        return Ok(Ended::Canceled(at));
+    }
     let workspace = &entry.workspace;
     let cleared = daemon.workspaces.clear_away(workspace, force).await;
-    Ok(Away {
+    Ok(Ended::Away(Put::Away {
         at,
         cleared: cleared.map(|cleared| (workspace.cwd.clone(), cleared)),
-    })
+    }))
 }
 
 fn can_go(workspace: &Workspace) -> Result<(), ArchiveError> {
@@ -256,7 +312,7 @@ pub async fn inspect(daemon: &Daemon, request: WorkspaceArchiveInspectRequest) -
 }
 
 pub async fn remove_project(
-    daemon: &Daemon,
+    daemon: &Arc<Daemon>,
     request: ProjectRemoveRequest,
     outbox: &Outbox,
 ) -> Answer {
@@ -311,7 +367,7 @@ pub async fn remove_project(
 /// Puts the workspaces of a project away, and then forgets it. `removed` has those that are away,
 /// also after an error.
 async fn clear(
-    daemon: &Daemon,
+    daemon: &Arc<Daemon>,
     id: &str,
     workspaces: &[Workspace],
     removed: &mut Vec<String>,
@@ -320,7 +376,19 @@ async fn clear(
     // Nothing is touched if a part of it cannot be done.
     workspaces.iter().try_for_each(can_go)?;
     for workspace in workspaces {
-        put_away(daemon, &workspace.workspace_id, false, outbox).await?;
+        match put_away(
+            daemon,
+            &workspace.workspace_id,
+            false,
+            false,
+            &outbox.session,
+        )
+        .await
+        {
+            Ended::Away(_) => {}
+            Ended::Canceled(_) => return Err(ArchiveError::Undone),
+            Ended::Failed(error) => return Err(ArchiveError::Other(error)),
+        }
         removed.push(workspace.workspace_id.clone());
     }
     let removed = removed.clone();

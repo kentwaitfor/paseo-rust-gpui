@@ -45,8 +45,11 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-client/tests` | Written in Rust after Paseo's tests of its client library. `original.jsonl` and `original-lists.jsonl` record what the published `@getpaseo/client` package did, and `original-directory.jsonl`, `original-chat.jsonl` and `original-following.jsonl` what the app did |
 | `clients/paseo-chat/src` | Written in Rust after the part of Paseo's app that decides which rows a chat shows, with its texts |
 | `clients/paseo-chat/tests/original-shown.jsonl` | What Paseo's app showed of 60 random chats, recorded from its source |
-| `clients/paseo-content/src` | Written in Rust after the way Paseo's app reads markdown |
+| `clients/paseo-chat/tests/original-older.jsonl` | When Paseo's app loaded older messages in 30 random stories, recorded from its source |
+| `clients/paseo-chat-view/src` | Written in Rust after the chat screen of Paseo's app, with its texts, sizes and test IDs |
+| `clients/paseo-content/src` | Written in Rust after the way Paseo's app prepares and reads markdown and finds links in it |
 | `clients/paseo-content/tests/original-markdown.json` | What Paseo's reader of markdown made of the samples there and of random texts, recorded for tests |
+| `clients/paseo-content/tests/original-preparation.jsonl` | How Paseo's app prepared the same samples and random texts, recorded for tests |
 | `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen and sidebar |
 | `clients/paseo-ui/assets`, except its `fonts` and `icons` folders | Paseo's logo, copied from its app without changes to the shapes |
 | `clients/paseo-ui/tests/original-themes.json` | The colors and sizes that Paseo's app computes, recorded from its source |
@@ -295,6 +298,18 @@ text as above.
 - md4c, <https://github.com/mity/md4c>, Copyright (c) 2016-2026 Martin Mitáš
 - react-native-enriched-markdown, <https://github.com/software-mansion/enriched-markdown>, Copyright (c) 2025
   Software Mansion
+
+## micromark and mdast
+
+`clients/paseo-content/src/markdown/syntax` was written in Rust after these packages, and `entities.rs` there has the
+names of `character-entities`. All are available under the MIT License, with the same text as above, Copyright (c) Titus
+Wormer.
+
+- <https://github.com/micromark/micromark>: `micromark` 4.0.2 and `micromark-core-commonmark` 2.0.3
+- <https://github.com/micromark/micromark-extension-gfm-table>, version 2.1.2
+- <https://github.com/syntax-tree/mdast-util-from-markdown>, version 2.0.3
+- <https://github.com/syntax-tree/mdast-util-gfm-table>, version 2.0.0
+- <https://github.com/wooorm/character-entities>, version 2.0.2
 
 ## Packages in the plugin for OpenCode
 

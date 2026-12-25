@@ -3,6 +3,7 @@
 pub mod agent_door;
 mod agent_making;
 mod agent_requests;
+mod archives;
 mod change_requests;
 mod config_requests;
 mod creations;
@@ -18,6 +19,7 @@ mod handshake;
 mod import_requests;
 mod keeping_requests;
 mod label_requests;
+mod lanes;
 mod lists;
 mod naming;
 mod order;
@@ -29,6 +31,7 @@ mod provider_requests;
 mod provider_tools;
 mod queue_requests;
 mod receiving;
+mod recoveries;
 mod requests;
 mod rights;
 mod rows;
@@ -94,6 +97,10 @@ pub use config_requests::follow_projects;
 pub use creations::Creations;
 use creations::Makers;
 pub use downloads::Downloads;
+
+/// The turns of workspaces that are put away or brought back.
+pub type Lanes = lanes::Lanes<workspace_requests::Put>;
+
 pub use guard::Peer;
 pub use lists::Lists;
 pub use screens::Screens;
@@ -141,6 +148,7 @@ pub struct Daemon {
     pub updates: Arc<Updates>,
     pub screens: Screens,
     pub downloads: Downloads,
+    pub lanes: Lanes,
     pub sessions: Sessions,
     /// The address that clients reach.
     pub listen: String,

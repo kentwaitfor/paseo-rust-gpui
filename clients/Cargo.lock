@@ -3957,6 +3957,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-chat-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "jiff",
+ "paseo-chat",
+ "paseo-client",
+ "paseo-ui",
+]
+
+[[package]]
 name = "paseo-client"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -3973,6 +3984,7 @@ name = "paseo-content"
 version = "0.22.4-alpha.1"
 dependencies = [
  "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -4046,6 +4058,7 @@ dependencies = [
  "paseo-ui",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
