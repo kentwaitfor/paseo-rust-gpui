@@ -70,6 +70,10 @@ pub enum Update {
     Clients,
     /// The creation of a workspace or an agent came further.
     Creation(Box<CreationSnapshot>),
+    /// The terminals in this folder are not as before.
+    Terminals {
+        cwd: String,
+    },
     /// No news. It only shows how far each connection came.
     Mark(Mark),
 }

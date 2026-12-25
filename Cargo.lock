@@ -1230,6 +1230,8 @@ dependencies = [
  "paseo-core",
  "paseo-highlight",
  "paseo-protocol",
+ "paseo-screen",
+ "paseo-terminals",
  "rand 0.10.5",
  "rusqlite",
  "rustix",

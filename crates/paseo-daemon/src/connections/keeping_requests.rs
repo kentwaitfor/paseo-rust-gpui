@@ -12,6 +12,7 @@ use paseo_protocol::{
     SetAgentModeResponseMessagePayload as Payload, UpdateAgentRequestMessage,
     UpdateAgentResponseMessage,
 };
+use paseo_terminals::Id;
 use serde_json::{Map, Value};
 
 use super::Daemon;
@@ -95,11 +96,14 @@ pub async fn close_all(daemon: &Daemon, request: CloseItemsRequestMessage) -> An
             }),
         }
     }
-    // This daemon has no terminals yet, so each of them is closed already.
+    // One that is gone already counts as closed too.
     let terminals = request.terminal_ids.unwrap_or_default().into_iter();
-    let terminals = terminals.map(|terminal_id| CloseItemsResponsePayloadTerminalsItem {
-        terminal_id,
-        success: true,
+    let terminals = terminals.map(|terminal_id| {
+        daemon.terminals.kill(&Id::new(&terminal_id));
+        CloseItemsResponsePayloadTerminalsItem {
+            terminal_id,
+            success: true,
+        }
     });
     Answer::CloseItemsResponse(Box::new(CloseItemsResponse {
         r#type: Default::default(),

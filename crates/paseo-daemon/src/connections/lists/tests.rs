@@ -3,6 +3,7 @@ use std::sync::Arc;
 use paseo_core::agents::{Plan, Reason, Visibility};
 use paseo_core::workspaces::{Wishes, Workspace};
 use paseo_protocol::SessionInboundMessage as Request;
+use paseo_terminals::Starter;
 use serde_json::{Map, Value, json};
 
 use super::*;
@@ -23,6 +24,7 @@ use crate::installations::Installations;
 use crate::lifecycle::Stopping;
 use crate::passwords::Passwords;
 use crate::providers::Provider;
+use crate::terminals::{self, Terminals};
 use crate::updates::{Notice, Updates};
 use crate::workspaces::Directory;
 
@@ -45,6 +47,11 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
     let home = folder.0.clone();
     let workspaces = Directory::load(&folder.0, "s".into(), home, Arc::clone(&updates));
     let agents = Arc::new(agents.await.unwrap());
+    // The daemon's own program is not there for unit tests.
+    let starter = Starter {
+        program: "/bin/sh".into(),
+        arguments: vec!["-c".into(), "cd \"$0\" && exec \"$@\"".into()],
+    };
     Daemon {
         followers: agents.tell_followers("s".into()).await.unwrap(),
         identity: ServerIdentity {
@@ -64,6 +71,7 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         installations: Installations::default(),
         creations: Creations::new(folder.0.join("creations"), Arc::default()),
         lists: Lists::default(),
+        terminals: Terminals::new(starter, terminals::start(None), Arc::clone(&updates)),
         updates,
         screens: Screens::default(),
         sessions: Sessions::new(Arc::default()),
@@ -98,11 +106,13 @@ impl Client {
                     self.outbox.messages(&update, daemon).await;
                 }
                 Outgoing::List(list, _) => {
-                    let answered = answer(daemon, *list, &self.outbox).await.unwrap();
+                    let answered = answer(daemon, *list, &self.outbox).await.unwrap().unwrap();
                     let answered = serde_json::to_value(answered).unwrap();
                     return answered["payload"].clone();
                 }
-                Outgoing::Text(_) | Outgoing::Bytes(..) => panic!("not a list"),
+                Outgoing::Text(_) | Outgoing::Frame(_) | Outgoing::Bytes(..) => {
+                    panic!("not a list")
+                }
             }
         }
     }

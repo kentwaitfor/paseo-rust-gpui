@@ -47,6 +47,8 @@ pub struct Form {
     pub background: bool,
     /// Knows workspaces without a project.
     pub projectless: bool,
+    /// Takes the screen of a terminal in pieces.
+    pub replays: bool,
     /// Knows that a message from an agent can join the turn of another one.
     pub steers: bool,
     /// Knows these kinds of rows in a conversation.

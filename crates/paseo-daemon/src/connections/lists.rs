@@ -14,26 +14,28 @@ use paseo_protocol::{
     ProjectListRequestMessage, ProjectListResponseMessagePayloadSync,
     ProjectListResponseMessagePayloadSyncMode, ProjectListResponseMessagePayloadSyncReason,
     ProjectListResponseMessagePayloadSyncRemovalsItem, SessionOutboundMessage,
-    SetAgentTimelineSubscriptionRequestMessage, SubscriptionReleaseRequest,
-    SubscriptionReleaseResponse, SubscriptionReleaseResponsePayload,
-    WorkspaceProjectDescriptorPayload,
+    SetAgentTimelineSubscriptionRequestMessage, SubscribeTerminalsRequest,
+    SubscriptionReleaseRequest, SubscriptionReleaseResponse, SubscriptionReleaseResponsePayload,
+    UnsubscribeTerminalsRequest, WorkspaceProjectDescriptorPayload,
 };
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use super::Daemon;
 use super::agent_requests::ListError;
-use super::outbox::Outbox;
+use super::outbox::{Outbox, TerminalFilter};
 
 mod agents;
 mod clients;
 mod creation;
 mod projects;
 mod queue;
+mod terminals;
 mod timelines;
 mod workspaces;
 
 pub use projects::project;
+pub use terminals::{once as terminals_once, terminals_changed};
 
 /// A request that the connection answers itself.
 pub enum List {
@@ -44,7 +46,10 @@ pub enum List {
     Timelines(Box<SetAgentTimelineSubscriptionRequestMessage>),
     Creation(Box<CreationSubscribeRequest>),
     Clients(Box<DaemonClientsListRequest>),
+    Terminals(Box<SubscribeTerminalsRequest>),
     /// Waits its turn too, so that it never comes before the subscription it ends.
+    LeaveTerminals(Box<UnsubscribeTerminalsRequest>),
+    /// The same goes for this.
     Release(Box<SubscriptionReleaseRequest>),
 }
 
@@ -140,13 +145,13 @@ impl List {
     }
 }
 
-/// Answers, and starts what the client wants to follow.
+/// Answers, and starts what the client wants to follow. `None` if there is no answer.
 pub async fn answer(
     daemon: &Daemon,
     list: List,
     outbox: &Outbox,
-) -> Result<SessionOutboundMessage, ListError> {
-    Ok(match list {
+) -> Result<Option<SessionOutboundMessage>, ListError> {
+    Ok(Some(match list {
         List::Agents(request) => agents::answer(daemon, *request, outbox).await?,
         List::Workspaces(request) => workspaces::answer(daemon, *request, outbox).await?,
         List::Projects(request) => projects::answer(daemon, *request).await,
@@ -154,6 +159,14 @@ pub async fn answer(
         List::Timelines(request) => timelines::answer(daemon, *request, outbox).await,
         List::Creation(request) => creation::answer(daemon, *request, outbox).await,
         List::Clients(request) => clients::answer(daemon, *request, outbox),
+        List::Terminals(request) => terminals::answer(daemon, *request, outbox).await,
+        List::LeaveTerminals(request) => {
+            outbox.leave_terminals(&TerminalFilter {
+                cwd: request.cwd,
+                workspace: request.workspace_id,
+            });
+            return Ok(None);
+        }
         List::Release(request) => {
             outbox.release(&request.subscription_id);
             SessionOutboundMessage::SubscriptionReleaseResponse(Box::new(
@@ -166,7 +179,7 @@ pub async fn answer(
                 },
             ))
         }
-    })
+    }))
 }
 
 #[cfg(test)]
