@@ -4,6 +4,8 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use super::notes::UnreadNote;
+
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
@@ -45,6 +47,9 @@ pub enum Failure {
     /// The folder is gone, or there is no Git.
     #[error("spawn git ENOENT")]
     NotStarted,
+    /// What Paseo wrote down about the worktree is no use.
+    #[error(transparent)]
+    Note(#[from] UnreadNote),
     #[error(transparent)]
     System(#[from] std::io::Error),
 }
@@ -81,6 +86,8 @@ pub struct Call<'a> {
     changes: bool,
     /// Nobody may be asked for a password.
     alone: bool,
+    /// Somebody reads what Git says when it fails.
+    in_english: bool,
 }
 
 /// Runs a command as it is.
@@ -100,6 +107,7 @@ impl<'a> Call<'a> {
             limit: LIMIT,
             changes: false,
             alone: false,
+            in_english: false,
         }
     }
 
@@ -148,6 +156,11 @@ impl<'a> Call<'a> {
         self
     }
 
+    pub fn in_english(mut self) -> Self {
+        self.in_english = true;
+        self
+    }
+
     /// Stops the command after so many bytes.
     pub fn at_most(mut self, bytes: usize) -> Self {
         self.longest = bytes;
@@ -183,6 +196,9 @@ impl<'a> Call<'a> {
         if !self.changes {
             // Without this, reading can take a lock that the user's own Git command needs.
             command.env("GIT_OPTIONAL_LOCKS", "0");
+        }
+        if self.in_english {
+            command.env("LC_ALL", "C");
         }
         if self.alone {
             command

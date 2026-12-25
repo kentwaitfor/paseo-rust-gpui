@@ -1,4 +1,4 @@
-//! Files on their way to the daemon.
+//! Files on their way to the daemon. [`files`](crate::files) has the other way.
 //!
 //! A file goes in pieces, so that everything else can pass it. The owner of the connection sends the
 //! next piece whenever the socket has room for it.
@@ -15,9 +15,9 @@ use crate::connection::QuestionId;
 pub const LARGEST_FILE: usize = 50 * 1024 * 1024;
 const PIECE: usize = 128 * 1024;
 
-const BEGIN: u8 = 0x10;
-const MIDDLE: u8 = 0x11;
-const END: u8 = 0x12;
+pub(crate) const BEGIN: u8 = 0x10;
+pub(crate) const MIDDLE: u8 = 0x11;
+pub(crate) const END: u8 = 0x12;
 
 /// Copies share the bytes.
 #[derive(Clone, PartialEq, Eq)]

@@ -75,7 +75,7 @@ impl Directory {
     pub async fn add_project(&self, asked: &str) -> Result<Project, OpenError> {
         let path = self.existing(asked).await?;
         let real = real_path(&path);
-        let checkout = self.checkout(&path).await;
+        let checkout = self.checkout(&path).await?;
         let mut known = self.known.lock().await;
         let mut next = known.clone();
         let folder = Folder {
