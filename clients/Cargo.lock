@@ -3965,6 +3965,7 @@ dependencies = [
  "gpui_platform",
  "jiff",
  "paseo-changes",
+ "paseo-client",
  "paseo-content",
  "paseo-git-actions",
  "paseo-highlight",
@@ -4054,6 +4055,7 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "futures-util",
  "js-sys",
+ "paseo-changes",
  "paseo-client",
  "paseo-protocol",
  "paseo-terminal",

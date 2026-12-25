@@ -1,8 +1,6 @@
 //! What Git says about a folder.
 
-use paseo_protocol::{
-    CheckoutStatusResponsePayload as Answered, CheckoutStatusUpdatePayloadMain as Pushed,
-};
+use paseo_client::checkouts::CheckoutStatus;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Checkout {
@@ -54,51 +52,25 @@ impl Git {
     }
 }
 
-macro_rules! git {
-    ($status:expr, $is_own:literal, $base:expr) => {
-        Some(Git {
-            branch: $status.current_branch.clone().filter(|name| name != "HEAD"),
-            // Older daemons only tell the name to show.
-            base: $status.base_ref_exact.clone().unwrap_or($base),
-            comparison_base: $status.comparison_base_ref.clone().flatten(),
-            is_dirty: $status.is_dirty,
-            ahead: $status
+impl From<&CheckoutStatus> for Checkout {
+    fn from(status: &CheckoutStatus) -> Self {
+        let git = status.git.as_ref().map(|git| Git {
+            branch: git.branch.clone().filter(|name| name != "HEAD"),
+            base: git.base.clone(),
+            comparison_base: git.comparison_base.clone().flatten(),
+            is_dirty: git.is_dirty,
+            ahead: git
                 .ahead_behind
                 .as_ref()
                 .map_or(0, |counts| counts.ahead.0 as u64),
-            is_own_worktree: $is_own,
-            has_remote: $status.has_remote,
-            remote: $status.remote_url.clone(),
-        })
-    };
-}
-
-macro_rules! read {
-    ($kind:ident, $payload:expr) => {{
-        let (error, git) = match $payload {
-            $kind::Option(status) => (&status.error, None),
-            $kind::Option_(status) => (&status.error, git!(status, false, status.base_ref.clone())),
-            $kind::Option__(status) => {
-                let base = Some(status.base_ref.clone());
-                (&status.error, git!(status, true, base))
-            }
-        };
+            is_own_worktree: git.is_paseo_worktree,
+            has_remote: status.has_remote,
+            remote: git.remote_url.clone(),
+        });
         Self {
             git,
-            error: error.as_ref().map(|error| error.message.clone()),
+            error: status.error.as_ref().map(|error| error.message.clone()),
         }
-    }};
-}
-
-impl From<&Answered> for Checkout {
-    fn from(payload: &Answered) -> Self {
-        read!(Answered, payload)
-    }
-}
-
-impl From<&Pushed> for Checkout {
-    fn from(payload: &Pushed) -> Self {
-        read!(Pushed, payload)
     }
 }
 

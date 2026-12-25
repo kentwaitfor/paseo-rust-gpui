@@ -8,6 +8,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use paseo_changes::{Comparison, Diff, Wish};
 use paseo_client::chat::{Content, Picture};
 use paseo_client::chats::{self, Activity, OpenChat};
 use paseo_client::checkouts::branches::NotSwitched;
@@ -22,8 +23,8 @@ use paseo_client::terminals::{List, Place};
 use paseo_client::upload::File;
 use paseo_client::{Failure, Settings};
 use paseo_network::{
-    Client, Event, Followed, FollowedChats, NewTerminal, Queue, Shelf, Shows, Subscription, Synced,
-    Watched, WorkspaceTerminals,
+    Changes, Client, Event, Followed, FollowedChats, NewTerminal, Queue, Shelf, Shows,
+    Subscription, Synced, Watched, WorkspaceTerminals,
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentStatus, ArchiveWorkspaceRequest, FetchWorkspacesRequestMessage,
@@ -1242,4 +1243,69 @@ async fn the_terminals_of_a_workspace_follow_the_daemon() {
     drop((terminals, client, writer));
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn changed_files_are_followed() {
+    let mut daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-changes-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    git(&folder, &["init", "-q", "-b", "main"]);
+    std::fs::write(folder.join("a.txt"), "one\n").unwrap();
+    git(&folder, &["add", "."]);
+    git(&folder, &["commit", "-q", "-m", "first"]);
+    git(&folder, &["checkout", "-q", "-b", "other"]);
+    std::fs::write(folder.join("b.txt"), "one\n").unwrap();
+    git(&folder, &["add", "."]);
+    git(&folder, &["commit", "-q", "-m", "second"]);
+    std::fs::write(folder.join("a.txt"), "two\n").unwrap();
+
+    let client = daemon.client("reader", None);
+    client.connect().await.unwrap();
+    open_project(&client, &folder).await;
+    let wish = |comparison| Wish {
+        folder: folder.to_str().unwrap().into(),
+        comparison,
+        ignores_spaces: false,
+        is_active: true,
+    };
+    let mut changes = client.changes(wish(Comparison::Uncommitted));
+    shows_files(&mut changes, &["a.txt"]).await;
+    changes.set(wish(Comparison::Base));
+    shows_files(&mut changes, &["b.txt"]).await;
+    changes.set(wish(Comparison::All));
+    shows_files(&mut changes, &["a.txt", "b.txt"]).await;
+
+    // The daemon tells it by itself.
+    std::fs::write(folder.join("c.txt"), "new\n").unwrap();
+    shows_files(&mut changes, &["a.txt", "b.txt", "c.txt"]).await;
+
+    // What happens while nobody listens comes with the next connection.
+    let lost = client.until(|status| status.state != State::Connected);
+    tokio::join!(daemon.order("restart"), lost);
+    std::fs::remove_file(folder.join("c.txt")).unwrap();
+    shows_files(&mut changes, &["a.txt", "b.txt"]).await;
+
+    drop((client, changes));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+async fn shows_files(changes: &mut Changes, paths: &[&str]) {
+    let shows = |diff: Diff| match diff {
+        Diff::Files { files, .. } => files
+            .iter()
+            .map(|file| &*file.path)
+            .eq(paths.iter().copied()),
+        _ => false,
+    };
+    let done = async {
+        while !shows(changes.shown()) {
+            changes.changed().await.expect("an open client");
+        }
+    };
+    let done = tokio::time::timeout(PATIENCE, done).await;
+    done.unwrap_or_else(|_| panic!("{:?}", changes.shown()));
 }

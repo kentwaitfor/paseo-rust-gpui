@@ -7,6 +7,7 @@ use std::ops::Deref;
 use std::sync::Arc;
 use std::time::Duration;
 
+use paseo_changes::{Diff, Wish};
 use paseo_client::address::Address;
 use paseo_client::chat::Place;
 use paseo_client::chats::{self, Around, Chats};
@@ -32,6 +33,7 @@ use tokio::sync::{oneshot, watch};
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::archiving::Wishes;
+use crate::changes::{Beside, Views};
 use crate::network::{Network, Report, Reports, Socket};
 use crate::prompts::refused;
 use crate::shelf::{Answer, Kept};
@@ -105,11 +107,14 @@ pub(crate) enum Order {
     HurryArchiving,
     WithChats(ChatWork),
     WithCheckouts(CheckoutWork),
+    WatchChanges(Ticket, Wish, watch::Sender<Diff>),
+    SetChanges(Ticket, Wish),
+    UnwatchChanges(Ticket),
     WithTerminals(TerminalWork),
 }
 
 /// Names a subscription before the connection knows of it.
-type Ticket = uuid::Uuid;
+pub(crate) type Ticket = uuid::Uuid;
 
 pub(crate) enum Heard {
     Snapshot(Arc<SessionOutboundMessage>),
@@ -730,6 +735,7 @@ struct Driver<N: Network> {
     directory: Directory,
     chats: Chats,
     checkouts: Checkouts,
+    changes: Views,
     terminals: Terminals,
     /// How many want the directory.
     wanting: usize,
@@ -782,6 +788,7 @@ impl<N: Network> Driver<N> {
             directory: Directory::default(),
             chats: Chats::default(),
             checkouts: Checkouts::default(),
+            changes: Views::default(),
             wanting: 0,
             wishing: HashMap::new(),
             shown,
@@ -953,6 +960,18 @@ impl<N: Network> Driver<N> {
                 self.directory.set_wanted(now, &mut self.connection, wanted);
             }
             Order::WithCheckouts(act) => act(&mut self.checkouts, &mut self.connection, now),
+            Order::WatchChanges(ticket, wish, shows) => {
+                let (changes, mut beside) = self.changes();
+                changes.watch(&mut beside, ticket, wish, shows);
+            }
+            Order::SetChanges(ticket, wish) => {
+                let (changes, mut beside) = self.changes();
+                changes.set(&mut beside, ticket, wish);
+            }
+            Order::UnwatchChanges(ticket) => {
+                let (changes, mut beside) = self.changes();
+                changes.unwatch(&mut beside, ticket);
+            }
             Order::WithDirectory(act) => act(&mut self.directory, &mut self.connection, now),
             Order::Archive(wishes) => {
                 let (directory, connection) = (&mut self.directory, &mut self.connection);
@@ -994,6 +1013,54 @@ impl<N: Network> Driver<N> {
     }
 
     fn carry_out(&mut self) {
+        loop {
+            self.carry_out_effects();
+            if !self.checkouts.take_changed() {
+                break;
+            }
+            self.shown_checkouts
+                .send_replace(self.checkouts.shown().clone());
+            // Which changes there are to ask for depends on it.
+            let (changes, mut beside) = self.changes();
+            changes.follow_checkouts(&mut beside);
+        }
+        self.keep();
+        self.publish();
+        if self.directory.take_changed() {
+            self.shown.send_replace(self.directory.shown().clone());
+        }
+        // The directory shows it before anybody hears of it.
+        for (wish, news) in self.directory.take_wish_news() {
+            let is_over = news == WishNews::Over;
+            if let Some(tell) = self.wishing.get(&wish) {
+                let _ = tell.send(news);
+            }
+            if is_over {
+                self.wishing.remove(&wish);
+            }
+        }
+        if self.chats.take_changed() {
+            self.shown_chats
+                .send_replace(self.chats.shown(&self.connection));
+        }
+        self.changes.publish(&self.connection);
+        if self.terminals.take_changed() {
+            self.shown_terminals
+                .send_replace(self.terminals.shown().clone());
+        }
+    }
+
+    /// The views of changes, with what they need.
+    fn changes(&mut self) -> (&mut Views, Beside<'_>) {
+        let beside = Beside {
+            now: self.now(),
+            connection: &mut self.connection,
+            checkouts: &mut self.checkouts,
+        };
+        (&mut self.changes, beside)
+    }
+
+    fn carry_out_effects(&mut self) {
         while let Some(effect) = self.connection.next_effect() {
             let now = self.now();
             let connection = &mut self.connection;
@@ -1001,6 +1068,7 @@ impl<N: Network> Driver<N> {
                 .lists
                 .hear(now, connection, effect)
                 .and_then(|effect| self.checkouts.hear(now, connection, effect))
+                .and_then(|effect| self.changes.hear(now, connection, effect))
                 .and_then(|effect| self.terminals.hear(now, connection, effect))
                 .and_then(|effect| self.directory.hear(now, connection, effect));
             let mut around = Around {
@@ -1085,33 +1153,6 @@ impl<N: Network> Driver<N> {
                 Effect::Interrupted => self.slots.clear(),
                 Effect::Unreadable(what) => self.spread(&News::Unreadable(what)),
             }
-        }
-        self.keep();
-        self.publish();
-        if self.directory.take_changed() {
-            self.shown.send_replace(self.directory.shown().clone());
-        }
-        // The directory shows it before anybody hears of it.
-        for (wish, news) in self.directory.take_wish_news() {
-            let is_over = news == WishNews::Over;
-            if let Some(tell) = self.wishing.get(&wish) {
-                let _ = tell.send(news);
-            }
-            if is_over {
-                self.wishing.remove(&wish);
-            }
-        }
-        if self.chats.take_changed() {
-            self.shown_chats
-                .send_replace(self.chats.shown(&self.connection));
-        }
-        if self.checkouts.take_changed() {
-            self.shown_checkouts
-                .send_replace(self.checkouts.shown().clone());
-        }
-        if self.terminals.take_changed() {
-            self.shown_terminals
-                .send_replace(self.terminals.shown().clone());
         }
     }
 
