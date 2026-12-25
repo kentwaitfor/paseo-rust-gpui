@@ -81,9 +81,10 @@ impl TextButton {
             .role(Role::Button)
             .aria_label(label.clone())
             .h(form::height(sizing))
+            // With the border that the original has around all of its buttons, seen or not.
             .px(match sizing {
-                Sizing::Pointer => px(16.),
-                Sizing::Touch => px(24.),
+                Sizing::Pointer => px(17.),
+                Sizing::Touch => px(25.),
             })
             .flex()
             .items_center()
