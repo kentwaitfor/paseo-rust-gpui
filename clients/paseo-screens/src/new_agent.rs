@@ -23,7 +23,7 @@ use paseo_workspaces::{DraftSetup, Subject, WorkspaceKey};
 use crate::attach::FAILED_TO_PASTE;
 use crate::boxes::dock;
 use crate::daemon::Told;
-use crate::new_workspace::Page;
+use crate::new_workspace::{Origin, Page};
 use crate::profiles::Profiles;
 use crate::screens::Screens;
 
@@ -37,6 +37,8 @@ pub(crate) struct NewAgents {
 pub(crate) struct Planned {
     /// `None` on the page for a new workspace, which is not there yet either.
     workspace: Option<WorkspaceKey>,
+    /// The one of that page.
+    page: Option<Origin>,
     pub(crate) form: Form,
     pub(crate) own: Entity<MessageBox>,
     starting: Option<Starting>,
@@ -102,10 +104,13 @@ fn commanded(form: &Form, known: Known<'_>, folder: &str) -> Option<Setup> {
 }
 
 /// Under which name to keep what is written, with the daemon.
-fn whom<'a>(workspace: Option<&'a WorkspaceKey>, draft: &'a str) -> (&'a str, For<'a>) {
-    workspace.map_or(("", For::Workspace), |workspace| {
-        (&workspace.host.0, For::New(draft))
-    })
+fn whom<'a>(
+    workspace: Option<&'a WorkspaceKey>,
+    page: Option<&'a Origin>,
+    draft: &'a str,
+) -> (&'a str, For<'a>) {
+    let new = page.map_or(For::New(draft), Origin::whom);
+    workspace.map_or(("", new), |workspace| (&workspace.host.0, For::New(draft)))
 }
 
 impl Screens {
@@ -121,7 +126,7 @@ impl Screens {
     /// The first agent of a new workspace also counts, as long as its page is to see.
     pub(crate) fn shown_draft(&self) -> Option<&str> {
         if let Some(page) = &self.page {
-            return Some(&page.draft);
+            return Some(&page.origin.draft);
         }
         match self.shown_tab()? {
             Subject::Draft(id) => Some(id),
@@ -131,10 +136,13 @@ impl Screens {
 
     /// The page for a new workspace, if this is its first agent.
     fn page_of(&self, draft: &str) -> Option<&Page> {
-        self.page.as_ref().filter(|page| page.draft == draft)
+        self.page.as_ref().filter(|page| page.origin.draft == draft)
     }
 
     fn setup_of(&self, draft: &str) -> Option<&DraftSetup> {
+        if let Some(page) = self.page_of(draft) {
+            return page.forked.as_ref().map(|forked| &forked.setup);
+        }
         self.tabs.values().find_map(|tabs| tabs.setup(draft))
     }
 
@@ -156,8 +164,9 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (workspace, has_page) = (self.selected.clone(), self.page_of(draft).is_some());
-        if workspace.is_none() && !has_page {
+        let page = self.page_of(draft).map(|page| page.origin.clone());
+        let workspace = self.selected.clone().filter(|_| page.is_none());
+        if workspace.is_none() && page.is_none() {
             return;
         }
         let (folder, start) = (self.folder_of_new(draft), self.setup_of(draft).map(start));
@@ -189,12 +198,11 @@ impl Screens {
         let is_pending = self.page_of(draft).is_some_and(|page| page.is_pending);
         let is_locked = is_pending || self.new_agents.all.get(draft).is_some_and(starts);
         let feed = Feed {
-            purpose: if has_page {
-                Purpose::Create {
-                    is_blocked: self.ordered.is_some(),
-                }
-            } else {
-                Purpose::Send
+            purpose: match &page {
+                Some(page) => Purpose::Create {
+                    is_blocked: self.is_ordered(page.whom()),
+                },
+                None => Purpose::Send,
             },
             controls: Some(controls),
             is_connected: self.told.is_connected,
@@ -208,7 +216,7 @@ impl Screens {
             new.own.update(cx, |own, cx| own.show(feed, cx));
             new.own.clone()
         } else {
-            let (host, whom) = whom(workspace.as_ref(), draft);
+            let (host, whom) = whom(workspace.as_ref(), page.as_ref(), draft);
             let own = self.make_box(host, whom, feed, window, cx);
             let id = draft.to_owned();
             cx.subscribe_in(&own, window, move |screens, _, event, window, cx| {
@@ -217,6 +225,7 @@ impl Screens {
             .detach();
             let new = Planned {
                 workspace,
+                page,
                 form,
                 own: own.clone(),
                 starting: None,
@@ -268,8 +277,8 @@ impl Screens {
         let own = new.own.clone();
         match event {
             BoxEvent::Changed => {
-                let workspace = new.workspace.clone();
-                let (host, whom) = whom(workspace.as_ref(), draft);
+                let (workspace, page) = (new.workspace.clone(), new.page.clone());
+                let (host, whom) = whom(workspace.as_ref(), page.as_ref(), draft);
                 self.keep_draft(host, whom, &own, cx);
                 self.show_tabs(cx);
                 self.follow_repository(cx);
