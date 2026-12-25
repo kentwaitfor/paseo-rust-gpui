@@ -899,6 +899,23 @@ fn a_terminal_can_be_searched() {
 }
 
 #[test]
+fn a_terminal_is_not_searched_below_something_else() {
+    let mut app = with_terminal();
+    let own = Subject::Terminal("t".into());
+    app.driver.right_click(&terminal("t"));
+    app.driver.press(FIND);
+    app.driver.click(&list::tab_menu_item(&own, "rename"));
+    app.driver.wait(Duration::from_millis(50));
+    app.driver.press(FIND);
+    assert!(!app.is_there(&names::TERMINAL_FIND));
+
+    app.driver.press("escape");
+    app.driver.wait(Duration::from_secs(1));
+    app.driver.press(FIND);
+    assert!(app.is_there(&names::TERMINAL_FIND));
+}
+
+#[test]
 fn the_bar_does_not_cover_what_it_found() {
     let mut app = with_terminal();
     let mut output = b"\x01\x07left\r\n".to_vec();

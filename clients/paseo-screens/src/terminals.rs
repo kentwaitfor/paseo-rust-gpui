@@ -6,6 +6,7 @@ use gpui::{
 };
 use paseo_client::directory::Progress;
 use paseo_client::terminals::{Place, Terminal};
+use paseo_ui::overlay;
 use paseo_ui::rename::Rename;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::theme::ActiveTheme;
@@ -73,7 +74,7 @@ impl Screens {
         let (window, screens) = (window.window_handle(), cx.weak_entity());
         App::on_action(cx, move |_: &Find, cx| {
             let pane = screens.read_with(cx, |screens, _| screens.shown_terminal());
-            let Some(pane) = pane.ok().flatten() else {
+            let Some(pane) = pane.ok().flatten().filter(|_| !overlay::is_open(cx)) else {
                 // Something else may have a use for the key.
                 cx.propagate();
                 return;
@@ -87,10 +88,9 @@ impl Screens {
         });
     }
 
-    /// Unless there is a question over it.
     fn shown_terminal(&self) -> Option<Entity<TerminalPane>> {
         match self.shown_tab()? {
-            Subject::Terminal(id) if self.closing.is_empty() => self.terminals.get(id).cloned(),
+            Subject::Terminal(id) => self.terminals.get(id).cloned(),
             _ => None,
         }
     }
