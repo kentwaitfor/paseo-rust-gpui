@@ -1,5 +1,7 @@
 //! Answers to requests. Each area has a file of its own, and takes the requests that it knows.
 
+pub use git::{describe_pull_request, status_of};
+
 use std::sync::Arc;
 
 use paseo_protocol::{
@@ -115,6 +117,7 @@ pub async fn list(daemon: &Daemon, list: List, text: &str, outbox: &Outbox) -> O
             let error = format!("Failed to fetch agents: {error}");
             failed(text, "invalid_cursor", error)
         }
+        Err(ListError::Setup(error)) => not_done(text, &error.to_string()),
         Err(error) => refused(text, error),
     })
 }
@@ -123,6 +126,7 @@ fn refused(text: &str, error: ListError) -> DaemonFrame {
     let code = match error {
         ListError::Missing(_) => "unsupported",
         ListError::Invalid(_) => "invalid_request",
+        ListError::Setup(_) => "handler_error",
         ListError::Cursor(_) => "invalid_cursor",
         ListError::Terminals(_) if !has_request_id(text) => {
             let message = Value::String(error.to_string());
@@ -169,6 +173,7 @@ pub async fn subscribe(request: Request, text: &str, outbox: &Outbox) -> Option<
             return None;
         }
         Request::CreationSubscribeRequest(request) => List::Creation(request),
+        Request::WorkspaceSetupSubscribeRequest(request) => List::Setup(request),
         Request::WorkspaceLabelListRequest(request) => List::Labels(request),
         Request::DaemonClientsListRequest(request) => List::Clients(request),
         Request::SubscriptionReleaseRequest(request) => List::Release(request),

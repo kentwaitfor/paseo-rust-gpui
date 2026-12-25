@@ -303,7 +303,7 @@ async fn full_access_is_the_usual_mode_and_allows_every_tool() {
     let mut opened = open(ASKS).await;
     assert_eq!(opened.session.mode.as_deref(), Some("full-access"));
     let is_last = opened.session.modes.last().unwrap();
-    assert!(is_last.unattended && is_last.id == "full-access");
+    assert!(is_last.is_unattended() && is_last.id == "full-access");
     opened.handle.prompt("1", &"x".into()).await.unwrap();
     let (happened, _) = turn(&mut opened.events).await;
     assert_eq!(said(&happened), "allowed");
