@@ -211,6 +211,10 @@ impl MessageBox {
         self.field.read(cx).text()
     }
 
+    pub fn is_connected(&self) -> bool {
+        self.feed.is_connected
+    }
+
     /// What goes with the text.
     pub fn items(&self) -> &[Item] {
         self.basket.items()
