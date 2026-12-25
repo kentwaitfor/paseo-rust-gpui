@@ -39,6 +39,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-daemon/src/terminals.rs`, `crates/paseo-daemon/src/terminals`, `crates/paseo-daemon/src/connections/terminal_streams.rs`, `crates/paseo-daemon/src/connections/terminal_streams`, `crates/paseo-daemon/src/connections/terminal_reports.rs` | Written in Rust after the way Paseo's server shows terminals to its clients |
 | `crates/paseo-daemon/src/terminal_worker.rs`, `crates/paseo-daemon/src/terminal_worker` | Written in Rust after the terminal worker of Paseo's server, with its texts and the form of its records |
 | `crates/paseo-core/src/project_config.rs`, `crates/paseo-core/src/scripts.rs`, `crates/paseo-core/src/scripts`, `crates/paseo-daemon/src/project_configs.rs`, `crates/paseo-daemon/src/scripts.rs`, `crates/paseo-daemon/src/adapters/project_files.rs`, `crates/paseo-daemon/src/adapters/service_ports.rs` | Written in Rust after the way Paseo's server reads `paseo.json` and runs the scripts and services in it, with its texts |
+| `crates/paseo-daemon/src/adapters/agent_hooks.rs` | Written in Rust after the way Paseo's server puts its hooks into agent programs, with their texts |
+| `crates/paseo-daemon/src/adapters/agent_hooks/paseo-terminal-activity.js` | Paseo's plugin that tells what OpenCode does in a terminal, copied without changes |
 | `crates/paseo-terminals/src/zsh` | The scripts that make zsh tell about its commands, copied without changes from Paseo's server |
 | `clients/paseo-client/tests/original-kept.jsonl` | What Paseo's app kept on the disk and showed of it, recorded for tests |
 | `clients/paseo-client/src`, `clients/paseo-network/src` | Written in Rust after Paseo's client library and the parts of its app that keep projects, workspaces and agents and make the rows of a chat, with their texts |
@@ -64,6 +66,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-ui/tests/original-layouts.jsonl` | How Paseo's app divides 300 windows, recorded from its source |
 | `clients/paseo-terminal/src` | Written in Rust after the terminals of Paseo's app and the part of its protocol package about their input, with their texts |
 | `docs/process-contract.md` | A description of the behavior of Paseo's daemon |
+| `crates/paseo-daemon/src/adapters/git/removing.rs`, `crates/paseo-daemon/src/adapters/git/making/again.rs`, `crates/paseo-daemon/src/connections/clearing.rs`, `crates/paseo-daemon/src/connections/worktree_archives.rs` | Written in Rust after the way Paseo deletes worktrees and makes them again, with its texts |
 | `parity/daemon-tests/tests`, `parity/daemon-tests/support`, `parity/daemon-tests/stand-ins/replies.ts` | Paseo's own tests of its daemon and their helpers, changed so that the daemon is a separate program |
 
 "Paseo" is used here only to say what this project is compatible with.
@@ -102,6 +105,34 @@ It is available under the MIT License:
 > LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 > THE SOFTWARE.
+
+## React Native Bottom Sheet
+
+<https://github.com/gorhom/react-native-bottom-sheet>, version 5.2.14
+
+`clients/paseo-ui/src/sheet/motion.rs` and `panel.rs` next to it were written in Rust after it. Its license:
+
+> MIT License
+>
+> Copyright (c) 2020 Mo Gorhom
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
 
 ## Lucide
 

@@ -4,8 +4,14 @@ use gpui::prelude::*;
 use gpui::{App, Div, Global, HitboxBehavior, ScrollEvent, ScrollSource, TouchPhase, canvas, div};
 
 /// Whether something below the finger wants its sideways movement.
-#[derive(Default)]
-struct Kept(bool);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    No,
+    /// Something that scrolls sideways.
+    Sideways,
+    /// Something over everything.
+    All,
+}
 
 impl Global for Kept {}
 
@@ -20,7 +26,7 @@ pub fn sideways(content: impl IntoElement) -> Div {
                 let starts =
                     event.source == ScrollSource::Touch && event.touch_phase == TouchPhase::Started;
                 if phase.capture() && starts && hitbox.is_hovered_at(event.position, window) {
-                    cx.set_global(Kept(true));
+                    cx.set_global(Kept::Sideways);
                 }
             });
         },
@@ -33,9 +39,19 @@ pub fn sideways(content: impl IntoElement) -> Div {
 
 /// Before anything below a new finger was asked.
 pub(crate) fn forget(cx: &mut App) {
-    cx.set_global(Kept(false));
+    cx.set_global(Kept::No);
 }
 
-pub(crate) fn is_kept(cx: &App) -> bool {
-    cx.try_global::<Kept>().is_some_and(|kept| kept.0)
+/// Something covers the window, and a finger on it moves nothing below.
+pub(crate) fn keep_all(cx: &mut App) {
+    cx.set_global(Kept::All);
+}
+
+/// `sideways` is whether what scrolls sideways keeps its fingers.
+pub(crate) fn is_kept(sideways: bool, cx: &App) -> bool {
+    match cx.try_global::<Kept>() {
+        Some(Kept::All) => true,
+        Some(Kept::Sideways) => sideways,
+        Some(Kept::No) | None => false,
+    }
 }
