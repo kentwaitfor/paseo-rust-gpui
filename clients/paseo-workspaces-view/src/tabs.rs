@@ -2,22 +2,31 @@
 //!
 //! In a narrow window the original has a list in the header in its place.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, EventEmitter, Pixels, Role, ScrollHandle, SharedString, Window,
-    container_query, div, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, MouseButton, MouseDownEvent,
+    Pixels, Role, ScrollHandle, SharedString, Subscription, Window, container_query, div,
+    linear_color_stop, linear_gradient, px,
 };
 use jiff::Zoned;
-use paseo_ui::control::{Control, Details, Press, Ring};
+use paseo_ui::button::{Place, icon_button};
+use paseo_ui::color::Color;
+use paseo_ui::control::{Control, Details, Press, Ring, Tooltip};
 use paseo_ui::floating::Side;
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
-use paseo_ui::names::Named;
-use paseo_ui::theme::{ActiveTheme, Theme, radius};
-use paseo_workspaces::{Subject, Tab, tab_widths};
+use paseo_ui::layout::Sizing;
+use paseo_ui::loader::spinner_of;
+use paseo_ui::menu::{Entry, Item, Menu, MenuEvent, Opens};
+use paseo_ui::names::{Name, Named};
+use paseo_ui::pointer::Pointer;
+use paseo_ui::shortcut::Shortcut;
+use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
+use paseo_workspaces::{Closing, Subject, Tab, can_close, row_scrolls, tab_widths};
 
 use crate::ago::ago;
 use crate::mark::{self, Backdrop};
@@ -26,31 +35,73 @@ use crate::sizes::Sizes;
 
 /// With the line below it.
 const HEIGHT: Pixels = px(36.);
-/// The place of the buttons for a new tab and for another pane, which are still to come.
+/// The place of the buttons for a new tab and for another pane, which is still to come.
 const FOR_BUTTONS: f32 = 36. + 27.;
+/// Of the button for another pane, with the space before it.
+const OTHER_PANE: Pixels = px(1. + 20.);
+/// How much of a tab the cross and the fade before it take.
+const OVER_TITLE: Pixels = px(48.);
+/// The part of that in which the title fades.
+const FADE: f32 = 0.55;
 /// What a title gets beyond what its letters need.
 const SPARE: f32 = 4.;
 const DELAY: Duration = Duration::from_millis(400);
+/// Of what a tab tells while a mouse rests on it.
+const DETAILS: Pixels = px(720.);
+const NEW_TERMINAL: Shortcut = Shortcut::control("⇧`", "Shift+`");
 
 /// What the user wants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabsEvent {
     Select(Subject),
+    New(NewTab),
+    /// The user has not confirmed it yet.
+    Close(Closing, Subject),
+    CopyId(Subject),
+    Rename(Subject),
+}
+
+/// What a new tab can be about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewTab {
+    Terminal,
 }
 
 pub struct TabsView {
     tabs: Vec<Tab>,
+    /// Those that close, or would if the user says yes.
+    closing: BTreeSet<Subject>,
     scroll: ScrollHandle,
     clock: Rc<dyn Fn(&App) -> Zoned>,
+    new_tab: Entity<Menu<TabsEvent>>,
+    /// Of the tab that had the last right click.
+    of_tab: Option<(Entity<Menu<TabsEvent>>, Subscription)>,
+    /// It looks as if the mouse were on it since its menu opened, until the mouse leaves it.
+    lit: Option<Subject>,
+    _new_tab: Subscription,
 }
 
 impl EventEmitter<TabsEvent> for TabsView {}
 
 impl TabsView {
     /// `clock` tells the time where the user is.
-    pub fn new(clock: impl Fn(&App) -> Zoned + 'static) -> Self {
+    pub fn new(clock: impl Fn(&App) -> Zoned + 'static, cx: &mut Context<Self>) -> Self {
+        let new_tab = cx.new(|cx| {
+            let mut menu = Menu::new(names::NEW_TAB_MENU, Opens::Below, cx).least_width(px(200.));
+            let terminal = TabsEvent::New(NewTab::Terminal);
+            let terminal = Item::new(names::NEW_TERMINAL, "Terminal", terminal)
+                .icon_of(Icon::SquareTerminal, icon::SM)
+                .shortcut(NEW_TERMINAL);
+            menu.show(vec![terminal.into()], cx);
+            menu
+        });
         Self {
+            _new_tab: cx.subscribe(&new_tab, Self::hear_menu),
+            new_tab,
+            of_tab: None,
+            lit: None,
             tabs: vec![],
+            closing: BTreeSet::new(),
             scroll: ScrollHandle::new(),
             clock: Rc::new(clock),
         }
@@ -71,12 +122,216 @@ impl TabsView {
         cx.notify();
     }
 
-    fn on_press(subject: &Subject, cx: &Context<Self>) -> Press {
-        let (view, subject) = (cx.weak_entity(), subject.clone());
+    /// These have a spinner in place of their cross.
+    pub fn close_soon(&mut self, closing: BTreeSet<Subject>, cx: &mut Context<Self>) {
+        if self.closing != closing {
+            self.closing = closing;
+            cx.notify();
+        }
+    }
+
+    fn hear_menu(
+        &mut self,
+        _: Entity<Menu<TabsEvent>>,
+        event: &MenuEvent<TabsEvent>,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            MenuEvent::Chosen(event) => {
+                if matches!(event, TabsEvent::Rename(_)) {
+                    self.lit = None;
+                    cx.notify();
+                }
+                cx.emit(event.clone());
+            }
+            // Its button changes.
+            MenuEvent::Opened | MenuEvent::Closed => cx.notify(),
+        }
+    }
+
+    fn open_menu(
+        &mut self,
+        subject: &Subject,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = self.entries_of(subject);
+        let menu = cx.new(|cx| {
+            let menu = Menu::new(names::tab_menu(subject), Opens::Below, cx);
+            let mut menu = menu.least_width(px(220.));
+            menu.show(entries, cx);
+            menu
+        });
+        menu.update(cx, |menu, cx| menu.open_at(event.position, window, cx));
+        let events = cx.subscribe(&menu, Self::hear_menu);
+        self.of_tab = Some((menu, events));
+        self.lit = Some(subject.clone());
+        cx.notify();
+    }
+
+    fn left(&mut self, subject: &Subject, cx: &mut Context<Self>) {
+        // The menu lies over the tab, but belongs to it.
+        let has_menu = (self.of_tab.as_ref()).is_some_and(|(menu, _)| menu.read(cx).is_open());
+        if !has_menu && self.lit.as_ref() == Some(subject) {
+            self.lit = None;
+            cx.notify();
+        }
+    }
+
+    fn entries_of(&self, subject: &Subject) -> Vec<Entry<TabsEvent>> {
+        let item = |name: &str, label: &'static str, icon: Icon, event: TabsEvent| {
+            Item::new(names::tab_menu_item(subject, name), label, event).icon_of(icon, icon::MD)
+        };
+        let row = self.tabs.iter().map(|tab| &tab.subject);
+        let close = |name: &str, label: &'static str, icon: Icon, closing: Closing| {
+            let can_be_done = can_close(&closing.of(row.clone(), subject));
+            let event = TabsEvent::Close(closing, subject.clone());
+            Entry::from(item(name, label, icon, event).disabled(!can_be_done))
+        };
+        let copy = |name: &str, label: &'static str, id: &str| {
+            let start: String = id.chars().take(7).collect();
+            let event = TabsEvent::CopyId(subject.clone());
+            item(name, label, Icon::Copy, event).hint(start).into()
+        };
+        let mut entries = match subject {
+            Subject::Agent(id) => vec![copy("copy-agent-id", "Copy agent id", id)],
+            Subject::Terminal(id) => {
+                let rename = TabsEvent::Rename(subject.clone());
+                vec![
+                    copy("copy-terminal-id", "Copy terminal id", id),
+                    item("rename", "Rename", Icon::Pencil, rename).into(),
+                ]
+            }
+        };
+        entries.extend([
+            Entry::Separator,
+            close(
+                "close-left",
+                "Close to the left",
+                Icon::ArrowLeftToLine,
+                Closing::Left,
+            ),
+            close(
+                "close-right",
+                "Close to the right",
+                Icon::ArrowRightToLine,
+                Closing::Right,
+            ),
+            close(
+                "close-others",
+                "Close other tabs",
+                Icon::CopyX,
+                Closing::Others,
+            ),
+            close("close", "Close", Icon::X, Closing::Itself),
+        ]);
+        entries
+    }
+
+    fn on_press(event: TabsEvent, cx: &Context<Self>) -> Press {
+        let view = cx.weak_entity();
         Box::new(move |_, _, cx| {
             // It is there, because somebody pressed something in it.
-            let _ = view.update(cx, |_, cx| cx.emit(TabsEvent::Select(subject.clone())));
+            let _ = view.update(cx, |_, cx| cx.emit(event.clone()));
         })
+    }
+
+    /// The cross, and before it the title that fades into the tab.
+    fn draw_cross(&self, tab: &Tab, group: SharedString, cx: &Context<Self>) -> impl IntoElement {
+        let colors = &cx.theme().colors;
+        let filled = match tab.is_selected {
+            true => colors.surface_selected,
+            false => colors.surface_hover,
+        };
+        let is_closing = self.closing.contains(&tab.subject);
+        let is_lit = self.lit.as_ref() == Some(&tab.subject);
+        let name = names::close_tab(&tab.subject);
+        let own = SharedString::from(name.as_str().to_owned());
+        let foreground = colors.foreground;
+        let glyph = if is_closing {
+            let name = Name::of(name.as_str(), "spinner");
+            spinner_of(name, px(12.), colors.foreground_muted).into_any_element()
+        } else {
+            Icon::X
+                .draw(px(12.), Sizing::Pointer)
+                .text_color(colors.foreground_muted)
+                .group_hover(own.clone(), move |cross| cross.text_color(foreground))
+                .into_any_element()
+        };
+        let cross = div()
+            .group(own)
+            .named(name.clone())
+            .role(Role::Button)
+            .aria_label("Close")
+            .size(px(18.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(radius::SM)
+            .child(glyph);
+        let cross = Control::new(name, cross, Ring::Around(radius::SM));
+        let close = TabsEvent::Close(Closing::Itself, tab.subject.clone());
+        let press = Self::on_press(close, cx);
+        let cross = cross.on_click(Box::new(move |event, window, cx| {
+            cx.stop_propagation();
+            if !is_closing {
+                press(event, window, cx);
+            }
+        }));
+        div()
+            .absolute()
+            .top_0()
+            .right_0()
+            .bottom_0()
+            .w(OVER_TITLE)
+            .pr_1()
+            .flex()
+            .items_center()
+            .justify_end()
+            .rounded_r(radius::MD)
+            .bg(linear_gradient(
+                90.,
+                linear_color_stop(Color::alpha(filled, 0.), 0.),
+                linear_color_stop(filled, FADE),
+            ))
+            .when(
+                !is_closing && !is_lit && !Pointer::of(cx).is_finger(),
+                |cross| cross.invisible().group_hover(group, Styled::visible),
+            )
+            .child(
+                div()
+                    // Otherwise the tab would be pressed as well.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(cross),
+            )
+    }
+
+    fn draw_new_tab(&self, size: Pixels, cx: &Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let menu = self.new_tab.clone();
+        let named = (names::NEW_TAB, "New tab");
+        let color = theme.colors.foreground_extra_muted;
+        let button = icon_button(
+            named,
+            Icon::Plus,
+            color,
+            Place::Block,
+            Sizing::Pointer,
+            theme,
+        )
+        .tooltip(Tooltip::new("New tab", Side::Bottom).small())
+        .size(size)
+        .when(menu.read(cx).is_open(), |button| {
+            button.bg(theme.colors.interaction_highlight)
+        });
+        let toggle = menu.clone();
+        div()
+            .relative()
+            .child(button.on_click(Box::new(move |_, window, cx| {
+                toggle.update(cx, |menu, cx| menu.toggle(window, cx));
+            })))
+            .child(menu)
     }
 
     fn draw(&self, room: Pixels, window: &Window, cx: &Context<Self>) -> impl IntoElement {
@@ -85,25 +340,81 @@ impl TabsView {
             let letters = text_width(title(tab), theme.font_sizes.base, window);
             f32::from(letters.ceil()) + SPARE
         });
-        let widths = tab_widths(f32::from(room) - FOR_BUTTONS, &titles.collect::<Vec<_>>());
+        let room = f32::from(room) - FOR_BUTTONS;
+        let is_scrolling = row_scrolls(room, self.tabs.len());
+        let widths = tab_widths(room, &titles.collect::<Vec<_>>());
         let now = (self.clock)(cx);
         let tabs = self.tabs.iter().zip(widths).map(|(tab, width)| {
-            let button = draw_tab(tab, px(width), &now, window, theme);
-            // Half of the space between two of them.
+            let is_lit = self.lit.as_ref() == Some(&tab.subject);
+            let button = draw_tab(tab, is_lit, px(width), &now, window, theme);
+            let group = SharedString::from(names::tab(&tab.subject).as_str().to_owned());
+            let (menu, close) = (tab.subject.clone(), tab.subject.clone());
+            let left = tab.subject.clone();
+            let button = button.on_click(Self::on_press(TabsEvent::Select(menu.clone()), cx));
+            let can_close = can_close(&[&tab.subject]);
+            let cross = can_close.then(|| self.draw_cross(tab, group.clone(), cx));
+            div()
+                .named(Name::of(group.as_ref(), "frame"))
+                .group(group)
+                .relative()
+                .flex_none()
+                // Half of the space between two of them.
+                .mx(px(2.))
+                .on_hover(cx.listener(move |view, is_there, _, cx| {
+                    if !is_there {
+                        view.left(&left, cx);
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |view, event, window, cx| {
+                        view.open_menu(&menu, event, window, cx);
+                    }),
+                )
+                .when(can_close, |frame| {
+                    frame.on_aux_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
+                        if event.is_middle_click() {
+                            cx.emit(TabsEvent::Close(Closing::Itself, close.clone()));
+                        }
+                    }))
+                })
+                .child(button)
+                .children(cross)
+        });
+        let inline = (!is_scrolling).then(|| {
             div()
                 .flex_none()
-                .mx(px(2.))
-                .child(button.on_click(Self::on_press(&tab.subject, cx)))
+                .px_1()
+                .child(self.draw_new_tab(px(28.), cx))
         });
-        div()
+        let beside = is_scrolling.then(|| {
+            div()
+                .flex_none()
+                .pl(px(2.))
+                .pr(OTHER_PANE + px(2. + 3.))
+                .child(self.draw_new_tab(px(20.), cx))
+        });
+        let tabs = div()
             .named(names::TABS_SCROLL)
-            .size_full()
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .overflow_x_scroll()
             .track_scroll(&self.scroll)
             .flex()
             .items_center()
             .px_1()
             .children(tabs)
+            .children(inline);
+        let menu = self.of_tab.as_ref().map(|(menu, _)| menu.clone());
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .items_center()
+            .child(tabs)
+            .children(beside)
+            .children(menu)
     }
 }
 
@@ -151,18 +462,27 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn draw_tab(tab: &Tab, width: Pixels, now: &Zoned, window: &Window, theme: &Theme) -> Control {
+fn draw_tab(
+    tab: &Tab,
+    is_lit: bool,
+    width: Pixels,
+    now: &Zoned,
+    window: &Window,
+    theme: &Theme,
+) -> Control {
     let name = names::tab(&tab.subject);
     let group = SharedString::from(name.as_str().to_owned());
     let colors = &theme.colors;
     let (hovered, foreground) = (colors.surface_hover, colors.foreground);
     let base = theme.font_sizes.base;
-    let color = match tab.is_selected {
+    let color = match tab.is_selected || is_lit {
         true => foreground,
         false => colors.foreground_muted,
     };
     let label: AnyElement = match &tab.title {
         Some(title) => div()
+            // Without a name, GPUI does not color its letters under a mouse.
+            .named(Name::of(name.as_str(), "title"))
             .min_w_0()
             .truncate()
             .text_size(base)
@@ -181,13 +501,12 @@ fn draw_tab(tab: &Tab, width: Pixels, now: &Zoned, window: &Window, theme: &Them
             .into_any_element(),
     };
     let whole = one_line(tab.title.as_deref().unwrap_or("Loading..."));
-    let backdrop = Backdrop::of_tab(group.clone(), tab.is_selected);
+    let backdrop = Backdrop::of_tab(group.clone(), tab.is_selected, is_lit);
     let icon = match tab.subject {
         Subject::Agent(_) => Icon::Bot,
         Subject::Terminal(_) => Icon::Terminal,
     };
     let button = div()
-        .group(group)
         .named(name.clone())
         .role(Role::Button)
         .aria_label(whole.clone())
@@ -201,7 +520,8 @@ fn draw_tab(tab: &Tab, width: Pixels, now: &Zoned, window: &Window, theme: &Them
         .gap_1()
         .map(|button| match tab.is_selected {
             true => button.bg(colors.surface_selected),
-            false => button.hover(move |button| button.bg(hovered)),
+            false if is_lit => button.bg(hovered),
+            false => button.group_hover(group, move |button| button.bg(hovered)),
         })
         .child(mark::tab(icon, tab.state, color, &backdrop, theme))
         .child(label);
@@ -216,6 +536,7 @@ fn draw_tab(tab: &Tab, width: Pixels, now: &Zoned, window: &Window, theme: &Them
     Control::new(name, button, Ring::Around(radius::MD)).details(Details {
         side: Side::Bottom,
         delay: DELAY,
+        most: DETAILS,
         content: details.into_any_element(),
     })
 }
