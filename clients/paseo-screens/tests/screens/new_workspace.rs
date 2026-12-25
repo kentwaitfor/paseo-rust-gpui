@@ -1,5 +1,7 @@
 //! The page for a new workspace.
 
+use paseo_attachments_view::names as attached;
+
 use paseo_client::checkouts::Git;
 use paseo_client::checkouts::branches::BranchDetail;
 use paseo_client::creation::NewWorkspace;
@@ -7,6 +9,8 @@ use paseo_protocol::{CheckoutWorktree, CreationSnapshotWorkspace};
 use paseo_screens::{Machine, Workspaces as PageDaemon};
 use paseo_workspaces_view::new_workspace::names as fields;
 
+use super::forks::open_forkable;
+use super::rewind::ROW;
 use super::*;
 
 /// What the page asks of the daemon.
@@ -149,7 +153,7 @@ impl App {
     fn make(&mut self, id: &str) {
         let made = json!({
             "id": id, "projectId": "repo", "projectDisplayName": "repo", "projectRootPath": "/",
-            "workspaceDirectory": "/", "projectKind": "git", "workspaceKind": "local_checkout",
+            "workspaceDirectory": format!("/trees/{id}"), "projectKind": "git", "workspaceKind": "local_checkout",
             "name": id, "status": "done", "statusEnteredAt": null, "activityAt": null,
             "diffStat": null, "archivingAt": null, "scripts": [], "createdAt": TIME,
         });
@@ -417,4 +421,122 @@ fn on_a_phone_the_button_covers_nothing() {
     app.driver.wait(Duration::from_secs(1));
     assert!(!app.is_there(&shell::SIDEBAR));
     assert!(app.is_there(&names::NEW_WORKSPACE));
+}
+
+/// Forks the chat of an agent in `/deep`, whose project is in `/`.
+fn fork_to_page(kept: &Rc<Memory>) -> App {
+    let mut app = open_forkable(kept);
+    let said = json!({ "cwd": "/deep", "model": "large", "currentModeId": "do" });
+    let mut agent = agent("a", "one", &said);
+    agent.placement = Placement::Project(Box::new(from(json!({
+        "projectKey": "repo", "projectName": "repo",
+        "checkout": {
+            "cwd": "/", "isGit": true, "currentBranch": "mine", "remoteUrl": null,
+            "worktreeRoot": "/", "isPaseoOwnedWorktree": false, "mainRepoRoot": null,
+        },
+    }))));
+    app.follow(Told {
+        directory: directory(vec![agent]),
+        ..told()
+    });
+    app.asked.take();
+    app.driver.click(&chat::fork(ROW));
+    app.driver.click(&chat::FORK_IN_WORKSPACE);
+    app.driver.wait(Duration::from_millis(16));
+    app.provide();
+    app
+}
+
+/// The names of the files and the like in the box begin with that of the box.
+fn said_before(app: &App) -> Name {
+    let order = app.asked.page.order.borrow();
+    let draft = &order.new.as_ref().expect("an order").draft;
+    attached::chip(&format!("composer-{draft}"), "chat_history")
+}
+
+#[test]
+fn a_fork_goes_on_in_a_new_workspace() {
+    let mut app = fork_to_page(&Rc::default());
+    assert!(
+        app.asked
+            .take()
+            .contains(&r#"fork a at Message("r")"#.into())
+    );
+    assert!(app.is_there(&names::NEW_WORKSPACE));
+    assert!(!app.is_there(&chat::FORK_MENU));
+    assert_eq!(app.model(), "Select model (large)");
+    app.driver.type_text("Go on");
+    app.driver.press("enter");
+    let said = said_before(&app);
+    assert!(app.is_there(&said));
+    {
+        let order = app.asked.page.order.borrow();
+        let agent = order.new.as_ref().unwrap().agent.as_ref().unwrap();
+        assert_eq!(agent.mode.as_deref(), Some("do"));
+        assert_eq!(agent.model.as_deref(), Some("large"));
+        assert!(matches!(
+            &agent.prompt.attachments[..],
+            [AgentAttachment::Text(said)] if said.text == "We talked"
+        ));
+    }
+    app.make("two");
+    let draft = app.draft();
+    assert!(app.is_there(&list::tab(&draft)));
+    // If it does not start, it can still go on in the same folder of the new workspace.
+    app.finish_order(Err(Failure::TimedOut("It took too long".into())));
+    assert_eq!(app.written(), "Go on");
+    assert!(app.is_there(&said));
+    let folders = app.asked.folders.take();
+    assert_eq!(folders.last(), Some(&Some("/trees/two/deep".into())));
+}
+
+#[test]
+fn a_fork_leaves_what_is_written_for_other_workspaces() {
+    let kept = Rc::new(Memory::default());
+    let mut app = App::open_again(WIDE, &kept);
+    app.follow(told());
+    app.driver.type_text("Mine");
+    app.driver.click(&row("one"));
+    app.driver.wait(Duration::from_secs(1));
+    let mut app = fork_to_page(&kept);
+    assert_eq!(app.written(), "");
+    app.driver.type_text("Go on");
+    app.driver.press("enter");
+    app.make("two");
+    app.finish_order(Ok(Some("new".into())));
+    app.driver.click(&shell::SIDEBAR_NEW_WORKSPACE);
+    assert_eq!(app.written(), "Mine");
+}
+
+#[test]
+fn a_fork_starts_from_the_branch_of_its_agent() {
+    let mut app = fork_to_page(&Rc::default());
+    let git = Git {
+        branch: Some("mine".into()),
+        default_base: Some(Some("refs/heads/main".into())),
+        ..Git::default()
+    };
+    let gits = app.asked.page.gits.clone();
+    app.driver
+        .update(|_, cx| cx.defer(move |cx| tell(&gits, "/", Some(git), cx)));
+    app.pick(&fields::PLACE, &fields::NEW_WORKTREE);
+    app.driver.click(&composer::CREATE);
+    let source = app.source().to_string();
+    assert!(source.contains("refs/heads/mine"), "{source}");
+}
+
+#[test]
+fn a_fork_without_a_project_needs_none_either() {
+    let mut app = open_forkable(&Rc::default());
+    let mut agent = agent("a", "one", &json!({ "cwd": "/deep" }));
+    agent.placement = Placement::Nowhere;
+    app.follow(Told {
+        directory: directory(vec![agent]),
+        ..told()
+    });
+    app.driver.click(&chat::fork(ROW));
+    app.driver.click(&chat::FORK_IN_WORKSPACE);
+    app.driver.wait(Duration::from_millis(16));
+    assert!(app.is_there(&names::NEW_WORKSPACE));
+    assert!(!app.is_there(&fields::PLACE));
 }
