@@ -126,6 +126,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         updates,
         screens: Screens::default(),
         downloads: Downloads::default(),
+        lanes: connections::Lanes::default(),
         identity,
         passwords,
         agent_keys,

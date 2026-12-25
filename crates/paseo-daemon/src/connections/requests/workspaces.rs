@@ -14,7 +14,8 @@ use super::{Reply, failed, unless_missing};
 use crate::connections::order::{self, Basis, By, CursorError, Rank, Sorting};
 use crate::connections::outbox::Outbox;
 use crate::connections::{
-    Daemon, agent_requests, describe, label_requests, lists, project_requests, workspace_requests,
+    Daemon, agent_requests, archives, describe, label_requests, lists, project_requests,
+    recoveries, workspace_requests,
 };
 use crate::workspaces::{Filter, LabelsError, OpenError, Query};
 
@@ -42,6 +43,16 @@ pub async fn answer(
         }
         Request::WorkspaceArchiveInspectRequest(request) => {
             workspace_requests::inspect(daemon, *request).await
+        }
+        Request::WorkspaceArchiveListRequest(request) => {
+            archives::list(daemon, *request, outbox).await
+        }
+        Request::WorkspaceArchiveUndoRequest(request) => recoveries::undo(daemon, *request).await,
+        Request::WorkspaceRecoveryInspectRequest(request) => {
+            recoveries::inspect(daemon, *request).await
+        }
+        Request::WorkspaceRecoveryRestoreRequest(request) => {
+            recoveries::restore(daemon, *request).await
         }
         Request::ProjectAddRequest(request) => {
             project_requests::add(daemon, *request, outbox).await
@@ -127,7 +138,10 @@ async fn open_project(
         false => workspaces.open(&request.cwd).await,
     };
     let (workspace, error, error_code) = match opened {
-        Ok(entry) => (Some(describe::workspace(entry)), None, None),
+        Ok(entry) => {
+            let entry = recoveries::with_agents(daemon, entry).await;
+            (Some(describe::workspace(entry)), None, None)
+        }
         Err(error) => {
             let code = matches!(error, OpenError::NotFound(_)).then_some(Some(
                 OpenProjectResponseMessagePayloadErrorCode::DirectoryNotFound,

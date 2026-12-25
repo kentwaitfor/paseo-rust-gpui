@@ -22,6 +22,7 @@ use crate::updates::{Update, Updates};
 use crate::workspaces::Directory;
 
 mod agents;
+mod archives;
 mod conversations;
 mod creations;
 mod host;
@@ -114,6 +115,7 @@ struct Wanted {
     timelines: Vec<(String, HashSet<String>)>,
     workspaces: Vec<workspaces::WantedWorkspaces>,
     queues: Vec<conversations::WantedQueue>,
+    heads: Vec<archives::WantedHead>,
     events: Vec<(String, Vec<Event>)>,
     /// The subscriptions to notices that may also notify the user, and what the notices are about.
     notifying: Vec<(String, Event)>,
@@ -262,6 +264,7 @@ impl Outbox {
             wanted.timelines.len(),
             wanted.workspaces.len(),
             wanted.queues.len(),
+            wanted.heads.len(),
             wanted.events.len(),
             wanted.creations.len(),
             wanted.clients.len(),
@@ -287,6 +290,7 @@ impl Outbox {
         let mut wanted = self.wanted();
         wanted.agents.retain(|one| one.subscription != subscription);
         wanted.queues.retain(|one| one.subscription != subscription);
+        wanted.heads.retain(|one| one.subscription != subscription);
         wanted.events.retain(|(id, _)| id != subscription);
         wanted.notifying.retain(|(id, _)| id != subscription);
         wanted.creations.retain(|(id, ..)| id != subscription);
@@ -305,6 +309,12 @@ impl Outbox {
 
     /// The messages an update becomes for this client, one for each subscription.
     pub async fn messages(&self, update: &Update, daemon: &Daemon) -> Vec<DaemonFrame> {
+        let mut messages = self.usual(update, daemon).await;
+        messages.extend(self.archived(update, daemon).await);
+        messages
+    }
+
+    async fn usual(&self, update: &Update, daemon: &Daemon) -> Vec<DaemonFrame> {
         match update {
             Update::Agent(agent) => {
                 let mut messages = self.agent(agent, daemon).await;

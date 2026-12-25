@@ -115,6 +115,9 @@ impl Directory {
             },
         )?;
         let projects = changed_projects(&known, &next);
+        let mut before = known.workspaces.iter();
+        let before = before.find(|one| one.workspace_id == id);
+        let since = before.and_then(|one| one.archived_at.clone());
         self.save(&mut known, next)?;
         let entry = self.entry(&known, &id).ok_or(OpenError::NotFound(path))?;
         drop(known);
@@ -125,7 +128,11 @@ impl Directory {
         }
         updates.publish(Update::Workspace(id));
         // The answer has only what is saved, like Paseo's. Lists and updates have the rest.
-        Ok(Entry { git: None, ..entry })
+        Ok(Entry {
+            git: None,
+            back_since: since.filter(|_| entry.workspace.archived_at.is_none()),
+            ..entry
+        })
     }
 
     /// Saves what is known if it changed. The lock is held meanwhile, so that saves cannot overtake
