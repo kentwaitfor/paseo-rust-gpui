@@ -1,5 +1,7 @@
 //! Pages of a conversation.
 
+use std::ops::ControlFlow;
+
 use paseo_core::timeline::Part;
 use paseo_protocol::{
     AgentTimelineCursor, FetchAgentTimelineRequestMessage,
@@ -11,34 +13,33 @@ use paseo_protocol::{
 };
 
 use super::outbox::{Outbox, TooLarge};
+use super::provider_requests::Form;
 use super::server_info::session;
+use super::written::{LONGEST_TEXT, Written};
 use super::{Daemon, describe_agent};
 use crate::agents::Reading;
 
 /// Entries in a page when the client does not say.
 const PAGE: usize = 200;
 
-/// The longest text that Node can make, in JavaScript's letters. Paseo gives no answer at all if a
-/// page is longer.
-const LONGEST_TEXT: usize = 536_870_888;
-
 pub async fn answer(daemon: &Daemon, request: FetchAgentTimelineRequestMessage, outbox: &Outbox) {
     let empty = empty(&request);
-    let page = read(daemon, request, empty.clone(), outbox.form.rewinds).await;
-    give(outbox, page, empty).await;
+    let (page, entries) = read(daemon, request, empty.clone(), outbox.form).await;
+    give(outbox, page, entries, empty).await;
 }
 
 /// Sends the page. If it is too large, the client gets the reason in its place.
-async fn give(outbox: &Outbox, page: Answered, empty: Answered) {
+async fn give(outbox: &Outbox, page: Answered, entries: Written, empty: Answered) {
     let agent = empty.agent_id.clone();
-    let Err(error) = outbox.offer(session(message(page))).await else {
+    let page = session(message(page));
+    let Err(error) = outbox.offer_page(page, entries).await else {
         return;
     };
     match refusal(error, empty) {
         Some(refusal) => outbox.send(message(refusal)).await,
         None => tracing::error!(
             agent,
-            letters = error.letters,
+            at_least = error.letters,
             "a page of a conversation is so large that the client gets no answer, as in Paseo"
         ),
     }
@@ -104,8 +105,11 @@ async fn read(
     daemon: &Daemon,
     request: FetchAgentTimelineRequestMessage,
     mut payload: Answered,
-    rewinds: bool,
-) -> Answered {
+    form: Form,
+) -> (Answered, Written) {
+    let rewinds = form.rewinds;
+    let mut entries = Written::new(form.rows);
+    let mut fits = Ok(());
     let seq = request
         .cursor
         .as_ref()
@@ -121,17 +125,28 @@ async fn read(
         .map_or(PAGE, |limit| usize::try_from(limit).unwrap_or(0));
     match daemon
         .agents
-        .read(
+        .read_out(
             &request.agent_id,
             part,
             epoch,
             limit,
             request.whole_turns == Some(true),
             rewinds,
+            |entry| match entries.add(&entry) {
+                Ok(goes_on) => goes_on,
+                Err(error) => {
+                    fits = Err(error);
+                    ControlFlow::Break(())
+                }
+            },
         )
         .await
     {
-        Err(error) => payload.error = Some(error.to_string()),
+        Err(error) => {
+            payload.error = Some(error.to_string());
+            // It can fail in the middle of the page.
+            entries = Written::default();
+        }
         Ok(Reading { agent, page: found }) => {
             // Conversations are far shorter than the largest number.
             let number = |seq: u64| i64::try_from(seq).unwrap_or(i64::MAX);
@@ -157,17 +172,15 @@ async fn read(
             let retirements = found.retirements.iter().map(describe_agent::same_form);
             payload.retirements = rewinds.then(|| retirements.filter_map(Result::ok).collect());
             payload.active_segment_start_seq = Some(number(found.segment_start));
-            match found.entries.iter().map(describe_agent::entry).collect() {
-                Ok(entries) => payload.entries = entries,
-                Err(error) => {
-                    tracing::error!(%error, "a conversation does not fit the protocol");
-                    payload.error = Some("The conversation cannot be read".into());
-                }
+            if let Err(error) = fits {
+                tracing::error!(%error, "a conversation does not fit the protocol");
+                payload.error = Some("The conversation cannot be read".into());
+                entries = Written::default();
             }
             payload.epoch = found.epoch;
         }
     }
-    payload
+    (payload, entries)
 }
 
 #[cfg(test)]
@@ -189,21 +202,28 @@ mod tests {
         .unwrap()
     }
 
-    fn page(text: String) -> Answered {
+    fn page(text: String) -> (Answered, Written) {
         let row = json!({
             "provider": "mock", "item": { "type": "assistant_message", "text": text },
             "timestamp": "t", "seqStart": 1, "seqEnd": 1, "sourceSeqRanges": [], "collapsed": [],
         });
-        Answered {
+        let mut entries = Written::default();
+        let goes_on = entries.add(&serde_json::from_value(row).unwrap());
+        assert!(goes_on.unwrap().is_continue());
+        let page = Answered {
             epoch: "e".into(),
             has_older: true,
-            entries: vec![serde_json::from_value(row).unwrap()],
             ..empty(&request())
-        }
+        };
+        (page, entries)
     }
 
     fn heard(inbox: &mut Inbox) -> Option<Value> {
         match inbox.queue.try_recv() {
+            Ok(Outgoing::Page(mut page)) => {
+                let mut frame: Value = serde_json::from_slice(&page.take().whole()).unwrap();
+                Some(frame["message"]["payload"].take())
+            }
             Ok(Outgoing::Text(mut text)) => {
                 let mut frame: Value = serde_json::from_str(&text.take()).unwrap();
                 Some(frame["message"]["payload"].take())
@@ -218,15 +238,16 @@ mod tests {
         let (outbox, mut inbox) = Outbox::new(&Updates::default(), session, Form::default());
         let empty = empty(&request());
 
-        give(&outbox, page("hi".into()), empty.clone()).await;
+        let (small, entries) = page("hi".into());
+        give(&outbox, small, entries, empty.clone()).await;
         assert_eq!(
             heard(&mut inbox).unwrap()["entries"][0]["item"]["text"],
             "hi"
         );
         assert!(heard(&mut inbox).is_none());
 
-        let large = page("a".repeat(wire::LARGEST));
-        give(&outbox, large, empty.clone()).await;
+        let (large, entries) = page("a".repeat(wire::LARGEST));
+        give(&outbox, large, entries, empty.clone()).await;
         // What Paseo 0.22.4 sends.
         let expected = json!({
             "requestId": "r", "agentId": "a", "agent": null, "direction": "before",

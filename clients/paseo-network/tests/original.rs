@@ -18,6 +18,8 @@ use paseo_client::daemon_config::Shown as DaemonSettings;
 use paseo_client::directory::{
     self, ArchiveWish, Choice, Intent, Placement, Progress, Wanted, WishNews,
 };
+use paseo_client::files::folders::{Change, EntryKind, Listed, NotChanged};
+use paseo_client::files::open::{News as FileEvent, Shown as ShownFile, Trouble};
 use paseo_client::files::{FileKind, Read, ReadFile};
 use paseo_client::hello::{ClientId, Introduction, Password};
 use paseo_client::prompts::Draft;
@@ -26,8 +28,8 @@ use paseo_client::terminals::{List, Place};
 use paseo_client::upload::File;
 use paseo_client::{Failure, Settings};
 use paseo_network::{
-    Client, Event, Followed, FollowedChats, FollowedConfig, NewTerminal, Providers, Queue, Shelf,
-    Shows, Subscription, Synced, Watched, WorkspaceTerminals,
+    Client, Event, FileNews, Followed, FollowedChats, FollowedConfig, NewTerminal, Providers,
+    Queue, Shelf, Shows, Subscription, Synced, Watched, WorkspaceTerminals,
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentSnapshotPayload, AgentStatus, ArchiveWorkspaceRequest,
@@ -378,6 +380,145 @@ async fn files_come_as_they_are() {
 
     drop(client);
     std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+/// Waits for the next thing that happens to a file.
+async fn happens(news: &mut FileNews) -> FileEvent {
+    let next = tokio::time::timeout(PATIENCE, news.next()).await;
+    next.expect("something happens").expect("an open file")
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn open_files_follow_the_disk() {
+    let mut daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-open-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let on_disk = folder.join("a.txt");
+    std::fs::write(&on_disk, "\u{feff}one").unwrap();
+
+    let client = daemon.client("editor", None);
+    client.connect().await.unwrap();
+    open_project(&client, &folder).await;
+    let (file, mut news) = client.open_file(folder.to_str().unwrap(), "a.txt");
+    file.look(true);
+    let FileEvent::Shown(ShownFile::Ready(about)) = happens(&mut news).await else {
+        panic!("a file that is there");
+    };
+    assert_eq!((about.kind, about.size), (FileKind::Text, 6));
+    assert_eq!(file.read_text().await.unwrap(), "one");
+
+    // Its own version is shown, but it is no change by somebody else.
+    file.write_text("two".into(), false).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "\u{feff}two");
+    let shown = happens(&mut news).await;
+    assert!(matches!(shown, FileEvent::Shown(_)), "{shown:?}");
+
+    std::fs::write(&on_disk, "from outside").unwrap();
+    while happens(&mut news).await != FileEvent::Changed {}
+    let refused = file.write_text("three".into(), false).await;
+    assert_eq!(refused, Err(Trouble::Changed));
+    assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "from outside");
+
+    // Writes wait while somebody holds them.
+    let held = file.hold_writes();
+    let write = file.write_text("four".into(), true);
+    assert_eq!(std::fs::read(&on_disk).unwrap(), b"from outside");
+    drop(held);
+    write.await.unwrap();
+
+    // What happens while nobody listens comes with the next connection.
+    let lost = client.until(|status| status.state != State::Connected);
+    tokio::join!(daemon.order("restart"), lost);
+    std::fs::remove_file(&on_disk).unwrap();
+    while happens(&mut news).await != FileEvent::Deleted {}
+
+    drop(file);
+    while tokio::time::timeout(PATIENCE, news.next())
+        .await
+        .unwrap()
+        .is_some()
+    {}
+    drop(client);
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn folders_are_listed_and_changed() {
+    let daemon = Daemon::start(None).await;
+    let root = std::env::temp_dir().canonicalize().unwrap();
+    let root = root.join(format!("paseo-client-folders-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/a.txt"), "one").unwrap();
+
+    let client = daemon.client("explorer", None);
+    client.connect().await.unwrap();
+    open_project(&client, &root).await;
+    let folders = client.folders(root.to_str().unwrap());
+    let names = |path: &str| -> Vec<String> {
+        let shown = folders.shown();
+        let entries = &shown.get(path).expect("a listed folder").entries;
+        let mut names: Vec<_> = entries.iter().map(|entry| entry.name.clone()).collect();
+        names.sort();
+        names
+    };
+    assert!(matches!(folders.list("").await, Listed::Folder(_)));
+    assert_eq!(names("."), ["docs"]);
+    folders.list("docs").await;
+    assert_eq!(names("docs"), ["a.txt"]);
+
+    let create = |name: &str, kind| Change::Create {
+        folder: "docs".into(),
+        name: name.into(),
+        kind,
+    };
+    let created = folders.change(&create("b.txt", EntryKind::File)).await;
+    assert_eq!(created.unwrap(), "docs/b.txt");
+    let created = folders.change(&create("more", EntryKind::Folder)).await;
+    assert_eq!(created.unwrap(), "docs/more");
+    assert!(root.join("docs/more").is_dir());
+    let again = folders.change(&create("b.txt", EntryKind::File)).await;
+    assert!(
+        matches!(again, Err(NotChanged::Refused(Some(_)))),
+        "{again:?}"
+    );
+
+    let rename = Change::Rename {
+        path: "docs/b.txt".into(),
+        name: "c.txt".into(),
+    };
+    assert_eq!(folders.change(&rename).await.unwrap(), "docs/c.txt");
+    let copy = Change::Duplicate("docs/a.txt".into());
+    let copy = folders.change(&copy).await.unwrap();
+    assert_eq!(std::fs::read_to_string(root.join(&copy)).unwrap(), "one");
+    let delete = Change::Delete("docs/a.txt".into());
+    assert_eq!(folders.change(&delete).await.unwrap(), "docs/a.txt");
+    let copy = copy.strip_prefix("docs/").unwrap();
+    let mut left = [copy, "c.txt", "more"];
+    left.sort_unstable();
+    assert_eq!(names("docs"), left);
+
+    let found = folders.search("c.txt", 100).await.unwrap();
+    assert!(
+        found.iter().any(|found| found.path == "docs/c.txt"),
+        "{found:?}"
+    );
+
+    let gone = folders.list("gone").await;
+    assert!(matches!(gone, Listed::Failed(_)), "{gone:?}");
+    assert!(folders.shown().problem().is_some());
+    let (old, ()) = tokio::join!(folders.list("docs"), async {
+        folders.forget_all_but([".".to_owned()]);
+    });
+    assert_eq!(old, Listed::Outdated);
+    assert_eq!(folders.shown().get("docs"), None);
+
+    drop(client);
+    std::fs::remove_dir_all(root).unwrap();
     daemon.end().await;
 }
 
@@ -1355,6 +1496,21 @@ async fn the_settings_of_the_daemon_follow_each_change() {
     writer.connect().await.unwrap();
     writer.ask(change(false)).await.unwrap();
     until(&mut settings, |shown| archives(shown) == Some(false)).await;
+
+    // Neither of two changes at once undoes the other.
+    let add = |name: &'static str| {
+        client.change_daemon_config(move |config| {
+            let profiles = config.terminal_profiles.iter().flatten();
+            let mut all: Vec<_> = profiles.map(|one| json!(one)).collect();
+            all.push(json!({ "id": name, "name": name, "command": name }));
+            serde_json::from_value(json!({ "terminalProfiles": all })).ok()
+        })
+    };
+    let (one, two) = tokio::join!(add("one"), add("two"));
+    assert_eq!((one.unwrap(), two.unwrap()), (true, true));
+    let shown = settings.shown().config.unwrap();
+    let names = shown.terminal_profiles.iter().flatten().map(|one| &*one.id);
+    assert_eq!(names.rev().take(2).collect::<Vec<_>>(), ["two", "one"]);
 
     drop((settings, client, writer));
     daemon.end().await;
