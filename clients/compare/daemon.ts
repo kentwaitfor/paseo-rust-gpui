@@ -5,8 +5,9 @@
 //
 // PASEO_CORS_ORIGINS names a page that may connect from a browser.
 //
-// Its providers "echo" and "patient" are stand-ins that say what they are told, so nobody's account is
-// used.
+// Its providers "echo" and "patient" are stand-ins that say what they are told, and Paseo's own test
+// providers stay. The real ones are off, or a question for the providers would start their programs, and
+// nobody's account may be used.
 
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -19,8 +20,10 @@ const standIn = path.join(import.meta.dirname, "../../parity/daemon-tests/stand-
 const echo = { extends: "acp", label: "Echo", command: [process.execPath, standIn, path.join(home, "echo-pids")] };
 const agent = path.join(import.meta.dirname, "patient-agent.cjs");
 const patient = { extends: "acp", label: "Patient", command: [process.execPath, agent] };
+const real = ["claude", "codex", "copilot", "opencode", "pi", "omp"].map((id) => [id, { enabled: false }]);
+const providers = { ...Object.fromEntries(real), echo, patient };
 await mkdir(path.join(home, ".paseo"));
-await writeFile(path.join(home, ".paseo/config.json"), JSON.stringify({ version: 1, agents: { providers: { echo, patient } } }));
+await writeFile(path.join(home, ".paseo/config.json"), JSON.stringify({ version: 1, agents: { providers } }));
 const password = process.argv[2];
 const origins = process.env.PASEO_CORS_ORIGINS;
 const daemon = await Daemon.start(originalDaemon(), {
