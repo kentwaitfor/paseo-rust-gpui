@@ -58,6 +58,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the list of workspaces shows |
 | `clients/paseo-search/src` | Written in Rust after the ranked search in Paseo's protocol package |
 | `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, with its texts, sizes and test IDs |
+| `clients/paseo-workspaces/tests/original-layouts.jsonl` | How Paseo's app kept the tabs of a workspace after 60 random stories, recorded from its source |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
 | `clients/paseo-workspaces-view/tests/original-places.json` | Where Paseo's app draws made-up workspaces in 12 looks of its list, measured in its web app |
 | `clients/paseo-screens/src` | Written in Rust after the way Paseo's app opens a workspace and shows that a chat or a terminal loads, with its texts, sizes and test IDs |
