@@ -43,6 +43,7 @@ pub mod provider_icon;
 pub mod question;
 pub mod rail;
 pub mod rename;
+pub mod reorder;
 pub mod scrollbar;
 pub mod scroller;
 pub mod segments;

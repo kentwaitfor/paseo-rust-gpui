@@ -466,6 +466,7 @@ pub fn host(has_mcp_server: bool) -> Host {
         reach: Reach::Online,
         has_mcp_server,
         has_skills: true,
+        keeps_profiles: true,
         keeps_terminals: true,
         updates: Updates::No,
     }
