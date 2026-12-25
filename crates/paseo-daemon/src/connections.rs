@@ -41,6 +41,7 @@ pub mod terminal_reports;
 mod terminal_streams;
 mod tool_requests;
 mod voice;
+pub mod watching;
 pub mod web_app;
 mod wire;
 mod workspace_requests;

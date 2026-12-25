@@ -140,6 +140,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             proxies: config.proxies,
         },
     });
+    tokio::spawn(connections::watching::keep(Arc::clone(&daemon)));
     let routes = connections::routes(Arc::clone(&daemon));
     let strangers = axum::serve(
         without_delay(network),

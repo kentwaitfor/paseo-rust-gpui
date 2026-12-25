@@ -14,6 +14,7 @@ mod files;
 mod merging;
 mod report;
 mod sending;
+mod watching;
 mod worktrees;
 
 pub use branches::{
@@ -27,6 +28,7 @@ pub use files::rename_file;
 pub use merging::{Merge, merge_from, merge_into};
 pub use report::{Report, Unreadable, report};
 pub use sending::{pull, send};
+pub use watching::{NotWatched, Watched, watch};
 pub use worktrees::worktrees;
 
 /// Runs a command that only reads. `None` if it fails.

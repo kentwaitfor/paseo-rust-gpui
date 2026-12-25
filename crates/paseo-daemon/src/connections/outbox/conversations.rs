@@ -28,6 +28,8 @@ impl Outbox {
         let mut wanted = self.wanted();
         self.make_room(&mut wanted.timelines);
         wanted.timelines.push((subscription, agents));
+        drop(wanted);
+        self.looks_elsewhere();
     }
 
     pub fn follow_queue(&self, subscription: String, agent: String, told: u64) {

@@ -27,11 +27,13 @@ mod creations;
 mod host;
 mod icons;
 mod labels;
+mod looks;
 mod notices;
 mod terminals;
 mod workspaces;
 
 pub use agents::WantedAgents;
+pub use looks::Looks;
 pub use terminals::{NoSlot, TerminalFilter, WantedTerminals};
 
 /// Messages a slow client may be behind. After that it is cut off, and reads the conversation
@@ -101,6 +103,8 @@ pub struct Outbox {
     queue: mpsc::Sender<Outgoing>,
     wanted: Arc<Mutex<Wanted>>,
     icons: Arc<Mutex<HashMap<String, icons::Told>>>,
+    /// Told when the client may look at another workspace.
+    looks: Arc<Notify>,
 }
 
 /// What the client asked to hear about.
@@ -164,6 +168,7 @@ impl Outbox {
             behind: Arc::clone(&behind),
             wanted: Arc::default(),
             icons: Arc::default(),
+            looks: Arc::clone(&updates.looks),
         };
         (
             outbox,
@@ -245,6 +250,8 @@ impl Outbox {
             }
         }
         wanted.events.push((subscription, events));
+        drop(wanted);
+        self.looks_elsewhere();
     }
 
     /// How many subscriptions the client has, and to how many kinds of things.
@@ -292,6 +299,8 @@ impl Outbox {
         wanted
             .workspaces
             .retain(|wanted| wanted.subscription != subscription);
+        drop(wanted);
+        self.looks_elsewhere();
     }
 
     /// The messages an update becomes for this client, one for each subscription.

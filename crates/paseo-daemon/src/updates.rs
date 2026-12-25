@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use paseo_core::agents::letters::Sender;
 use paseo_core::agents::{Agent, Going};
 use paseo_protocol::CreationSnapshot;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 use crate::catalogs::Offer;
 use crate::workspaces::LabelNews;
@@ -104,6 +104,8 @@ type Listener = Box<dyn Fn(&Arc<Update>) -> bool + Send>;
 #[derive(Default)]
 pub struct Updates {
     listeners: Mutex<Vec<Listener>>,
+    /// Told when a client may look at another workspace.
+    pub looks: Arc<Notify>,
 }
 
 impl Updates {

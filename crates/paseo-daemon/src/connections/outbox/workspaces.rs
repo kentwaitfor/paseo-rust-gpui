@@ -22,7 +22,7 @@ pub struct WantedWorkspaces {
     count: Option<String>,
     /// The workspaces as the client has them, so that it hears only about changes, and only of the
     /// end of those.
-    told: HashMap<String, CreationSnapshotWorkspace>,
+    pub(super) told: HashMap<String, CreationSnapshotWorkspace>,
 }
 
 /// A workspace is not in the list any more.
@@ -74,6 +74,8 @@ impl Outbox {
             count,
             told,
         });
+        drop(wanted);
+        self.looks_elsewhere();
     }
 
     pub(super) async fn workspace(&self, id: &str, daemon: &Daemon) -> Vec<DaemonFrame> {
