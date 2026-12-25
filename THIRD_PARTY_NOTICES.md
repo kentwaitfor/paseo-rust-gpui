@@ -183,7 +183,7 @@ also covers the icons that come from Feather:
 
 <https://github.com/material-extensions/vscode-material-icon-theme>, version 5.32.0
 
-`clients/paseo-ui/assets/file-icons` has 54 of its icons, without changes. `_default.svg` is its `file.svg`.
+`clients/paseo-ui/assets/file-icons` has 54 of its icons, without changes.
 
 ```text
 The MIT License (MIT)
