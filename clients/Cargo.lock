@@ -4285,6 +4285,7 @@ dependencies = [
  "paseo-completion",
  "paseo-composer",
  "paseo-composer-view",
+ "paseo-profiles-view",
  "paseo-protocol",
  "paseo-terminal",
  "paseo-terminal-view",

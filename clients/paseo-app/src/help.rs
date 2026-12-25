@@ -51,6 +51,7 @@ pub(crate) fn follow(
             Asked::Diagnostics => open_report(&shell, &daemons, window, cx),
             Asked::AddProject
             | Asked::NewWorkspace
+            | Asked::AgentProfiles
             | Asked::DirectConnection
             | Asked::OpenSettings
             | Asked::ToggleSettings => {}

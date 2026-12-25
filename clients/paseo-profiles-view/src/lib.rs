@@ -13,6 +13,6 @@ mod sheet;
 mod store;
 
 pub use form::{ProfileForm, Saved};
-pub use page::{ProfilesPage, Reach};
+pub use page::{ProfilesPage, Reach, remove_question, unable_to_save};
 pub use sheet::{ProfileSheet, SheetWish};
 pub use store::ProfileStore;

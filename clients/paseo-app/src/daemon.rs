@@ -29,6 +29,7 @@ use paseo_client::references::{Found as Reference, readable};
 use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals;
 use paseo_client::upload::File;
+use paseo_composer::profiles::roster::Change;
 use paseo_hosts::{
     Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
 };
@@ -38,8 +39,8 @@ use paseo_network::{
     Archiving, Client, Delivered, Event, NewTerminal, News, Queue, Shows, Status, Viewer,
 };
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentAttachmentText, AgentPermissionResponse, AgentProfile,
-    AgentRewindMode, ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId,
+    ActiveTurnBehavior, AgentAttachmentText, AgentPermissionResponse, AgentRewindMode,
+    ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId,
     ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SessionOutboundMessage,
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
@@ -567,12 +568,8 @@ impl Daemon for Shared {
         profiles::new_id()
     }
 
-    fn add_profile(&self, profile: AgentProfile) -> Answer<bool> {
-        profiles::add(&self.client, profile)
-    }
-
-    fn remove_profile(&self, id: &str) -> Answer<bool> {
-        profiles::remove(&self.client, id)
+    fn change_profiles(&self, change: Change) -> Answer<bool> {
+        profiles::change(&self.client, change)
     }
 
     fn create_terminal(
@@ -884,6 +881,7 @@ pub(crate) fn connect(
             Asked::AddProject
             | Asked::NewWorkspace
             | Asked::OpenSettings
+            | Asked::AgentProfiles
             | Asked::ToggleSettings
             | Asked::Diagnostics => {}
         })

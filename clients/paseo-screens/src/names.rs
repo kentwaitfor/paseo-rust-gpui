@@ -36,4 +36,5 @@ pub fn rename_terminal(id: &str) -> Name {
     Name::of("workspace-tab-rename-modal-terminal", id)
 }
 pub const PROFILE_SAVED: Name = Name::new("model-profile-created-toast");
+pub const PROFILE_EDIT: Name = Name::new("model-profile-created-edit");
 pub const PROFILE_UNDO: Name = Name::new("model-profile-created-undo");
