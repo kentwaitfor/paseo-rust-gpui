@@ -815,6 +815,14 @@ impl Daemons {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.on_app_quit(|daemons, cx| {
+            for link in daemons.links.values() {
+                link.client.hurry_archiving();
+            }
+            // The connections need a moment to send it. GPUI waits no longer than a little more.
+            cx.background_executor().timer(Duration::from_millis(50))
+        })
+        .detach();
         // A connection may have died unnoticed while nobody looked.
         cx.observe_window_activation(window, |daemons, window, _| {
             if window.is_window_active() {

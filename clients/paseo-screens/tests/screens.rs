@@ -93,6 +93,9 @@ struct Asked {
     asked_commands: RefCell<Vec<String>>,
     /// Its answers do not come.
     is_slow: Cell<bool>,
+    /// It refuses to archive agents or to make them active again, for this reason.
+    keeps_agents: RefCell<Option<&'static str>>,
+    has_diverged: Cell<bool>,
     started: Rc<RefCell<Option<Started>>>,
     /// It makes no terminals and gives none a name, for this reason.
     refuses: RefCell<Option<String>>,
@@ -177,6 +180,20 @@ impl Asked {
             }
             answer
         })
+    }
+
+    fn archived(&self) -> Answer<History> {
+        let history = match self.has_diverged.get() {
+            true => History::Diverged,
+            false => History::Same,
+        };
+        let refusal = self.keeps_agents.borrow().map(|why| Failure::Refused {
+            error: why.into(),
+            code: None,
+            request: None,
+            in_answer: true,
+        });
+        Box::pin(async move { refusal.map_or(Ok(history), Err) })
     }
 
     fn answer_later<T: 'static>(&self, answer: T, cx: &gpui::App) -> Task<Result<T, String>> {
@@ -435,19 +452,6 @@ impl Daemon for Asked {
         self.answer(())
     }
 
-    fn archive(&self, wish: ArchiveWish) -> Answer<History> {
-        assert_eq!(wish.wanted, Wanted::Archived);
-        self.note(format!("archive {}", wish.agent));
-        self.answer(History::Same)
-    }
-
-    fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<History>> {
-        assert!(wishes.iter().all(|wish| wish.at_once));
-        let agents: Vec<_> = wishes.iter().map(|wish| &*wish.agent).collect();
-        self.note(format!("archive all {}", agents.join(" ")));
-        wishes.iter().map(|_| self.answer(History::Same)).collect()
-    }
-
     fn archive_subagents(
         &self,
         agent: &str,
@@ -510,6 +514,22 @@ impl Daemon for Asked {
             "type": "text", "mimeType": "text/plain", "text": "We talked", "title": "Our talk",
             "contextKind": "chat_history",
         })))
+    }
+
+    fn archive(&self, wish: ArchiveWish) -> Answer<History> {
+        let was = if wish.was.is_some() { "" } else { " unknown" };
+        self.note(match wish.wanted {
+            Wanted::Archived => format!("archive{was} {}", wish.agent),
+            Wanted::Active => format!("bring back{was} {}", wish.agent),
+        });
+        self.archived()
+    }
+
+    fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<History>> {
+        assert!(wishes.iter().all(|wish| wish.at_once));
+        let agents: Vec<_> = wishes.iter().map(|wish| &*wish.agent).collect();
+        self.note(format!("archive all {}", agents.join(" ")));
+        wishes.iter().map(|_| self.archived()).collect()
     }
 
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
@@ -2037,6 +2057,225 @@ fn two_profiles() -> Value {
         { "id": "own", "name": "Own", "provider": "mock", "model": "small", "modeId": "plan" },
         { "id": "far", "name": "Far", "provider": "other", "model": "large" },
     ])
+}
+
+const REOPEN: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-t"
+} else {
+    "ctrl-shift-t"
+};
+
+/// Agents without their terminals, with the first one to see.
+fn with_agents(all: Vec<Agent>) -> App {
+    let mut app = App::open(WIDE);
+    app.tell(all);
+    app.driver.click(&row("one"));
+    app.asked.take();
+    app
+}
+
+fn close_agent(app: &mut App, id: &str) {
+    app.driver.hover(&agent_tab(id));
+    app.driver
+        .click(&list::close_tab(&Subject::Agent(id.into())));
+}
+
+/// What was asked about archiving.
+fn archived(app: &App) -> Vec<String> {
+    let mut notes = app.asked.take();
+    notes.retain(|note| note.starts_with("archive") || note.starts_with("bring"));
+    notes
+}
+
+fn archive_message(app: &mut App) -> String {
+    let heard = app.driver.heard(&names::AGENT_ARCHIVED);
+    heard.and_then(|heard| heard.label).expect("a message")
+}
+
+fn gone(id: &str) -> Agent {
+    agent(id, "one", &json!({ "archivedAt": TIME }))
+}
+
+fn there(id: &str) -> Agent {
+    agent(id, "one", &json!({}))
+}
+
+/// The agents that have a tab, from left to right.
+fn row_of_tabs(app: &mut App) -> String {
+    let mut places: Vec<_> = ["a", "b", "c", "d"]
+        .into_iter()
+        .filter_map(|id| Some((app.driver.find(&agent_tab(id))?.left(), id)))
+        .collect();
+    places.sort_by(|(one, _), (other, _)| one.partial_cmp(other).unwrap());
+    places.into_iter().map(|(_, id)| id).collect()
+}
+
+#[test]
+fn an_agent_is_archived_with_its_tab_until_the_user_takes_it_back() {
+    let all = || ["a", "b", "c"].map(there).to_vec();
+    let mut app = with_agents(all());
+    close_agent(&mut app, "b");
+    assert!(!app.is_there(&YES), "nothing is lost");
+    assert_eq!(archived(&app), ["archive b"]);
+    assert_eq!(archive_message(&mut app), "Agent archived");
+    assert_eq!(row_of_tabs(&mut app), "ac");
+    // The daemon does not know it yet.
+    app.tell(all());
+    assert_eq!(row_of_tabs(&mut app), "ac");
+    app.tell(vec![there("a"), gone("b"), there("c")]);
+
+    app.driver.click(&names::UNDO_ARCHIVE);
+    app.driver.wait(Duration::from_secs(1));
+    assert!(!app.is_there(&names::AGENT_ARCHIVED));
+    assert_eq!(archived(&app), ["bring back b"]);
+    assert_eq!(row_of_tabs(&mut app), "abc", "where it was before");
+    assert_eq!(app.asked.take(), Vec::<String>::new());
+    app.tell(vec![there("a"), gone("b"), there("c")]);
+    assert_eq!(row_of_tabs(&mut app), "abc");
+    app.tell(all());
+    assert_eq!(row_of_tabs(&mut app), "abc");
+}
+
+#[test]
+fn a_running_agent_is_archived_after_a_question() {
+    let running = agent("a", "one", &json!({ "status": "running" }));
+    let mut app = with_agents(vec![running, there("b")]);
+    close_agent(&mut app, "a");
+    app.driver.click(&NO);
+    assert!(archived(&app).is_empty());
+    close_agent(&mut app, "a");
+    app.driver.click(&YES);
+    assert_eq!(archived(&app), ["archive a"]);
+    assert_eq!(row_of_tabs(&mut app), "b");
+}
+
+#[test]
+fn a_helper_stays_with_the_agent_that_started_it() {
+    let helper = json!({ "labels": { "paseo.parent-agent-id": "a" } });
+    let mut app = with_agents(vec![there("a"), there("b")]);
+    app.tell(vec![there("a"), agent("b", "one", &helper)]);
+    close_agent(&mut app, "b");
+    assert!(archived(&app).is_empty());
+    assert!(!app.is_there(&names::AGENT_ARCHIVED));
+    assert_eq!(row_of_tabs(&mut app), "a");
+    app.driver.press(REOPEN);
+    assert!(archived(&app).is_empty());
+    assert_eq!(row_of_tabs(&mut app), "ab");
+}
+
+#[test]
+fn several_agents_are_archived_together() {
+    let mut app = with_agents(["a", "b", "c", "d"].map(there).to_vec());
+    app.list("one", &["t"]);
+    let own = Subject::Agent("b".into());
+    app.driver.right_click(&agent_tab("b"));
+    app.driver.click(&list::tab_menu_item(&own, "close-others"));
+    app.asked.take();
+    app.driver.click(&YES);
+    let notes = app.asked.take();
+    assert!(notes.contains(&"archive all a c d".into()), "{notes:?}");
+    assert!(notes.contains(&"close all t".into()), "{notes:?}");
+    assert_eq!(archive_message(&mut app), "3 agents archived");
+    assert_eq!(row_of_tabs(&mut app), "b");
+    app.driver.click(&names::UNDO_ARCHIVE);
+    let back = ["bring back a", "bring back c", "bring back d"];
+    assert_eq!(archived(&app), back);
+    assert_eq!(row_of_tabs(&mut app), "abcd");
+    assert!(!app.is_there(&terminal("t")), "it has ended");
+}
+
+#[test]
+fn an_agent_that_can_t_be_archived_comes_back() {
+    let mut app = with_agents(vec![there("a"), there("b"), there("c")]);
+    app.asked.keeps_agents.replace(Some("It is in use"));
+    close_agent(&mut app, "a");
+    app.driver.wait(Duration::ZERO);
+    assert_eq!(app.said(), "It is in use");
+    assert!(!app.is_there(&names::UNDO_ARCHIVE));
+    assert_eq!(row_of_tabs(&mut app), "bca");
+    app.asked.take();
+    app.driver.press(REOPEN);
+    assert!(archived(&app).is_empty(), "there is nothing to bring back");
+
+    // Of several, only the last failure takes the message away, and nothing is said.
+    app.driver.right_click(&agent_tab("b"));
+    let own = Subject::Agent("b".into());
+    app.driver.click(&list::tab_menu_item(&own, "close-right"));
+    app.driver.click(&YES);
+    app.driver.wait(Duration::from_secs(1));
+    assert!(!app.is_there(&names::AGENT_ARCHIVED));
+    assert_eq!(row_of_tabs(&mut app), "bca");
+}
+
+#[test]
+fn the_keys_bring_closed_tabs_back_one_by_one() {
+    let mut app = with_agents(["a", "b", "c"].map(there).to_vec());
+    close_agent(&mut app, "a");
+    app.tell(vec![gone("a"), there("b"), there("c")]);
+    close_agent(&mut app, "c");
+    app.tell(vec![gone("a"), there("b"), gone("c")]);
+    app.asked.take();
+    app.driver.press(REOPEN);
+    app.driver.wait(Duration::from_secs(1));
+    assert_eq!(archived(&app), ["bring back c"]);
+    assert!(
+        !app.is_there(&names::AGENT_ARCHIVED),
+        "its button would do the same"
+    );
+    app.driver.click(&list::NEW_TAB);
+    app.driver.click(&list::REOPEN_CLOSED);
+    assert_eq!(archived(&app), ["bring back a"]);
+    assert_eq!(row_of_tabs(&mut app), "abc");
+    app.driver.press(REOPEN);
+    assert!(archived(&app).is_empty());
+}
+
+#[test]
+fn what_somebody_else_brought_back_is_left_out() {
+    let mut app = with_agents(["a", "b", "c"].map(there).to_vec());
+    for id in ["a", "b"] {
+        close_agent(&mut app, id);
+    }
+    app.tell(vec![gone("a"), gone("b"), there("c")]);
+    app.tell(vec![gone("a"), there("b"), there("c")]);
+    app.asked.take();
+    app.driver.press(REOPEN);
+    assert_eq!(archived(&app), ["bring back a"]);
+}
+
+#[test]
+fn an_agent_that_does_not_come_back_says_why() {
+    let close = |app: &mut App| {
+        for id in ["a", "b"] {
+            close_agent(app, id);
+        }
+        app.tell(vec![gone("a"), gone("b"), there("c")]);
+        app.asked.take();
+    };
+    let all = || ["a", "b", "c"].map(there).to_vec();
+
+    let mut app = with_agents(all());
+    close(&mut app);
+    app.asked.keeps_agents.replace(Some("It is in use"));
+    app.driver.press(REOPEN);
+    app.driver.wait(Duration::ZERO);
+    assert_eq!(app.said(), "It is in use");
+    assert_eq!(row_of_tabs(&mut app), "bc");
+
+    let mut app = with_agents(all());
+    close(&mut app);
+    app.asked.keeps_agents.replace(Some("Agent not found: b"));
+    app.driver.press(REOPEN);
+    app.driver.wait(Duration::ZERO);
+    assert_eq!(archived(&app), ["bring back b", "bring back a"]);
+    assert_eq!(row_of_tabs(&mut app), "c");
+
+    let mut app = with_agents(all());
+    close(&mut app);
+    app.asked.has_diverged.set(true);
+    app.driver.press(REOPEN);
+    app.driver.wait(Duration::ZERO);
+    assert!(app.said().starts_with("Reloaded agent, but"));
 }
 
 #[test]

@@ -4,6 +4,7 @@
 //! The original also has tabs for files and more, and can put several beside each other.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use paseo_client::chat::Time;
 use paseo_client::directory::{Agent, Progress};
@@ -12,6 +13,7 @@ use paseo_client::terminals;
 use paseo_protocol::WorkspaceScriptPayload;
 
 use crate::activity::{Agents, counts_for, workspace_of};
+use crate::closed::{ClosedTab, Place};
 use crate::draft_setup::DraftSetup;
 use crate::key::WorkspaceKey;
 use crate::state::State;
@@ -38,6 +40,9 @@ pub struct Tabs {
     recent: Vec<Subject>,
     /// The agents that the user asked for. They stay until the daemon knows better.
     asked: BTreeSet<String>,
+    /// The agents that are about to be archived. They get no tab, although the daemon does not say it
+    /// yet.
+    leaving: BTreeSet<String>,
     /// What the new agents get that the daemon is starting, by the client's names for them.
     starting: BTreeMap<String, String>,
     /// What new agents start with, by the same names. Most start with what the user chose last.
@@ -69,6 +74,7 @@ impl Tabs {
             selected: None,
             recent: Vec::new(),
             asked: BTreeSet::new(),
+            leaving: BTreeSet::new(),
             starting: BTreeMap::new(),
             setups: BTreeMap::new(),
         }
@@ -88,6 +94,7 @@ impl Tabs {
             recent: selected.iter().cloned().collect(),
             selected,
             asked,
+            leaving: BTreeSet::new(),
             starting: BTreeMap::new(),
             setups,
         }
@@ -147,6 +154,7 @@ impl Tabs {
     pub fn go_to(&mut self, subject: Subject) {
         if let Subject::Agent(id) = &subject {
             self.asked.insert(id.clone());
+            self.leaving.remove(id);
         }
         self.add(subject.clone());
         self.show(Some(subject));
@@ -168,6 +176,51 @@ impl Tabs {
     /// The user is done with these.
     pub fn close(&mut self, subjects: &[Subject]) {
         self.close_unless(|subject| !subjects.contains(subject));
+    }
+
+    /// The tab of an agent as it is now, for [`Self::reopen`]. `is_archived` says whether the agent is
+    /// archived when it closes.
+    pub fn closed(&self, id: &str, was: Option<&Agent>, is_archived: bool) -> ClosedTab {
+        let own = Subject::Agent(id.into());
+        let at = self.open.iter().position(|open| *open == own);
+        let at = at.unwrap_or_default();
+        ClosedTab {
+            agent: id.into(),
+            is_archived,
+            was: was.cloned().map(Arc::new),
+            place: Place {
+                at,
+                after: (at > 0).then(|| self.open[at - 1].clone()),
+            },
+        }
+    }
+
+    /// Goes to it, where it was before. It stays even if the agent is still archived.
+    pub fn reopen(&mut self, tab: &ClosedTab) {
+        let own = Subject::Agent(tab.agent.clone());
+        if !self.open.contains(&own) {
+            let after = self
+                .open
+                .iter()
+                .position(|open| Some(open) == tab.place.after.as_ref());
+            let at = after.map_or(tab.place.at, |after| after + 1);
+            self.open.insert(at.min(self.open.len()), own.clone());
+        }
+        self.go_to(own);
+    }
+
+    /// This agent is about to be archived. Until the daemon says so, it gets no tab by itself.
+    pub fn leave(&mut self, agent: &str) {
+        self.leaving.insert(agent.into());
+    }
+
+    pub fn is_leaving(&self, agent: &str) -> bool {
+        self.leaving.contains(agent)
+    }
+
+    /// It was not archived.
+    pub fn stays(&mut self, agent: &str) {
+        self.leaving.remove(agent);
     }
 
     /// The daemon starts this agent now, with this prompt.
@@ -227,6 +280,10 @@ impl Tabs {
                 Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) => true,
             });
         }
+        self.leaving.retain(|id| match agents.get(&**id) {
+            Some(_) => is_here(id),
+            None => !is_complete,
+        });
         if !self.starting.is_empty() {
             return;
         }
@@ -234,6 +291,7 @@ impl Tabs {
             .values()
             .filter(|agent| {
                 counts_for(agent, &agents, &self.workspace.host) == Some(&*self.workspace.id)
+                    && !self.leaving.contains(&agent.said.id)
             })
             .collect();
         news.sort_by_key(|agent| (Time::parse(&agent.said.created_at), &agent.said.id));
@@ -551,6 +609,60 @@ mod tests {
         assert_eq!(tabs.selected(), Some(&of("a")));
         tabs.follow(left(&[]).iter(), true);
         assert_eq!((tabs.open().len(), tabs.selected()), (0, None));
+    }
+
+    #[test]
+    fn a_closed_tab_comes_back_to_its_place() {
+        let mut tabs = tabs();
+        let none = json!({});
+        let all = ["a", "b", "c", "d"].map(|id| agent(id, "here", 1, &none));
+        let archived = json!({ "archivedAt": "2026-01-01T00:02:00.000Z" });
+        let gone = ["a", "b", "c", "d"].map(|id| {
+            let is_gone = id == "b" || id == "c";
+            agent(id, "here", 1, if is_gone { &archived } else { &none })
+        });
+        tabs.follow(all.iter(), true);
+        let closed = ["b", "c"].map(|id| tabs.closed(id, None, true));
+        tabs.close(&[of("b"), of("c")]);
+        tabs.leave("b");
+        tabs.leave("c");
+        // The daemon does not know it yet.
+        tabs.follow(all.iter(), true);
+        assert_eq!(tabs.open(), own(&["a", "d"]));
+        tabs.follow(gone.iter(), true);
+        assert!(!tabs.is_leaving("b"));
+
+        for tab in &closed {
+            tabs.reopen(tab);
+        }
+        assert_eq!(tabs.open(), own(&["a", "b", "c", "d"]));
+        assert_eq!(tabs.selected(), Some(&of("c")));
+        // They are archived a little longer.
+        tabs.follow(gone.iter(), true);
+        assert_eq!(tabs.open().len(), 4);
+        tabs.close(&[of("a"), of("b"), of("c")]);
+        tabs.reopen(&closed[1]);
+        assert_eq!(
+            tabs.open(),
+            own(&["d", "c"]),
+            "without its neighbor, by its number"
+        );
+        tabs.reopen(&closed[1]);
+        assert_eq!(tabs.open().len(), 2);
+    }
+
+    #[test]
+    fn an_agent_that_was_not_archived_gets_a_tab_again() {
+        let mut tabs = tabs();
+        let none = json!({});
+        let all = ["a", "b"].map(|id| agent(id, "here", 1, &none));
+        tabs.follow(all.iter(), true);
+        tabs.close(&[of("a")]);
+        tabs.leave("a");
+        tabs.follow(all.iter(), true);
+        tabs.stays("a");
+        tabs.follow(all.iter(), true);
+        assert_eq!(tabs.open(), own(&["b", "a"]));
     }
 
     #[test]

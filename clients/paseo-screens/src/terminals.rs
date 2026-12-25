@@ -18,7 +18,10 @@ use crate::names;
 use crate::screens::Screens;
 use crate::terminal::default_colors;
 
-actions!(workspace, [NewAgent, NewTerminal, CloseTab, Find]);
+actions!(
+    workspace,
+    [NewAgent, NewTerminal, CloseTab, ReopenTab, Find]
+);
 
 /// Of the title of a terminal.
 const MOST_LETTERS: usize = 200;
@@ -35,20 +38,31 @@ pub fn init(cx: &mut App) {
         "ctrl-shift-a"
     };
     // A browser keeps the usual keys for its own tabs.
-    let close = match (cfg!(target_family = "wasm"), is_mac) {
-        (true, _) => "alt-shift-w",
-        (false, true) => "cmd-w",
-        (false, false) => "ctrl-w",
+    let (close, reopen) = match (cfg!(target_family = "wasm"), is_mac) {
+        (true, _) => ("alt-shift-w", "alt-shift-t"),
+        (false, true) => ("cmd-w", "cmd-shift-t"),
+        (false, false) => ("ctrl-w", "ctrl-shift-t"),
     };
     let find = if is_mac { "cmd-f" } else { "ctrl-f" };
     cx.bind_keys([
         KeyBinding::new(find, Find, None),
         KeyBinding::new(close, CloseTab, None),
+        KeyBinding::new(reopen, ReopenTab, None),
         KeyBinding::new(agent, NewAgent, None),
     ]);
     // The program in a terminal needs these.
     let for_program = |keys| KeyBinding::new(keys, NoAction, Some("Terminal"));
-    cx.bind_keys(["ctrl-b", "ctrl-w", "ctrl-shift-a", "tab", "shift-tab"].map(for_program));
+    cx.bind_keys(
+        [
+            "ctrl-b",
+            "ctrl-w",
+            "ctrl-shift-a",
+            "ctrl-shift-t",
+            "tab",
+            "shift-tab",
+        ]
+        .map(for_program),
+    );
 }
 
 /// A terminal that the user wants in a workspace.
@@ -80,6 +94,7 @@ impl Screens {
         hear::<NewAgent>(Self::new_agent, window, cx);
         hear::<NewTerminal>(Self::new_terminal, window, cx);
         hear::<CloseTab>(Self::close_shown, window, cx);
+        hear::<ReopenTab>(Self::reopen_last, window, cx);
         let (window, screens) = (window.window_handle(), cx.weak_entity());
         App::on_action(cx, move |_: &Find, cx| {
             let chat = screens.read_with(cx, |screens, _| screens.shown_chat());

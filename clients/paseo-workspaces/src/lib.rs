@@ -7,6 +7,7 @@
 mod activity;
 mod arrangement;
 mod change;
+mod closed;
 mod closing;
 mod collation;
 mod draft_setup;
@@ -23,10 +24,11 @@ mod tabs;
 mod testing;
 mod workspace;
 
-pub use activity::{Activities, Activity};
+pub use activity::{Activities, Activity, archives_with_tab};
 pub use arrangement::{Arrangement, Fold, Grouping, Order, Sort};
 pub use change::{ChangeRequest, ChangeState, Checks};
-pub use closing::{Closing, Loss, Question, can_close};
+pub use closed::{ClosedTab, ClosedTabs};
+pub use closing::{Closing, Loss, Question};
 pub use draft_setup::DraftSetup;
 pub use elsewhere::Elsewhere;
 pub use key::{HostId, ProjectKey, WorkspaceKey};

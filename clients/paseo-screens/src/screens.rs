@@ -29,13 +29,14 @@ use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::{
-    Activities, Arrangement, Heading, Host, HostId, Layouts, List, Subject, Tabs, WorkspaceKey,
-    list,
+    Activities, Arrangement, ClosedTabs, Heading, Host, HostId, Layouts, List, Subject, Tabs,
+    WorkspaceKey, list,
 };
 use paseo_workspaces_view::{
     HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
 };
 
+use crate::archiving::Undo;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
@@ -92,6 +93,9 @@ pub struct Screens {
     pub(crate) labels: BTreeMap<String, Arc<HashMap<String, Provider>>>,
     pub(crate) profiles: Profiles,
     pub(crate) subagents: Subagents,
+    pub(crate) closed: ClosedTabs,
+    /// What the button of the last message about archived agents brings back.
+    pub(crate) undo: Option<Undo>,
     attention: Attention,
     pub(crate) window: AnyWindowHandle,
     list: Entity<ListView>,
@@ -184,6 +188,8 @@ impl Screens {
                 labels: BTreeMap::new(),
                 profiles: Profiles::default(),
                 subagents,
+                closed: ClosedTabs::default(),
+                undo: None,
                 attention: Attention::default(),
                 list,
                 header: cx.new(|_| HeaderView::new(switcher.clone())),
@@ -334,7 +340,11 @@ impl Screens {
         });
         let tabs = tabs.unwrap_or_default();
         self.switcher.update(cx, |view, cx| view.show(&tabs, cx));
-        self.row.update(cx, |view, cx| view.show(tabs, cx));
+        let can_reopen = (self.selected.as_ref()).is_some_and(|key| self.closed.has_any(key));
+        self.row.update(cx, |view, cx| {
+            view.show(tabs, cx);
+            view.can_reopen(can_reopen, cx);
+        });
 
         self.show_chats(window, cx);
         self.show_terminals(window, cx);
@@ -720,6 +730,7 @@ impl Screens {
             }
             TabsEvent::New(NewTab::Agent) => self.new_agent(window, cx),
             TabsEvent::New(NewTab::Terminal) => self.new_terminal(window, cx),
+            TabsEvent::Reopen => self.reopen_last(window, cx),
             TabsEvent::Close(closing, tab) => self.close_tabs(*closing, tab, window, cx),
             TabsEvent::CopyId(tab) => copy_id(tab, cx),
             TabsEvent::Rename(Subject::Terminal(id)) => self.rename_terminal(id, window, cx),
