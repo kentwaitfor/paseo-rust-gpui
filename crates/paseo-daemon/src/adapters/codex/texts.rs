@@ -104,8 +104,15 @@ impl Texts {
 }
 
 pub fn compaction(started: bool) -> Item {
+    compaction_for(started, false)
+}
+
+/// `by_user` tells that the user asked for it.
+pub fn compaction_for(started: bool, by_user: bool) -> Item {
     let status = if started { "loading" } else { "completed" };
+    let trigger = by_user.then_some(("trigger", "manual"));
     let fields = [("type", "compaction"), ("status", status)];
+    let fields = fields.into_iter().chain(trigger);
     let fields = fields.map(|(name, value)| (name.to_owned(), value.into()));
-    Item::Other(fields.into_iter().collect())
+    Item::Other(fields.collect())
 }
