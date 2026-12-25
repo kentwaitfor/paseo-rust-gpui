@@ -181,7 +181,7 @@ test("terminal creation rejects unknown and archived owners, including explicit 
   expect((await client.fetchWorkspaces()).entries).toEqual([]);
 });
 
-test("plugin handlers operate terminals through their host-owned Paseo API", async () => {
+test("plugin handlers operate terminals through their host-owned Paseo API (phase 7)", async () => {
   const workspaceId = await createWorkspace("Plugin workspace");
   const pluginDirectory = path.join(cwd, "plugin");
   await mkdir(pluginDirectory);

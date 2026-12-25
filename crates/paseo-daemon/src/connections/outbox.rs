@@ -22,6 +22,8 @@ use crate::updates::{Update, Updates};
 use crate::workspaces::Directory;
 
 mod agents;
+mod archives;
+mod checkouts;
 mod conversations;
 mod creations;
 mod host;
@@ -113,7 +115,10 @@ struct Wanted {
     agents: Vec<WantedAgents>,
     timelines: Vec<(String, HashSet<String>)>,
     workspaces: Vec<workspaces::WantedWorkspaces>,
+    /// The workspaces that come back just now.
+    returning: HashSet<String>,
     queues: Vec<conversations::WantedQueue>,
+    heads: Vec<archives::WantedHead>,
     events: Vec<(String, Vec<Event>)>,
     /// The subscriptions to notices that may also notify the user, and what the notices are about.
     notifying: Vec<(String, Event)>,
@@ -264,6 +269,7 @@ impl Outbox {
             wanted.timelines.len(),
             wanted.workspaces.len(),
             wanted.queues.len(),
+            wanted.heads.len(),
             wanted.events.len(),
             wanted.creations.len(),
             wanted.clients.len(),
@@ -310,6 +316,7 @@ impl Outbox {
         let mut wanted = self.wanted();
         wanted.agents.retain(|one| one.subscription != subscription);
         wanted.queues.retain(|one| one.subscription != subscription);
+        wanted.heads.retain(|one| one.subscription != subscription);
         wanted.events.retain(|(id, _)| id != subscription);
         wanted.notifying.retain(|(id, _)| id != subscription);
         wanted.creations.retain(|(id, ..)| id != subscription);
@@ -329,6 +336,12 @@ impl Outbox {
 
     /// The messages an update becomes for this client, one for each subscription.
     pub async fn messages(&self, update: &Update, daemon: &Daemon) -> Vec<DaemonFrame> {
+        let mut messages = self.usual(update, daemon).await;
+        messages.extend(self.archived(update, daemon).await);
+        messages
+    }
+
+    async fn usual(&self, update: &Update, daemon: &Daemon) -> Vec<DaemonFrame> {
         match update {
             Update::Agent(agent) => {
                 let mut messages = self.agent(agent, daemon).await;
@@ -345,7 +358,16 @@ impl Outbox {
                 }
                 messages
             }
+            Update::Checkout(folder) => self.checkout(folder, daemon),
             Update::Workspace(id) => self.workspace(id, daemon).await,
+            Update::Returns(id) => {
+                self.wanted().returning.insert(id.clone());
+                vec![]
+            }
+            Update::Returned(id) => {
+                self.wanted().returning.remove(id);
+                vec![]
+            }
             Update::Project(id) => self.project(id, daemon).await,
             Update::ProjectRemoved {
                 project,
@@ -361,6 +383,16 @@ impl Outbox {
             Update::Providers(offer) => self.providers(offer),
             Update::Mark(_) => Vec::new(),
             Update::Terminals { cwd } => self.terminals(cwd, daemon).await,
+            Update::ScriptTerminals => self.all_terminals(daemon).await,
+            Update::Scripts(workspace) => self.scripts(workspace, daemon).await,
+            Update::ProjectConfig(folder) => {
+                let places = daemon.workspaces.places().await;
+                let mut messages = vec![];
+                for workspace in places.in_folder(folder) {
+                    messages.extend(self.workspace(workspace, daemon).await);
+                }
+                messages
+            }
             Update::TerminalNotice(notice) => self.terminal_notice(notice, daemon).await,
             Update::Password => self.password(daemon),
             Update::Retired(retired) => self.retired(retired, daemon).await,
@@ -403,7 +435,11 @@ impl Old {
             | Event::AgentPermissionResolved
             | Event::ProvidersSnapshotUpdate => !self.asks_for_events,
             Event::AgentProviderSubagentsUpdate => self.knows_subagents,
-            Event::ActivityLog | Event::StatusDaemonConfigChanged | Event::StatusServerInfo => true,
+            Event::ActivityLog
+            | Event::CheckoutStatusUpdate
+            | Event::ScriptStatusUpdate
+            | Event::StatusDaemonConfigChanged
+            | Event::StatusServerInfo => true,
             // The daemon has no other events yet that such clients get unasked.
             _ => false,
         }

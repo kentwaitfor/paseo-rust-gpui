@@ -1,0 +1,40 @@
+//! What a person types to reach a daemon, and what it means, as in Paseo's app.
+//!
+//! [`DirectConnection`] is what the form for a direct connection holds, and [`Registry`] the daemons
+//! that the app knows. Nothing here draws or connects. What may hold a password never shows it in
+//! its debug text.
+
+mod address;
+mod direct;
+mod javascript;
+mod offer;
+mod registry;
+
+pub use address::{Endpoint, NotATcpUri};
+pub use direct::{DirectConnection, DirectForm, DirectUri, Edit, Mode, Prompt, Target};
+pub use offer::{NotAnOffer, Offer, is_pairing_link};
+pub use registry::{
+    Direct, Host, NotARegistry, REGISTRY, Reached, Registry, ServerId, UNREADABLE_REGISTRY,
+};
+
+/// A password for a daemon.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Password(String);
+
+impl Password {
+    /// An empty text is no password.
+    pub fn new(text: impl Into<String>) -> Option<Self> {
+        let text = text.into();
+        (!text.is_empty()).then_some(Self(text))
+    }
+
+    pub fn reveal(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Password {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Password(hidden)")
+    }
+}

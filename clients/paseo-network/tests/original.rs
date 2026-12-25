@@ -14,10 +14,12 @@ use paseo_client::directory::{self, Intent, Placement, Progress};
 use paseo_client::hello::{ClientId, Introduction, Password};
 use paseo_client::prompts::Draft;
 use paseo_client::synced::{Shown, Status, WorkspaceArchive};
+use paseo_client::terminals::{List, Place};
 use paseo_client::upload::File;
 use paseo_client::{Failure, Settings};
 use paseo_network::{
-    Client, Event, Followed, FollowedChats, News, Queue, Shelf, Shows, Subscription, Synced,
+    Client, Event, Followed, FollowedChats, NewTerminal, News, Queue, Shelf, Shows, Subscription,
+    Synced, WorkspaceTerminals,
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentStatus, ArchiveWorkspaceRequest, CreateTerminalRequest,
@@ -796,6 +798,89 @@ async fn a_terminal_takes_keys_and_comes_back_whole() {
         .await;
 
     drop((client, other));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+/// Waits until the list is up to date and looks like this.
+async fn lists(terminals: &mut WorkspaceTerminals, looks: impl Fn(&List) -> bool) {
+    let done = async {
+        let is_done = |list: List| list.progress == Progress::Ready && looks(&list);
+        while !is_done(terminals.shown()) {
+            terminals.changed().await.expect("an open client");
+        }
+    };
+    let done = tokio::time::timeout(PATIENCE, done).await;
+    done.unwrap_or_else(|_| panic!("{:?}", terminals.shown()));
+}
+
+/// Without the titles, because programs change them.
+fn names(list: &List) -> Vec<&str> {
+    list.terminals.iter().map(|one| &*one.name).collect()
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn the_terminals_of_a_workspace_follow_the_daemon() {
+    let mut daemon = Daemon::start(None).await;
+    let client = daemon.client("reader", None);
+    let writer = daemon.client("writer", None);
+    client.connect().await.unwrap();
+    writer.connect().await.unwrap();
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-terminals-{}", std::process::id()));
+    let mut places = vec![];
+    for name in ["here", "there"] {
+        let folder = folder.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        places.push(Place {
+            workspace: open_project(&client, &folder).await,
+            folder: folder.to_str().unwrap().into(),
+        });
+    }
+    let [here, there] = [&places[0], &places[1]];
+    let mut terminals = client.terminals(here.clone());
+    lists(&mut terminals, |list| list.terminals.is_empty()).await;
+
+    let program = |name: &str| NewTerminal {
+        name: Some(name.into()),
+        command: Some("/bin/cat".into()),
+        ..NewTerminal::default()
+    };
+    // Somebody else makes these.
+    writer.create_terminal(there, program("no")).await.unwrap();
+    let first = writer.create_terminal(here, program("one")).await.unwrap();
+    let first = first.unwrap().id;
+    lists(&mut terminals, |list| names(list) == ["one"]).await;
+    let second = client.create_terminal(here, program("two")).await.unwrap();
+    let second = second.unwrap().id;
+    // It shows at once.
+    lists(&mut terminals, |list| list.get(&second).is_some()).await;
+    lists(&mut terminals, |list| names(list) == ["one", "two"]).await;
+
+    fn label<'a>(list: &'a List, id: &str) -> Option<&'a str> {
+        list.get(id)?.label()
+    }
+    writer.rename_terminal(&first, " Mine ").await.unwrap();
+    lists(&mut terminals, |list| label(list, &first) == Some("Mine")).await;
+    let missing = client.rename_terminal("missing", "Mine").await;
+    assert!(
+        matches!(missing, Err(Failure::Refused { .. })),
+        "{missing:?}"
+    );
+
+    client.close_terminal(&second).await.unwrap();
+    lists(&mut terminals, |list| names(list) == ["one"]).await;
+
+    let lost = client.until(|status| status.state != State::Connected);
+    tokio::join!(daemon.order("restart"), lost);
+    // It stays to see meanwhile, and what comes later is heard again.
+    assert_eq!(names(&terminals.shown()), ["one"]);
+    writer.connect().await.unwrap();
+    writer.create_terminal(here, program("new")).await.unwrap();
+    lists(&mut terminals, |list| names(list).contains(&"new")).await;
+
+    drop((terminals, client, writer));
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
 }

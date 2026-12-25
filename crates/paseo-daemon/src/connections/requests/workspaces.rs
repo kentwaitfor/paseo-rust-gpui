@@ -14,7 +14,8 @@ use super::{Reply, failed, unless_missing};
 use crate::connections::order::{self, Basis, By, CursorError, Rank, Sorting};
 use crate::connections::outbox::Outbox;
 use crate::connections::{
-    Daemon, agent_requests, describe, label_requests, lists, project_requests, workspace_requests,
+    Daemon, agent_requests, archives, config_requests, describe, label_requests, lists,
+    project_requests, recoveries, script_requests, workspace_requests,
 };
 use crate::workspaces::{Filter, LabelsError, OpenError, Query};
 
@@ -42,6 +43,38 @@ pub async fn answer(
         }
         Request::WorkspaceArchiveInspectRequest(request) => {
             workspace_requests::inspect(daemon, *request).await
+        }
+        Request::ReadProjectConfigRequest(request) => config_requests::read(daemon, *request).await,
+        Request::WriteProjectConfigRequest(request) => {
+            config_requests::write(daemon, *request).await
+        }
+        Request::WorkspaceScriptListRequest(request) => {
+            script_requests::list(daemon, *request).await
+        }
+        Request::WorkspaceScriptStartRequest(request) => {
+            script_requests::start(daemon, *request).await
+        }
+        Request::StartWorkspaceScriptRequest(request) => {
+            script_requests::start_old(daemon, *request).await
+        }
+        Request::WorkspaceScriptStopRequest(request) => {
+            script_requests::stop(daemon, *request).await
+        }
+        Request::WorkspaceScriptTunnelOpenRequest(request) => {
+            script_requests::open_tunnel(*request)
+        }
+        Request::WorkspaceScriptTunnelCloseRequest(request) => {
+            script_requests::close_tunnel(*request)
+        }
+        Request::WorkspaceArchiveListRequest(request) => {
+            archives::list(daemon, *request, outbox).await
+        }
+        Request::WorkspaceArchiveUndoRequest(request) => recoveries::undo(daemon, *request).await,
+        Request::WorkspaceRecoveryInspectRequest(request) => {
+            recoveries::inspect(daemon, *request).await
+        }
+        Request::WorkspaceRecoveryRestoreRequest(request) => {
+            recoveries::restore(daemon, *request).await
         }
         Request::ProjectAddRequest(request) => {
             project_requests::add(daemon, *request, outbox).await
@@ -127,7 +160,11 @@ async fn open_project(
         false => workspaces.open(&request.cwd).await,
     };
     let (workspace, error, error_code) = match opened {
-        Ok(entry) => (Some(describe::workspace(entry)), None, None),
+        Ok(entry) => {
+            let entry = recoveries::with_agents(daemon, entry).await;
+            let scripts = daemon.scripts.of(&entry.workspace).await;
+            (Some(describe::workspace(entry, scripts)), None, None)
+        }
         Err(error) => {
             let code = matches!(error, OpenError::NotFound(_)).then_some(Some(
                 OpenProjectResponseMessagePayloadErrorCode::DirectoryNotFound,
@@ -176,16 +213,20 @@ pub async fn fetch_workspaces(
 ) -> Result<FetchWorkspacesResponseMessage, CursorError> {
     let wanted = wanted(daemon, &request, outbox);
     let window = agent_requests::window(request.page.map(|page| (page.limit, page.cursor)));
+    let entries = daemon.workspaces.list(&wanted).await;
+    let folders = entries.iter().map(|entry| entry.workspace.cwd.as_str());
+    let configured = daemon.scripts.read(folders).await;
     let agents = daemon.agents.all(true).await;
     let terminals = daemon.terminals.all();
     let standings = &outbox.session.standings;
     standings.keep_only(&daemon.workspaces.active().await);
     let mut rows = vec![];
-    for entry in daemon.workspaces.list(&wanted).await {
+    for entry in entries {
         let Some(closeness) = wanted.closeness(&entry) else {
             continue;
         };
-        let row = describe::listed(entry, &agents, &terminals, standings);
+        let scripts = daemon.scripts.shown(&configured, &entry.workspace);
+        let row = describe::listed(entry, scripts, &agents, &terminals, standings);
         rows.push((Rank::of_workspace(&row, closeness), row));
     }
     let sort = request.sort.unwrap_or_default();
