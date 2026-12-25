@@ -92,8 +92,15 @@ pub struct Mode {
     pub icon: Option<String>,
     pub color_tier: Option<String>,
     pub permission_tier: Option<String>,
-    /// The agent never asks, so nobody has to watch it.
-    pub unattended: bool,
+    /// Whether the agent never asks, so that nobody has to watch it. `None` if the provider does not
+    /// say, which counts as no. Clients see the difference.
+    pub unattended: Option<bool>,
+}
+
+impl Mode {
+    pub fn is_unattended(&self) -> bool {
+        self.unattended == Some(true)
+    }
 }
 
 /// What a provider can do.

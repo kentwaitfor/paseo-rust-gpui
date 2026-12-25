@@ -19,7 +19,7 @@ use crate::agents::{AgentError, When, ambiguous};
 use crate::followers::Follow;
 
 /// The tools that work so far.
-const READY: [&str; 18] = [
+const READY: [&str; 26] = [
     "create_agent",
     "send_agent_prompt",
     "subscribe_agent",
@@ -31,6 +31,14 @@ const READY: [&str; 18] = [
     "archive_agent",
     "kill_agent",
     "update_agent",
+    "list_workspace_scripts",
+    "start_workspace_script",
+    "stop_workspace_script",
+    "list_terminals",
+    "create_terminal",
+    "kill_terminal",
+    "capture_terminal",
+    "send_terminal_keys",
     "get_agent_activity",
     "set_agent_mode",
     "list_providers",
@@ -176,6 +184,14 @@ impl Toolbox for Tools {
                     done()
                 }
                 "update_agent" => self.update(read(arguments)?).await,
+                "list_workspace_scripts" => self.scripts(read(arguments)?).await,
+                "start_workspace_script" => self.start_script(read(arguments)?).await,
+                "stop_workspace_script" => self.stop_script(read(arguments)?).await,
+                "list_terminals" => self.terminals(read(arguments)?).await,
+                "create_terminal" => self.open_terminal(read(arguments)?).await,
+                "kill_terminal" => self.kill_terminal(read(arguments)?),
+                "capture_terminal" => self.capture(read(arguments)?).await,
+                "send_terminal_keys" => self.send_keys(read(arguments)?),
                 "get_agent_activity" => self.activity(read(arguments)?).await,
                 "set_agent_mode" => self.set_mode(read(arguments)?).await,
                 "list_providers" => self.providers().await,
@@ -560,7 +576,7 @@ fn row(agent: &paseo_protocol::AgentSnapshotPayload) -> Value {
     row
 }
 
-fn done() -> Outcome {
+pub fn done() -> Outcome {
     Ok(json!({ "success": true }))
 }
 

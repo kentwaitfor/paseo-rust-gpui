@@ -1,6 +1,8 @@
 //! The fonts of the interface.
 
 use std::borrow::Cow;
+#[cfg(target_os = "linux")]
+use std::{process::Command, sync::LazyLock};
 
 use gpui::{App, Font, Global, Pixels, SharedString, Window, font, px};
 
@@ -86,8 +88,28 @@ fn add_files(cx: &App) {
         .expect("the fonts of the app can be read");
 }
 
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn family() -> SharedString {
     FAMILY.into()
+}
+
+/// GPUI looks for the system's font itself, but then has no bold letters. This one is what a browser takes.
+#[cfg(target_os = "linux")]
+pub(crate) fn family() -> SharedString {
+    static SYSTEM: LazyLock<SharedString> =
+        LazyLock::new(|| system_family().unwrap_or_else(|| FAMILY.into()));
+    SYSTEM.clone()
+}
+
+#[cfg(target_os = "linux")]
+fn system_family() -> Option<SharedString> {
+    let mut ask = Command::new("fc-match");
+    let answer = ask
+        .args(["-f", "%{family[0]}", "system-ui"])
+        .output()
+        .ok()?;
+    let family = String::from_utf8(answer.stdout).ok()?;
+    (answer.status.success() && !family.is_empty()).then(|| family.into())
 }
 
 /// The height of a line of the base size and of the small one, where Paseo leaves it to the browser.
@@ -98,6 +120,19 @@ pub(crate) fn lines(window: &Window) -> (Pixels, Pixels) {
     } else {
         (px(16.5), px(14.))
     }
+}
+
+/// How far a browser's line of this size reaches above and below the line that letters stand on.
+/// It rounds both to whole pixels of the screen.
+pub(crate) fn reach(size: Pixels, window: &Window) -> (Pixels, Pixels) {
+    let texts = window.text_system();
+    let font = texts.resolve_font(&window.text_style().font());
+    let scale = window.scale_factor();
+    let round = |part: Pixels| px((f32::from(part) * scale).round() / scale);
+    (
+        round(texts.ascent(font, size)),
+        round(texts.descent(font, size).abs()),
+    )
 }
 
 #[cfg(test)]

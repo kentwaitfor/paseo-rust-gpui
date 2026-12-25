@@ -14,13 +14,14 @@ use gpui::{
 };
 use paseo_content::links::Tooltip as Said;
 use paseo_content::markdown::copy::{self, Spot};
-use paseo_content::markdown::prepare::{Options, prepare};
+use paseo_content::markdown::prepare::{Growth, Options};
 
 use super::blocks::Copies;
+use super::document::Document;
 use super::page::Page;
 use super::picture::{Bitmap, Picture};
 use super::selection::{Place, Seen, Selection};
-use super::sheet::{Document, Sheet};
+use super::sheet::Sheet;
 use super::style::{Choices, Density, GLYPH_INSET, Style};
 use crate::button::{self, icon_button};
 use crate::control::{Control, Stage, Tooltip, faded, tooltip};
@@ -100,9 +101,8 @@ impl EventEmitter<Enlarged> for Markdown {}
 
 impl Markdown {
     pub fn new(source: &str, options: Options, choices: Choices, density: Density) -> Self {
-        let prepared = prepare(source, options);
         Self {
-            document: Rc::new(RefCell::new(Document::new(prepared))),
+            document: Rc::new(RefCell::new(Document::new(source, options))),
             choices,
             density,
             place: Place::default(),
@@ -115,6 +115,49 @@ impl Markdown {
             copied: BTreeMap::new(),
             elapsed: Duration::ZERO,
             motion: None,
+        }
+    }
+
+    /// Shows another text, most often the same one with more in it. What still fits stays: pictures, how far tables are
+    /// scrolled, what is selected and what buttons say.
+    pub fn set_source(
+        &mut self,
+        source: &str,
+        growth: Growth,
+        options: Options,
+        cx: &mut Context<Self>,
+    ) {
+        if self.document.borrow().is_of(source, growth, options) {
+            return;
+        }
+        let edges = self.selection.as_ref().map_or_else(Vec::new, |selection| {
+            selection.0.read(cx).leaves_at_edges(self.place)
+        });
+        let kind = |document: &Document, leaf| Some(document.node().leaf(leaf)?.kind.clone());
+        let mut document = self.document.borrow_mut();
+        let before: Vec<_> = edges.iter().map(|leaf| kind(&document, *leaf)).collect();
+        document.set_source(source, growth, options);
+        let changed = edges
+            .into_iter()
+            .zip(before)
+            .filter(|(leaf, before)| kind(&document, *leaf) != *before)
+            .map(|(leaf, _)| leaf)
+            .collect::<Vec<_>>();
+        drop(document);
+        if let Some((selection, _)) = self.selection.as_ref().filter(|_| !changed.is_empty()) {
+            selection.update(cx, |selection, cx| {
+                selection.leave(self.place, &changed, cx)
+            });
+        }
+        cx.notify();
+    }
+
+    /// For another size of the window, or other settings.
+    pub fn set_look(&mut self, choices: Choices, density: Density, cx: &mut Context<Self>) {
+        if self.choices != choices || self.density != density {
+            self.choices = choices;
+            self.density = density;
+            cx.notify();
         }
     }
 
@@ -182,6 +225,8 @@ impl Markdown {
         place: Place,
         cx: &mut Context<Self>,
     ) -> Self {
+        // It can be copied before anybody has seen it.
+        selection.update(cx, |selection, _| selection.add(place, &self.document));
         let changes = cx.observe(selection, |_, _, cx| cx.notify());
         self.selection = Some((selection.clone(), changes));
         self.place = place;

@@ -5,6 +5,7 @@ use std::path::Path;
 use paseo_core::git::Refs;
 use paseo_core::workspaces::Checkout;
 
+mod arrivals;
 mod branches;
 mod command;
 mod commits;
@@ -15,11 +16,13 @@ mod files;
 mod looks;
 mod making;
 mod merging;
+mod removing;
 mod report;
 mod sending;
 mod watching;
 mod worktrees;
 
+pub use arrivals::{Arrivals, Mark};
 pub use branches::{
     Found, NotDone, Source, find, rename, save, stashes, suggest, switch, take_back,
 };
@@ -29,8 +32,11 @@ pub use commits::commits;
 pub use committed::committed;
 pub use discarding::discard;
 pub use files::rename_file;
-pub use making::{Made, NotMade, made_worktrees, make, undo};
+pub use making::{
+    Again, Made, NotMade, Tip, has_note, made_worktrees, main_checkout, make, make_again, undo,
+};
 pub use merging::{Merge, merge_from, merge_into};
+pub use removing::{Loss, NotRemoved, branch_or_folder, head, loss, note_of, remove};
 pub use report::{Report, Unreadable, report};
 pub use sending::{pull, send};
 pub use watching::{NotWatched, Told, Watched, watch};

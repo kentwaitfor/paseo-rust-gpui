@@ -11,5 +11,5 @@ mod stabilize;
 pub use html::normalize;
 pub use math::{Adapted, Block, adapt, blocks, scan};
 pub use source::{Destinations, Image, ImageState, Options, PENDING_IMAGE, Prepared, prepare};
-pub use split::{Split, Splitter};
+pub use split::{Growth, Parts, Split, Splitter};
 pub use stabilize::{PENDING_LINK, Stabilizer};

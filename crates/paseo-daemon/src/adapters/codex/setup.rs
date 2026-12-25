@@ -110,7 +110,7 @@ pub fn modes(version: Option<Version>) -> Vec<Mode> {
         icon: Some(icon.into()),
         color_tier: Some(tier.into()),
         permission_tier: Some(tier.into()),
-        unattended: tier == "dangerous",
+        unattended: (tier == "dangerous").then_some(true),
     };
     let mut modes = vec![mode(
         DEFAULT_MODE,

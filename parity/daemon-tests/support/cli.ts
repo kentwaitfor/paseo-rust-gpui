@@ -14,6 +14,7 @@ const CLI = path.join(import.meta.dirname, "../../node_modules/@getpaseo/cli/bin
 interface CliOptions {
   daemon: Pick<TestDaemon, "port" | "paseoHome">;
   args: string[];
+  cwd?: string;
 }
 
 interface CliResult {
@@ -22,9 +23,9 @@ interface CliResult {
   stderr: string;
 }
 
-export function runPaseoCli({ daemon, args }: CliOptions): Promise<CliResult> {
+export function runPaseoCli({ daemon, args, cwd }: CliOptions): Promise<CliResult> {
   const env = { ...withoutPaseo(process.env), PASEO_HOME: daemon.paseoHome };
-  return run(["--host", `127.0.0.1:${daemon.port}`, ...args], env, undefined, 20_000);
+  return run(["--host", `127.0.0.1:${daemon.port}`, ...args], env, cwd, 20_000);
 }
 
 /** For commands that start and stop the daemon of a folder themselves, with `PASEO_HOME` in `env`. */
