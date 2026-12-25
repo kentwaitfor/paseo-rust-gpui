@@ -2,11 +2,11 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Context};
+use gpui::{App, Context, px};
 use paseo_settings::{Device, Kept, Settings, ThemeChoice, Write, load};
 use paseo_ui::font;
 use paseo_ui::storage::Storage;
-use paseo_ui::theme::{FontSizes, Preference, ThemeName, set_font_sizes};
+use paseo_ui::theme::{FontSizes, Preference, ThemeName, set_content_width, set_font_sizes};
 
 /// The choices. Who shows one of them observes this.
 pub struct Choices {
@@ -34,12 +34,12 @@ impl Choices {
     pub fn change(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         let write = self.kept.change(change);
         self.write(&write);
-        self.set_fonts(cx);
+        self.set_look(cx);
         cx.notify();
     }
 
-    /// Draws the app with the fonts that were chosen.
-    pub fn set_fonts(&self, cx: &mut App) {
+    /// Draws the app with the fonts and the width that were chosen.
+    pub fn set_look(&self, cx: &mut App) {
         let own = self.settings();
         let sizes = FontSizes::new(
             own.interface_size.pixels(),
@@ -47,6 +47,9 @@ impl Choices {
             own.code_size.pixels(),
         );
         set_font_sizes(sizes, cx);
+        #[expect(clippy::cast_precision_loss, reason = "No window is that wide")]
+        let width = own.content_width.most().map(|width| px(width as f32));
+        set_content_width(width, cx);
         font::choose(&own.interface_font.names(), &own.code_font.names(), cx);
     }
 
