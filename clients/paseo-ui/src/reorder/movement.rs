@@ -289,9 +289,15 @@ mod tests {
         let scroll = |movement: &Movement, at| movement.scroll(at, 500., ms(10)).round();
         assert_eq!(scroll(&movement, 500.), 0.);
         movement.pull(5.);
-        assert_eq!([400., 450., 500., 520.].map(|at| scroll(&movement, at)), [0., 10., 20., 24.]);
+        assert_eq!(
+            [400., 450., 500., 520.].map(|at| scroll(&movement, at)),
+            [0., 10., 20., 24.]
+        );
         assert_eq!(scroll(&movement, 0.), 0.);
         movement.pull(4.);
-        assert_eq!([100., 50., 0.].map(|at| scroll(&movement, at)), [0., -10., -20.]);
+        assert_eq!(
+            [100., 50., 0.].map(|at| scroll(&movement, at)),
+            [0., -10., -20.]
+        );
     }
 }

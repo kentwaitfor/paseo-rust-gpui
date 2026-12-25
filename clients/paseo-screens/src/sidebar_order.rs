@@ -190,7 +190,8 @@ mod tests {
         assert_eq!(kept(0, &old), new);
         assert_eq!(kept(3, &old), state(json!([]), json!([]), json!({})));
 
-        let twice = json!({ "pinnedWorkspaceOrder": ["host-a:one", "host-a:one", "", "host-b:two"] });
+        let twice =
+            json!({ "pinnedWorkspaceOrder": ["host-a:one", "host-a:one", "", "host-b:two"] });
         let once = state(json!([]), json!(["host-a:one", "host-b:two"]), json!({}));
         assert_eq!(kept(2, &twice), once);
     }

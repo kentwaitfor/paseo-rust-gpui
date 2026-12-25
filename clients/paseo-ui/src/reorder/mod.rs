@@ -249,7 +249,12 @@ impl<L: Clone + Ord + 'static> Reordering<L> {
     }
 
     /// A finger that moves would scroll. Whether it drags instead.
-    fn hear_scroll(&mut self, event: &ScrollEvent, window: &Window, cx: &mut Context<Self>) -> bool {
+    fn hear_scroll(
+        &mut self,
+        event: &ScrollEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if event.source != ScrollSource::Touch {
             return false;
         }
@@ -311,6 +316,8 @@ impl<L: Clone + Ord + 'static> Reordering<L> {
                     all.push(div().flex_none().h(px(movement.room().height)));
                     let place = div().absolute().left_0().right_0();
                     let place = place.top(px(movement.place_of_held()));
+                    // What is below it does not feel the mouse.
+                    let place = place.block_mouse_except_scroll();
                     held = Some(place.child(measured));
                 }
                 Some(_) => all.push(measured.top(px(shift))),
@@ -426,9 +433,7 @@ pub fn handle<L: Clone + Ord + 'static>(
 }
 
 /// Follows the pointer wherever it goes. It has to come before the lists.
-pub fn follow<L: Clone + Ord + 'static>(
-    own: &Entity<Reordering<L>>,
-) -> impl IntoElement + use<L> {
+pub fn follow<L: Clone + Ord + 'static>(own: &Entity<Reordering<L>>) -> impl IntoElement + use<L> {
     let own = own.clone();
     canvas(
         |_, _, _| (),

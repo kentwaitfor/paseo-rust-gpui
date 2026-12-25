@@ -26,8 +26,8 @@ use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast;
 use paseo_workspaces::{
     Action, Arrange, Assignment, Body, Catalog, Empty, Fold, Group, GroupKey, List, More, Outcome,
-    Pinned, ProjectHome, ProjectKey, Reordered, Row, Rows, Selection, Sequence, Show, Shown, Trailing, Workspace,
-    WorkspaceKey,
+    Pinned, ProjectHome, ProjectKey, Reordered, Row, Rows, Selection, Sequence, Show, Shown,
+    Trailing, Workspace, WorkspaceKey,
 };
 
 use crate::ago::{ago, until};
@@ -649,7 +649,7 @@ impl ListView {
                 }
             })),
             hold: Box::new(cx.listener({
-                let (key, is_docked) = (own.key.clone(), !look.sizes.is_touch());
+                let (key, is_docked) = (own.key.clone(), !look.sizes.is_compact);
                 move |view, event: &MouseDownEvent, _, cx| {
                     view.hold_row(&key, event, is_docked, cx);
                 }
@@ -676,13 +676,7 @@ impl ListView {
         row::row(row, is_selected, presses, extras, look, cx).into_any_element()
     }
 
-    fn extras(
-        &self,
-        own: &Workspace,
-        is_dragged: bool,
-        look: &Look,
-        cx: &Context<Self>,
-    ) -> Extras {
+    fn extras(&self, own: &Workspace, is_dragged: bool, look: &Look, cx: &Context<Self>) -> Extras {
         let sizes = look.sizes;
         let key = &own.key;
         let field = self.fields.get(key).map(|(field, _)| field.clone());
@@ -691,16 +685,16 @@ impl ListView {
         let is_hovered = field.is_none()
             && !is_dragged
             && match is_open {
-                Some(is_at_mouse) => !is_at_mouse && !sizes.shows_all,
+                Some(is_at_mouse) => !is_at_mouse && !sizes.shows_all(),
                 None => self.hovered.as_ref() == Some(key),
             };
         let is_picked = self.selection.as_ref().map(|all| all.has(key));
         let is_hovered = is_hovered && is_picked.is_none();
-        let has_kebab = (is_hovered || sizes.shows_all) && is_picked.is_none();
+        let has_kebab = (is_hovered || sizes.shows_all()) && is_picked.is_none();
         let kebab = (has_kebab && !own.is_archiving).then(|| {
             let about = self.about.as_ref();
             let is_here = about.is_some_and(|about| about.key == *key && !about.is_at_mouse);
-            let archive = (own.can_archive() && !sizes.shows_all)
+            let archive = (own.can_archive() && !sizes.shows_all())
                 .then(|| Self::on_press(ListEvent::Act(key.clone(), Action::Archive), cx));
             let key = key.clone();
             Kebab {
@@ -714,7 +708,7 @@ impl ListView {
         Extras {
             kebab,
             is_hovered,
-            has_open_menu: is_open == Some(false) && !sizes.shows_all,
+            has_open_menu: is_open == Some(false) && !sizes.shows_all(),
             is_picked,
             is_dragged,
             cards: self.cards_of(own, look, cx),
@@ -786,13 +780,13 @@ impl ListView {
             is_later: self.list.pinned.is_some(),
             is_empty,
             // On a phone it is at the top of the sidebar.
-            action: (!look.sizes.is_touch()).then(|| self.display_button(cx)),
+            action: (!look.sizes.is_compact).then(|| self.display_button(look.sizes, cx)),
         };
         let fold = Self::on_press(ListEvent::Fold(Fold::Workspaces), cx);
         section::header(header, fold, look.sizes, cx)
     }
 
-    fn display_button(&self, cx: &Context<Self>) -> AnyElement {
+    fn display_button(&self, sizes: Sizes, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let label = "Display preferences";
         let button = icon_button(
@@ -811,10 +805,18 @@ impl ListView {
             view.toggle_display(window, cx);
         })))
         .child(self.display_menu.clone());
+        let (button, width) = match sizes.is_touch() {
+            // A finger can also press above it. The icon stays on the line of the title.
+            true => {
+                let button = button.w(px(44.)).h(px(40.)).pt_4();
+                (button.mt(px(-20.)).mb(px(-4.)), px(44.))
+            }
+            false => (button, px(28.)),
+        };
         div()
             .flex_none()
             // Its icon ends where those of the rows below end.
-            .mr(px(-12.))
+            .mr(px(2.) - width / 2.)
             // The header behind it stays as it is while the mouse is here.
             .block_mouse_except_scroll()
             .child(button)
@@ -861,8 +863,7 @@ impl ListView {
                 cx,
             )
         });
-        let is_dragged = moved
-            .is_some_and(|(at, _)| self.is_dragged(&Sequence::Projects, at, cx));
+        let is_dragged = moved.is_some_and(|(at, _)| self.is_dragged(&Sequence::Projects, at, cx));
         let own = project.clone().filter(|_| group.moves_rows);
         let own = own.map(Sequence::Workspaces);
         let spread = match moved.filter(|_| is_dragged) {
@@ -890,13 +891,10 @@ impl ListView {
                     .pb((GROUP_END + spread.end).max(px(0.)))
             })
             .children(header)
-            .children(
-                (!rows.is_empty())
-                    .then(|| {
-                        let list = column().named(names::group_rows(&group.key));
-                        list.gap(spread.between).children(rows)
-                    }),
-            )
+            .children((!rows.is_empty()).then(|| {
+                let list = column().named(names::group_rows(&group.key));
+                list.gap(spread.between).children(rows)
+            }))
             .children(first)
             .into_any_element()
     }
@@ -922,8 +920,9 @@ impl ListView {
         let sizes = look.sizes;
         let mut parts = Parts::default();
         parts.add(div().flex_none().mx(-LIST_PADDING).child(self.top.clone()));
-        if !sizes.is_touch() {
-            parts.space(px(10.));
+        if !sizes.is_compact {
+            // The line above it is higher for a finger.
+            parts.space(px(if sizes.is_touch() { 4. } else { 10. }));
         }
         if let Some(pinned) = &self.list.pinned {
             parts.add(self.pinned(pinned, look, cx));
@@ -963,7 +962,12 @@ impl ListView {
                 let projects =
                     projects.map(|(at, group)| self.group(group, Some((at, count)), look, cx));
                 let projects = projects.collect();
-                parts.add(self.moving.own.read(cx).items(&Sequence::Projects, projects));
+                parts.add(
+                    self.moving
+                        .own
+                        .read(cx)
+                        .items(&Sequence::Projects, projects),
+                );
             }
         }
         parts
@@ -1040,7 +1044,7 @@ impl Render for ListView {
             shown: self.display.shown.clone(),
         };
         let has_times = look.shown.trailing == Trailing::Time;
-        if !has_times || (look.sizes.shows_all && self.selection.is_none()) {
+        if !has_times || (look.sizes.shows_all() && self.selection.is_none()) {
             self.tick = None;
         } else {
             self.follow_time(&look, cx);
@@ -1060,7 +1064,9 @@ impl Render for ListView {
             });
         }
         self.check_card(&look, cx);
-        self.moving.own.update(cx, |own, cx| own.advance(window, cx));
+        self.moving
+            .own
+            .update(cx, |own, cx| own.advance(window, cx));
         let mut parts = self.parts(&look, cx);
         if let Some(opened) = parts.opened.take() {
             self.opened = None;
@@ -1102,10 +1108,10 @@ impl Render for ListView {
                     .children(parts.parts)
                     .child(self.moving.own.read(cx).end()),
             )
-            .when(!look.sizes.is_touch(), |list| list.child(scrim))
+            .when(!look.sizes.is_compact, |list| list.child(scrim))
             .children(is_at_mouse.then(|| self.menu.clone()))
             .child(self.project_menu.clone())
             // Its button is at the top of the sidebar then, and it comes from the end of the window.
-            .children(look.sizes.is_touch().then(|| self.display_menu.clone()))
+            .children(look.sizes.is_compact.then(|| self.display_menu.clone()))
     }
 }

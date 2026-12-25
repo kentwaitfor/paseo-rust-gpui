@@ -109,7 +109,7 @@ impl TabsView {
 
 impl Render for TabsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if Sizes::new(window, cx).is_touch() {
+        if Sizes::new(window, cx).is_compact {
             return div().into_any_element();
         }
         let theme = cx.theme();

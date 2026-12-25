@@ -272,6 +272,8 @@ pub enum Step {
     MoveTo(Point<Pixels>),
     /// The left button goes down, moves on to the second place, and comes up.
     Drag(Point<Pixels>, Point<Pixels>),
+    /// The same, but it stays down.
+    Hold(Point<Pixels>, Point<Pixels>),
     /// The left button is pressed quickly so many times.
     Click(Point<Pixels>, usize),
     /// The right button is pressed once.
@@ -327,6 +329,12 @@ impl Step {
                     ..MouseUpEvent::default()
                 }),
             ],
+            Self::Hold(from, to) => {
+                let mut events = Self::Drag(from, to).events();
+                // Whatever starts at the first move follows at the next one.
+                *events.last_mut().expect("it ends") = moved(to, Some(button));
+                events
+            }
             Self::Scroll(position, by) => vec![
                 moved(position, None),
                 PlatformInput::Scroll(ScrollEvent {

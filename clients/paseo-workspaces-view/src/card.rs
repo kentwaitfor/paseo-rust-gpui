@@ -59,8 +59,8 @@ impl ListView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if self.selection.is_some() {
-            // It would cover the rows that the user picks next.
+        if self.selection.is_some() || self.moving.own.read(cx).is_dragging() {
+            // It would cover the rows that the user picks next, or moves something to.
             return;
         }
         // After a key GPUI tells that the mouse left and came again, though it only moved.
@@ -146,7 +146,7 @@ impl ListView {
         let own = self.workspace(key);
         let is_there = own.is_some_and(|own| !own.is_archiving);
         let is_picking = self.selection.is_some();
-        if look.sizes.shows_all || is_busy || is_picking || !is_there {
+        if look.sizes.shows_all() || is_busy || is_picking || !is_there {
             self.cards.open = None;
         }
     }

@@ -11,29 +11,29 @@ use paseo_ui::theme::{Theme, radius};
 pub(crate) const OPACITY: f32 = 0.9;
 /// Whatever is dragged grows by this.
 const GROWTH: f32 = 0.02;
+const TWICE: f32 = (1. + GROWTH) * (1. + GROWTH) - 1.;
 
 /// How far a row reaches beyond each side of its place. As it is what is dragged and also looks
 /// so, it grows twice.
 pub(crate) fn beyond() -> DefiniteLength {
-    let growth = (1. + GROWTH) * (1. + GROWTH) - 1.;
-    relative(-growth / 2.)
+    relative(TWICE / -2.)
 }
 
-/// The same for a project, of which only the header grows twice.
+/// The same for a project. Its header grows once more in it, with [`beyond_group`] too.
 pub(crate) fn beyond_group() -> DefiniteLength {
-    relative(-GROWTH / 2.)
+    relative(GROWTH / -2.)
 }
 
-/// The box behind a row or a header. The item itself has a border then, which is as wide as this
-/// one but cannot be seen.
-pub(crate) fn behind(theme: &Theme) -> Div {
+/// The box behind a row or a header, which grows sideways by `beyond`. The item itself has a border
+/// then, which is as wide as this one but cannot be seen.
+pub(crate) fn behind(beyond: DefiniteLength, theme: &Theme) -> Div {
     div().absolute().inset(px(-1.)).child(
         div()
             .absolute()
-            .left(beyond())
-            .right(beyond())
-            .top(beyond())
-            .bottom(beyond())
+            .left(beyond)
+            .right(beyond)
+            .top(self::beyond())
+            .bottom(self::beyond())
             .bg(theme.colors.surface_sidebar_selected)
             .border_1()
             .border_color(theme.colors.border)

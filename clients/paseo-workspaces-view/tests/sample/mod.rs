@@ -11,6 +11,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use paseo_protocol::{CreationSnapshotWorkspace, WorkspaceProjectDescriptorPayload};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{MENU_BUTTON, Name};
+use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::Shell;
 use paseo_ui::theme::Preference;
 use paseo_ui::window_buttons::WindowButtons;
@@ -43,6 +44,9 @@ pub struct Look {
     pub hover: Option<String>,
     pub grouping: String,
     pub is_empty: bool,
+    /// It is wide, but a finger is the main way to point there.
+    #[serde(default)]
+    pub is_touch: bool,
     /// From the name of an element to its x, y, width and height.
     pub places: Map<String, Value>,
 }
@@ -193,6 +197,9 @@ pub fn shell(
 ) -> impl FnOnce(&mut Window, &mut Context<Shell>) -> Shell {
     let look = look.clone();
     move |window, cx| {
+        if look.is_touch {
+            cx.set_global(Pointer::Finger);
+        }
         let measured = measured();
         let mut arrangement = Arrangement::default();
         arrangement.group_by(match &*look.grouping {

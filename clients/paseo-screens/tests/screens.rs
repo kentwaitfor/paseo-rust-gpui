@@ -1838,3 +1838,6 @@ fn the_user_reads_why_a_project_stays() {
     assert_eq!(app.message().as_deref(), Some(text));
     assert!(app.removed().is_empty());
 }
+
+#[path = "screens/sidebar_order.rs"]
+mod sidebar_order;

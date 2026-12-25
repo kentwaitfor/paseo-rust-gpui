@@ -78,7 +78,10 @@ impl ListView {
         look: &Look,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
-        let leading = rows.leading.iter().map(|row| self.row(row, false, look, cx));
+        let leading = rows
+            .leading
+            .iter()
+            .map(|row| self.row(row, false, look, cx));
         let mut all: Vec<_> = leading.collect();
         let Some(list) = moves else {
             all.extend(rows.shown.iter().map(|row| self.row(row, false, look, cx)));
@@ -107,7 +110,9 @@ impl ListView {
         let rows = &group.rows;
         let items = 1 + rows.leading.iter().len() + rows.shown.len();
         let items = items + usize::from(rows.more.is_some() || group.offers_first());
-        place.map_or_else(Spread::default, |place| Spread::of(place.size.height, items))
+        place.map_or_else(Spread::default, |place| {
+            Spread::of(place.size.height, items)
+        })
     }
 
     /// The mouse went down on a row. It opens at once, where the sidebar stays.

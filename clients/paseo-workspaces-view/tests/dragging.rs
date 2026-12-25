@@ -50,7 +50,10 @@ fn drags() -> Vec<Drag> {
 }
 
 fn drag(name: &str) -> Drag {
-    drags().into_iter().find(|drag| drag.name == name).expect(name)
+    drags()
+        .into_iter()
+        .find(|drag| drag.name == name)
+        .expect(name)
 }
 
 struct Run {
@@ -78,7 +81,10 @@ impl Run {
                 app.show(cx);
             });
         });
-        let at = driver.find(&named(&drag.from)).expect("it is there").center();
+        let at = driver
+            .find(&named(&drag.from))
+            .expect("it is there")
+            .center();
         Self {
             driver,
             app,
@@ -198,11 +204,16 @@ fn check_end(run: &mut Run, drag: &Drag) {
         let app = run.app.read(cx);
         (app.arrangement.order.clone(), app.events.clone())
     });
-    let texts = |keys: &[WorkspaceKey]| -> Vec<_> { keys.iter().map(ToString::to_string).collect() };
+    let texts =
+        |keys: &[WorkspaceKey]| -> Vec<_> { keys.iter().map(ToString::to_string).collect() };
     let projects = order.projects.iter();
     let projects: Vec<_> = projects.map(|ProjectKey(key)| key.clone()).collect();
     assert_eq!(projects, drag.kept.project_order, "{name}");
-    assert_eq!(texts(&order.pinned), drag.kept.pinned_workspace_order, "{name}");
+    assert_eq!(
+        texts(&order.pinned),
+        drag.kept.pinned_workspace_order,
+        "{name}"
+    );
     let workspaces = order.workspaces.iter();
     let workspaces: Map<_, _> = workspaces
         .map(|(ProjectKey(project), own)| (project.clone(), Value::from(texts(own))))
@@ -276,7 +287,11 @@ fn what_is_dragged_to_the_edge_scrolls_the_list() {
         };
         // What the user holds stays at the mouse. The original is one move behind.
         assert!(miss(&drag.from).abs() < 16., "{name}: {}", miss(&drag.from));
-        assert!((0. ..250.).contains(&miss(other)), "{name}: {}", miss(other));
+        assert!(
+            (0. ..250.).contains(&miss(other)),
+            "{name}: {}",
+            miss(other)
+        );
         run.end(&drag);
         run.rest(REST);
         check_end(&mut run, &drag);

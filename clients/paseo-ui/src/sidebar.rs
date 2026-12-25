@@ -194,7 +194,7 @@ fn top_line(layout: &Layout, press: Press, theme: &Theme) -> Div {
     // The middles of the last icons of all rows are on one line.
     let to_edge = px(22.) - Place::Header.size(sizing) / 2.;
     moves_window(div())
-        .h(px(36.))
+        .h(px(sizing.bar()))
         .flex_none()
         .flex()
         .items_center()

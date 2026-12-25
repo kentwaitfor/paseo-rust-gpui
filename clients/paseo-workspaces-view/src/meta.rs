@@ -26,7 +26,7 @@ pub(crate) fn meta(
 ) -> Option<Div> {
     let theme = cx.theme();
     let mut details = shown.details(row);
-    details.retain(|own| !matches!(own, Detail::Service(_)) || !sizes.is_touch());
+    details.retain(|own| !matches!(own, Detail::Service(_)) || !sizes.is_compact);
     if details.is_empty() {
         return None;
     }
@@ -65,7 +65,7 @@ pub(crate) fn meta(
 
 /// A phone has no room for it.
 pub(crate) fn shown_service(own: &Workspace, sizes: Sizes) -> Option<&Service> {
-    own.service.as_ref().filter(|_| !sizes.is_touch())
+    own.service.as_ref().filter(|_| !sizes.is_compact)
 }
 
 pub(crate) fn service_label(service: &Service) -> String {

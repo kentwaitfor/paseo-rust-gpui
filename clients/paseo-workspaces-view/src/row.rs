@@ -68,7 +68,8 @@ pub(crate) fn row(
     let name = names::row(&own.key);
     // Only those that are picked stand out then, and not the open one.
     let is_selected = extras.is_picked.unwrap_or(is_selected);
-    let is_bright = is_selected || extras.is_dragged;
+    let is_dragged = extras.is_dragged;
+    let is_bright = is_selected || is_dragged;
     let backdrop = Backdrop::of_item(name.as_str().to_owned().into(), is_bright);
     let (hovered, selected) = (
         theme.colors.surface_sidebar_hover,
@@ -77,17 +78,16 @@ pub(crate) fn row(
     let dim = if own.is_archiving { 0.55 } else { 1. };
     let is_editing = extras.field.is_some();
     let is_picking = extras.is_picked.is_some();
-    let is_dragged = extras.is_dragged;
     let title = match extras.field {
         Some(field) => div().flex_1().min_w_0().child(field).into_any_element(),
         None => {
             let is_bright = extras.has_open_menu || extras.is_picked == Some(true);
-            title(own, is_bright, look, &backdrop, theme).into_any_element()
+            title(own, (is_bright, is_dragged), look, &backdrop, theme).into_any_element()
         }
     };
     // Elsewhere the menu has its place, but nobody needs that now.
-    let has_time = !sizes.shows_all || extras.is_picked.is_some();
-    let has_scrim = extras.is_hovered && !sizes.shows_all;
+    let has_time = !sizes.shows_all() || extras.is_picked.is_some();
+    let has_scrim = extras.is_hovered && !sizes.shows_all();
     let actions = extras.kebab.map(|mut kebab| {
         let archive = kebab.archive.take();
         let scrim = has_scrim.then(|| menu::scrim(&backdrop, archive.is_some(), theme));
@@ -133,7 +133,7 @@ pub(crate) fn row(
             _ if is_dragged => row
                 .border_1()
                 .border_color(gpui::transparent_black())
-                .child(lifted::behind(theme)),
+                .child(lifted::behind(lifted::beyond(), theme)),
             (true, _) => row.bg(selected),
             (false, true) => row,
             (false, false) => row
@@ -141,7 +141,7 @@ pub(crate) fn row(
                 .hover(move |row| row.bg(hovered))
                 .active(move |row| row.bg(selected)),
         })
-        .when(!sizes.shows_all, |row| row.on_hover(presses.hover))
+        .when(!sizes.shows_all(), |row| row.on_hover(presses.hover))
         .when(!is_editing, |row| {
             row.on_mouse_down(MouseButton::Left, presses.hold)
                 .on_click(presses.row)
@@ -207,7 +207,8 @@ fn leading(row: &Row, backdrop: &Backdrop, sizes: Sizes, theme: &Theme) -> gpui:
 
 fn title(
     own: &Workspace,
-    is_bright: bool,
+    // The mouse is always over a row that it drags, which should not tell anything then.
+    (is_bright, is_dragged): (bool, bool),
     look: &Look,
     backdrop: &Backdrop,
     theme: &Theme,
@@ -225,7 +226,9 @@ fn title(
     } else {
         title
             .opacity(if is_bright { 1. } else { 0.76 })
-            .group_hover(backdrop.item.clone(), |title| title.opacity(1.))
+            .when(!is_dragged, |title| {
+                title.group_hover(backdrop.item.clone(), |title| title.opacity(1.))
+            })
     };
     title.child(SharedString::from(look.shown.title(own).to_owned()))
 }

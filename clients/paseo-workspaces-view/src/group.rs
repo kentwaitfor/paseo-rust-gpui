@@ -2,7 +2,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FontWeight, MouseButton, MouseDownEvent, Role, SharedString, div, px,
+    AnyElement, App, Div, FontWeight, MouseButton, MouseDownEvent, Pixels, Role, SharedString, div,
+    px,
 };
 use paseo_ui::control::{Control, Press, Ring, Tooltip};
 use paseo_ui::floating::Side;
@@ -17,6 +18,9 @@ use crate::mark::{self, Backdrop};
 use crate::names;
 use crate::row::Heard;
 use crate::sizes::{END, GAP, Item, LINE, PADDING, Sizes};
+
+/// Between the parts of a header.
+const HEADER_GAP: Pixels = px(8.);
 
 /// `None` for a group without a name. `add` starts a new workspace in it.
 pub(crate) fn header(
@@ -61,7 +65,7 @@ pub(crate) fn header(
         .pr(END)
         .flex()
         .items_center()
-        .gap_2()
+        .gap(HEADER_GAP)
         .rounded(radius::LG)
         .text_size(px(13.))
         .line_height(LINE)
@@ -72,7 +76,7 @@ pub(crate) fn header(
                 .relative()
                 .border_1()
                 .border_color(gpui::transparent_black())
-                .child(lifted::behind(theme)),
+                .child(lifted::behind(lifted::beyond_group(), theme)),
             false => header
                 .hover(move |header| header.bg(hovered))
                 .active(move |header| header.bg(pressed)),
@@ -81,6 +85,7 @@ pub(crate) fn header(
         .when_some(menu, |header, menu| {
             header.on_mouse_down(MouseButton::Right, menu)
         })
+        .children(is_dragged.then(|| div().ml(lifted::beyond_group()).mr(-HEADER_GAP)))
         .children(leading(group, title, &backdrop, sizes, theme))
         .child(
             div()
@@ -105,7 +110,8 @@ pub(crate) fn header(
                     .children(group.can_add.then(button))
                     .children((!is_inline).then(|| chevron(is_open, sizes, theme))),
             )
-        });
+        })
+        .children(is_dragged.then(|| div().mr(lifted::beyond_group()).ml(-HEADER_GAP)));
     Some(Control::new(name, element, Ring::Around(radius::LG)))
 }
 
@@ -242,7 +248,7 @@ fn add_button(
             cx.stop_propagation();
             add(event, window, cx);
         })
-        .when(!sizes.shows_all, |button| {
+        .when(!sizes.shows_all(), |button| {
             button
                 .opacity(0.)
                 .group_hover(backdrop.item.clone(), |button| button.opacity(1.))
