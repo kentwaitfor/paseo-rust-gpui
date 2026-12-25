@@ -36,6 +36,8 @@ use crate::shortcut::Keyboard;
 pub enum Kind {
     /// Several lines. It is as high as its text, between these two heights.
     Lines { least: Pixels, most: Pixels },
+    /// Several lines. It is as high as the area that it is in.
+    Page,
     /// One line. Return is told to the owner, and a line break that is pasted becomes a space.
     Line,
     /// One line that shows dots. It can't be copied, and nobody hears it, unless it is revealed.
@@ -44,7 +46,7 @@ pub enum Kind {
 
 impl Kind {
     fn has_lines(self) -> bool {
-        matches!(self, Self::Lines { .. })
+        matches!(self, Self::Lines { .. } | Self::Page)
     }
 
     fn is_hidden(self) -> bool {
@@ -231,6 +233,8 @@ impl TextField {
     /// Also shows or hides a secret.
     pub fn set_kind(&mut self, kind: Kind, cx: &mut Context<Self>) {
         if self.kind != kind {
+            // Its height is another one.
+            self.follows_caret |= (self.kind == Kind::Page) != (kind == Kind::Page);
             self.kind = kind;
             self.show(cx);
         }
@@ -636,7 +640,7 @@ impl Render for TextField {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (field, on_key) = (cx.entity(), self.on_key.clone());
         let role = match self.kind {
-            Kind::Lines { .. } => Role::MultilineTextInput,
+            Kind::Lines { .. } | Kind::Page => Role::MultilineTextInput,
             Kind::Line => Role::TextInput,
             Kind::Secret { .. } => Role::PasswordInput,
         };
@@ -649,6 +653,7 @@ impl Render for TextField {
             .aria_placeholder(self.placeholder.clone())
             .track_focus(&self.focus)
             .w_full()
+            .when(self.kind == Kind::Page, gpui::Styled::h_full)
             .cursor(CursorStyle::IBeam)
             .on_key_down(move |event, window, cx| {
                 // The owner may change the field, so it is not in use yet.

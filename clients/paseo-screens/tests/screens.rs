@@ -63,6 +63,8 @@ use paseo_workspaces::{HostId, Layouts, Subject, WorkspaceKey};
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
 
+#[path = "screens/large_box.rs"]
+mod large_box;
 #[path = "screens/new_agent_box.rs"]
 mod new_agent_box;
 #[path = "screens/new_workspace.rs"]
