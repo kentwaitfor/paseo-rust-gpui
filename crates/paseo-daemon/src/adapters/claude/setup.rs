@@ -97,7 +97,7 @@ pub fn modes() -> Vec<Mode> {
         icon: Some(icon.into()),
         color_tier: Some(tier.into()),
         permission_tier: Some(tier.into()),
-        unattended: tier == "dangerous",
+        unattended: (tier == "dangerous").then_some(true),
     };
     MODES.into_iter().map(mode).collect()
 }
