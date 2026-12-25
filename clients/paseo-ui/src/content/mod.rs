@@ -3,6 +3,7 @@
 mod blocks;
 mod breaks;
 mod code;
+mod document;
 mod face;
 mod markdown;
 mod page;
