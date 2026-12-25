@@ -154,6 +154,7 @@ pub struct Tracker<C: 'static> {
 /// A grammar that is ready for use, in one of its dialects.
 pub struct Grammar<C: 'static> {
     pub(super) spec: &'static Spec<C>,
+    pub(super) top: (u16, u16),
     states: Vec<u32>,
     pub(super) data: Vec<u16>,
     goto: Vec<u16>,
@@ -212,6 +213,7 @@ impl<C> Grammar<C> {
         });
         Self {
             spec,
+            top: spec.top,
             states: decode(spec.states, |number| number),
             goto: decode_small(spec.goto),
             tokens: decode_small(spec.tokens),
@@ -224,6 +226,11 @@ impl<C> Grammar<C> {
             disabled,
             data,
         }
+    }
+
+    /// Reads the code as something else than a whole file. `top` is the state and the kind to start with.
+    pub fn with_top(self, top: (u16, u16)) -> Self {
+        Self { top, ..self }
     }
 
     pub(super) fn has_dialect(&self, index: usize) -> bool {
@@ -361,17 +368,10 @@ impl<C> Grammar<C> {
         found.filter(|action| action.0 != 0)
     }
 
-    /// Goes through the actions for tokens until one gives an answer.
-    pub(super) fn find_action<T>(
-        &self,
-        state: u32,
-        mut answer: impl FnMut(Action) -> Option<T>,
-    ) -> Option<T> {
-        if let Some(found) = self.default_reduce(state).and_then(&mut answer) {
-            return Some(found);
-        }
-        self.token_actions(state)
-            .find_map(|(_, action)| answer(action))
+    /// The action that needs no token, if there is one, and those for tokens.
+    pub(super) fn actions(&self, state: u32) -> impl Iterator<Item = Action> {
+        let for_tokens = self.token_actions(state).map(|(_, action)| action);
+        self.default_reduce(state).into_iter().chain(for_tokens)
     }
 
     fn token_actions(&self, state: u32) -> impl Iterator<Item = (u16, Action)> {

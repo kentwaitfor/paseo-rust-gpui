@@ -182,6 +182,10 @@ fn deeply_nested_code_needs_little_memory_on_the_stack() {
             ("a.nix", "\"${"),
             ("a.tf", "\"${"),
             ("a.ex", "\"#{"),
+            ("a.html", "<b>"),
+            ("a.svelte", "{#if a}"),
+            ("a.astro", "{`${"),
+            ("a.vue", "{{["),
         ] {
             highlight(&piece.repeat(5000), file);
         }

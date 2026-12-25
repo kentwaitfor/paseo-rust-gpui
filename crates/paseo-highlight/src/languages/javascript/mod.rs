@@ -2,5 +2,5 @@
 mod grammar;
 mod tokens;
 
-pub use grammar::SPEC;
+pub use grammar::{SINGLE_EXPRESSION, SPEC};
 pub use tokens::Context;
