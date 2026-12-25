@@ -99,10 +99,12 @@ pub fn models() -> Vec<Model> {
     let thinks = |model: Model, levels: &[(&str, &str)]| Model {
         thinking: levels
             .iter()
-            .map(|(id, label)| Thinking {
+            .enumerate()
+            .map(|(at, (id, label))| Thinking {
                 id: (*id).into(),
                 label: (*label).into(),
                 description: None,
+                default: (at == 0).then_some(true),
                 metadata: Map::new(),
             })
             .collect(),
@@ -130,7 +132,7 @@ pub fn models() -> Vec<Model> {
     vec![
         Model {
             aliases: vec!["legacy-five-minute-stream".into()],
-            default: true,
+            default: Some(true),
             ..thinks(
                 model(
                     DEFAULT_MODEL,

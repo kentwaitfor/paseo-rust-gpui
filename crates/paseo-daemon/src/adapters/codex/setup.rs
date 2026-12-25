@@ -146,7 +146,7 @@ pub struct Offered {
     display_name: String,
     description: String,
     hidden: bool,
-    is_default: bool,
+    is_default: Option<bool>,
     supported_reasoning_efforts: Vec<Effort>,
     pub default_reasoning_effort: Option<String>,
     service_tiers: Vec<Speed>,
@@ -256,7 +256,7 @@ pub fn some_choice(choice: Option<&str>) -> Option<String> {
 pub fn default_model(models: &[Offered]) -> Option<&Offered> {
     models
         .iter()
-        .find(|model| model.is_default)
+        .find(|model| model.is_default == Some(true))
         .or(models.first())
 }
 
@@ -283,10 +283,13 @@ pub fn catalog(models: &[Offered], defaults: &Defaults, version: Option<Version>
             label: label(&model.display_name),
             description: Some(model.description.clone()),
             default: match configured {
-                Some(configured) => configured.id == model.id,
+                Some(configured) => Some(configured.id == model.id),
                 None => model.is_default,
             },
-            thinking: efforts.iter().map(thinking).collect(),
+            thinking: efforts
+                .iter()
+                .map(|effort| thinking(effort, default))
+                .collect(),
             default_thinking: default.cloned(),
             metadata: metadata.as_object().cloned().unwrap_or_default(),
             ..Model::default()
@@ -298,11 +301,12 @@ pub fn catalog(models: &[Offered], defaults: &Defaults, version: Option<Version>
     }
 }
 
-fn thinking(effort: &Effort) -> Thinking {
+fn thinking(effort: &Effort, usual: Option<&String>) -> Thinking {
     Thinking {
         id: effort.reasoning_effort.clone(),
         label: effort.reasoning_effort.clone(),
         description: Some(effort.description.clone()),
+        default: Some(Some(&effort.reasoning_effort) == usual),
         metadata: Map::new(),
     }
 }
@@ -520,7 +524,10 @@ mod tests {
         };
         let offered = catalog(&models, &own, None);
         let defaults: Vec<_> = offered.models.iter().map(|model| model.default).collect();
-        assert_eq!(defaults, [false, true]);
+        assert_eq!(defaults, [Some(false), Some(true)]);
+        let levels = offered.models[0].thinking.iter();
+        let levels: Vec<_> = levels.map(|level| level.default).collect();
+        assert_eq!(levels, [Some(false), Some(true)]);
         assert_eq!(offered.models[0].default_thinking.as_deref(), Some("high"));
         assert_eq!(offered.models[0].label, "GPT-6 Mini");
 
@@ -530,7 +537,7 @@ mod tests {
             effort: Some("none".into()),
         };
         let offered = catalog(&models, &other, None);
-        assert!(offered.models[0].default);
+        assert!(offered.models[0].is_default());
         assert_eq!(offered.models[0].default_thinking.as_deref(), Some("low"));
     }
 

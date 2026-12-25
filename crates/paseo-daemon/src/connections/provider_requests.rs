@@ -446,9 +446,8 @@ fn entry(entry: Entry) -> ProviderSnapshotEntry {
 }
 
 pub fn model(provider: &str, model: Model) -> ProviderSnapshotEntryModelsItem {
-    let default = model.default_thinking.clone();
     let level = |level: Thinking| AgentFeatureSelectOptionsItem {
-        is_default: (Some(&level.id) == default.as_ref()).then_some(true),
+        is_default: level.default,
         id: level.id,
         label: level.label,
         description: level.description,
@@ -463,7 +462,7 @@ pub fn model(provider: &str, model: Model) -> ProviderSnapshotEntryModelsItem {
         is_selectable: model.retired.then_some(false),
         label: model.label,
         description: model.description,
-        is_default: model.default.then_some(true),
+        is_default: model.default,
         metadata: Some(model.metadata.into_iter().collect::<IndexMap<_, _>>())
             .filter(|metadata| !metadata.is_empty()),
         context_window_max_tokens: model.context_window.map(|size| Number::from(size as f64)),

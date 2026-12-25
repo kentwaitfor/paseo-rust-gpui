@@ -50,8 +50,7 @@ pub struct ThinkingSettings {
     pub id: String,
     pub label: String,
     pub description: Option<String>,
-    #[serde(default)]
-    pub is_default: bool,
+    pub is_default: Option<bool>,
 }
 
 pub fn read(saved: Option<&Value>) -> anyhow::Result<IndexMap<String, ProviderSettings>> {

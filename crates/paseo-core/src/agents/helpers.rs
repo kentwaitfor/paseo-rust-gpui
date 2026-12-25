@@ -83,7 +83,7 @@ fn complete(offers: &[Offer], wanted: &Helper) -> Option<Helper> {
     let offer = offers.iter().find(|offer| offer.provider == provider);
     Some(match (offer, model) {
         (Some(offer), None) => {
-            let usual = offer.models.iter().find(|model| model.default);
+            let usual = offer.models.iter().find(|model| model.is_default());
             match usual.or(offer.models.first()) {
                 Some(model) => helper(provider, model, thinking),
                 None => Helper {
@@ -143,7 +143,7 @@ mod tests {
             .metadata
             .insert("providerId".into(), json!("Deep"));
         let mut large = model("gpt-5.4", &["low", "high"], Some("high"));
-        large.default = true;
+        large.default = Some(true);
         let small = model("gpt-5.4-mini", &["low", "high"], Some("high"));
         vec![
             Offer {

@@ -396,10 +396,11 @@ fn available(version: Option<Version>) -> impl Iterator<Item = &'static Known> {
         .filter(move |known| known.since.is_none_or(new_enough))
 }
 
-fn levels(levels: &[&str], can_skip: bool, separate_ultracode: bool) -> Vec<Thinking> {
+fn levels(levels: &[&str], usual: &str, can_skip: bool, separate_ultracode: bool) -> Vec<Thinking> {
     let level = |id: &str, label: &str| Thinking {
         id: id.into(),
         label: label.into(),
+        default: (id == usual).then_some(true),
         ..Thinking::default()
     };
     let mut out = vec![];
@@ -438,11 +439,16 @@ pub fn usual_level(model: &str) -> Option<&'static str> {
 pub fn thinking(model: &str) -> Option<Levels> {
     let (all, usual) = match named(model) {
         Some(known) => (
-            levels(known.levels, known.can_skip_thinking, true),
+            levels(
+                known.levels,
+                known.usual_level,
+                known.can_skip_thinking,
+                true,
+            ),
             known.usual_level,
         ),
-        None if has_ultracode(model) => (levels(EXTRA_HIGH, false, true), USUAL_LEVEL),
-        None => (levels(STANDARD, false, true), USUAL_LEVEL),
+        None if has_ultracode(model) => (levels(EXTRA_HIGH, USUAL_LEVEL, false, true), USUAL_LEVEL),
+        None => (levels(STANDARD, USUAL_LEVEL, false, true), USUAL_LEVEL),
     };
     (!all.is_empty()).then(|| Levels {
         all,
@@ -462,10 +468,15 @@ pub fn offered(version: Option<Version>, own: Vec<(String, &'static str)>) -> Ve
             id: known.id.into(),
             label: known.label.into(),
             description: Some(known.description.into()),
-            default: is_default,
+            default: is_default.then_some(true),
             older: known.older && !is_default,
             context_window: Some(known.context),
-            thinking: levels(known.levels, known.can_skip_thinking, separate),
+            thinking: levels(
+                known.levels,
+                known.usual_level,
+                known.can_skip_thinking,
+                separate,
+            ),
             default_thinking: (!known.levels.is_empty()).then(|| known.usual_level.into()),
             ..Model::default()
         };
@@ -599,7 +610,7 @@ mod tests {
     #[test]
     fn an_older_claude_code_gets_the_models_it_can_use() {
         let models = offered(Some(Version(2, 1, 283)), vec![]);
-        let default = models.iter().find(|model| model.default).unwrap();
+        let default = models.iter().find(|model| model.is_default()).unwrap();
         assert_eq!(default.id, "claude-opus-5-5");
         assert!(!default.older);
         assert!(models.iter().all(|model| model.id != "claude-opus-5-6"));

@@ -296,6 +296,7 @@ impl Conversation {
         let (mut all, usual) = self.offer.model_levels();
         for level in &mut all {
             level.description = None;
+            level.default = None;
             level.metadata.clear();
         }
         (all, usual)

@@ -34,22 +34,20 @@ pub struct Catalog {
 impl Catalog {
     /// Adds the user's models, or changes the ones that are there already.
     pub fn add(&mut self, own: Vec<OwnModel>) {
-        if own.iter().any(|own| own.default == Some(true)) {
-            for model in &mut self.models {
-                model.default = false;
-            }
-        }
+        let usual = own.iter().filter(|own| own.default == Some(true));
+        let usual: HashSet<String> = usual.map(|own| own.id.clone()).collect();
         for own in own {
             if let Some(known) = self.models.iter_mut().find(|known| known.id == own.id) {
                 own.describe(known);
                 continue;
             }
-            let mut model = Model {
-                id: own.id.clone(),
-                ..Model::default()
-            };
-            own.describe(&mut model);
-            self.models.push(model);
+            self.models.push(own.into());
+        }
+        if !usual.is_empty() {
+            let others = self.models.iter_mut();
+            for model in others.filter(|model| !usual.contains(&model.id)) {
+                model.default = Some(false);
+            }
         }
     }
 
@@ -77,11 +75,22 @@ impl OwnModel {
         model.label = self.label;
         model.retired = false;
         model.description = self.description.or(model.description.take());
-        model.default = self.default.unwrap_or(model.default);
+        model.default = self.default.or(model.default);
         if let Some(thinking) = self.thinking {
             model.thinking = thinking;
         }
         model.default_thinking = self.default_thinking.or(model.default_thinking.take());
+    }
+}
+
+impl From<OwnModel> for Model {
+    fn from(own: OwnModel) -> Self {
+        let mut model = Self {
+            id: own.id.clone(),
+            ..Self::default()
+        };
+        own.describe(&mut model);
+        model
     }
 }
 
@@ -92,7 +101,8 @@ pub struct Model {
     pub aliases: Vec<String>,
     pub label: String,
     pub description: Option<String>,
-    pub default: bool,
+    /// Whether agents that name no model get this one. `None` if nobody said anything about it.
+    pub default: Option<bool>,
     /// Still works for agents that have it, but new ones cannot choose it.
     pub retired: bool,
     /// Replaced by a newer model, so lists show it further down.
@@ -105,11 +115,20 @@ pub struct Model {
     pub metadata: Map<String, Value>,
 }
 
+impl Model {
+    pub fn is_default(&self) -> bool {
+        self.default == Some(true)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Thinking {
     pub id: String,
     pub label: String,
     pub description: Option<String>,
+    /// Whether the model starts with this level. `None` if nobody said anything about it, also
+    /// where [`Model::default_thinking`] names the level.
+    pub default: Option<bool>,
     pub metadata: Map<String, Value>,
 }
 
@@ -177,5 +196,32 @@ mod tests {
         }]);
         catalog.keep_first_of_each();
         assert_eq!(catalog.models, [model("a", "Mine"), model("b", "B")]);
+    }
+
+    #[test]
+    fn a_default_of_the_user_makes_all_other_models_not_the_default() {
+        let own = |id: &str, default| OwnModel {
+            id: id.into(),
+            default,
+            ..OwnModel::default()
+        };
+        let defaults = |added: Vec<OwnModel>| {
+            let models = [("a", Some(true)), ("b", None)];
+            let models = models.map(|(id, default)| own(id, default).into());
+            let mut catalog = Catalog {
+                models: models.into(),
+                modes: vec![],
+            };
+            catalog.add(added);
+            let models = catalog.models.iter();
+            models.map(|model| model.default).collect::<Vec<_>>()
+        };
+        let (yes, no) = (Some(true), Some(false));
+        assert_eq!(defaults(vec![own("c", None)]), [yes, None, None]);
+        assert_eq!(defaults(vec![own("c", no)]), [yes, None, no]);
+        assert_eq!(
+            defaults(vec![own("c", yes), own("d", None)]),
+            [no, no, yes, no]
+        );
     }
 }

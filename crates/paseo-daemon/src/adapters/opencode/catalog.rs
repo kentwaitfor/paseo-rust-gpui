@@ -149,6 +149,7 @@ fn describe(model: wire::Model) -> Model {
     let usual = choice.then(|| Thinking {
         id: USUAL.into(),
         label: "Default".into(),
+        default: Some(true),
         ..Thinking::default()
     });
     let others = model.variants.into_iter().map(|variant| variant.id);

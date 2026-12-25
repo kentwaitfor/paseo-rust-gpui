@@ -295,7 +295,7 @@ impl Catalogs {
             return None;
         };
         let models = || catalog.models.iter().filter(|model| !model.retired);
-        let preferred = models().find(|model| model.default);
+        let preferred = models().find(|model| model.is_default());
         let preferred = preferred.or_else(|| models().next());
         preferred.map(|model| model.id.clone())
     }
