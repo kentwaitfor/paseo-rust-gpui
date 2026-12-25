@@ -98,6 +98,7 @@ pub const DIFFS: Name = Name::new("git-diff-scroll");
 pub fn diff_header(file: usize) -> Name {
     Name(format!("diff-file-{file}-toggle").into())
 }
+pub const DROP_BACKDROP: Name = Name::new("file-drop-backdrop");
 
 /// Not in Paseo, where it has only a label.
 pub const SHEET_BACK: Name = Name::new("sheet-header-back");
