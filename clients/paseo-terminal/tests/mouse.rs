@@ -251,6 +251,10 @@ impl Engine for Recorded {
         self.now.rows.get(row).cloned()
     }
 
+    fn link(&self, _: usize, _: usize) -> Option<String> {
+        None
+    }
+
     fn cursor(&self) -> Cursor {
         self.now.cursor
     }

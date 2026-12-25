@@ -3,30 +3,111 @@
 //! `clients/compare/measure-settings.mjs` measured it there. Text has made-up widths here, so of a
 //! text its left end, its top and its height are compared.
 
+#[allow(dead_code, reason = "the other tests use the rest")]
 mod sample;
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{px, size};
-use paseo_settings::{Device, ThemeChoice};
+use paseo_settings::{
+    ContentWidth, Device, Happening, SendBehavior, SyntaxTheme, ThemeChoice, Width,
+};
 use paseo_settings_view::{AppPage, Choices, HostPage, names};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{Name, SIDEBAR_SETTINGS};
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
-use sample::{App, Look, Place, host, looks, shell};
+use sample::{App, Look, Place, host, looks, measured, shell, way};
 
 /// What the port does not have yet, or what has another name in it.
-const MISSING: [&str; 7] = [
+const MISSING: [&str; 17] = [
     "compact-shell",
     "wide-shell",
     "leading-region-slot",
     "composer-dock-header",
     "page-title",
+    // On a phone, only the head of the sheet has this name there.
+    "script-edit-modal",
+    "script-edit-modal-layer",
+    "host-page-append-system-prompt-sheet",
+    "host-page-append-system-prompt-sheet-layer",
+    "skill-selection-sheet-layer",
+    // The part of the page with the row that has this name and "toggle".
+    "host-page-tools-row",
     "settings-plugin-execution-bypass-row",
+    // As wide as its text. See `beside`.
     "content-width-options",
+    // It stands below what only the desktop app has.
+    "vim-keybindings-toggle",
+    // Around a card that is compared.
+    "notifications-master-section",
+    "notifications-events-section",
+    "notifications-plugins-section",
+];
+
+/// Texts in rows that open something and in buttons, on the pages of the hosts, of the projects and
+/// about the app. They have no name. What is around them is compared.
+const UNNAMED: [&str; 28] = [
+    "What's new",
+    "Release notes for every version",
+    "Active",
+    "Add host",
+    "Add route",
+    "Append system prompt",
+    "Edit",
+    "Reset",
+    "Skills",
+    "Default",
+    "Direct",
+    "Hosts",
+    "Parity",
+    "Remove",
+    "Server",
+    "my-workspace",
+    "v0.22.4",
+    "B",
+    "Cancel",
+    "Docs",
+    "Edit dev",
+    "Projects",
+    "Reload",
+    "S",
+    "Save",
+    "blank",
+    "broken",
+    "shop",
+];
+
+/// These are as wide as their text, and some of them stand at the end of a line.
+const WIDE_AS_TEXT: [&str; 25] = [
+    "sidebar-nav-section-footer-info",
+    "community-links-github-star",
+    "community-links-sponsor",
+    "community-links-discord",
+    "client-hosts-section-info",
+    "client-host-detail-back",
+    "client-host-detail-title",
+    "client-host-add-route",
+    "host-appearance-icon",
+    "host-appearance-badge-display",
+    "host-badge-srv_parity",
+    "host-page-remove-host-button",
+    "project-settings-back-link",
+    "project-edit-button",
+    "worktree-group-info",
+    "scripts-group-info",
+    "metadata-group-info",
+    "save-button",
+    "project-settings-remove-button",
+    "invalid-callout-action-0",
+    "script-edit-cancel",
+    "script-edit-save",
+    "host-page-append-system-prompt-edit",
+    "host-page-append-system-prompt-reset",
+    "host-page-append-system-prompt-save",
 ];
 
 const WIDE: [f32; 2] = [1200., 900.];
@@ -60,9 +141,75 @@ fn names_of(text: &str) -> Vec<Name> {
     let app = AppPage::ALL.iter().map(|page| names::app_page(*page));
     let host = HostPage::ALL.iter().map(|page| names::host_page(*page));
     let rows = app.chain(host).map(|row| names::text(row.as_str()));
-    let own = [names::text(text), names::text("title"), names::DETAIL_TITLE];
+    let own = [
+        names::text(text),
+        names::text("title"),
+        names::DETAIL_TITLE,
+        names::NO_PLUGINS,
+    ];
     let back = (text == "Back").then(|| names::text("back"));
     rows.chain(own).chain(back).collect()
+}
+
+/// What stands at the end of a row, or in a line that is higher than its text. How wide it is
+/// depends on its text.
+fn beside(text: &str) -> Vec<Name> {
+    let sizes = ["Interface size", "Content size", "Code size"];
+    match text {
+        "px" => sizes
+            .map(|size| names::text(&format!("px of {size}")))
+            .into(),
+        "Default" | "Wide" | "Full" => vec![names::content_width(&text.to_lowercase())],
+        "One" => vec![names::select("syntax")],
+        "Name" => vec![names::HOST_LOOK_BADGE],
+        "Default view" => vec![names::select("sidebar-view")],
+        "v0.22.4" => vec![names::APP_VERSION],
+        "Run" => vec![names::RUN_DIAGNOSTIC],
+        "Play test" => vec![names::TEST_AUDIO],
+        "Star" => vec![names::STAR],
+        "Sponsor" => vec![names::SPONSOR],
+        "Community" => vec![names::COMMUNITY],
+        "Enter" => vec![names::select("send-shortcut")],
+        "Steer" => vec![names::select("send-behavior")],
+        "Collapse turns" => vec![names::select("chat-display")],
+        "Readable content and code preview" => vec![names::SAMPLE],
+        _ => vec![],
+    }
+}
+
+fn has_own_width(look: &Look) -> bool {
+    let page = look.page.as_deref();
+    matches!(
+        page,
+        Some("hosts" | "hosts/projects" | "hosts/tools" | "about")
+    )
+}
+
+fn is_level(ours: Place, theirs: Place) -> bool {
+    let middle = |place: Place| place[1] + place[3] / 2.;
+    (middle(ours) - middle(theirs)).abs() <= 0.5
+}
+
+/// Where the first text ends that needs a second line with made-up widths.
+fn too_long(look: &Look) -> Option<f32> {
+    let long = [
+        "Removes this ",
+        "Fix the file",
+        "Used across",
+        "When the agent",
+        "When a terminal command is waiting",
+        "Collect connection",
+        // The text below it is long.
+        "System prompt",
+    ];
+    // Also in a wide window. The text about all skills moves the whole dialog.
+    let longer = ["Control Paseo", "All skills"];
+    let is_long = |text: &str| long.iter().any(|long| text.starts_with(long));
+    let is_longer = |text: &str| longer.iter().any(|long| text.starts_with(long));
+    let is_narrow = look.size[0] < 500.;
+    let mut texts = look.texts.iter();
+    let (_, place) = texts.find(|(text, _)| is_longer(text) || is_narrow && is_long(text))?;
+    Some(place[1])
 }
 
 fn wrong(look: &Look) -> Vec<String> {
@@ -70,6 +217,26 @@ fn wrong(look: &Look) -> Vec<String> {
     if let Some(page) = look.page() {
         driver.update(|_, cx| app.screen.update(cx, |screen, cx| screen.open(page, cx)));
     }
+    if look.page.as_deref() == Some("hosts") {
+        driver.update(|_, cx| {
+            app.screen
+                .update(cx, |screen, cx| screen.set_known(vec![measured()], cx));
+        });
+        if look.name.trim_end_matches("-phone") == "host" {
+            driver.click(&names::known_host("srv_parity"));
+        }
+    }
+    for step in way(&look.name) {
+        driver.click(&step);
+    }
+    // A sheet comes from below.
+    driver.wait(Duration::from_secs(1));
+    // The text for the usual choice needs two lines with made-up widths, and this one does not.
+    driver.update(|_, cx| {
+        app.choices.update(cx, |choices, cx| {
+            choices.change(|settings| settings.send_behavior = SendBehavior::Queue, cx);
+        });
+    });
     let mut wrong = vec![];
     for (id, theirs) in &look.places {
         if MISSING.contains(&&**id) {
@@ -77,10 +244,16 @@ fn wrong(look: &Look) -> Vec<String> {
         }
         let theirs: Place = serde_json::from_value(theirs.clone()).expect("four numbers");
         let (kind, rest) = id.split_once('-').expect("a longer name");
+        let is_below = too_long(look).is_some_and(|end| theirs[1] + theirs[3] > end);
+        let is_long = kind == "notifications" || has_own_width(look);
+        if is_long && is_below {
+            continue;
+        }
         let ours = place(&mut driver, &Name::of(kind, rest));
         // The title is as wide as its text.
         let sides: &[usize] = match id.as_str() {
             "settings-detail-header-title" => &[0, 1, 3],
+            id if WIDE_AS_TEXT.contains(&id) => &[1, 3],
             _ => &[0, 1, 2, 3],
         };
         if !ours.is_some_and(|ours| is_near(ours, theirs, sides)) {
@@ -94,20 +267,53 @@ fn wrong(look: &Look) -> Vec<String> {
     let list = |(_, theirs): &&(String, Place)| {
         theirs[0] < 320. && look.size[0] > 500. || theirs[1] < 65. || look.page.is_none()
     };
-    let is_appearance = look.page.as_deref() == Some("appearance");
-    let themes = look.texts.iter().take_while(|(text, _)| text != "Fonts");
-    let texts: Vec<_> = match is_appearance {
-        true => themes.collect(),
+    let is_done = matches!(
+        look.page.as_deref(),
+        Some(
+            "appearance"
+                | "sidebar"
+                | "chat"
+                | "notifications"
+                | "hosts"
+                | "hosts/projects"
+                | "hosts/tools"
+                | "about"
+        )
+    );
+    // Each piece of the code has its own there.
+    let before_code = look
+        .texts
+        .iter()
+        .take_while(|(text, _)| !text.starts_with("//"))
+        // Above it, the desktop app also has where things open.
+        .take_while(|(text, _)| text != "Editor")
+        .take_while(|(_, place)| too_long(look).is_none_or(|end| place[1] < end));
+    let texts: Vec<_> = match is_done {
+        true => before_code.collect(),
         false => look.texts.iter().filter(list).collect(),
     };
     assert!(!texts.is_empty(), "{}", look.name);
     for (text, theirs) in texts {
+        let has_unnamed = has_own_width(look);
+        // A browser doesn't tell where the text of a field is.
+        if *theirs == [0.; 4] {
+            continue;
+        }
+        let is_unnamed = has_unnamed && UNNAMED.contains(&&**text);
+        // The page says it once more, and only one of both can be found.
+        let is_title = look.page.as_deref() == Some("about") && text == "This device";
+        if is_unnamed || is_title || text.starts_with("When the agent is running") {
+            continue;
+        }
         let mut ours = names_of(text).into_iter();
         let ours: Vec<_> = ours
             .by_ref()
             .filter_map(|name| place(&mut driver, &name))
             .collect();
-        if !ours.iter().any(|ours| is_near(*ours, *theirs, &[0, 1, 3])) {
+        let mut beside = beside(text).into_iter();
+        let is_beside = beside
+            .any(|name| place(&mut driver, &name).is_some_and(|ours| is_level(ours, *theirs)));
+        if !is_beside && !ours.iter().any(|ours| is_near(*ours, *theirs, &[0, 1, 3])) {
             wrong.push(format!("{} \"{text}\" is not at {theirs:?}", look.name));
         }
     }
@@ -142,6 +348,126 @@ fn a_wide_window_leaves_from_any_page() {
     assert!(driver.find(&names::theme("dark")).is_some());
     driver.click(&names::BACK_TO_WORKSPACE);
     assert!(app.has_left.get());
+}
+
+fn type_text(driver: &mut Driver, field: &Name, text: &str) {
+    driver.click(field);
+    driver.press(if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    });
+    for letter in text.chars() {
+        driver.press(&letter.to_string());
+    }
+}
+
+#[test]
+fn a_size_is_kept_when_its_field_is_left() {
+    let (mut driver, app) = started(WIDE);
+    driver.click(&names::app_page(AppPage::Appearance));
+    let sizes = |driver: &mut Driver| {
+        driver.update(|_, cx| {
+            let sizes = cx.theme().font_sizes;
+            [sizes.base, sizes.sm, sizes.content, sizes.code].map(f32::from)
+        })
+    };
+    let lines = |driver: &mut Driver| {
+        let [first, second] = [0, 1].map(|line| place(driver, &names::preview(line)));
+        second.expect("a line")[1] - first.expect("a line")[1]
+    };
+    assert_eq!(lines(&mut driver), 18.);
+
+    // The preview shows it at once, and the app when it is done.
+    type_text(&mut driver, &names::CODE_SIZE, "1a6");
+    assert_eq!(lines(&mut driver), 24.);
+    assert_eq!(sizes(&mut driver), [14., 12., 15., 12.]);
+    driver.press("enter");
+    assert_eq!(sizes(&mut driver), [14., 12., 15., 16.]);
+
+    // Too large a size becomes the largest one, and no size changes nothing.
+    type_text(&mut driver, &names::INTERFACE_SIZE, "99");
+    type_text(&mut driver, &names::CONTENT_SIZE, "x");
+    driver.press("enter");
+    let kept = driver.update(|_, cx| app.choices.read(cx).settings().interface_size.pixels());
+    assert_eq!(sizes(&mut driver)[2], 15.);
+    assert_eq!(sizes(&mut driver)[0], kept as f32);
+    assert!(kept < 99);
+
+    // Another theme keeps the sizes.
+    let before = sizes(&mut driver);
+    driver.click(&names::theme(ThemeChoice::Midnight.as_str()));
+    assert_eq!(sizes(&mut driver), before);
+}
+
+#[test]
+fn the_width_and_the_colors_of_code_are_kept() {
+    let (mut driver, app) = started([1200., 1500.]);
+    driver.click(&names::app_page(AppPage::Appearance));
+    driver.click(&names::content_width("wide"));
+    driver.click(&names::select("syntax"));
+    driver.click(&names::answer("nord"));
+    let settings = driver.update(|_, cx| app.choices.read(cx).settings().clone());
+    assert_eq!(settings.content_width, ContentWidth::Chosen(Width::Wide));
+    assert_eq!(settings.syntax_theme, SyntaxTheme::Nord);
+}
+
+#[test]
+fn what_is_chosen_for_chats_is_kept() {
+    let (mut driver, app) = started([1200., 1500.]);
+    driver.click(&names::app_page(AppPage::Chat));
+    let settings =
+        |driver: &mut Driver| driver.update(|_, cx| app.choices.read(cx).settings().clone());
+    let before = settings(&mut driver);
+    driver.click(&names::THOUGHTS);
+    driver.click(&names::select("send-behavior"));
+    driver.click(&names::answer("queue"));
+    type_text(&mut driver, &names::SCROLLBACK, "500");
+    driver.press("enter");
+    let after = settings(&mut driver);
+    assert_ne!(after.expands_thoughts, before.expands_thoughts);
+    assert_eq!(after.send_behavior, SendBehavior::Queue);
+    assert_eq!(after.scrollback.lines(), 500);
+    driver.click(&names::THOUGHTS);
+    let after = settings(&mut driver);
+    assert_eq!(after.expands_thoughts, before.expands_thoughts);
+}
+
+#[test]
+fn what_is_told_is_kept() {
+    let (mut driver, app) = started([1200., 1500.]);
+    driver.click(&names::app_page(AppPage::Notifications));
+    let wanted = |driver: &mut Driver| {
+        driver.update(|_, cx| app.choices.read(cx).settings().notifications.clone())
+    };
+    let finished = names::happening(Happening::AgentFinished);
+    driver.click(&finished);
+    assert!(wanted(&mut driver).tells(Happening::AgentFinished));
+    driver.click(&names::PLUGIN_NOTIFICATIONS);
+    assert!(!wanted(&mut driver).plugins.are_on);
+    assert!(driver.find(&names::NO_PLUGINS).is_none());
+    // While all are off, nothing else can be changed.
+    driver.click(&names::NOTIFICATIONS);
+    driver.click(&finished);
+    let wanted = wanted(&mut driver);
+    assert!(!wanted.are_on);
+    assert!(wanted.tells(Happening::AgentFinished));
+}
+
+#[test]
+fn the_usage_leaves_the_sidebar_and_comes_back() {
+    let (mut driver, app) = started(WIDE);
+    driver.click(&names::app_page(AppPage::Sidebar));
+    let is_shown = |driver: &mut Driver| {
+        driver.update(|_, cx| app.choices.read(cx).settings().sidebar_footer.shows_usage())
+    };
+    assert!(is_shown(&mut driver));
+    driver.click(&names::SHOW_USAGE);
+    assert!(!is_shown(&mut driver));
+    let again = Choices::load(Device::Desk, app.storage.clone());
+    assert!(!again.settings().sidebar_footer.shows_usage());
+    driver.click(&names::SHOW_USAGE);
+    assert!(is_shown(&mut driver));
 }
 
 #[test]
