@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use paseo_client::connection::{Effect, MeasurementId, QuestionId, State, SubscriptionId};
+use paseo_client::files::{self, Read, ReadFile};
 use paseo_client::frames::Frame;
-
 use paseo_client::hello::Password;
 use paseo_client::questions::{Failure, Question};
 use paseo_client::synced::{AgentQueue, Collection, Overlay, OverlayId, Shown, Status, WatchId};
@@ -88,6 +88,23 @@ enum Act {
     Undo {
         number: usize,
     },
+    ReadFile {
+        path: String,
+        at_most: Option<u32>,
+        patience: Option<u64>,
+        unless: Option<String>,
+        number: usize,
+    },
+    ListFolder {
+        path: String,
+        number: usize,
+    },
+    Bytes {
+        socket: usize,
+        kind: u8,
+        request: String,
+        content: String,
+    },
     Opened {
         socket: usize,
     },
@@ -111,6 +128,8 @@ struct Player {
     /// How many calls wait to be connected.
     connecting: usize,
     questions: Vec<QuestionId>,
+    files: BTreeMap<QuestionId, usize>,
+    folders: BTreeMap<QuestionId, usize>,
     subscriptions: Vec<SubscriptionId>,
     measurements: BTreeMap<usize, MeasurementId>,
     requests: Vec<String>,
@@ -211,6 +230,49 @@ impl Player {
                     lists.undo(now, connection, queue, id);
                 });
             }
+            Act::ReadFile {
+                path,
+                at_most,
+                patience,
+                unless,
+                number,
+            } => {
+                let mut wanted = ReadFile::new("/repo", path);
+                wanted.at_most = *at_most;
+                wanted.unless.clone_from(unless);
+                match patience {
+                    Some(0) => wanted.patience = None,
+                    Some(patience) => wanted.patience = Some(ms(*patience)),
+                    None => {}
+                }
+                let files = &mut self.files;
+                rig.does(|connection, now| {
+                    files.insert(connection.read_file(now, wanted), *number);
+                });
+            }
+            Act::ListFolder { path, number } => {
+                let folders = &mut self.folders;
+                rig.does(|connection, now| {
+                    folders.insert(connection.ask(now, files::list("/repo", path)), *number);
+                });
+            }
+            Act::Bytes {
+                socket,
+                kind,
+                request,
+                content,
+            } => {
+                let number = request.strip_prefix("request-");
+                let known = number.map(|number| &self.requests[number.parse::<usize>().unwrap()]);
+                let request = known.unwrap_or(request);
+                let mut bytes = vec![*kind, u8::try_from(request.len()).unwrap()];
+                bytes.extend(request.as_bytes());
+                if *kind == 0x10 {
+                    bytes.extend(u16::try_from(content.len()).unwrap().to_be_bytes());
+                }
+                bytes.extend(content.as_bytes());
+                rig.receive(*socket, Frame::Binary(bytes));
+            }
             Act::Opened { socket } => rig.open(*socket),
             Act::Closed {
                 socket,
@@ -261,6 +323,14 @@ impl Player {
                     let kind = message["type"].as_str().unwrap();
                     write!(line, "{kind} {}", self.requests.len()).unwrap();
                     self.requests.push(id);
+                    for name in ["path", "mode", "acceptBinary", "maxBytes", "ifRevision"] {
+                        match &message[name] {
+                            Value::Null => {}
+                            Value::Bool(_) => line += " bytes",
+                            Value::String(text) => write!(line, " {text}").unwrap(),
+                            other => write!(line, " {other}").unwrap(),
+                        }
+                    }
                     if let Some(name) = message["subscriptionId"].as_str() {
                         write!(line, " {name}").unwrap();
                     }
@@ -292,6 +362,20 @@ impl Player {
                     format!("state disconnected {wait}: {}", reason.unwrap())
                 }
                 Effect::Settled(settled) => result("connect".into(), settled.map(|()| "ok".into())),
+                Effect::File(id, read) => result(
+                    format!("file {}", self.files[&id]),
+                    read.map(|read| file(&read)),
+                ),
+                Effect::Answer(id, answer) if self.folders.contains_key(&id) => {
+                    let listed = answer.and_then(|answer| match &*answer {
+                        SessionOutboundMessage::FileExplorerResponse(answer) => {
+                            files::listed(&answer.payload)
+                        }
+                        other => panic!("{other:?}"),
+                    });
+                    let name = format!("folder {}", self.folders[&id]);
+                    result(name, listed.map(|listed| folder(&listed)))
+                }
                 Effect::Answer(id, answer) => {
                     let number = self.questions.iter().position(|one| *one == id);
                     result(format!("answer {}", number?), answer.map(|_| "ok".into()))
@@ -328,6 +412,30 @@ impl Player {
             .position(|one| *one == id)
             .unwrap()
     }
+}
+
+fn file(read: &Read) -> String {
+    let (status, about, bytes) = match read {
+        Read::File(file) => {
+            let bytes: Vec<_> = file.bytes.iter().map(u8::to_string).collect();
+            ("modified", &file.about, bytes.join(","))
+        }
+        Read::Same(about) => ("not_modified", about, "nothing".into()),
+    };
+    let kind = format!("{:?}", about.kind).to_lowercase();
+    let or_none = |text: &str| if text.is_empty() { "-" } else { text }.to_owned();
+    let revision = or_none(about.revision.as_deref().unwrap_or_default());
+    let (mime, size, path) = (&about.mime, about.size, &about.path);
+    let modified_at = or_none(&about.modified_at);
+    format!("{status} {kind} {mime} {size} {path} {modified_at} {revision} {bytes}")
+}
+
+fn folder(folder: &files::Folder) -> String {
+    let entries = folder.entries.iter().map(|entry| {
+        let kind = format!("{:?}", entry.kind).to_lowercase();
+        format!(" {}:{kind}:{}", entry.path, entry.size.0)
+    });
+    format!("{}{}", folder.path, entries.collect::<String>())
 }
 
 fn question(observe: Option<bool>) -> Question {
@@ -441,6 +549,11 @@ fn lists_do_what_the_original_did() {
 }
 
 #[test]
+fn files_are_read_as_the_original_did() {
+    compare(include_str!("../original-files.jsonl"));
+}
+
+#[test]
 #[ignore = "clients/compare/check.mjs records new stories for it"]
 fn new_stories_go_the_same_way() {
     let file = std::env::var("PASEO_STORIES").unwrap();
@@ -458,6 +571,8 @@ fn compare(stories: &str) {
             rig: Rig::new(settings),
             connecting: 0,
             questions: vec![],
+            files: BTreeMap::new(),
+            folders: BTreeMap::new(),
             subscriptions: vec![],
             measurements: BTreeMap::new(),
             requests: vec![],

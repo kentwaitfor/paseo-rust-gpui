@@ -1,0 +1,337 @@
+//! What a menu holds.
+
+use gpui::{Pixels, SharedString};
+
+use crate::icon::Icon;
+use crate::names::Name;
+use crate::shortcut::Shortcut;
+use crate::theme::icon;
+
+/// `A` is what a person can choose, such as one of the actions of a screen.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Entry<A> {
+    Item(Item<A>),
+    /// Above the items that belong together.
+    Label(SharedString),
+    Separator,
+    /// Something to read, with a value at the end of its line if there is one.
+    Hint(SharedString, Option<SharedString>),
+}
+
+impl<A> From<Item<A>> for Entry<A> {
+    fn from(item: Item<A>) -> Self {
+        Self::Item(item)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item<A> {
+    pub(super) name: Name,
+    pub(super) label: SharedString,
+    pub(super) does: Does<A>,
+    pub(super) description: Option<SharedString>,
+    pub(super) icon: Option<(Icon, Pixels)>,
+    pub(super) mark: Mark,
+    pub(super) shortcut: Option<Shortcut>,
+    pub(super) status: Status,
+    pub(super) is_disabled: bool,
+    pub(super) is_muted: bool,
+    pub(super) is_destructive: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Does<A> {
+    Act {
+        action: A,
+        stays_open: bool,
+    },
+    Open {
+        entries: Vec<Entry<A>>,
+        value: Option<SharedString>,
+        has_dot: bool,
+        on_hover: bool,
+    },
+}
+
+/// Whether an item is chosen, for one that can be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mark {
+    None,
+    AtEnd(bool),
+    InFront(bool),
+}
+
+impl Mark {
+    pub(super) const fn is_set(self) -> Option<bool> {
+        match self {
+            Self::None => None,
+            Self::AtEnd(is_set) | Self::InFront(is_set) => Some(is_set),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) enum Status {
+    #[default]
+    Idle,
+    Pending(SharedString),
+    Done(SharedString),
+}
+
+impl<A> Item<A> {
+    pub fn new(name: Name, label: impl Into<SharedString>, action: A) -> Self {
+        let does = Does::Act {
+            action,
+            stays_open: false,
+        };
+        Self::with(name, label.into(), does)
+    }
+
+    /// Opens another menu beside this one, or in its place in a sheet.
+    pub fn submenu(name: Name, label: impl Into<SharedString>, entries: Vec<Entry<A>>) -> Self {
+        let does = Does::Open {
+            entries,
+            value: None,
+            has_dot: false,
+            on_hover: true,
+        };
+        Self::with(name, label.into(), does)
+    }
+
+    const fn with(name: Name, label: SharedString, does: Does<A>) -> Self {
+        Self {
+            name,
+            label,
+            does,
+            description: None,
+            icon: None,
+            mark: Mark::None,
+            shortcut: None,
+            status: Status::Idle,
+            is_disabled: false,
+            is_muted: false,
+            is_destructive: false,
+        }
+    }
+
+    #[must_use]
+    pub fn description(mut self, text: impl Into<SharedString>) -> Self {
+        self.description = Some(text.into());
+        self
+    }
+
+    #[must_use]
+    pub const fn icon(self, icon: Icon) -> Self {
+        self.icon_of(icon, icon::MD)
+    }
+
+    /// Paseo draws some of them smaller than others.
+    #[must_use]
+    pub const fn icon_of(mut self, icon: Icon, size: Pixels) -> Self {
+        self.icon = Some((icon, size));
+        self
+    }
+
+    /// A check mark at the end if it is chosen.
+    #[must_use]
+    pub const fn chosen(mut self, is_chosen: bool) -> Self {
+        self.mark = Mark::AtEnd(is_chosen);
+        self
+    }
+
+    /// A check mark in front if it is chosen, and room for one if it is not.
+    #[must_use]
+    pub const fn chosen_in_front(mut self, is_chosen: bool) -> Self {
+        self.mark = Mark::InFront(is_chosen);
+        self
+    }
+
+    /// The keys that do the same, at the end in place of a check mark.
+    #[must_use]
+    pub const fn shortcut(mut self, shortcut: Shortcut) -> Self {
+        self.shortcut = Some(shortcut);
+        self
+    }
+
+    /// The menu stays open after it, as for something that can be on or off.
+    #[must_use]
+    pub fn stays_open(mut self) -> Self {
+        if let Does::Act { stays_open, .. } = &mut self.does {
+            *stays_open = true;
+        }
+        self
+    }
+
+    /// What a submenu is about is this now.
+    #[must_use]
+    pub fn value(mut self, text: impl Into<SharedString>) -> Self {
+        if let Does::Open { value, .. } = &mut self.does {
+            *value = Some(text.into());
+        }
+        self
+    }
+
+    /// A dot tells that something in the submenu is not as usual.
+    #[must_use]
+    pub fn dot(mut self, shows: bool) -> Self {
+        if let Does::Open { has_dot, .. } = &mut self.does {
+            *has_dot = shows;
+        }
+        self
+    }
+
+    /// The submenu opens and closes only with a press, for one in which a person writes.
+    #[must_use]
+    pub fn only_by_press(mut self) -> Self {
+        if let Does::Open { on_hover, .. } = &mut self.does {
+            *on_hover = false;
+        }
+        self
+    }
+
+    #[must_use]
+    pub const fn disabled(mut self, is_disabled: bool) -> Self {
+        self.is_disabled = is_disabled;
+        self
+    }
+
+    #[must_use]
+    pub const fn muted(mut self) -> Self {
+        self.is_muted = true;
+        self
+    }
+
+    /// It takes something away for good.
+    #[must_use]
+    pub const fn destructive(mut self) -> Self {
+        self.is_destructive = true;
+        self
+    }
+
+    /// It is being done, and says this meanwhile.
+    #[must_use]
+    pub fn pending(mut self, label: impl Into<SharedString>) -> Self {
+        self.status = Status::Pending(label.into());
+        self
+    }
+
+    /// It has just been done, and says this.
+    #[must_use]
+    pub fn done(mut self, label: impl Into<SharedString>) -> Self {
+        self.status = Status::Done(label.into());
+        self
+    }
+
+    pub(super) fn can_be_pressed(&self) -> bool {
+        !self.is_disabled && self.status == Status::Idle
+    }
+}
+
+/// The item that opened a menu, if it is not the first one, and what is in it.
+pub(super) type Opened<'a, A> = (Option<&'a Item<A>>, &'a [Entry<A>]);
+
+/// The menus that are open, from the first one on. Each is a submenu of the one before.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) struct Path(Vec<Name>);
+
+impl Path {
+    pub(super) const fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub(super) fn is_open(&self, depth: usize, name: &Name) -> bool {
+        self.0.get(depth) == Some(name)
+    }
+
+    /// Opens a submenu of the menu at `depth`, in place of another one. False if it was open.
+    pub(super) fn open(&mut self, depth: usize, name: Name) -> bool {
+        if self.is_open(depth, &name) {
+            return false;
+        }
+        self.close(depth);
+        self.0.push(name);
+        true
+    }
+
+    /// Closes the submenu of the menu at `depth`, and all that it opened.
+    pub(super) fn close(&mut self, depth: usize) {
+        self.0.truncate(depth);
+    }
+
+    /// What the menu at `depth` holds, and the item that opened it.
+    pub(super) fn menu<'a, A>(
+        &self,
+        depth: usize,
+        entries: &'a [Entry<A>],
+    ) -> Option<Opened<'a, A>> {
+        let mut menu = (None, entries);
+        for name in self.0.get(..depth)? {
+            menu = menu.1.iter().find_map(|entry| match entry {
+                Entry::Item(item) if item.name == *name => match &item.does {
+                    Does::Open { entries, .. } => Some((Some(item), entries.as_slice())),
+                    Does::Act { .. } => None,
+                },
+                _ => None,
+            })?;
+        }
+        Some(menu)
+    }
+
+    /// Closes what is not in the menu any more.
+    pub(super) fn prune<A>(&mut self, entries: &[Entry<A>]) {
+        while self.menu(self.len(), entries).is_none() {
+            self.0.pop();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIRST: Name = Name::new("first");
+    const SECOND: Name = Name::new("second");
+    const DEEP: Name = Name::new("deep");
+
+    fn entries() -> Vec<Entry<u8>> {
+        let deep = Item::submenu(
+            DEEP,
+            "Deep",
+            vec![Item::new(Name::new("end"), "End", 1).into()],
+        );
+        vec![
+            Item::submenu(FIRST, "First", vec![deep.into()]).into(),
+            Entry::Separator,
+            Item::submenu(SECOND, "Second", vec![]).into(),
+        ]
+    }
+
+    #[test]
+    fn a_submenu_takes_the_place_of_its_neighbor() {
+        let mut path = Path::default();
+        assert!(path.open(0, FIRST));
+        assert!(path.open(1, DEEP));
+        assert!(!path.open(0, FIRST), "it stays as it is");
+        assert_eq!(path.len(), 2);
+        assert!(path.open(0, SECOND));
+        assert_eq!(path.len(), 1);
+        path.close(3);
+        assert_eq!(path.len(), 1);
+    }
+
+    #[test]
+    fn what_is_gone_closes_with_all_that_it_opened() {
+        let mut entries = entries();
+        let mut path = Path::default();
+        path.open(0, FIRST);
+        path.open(1, DEEP);
+        let (opener, held) = path.menu(2, &entries).expect("it is there");
+        assert_eq!(opener.map(|item| &item.name), Some(&DEEP));
+        assert_eq!(held.len(), 1);
+        path.prune(&entries);
+        assert_eq!(path.len(), 2);
+        entries.remove(0);
+        path.prune(&entries);
+        assert_eq!(path.len(), 0);
+    }
+}

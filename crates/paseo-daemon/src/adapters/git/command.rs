@@ -81,6 +81,8 @@ pub struct Call<'a> {
     changes: bool,
     /// Nobody may be asked for a password.
     alone: bool,
+    /// Somebody reads what Git says when it fails.
+    in_english: bool,
 }
 
 /// Runs a command as it is.
@@ -100,6 +102,7 @@ impl<'a> Call<'a> {
             limit: LIMIT,
             changes: false,
             alone: false,
+            in_english: false,
         }
     }
 
@@ -148,6 +151,11 @@ impl<'a> Call<'a> {
         self
     }
 
+    pub fn in_english(mut self) -> Self {
+        self.in_english = true;
+        self
+    }
+
     /// Stops the command after so many bytes.
     pub fn at_most(mut self, bytes: usize) -> Self {
         self.longest = bytes;
@@ -183,6 +191,9 @@ impl<'a> Call<'a> {
         if !self.changes {
             // Without this, reading can take a lock that the user's own Git command needs.
             command.env("GIT_OPTIONAL_LOCKS", "0");
+        }
+        if self.in_english {
+            command.env("LC_ALL", "C");
         }
         if self.alone {
             command

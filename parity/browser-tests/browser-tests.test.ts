@@ -22,7 +22,7 @@ test("a test that never started has failed", () => {
 });
 
 test("Paseo's helper is changed once", () => {
-  const helper = `a path.resolve(__dirname, "../../../../cli/dist/index.js"), b const spawned = useBuiltSupervisor c`;
+  const helper = `a path.resolve(__dirname, "../../../../cli/dist/index.js"), b const spawned = useBuiltSupervisor c  const serverDir = publishedPackageRoot d`;
   const changed = change(helper);
   assert.notEqual(changed, helper);
   assert.equal(change(changed), changed);

@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle,
-    Pixels, Role, SharedString, Stateful, Subscription, Task, Window, div, point, px,
+    Pixels, Role, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
 
 use crate::floating::{Side, beside};
@@ -22,8 +22,9 @@ pub type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// How long the mouse rests on most buttons before their tooltip comes.
 pub const DELAY: Duration = Duration::from_millis(300);
 pub(crate) const FADE: Duration = Duration::from_millis(80);
-
-/// A tooltip is no wider than this.
+/// How opaque a disabled button is.
+pub(crate) const PALE: f32 = 0.5;
+/// How wide most tooltips can get.
 const MOST: Pixels = px(280.);
 
 /// What a tooltip says and where.
@@ -285,15 +286,16 @@ impl Control {
     }
 
     /// It is pale, and a press does nothing. Set this before what a press does.
-    pub fn disabled(mut self, is_disabled: bool) -> Self {
+    pub fn disabled(self, is_disabled: bool) -> Self {
+        let mut control = self.inert(is_disabled);
         if is_disabled {
-            self.button = self.button.opacity(0.5);
+            control.button = control.button.opacity(PALE);
         }
-        self.inert(is_disabled)
+        control
     }
 
-    /// As [`Control::disabled`], but whoever draws it makes it pale.
-    pub fn inert(mut self, is_disabled: bool) -> Self {
+    /// Like [`Self::disabled`], for one that is drawn pale already.
+    pub const fn inert(mut self, is_disabled: bool) -> Self {
         self.is_disabled = is_disabled;
         self
     }
@@ -349,11 +351,12 @@ impl RenderOnce for Control {
             ..
         } = state.read(cx);
         let ring = has_keyboard.then(|| ring.draw(cx.theme())).flatten();
-        let button = button
-            .track_focus(focus)
-            .relative()
-            .when(!is_disabled, Styled::cursor_pointer)
-            .children(ring);
+        let button = button.relative();
+        let button = if is_disabled {
+            button
+        } else {
+            button.track_focus(focus).cursor_pointer().children(ring)
+        };
         let Some(hint) = hint else {
             return button;
         };
@@ -416,14 +419,7 @@ pub(crate) fn tooltip(name: Name, most: Pixels, theme: &Theme) -> Stateful<Div> 
         .border_1()
         .border_color(theme.colors.border_accent)
         .bg(theme.colors.popover)
-        .shadow(vec![gpui::BoxShadow {
-            color: shadow.color.into(),
-            offset: point(px(0.), shadow.drop),
-            // GPUI's is how far half of it reaches, and that of a browser is twice as much.
-            blur_radius: shadow.blur / 2.,
-            spread_radius: px(0.),
-            inset: false,
-        }])
+        .shadow(vec![shadow.cast()])
 }
 
 pub(crate) fn faded(tooltip: Stateful<Div>, is_leaving: bool) -> impl IntoElement {
