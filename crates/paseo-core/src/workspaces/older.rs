@@ -170,7 +170,6 @@ mod tests {
             &Surroundings {
                 server_id: "srv",
                 now: "now",
-                real_path: &str::to_owned,
                 random_id: &|| next.replace(next.get() + 1).to_string(),
             },
         );
