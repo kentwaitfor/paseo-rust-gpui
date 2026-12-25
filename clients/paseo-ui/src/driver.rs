@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use gpui::{
     App, Bounds, Context, ElementId, HeadlessAppContext, KeyUpEvent, Keystroke, Modifiers,
-    MouseButton, Pixels, Point, Render, Size, TestAppContext, TouchEvent, TouchId, TouchPhase,
-    VisualTestContext, Window, px,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
+    Render, Size, TestAppContext, TouchEvent, TouchId, TouchPhase, VisualTestContext, Window, px,
 };
 use serde_json::Value;
 
@@ -209,9 +209,64 @@ pub struct Heard {
     pub value: Option<String>,
 }
 
+/// Something done with the mouse before a picture is taken.
+#[derive(Debug, Clone, Copy)]
+pub enum Step {
+    MoveTo(Point<Pixels>),
+    /// The left button goes down, moves on to the second place, and comes up.
+    Drag(Point<Pixels>, Point<Pixels>),
+    Wait(Duration),
+}
+
+impl Step {
+    fn events(self) -> Vec<PlatformInput> {
+        let button = MouseButton::Left;
+        let moved = |position, pressed_button| {
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                pressed_button,
+                ..MouseMoveEvent::default()
+            })
+        };
+        match self {
+            Self::Wait(_) => Vec::new(),
+            Self::MoveTo(position) => vec![moved(position, None)],
+            Self::Drag(from, to) => vec![
+                moved(from, None),
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button,
+                    position: from,
+                    click_count: 1,
+                    ..MouseDownEvent::default()
+                }),
+                moved(to, Some(button)),
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button,
+                    position: to,
+                    click_count: 1,
+                    ..MouseUpEvent::default()
+                }),
+            ],
+        }
+    }
+}
+
 /// Draws a view with the system's own fonts and graphics, and saves it as a PNG with two pixels to
 /// a point.
 pub fn picture<V: Render + 'static>(
+    file: &Path,
+    size: Size<Pixels>,
+    preference: Preference,
+    view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+) {
+    // Whatever moves has arrived by then.
+    let wait = Step::Wait(Duration::from_secs(1));
+    picture_after(&[wait], file, size, preference, view);
+}
+
+/// Like [`picture`], after something was done.
+pub fn picture_after<V: Render + 'static>(
+    steps: &[Step],
     file: &Path,
     size: Size<Pixels>,
     preference: Preference,
@@ -230,11 +285,21 @@ pub fn picture<V: Render + 'static>(
         })
         .expect("a window that is never shown");
     app.run_until_parked();
-    // Whatever moves has arrived by then.
-    app.advance_clock(Duration::from_secs(1));
-    app.update_window(window.into(), |_, window, _| window.refresh())
-        .expect("the window is still there");
-    app.run_until_parked();
+    for step in steps {
+        for event in step.events() {
+            app.update_window(window.into(), |_, window, cx| {
+                window.dispatch_event(event, cx)
+            })
+            .expect("the window is still there");
+            app.run_until_parked();
+        }
+        if let Step::Wait(time) = step {
+            app.advance_clock(*time);
+        }
+        app.update_window(window.into(), |_, window, _| window.refresh())
+            .expect("the window is still there");
+        app.run_until_parked();
+    }
     let image = app
         .capture_screenshot(window.into())
         .expect("a machine that can draw");

@@ -143,6 +143,17 @@ pub(crate) struct Beside {
     content: Option<Make>,
 }
 
+impl Beside {
+    /// Where the other one starts, and not centered.
+    pub(crate) fn at_start(self) -> Self {
+        let spot = Spot {
+            align: Align::Start,
+            ..self.spot
+        };
+        Self { spot, ..self }
+    }
+}
+
 impl Element for Beside {
     type RequestLayoutState = ();
     type PrepaintState = ();
