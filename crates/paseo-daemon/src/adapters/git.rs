@@ -7,6 +7,7 @@ use paseo_core::workspaces::{Checkout, Ours};
 
 mod arrivals;
 mod branches;
+mod cloning;
 mod command;
 mod commits;
 mod committed;
@@ -14,6 +15,7 @@ mod committing;
 pub mod diffs;
 mod discarding;
 mod files;
+mod lines;
 mod looks;
 mod making;
 mod merging;
@@ -29,6 +31,7 @@ pub use branches::{
     Found, NotDone, Source, find, need_repository, rename, save, stashes, suggest, switch,
     take_back,
 };
+pub use cloning::{NotCloned, clone};
 pub use command::Failure;
 use command::run;
 pub use commits::commits;
@@ -36,9 +39,10 @@ pub use committed::committed;
 pub use committing::commit;
 pub use discarding::discard;
 pub use files::rename_file;
+pub use lines::changed_lines;
 pub use making::{
-    Again, Made, NotMade, Tip, is_made, made_worktrees, main_checkout, make, make_again, set_base,
-    undo,
+    Again, Made, NotMade, Tip, is_made, made_worktrees, main_checkout, make, make_again, remotes,
+    set_base, undo,
 };
 pub use merging::{Merge, merge_from, merge_into};
 pub use notes::{UnreadNote, change as change_note, noted};
@@ -102,7 +106,11 @@ pub async fn checkout(folder: &str, all: &Path) -> Result<Checkout, UnreadNote> 
 
 /// Without anything to compare it with, Paseo treats its worktree like any other.
 async fn ours(folder: &str, all: &Path, branch: Option<&str>) -> Result<Option<Ours>, UnreadNote> {
-    let base = notes::kept_base(folder, all)?;
+    let note = notes::kept(folder, all)?;
+    let untrusted = note
+        .as_ref()
+        .and_then(|note| note.untrusted_source().cloned());
+    let base = note.map(|note| note.base().to_owned());
     let has_base = match &base {
         Some(_) => true,
         None => {
@@ -110,7 +118,7 @@ async fn ours(folder: &str, all: &Path, branch: Option<&str>) -> Result<Option<O
             refs.is_ok_and(|refs| refs.base(branch).is_some())
         }
     };
-    Ok(has_base.then_some(Ours { base }))
+    Ok(has_base.then_some(Ours { base, untrusted }))
 }
 
 /// Where a checkout and its repository are.

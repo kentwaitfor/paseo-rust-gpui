@@ -1,6 +1,9 @@
 //! What people point with.
 
-use gpui::{App, Global};
+use gpui::{App, Global, Window};
+
+use crate::layout::Sizing;
+use crate::popup::is_compact;
 
 /// The main way to point on this device. In a browser, only the page can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,5 +28,14 @@ impl Pointer {
 
     pub fn is_finger(self) -> bool {
         self == Self::Finger
+    }
+}
+
+/// Whether what is pressed has to be large enough for a finger.
+pub fn sizing(window: &Window, cx: &App) -> Sizing {
+    if is_compact(window) || Pointer::of(cx).is_finger() {
+        Sizing::Touch
+    } else {
+        Sizing::Pointer
     }
 }

@@ -24,6 +24,7 @@ mod label_requests;
 mod lanes;
 mod lists;
 mod naming;
+mod new_worktrees;
 mod order;
 mod outbox;
 mod pairing;

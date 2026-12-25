@@ -88,6 +88,7 @@ impl Driver {
         self.window.simulate_mouse_up(place, button, none);
     }
 
+    /// Clicks with the right button in the middle of an element.
     pub fn right_click(&mut self, name: &Name) {
         self.click_with(MouseButton::Right, name);
     }
@@ -258,6 +259,8 @@ pub enum Step {
     Drag(Point<Pixels>, Point<Pixels>),
     /// The left button is pressed quickly so many times.
     Click(Point<Pixels>, usize),
+    /// The right button is pressed once.
+    RightClick(Point<Pixels>),
     /// Goes on by so much to the right and down.
     Scroll(Point<Pixels>, Point<Pixels>),
     Wait(Duration),
@@ -294,6 +297,21 @@ impl Step {
                 });
                 [moved(position, None)].into_iter().chain(clicks).collect()
             }
+            Self::RightClick(position) => vec![
+                moved(position, None),
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Right,
+                    position,
+                    click_count: 1,
+                    ..MouseDownEvent::default()
+                }),
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Right,
+                    position,
+                    click_count: 1,
+                    ..MouseUpEvent::default()
+                }),
+            ],
             Self::Scroll(position, by) => vec![
                 moved(position, None),
                 PlatformInput::Scroll(ScrollEvent {
