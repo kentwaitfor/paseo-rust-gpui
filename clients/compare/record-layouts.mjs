@@ -44,8 +44,13 @@ const explorerSidebarPaneId = layouts.EXPLORER_SIDEBAR_PANE_ID;
 const ids = ["a", "b", "c", "d", "e"];
 const agent = (id) => ({ kind: "agent", agentId: id });
 const terminal = (id) => ({ kind: "terminal", terminalId: id });
-const tabId = (target) => (target.kind === "agent" ? `agent_${target.agentId}` : `terminal_${target.terminalId}`);
-const some = () => (random() < 0.5 ? agent : terminal)(pick(ids));
+const file = (id) => {
+  const lineStart = random() < 0.5 ? 1 + Math.floor(random() * 3) : undefined;
+  const lineEnd = lineStart && random() < 0.5 ? lineStart + Math.floor(random() * 3) : undefined;
+  return { kind: "file", path: `src/${id}.rs`, ...(lineStart && { lineStart }), ...(lineEnd && { lineEnd }) };
+};
+const tabId = (target) => `${target.kind}_${target.agentId ?? target.terminalId ?? target.path}`;
+const some = () => pick([agent, terminal, file])(pick(ids));
 
 // As the store does it before it writes.
 const written = (layout) => layouts.stripEphemeralTabsFromLayout(layouts.normalizeLayout(layout));
@@ -69,7 +74,7 @@ function step(layout) {
 
 /** Puts tabs beside each other, as a user of the original can. */
 function split(layout, count) {
-  const tab = pick(layouts.collectAllTabs(layout.root).filter((tab) => ["agent", "terminal"].includes(tab.target.kind)));
+  const tab = pick(layouts.collectAllTabs(layout.root).filter((tab) => ["agent", "terminal", "file"].includes(tab.target.kind)));
   if (!tab) return layout;
   const pane = pick(layouts.collectAllPanes(layout.root));
   const position = pick(["left", "right", "top", "bottom"]);

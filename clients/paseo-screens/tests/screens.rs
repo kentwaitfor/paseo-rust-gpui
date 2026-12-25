@@ -6,24 +6,29 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Entity, Pixels, Size, Task, px, size};
+use gpui::{Entity, Pixels, Size, Task, point, px, size};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use paseo_chat_view::names as chat;
+use paseo_client::chat::{Content, Row, Time, ToolCall, ToolStatus};
 use paseo_client::chats::{self, OpenChat, ShownChat, Status};
 use paseo_client::directory::{Agent, Agents, Placement, Progress, Shown, Turn, Workspaces};
+use paseo_client::files::open::{self, News};
+use paseo_client::files::{AboutFile, FileKind, FileRead, ReadFile};
 use paseo_client::questions::Failure;
 use paseo_client::terminals::{List, Place, Terminal};
+use paseo_files_view::names as file;
 use paseo_protocol::{
     SessionInboundMessage, SubscribeTerminalRequest, TerminalDefaultColors, TerminalInputMessage,
 };
-use paseo_screens::{Daemon, FromTerminal, Hear, Screens, Told, names};
+use paseo_screens::{Daemon, FromTerminal, Hear, OpenFile, Screens, Told, names};
 use paseo_terminal::session::Abilities;
 use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
 use paseo_ui::question::{NO, YES};
 use paseo_ui::shell::Shell;
-use paseo_ui::storage::Memory;
+use paseo_ui::storage::{Memory, Storage};
 use paseo_ui::theme::Preference;
 use paseo_ui::toast::TOAST;
 use paseo_ui::window_buttons::WindowButtons;
@@ -38,9 +43,13 @@ const TIME: &str = "2026-01-01T00:00:00.000Z";
 /// Writes down what is asked of it.
 #[derive(Default)]
 struct Asked {
-    noted: RefCell<Vec<String>>,
+    noted: Rc<RefCell<Vec<String>>>,
     lists: Heard<List>,
     terminals: Heard<FromTerminal>,
+    /// By their paths.
+    files: Heard<News>,
+    /// What is in each file. The daemon can read no other.
+    texts: Rc<RefCell<BTreeMap<String, String>>>,
     /// It makes no terminals and gives none a name, for this reason.
     refuses: RefCell<Option<String>>,
 }
@@ -175,6 +184,64 @@ impl Daemon for Asked {
             other => panic!("{other:?}"),
         });
     }
+
+    fn open_file(&self, asked: ReadFile, hear: Hear<News>, cx: &mut gpui::App) -> Rc<dyn OpenFile> {
+        self.note(format!("open {} in {}", asked.path, asked.workspace));
+        Rc::new(Opened {
+            texts: self.texts.clone(),
+            noted: self.noted.clone(),
+            _listening: listen(&self.files, asked.path.clone(), hear, cx),
+            path: asked.path,
+        })
+    }
+
+    fn read_file(&self, asked: ReadFile, cx: &mut gpui::App) -> Task<Result<Arc<[u8]>, String>> {
+        self.note(format!("read {} in {}", asked.path, asked.workspace));
+        self.answer(Arc::from(*b"<svg xmlns='http://www.w3.org/2000/svg'/>"), cx)
+    }
+}
+
+struct Opened {
+    path: String,
+    texts: Rc<RefCell<BTreeMap<String, String>>>,
+    noted: Rc<RefCell<Vec<String>>>,
+    _listening: Task<()>,
+}
+
+impl OpenFile for Opened {
+    fn look(&self, looks: bool) {
+        let what = if looks { "look at" } else { "leave" };
+        self.noted
+            .borrow_mut()
+            .push(format!("{what} {}", self.path));
+    }
+
+    fn retry(&self) {
+        self.noted.borrow_mut().push(format!("retry {}", self.path));
+    }
+
+    fn read(&self, _: &mut gpui::App) -> Task<Result<FileRead, String>> {
+        self.noted.borrow_mut().push(format!("read {}", self.path));
+        let texts = self.texts.borrow();
+        let text = texts
+            .get(&self.path)
+            .ok_or_else(|| "It can't be read".to_owned());
+        Task::ready(text.map(|text| FileRead {
+            about: about(&self.path, text),
+            bytes: text.as_bytes().into(),
+        }))
+    }
+}
+
+fn about(path: &str, text: &str) -> AboutFile {
+    AboutFile {
+        path: path.into(),
+        kind: FileKind::Text,
+        mime: "text/plain".into(),
+        size: text.len() as u64,
+        modified_at: TIME.into(),
+        revision: Some(text.into()),
+    }
 }
 
 struct App {
@@ -244,6 +311,17 @@ impl App {
     fn load(&mut self, agent: &str, status: Status, is_synced: bool) {
         let mut open = OpenChat::default();
         open.is_synced = is_synced;
+        self.show_chat(agent, status, open);
+    }
+
+    fn load_rows(&mut self, agent: &str, rows: Vec<Row>) {
+        let mut open = OpenChat::default();
+        open.is_synced = true;
+        open.chat.rows.settled = rows.into_iter().map(Arc::new).collect();
+        self.show_chat(agent, Status::Ready, open);
+    }
+
+    fn show_chat(&mut self, agent: &str, status: Status, open: OpenChat) {
         let chat = ShownChat {
             status,
             open: Some(Arc::new(open)),
@@ -271,6 +349,24 @@ impl App {
         let terminals = self.asked.terminals.clone();
         self.driver
             .update(|_, cx| tell(&terminals, terminal, what, cx));
+    }
+
+    /// What becomes of an open file.
+    fn tell_file(&mut self, path: &str, news: News) {
+        let files = self.asked.files.clone();
+        self.driver.update(|_, cx| tell(&files, path, news, cx));
+    }
+
+    /// The daemon finds an open file with this in it.
+    fn find_file(&mut self, path: &str, text: &str) {
+        let texts = &self.asked.texts;
+        texts.borrow_mut().insert(path.into(), text.into());
+        self.tell_file(path, News::Shown(open::Shown::Ready(about(path, text))));
+        self.driver.wait(Duration::from_millis(200));
+    }
+
+    fn label(&mut self, name: &Name) -> Option<String> {
+        self.driver.heard(name)?.label
     }
 
     fn attached(&self) -> Vec<String> {
@@ -306,7 +402,7 @@ fn directory(agents: Vec<Agent>) -> Shown {
     let workspace = |id: &str| {
         from(json!({
             "id": id, "projectId": "repo", "projectDisplayName": "repo",
-            "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": "/",
+            "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": "/repo",
             "projectKind": "git", "workspaceKind": "local_checkout", "name": id,
             "status": "done", "statusEnteredAt": null, "activityAt": null, "diffStat": null,
             "archivingAt": null, "scripts": [], "createdAt": TIME,
@@ -314,6 +410,7 @@ fn directory(agents: Vec<Agent>) -> Shown {
     };
     Shown {
         agents: agents.into_iter().collect::<Agents>(),
+        archiving: Default::default(),
         workspaces: Workspaces::new([project("repo")], ["one", "two"].map(workspace)),
         agents_progress: Progress::Ready,
         workspaces_progress: Progress::Ready,
@@ -757,4 +854,168 @@ fn the_tabs_are_there_again_after_a_restart() {
     assert!(app.is_there(&terminal("t")));
     assert!(!app.is_there(&terminal("u")));
     assert_eq!(app.attached(), ["t"]);
+}
+
+fn file_tab(path: &str) -> Name {
+    list::tab(&Subject::File(path.into()))
+}
+
+/// Workspace "one" with an agent, and with these files in tabs from the last time.
+fn with_files(files: &[Value]) -> App {
+    let tab = |file: &Value| {
+        let mut target = file.clone();
+        target["kind"] = "file".into();
+        json!({ "tabId": file["path"], "target": target, "createdAt": 0 })
+    };
+    let main = json!({ "id": "main", "tabs": files.iter().map(tab).collect::<Vec<_>>() });
+    let layout = json!({ "root": { "kind": "pane", "pane": main }, "focusedPaneId": "main" });
+    let state = json!({ "layoutByWorkspace": { "host:one": layout } });
+    let kept = Rc::new(Memory::default());
+    let text = json!({ "state": state, "version": 2 }).to_string();
+    kept.write("workspace-layout-state", &text);
+    let mut app = App::open_again(WIDE, &kept);
+    app.tell(vec![agent("a", "one", &json!({}))]);
+    app.driver.click(&row("one"));
+    app
+}
+
+fn of_files(app: &App) -> Vec<String> {
+    let mut told = app.asked.take();
+    told.retain(|told| !told.starts_with("view") && !told.starts_with("keep"));
+    told
+}
+
+#[test]
+fn a_file_is_shown_in_its_tab() {
+    let mut app = with_files(&[json!({ "path": "src/a.rs" }), json!({ "path": "/etc/b" })]);
+    // The one that was opened last. It is outside of the workspace.
+    assert_eq!(of_files(&app), ["open /etc/b in /", "look at /etc/b"]);
+    assert!(app.is_there(&file::FILE_LOADING));
+    app.find_file("/etc/b", "one\ntwo");
+    assert_eq!(of_files(&app), ["read /etc/b"]);
+    assert_eq!(app.label(&file::FILE_LINES).as_deref(), Some("2 lines"));
+
+    // Somebody else writes it.
+    let texts = app.asked.texts.clone();
+    texts.borrow_mut().insert("/etc/b".into(), "one".into());
+    app.tell_file("/etc/b", News::Changed);
+    app.driver.wait(Duration::from_millis(200));
+    assert_eq!(app.label(&file::FILE_LINES).as_deref(), Some("1 lines"));
+    // What there was to see of it stays.
+    app.tell_file("/etc/b", News::Deleted);
+    assert!(app.is_there(&file::EDITOR));
+    app.asked.take();
+
+    app.driver.click(&file_tab("src/a.rs"));
+    let told = of_files(&app);
+    assert_eq!(
+        told,
+        ["open src/a.rs in /repo", "leave /etc/b", "look at src/a.rs"]
+    );
+    app.tell_file("src/a.rs", News::Shown(open::Shown::Missing));
+    assert_eq!(
+        app.label(&file::FILE_MESSAGE).as_deref(),
+        Some("File not found")
+    );
+    app.driver.click(&file::FILE_RETRY);
+    assert_eq!(of_files(&app), ["retry src/a.rs"]);
+    app.tell_while(vec![agent("a", "one", &json!({}))], false);
+    assert_eq!(
+        app.label(&file::FILE_MESSAGE).as_deref(),
+        Some("Host disconnected")
+    );
+}
+
+#[test]
+fn the_tab_of_a_file_closes_without_a_question() {
+    let mut app = with_files(&[json!({ "path": "a.rs" }), json!({ "path": "b.rs" })]);
+    let cross = list::close_tab(&Subject::File("b.rs".into()));
+    app.driver.hover(&file_tab("b.rs"));
+    app.driver.click(&cross);
+    assert!(!app.is_there(&file_tab("b.rs")));
+    let open: Vec<_> = app.asked.files.borrow().keys().cloned().collect();
+    assert!(open.is_empty(), "{open:?}, but the chat is to the right");
+}
+
+#[test]
+fn the_paths_of_a_file_can_be_copied() {
+    let mut app = with_files(&[json!({ "path": "src/a.rs" }), json!({ "path": "~/b" })]);
+    let mut copy = |path: &str, item: &str| {
+        let own = Subject::File(path.into());
+        let item = list::tab_menu_item(&own, item);
+        app.driver.right_click(&list::tab(&own));
+        if !app.is_there(&item) {
+            app.driver.press("escape");
+            return None;
+        }
+        app.driver.click(&item);
+        app.driver.update(|_, cx| cx.read_from_clipboard()?.text())
+    };
+    let copied = copy("src/a.rs", "copy-path");
+    assert_eq!(copied.as_deref(), Some("/repo/src/a.rs"));
+    let copied = copy("src/a.rs", "copy-relative-path");
+    assert_eq!(copied.as_deref(), Some("src/a.rs"));
+    assert_eq!(copy("~/b", "copy-path").as_deref(), Some("~/b"));
+    assert_eq!(copy("~/b", "copy-relative-path"), None);
+}
+
+#[test]
+fn a_file_opens_at_its_line() {
+    let kept = json!({ "path": "a.rs", "lineStart": 70 });
+    let mut app = with_files(&[kept]);
+    app.find_file("a.rs", &"x\n".repeat(99));
+    let cursor = app.label(&file::FILE_CURSOR);
+    assert_eq!(cursor.as_deref(), Some("Line 70, column 1"));
+}
+
+#[test]
+fn a_chat_and_a_text_lead_to_files() {
+    let mut app = App::open(WIDE);
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    let detail = json!({ "type": "read", "filePath": "/repo/docs/a.md", "content": "x" });
+    let call = ToolCall {
+        provider: "mock".into(),
+        call_id: "call".into(),
+        name: "Read".into(),
+        mcp: None,
+        status: ToolStatus::Completed,
+        detail: from(detail),
+        metadata: None,
+        agent_message: None,
+    };
+    let call = Row {
+        id: "call".into(),
+        position: None,
+        turn: None,
+        time: Time(0),
+        metrics: vec![],
+        content: Content::ToolCall(Box::new(call)),
+    };
+    app.load_rows("a", vec![call]);
+    app.driver.wait(Duration::from_millis(200));
+    let own = chat::call("call");
+    app.driver.hover(&chat::toggle(&own));
+    app.driver.wait(Duration::from_millis(200));
+    app.asked.take();
+    app.driver.click(&chat::open_file(&own));
+    assert_eq!(
+        of_files(&app),
+        ["open docs/a.md in /repo", "look at docs/a.md"]
+    );
+    app.find_file("docs/a.md", "[there](b.rs#L2)\n\n![c](c.svg)");
+    assert_eq!(
+        of_files(&app),
+        ["read docs/a.md", "read /repo/docs/c.svg in /repo"]
+    );
+    let page = app.driver.find(&file::MARKDOWN).expect("the page");
+    app.driver.click_at(page.origin + point(px(12.), px(12.)));
+    assert_eq!(
+        of_files(&app),
+        [
+            "open docs/b.rs in /repo",
+            "leave docs/a.md",
+            "look at docs/b.rs"
+        ]
+    );
 }

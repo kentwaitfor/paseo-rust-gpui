@@ -66,6 +66,7 @@ impl Screens {
     fn loss(&self, subject: &Subject) -> Loss {
         match subject {
             Subject::Terminal(_) => Loss::Terminal,
+            Subject::File(_) => Loss::Nothing,
             Subject::Agent(id) => {
                 let status = self.agent(id).map(|agent| &agent.said.status);
                 Loss::Agent {
@@ -87,7 +88,7 @@ impl Screens {
         }
         let terminal = |tab: &Subject| match tab {
             Subject::Terminal(id) => Some(id.clone()),
-            Subject::Agent(_) => None,
+            Subject::Agent(_) | Subject::File(_) => None,
         };
         let terminals: Vec<_> = closed.iter().filter_map(terminal).collect();
         self.close_terminals(key, terminals, is_one);

@@ -4,6 +4,7 @@ mod address;
 mod file;
 mod find;
 mod picture;
+mod place;
 mod tooltip;
 
 pub use address::{Address, Place, SettingsPage};
@@ -12,4 +13,5 @@ pub use file::{
 };
 pub use find::{Finder, https_only};
 pub use picture::{PicturePlace, picture_place};
+pub use place::{Mentioned, full_path, mentioned, relative_path};
 pub use tooltip::{Tooltip, Written};

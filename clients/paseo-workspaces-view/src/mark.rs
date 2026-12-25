@@ -15,6 +15,7 @@ use paseo_workspaces::{Kind, ProjectKey, State, Workspace};
 use crate::names;
 use crate::sizes::{Sizes, TITLE_LINE};
 
+pub(crate) const TAB_ICON: Pixels = px(14.);
 const DOT: Pixels = px(6.);
 const ALERT: Pixels = px(12.);
 /// The place of a mark that something goes round in.
@@ -320,14 +321,11 @@ fn badge(state: State, backdrop: &Backdrop, sizing: Sizing, theme: &Theme) -> Op
 /// The icon of a tab, with how its agent or terminal is in the corner. The original calls both an
 /// agent.
 pub(crate) fn tab(
-    icon: Icon,
+    picture: AnyElement,
     state: Option<State>,
-    color_of_icon: Color,
     backdrop: &Backdrop,
     theme: &Theme,
 ) -> Div {
-    const SIZE: Pixels = px(14.);
-    let hovered = theme.colors.foreground;
     let corner = |beyond: Pixels| div().absolute().right(-beyond).bottom(-beyond);
     let ring = |drawing: AnyElement, label: &'static str| {
         let ring = corner(px(5.))
@@ -355,10 +353,8 @@ pub(crate) fn tab(
             State::Failed | State::Attention | State::Done => dot(color),
         })
     });
-    let icon = icon.draw(SIZE, Sizing::Pointer).text_color(color_of_icon);
-    let icon = icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered));
-    let place = div().relative().size(SIZE).flex_none();
-    place.child(icon).children(badge)
+    let place = div().relative().size(TAB_ICON).flex_none();
+    place.child(picture).children(badge)
 }
 
 /// What stands before the name of a state.

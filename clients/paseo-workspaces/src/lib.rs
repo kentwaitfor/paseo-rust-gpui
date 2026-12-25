@@ -26,5 +26,5 @@ pub use layouts::Layouts;
 pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
 pub use project::{Host, Told};
 pub use state::State;
-pub use tabs::{Subject, Tab, Tabs, row_scrolls, tab_widths};
+pub use tabs::{FileSpot, Lines, Subject, Tab, Tabs, row_scrolls, tab_widths};
 pub use workspace::{Heading, Kind, Service, Workspace};

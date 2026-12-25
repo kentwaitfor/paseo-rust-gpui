@@ -1,8 +1,11 @@
 //! What the screens need of a daemon.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Task};
+use paseo_client::files::open::News;
+use paseo_client::files::{FileRead, ReadFile};
 use paseo_client::{directory, terminals};
 use paseo_protocol::{
     SessionInboundMessage, SubscribeTerminalRequest, SubscribeTerminalResponsePayload,
@@ -49,6 +52,20 @@ pub trait Daemon {
     ) -> Task<()>;
     /// Something for a terminal. It keeps its place among these and what [`Self::attach`] asks.
     fn tell_terminal(&self, message: SessionInboundMessage);
+    /// Opens a file, and tells what becomes of it for as long as it is open. It is not asked for
+    /// before somebody looks at it.
+    fn open_file(&self, file: ReadFile, hear: Hear<News>, cx: &mut App) -> Rc<dyn OpenFile>;
+    /// Reads a file only once.
+    fn read_file(&self, file: ReadFile, cx: &mut App) -> Task<Result<Arc<[u8]>, String>>;
+}
+
+/// A file that is open until this is dropped.
+pub trait OpenFile {
+    /// Whether somebody can see it. Whoever comes back is told what changed meanwhile.
+    fn look(&self, looks: bool);
+    /// Looks again after a failure.
+    fn retry(&self);
+    fn read(&self, cx: &mut App) -> Task<Result<FileRead, String>>;
 }
 
 /// Gets what comes later.

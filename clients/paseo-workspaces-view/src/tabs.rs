@@ -13,9 +13,11 @@ use gpui::{
     linear_color_stop, linear_gradient, px,
 };
 use jiff::Zoned;
+use paseo_content::links::{full_path, relative_path};
 use paseo_ui::button::{Place, icon_button};
 use paseo_ui::color::Color;
 use paseo_ui::control::{Control, Details, Press, Ring, Tooltip};
+use paseo_ui::file_icon::FileIcon;
 use paseo_ui::floating::Side;
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
@@ -29,7 +31,7 @@ use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 use paseo_workspaces::{Closing, Subject, Tab, can_close, row_scrolls, tab_widths};
 
 use crate::ago::ago;
-use crate::mark::{self, Backdrop};
+use crate::mark::{self, Backdrop, TAB_ICON};
 use crate::names;
 use crate::sizes::Sizes;
 
@@ -58,6 +60,10 @@ pub enum TabsEvent {
     /// The user has not confirmed it yet.
     Close(Closing, Subject),
     CopyId(Subject),
+    /// The full path of a file.
+    CopyPath(String),
+    /// Its path in the workspace.
+    CopyRelativePath(String),
     Rename(Subject),
 }
 
@@ -69,6 +75,8 @@ pub enum NewTab {
 
 pub struct TabsView {
     tabs: Vec<Tab>,
+    /// Of the workspace.
+    folder: Option<String>,
     /// Those that close, or would if the user says yes.
     closing: BTreeSet<Subject>,
     scroll: ScrollHandle,
@@ -101,6 +109,7 @@ impl TabsView {
             of_tab: None,
             lit: None,
             tabs: vec![],
+            folder: None,
             closing: BTreeSet::new(),
             scroll: ScrollHandle::new(),
             clock: Rc::new(clock),
@@ -120,6 +129,11 @@ impl TabsView {
         }
         self.tabs = tabs;
         cx.notify();
+    }
+
+    /// Where the workspace is, if that is known.
+    pub fn set_folder(&mut self, folder: Option<String>) {
+        self.folder = folder;
     }
 
     /// These have a spinner in place of their cross.
@@ -203,6 +217,7 @@ impl TabsView {
                     item("rename", "Rename", Icon::Pencil, rename).into(),
                 ]
             }
+            Subject::File(path) => self.entries_of_file(subject, path),
         };
         entries.extend([
             Entry::Separator,
@@ -227,6 +242,21 @@ impl TabsView {
             close("close", "Close", Icon::X, Closing::Itself),
         ]);
         entries
+    }
+
+    /// To open it elsewhere, to download it and to find it in the tree is still to come.
+    fn entries_of_file(&self, subject: &Subject, path: &str) -> Vec<Entry<TabsEvent>> {
+        let folder = self.folder.as_deref().unwrap_or_default();
+        let copy = |name: &str, label: &'static str, event: TabsEvent| {
+            let name = names::tab_menu_item(subject, name);
+            Entry::from(Item::new(name, label, event).icon_of(Icon::Copy, icon::SM))
+        };
+        let whole = TabsEvent::CopyPath(full_path(path, folder));
+        let relative = relative_path(path, folder).map(TabsEvent::CopyRelativePath);
+        let relative =
+            relative.map(|event| copy("copy-relative-path", "Copy relative path", event));
+        let whole = copy("copy-path", "Copy path", whole);
+        [whole].into_iter().chain(relative).collect()
     }
 
     fn on_press(event: TabsEvent, cx: &Context<Self>) -> Press {
@@ -447,6 +477,7 @@ fn title(tab: &Tab) -> &str {
     let unnamed = match tab.subject {
         Subject::Agent(_) => "Agent",
         Subject::Terminal(_) => "Terminal",
+        Subject::File(_) => "",
     };
     tab.title.as_deref().unwrap_or(unnamed)
 }
@@ -502,9 +533,16 @@ fn draw_tab(
     };
     let whole = one_line(tab.title.as_deref().unwrap_or("Loading..."));
     let backdrop = Backdrop::of_tab(group.clone(), tab.is_selected, is_lit);
-    let icon = match tab.subject {
-        Subject::Agent(_) => Icon::Bot,
-        Subject::Terminal(_) => Icon::Terminal,
+    let drawn = |icon: Icon| {
+        let icon = icon.draw(TAB_ICON, Sizing::Pointer).text_color(color);
+        let icon = icon.group_hover(group.clone(), move |icon| icon.text_color(foreground));
+        icon.into_any_element()
+    };
+    let picture = match &tab.subject {
+        Subject::Agent(_) => drawn(Icon::Bot),
+        Subject::Terminal(_) => drawn(Icon::Terminal),
+        // It has colors of its own.
+        Subject::File(_) => FileIcon::new(&whole, TAB_ICON).into_any_element(),
     };
     let button = div()
         .named(name.clone())
@@ -521,17 +559,21 @@ fn draw_tab(
         .map(|button| match tab.is_selected {
             true => button.bg(colors.surface_selected),
             false if is_lit => button.bg(hovered),
-            false => button.group_hover(group, move |button| button.bg(hovered)),
+            false => button.group_hover(group.clone(), move |button| button.bg(hovered)),
         })
-        .child(mark::tab(icon, tab.state, color, &backdrop, theme))
+        .child(mark::tab(picture, tab.state, &backdrop, theme))
         .child(label);
-    let details = match &tab.subject {
-        Subject::Agent(id) => details_of_agent(id, tab, whole, now, window, theme),
-        Subject::Terminal(_) => div()
+    let says = |text: String| {
+        div()
             .text_size(base)
             .line_height(line_height(base, window))
             .text_color(foreground)
-            .child(whole),
+            .child(text)
+    };
+    let details = match &tab.subject {
+        Subject::Agent(id) => details_of_agent(id, tab, whole, now, window, theme),
+        Subject::Terminal(_) => says(whole),
+        Subject::File(path) => says(path.clone()),
     };
     Control::new(name, button, Ring::Around(radius::MD)).details(Details {
         side: Side::Bottom,

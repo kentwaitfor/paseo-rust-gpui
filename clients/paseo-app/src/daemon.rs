@@ -1,6 +1,7 @@
 //! The daemon that the app connects to when it starts.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{App, Entity, ForegroundExecutor, Task, Window};
 use jiff::Zoned;
@@ -8,6 +9,8 @@ use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::connection::State;
 use paseo_client::directory;
+use paseo_client::files::open::{News as FileNews, Trouble};
+use paseo_client::files::{FileRead, Read, ReadFile};
 use paseo_client::hello::{ClientId, Introduction};
 use paseo_client::terminals;
 use paseo_network::{Client, Event, NewTerminal, News, Viewer};
@@ -15,7 +18,7 @@ use paseo_protocol::{
     ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId, SessionInboundMessage,
     SessionOutboundMessage, SubscribeTerminalRequest, TerminalDefaultColors, WSClientType,
 };
-use paseo_screens::{Daemon, FromTerminal, Hear, Screens, Told};
+use paseo_screens::{Daemon, FromTerminal, Hear, OpenFile, Screens, Told};
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::Shell;
 use paseo_ui::storage::Storage;
@@ -171,6 +174,58 @@ impl Daemon for Connected {
 
     fn tell_terminal(&self, message: SessionInboundMessage) {
         self.client.tell_now(message);
+    }
+
+    fn open_file(
+        &self,
+        file: ReadFile,
+        mut hear: Hear<FileNews>,
+        cx: &mut App,
+    ) -> Rc<dyn OpenFile> {
+        let (file, mut news) = self.client.open_file(&file.workspace, &file.path);
+        let hearing = cx.spawn(async move |cx| {
+            while let Some(news) = news.next().await {
+                cx.update(|cx| hear(news, cx));
+            }
+        });
+        Rc::new(OpenedFile {
+            file,
+            _hearing: hearing,
+        })
+    }
+
+    fn read_file(&self, file: ReadFile, cx: &mut App) -> Task<Result<Arc<[u8]>, String>> {
+        let client = self.client.clone();
+        cx.spawn(async move |_| match client.read_file(file).await {
+            Ok(Read::File(file)) => Ok(file.bytes),
+            Ok(Read::Same(_)) => Err("The file was not sent".into()),
+            Err(failure) => Err(why(failure)),
+        })
+    }
+}
+
+struct OpenedFile {
+    file: paseo_network::OpenFile,
+    _hearing: Task<()>,
+}
+
+impl OpenFile for OpenedFile {
+    fn look(&self, looks: bool) {
+        self.file.look(looks);
+    }
+
+    fn retry(&self) {
+        self.file.retry();
+    }
+
+    fn read(&self, cx: &mut App) -> Task<Result<FileRead, String>> {
+        let read = self.file.read_bytes();
+        cx.spawn(async move |_| {
+            read.await.map_err(|trouble| match trouble {
+                Trouble::Failed(failure) => why(failure),
+                trouble => trouble.to_string(),
+            })
+        })
     }
 }
 

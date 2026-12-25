@@ -3,7 +3,7 @@
 
 use paseo_client::directory::Progress;
 use paseo_client::terminals::{List, Terminal};
-use paseo_workspaces::{HostId, Layouts, Subject, Tabs, WorkspaceKey};
+use paseo_workspaces::{FileSpot, HostId, Layouts, Subject, Tabs, WorkspaceKey};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -32,8 +32,17 @@ enum Step {
     rename_all_fields = "camelCase"
 )]
 enum Target {
-    Agent { agent_id: String },
-    Terminal { terminal_id: String },
+    Agent {
+        agent_id: String,
+    },
+    Terminal {
+        terminal_id: String,
+    },
+    File {
+        path: String,
+        line_start: Option<u64>,
+        line_end: Option<u64>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -47,6 +56,7 @@ impl From<Target> for Subject {
         match target {
             Target::Agent { agent_id } => Self::Agent(agent_id),
             Target::Terminal { terminal_id } => Self::Terminal(terminal_id),
+            Target::File { path, .. } => Self::File(path),
         }
     }
 }
@@ -60,6 +70,11 @@ fn key() -> WorkspaceKey {
 
 fn run(step: Step, tabs: &mut Tabs) {
     match step {
+        Step::Go(Target::File {
+            path,
+            line_start,
+            line_end,
+        }) => tabs.go_to_file(&FileSpot::new(&path, line_start, line_end).unwrap()),
         Step::Go(target) => tabs.go_to(target.into()),
         Step::Select(target) => tabs.select(&target.into()),
         Step::Close(target) => tabs.close(&[target.into()]),
@@ -84,6 +99,7 @@ fn name(subject: &Subject) -> String {
     match subject {
         Subject::Agent(id) => format!("agent_{id}"),
         Subject::Terminal(id) => format!("terminal_{id}"),
+        Subject::File(path) => format!("file_{path}"),
     }
 }
 

@@ -14,6 +14,7 @@ use paseo_chat_view::{ChatEvent, ChatView, Feed, Known};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
 use paseo_client::directory::{Agent, Progress};
 use paseo_client::terminals;
+use paseo_content::links::{Mentioned, mentioned};
 use paseo_protocol::{AgentSnapshotPayloadAttentionReason as Reason, CreationSnapshotWorkspace};
 use paseo_terminal::session::Place;
 use paseo_ui::control::Press;
@@ -22,15 +23,16 @@ use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::{
-    Activities, Arrangement, Heading, Host, HostId, Layouts, List, Subject, Tabs, WorkspaceKey,
-    list,
+    Activities, Arrangement, FileSpot, Heading, Host, HostId, Layouts, List, Subject, Tabs,
+    WorkspaceKey, list,
 };
 use paseo_workspaces_view::{HeaderView, ListEvent, ListView, NewTab, TabsEvent, TabsView};
 
 use crate::attention::Attention;
 use crate::daemon::{Daemon, Told};
+use crate::file::{FilePane, Open};
 use crate::terminal::TerminalPane;
-use crate::terminals::{Making, copy_id};
+use crate::terminals::{Making, copy, copy_id};
 use crate::{last, names, waiting};
 
 type Clock = Rc<dyn Fn(&App) -> Zoned>;
@@ -58,6 +60,8 @@ pub struct Screens {
     listed: Option<(terminals::Place, Task<()>)>,
     /// By their ids, those that are to see or were not long ago.
     terminals: BTreeMap<String, Entity<TerminalPane>>,
+    /// The same for files, by their workspaces and paths.
+    files: BTreeMap<(WorkspaceKey, String), Entity<FilePane>>,
     /// Those that the user wants and that are not there yet.
     pub(crate) making: BTreeMap<WorkspaceKey, Making>,
     /// The tabs whose question is open.
@@ -115,6 +119,7 @@ impl Screens {
                 lists: BTreeMap::new(),
                 listed: None,
                 terminals: BTreeMap::new(),
+                files: BTreeMap::new(),
                 making: BTreeMap::new(),
                 closing: BTreeSet::new(),
                 window: window.window_handle(),
@@ -231,7 +236,7 @@ impl Screens {
     fn shown_agent(&self) -> Option<String> {
         match self.shown_tab()? {
             Subject::Agent(id) => Some(id.clone()),
-            Subject::Terminal(_) => None,
+            Subject::Terminal(_) | Subject::File(_) => None,
         }
     }
 
@@ -257,11 +262,15 @@ impl Screens {
             let terminals = self.lists.get(key).unwrap_or(&none);
             Some(self.tabs.get(key)?.shown(|id| self.agent(id), terminals))
         });
-        self.row
-            .update(cx, |view, cx| view.show(tabs.unwrap_or_default(), cx));
+        let folder = self.folder().map(Into::into);
+        self.row.update(cx, |view, cx| {
+            view.set_folder(folder);
+            view.show(tabs.unwrap_or_default(), cx);
+        });
 
         self.show_chats(cx);
         self.show_terminals(window, cx);
+        self.show_files(window, cx);
         self.tell_daemon();
         self.clear_attention(window);
         cx.notify();
@@ -292,6 +301,11 @@ impl Screens {
     pub(crate) fn workspace(&self) -> Option<&CreationSnapshotWorkspace> {
         let key = self.selected.as_ref().filter(|_| self.is_here())?;
         self.told.directory.workspaces.get(&key.id)
+    }
+
+    /// Where the open workspace is.
+    fn folder(&self) -> Option<&str> {
+        self.workspace()?.workspace_directory.as_deref()
     }
 
     /// Follows the terminals of the open workspace, and of no other.
@@ -368,6 +382,69 @@ impl Screens {
         }
     }
 
+    /// Each file hears whether somebody sees it. A tab without a file here gets one when the user
+    /// comes to it.
+    fn show_files(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let is_alive = |(key, path): &(WorkspaceKey, String)| {
+            let alive = self.tabs.get(key).map(Tabs::alive).unwrap_or_default();
+            let is_own = |tab: &Subject| matches!(tab, Subject::File(own) if own == path);
+            alive.iter().any(is_own)
+        };
+        self.files.retain(|file, _| is_alive(file));
+        let shown = self.shown_file();
+        if let Some(file) = &shown
+            && !self.files.contains_key(file)
+            && let Some(folder) = self.folder()
+        {
+            let daemon = self.daemon.clone();
+            let pane = cx.new(|cx| FilePane::new(&file.1, folder, daemon, cx));
+            let key = file.0.clone();
+            cx.subscribe(&pane, move |screens, _, Open(file), cx| {
+                screens.open_file(key.clone(), file.clone(), cx);
+            })
+            .detach();
+            let lines = self.tabs.get(&file.0).and_then(|tabs| tabs.lines(&file.1));
+            if let Some(lines) = lines {
+                pane.update(cx, |pane, cx| pane.show_line(lines.start, cx));
+            }
+            self.files.insert(file.clone(), pane);
+        }
+        let is_active = window.is_window_active();
+        for (file, pane) in &self.files {
+            let is_seen = is_active && self.is_here() && shown.as_ref() == Some(file);
+            let is_connected = self.told.is_connected;
+            pane.update(cx, |pane, cx| pane.follow(is_connected, is_seen, cx));
+        }
+    }
+
+    fn shown_file(&self) -> Option<(WorkspaceKey, String)> {
+        match self.shown_tab()? {
+            Subject::File(path) => Some((self.selected.clone()?, path.clone())),
+            Subject::Agent(_) | Subject::Terminal(_) => None,
+        }
+    }
+
+    /// Goes to a file of a workspace, unless the user has gone elsewhere meanwhile.
+    fn open_file(&mut self, key: WorkspaceKey, file: FileSpot, cx: &mut Context<Self>) {
+        if self.selected.as_ref() != Some(&key) {
+            return;
+        }
+        if let Some(tabs) = self.open_tabs() {
+            tabs.go_to_file(&file);
+        }
+        let own = (key, file.path().to_owned());
+        if let (Some(pane), Some(lines)) = (self.files.get(&own), file.lines()) {
+            pane.update(cx, |pane, cx| pane.show_line(lines.start, cx));
+        }
+        // The window is busy with the press that led here.
+        let (window, screens) = (self.window, cx.weak_entity());
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                screens.update(cx, |screens, cx| screens.show(window, cx))
+            });
+        });
+    }
+
     fn feed(&self, id: &str, open: Arc<OpenChat>) -> Feed {
         let agent = self.agent(id);
         let agents = self.told.directory.agents.iter().filter_map(|agent| {
@@ -410,13 +487,22 @@ impl Screens {
         let clock = self.clock.clone();
         let view = cx.new(|cx| ChatView::new(feed, move |cx| clock(cx), cx));
         let own = agent.clone();
-        cx.subscribe(&view, move |screens, _, event, _| match event {
+        cx.subscribe(&view, move |screens, _, event, cx| match event {
             ChatEvent::LoadOlder => screens.daemon.load_older(&own),
-            // There is no view of a file yet.
-            ChatEvent::OpenFile(_) => {}
+            ChatEvent::OpenFile(path) => screens.open_mentioned(path, cx),
         })
         .detach();
         self.chats.insert(agent, view);
+    }
+
+    /// Goes to a file that an agent wrote the path of. A folder has nowhere to be seen yet.
+    fn open_mentioned(&mut self, path: &str, cx: &mut Context<Self>) {
+        if let Some(Mentioned::File(path)) = mentioned(path, self.folder())
+            && let Some(file) = FileSpot::new(&path, None, None)
+            && let Some(key) = self.selected.clone()
+        {
+            self.open_file(key, file, cx);
+        }
     }
 
     fn open_agents(&self) -> BTreeSet<String> {
@@ -494,9 +580,11 @@ impl Screens {
             TabsEvent::New(NewTab::Terminal) => self.new_terminal(window, cx),
             TabsEvent::Close(closing, tab) => self.close_tabs(*closing, tab, window, cx),
             TabsEvent::CopyId(tab) => copy_id(tab, cx),
+            TabsEvent::CopyPath(path) => copy(path, "Path", cx),
+            TabsEvent::CopyRelativePath(path) => copy(path, "Relative path", cx),
             TabsEvent::Rename(Subject::Terminal(id)) => self.rename_terminal(id, window, cx),
             // It is still to come.
-            TabsEvent::Rename(Subject::Agent(_)) => {}
+            TabsEvent::Rename(Subject::Agent(_) | Subject::File(_)) => {}
         }
     }
 
@@ -536,6 +624,14 @@ impl Screens {
         if let Some(Subject::Terminal(id)) = self.shown_tab() {
             let pane = self.terminals.get(id).cloned();
             return pane.map_or_else(|| div().into_any_element(), IntoElement::into_any_element);
+        }
+        if let Some(file) = self.shown_file() {
+            if let Some(pane) = self.files.get(&file) {
+                return pane.clone().into_any_element();
+            }
+            if self.workspace().is_some() {
+                return waiting::no_folder(window, cx).into_any_element();
+            }
         }
         let Some(agent) = self.shown_agent() else {
             // A workspace without tabs has nothing to show yet.

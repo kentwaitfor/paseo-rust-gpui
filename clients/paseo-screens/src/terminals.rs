@@ -175,7 +175,13 @@ pub(crate) fn copy_id(subject: &Subject, cx: &mut App) {
     let (id, what) = match subject {
         Subject::Agent(id) => (id, "Agent ID"),
         Subject::Terminal(id) => (id, "Terminal ID"),
+        // What it has in place of one is its path.
+        Subject::File(path) => (path, "Path"),
     };
-    cx.write_to_clipboard(ClipboardItem::new_string(id.clone()));
+    copy(id, what, cx);
+}
+
+pub(crate) fn copy(text: &str, what: &str, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
     toast::show(Toast::copied(Some(what)), cx);
 }
