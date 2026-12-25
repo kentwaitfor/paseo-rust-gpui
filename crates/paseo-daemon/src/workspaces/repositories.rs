@@ -65,9 +65,9 @@ impl Repositories {
 
     /// Reads the repository of these workspaces in one folder, and tells clients if it is not as
     /// before.
-    pub(super) async fn read(&self, folder: &str, workspaces: &[String]) -> Reading {
+    pub(super) async fn read(&self, folder: &str, workspaces: &[String], all: &Path) -> Reading {
         let turn = self.turns.fetch_add(1, Ordering::Relaxed);
-        let Ok(Some(state)) = git::report(folder).await else {
+        let Ok(Some(state)) = git::report(folder, all).await else {
             return Reading::Failed;
         };
         {
@@ -164,7 +164,7 @@ impl Directory {
     /// in one around the data folder.
     pub(super) async fn checkout(&self, path: &str) -> Checkout {
         match self.has_repository(path) {
-            true => git::checkout(path).await,
+            true => git::checkout(path, &self.worktrees).await,
             false => Checkout::None,
         }
     }
@@ -185,14 +185,14 @@ impl Directory {
         drop(known);
         match there.is_empty() {
             true => Reading::Same,
-            false => self.repositories.read(path, &there).await,
+            false => self.repositories.read(path, &there, &self.worktrees).await,
         }
     }
 
     /// The state of the repository around a folder. `None` if there is none.
     pub async fn repository(&self, path: &str) -> Result<Option<git::Report>, git::Unreadable> {
         match self.has_repository(path) {
-            true => git::report(path).await,
+            true => git::report(path, &self.worktrees).await,
             false => Ok(None),
         }
     }
