@@ -89,6 +89,25 @@ pub fn check_below(
     })
 }
 
+/// The modes of an open conversation, with what only its provider's catalog says about them.
+pub fn with_facts(modes: &[Mode], catalog: &[Mode]) -> Vec<Mode> {
+    let known = |id: &str, among: &[Mode]| among.iter().find(|mode| mode.id == id).cloned();
+    let more = |mode: &Mode| match known(&mode.id, catalog) {
+        None => mode.clone(),
+        Some(facts) => Mode {
+            icon: mode.icon.clone().or(facts.icon),
+            color_tier: mode.color_tier.clone().or(facts.color_tier),
+            permission_tier: mode.permission_tier.clone().or(facts.permission_tier),
+            unattended: mode.unattended || facts.unattended,
+            ..mode.clone()
+        },
+    };
+    let others = catalog
+        .iter()
+        .filter(|mode| known(&mode.id, modes).is_none());
+    modes.iter().map(more).chain(others.cloned()).collect()
+}
+
 /// The mode that an agent is in or wants, among those of its provider.
 #[derive(Debug, Clone, Copy)]
 pub struct InMode<'a> {
@@ -105,7 +124,7 @@ impl<'a> InMode<'a> {
         self.modes.iter().find(|mode| mode.id == id)
     }
 
-    fn is_unattended(&self) -> bool {
+    pub(super) fn is_unattended(&self) -> bool {
         let mode = self.mode.and_then(|mode| self.find(mode));
         self.asks_nobody || mode.is_some_and(|mode| mode.unattended)
     }
@@ -234,6 +253,31 @@ mod tests {
             check(json!({ "a": "", " Paseo.x": "", "paseo.parent-agent-id": "b" })).unwrap_err(),
             "Agent callers cannot write reserved Paseo labels:  Paseo.x, paseo.parent-agent-id"
         );
+    }
+
+    #[test]
+    fn the_catalog_knows_more_about_a_mode() {
+        let mode = |id: &str, tier: Option<&str>, unattended| Mode {
+            id: id.into(),
+            label: id.into(),
+            description: None,
+            icon: None,
+            color_tier: None,
+            permission_tier: tier.map(str::to_owned),
+            unattended,
+        };
+        let open = [mode("all", None, false), mode("own", Some("safe"), false)];
+        let catalog = [
+            mode("own", Some("moderate"), false),
+            mode("new", None, false),
+            mode("all", Some("dangerous"), true),
+        ];
+        let wanted = [
+            mode("all", Some("dangerous"), true),
+            mode("own", Some("safe"), false),
+            mode("new", None, false),
+        ];
+        assert_eq!(with_facts(&open, &catalog), wanted);
     }
 
     #[test]

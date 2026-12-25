@@ -229,6 +229,10 @@ impl Provider for Configured {
         self.provider.asks_nobody(options)
     }
 
+    fn silencer(&self) -> Option<&'static str> {
+        self.provider.silencer()
+    }
+
     fn takes_tool_servers(&self) -> bool {
         self.provider.takes_tool_servers()
     }

@@ -619,14 +619,19 @@ impl Agents {
         &self,
         id: &str,
         content: Content,
-        sender: Sender,
+        sender: impl Into<Option<Sender>>,
         message: &str,
     ) -> Result<(), AgentError> {
+        let sender = sender.into();
+        // The provider's name for a message of the user is found by its id.
+        let fingerprint = sender
+            .is_none()
+            .then(|| fingerprint(&content, None, When::Next));
         let message = Message {
             id: message.into(),
-            fingerprint: None,
+            fingerprint,
             content: Arc::new(content),
-            sender: Some(sender),
+            sender,
             answer: None,
         };
         self.find(id).await?.begin(message).await

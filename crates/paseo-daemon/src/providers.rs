@@ -278,6 +278,12 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// The option that makes [`Provider::asks_nobody`] true, if new agents can begin with it instead
+    /// of a mode.
+    fn silencer(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Whether an agent can have tool servers of its own.
     fn takes_tool_servers(&self) -> bool {
         false

@@ -10,7 +10,6 @@ use paseo_core::workspaces::{Checkout, Workspace};
 use serde_json::Value;
 
 use super::Daemon;
-use super::outbox::Outbox;
 use crate::adapters::uploads::Words;
 use crate::adapters::{files, git};
 use crate::agents::{Question, now};
@@ -26,10 +25,11 @@ const USUAL: [Hint; 4] = [
 /// Starts to look for a name once there is a workspace.
 pub type Namer = Box<dyn FnOnce(&Workspace) + Send + Sync>;
 
-/// `agent` is the one that the first message is for, with its settings.
+/// `looks_at` is the agent on the user's screen. `agent` is the one that the first message is for,
+/// with its settings.
 pub fn after(
     daemon: &Arc<Daemon>,
-    outbox: &Outbox,
+    looks_at: Option<String>,
     first: &Words,
     agent: Option<(&str, &Config)>,
 ) -> Namer {
@@ -43,7 +43,6 @@ pub fn after(
         model: config.model.clone(),
         thinking: config.thinking.clone(),
     });
-    let looks_at = outbox.presence().and_then(|presence| presence.agent);
     let daemon = Arc::clone(daemon);
     Box::new(move |workspace| {
         let (id, cwd) = (workspace.workspace_id.clone(), workspace.cwd.clone());

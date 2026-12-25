@@ -2,10 +2,16 @@
 
 use serde_json::{Map, Value};
 
+use super::creation::mistake;
+
+/// Finds a mistake in a field that the schema says nothing about.
+type Own = fn(&str, &mut String) -> Option<&'static str>;
+
 /// Fills in what the schema has a default for. Returns every mistake.
-pub fn check(schema: &Value, arguments: &mut Map<String, Value>) -> Result<(), String> {
+pub fn check(tool: &str, schema: &Value, arguments: &mut Map<String, Value>) -> Result<(), String> {
     let mut mistakes = vec![];
-    object(schema, arguments, "", &mut mistakes);
+    let own = (tool == "create_agent").then_some(mistake as Own);
+    object(schema, arguments, "", own, &mut mistakes);
     if mistakes.is_empty() {
         Ok(())
     } else {
@@ -13,7 +19,13 @@ pub fn check(schema: &Value, arguments: &mut Map<String, Value>) -> Result<(), S
     }
 }
 
-fn object(schema: &Value, given: &mut Map<String, Value>, path: &str, mistakes: &mut Vec<String>) {
+fn object(
+    schema: &Value,
+    given: &mut Map<String, Value>,
+    path: &str,
+    own: Option<Own>,
+    mistakes: &mut Vec<String>,
+) {
     let empty = Map::new();
     let known = schema["properties"].as_object().unwrap_or(&empty);
     let required = |name: &str| {
@@ -21,6 +33,12 @@ fn object(schema: &Value, given: &mut Map<String, Value>, path: &str, mistakes: 
         names.is_some_and(|names| names.iter().any(|other| other == name))
     };
     for (name, schema) in known {
+        if let (Some(own), Some(Value::String(text))) = (own, given.get_mut(name))
+            && let Some(mistake) = own(name, text)
+        {
+            mistakes.push(format!("{}: {mistake}", below(path, name)));
+            continue;
+        }
         match given.get_mut(name) {
             Some(value) => check_value(schema, value, &below(path, name), mistakes),
             None if !schema["default"].is_null() => {
@@ -131,7 +149,7 @@ fn check_value(schema: &Value, value: &mut Value, path: &str, mistakes: &mut Vec
                 size("number", "", number);
             }
         }
-        Value::Object(fields) => object(schema, fields, path, mistakes),
+        Value::Object(fields) => object(schema, fields, path, None, mistakes),
         Value::Array(items) => {
             for (index, item) in items.iter_mut().enumerate() {
                 check_value(&schema["items"], item, &format!("{path}.{index}"), mistakes);

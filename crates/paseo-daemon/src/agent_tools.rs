@@ -2,6 +2,7 @@
 //! its own, so nothing is kept between two of them.
 
 mod arguments;
+pub mod creation;
 mod rules;
 mod speech;
 
@@ -31,6 +32,22 @@ pub static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("agent_tools/tools.json")).unwrap_or_default()
 });
 
+/// Those that the user has in another form than agents do.
+static OF_THE_USER: LazyLock<Vec<Tool>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("agent_tools/tools-of-the-user.json")).unwrap_or_default()
+});
+
+/// The tools as one caller sees them.
+fn tools(for_agents: bool) -> impl Iterator<Item = &'static Tool> {
+    TOOLS.iter().map(move |tool| {
+        let mut others = OF_THE_USER.iter().filter(|_| !for_agents);
+        others.find(|other| other.name == tool.name).unwrap_or(tool)
+    })
+}
+
+/// What a caller passes to a tool.
+pub type Arguments = Map<String, Value>;
+
 /// What a tool found out, or what the agent did wrong.
 pub type Outcome = Result<Value, String>;
 
@@ -38,6 +55,9 @@ pub type Outcome = Result<Value, String>;
 pub trait Toolbox: Sync {
     /// The name of this daemon.
     fn server(&self) -> &str;
+
+    /// Whether the caller is an agent, and not the user.
+    fn is_for_an_agent(&self) -> bool;
 
     /// Whether the caller may see and use the tool.
     fn has(&self, tool: &str) -> bool;

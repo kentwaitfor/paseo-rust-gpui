@@ -667,6 +667,10 @@ pub fn tool_policy(policy: impl Serialize) -> Option<ToolPolicy> {
     Some(policy)
 }
 
+fn on_screen(outbox: &Outbox) -> Option<String> {
+    outbox.presence().and_then(|presence| presence.agent)
+}
+
 /// Names the workspace that is made for an agent, unless it has no first message.
 fn namer(daemon: &Arc<Daemon>, outbox: &Outbox, agent: &NewAgent) -> Option<Namer> {
     let Some(FirstMessage {
@@ -678,7 +682,7 @@ fn namer(daemon: &Arc<Daemon>, outbox: &Outbox, agent: &NewAgent) -> Option<Name
     };
     let plan = &agent.plan;
     let agent = Some((&*plan.provider, &plan.config));
-    Some(naming::after(daemon, outbox, words, agent))
+    Some(naming::after(daemon, on_screen(outbox), words, agent))
 }
 
 fn words(
@@ -769,7 +773,7 @@ pub async fn create_workspace(
         // The user's own title stays.
         (Some(_), ..) | (_, None, None) => None,
         (_, Some(agent), _) => namer(daemon, outbox, agent),
-        (_, None, Some(first)) => Some(naming::after(daemon, outbox, first, None)),
+        (_, None, Some(first)) => Some(naming::after(daemon, on_screen(outbox), first, None)),
     };
     let follow = request.subscribe == Some(true);
     let order = Order {

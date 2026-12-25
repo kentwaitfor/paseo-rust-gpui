@@ -1,7 +1,8 @@
 // From Paseo 0.22.4, packages/server/src/server/agent/mcp-token-auth.e2e.test.ts, mcp-parity.e2e.test.ts and
 // agent-mcp.e2e.test.ts.
 // The daemon is a program here, so a test sees an agent's secret where its provider gets it: in the first request to the
-// stand-in for Codex. Agents come from a client, because the Rust daemon has no `create_agent` tool yet.
+// stand-in for Codex. Agents come from a client here, and from an agent in
+// create-agent.e2e.test.ts.
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -9,81 +10,12 @@ import { afterEach, describe, expect, test } from "vitest";
 import { createDaemonTestContext, type DaemonTestContext } from "../../support/daemon-test-context.ts";
 import { TestDaemon, type TestDaemonOptions } from "../../support/daemon-program.ts";
 import { createMessageCollector } from "../../support/message-collector.ts";
+import { type Fields, INITIALIZE, owner, PATH, SECRET, Tools, url } from "../../support/agent-tools.ts";
 import { ownerRequest, readOwnerEndpointFromHome } from "../../support/owner-request.ts";
 
 // Of "shared-secret".
 const PASSWORD_HASH = "$2b$12$GMhF7pN4QnMlHOQXOqjd1OitKWPSmAO3FwB0PHzKtcZR/sAMryz76";
-const PATH = "/_internal/mcp/agents";
-const SECRET = /Bearer [\w-]{43}/;
 const ACP_ECHO = path.join(import.meta.dirname, "../../stand-ins/acp-echo-fixture.cjs");
-const INITIALIZE = {
-  protocolVersion: "2025-03-26",
-  capabilities: {},
-  clientInfo: { name: "agent-tools-test", version: "1.0.0" },
-};
-
-type Fields = Record<string, unknown>;
-interface ToolResult {
-  content: { type: string; text: string }[];
-  structuredContent?: Fields;
-  isError?: boolean;
-}
-
-/** One caller of the daemon's tools. */
-class Tools {
-  readonly #url: string;
-  readonly #init: RequestInit;
-
-  constructor(url: string, auth: string | RequestInit = {}) {
-    this.#url = url;
-    this.#init = typeof auth === "string" ? { headers: { authorization: `Bearer ${auth}` } } : auth;
-  }
-
-  ask(method = "initialize", params: Fields = INITIALIZE, init: RequestInit = {}): Promise<Response> {
-    return fetch(this.#url, {
-      method: "POST",
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      ...this.#init,
-      ...init,
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        ...(this.#init.headers as Record<string, string>),
-      },
-    });
-  }
-
-  async status(): Promise<number> {
-    const response = await this.ask();
-    await response.text();
-    return response.status;
-  }
-
-  async names(): Promise<string[]> {
-    const { tools } = await this.#result("tools/list", {});
-    return (tools as { name: string }[]).map(({ name }) => name);
-  }
-
-  async call(name: string, args: Fields = {}): Promise<ToolResult> {
-    return (await this.#result("tools/call", { name, arguments: args })) as unknown as ToolResult;
-  }
-
-  async use(name: string, args: Fields = {}): Promise<Fields> {
-    const result = await this.call(name, args);
-    expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
-    return result.structuredContent!;
-  }
-
-  async #result(method: string, params: Fields): Promise<Fields> {
-    const response = await this.ask(method, params);
-    expect(response.status).toBe(200);
-    const text = await response.text();
-    const data = text.split("\n").find((line) => line.startsWith("data: "));
-    const answer = JSON.parse(data?.slice("data: ".length) ?? text) as { result?: Fields; error?: unknown };
-    expect(answer.error).toBeUndefined();
-    return answer.result!;
-  }
-}
 
 describe("tools for agents", () => {
   const cleanups: (() => Promise<void>)[] = [];
@@ -102,12 +34,6 @@ describe("tools for agents", () => {
     const daemon = await TestDaemon.start(options);
     cleanups.push(() => daemon.close());
     return daemon;
-  }
-
-  const url = (daemon: TestDaemon) => `http://127.0.0.1:${daemon.port}${PATH}`;
-
-  async function owner(daemon: TestDaemon): Promise<Tools> {
-    return new Tools(url(daemon), ownerRequest(await readOwnerEndpointFromHome(daemon.paseoHome)));
   }
 
   /** The server that the provider got for the newest agent. */

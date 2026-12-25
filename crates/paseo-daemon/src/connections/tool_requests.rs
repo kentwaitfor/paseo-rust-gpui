@@ -19,7 +19,8 @@ use crate::agents::{AgentError, When, ambiguous};
 use crate::followers::Follow;
 
 /// The tools that work so far.
-const READY: [&str; 14] = [
+const READY: [&str; 15] = [
+    "create_agent",
     "send_agent_prompt",
     "subscribe_agent",
     "unsubscribe_agent",
@@ -130,6 +131,10 @@ impl Toolbox for Tools {
         &self.daemon.identity.server_id
     }
 
+    fn is_for_an_agent(&self) -> bool {
+        self.caller.is_some()
+    }
+
     fn has(&self, tool: &str) -> bool {
         let has = READY.contains(&tool) && self.rules.allow(tool);
         has && (self.caller.is_some() || !FOR_AGENTS.contains(&tool))
@@ -138,6 +143,7 @@ impl Toolbox for Tools {
     fn call<'a>(&'a self, tool: &'a str, arguments: Map<String, Value>) -> BoxFuture<'a, Outcome> {
         Box::pin(async move {
             match tool {
+                "create_agent" => self.create(arguments).await,
                 "send_agent_prompt" => self.send(read(arguments)?).await,
                 "subscribe_agent" => self.follow(read(arguments)?).await,
                 "unsubscribe_agent" => self.unfollow(read(arguments)?).await,
