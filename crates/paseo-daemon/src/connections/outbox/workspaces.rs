@@ -1,6 +1,6 @@
 //! News about projects and workspaces, for clients that follow them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use paseo_core::agents::Reach;
 use paseo_protocol::{
@@ -20,9 +20,8 @@ pub struct WantedWorkspaces {
     pub(super) subscription: String,
     filter: Filter,
     count: Option<String>,
-    /// The workspaces that the client has, so that it only hears of the end of those.
-    held: HashSet<String>,
-    /// What the client heard last, so that it hears only about changes.
+    /// The workspaces as the client has them, so that it hears only about changes, and only of the
+    /// end of those.
     told: HashMap<String, CreationSnapshotWorkspace>,
 }
 
@@ -37,7 +36,6 @@ pub struct Gone {
 
 impl WantedWorkspaces {
     pub(super) fn remove(&mut self, id: &str, gone: Gone, seq: i64) -> DaemonFrame {
-        self.held.remove(id);
         self.told.remove(id);
         let remove = WorkspaceUpdateMessagePayloadRemove {
             subscription_id: Some(self.subscription.clone()),
@@ -66,7 +64,7 @@ impl Outbox {
         subscription: String,
         filter: Filter,
         count: Option<String>,
-        held: HashSet<String>,
+        told: HashMap<String, CreationSnapshotWorkspace>,
     ) {
         let mut wanted = self.wanted();
         self.make_room(&mut wanted.workspaces);
@@ -74,8 +72,7 @@ impl Outbox {
             subscription,
             filter,
             count,
-            held,
-            told: HashMap::new(),
+            told,
         });
     }
 
@@ -86,7 +83,8 @@ impl Outbox {
         let Some(entry) = daemon.workspaces.find(id).await else {
             return vec![];
         };
-        let (described, seq) = daemon.lists.workspace(daemon, id).await;
+        let standings = &self.session.standings;
+        let (described, seq) = daemon.lists.workspace(daemon, id, standings).await;
         let mut messages = vec![];
         let Some(described) = described else {
             let empty = match entry.project {
@@ -104,7 +102,7 @@ impl Outbox {
                 project: None,
             };
             for wanted in &mut self.wanted().workspaces {
-                if wanted.held.contains(id) {
+                if wanted.told.contains_key(id) {
                     messages.push(wanted.remove(id, gone.clone(), seq));
                 }
             }
@@ -115,7 +113,6 @@ impl Outbox {
                 continue;
             }
             wanted.told.insert(id.to_owned(), described.clone());
-            wanted.held.insert(id.to_owned());
             let upsert = WorkspaceUpdateMessagePayloadUpsert {
                 subscription_id: Some(wanted.subscription.clone()),
                 kind: Default::default(),
@@ -144,7 +141,8 @@ impl Outbox {
             workspaces
         };
         for id in ids {
-            let (_, seq) = daemon.lists.workspace(daemon, id).await;
+            let standings = &self.session.standings;
+            let (_, seq) = daemon.lists.workspace(daemon, id, standings).await;
             let gone = Gone {
                 empty: None,
                 project: Some(project.into()),

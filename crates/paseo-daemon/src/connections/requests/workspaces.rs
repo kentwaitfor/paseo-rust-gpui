@@ -34,7 +34,7 @@ pub async fn answer(
             return Ok(unless_missing(text, created));
         }
         Request::FetchWorkspaceRequest(request) => {
-            workspace_requests::fetch(daemon, *request).await
+            workspace_requests::fetch(daemon, *request, outbox).await
         }
         Request::ArchiveWorkspaceRequest(request) => {
             workspace_requests::archive(daemon, *request, outbox).await
@@ -120,6 +120,8 @@ pub async fn fetch_workspaces(
     let wanted = wanted(daemon, &request, outbox);
     let window = agent_requests::window(request.page.map(|page| (page.limit, page.cursor)));
     let agents = daemon.agents.all(true).await;
+    let standings = &outbox.session.standings;
+    standings.keep_only(&daemon.workspaces.active().await);
     let mut places = HashMap::new();
     let mut rows = vec![];
     for entry in daemon.workspaces.list(&wanted).await {
@@ -128,7 +130,7 @@ pub async fn fetch_workspaces(
         };
         let id = entry.workspace.workspace_id.clone();
         places.insert(id, entry.workspace.clone());
-        let row = describe::listed(entry, &agents);
+        let row = describe::listed(entry, &agents, standings);
         rows.push((Rank::of_workspace(&row, closeness), row));
     }
     let sort = request.sort.unwrap_or_default();
