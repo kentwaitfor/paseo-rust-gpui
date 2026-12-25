@@ -19,6 +19,7 @@ pub mod moving;
 pub mod paste;
 pub mod screen;
 pub mod scrolling;
+pub mod search;
 pub mod selection;
 pub mod session;
 pub mod shared;

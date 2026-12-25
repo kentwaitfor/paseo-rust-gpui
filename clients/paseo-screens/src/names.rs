@@ -26,6 +26,8 @@ pub const TERMINAL_MENU: Name = Name::new("terminal-menu");
 pub const TERMINAL_COPY: Name = Name::new("terminal-menu-copy");
 pub const TERMINAL_PASTE: Name = Name::new("terminal-menu-paste");
 pub const TERMINAL_SELECT_ALL: Name = Name::new("terminal-menu-select-all");
+/// Not in Paseo, and neither are those of its parts.
+pub const TERMINAL_FIND: Name = Name::new("terminal-find");
 /// Not in Paseo either.
 pub const TERMINAL_PROBLEM: Name = Name::new("terminal-stream-error");
 

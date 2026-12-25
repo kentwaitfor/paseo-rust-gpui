@@ -16,7 +16,7 @@ use paseo_workspaces::{Subject, WorkspaceKey};
 
 use crate::names;
 use crate::screens::Screens;
-use crate::terminal::default_colors;
+use crate::terminal::{TerminalPane, default_colors};
 
 actions!(
     workspace,
@@ -108,16 +108,22 @@ impl Screens {
         hear::<ReopenTab>(Self::reopen_last, window, cx);
         let (window, screens) = (window.window_handle(), cx.weak_entity());
         App::on_action(cx, move |_: &Find, cx| {
-            let chat = screens.read_with(cx, |screens, _| screens.shown_chat());
-            let Some(chat) = chat.ok().flatten().filter(|_| !overlay::is_open(cx)) else {
+            let shown =
+                |screens: &Screens, _: &App| (screens.shown_chat(), screens.shown_terminal());
+            let (chat, pane) = screens.read_with(cx, shown).unwrap_or_default();
+            if overlay::is_open(cx) || chat.is_none() && pane.is_none() {
                 // Something else may have a use for the key.
                 cx.propagate();
                 return;
-            };
+            }
             // The window is busy with the key.
             cx.defer(move |cx| {
                 let _ = window.update(cx, |_, window, cx| {
-                    chat.update(cx, |chat, cx| chat.find(window, cx));
+                    if let Some(chat) = chat {
+                        chat.update(cx, |chat, cx| chat.find(window, cx));
+                    } else if let Some(pane) = pane {
+                        pane.update(cx, |pane, cx| pane.open_search(window, cx));
+                    }
                 });
             });
         });
@@ -129,6 +135,13 @@ impl Screens {
             None => self.chats.get(&self.shown_agent()?),
         };
         chat.cloned()
+    }
+
+    fn shown_terminal(&self) -> Option<Entity<TerminalPane>> {
+        match self.shown_tab()? {
+            Subject::Terminal(id) => self.terminals.get(id).cloned(),
+            _ => None,
+        }
     }
 
     /// Where terminals of the open workspace start, if the daemon said so.

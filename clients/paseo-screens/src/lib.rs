@@ -36,6 +36,7 @@ mod references;
 mod removing;
 mod rewind;
 mod screens;
+mod search;
 mod selecting;
 mod sending;
 mod sidebar_order;

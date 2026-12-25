@@ -15,6 +15,7 @@ use crate::moving;
 use crate::paste;
 use crate::screen::{Cell, Cursor, Screen};
 use crate::scrolling::{self, Extent, Reveal, Scroll, Slider};
+use crate::search::{Found, Mark, Search, Way, Zone};
 use crate::selection::{Begin, Point, Selection};
 use crate::size::Size;
 
@@ -26,13 +27,16 @@ pub struct Terminal<E> {
     tracker: ModeTracker,
     scroll: Scroll,
     /// The first row that was in view before a program took the full screen.
-    normal_row: usize,
+    /// `None` if it was the last one possible.
+    normal_row: Option<usize>,
     scrollbar: Reveal,
     selection: Selection,
     pressed: Option<Pressed>,
     wheel: Wheel,
     reporter: Reporter,
     link: LinkUnderMouse,
+    search: Search,
+    bar: Bar,
     /// When the selection scrolls again, while the button is down.
     scrolls_at: Duration,
     blinking: Blinking,
@@ -41,6 +45,19 @@ pub struct Terminal<E> {
     has_cursor: bool,
     /// Nothing in the output is to be answered now.
     replays: bool,
+}
+
+/// The bar in which the person says what to look for. It lies over a corner of the terminal.
+#[derive(Debug, Default)]
+struct Bar {
+    /// In points.
+    height: f64,
+    /// Where it begins, from the left.
+    left: f64,
+    /// The row at the top of the view when it was put where it is.
+    row: usize,
+    /// At the bottom, because it would cover what was found.
+    is_low: bool,
 }
 
 /// What the button does that is down.
@@ -104,13 +121,15 @@ impl<E: Engine> Terminal<E> {
             cell,
             tracker: ModeTracker::default(),
             scroll: Scroll::default(),
-            normal_row: 0,
+            normal_row: None,
             scrollbar: Reveal::default(),
             selection: Selection::default(),
             pressed: None,
             wheel: Wheel::default(),
             reporter: Reporter::default(),
             link: LinkUnderMouse::default(),
+            search: Search::default(),
+            bar: Bar::default(),
             scrolls_at: Duration::ZERO,
             blinking: Blinking::default(),
             focused: false,
@@ -129,6 +148,8 @@ impl<E: Engine> Terminal<E> {
         let (modes, cursor) = (self.engine.modes(), self.engine.cursor());
         let (history, forgotten) = (self.engine.history(), self.engine.forgotten());
         let resets = self.engine.resets();
+        // Also at the end, a person who searches looks at these rows.
+        let looks_at = (self.search.found().total > 0).then(|| self.scroll.row());
         self.tracker.feed(output);
         self.engine.write(output);
         let after = self.engine.modes();
@@ -142,23 +163,37 @@ impl<E: Engine> Terminal<E> {
         if was_reset {
             self.selection.clear();
             self.scroll = Scroll::default();
-            self.normal_row = 0;
+            self.normal_row = None;
         } else if after.full_screen != modes.full_screen {
             let row = if after.full_screen {
-                self.normal_row = self.scroll.row();
+                self.normal_row = Some(self.scroll.row()).filter(|row| *row < history);
                 self.engine.history()
             } else {
-                self.normal_row
+                let last = self.engine.history();
+                self.normal_row.map_or(last, |row| row.min(last))
             };
             self.scroll.show_row(row, self.extent());
         }
-        if history > 0 && self.engine.history() == 0 && !after.full_screen {
+        // The history was erased, and not pushed out by a lot of output.
+        let is_erased = history > 0 && forgotten >= history && !self.engine.is_full();
+        if (is_erased || history > 0 && self.engine.history() == 0) && !after.full_screen {
             self.scroll.let_go();
         }
         let scrolled = was_reset || forgotten > 0 || self.engine.history() != history;
         if scrolled && self.scroll.follow(history, forgotten, self.extent()) {
             self.scrollbar.scrolled(now);
         }
+        let is_same_screen = !was_reset && after.full_screen == modes.full_screen;
+        if let Some(row) = looks_at.and_then(|row| row.checked_sub(forgotten))
+            && is_same_screen
+        {
+            let rows = row as isize - self.scroll.row() as isize;
+            self.scroll.by_rows(rows, self.extent());
+        }
+        if was_reset {
+            self.search.unmark();
+        }
+        self.search.changed(forgotten, now);
         let moved = self.engine.cursor();
         if self.focused && moved.blinks != cursor.blinks {
             self.blinking.start(now);
@@ -174,8 +209,10 @@ impl<E: Engine> Terminal<E> {
         self.wheel = Wheel::default();
         self.reporter = Reporter::default();
         self.scroll = Scroll::default();
-        self.normal_row = 0;
+        self.normal_row = None;
         self.engine.write(b"\x1bc");
+        self.search.unmark();
+        self.search.changed(0, now);
         self.scroll.follow(0, 0, self.extent());
         self.blinking.show(now);
     }
@@ -215,7 +252,14 @@ impl<E: Engine> Terminal<E> {
             self.engine.resize(step);
             let forgotten = self.engine.forgotten().saturating_sub(forgotten) as usize;
             self.selection.forget(forgotten);
+            self.search.changed(forgotten, now);
             self.scroll.resized(before, forgotten, self.extent());
+        }
+        if self.engine.modes().full_screen {
+            // What was there before gets the same rows more or less above the screen.
+            let more = earlier.rows() as isize - size.rows() as isize;
+            let normal = self.normal_row.map(|row| row.saturating_add_signed(more));
+            self.normal_row = normal;
         }
         // It comes back when the mouse moves.
         self.link.link = None;
@@ -320,13 +364,19 @@ impl<E: Engine> Terminal<E> {
         let blink = self.blinking.wake_at(now).filter(|_| blinks);
         let scrolls = self.selection.scrolls();
         let scroll = scrolls.map(|_| self.scrolls_at);
-        let times = [blink, scroll, self.scrollbar.wake_at()];
-        times.into_iter().flatten().min()
+        let others = [self.scrollbar.wake_at(), self.search.wake_at()];
+        let times = [blink, scroll].into_iter().chain(others);
+        times.flatten().min()
     }
 
     /// Lets the time do its work.
     pub fn tick(&mut self, now: Duration) {
         self.scrollbar.tick(now);
+        if self.search.wake_at().is_some_and(|at| at <= now) {
+            let selected = self.selected();
+            let chosen = self.search.refresh(&self.engine, selected);
+            self.choose(chosen);
+        }
         if now < self.scrolls_at {
             return;
         }
@@ -409,10 +459,14 @@ impl<E: Engine> Terminal<E> {
         paste::encode(text, self.input_modes())
     }
 
-    fn turn_page(&mut self, rows: isize, now: Duration) -> Wish {
+    pub fn scroll_by(&mut self, rows: isize, now: Duration) {
         if self.scroll.by_rows(rows, self.extent()) {
             self.scrollbar.scrolled(now);
         }
+    }
+
+    fn turn_page(&mut self, rows: isize, now: Duration) -> Wish {
+        self.scroll_by(rows, now);
         Wish::Nothing
     }
 
@@ -436,8 +490,103 @@ impl<E: Engine> Terminal<E> {
         !self.selection.is_empty(&self.engine)
     }
 
+    /// Where the selection begins and ends.
+    pub fn selected(&self) -> Option<(Point, Point)> {
+        self.selection.place(&self.engine)
+    }
+
+    /// So many cells from this place on.
+    pub fn select(&mut self, row: usize, column: usize, cells: usize) {
+        self.selection.select(Point { row, column }, cells);
+    }
+
     pub fn selected_text(&self) -> String {
         self.selection.text(&self.engine)
+    }
+
+    // Search
+
+    /// Selects the next match, and scrolls to it. An empty text ends the search.
+    pub fn search(&mut self, text: &str, way: Way, now: Duration) {
+        let selected = self.selected();
+        let chosen = self.search.find(&self.engine, text, way, selected);
+        self.choose(chosen);
+        let (first, rows) = (self.scroll.row(), self.engine.size().rows() as usize);
+        if let Some((place, _)) = chosen
+            && !(first..first + rows).contains(&place.row)
+        {
+            let by = place.row as isize - first as isize - (rows / 2) as isize;
+            self.scroll_by(by, now);
+            self.place_bar();
+        }
+    }
+
+    fn choose(&mut self, chosen: Option<(Point, usize)>) {
+        self.selection.clear();
+        if let Some((place, cells)) = chosen {
+            self.selection.select(place, cells);
+        }
+        self.place_bar();
+    }
+
+    /// What was found last stays selected.
+    pub fn stop_search(&mut self) {
+        self.search.stop();
+        self.place_bar();
+    }
+
+    pub fn found(&self) -> Found {
+        self.search.found()
+    }
+
+    /// What was found and is in view.
+    pub fn marks(&self) -> Vec<Mark> {
+        let first = self.scroll.row();
+        let view = first..first + self.engine.size().rows() as usize;
+        self.search.marks(&self.engine, view)
+    }
+
+    /// `height` is that of all rows in pixels, of which a point has `scale`.
+    pub fn zones(&self, height: u32, scale: f32) -> Vec<Zone> {
+        self.search.zones(&self.engine, height, scale)
+    }
+
+    /// How high the bar is, and where it begins from the left, in points.
+    pub fn set_bar(&mut self, height: f64, left: f64) {
+        (self.bar.height, self.bar.left) = (height, left);
+        self.place_bar();
+    }
+
+    /// Whether the bar has to be at the bottom, where it does not cover what is selected.
+    pub fn has_low_bar(&self) -> bool {
+        self.bar.is_low
+    }
+
+    /// To be called after everything that can change what is in view.
+    pub fn check_bar(&mut self) {
+        if self.search.is_on() && self.bar.row != self.scroll.row() {
+            self.place_bar();
+        }
+    }
+
+    fn place_bar(&mut self) {
+        self.bar.row = self.scroll.row();
+        self.bar.is_low = self.search.is_on() && self.is_selected_under_bar();
+    }
+
+    fn is_selected_under_bar(&self) -> bool {
+        let Some((start, end)) = self.selected() else {
+            return false;
+        };
+        let (width, height) = self.cell;
+        let top_of = |row: usize| (row as f64 - self.scroll.row() as f64) * height;
+        let right = match start.row == end.row {
+            true => end.column,
+            false => self.engine.size().columns() as usize,
+        };
+        top_of(start.row) < self.bar.height
+            && top_of(end.row + 1) > 0.
+            && right as f64 * width > self.bar.left
     }
 
     // Links

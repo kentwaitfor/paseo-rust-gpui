@@ -57,6 +57,10 @@ impl Engine for Lines {
         self.rows.len().saturating_sub(self.size.rows() as usize)
     }
 
+    fn is_full(&self) -> bool {
+        false
+    }
+
     fn forgotten(&self) -> u64 {
         0
     }

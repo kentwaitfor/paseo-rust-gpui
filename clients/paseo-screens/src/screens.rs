@@ -114,7 +114,7 @@ pub struct Screens {
     /// Keeps the list of the open one up to date.
     listed: Option<(terminals::Place, Task<()>)>,
     /// By their ids, those that are to see or were not long ago.
-    terminals: BTreeMap<String, Entity<TerminalPane>>,
+    pub(crate) terminals: BTreeMap<String, Entity<TerminalPane>>,
     /// Those that the user wants and that are not there yet.
     pub(crate) making: BTreeMap<WorkspaceKey, Making>,
     /// The tabs whose question is open.

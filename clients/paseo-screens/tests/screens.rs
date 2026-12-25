@@ -43,6 +43,7 @@ use paseo_screens::{
 use paseo_terminal::session::Abilities;
 use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
+use paseo_ui::find_bar::Names;
 use paseo_ui::names::{self as shell, Name};
 use paseo_ui::question::{NO, YES};
 use paseo_ui::shell::Shell;
@@ -1393,6 +1394,8 @@ const SURFACE: Name = Name::new("terminal-surface");
 fn with_terminal() -> App {
     let mut app = with_terminals(&["t"]);
     app.show("t", granted("t"));
+    // The card beside the workspace would take Escape.
+    app.look_away();
     app.asked.take();
     app
 }
@@ -1497,6 +1500,91 @@ fn the_tabs_are_there_again_after_a_restart() {
     assert!(app.is_there(&terminal("t")));
     assert!(!app.is_there(&terminal("u")));
     assert_eq!(app.attached(), ["t"]);
+}
+
+const FIND: &str = if cfg!(target_os = "macos") {
+    "cmd-f"
+} else {
+    "ctrl-f"
+};
+
+fn found(app: &mut App) -> String {
+    let status = Names::found(&names::TERMINAL_FIND);
+    app.driver
+        .heard(&status)
+        .and_then(|heard| heard.value)
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_terminal_can_be_searched() {
+    let mut app = with_terminal();
+    let field = Names::field(&names::TERMINAL_FIND);
+    let output = b"\x01\x07One\r\nnone\r\nstone\r\n";
+    app.show("t", FromTerminal::Frame(output.as_slice().into()));
+    // The keys work also while nothing has the focus.
+    app.driver.update(|window, cx| window.blur(cx));
+    app.driver.press(FIND);
+    assert!(app.driver.has_focus(&field));
+    app.driver.type_text("one");
+    assert_eq!(found(&mut app), "3 of 3");
+    app.driver.press("enter");
+    assert_eq!(found(&mut app), "1 of 3");
+    app.driver.press("shift-enter shift-enter");
+    assert_eq!(found(&mut app), "2 of 3");
+    app.driver.type_text("x");
+    assert_eq!(found(&mut app), "No matches");
+    assert_eq!(app.asked.take(), [""; 0]);
+
+    app.driver.press("backspace escape");
+    assert!(!app.is_there(&names::TERMINAL_FIND));
+    app.driver.type_text("a");
+    assert_eq!(app.asked.take(), ["type t a"]);
+
+    // The text is still there, and is searched again.
+    app.driver.press(FIND);
+    assert_eq!(found(&mut app), "3 of 3");
+    app.show(
+        "t",
+        FromTerminal::Frame(b"\x01\x07one more".as_slice().into()),
+    );
+    assert_eq!(found(&mut app), "3 of 3");
+    app.driver.wait(Duration::from_millis(250));
+    assert_eq!(found(&mut app), "3 of 4");
+}
+
+#[test]
+fn a_terminal_is_not_searched_below_something_else() {
+    let mut app = with_terminal();
+    let own = Subject::Terminal("t".into());
+    app.driver.right_click(&terminal("t"));
+    app.driver.press(FIND);
+    app.driver.click(&list::tab_menu_item(&own, "rename"));
+    app.driver.wait(Duration::from_millis(50));
+    app.driver.press(FIND);
+    assert!(!app.is_there(&names::TERMINAL_FIND));
+
+    app.driver.press("escape");
+    app.driver.wait(Duration::from_secs(1));
+    app.driver.press(FIND);
+    assert!(app.is_there(&names::TERMINAL_FIND));
+}
+
+#[test]
+fn the_bar_does_not_cover_what_it_found() {
+    let mut app = with_terminal();
+    let mut output = b"\x01\x07left\r\n".to_vec();
+    output.resize(output.len() + 70, b' ');
+    output.extend(b"\x1b[1;999H\x1b[4Dright");
+    app.show("t", FromTerminal::Frame(output.into()));
+    app.driver.press(FIND);
+    app.driver.type_text("left");
+    let top = app.driver.find(&names::TERMINAL_FIND).unwrap().top();
+    app.driver.press("backspace backspace backspace backspace");
+    app.driver.type_text("right");
+    assert_eq!(found(&mut app), "1 of 1");
+    let low = app.driver.find(&names::TERMINAL_FIND).unwrap().top();
+    assert!(low > top + px(300.), "{top} {low}");
 }
 
 #[test]

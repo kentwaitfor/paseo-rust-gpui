@@ -5,11 +5,11 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ClipboardEntry, ClipboardItem, ContentMask, Context, CursorStyle, DispatchPhase,
-    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Hitbox,
-    HitboxBehavior, Image, KeyDownEvent, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ScrollEvent, Subscription, Task, TextRun, UTF16Selection, Window,
-    canvas, div, fill, point, px, size,
+    App, BorderStyle, Bounds, ClipboardEntry, ClipboardItem, ContentMask, Context, CursorStyle,
+    DispatchPhase, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
+    Focusable, Hitbox, HitboxBehavior, Image, KeyDownEvent, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Subscription, Task, TextRun,
+    UTF16Selection, Window, canvas, div, fill, outline, point, px, size,
 };
 use paseo_terminal::colors::Palette;
 use paseo_terminal::drawing::{self, CellSize, Frame, Ink};
@@ -17,6 +17,7 @@ use paseo_terminal::engine::Engine;
 use paseo_terminal::keyboard::{Held, Key, Modifiers, Press};
 use paseo_terminal::mouse::{Button, Tracking};
 use paseo_terminal::scrolling::Slider;
+use paseo_terminal::search::Way;
 use paseo_terminal::size::{Resize, Settling, Size};
 use paseo_terminal::terminal::{Mouse, Terminal, Wish};
 
@@ -206,6 +207,26 @@ impl<E: Engine + 'static> TerminalView<E> {
         self.changed(cx);
     }
 
+    /// Selects the next match. An empty text ends the search.
+    pub fn search(&mut self, text: &str, way: Way, cx: &mut Context<Self>) {
+        let now = self.now(cx);
+        self.terminal.search(text, way, now);
+        self.changed(cx);
+    }
+
+    /// What was found last stays selected.
+    pub fn stop_search(&mut self, cx: &mut Context<Self>) {
+        self.terminal.stop_search();
+        self.changed(cx);
+    }
+
+    /// How large the bar for searching is, which lies over a corner at the right.
+    pub fn set_bar(&mut self, size: gpui::Size<Pixels>, cx: &mut Context<Self>) {
+        let left = self.width - f64::from(size.width);
+        self.terminal.set_bar(size.height.into(), left);
+        self.changed(cx);
+    }
+
     /// From the clipboard.
     pub fn paste(&mut self, cx: &mut Context<Self>) {
         if let Some(item) = cx.read_from_clipboard() {
@@ -245,6 +266,7 @@ impl<E: Engine + 'static> TerminalView<E> {
     /// To be called after everything that can change the picture.
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.terminal.check_link();
+        self.terminal.check_bar();
         self.set_alarm(cx);
         cx.notify();
     }
@@ -580,8 +602,51 @@ impl<E: Engine + 'static> TerminalView<E> {
             shapes: &self.shapes,
         };
         painter.paint(frame, window, cx);
+        self.paint_marks(&cell, origin, bounds.right(), window);
         self.paint_slider(bounds, origin, now, window);
         self.paint_marked(&cell, origin, window, cx);
+    }
+
+    /// What the search found, and at the right where it is in all of the text.
+    fn paint_marks(
+        &self,
+        cell: &CellSize,
+        origin: Point<Pixels>,
+        right: Pixels,
+        window: &mut Window,
+    ) {
+        const LINE: Pixels = px(1.);
+        let ink = |chosen| {
+            let [yellow, blue] = [3, 4].map(|number| self.palette.numbered(number));
+            color(Ink {
+                color: if chosen { blue } else { yellow },
+                alpha: 1.,
+            })
+        };
+        let (width, height) = cell.in_points();
+        for mark in self.terminal.marks() {
+            let columns = mark.columns;
+            let left = px(columns.start as f32 * width);
+            let place = Bounds {
+                origin: origin + point(left, px(mark.row as f32 * height)),
+                size: size(px((columns.len() as f32 * width).round()), px(height)),
+            };
+            // The line is around it.
+            let around = place.dilate(LINE);
+            window.paint_quad(outline(around, ink(mark.chosen), BorderStyle::Solid));
+        }
+        // In the middle third of the scrollbar, whose first pixel is a border.
+        let pixels = (Slider::WIDTH as f32 * cell.scale).round() - 1.;
+        let (before, middle) = ((pixels / 3.).floor(), (pixels / 3.).ceil());
+        let left = right - px(Slider::WIDTH as f32) + px((1. + before) / cell.scale);
+        let rows = cell.height * self.terminal.engine().size().rows();
+        for zone in self.terminal.zones(rows, cell.scale) {
+            let area = Bounds {
+                origin: point(left, origin.y + px(zone.top as f32 / cell.scale)),
+                size: size(px(middle), px(zone.height as f32)).map(|side| side / cell.scale),
+            };
+            window.paint_quad(fill(area, ink(zone.chosen)));
+        }
     }
 
     fn paint_slider(
