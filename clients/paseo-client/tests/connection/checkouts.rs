@@ -14,7 +14,7 @@ use paseo_client::frames::Frame;
 use paseo_client::questions::Failure;
 use paseo_protocol::Number;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::support::{Pong, Requests, Rig, ms, settings};
 
@@ -77,6 +77,7 @@ enum Watched {
     Status,
     PullRequest,
     Commits,
+    Activity,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -173,6 +174,7 @@ impl App {
                     Watched::Status => Part::Status,
                     Watched::PullRequest => Part::PullRequest,
                     Watched::Commits => Part::Commits,
+                    Watched::Activity => Part::Activity,
                 };
                 rig.does_with_checkouts(|checkouts, connection, now| {
                     checkouts.watch(now, connection, &folder, part);
@@ -254,6 +256,12 @@ impl App {
             let all: Vec<_> = std::iter::once(base).chain(commits).collect();
             all.join(" ")
         });
+        let activity = known(&shown.activity, |own| {
+            let pull = shown.pull_request.value.as_deref();
+            let pull = pull.and_then(|status| status.pull_request.as_ref());
+            let of = number(pull.and_then(|pull| pull.number.as_ref()));
+            format!("{of}: {}", own.items.len())
+        });
         let actions = ACTIONS.iter().filter_map(|(name, kind)| {
             let progress = match shown.progress(*kind) {
                 Progress::Idle => return None,
@@ -263,7 +271,7 @@ impl App {
             Some(format!("{name} {progress}"))
         });
         let actions = actions.collect::<Vec<_>>().join(" ");
-        [status, pull_request, commits, actions].join(" | ")
+        [status, pull_request, commits, activity, actions].join(" | ")
     }
 }
 
@@ -369,4 +377,52 @@ fn compare(stories: &str) {
         }
     }
     assert_eq!(failures, 0, "stories went another way\n{failed}");
+}
+
+/// The original keeps this in the screen, which the stories do not look at.
+#[test]
+fn the_activity_of_the_last_pull_request_stays_until_the_next_one_came() {
+    let mut rig = Rig::connected();
+    let answer = |rig: &mut Rig, kind: &str, mut payload: Value| {
+        let asked = rig.sent.iter().map(|(_, sent)| &sent["message"]);
+        let mut asked = asked.filter(|asked| asked["type"] == format!("{kind}_request"));
+        payload["requestId"] = asked.next_back().unwrap()["requestId"].clone();
+        payload["cwd"] = "/repo".into();
+        let message = json!({ "type": format!("{kind}_response"), "payload": payload });
+        rig.say(0, &message);
+    };
+    let pull = |number: u32| {
+        let status = json!({
+            "number": number, "url": "", "title": "x", "state": "open", "baseRefName": "main",
+            "headRefName": "x", "isMerged": false, "repoOwner": "somebody", "repoName": "something",
+        });
+        json!({ "status": status, "githubFeaturesEnabled": true, "error": null })
+    };
+    let shown = |rig: &Rig| {
+        let shown = Arc::clone(rig.checkouts.shown().get("/repo").unwrap());
+        let activity = shown.activity_to_show().cloned();
+        activity.map(|activity| activity.items.len())
+    };
+    let items = |count: usize| {
+        let item = |id| json!({ "kind": "comment", "id": format!("{id}"), "author": "x", "body": "x", "createdAt": 1, "url": "" });
+        let items: Vec<_> = (0..count).map(item).collect();
+        json!({ "prNumber": 1, "items": items, "truncated": false, "error": null })
+    };
+
+    rig.does_with_checkouts(|all, connection, now| {
+        all.watch(now, connection, "/repo", Part::Activity);
+    });
+    answer(&mut rig, "checkout_pr_status", pull(1));
+    assert_eq!(shown(&rig), None);
+    answer(&mut rig, "pull_request_timeline", items(2));
+    assert_eq!(shown(&rig), Some(2));
+
+    rig.does_with_checkouts(|all, connection, now| all.renew(now, connection, "/repo", || {}));
+    answer(&mut rig, "checkout_pr_status", pull(2));
+    assert_eq!(shown(&rig), Some(2));
+    answer(&mut rig, "pull_request_timeline", items(1));
+    assert_eq!(shown(&rig), Some(1));
+
+    rig.does_with_checkouts(|all, _, now| all.unwatch(now, "/repo", Part::Activity));
+    assert_eq!(shown(&rig), None);
 }

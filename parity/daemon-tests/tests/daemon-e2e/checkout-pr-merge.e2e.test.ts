@@ -1,7 +1,8 @@
 // From Paseo 0.22.4, packages/server/src/server/daemon-e2e/checkout-pr-merge.e2e.test.ts. Only the setup was changed: the
 // daemon is a program here, and the repository on GitHub is a folder that a stand-in for `gh` knows of. What the test
 // asked GitHub about the merge is what the stand-in was told to do. Paseo runs this test only with an account on GitHub, and
-// its last lines are older than Paseo 0.22.4, which also deletes the worktree when it is archived.
+// its last lines are older than Paseo 0.22.4, which also deletes the worktree when it is archived. Issue 393
+// lists the changed lines.
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { execSync } from "child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "fs";

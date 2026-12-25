@@ -20,7 +20,7 @@ use crate::shortcut::Keyboard;
 
 actions!(content, [Copy]);
 
-const CONTEXT: &str = "Content";
+pub(super) const CONTEXT: &str = "Content";
 
 pub(crate) fn init(keyboard: Keyboard, cx: &mut App) {
     let copy = match keyboard {
