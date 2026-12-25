@@ -1,0 +1,162 @@
+//! Draws the panel as `compare/changes-pictures.ts` shows it in the original, with the changes that
+//! it found, without opening a window.
+//!
+//!   cargo run -p paseo-changes-view --example changes-pictures -- <folder> [part of a name]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use std::{env, fs};
+
+use gpui::prelude::*;
+use gpui::{Context, Entity, Pixels, Point, Window, div, point, px, size};
+use paseo_changes::{Checkout, Diff, Git, Tree, file};
+use paseo_changes_view::{Layout, Panel, Preferences, Shows, Status, Told};
+use paseo_protocol::CheckoutDiffGetResponsePayloadFilesItem;
+use paseo_ui::content::Choices;
+use paseo_ui::driver::{Step, picture_after};
+use paseo_ui::file_menu::{FileAction, Offers};
+use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
+
+const UI: &str = "Liberation Sans";
+
+/// The panel where the original has it: in a sidebar, below the bar of the repository.
+struct Page(Entity<Panel>);
+
+impl Render for Page {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = div().absolute().left(px(880.)).top(px(72.));
+        let panel = panel.w(px(320.)).h(px(695.)).child(self.0.clone());
+        let panel = panel.bg(cx.theme().colors.surface_sidebar);
+        div()
+            .size_full()
+            .bg(cx.theme().colors.surface0)
+            .font_family(UI)
+            .child(panel)
+    }
+}
+
+struct Case {
+    name: &'static str,
+    shows: Shows,
+    layout: Layout,
+    steps: Vec<Step>,
+}
+
+fn cases() -> Vec<Case> {
+    let at = |x, y| point(px(x), px(y));
+    let case = |name, shows, steps| Case {
+        name,
+        shows,
+        layout: Layout::default(),
+        steps,
+    };
+    let click = |place: Point<Pixels>| vec![Step::Click(place, 1)];
+    let menu = |place| vec![Step::RightClick(place)];
+    let mode = at(931., 89.5);
+    let options = at(1185., 89.5);
+    let shows_tree = Layout {
+        shows_tree: true,
+        ..Layout::default()
+    };
+    let both = Case {
+        layout: shows_tree,
+        ..case("both", Shows::Both, vec![])
+    };
+    vec![
+        case("tree", Shows::Tree, vec![]),
+        case("hover", Shows::Tree, vec![Step::MoveTo(at(1040., 220.))]),
+        case("closed", Shows::Tree, click(at(1040., 156.))),
+        case("file", Shows::Tree, menu(at(1040., 220.))),
+        case("folder", Shows::Tree, menu(at(1040., 156.))),
+        case("modes", Shows::Tree, click(mode)),
+        case("options", Shows::Tree, click(options)),
+        case("inline", Shows::Both, vec![]),
+        case("inline-options", Shows::Both, click(options)),
+        case("text-menu", Shows::Both, menu(at(980., 168.))),
+        both,
+    ]
+}
+
+fn told(files: &[CheckoutDiffGetResponsePayloadFilesItem]) -> Told {
+    let git = Git {
+        branch: Some("feature".into()),
+        base: Some("main".into()),
+        is_dirty: true,
+        ahead: 1,
+        ..Git::default()
+    };
+    let files: Vec<_> = files.iter().map(|wire| Arc::new(file(wire))).collect();
+    let order = Tree::new(files.iter().map(|file| &**file)).order();
+    Told {
+        status: Status::Known(Checkout {
+            git: Some(git),
+            error: None,
+        }),
+        diff: Diff::Files {
+            files: order.into_iter().map(|at| files[at].clone()).collect(),
+            is_too_large: false,
+        },
+        refreshes: Some(false),
+    }
+}
+
+fn main() {
+    let mut arguments = env::args().skip(1);
+    let folder: PathBuf = arguments.next().expect("a folder").into();
+    let only = arguments.next().unwrap_or_default();
+    let changed = fs::read_to_string(folder.join("changed.json")).expect("the changes");
+    let changed: Vec<CheckoutDiffGetResponsePayloadFilesItem> =
+        serde_json::from_str(&changed).expect("files");
+    let look = Choices {
+        ui: UI.into(),
+        mono: "Liberation Mono".into(),
+        syntax: paseo_highlight::Theme::One,
+    };
+    let offers = Offers {
+        actions: vec![
+            FileAction::Open,
+            FileAction::OpenToSide,
+            FileAction::CopyPath,
+            FileAction::CopyRelativePath,
+            FileAction::Download,
+            FileAction::AddToChat,
+            FileAction::Duplicate,
+        ],
+        ..Offers::default()
+    };
+    for theme in [ThemeName::Light, ThemeName::Dark] {
+        for case in cases() {
+            if !case.name.contains(&only) {
+                continue;
+            }
+            let name = format!("{}-{theme:?}-port.png", case.name).to_lowercase();
+            let mut steps = vec![Step::MoveTo(point(px(300.), px(300.)))];
+            steps.extend(&case.steps);
+            steps.push(Step::Wait(Duration::from_secs(1)));
+            let area = size(px(1200.), px(800.));
+            picture_after(
+                &steps,
+                &folder.join(name),
+                area,
+                Preference::Always(theme),
+                |window, cx| {
+                    let panel = cx.new(|cx| {
+                        let (look, offers) = (look.clone(), offers.clone());
+                        let mut panel = Panel::new(case.shows, look, offers, window, cx);
+                        panel.set_layout(case.layout.clone(), cx);
+                        let is_inline = case.shows == Shows::Both;
+                        let preferences = Preferences {
+                            is_inline,
+                            ..Preferences::default()
+                        };
+                        panel.set_preferences(preferences, cx);
+                        panel.tell(told(&changed), cx);
+                        panel
+                    });
+                    Page(panel)
+                },
+            );
+        }
+    }
+}

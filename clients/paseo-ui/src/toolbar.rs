@@ -1,0 +1,115 @@
+//! The bar over what a panel shows.
+
+use gpui::prelude::*;
+use gpui::{Div, MouseButton, Pixels, Role, SharedString, Stateful, Window, div, px};
+
+use crate::button::{Place, icon_button};
+use crate::control::{Control, Ring, Tooltip};
+use crate::floating::Side;
+use crate::font::line_height;
+use crate::icon::Icon;
+use crate::layout::Sizing;
+use crate::names::{Name, Named};
+use crate::theme::{Theme, icon, radius};
+
+/// From the edge of the panel to what can be seen at its end.
+const RAIL: Pixels = px(8.);
+
+/// What a bar ends with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// An icon in a button that can't be seen. The button is nearer to the edge.
+    Icon,
+    /// Something with a line around it.
+    Frame,
+}
+
+pub fn toolbar(name: Name, end: End, sizing: Sizing, theme: &Theme) -> Stateful<Div> {
+    let hidden = match end {
+        End::Icon => (Place::Block.size(sizing) - Place::Block.glyph(sizing)) / 2.,
+        End::Frame => px(0.),
+    };
+    div()
+        .named(name)
+        .flex_none()
+        .h(match sizing {
+            Sizing::Pointer => px(36.),
+            Sizing::Touch => px(44.),
+        })
+        .flex()
+        .items_center()
+        .gap_2()
+        .pl_2()
+        .pr(RAIL - hidden)
+        .bg(theme.colors.surface0)
+        .border_b_1()
+        .border_color(theme.colors.border)
+}
+
+/// What a bar says about its panel, at its start.
+pub fn lead() -> Div {
+    div().flex_1().min_w_0().flex().items_center().gap_1()
+}
+
+/// The buttons at the end of a bar.
+pub fn controls() -> Div {
+    div().flex_none().flex().items_center().gap(px(1.))
+}
+
+pub fn toolbar_button(
+    (name, label): (Name, &'static str),
+    icon: Icon,
+    sizing: Sizing,
+    theme: &Theme,
+) -> Control {
+    let color = theme.colors.foreground_extra_muted;
+    icon_button((name, label), icon, color, Place::Block, sizing, theme)
+        .tooltip(Tooltip::new(label, Side::Bottom).small())
+}
+
+/// A text that opens a menu, such as the name of what is chosen.
+pub fn label_button(
+    (name, label): (Name, impl Into<SharedString>),
+    text: impl Into<SharedString>,
+    is_open: bool,
+    sizing: Sizing,
+    window: &Window,
+    theme: &Theme,
+) -> Control {
+    let size = theme.font_sizes.sm;
+    let (highlight, bright) = (theme.colors.interaction_highlight, theme.colors.foreground);
+    let group = name.as_str().to_owned();
+    let words = div()
+        .min_w_0()
+        .truncate()
+        .text_size(size)
+        .line_height(line_height(size, window))
+        .text_color(if is_open {
+            bright
+        } else {
+            theme.colors.foreground_muted
+        })
+        .group_hover(group.clone(), move |words| words.text_color(bright))
+        .child(text.into());
+    let arrow = Icon::ChevronDown
+        .draw(icon::XS, sizing)
+        .text_color(theme.colors.foreground_extra_muted);
+    let button = div()
+        .group(group)
+        .named(name.clone())
+        .role(Role::Button)
+        .aria_label(label.into())
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_1()
+        .p_1()
+        .rounded(radius::MD)
+        .hover(move |button| button.bg(highlight))
+        .active(move |button| button.bg(highlight))
+        .when(is_open, |button| button.bg(highlight))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(words)
+        .child(arrow);
+    Control::new(name, button, Ring::Around(radius::MD))
+}

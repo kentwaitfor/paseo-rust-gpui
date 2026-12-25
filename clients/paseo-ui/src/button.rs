@@ -1,10 +1,11 @@
 //! Buttons that are only an icon.
 
 use gpui::prelude::*;
-use gpui::{Div, MouseButton, Pixels, Role, Stateful, div, px};
+use gpui::{Div, FontWeight, MouseButton, Pixels, Role, SharedString, Stateful, Window, div, px};
 
 use crate::color::Color;
 use crate::control::{Control, Ring};
+use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
@@ -23,7 +24,7 @@ pub enum Place {
     Capsule,
     /// At the top of a sheet. Its icon keeps its color.
     Sheet,
-    /// In the corner of a block of text.
+    /// In the corner of a block of text, or in the bar over a panel.
     Block,
 }
 
@@ -80,6 +81,39 @@ pub fn icon_button(
     };
     let button = frame((name.clone(), label), place, size, theme).child(drawing);
     Control::new(name, button, ring)
+}
+
+/// A small text that can be pressed, without a frame.
+pub fn text_button(
+    (name, label): (Name, impl Into<SharedString>),
+    sizing: Sizing,
+    window: &Window,
+    theme: &Theme,
+) -> Control {
+    let label = label.into();
+    let size = theme.font_sizes.sm;
+    let bright = theme.colors.foreground;
+    let button = div()
+        .named(name.clone())
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .h(match sizing {
+            Sizing::Pointer => px(28.),
+            Sizing::Touch => px(32.),
+        })
+        .px(px(13.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .rounded(radius::FULL)
+        .text_size(size)
+        .line_height(line_height(size, window))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.colors.foreground_muted)
+        .hover(move |button| button.text_color(bright))
+        .active(|button| button.opacity(0.85))
+        .child(label);
+    Control::new(name, button, Ring::Around(radius::FULL))
 }
 
 /// A button in a header, for something that is not an icon of Lucide.

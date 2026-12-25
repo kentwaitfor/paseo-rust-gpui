@@ -32,7 +32,7 @@ use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::loader::spinner_of;
 use crate::names::{Name, Named};
-use crate::pointer::Pointer;
+use crate::pointer::{Pointer, sizing};
 pub use crate::popup::Opens;
 use crate::popup::{IS_NATIVE, Opening, backdrop, frame, is_compact};
 use crate::sheet::{Gone, Leave, Panel, Stops, panel};
@@ -146,6 +146,11 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     pub fn sheet_on_phones(mut self, title: Option<SharedString>) -> Self {
         self.title = Some(title);
         self
+    }
+
+    /// For a menu that is about another row each time it opens.
+    pub fn rename(&mut self, name: Name) {
+        self.name = name;
     }
 
     /// What is in it. It can be called while it is open.
@@ -795,14 +800,6 @@ impl Step {
             (Self::On, Some(place)) => (place + 1) % count,
             (Self::Back, Some(place)) => (place + count - 1) % count,
         })
-    }
-}
-
-fn sizing(window: &Window, cx: &App) -> Sizing {
-    if is_compact(window) || Pointer::of(cx).is_finger() {
-        Sizing::Touch
-    } else {
-        Sizing::Pointer
     }
 }
 

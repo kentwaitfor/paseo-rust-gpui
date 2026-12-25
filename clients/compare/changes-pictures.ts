@@ -1,0 +1,72 @@
+// Takes pictures of the panel of changes in Paseo's web app, and writes down the changes that are in
+// them. `paseo-changes-view/examples/changes-pictures.rs` draws the same in the port.
+//
+//   node changes-pictures.ts <folder> [pattern of names]
+
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { change } from "./changed-repo.ts";
+import { withChats } from "./original-chat.ts";
+
+const PORT = 47_630;
+const [folder, only = ""] = process.argv.slice(2);
+if (!folder) throw new Error("say where the pictures go");
+
+const seen = (page: any, id: string) => page.getByTestId(id).filter({ visible: true }).first();
+const click = (id: string, button = "left") => (page: any) => seen(page, id).click({ button });
+const inline = async (page: any) => {
+  await click("changes-options-menu")(page);
+  await page.waitForTimeout(400);
+  await click("changes-toggle-inline-diff")(page);
+  await page.waitForTimeout(700);
+};
+const cases: Record<string, (page: any) => Promise<void>> = {
+  tree: async () => {},
+  hover: (page) => seen(page, "diff-tree-file-1").hover(),
+  closed: click("diff-folder-src/app-toggle"),
+  file: click("diff-tree-file-1", "right"),
+  folder: click("diff-folder-src/app", "right"),
+  modes: click("changes-diff-status-trigger"),
+  options: click("changes-options-menu"),
+  inline,
+  "inline-options": async (page) => {
+    await inline(page);
+    await click("changes-options-menu")(page);
+  },
+  "text-menu": async (page) => {
+    await inline(page);
+    const { x, y } = await seen(page, "git-diff-scroll").boundingBox();
+    await page.mouse.click(x + 100, y + 60, { button: "right" });
+  },
+  both: async (page) => {
+    await inline(page);
+    await click("changes-toggle-tree")(page);
+  },
+};
+
+async function take(open: any) {
+  for (const theme of ["light", "dark"]) {
+    for (const [name, act] of Object.entries(cases)) {
+      if (!new RegExp(only).test(name)) continue;
+      const page = await open("one", { theme, size: { width: 1200, height: 800 } });
+      if (!(await seen(page, "workspace-explorer-sidebar").isVisible())) {
+        await click("workspace-explorer-toggle")(page);
+      }
+      await page.waitForTimeout(1500);
+      await click("workspace-tab-changes_tree")(page);
+      await act(page);
+      await page.waitForTimeout(900);
+      await page.screenshot({ path: path.join(folder!, `${name}-${theme}-original.png`) });
+      // What was opened and closed is kept there.
+      await page.evaluate(() => localStorage.clear());
+      await page.close();
+    }
+  }
+}
+
+async function keep(client: any, repo: string) {
+  const diff = await client.getCheckoutDiff(repo, { mode: "all", baseRef: "main" });
+  writeFileSync(path.join(folder!, "changed.json"), JSON.stringify(diff.files));
+}
+
+await withChats({ one: "Hello" }, take, PORT, change, keep);

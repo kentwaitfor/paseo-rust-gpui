@@ -1,0 +1,528 @@
+//! Everything about the changes of one workspace.
+
+use std::collections::HashSet;
+
+use gpui::prelude::*;
+use gpui::{
+    AnyView, ClipboardItem, Context, Entity, EventEmitter, Pixels, SharedString, Subscription,
+    Window, div, px,
+};
+use paseo_changes::{Checkout, Comparison, Diff, Git};
+use paseo_content::diff::Arrangement;
+use paseo_ui::content::{Choices, Diffs, DiffsEvent};
+use paseo_ui::file_menu::{FileAction, Offers};
+use paseo_ui::layout::Viewport;
+use paseo_ui::menu::{Entry, Item, Menu, MenuEvent, Opens};
+use paseo_ui::pointer::sizing;
+use paseo_ui::rail::{Rail, Resized};
+
+use crate::body::{Body, Says, Switched};
+use crate::files::{Files, FilesEvent, file_menu, kind, open_file_menu};
+use crate::names;
+use crate::toolbar::{Bar, Choice, Parts, comparison_menu, comparisons, option_menu};
+
+/// What a panel is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shows {
+    /// The changes, with the tree beside them.
+    Both,
+    /// Only the tree, in the sidebar. The changes are in a tab.
+    Tree,
+    /// Only the changes, in a tab.
+    Changes,
+}
+
+/// What the daemon told of the folder.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Status {
+    #[default]
+    Checking,
+    Known(Checkout),
+}
+
+/// All that a panel shows.
+#[derive(Debug, Clone, Default)]
+pub struct Told {
+    pub status: Status,
+    pub diff: Diff,
+    /// Whether it is reading everything again. None if the daemon can't do that.
+    pub refreshes: Option<bool>,
+}
+
+/// How a person likes to see changes, in every workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Preferences {
+    pub arrangement: Arrangement,
+    pub ignores_spaces: bool,
+    pub wraps: bool,
+    /// The sidebar has the changes too, and not only the tree.
+    pub is_inline: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            arrangement: Arrangement::Unified,
+            ignores_spaces: false,
+            wraps: false,
+            is_inline: false,
+        }
+    }
+}
+
+/// What was opened and moved in one panel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layout {
+    pub shows_tree: bool,
+    pub tree_width: Pixels,
+    /// The paths of the files and folders that are closed.
+    pub files: HashSet<String>,
+    pub folders: HashSet<String>,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            shows_tree: false,
+            tree_width: px(220.),
+            files: HashSet::new(),
+            folders: HashSet::new(),
+        }
+    }
+}
+
+/// What the owner of a panel has to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PanelEvent {
+    /// Follow this comparison from now on.
+    Compared(Comparison),
+    /// Keep it, and set it in the other panels. Spaces also change what is followed.
+    Preferred(Preferences),
+    /// Keep it.
+    Arranged(Layout),
+    Refresh,
+    /// Open the tab with the changes, at this file if there is one.
+    OpenChanges(Option<String>),
+    /// Do it. The changes of a file that got another name are also those of the old name.
+    File {
+        action: FileAction,
+        path: String,
+        old_path: Option<String>,
+    },
+}
+
+/// What can be done with the text of the changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TextAction {
+    Copy,
+    CopyLine,
+    SelectAll,
+}
+
+/// It has the color of what it is in.
+pub struct Panel {
+    shows: Shows,
+    told: Told,
+    comparison: Comparison,
+    preferences: Preferences,
+    layout: Layout,
+    offers: Offers,
+    diffs: Entity<Diffs>,
+    files: Entity<Files>,
+    body: Entity<Body>,
+    rail: Entity<Rail>,
+    bar: Parts<Self>,
+    header_menu: Entity<Menu<FileAction>>,
+    /// The file that the menu is about.
+    header_path: String,
+    text_menu: Entity<Menu<TextAction>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<PanelEvent> for Panel {}
+
+impl Panel {
+    /// `offers` is what a person can do with a file here.
+    pub fn new(
+        shows: Shows,
+        look: Choices,
+        offers: Offers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let layout = Layout::default();
+        let diffs = cx.new(|cx| Diffs::new(vec![], look, cx));
+        let files = cx.new(|cx| Files::new(offers.clone(), cx));
+        let body = cx.new(|_| Body::new(diffs.clone()));
+        let rail = cx.new(|_| {
+            let (body, files) = (AnyView::from(body.clone()), AnyView::from(files.clone()));
+            Rail::new(names::RAIL, body, files, layout.tree_width)
+        });
+        let comparisons = cx.new(comparison_menu);
+        let options = cx.new(option_menu);
+        let header_menu = cx.new(|cx| file_menu(names::header(0), cx));
+        let text_menu = cx.new(|cx| Menu::new(names::TEXT_MENU, Opens::Below, cx));
+        let subscriptions = vec![
+            cx.subscribe_in(&diffs, window, Self::hear_diffs),
+            cx.subscribe(&files, Self::hear_files),
+            cx.subscribe(&body, |panel, _, Switched(comparison), cx| {
+                panel.compare(*comparison, cx);
+            }),
+            cx.subscribe(&rail, |panel, _, Resized(width), cx| {
+                panel.layout.tree_width = *width;
+                panel.keep_layout(cx);
+            }),
+            cx.subscribe(&comparisons, |panel, _, event, cx| match event {
+                MenuEvent::Chosen(comparison) => panel.compare(*comparison, cx),
+                MenuEvent::Opened | MenuEvent::Closed => cx.notify(),
+            }),
+            cx.subscribe(&options, |panel, _, event, cx| match event {
+                MenuEvent::Chosen(choice) => panel.choose(*choice, cx),
+                MenuEvent::Opened | MenuEvent::Closed => cx.notify(),
+            }),
+            cx.subscribe(&header_menu, |panel, _, event, cx| {
+                if let MenuEvent::Chosen(action) = event {
+                    let path = panel.header_path.clone();
+                    panel.want(*action, path, cx);
+                }
+            }),
+            cx.subscribe(&text_menu, |panel, _, event, cx| {
+                if let MenuEvent::Chosen(action) = event {
+                    panel.act_on_text(*action, cx);
+                }
+            }),
+        ];
+        Self {
+            shows,
+            told: Told::default(),
+            comparison: Comparison::default(),
+            preferences: Preferences::default(),
+            layout,
+            offers,
+            diffs,
+            files,
+            body,
+            rail,
+            bar: Parts {
+                comparisons,
+                options,
+                choose: Self::choose,
+                toggle_tree: Self::toggle_tree,
+                refresh: |_, cx| cx.emit(PanelEvent::Refresh),
+            },
+            header_menu,
+            header_path: String::new(),
+            text_menu,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// Shows what the daemon told. It can be called at every change.
+    pub fn tell(&mut self, told: Told, cx: &mut Context<Self>) {
+        let (files, all) = match &told.diff {
+            Diff::Loading(files) => (vec![], files.clone()),
+            Diff::Files { files, .. } => (files.clone(), files.clone()),
+            Diff::Failed(_) => (vec![], vec![]),
+        };
+        self.diffs
+            .update(cx, |diffs, cx| diffs.set_files(files, cx));
+        self.files.update(cx, |tree, cx| tree.set_files(all, cx));
+        self.told = told;
+        self.say(cx);
+    }
+
+    /// What the panel compares, which is the same for all panels of a workspace.
+    pub fn set_comparison(&mut self, comparison: Comparison, cx: &mut Context<Self>) {
+        if self.comparison != comparison {
+            self.comparison = comparison;
+            self.say(cx);
+        }
+    }
+
+    pub fn set_preferences(&mut self, preferences: Preferences, cx: &mut Context<Self>) {
+        if self.preferences != preferences {
+            self.preferences = preferences;
+            self.diffs.update(cx, |diffs, cx| {
+                diffs.set_wraps(preferences.wraps, cx);
+            });
+            self.say(cx);
+        }
+    }
+
+    pub fn set_layout(&mut self, layout: Layout, cx: &mut Context<Self>) {
+        if self.layout == layout {
+            return;
+        }
+        self.diffs.update(cx, |diffs, cx| {
+            diffs.set_collapsed(layout.files.clone(), cx);
+        });
+        self.files.update(cx, |tree, cx| {
+            tree.set_closed(layout.folders.clone(), cx);
+        });
+        self.rail
+            .update(cx, |rail, cx| rail.set_width(layout.tree_width, cx));
+        self.layout = layout;
+        cx.notify();
+    }
+
+    pub fn set_look(&mut self, look: Choices, cx: &mut Context<Self>) {
+        self.diffs.update(cx, |diffs, cx| diffs.set_look(look, cx));
+    }
+
+    /// Goes to a file as soon as it is there.
+    pub fn show_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.diffs.update(cx, |diffs, cx| diffs.show_file(path, cx));
+        self.keep_closed_files(cx);
+    }
+
+    fn git(&self) -> Option<&Git> {
+        match &self.told.status {
+            Status::Checking => None,
+            Status::Known(checkout) => checkout.git.as_ref(),
+        }
+    }
+
+    fn say(&mut self, cx: &mut Context<Self>) {
+        let says = self.says();
+        self.body.update(cx, |body, cx| body.say(says, cx));
+        cx.notify();
+    }
+
+    fn says(&self) -> Says {
+        let checkout = match &self.told.status {
+            Status::Checking => return Says::Checking,
+            Status::Known(checkout) => checkout,
+        };
+        if let Some(error) = &checkout.error {
+            return Says::Failed(error.clone().into());
+        }
+        let Some(git) = &checkout.git else {
+            return Says::NotGit;
+        };
+        match &self.told.diff {
+            Diff::Loading(_) => Says::Loading,
+            Diff::Failed(problem) => Says::Failed(problem.message.clone().into()),
+            Diff::Files { files, .. } if !files.is_empty() => Says::Nothing,
+            Diff::Files {
+                is_too_large: true, ..
+            } => Says::TooLarge,
+            Diff::Files { .. } => Says::Empty(match self.comparison {
+                // It may only look as if nothing changed.
+                _ if self.preferences.ignores_spaces => None,
+                Comparison::Base if git.is_dirty => Some(Comparison::Uncommitted),
+                Comparison::Uncommitted if git.ahead > 0 => Some(Comparison::Base),
+                _ => None,
+            }),
+        }
+    }
+
+    fn compare(&mut self, comparison: Comparison, cx: &mut Context<Self>) {
+        self.set_comparison(comparison, cx);
+        cx.emit(PanelEvent::Compared(comparison));
+    }
+
+    fn toggle_tree(&mut self, cx: &mut Context<Self>) {
+        self.layout.shows_tree = !self.layout.shows_tree;
+        self.keep_layout(cx);
+    }
+
+    fn keep_layout(&mut self, cx: &mut Context<Self>) {
+        cx.emit(PanelEvent::Arranged(self.layout.clone()));
+        cx.notify();
+    }
+
+    /// Files are also opened and closed by a press on their header.
+    fn keep_closed_files(&mut self, cx: &mut Context<Self>) {
+        let closed = self.diffs.read(cx).collapsed();
+        if self.layout.files != *closed {
+            self.layout.files = closed.clone();
+            self.keep_layout(cx);
+        }
+    }
+
+    fn choose(&mut self, choice: Choice, cx: &mut Context<Self>) {
+        let mut preferences = self.preferences;
+        match choice {
+            Choice::OpenTab => return cx.emit(PanelEvent::OpenChanges(None)),
+            Choice::CollapseAll | Choice::ExpandAll => {
+                let closed = match (&self.told.diff, choice) {
+                    (Diff::Files { files, .. }, Choice::CollapseAll) => {
+                        files.iter().map(|file| file.path.clone()).collect()
+                    }
+                    _ => HashSet::new(),
+                };
+                self.diffs
+                    .update(cx, |diffs, cx| diffs.set_collapsed(closed, cx));
+                return self.keep_closed_files(cx);
+            }
+            Choice::Arrangement => {
+                preferences.arrangement = match preferences.arrangement {
+                    Arrangement::Unified => Arrangement::Split,
+                    Arrangement::Split => Arrangement::Unified,
+                }
+            }
+            Choice::Spaces => preferences.ignores_spaces = !preferences.ignores_spaces,
+            Choice::Wrap => preferences.wraps = !preferences.wraps,
+            Choice::Inline => preferences.is_inline = !preferences.is_inline,
+        }
+        self.set_preferences(preferences, cx);
+        cx.emit(PanelEvent::Preferred(preferences));
+    }
+
+    fn hear_files(&mut self, files: Entity<Files>, event: &FilesEvent, cx: &mut Context<Self>) {
+        match event {
+            FilesEvent::Chosen(path) if self.shows == Shows::Tree => {
+                cx.emit(PanelEvent::OpenChanges(Some(path.clone())));
+            }
+            FilesEvent::Chosen(path) => self.show_file(path, cx),
+            FilesEvent::Folded => {
+                self.layout.folders = files.read(cx).closed().clone();
+                self.keep_layout(cx);
+            }
+            FilesEvent::Wanted(action, path) => self.want(*action, path.clone(), cx),
+        }
+    }
+
+    fn want(&mut self, action: FileAction, path: String, cx: &mut Context<Self>) {
+        let files = match &self.told.diff {
+            Diff::Loading(files) | Diff::Files { files, .. } => files.as_slice(),
+            Diff::Failed(_) => &[],
+        };
+        let file = files.iter().find(|file| file.path == path);
+        let old_path = file.and_then(|file| file.old_path.clone());
+        cx.emit(PanelEvent::File {
+            action,
+            path,
+            old_path,
+        });
+    }
+
+    fn act_on_text(&mut self, action: TextAction, cx: &mut Context<Self>) {
+        let diffs = self.diffs.read(cx);
+        let copied = match action {
+            TextAction::Copy => diffs.copied(),
+            TextAction::CopyLine => diffs.menu_line(),
+            TextAction::SelectAll => {
+                return self.diffs.update(cx, |diffs, cx| diffs.select_all(cx));
+            }
+        };
+        if let Some(copied) = copied {
+            cx.write_to_clipboard(ClipboardItem::new_string(copied));
+        }
+    }
+
+    fn hear_diffs(
+        &mut self,
+        diffs: &Entity<Diffs>,
+        event: &DiffsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            DiffsEvent::Pressed { .. } => self.keep_closed_files(cx),
+            DiffsEvent::HeaderMenu { path, at } => {
+                let Diff::Files { files, .. } = &self.told.diff else {
+                    return;
+                };
+                let Some(index) = files.iter().position(|file| file.path == *path) else {
+                    return;
+                };
+                let row = (&names::header(index), kind(&files[index]));
+                self.header_path.clone_from(path);
+                open_file_menu(&self.header_menu, &self.offers, row, *at, window, cx);
+            }
+            DiffsEvent::TextMenu { at } => {
+                let shown = diffs.read(cx);
+                let (has_text, has_line) = (shown.copied().is_some(), shown.menu_line().is_some());
+                let copy = Item::new(names::COPY, "Copy", TextAction::Copy);
+                let line = Item::new(names::COPY_LINE, "Copy line", TextAction::CopyLine);
+                let all = Item::new(names::SELECT_ALL, "Select all", TextAction::SelectAll);
+                let entries = vec![
+                    copy.disabled(!has_text).into(),
+                    line.disabled(!has_line).into(),
+                    Entry::Separator,
+                    all.into(),
+                ];
+                self.text_menu.update(cx, |menu, cx| {
+                    menu.show(entries, cx);
+                    menu.open_at(*at, window, cx);
+                });
+            }
+        }
+    }
+
+    /// Where the commits of the branch go, if it is another branch.
+    fn committed(git: &Git) -> Option<SharedString> {
+        let branch = git.branch.as_deref().unwrap_or("Unknown");
+        let base = git.base_name().unwrap_or("base");
+        (branch != base).then(|| format!("{branch} -> {base}").into())
+    }
+
+    fn toolbar(&self, is_compact: bool, cx: &mut Context<Self>) -> Option<Bar> {
+        let git = self.git()?;
+        let files = match &self.told.diff {
+            Diff::Files { files, .. } => files.as_slice(),
+            Diff::Loading(_) | Diff::Failed(_) => &[],
+        };
+        let counts = files.iter().fold((0, 0), |(added, deleted), file| {
+            (added + file.additions, deleted + file.deletions)
+        });
+        let is_closed = |path: &String| self.layout.files.contains(path);
+        let bar = Bar {
+            comparison: self.comparison,
+            counts: (!matches!(self.told.diff, Diff::Loading(_))).then_some(counts),
+            shows: self.shows,
+            preferences: self.preferences,
+            is_compact,
+            has_files: !files.is_empty(),
+            all_are_closed: files.iter().all(|file| is_closed(&file.path)),
+            shows_tree: self.layout.shows_tree,
+            refreshes: self.told.refreshes,
+        };
+        let modes = comparisons(self.comparison, Self::committed(git));
+        let options = bar.options();
+        self.bar
+            .comparisons
+            .update(cx, |menu, cx| menu.show(modes, cx));
+        self.bar
+            .options
+            .update(cx, |menu, cx| menu.show(options, cx));
+        Some(bar)
+    }
+}
+
+impl Render for Panel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let area = window.viewport_size();
+        let is_compact = Viewport::new(area.width.into(), area.height.into()).is_compact();
+        // A narrow window has no room for two sides.
+        let arrangement = if is_compact {
+            Arrangement::Unified
+        } else {
+            self.preferences.arrangement
+        };
+        self.diffs
+            .update(cx, |diffs, cx| diffs.set_arrangement(arrangement, cx));
+        let has_files = match &self.told.diff {
+            Diff::Loading(files) | Diff::Files { files, .. } => !files.is_empty(),
+            Diff::Failed(_) => false,
+        };
+        let content = match self.shows {
+            Shows::Tree if has_files => AnyView::from(self.files.clone()),
+            Shows::Both if has_files && self.layout.shows_tree && !is_compact => {
+                self.rail.clone().into()
+            }
+            Shows::Both | Shows::Tree | Shows::Changes => self.body.clone().into(),
+        };
+        let bar = self.toolbar(is_compact, cx);
+        let bar = bar.map(|bar| bar.draw(&self.bar, sizing(window, cx), window, cx));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(bar)
+            .child(div().flex_1().min_h_0().w_full().child(content))
+            .child(self.header_menu.clone())
+            .child(self.text_menu.clone())
+    }
+}

@@ -31,7 +31,7 @@ use crate::font::{lines, reach};
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
-use crate::pointer::Pointer;
+use crate::pointer::sizing;
 pub use crate::popup::Opens;
 use crate::popup::{INNER_RADIUS, IS_NATIVE, Opening, backdrop, frame, is_compact};
 use crate::sheet::{Gone, Leave, Panel, Stops, header, panel};
@@ -583,14 +583,6 @@ fn search_field(
                 .text_color(theme.colors.foreground)
                 .child(field),
         )
-}
-
-fn sizing(window: &Window, cx: &App) -> Sizing {
-    if is_compact(window) || Pointer::of(cx).is_finger() {
-        Sizing::Touch
-    } else {
-        Sizing::Pointer
-    }
 }
 
 impl<T: Clone + PartialEq + 'static> Render for Picker<T> {

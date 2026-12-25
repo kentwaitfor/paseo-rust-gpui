@@ -222,6 +222,14 @@ impl<A> Item<A> {
         self
     }
 
+    #[cfg(test)]
+    pub(crate) fn action(&self) -> Option<&A> {
+        match &self.does {
+            Does::Act { action, .. } => Some(action),
+            Does::Open { .. } => None,
+        }
+    }
+
     pub(super) fn can_be_pressed(&self) -> bool {
         !self.is_disabled && self.status == Status::Idle
     }

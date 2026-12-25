@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, App, ClickEvent, Context, Div, Entity, FocusHandle, Pixels, Role,
-    Stateful, Subscription, Task, Window, div, point, px,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle,
+    Pixels, Role, Stateful, Subscription, Task, Window, div, point, px,
 };
 
 use crate::floating::{Side, beside};
@@ -249,6 +249,15 @@ impl Control {
         self
     }
 
+    /// As under a mouse, for what is on or open.
+    #[must_use]
+    pub fn highlighted(mut self, is_highlighted: bool, theme: &Theme) -> Self {
+        if is_highlighted {
+            self.button = self.button.bg(theme.colors.interaction_highlight);
+        }
+        self
+    }
+
     /// Can't be seen, except while it has the focus.
     pub(crate) fn hidden(mut self) -> Self {
         self.button = self.button.opacity(0.).focus(|style| style.opacity(1.));
@@ -258,6 +267,12 @@ impl Control {
     pub fn on_click(mut self, press: Press) -> Self {
         self.button = self.button.on_click(press);
         self
+    }
+}
+
+impl ParentElement for Control {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.button.extend(elements);
     }
 }
 

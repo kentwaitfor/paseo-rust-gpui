@@ -24,6 +24,17 @@ pub struct Git {
     pub ahead: u64,
 }
 
+impl Git {
+    /// The base as people call it.
+    pub fn base_name(&self) -> Option<&str> {
+        let base = self.comparison_base.as_deref().or(self.base.as_deref())?;
+        let places = ["refs/heads/", "refs/remotes/"];
+        let short = places.iter().find_map(|place| base.strip_prefix(place));
+        let short = short.unwrap_or(base).trim();
+        (!base.is_empty()).then(|| short.strip_prefix("origin/").unwrap_or(short))
+    }
+}
+
 macro_rules! git {
     ($status:expr, $base:expr) => {
         Some(Git {
@@ -71,5 +82,25 @@ pub(crate) fn normal(folder: &str) -> &str {
     match folder.trim_end_matches('/') {
         "" => folder.get(..1).unwrap_or_default(),
         short => short,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_base_has_a_short_name() {
+        let name = |base: &str| {
+            let git = Git {
+                comparison_base: Some(base.to_owned()),
+                ..Git::default()
+            };
+            git.base_name().map(String::from)
+        };
+        assert_eq!(name("refs/remotes/origin/main").as_deref(), Some("main"));
+        assert_eq!(name("refs/heads/fix/a").as_deref(), Some("fix/a"));
+        assert_eq!(name("main").as_deref(), Some("main"));
+        assert_eq!(name(""), None);
     }
 }

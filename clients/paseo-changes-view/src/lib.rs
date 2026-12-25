@@ -1,0 +1,13 @@
+//! Draws what changed in a workspace.
+//!
+//! [`Panel`] is given what the daemon tells, and says with a [`PanelEvent`] what somebody wants. It
+//! asks for nothing by itself.
+
+mod body;
+mod counts;
+mod files;
+pub mod names;
+mod panel;
+mod toolbar;
+
+pub use panel::{Layout, Panel, PanelEvent, Preferences, Shows, Status, Told};
