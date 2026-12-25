@@ -205,12 +205,12 @@ fn process_exists(pid: i32) -> bool {
 }
 
 /// Linux names each boot.
-fn boot_id() -> Option<String> {
+pub fn boot_id() -> Option<String> {
     let id = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
     Some(id.trim().to_owned()).filter(|id| !id.is_empty())
 }
 
-fn started_since_boot(started_at: &str) -> bool {
+pub fn started_since_boot(started_at: &str) -> bool {
     let Ok(started) = started_at.parse::<Timestamp>() else {
         return true;
     };
