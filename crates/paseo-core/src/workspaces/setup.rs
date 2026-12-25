@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use super::Workspace;
+use super::{Checkout, Workspace, Workspaces};
 use crate::git::Source;
 
 mod output;
@@ -134,9 +134,55 @@ impl Workspace {
         Source::deserialize(self.extra.get(SOURCE)?).ok()
     }
 
+    /// Nothing of its code runs from now on, until the user allows it.
+    pub fn distrust(&mut self, source: &Source) {
+        if let Ok(source) = serde_json::to_value(source) {
+            self.extra.insert(SOURCE.into(), source);
+        }
+    }
+
     /// The user allows the code to run. `false` if that was so before.
     pub fn trust(&mut self) -> bool {
         self.extra.shift_remove(SOURCE).is_some()
+    }
+}
+
+impl Workspaces {
+    /// Whose code is in a checkout, if the user does not trust it. `None` if nothing says whether they do.
+    pub(super) fn source_at(&self, folder: &str, checkout: &Checkout) -> Option<Option<Source>> {
+        let root = match checkout {
+            Checkout::Git { root, ours, .. } => {
+                let noted = ours.as_ref().and_then(|ours| ours.untrusted.clone());
+                if noted.is_some() {
+                    return Some(noted);
+                }
+                root
+            }
+            Checkout::None => folder,
+        };
+        let is_here = |one: &&Workspace| {
+            let there = one.worktree_root.as_ref().unwrap_or(&one.cwd);
+            there == root && self.is_active(one)
+        };
+        let mut here = self.workspaces.iter().filter(is_here).peekable();
+        here.peek()?;
+        Some(here.find_map(Workspace::untrusted_source))
+    }
+
+    /// While a workspace was away, the user can have allowed its code to run in another one, or the other way round.
+    pub(super) fn hear_of_source(&mut self, index: usize, checkout: &Checkout) {
+        let folder = &self.workspaces[index].cwd;
+        let Some(source) = self.source_at(folder, checkout) else {
+            return;
+        };
+        let workspace = &mut self.workspaces[index];
+        match source {
+            Some(source) if workspace.untrusted_source().is_none() => workspace.distrust(&source),
+            Some(_) => {}
+            None => {
+                workspace.trust();
+            }
+        }
     }
 }
 
@@ -196,5 +242,41 @@ mod tests {
         assert_eq!((source.number(), source.head_repository()), (4, "some/one"));
         assert!(workspace.trust() && !workspace.trust());
         assert_eq!(Setup::of(&workspace).stage, Stage::Running);
+    }
+
+    #[test]
+    fn a_workspace_that_comes_back_hears_what_the_user_decided_meanwhile() {
+        let fork = Source::of_pull_request("github", 7, "ann/app").unwrap();
+        let checkout = |untrusted: Option<&Source>| Checkout::Git {
+            root: "/trees/a".into(),
+            branch: None,
+            remote: None,
+            main_root: None,
+            ours: Some(crate::workspaces::Ours {
+                base: None,
+                untrusted: untrusted.cloned(),
+            }),
+        };
+        let mut away = workspace(serde_json::Value::Null);
+        away.project_id = None;
+        away.trust();
+        let mut beside = away.clone();
+        beside.workspace_id = "beside".into();
+        away.archived_at = Some("2026-01-02T00:00:00.000Z".into());
+        away.distrust(&fork);
+        let mut known = Workspaces::default();
+        known.workspaces.push(away);
+        let hear = |known: &mut Workspaces, untrusted: Option<&Source>| {
+            known.hear_of_source(0, &checkout(untrusted));
+            known.workspaces[0].untrusted_source()
+        };
+        // Nothing says that anybody decided.
+        assert_eq!(hear(&mut known, None).as_ref(), Some(&fork));
+        known.workspaces.push(beside);
+        assert_eq!(hear(&mut known, None), None);
+        assert_eq!(hear(&mut known, Some(&fork)).as_ref(), Some(&fork));
+        known.workspaces[0].trust();
+        known.workspaces[1].distrust(&fork);
+        assert_eq!(hear(&mut known, None).as_ref(), Some(&fork));
     }
 }

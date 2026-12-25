@@ -33,10 +33,12 @@ impl Directory {
     fn entry_of(&self, known: &Workspaces, workspace: &Workspace) -> Entry {
         let id = &workspace.workspace_id;
         let project = workspace.project_id.as_deref();
+        let (git, lines) = self.repositories.of(workspace);
         Entry {
             workspace: workspace.clone(),
             project: project.and_then(|id| known.project(id)).cloned(),
-            git: self.repositories.of(workspace),
+            git,
+            lines,
             setup: self.setups.stage(workspace),
             active: known.is_active(workspace),
             back_since: None,

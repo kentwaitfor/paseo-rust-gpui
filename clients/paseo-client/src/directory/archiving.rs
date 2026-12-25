@@ -359,12 +359,12 @@ impl Directory {
         std::mem::take(&mut self.archiving.news)
     }
 
-    /// When [`Self::tick`] is due, on the steady clock.
-    pub fn wake_at(&self) -> Option<Duration> {
+    /// When [`Self::archiving_tick`] is due, on the steady clock.
+    pub(super) fn archiving_wake_at(&self) -> Option<Duration> {
         self.archiving.timers.next()
     }
 
-    pub fn tick(&mut self, now: Moment, connection: &mut Connection) {
+    pub(super) fn archiving_tick(&mut self, now: Moment, connection: &mut Connection) {
         while let Some(agent) = self.archiving.timers.take_due(now) {
             if !self.came_true(&agent)
                 && let Some(place) = self.archiving.place(&agent)

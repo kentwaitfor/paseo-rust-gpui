@@ -19,6 +19,7 @@ pub mod hello;
 mod liveness;
 pub mod projects;
 pub mod prompts;
+pub mod providers;
 pub mod questions;
 pub mod synced;
 pub mod terminals;

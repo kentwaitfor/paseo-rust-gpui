@@ -14,7 +14,7 @@ use jiff::Zoned;
 use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::connection::State;
-use paseo_client::directory;
+use paseo_client::directory::{self, Choice, Notice};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::terminals;
@@ -101,6 +101,8 @@ pub(crate) struct Connected {
     /// They come right after this.
     screens: OnceCell<WeakEntity<Screens>>,
     waiting: RefCell<Option<Waiting>>,
+    /// Follows the providers for the agent whose chat is to see.
+    providers: RefCell<Option<Task<()>>>,
 }
 
 /// The prompts that wait for the agent whose chat is to see.
@@ -134,6 +136,28 @@ impl Connected {
             queue,
             _follow: follow,
         }));
+    }
+
+    fn follow_providers(self: &Rc<Self>, folder: &str) {
+        let mut providers = self.client.providers(Some(folder));
+        let (own, folder) = (Rc::downgrade(self), folder.to_owned());
+        let follow = self.cx.spawn(async move |cx| {
+            while let Some(told) = providers.changed().await {
+                let Some(own) = own.upgrade() else { break };
+                match told {
+                    Ok(catalog) => {
+                        if let Some(screens) = own.screens.get() {
+                            // There may be no window any more.
+                            let _ = screens.update_in(cx, |screens, window, cx| {
+                                screens.follow_providers(&folder, catalog, window, cx);
+                            });
+                        }
+                    }
+                    Err(why) => say(&format!("The daemon did not tell its providers: {why}")),
+                }
+            }
+        });
+        self.providers.replace(Some(follow));
     }
 
     fn queue(&self, agent: &str) -> Option<Queue> {
@@ -285,6 +309,18 @@ impl Daemon for Shared {
         })
     }
 
+    fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move { client.choose(&agent, choice).await })
+    }
+
+    fn follow_providers(&self, folder: Option<&str>) {
+        match folder {
+            Some(folder) => self.0.follow_providers(folder),
+            None => drop(self.providers.take()),
+        }
+    }
+
     fn retry_queue(&self, agent: &str) {
         if let Some(queue) = self.queue(agent) {
             queue.retry();
@@ -362,6 +398,7 @@ fn show_screens(
         cx: window.to_async(cx),
         screens: OnceCell::new(),
         waiting: RefCell::default(),
+        providers: RefCell::default(),
     });
     let daemon = Rc::new(Shared(connected.clone()));
     let screens = shell.update(cx, |shell, cx| {

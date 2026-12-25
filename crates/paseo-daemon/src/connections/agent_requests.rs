@@ -767,7 +767,7 @@ pub async fn create_workspace(
         WorkspaceCreateRequestSource::Worktree(source) => {
             let project = source.project_id.clone();
             (
-                Location::NewWorktree(super::requests::worktree(*source)?),
+                Location::NewWorktree(Box::new(super::requests::worktree(*source)?)),
                 project,
             )
         }
@@ -829,12 +829,13 @@ pub async fn create_workspace(
         Err(error) => (None, Some(error.to_string()), Some(error.code().into())),
     };
     let made = creation.as_ref();
+    let setup_skipped_reason = made.and_then(|at| at.setup_skipped_reason.clone());
     let payload = WorkspaceCreateResponsePayload {
         agent: made.and_then(|at| at.agent.clone()),
         workspace: made.and_then(|at| at.workspace.clone()),
         creation,
         setup_terminal_id: None,
-        setup_skipped_reason: None,
+        setup_skipped_reason,
         error,
         error_code,
         request_id: request.request_id,

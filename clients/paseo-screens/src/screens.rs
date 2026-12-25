@@ -14,6 +14,7 @@ use paseo_chat::approval;
 use paseo_chat_view::{ChatEvent, ChatView, Feed, Known};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
 use paseo_client::directory::{Agent, Progress};
+use paseo_client::providers::Catalog;
 use paseo_client::terminals;
 use paseo_protocol::{AgentSnapshotPayloadAttentionReason as Reason, CreationSnapshotWorkspace};
 use paseo_terminal::session::Place;
@@ -58,6 +59,8 @@ pub struct Screens {
     /// By their ids, those that are to see or were not long ago.
     terminals: BTreeMap<String, Entity<TerminalPane>>,
     pub(crate) boxes: Boxes,
+    /// By the folders. They stay for when the user comes back to one.
+    pub(crate) providers: BTreeMap<String, Catalog>,
     attention: Attention,
     pub(crate) projects: Projects,
     window: AnyWindowHandle,
@@ -66,6 +69,7 @@ pub struct Screens {
     row: Entity<TabsView>,
     /// What the daemon knows of this.
     viewed: Option<String>,
+    folder: Option<String>,
     kept_open: BTreeSet<String>,
     _subscriptions: [Subscription; 5],
 }
@@ -113,12 +117,14 @@ impl Screens {
                 terminals: BTreeMap::new(),
                 window: window.window_handle(),
                 boxes: Boxes::new(&*storage(cx)),
+                providers: BTreeMap::new(),
                 attention: Attention::default(),
                 projects: Projects::default(),
                 list,
                 header: cx.new(|_| HeaderView::default()),
                 row,
                 viewed: None,
+                folder: None,
                 kept_open: BTreeSet::new(),
             };
             if let Some(key) = selected {
@@ -443,6 +449,12 @@ impl Screens {
         if self.viewed != viewed {
             self.daemon.view(viewed.as_deref());
             self.viewed = viewed;
+        }
+        let agent = self.viewed.as_deref().and_then(|id| self.agent(id));
+        let folder = agent.map(|agent| agent.said.cwd.clone());
+        if self.folder != folder {
+            self.daemon.follow_providers(folder.as_deref());
+            self.folder = folder;
         }
         let open = self.open_agents();
         if self.kept_open != open {

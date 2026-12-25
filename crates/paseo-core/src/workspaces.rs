@@ -16,6 +16,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::git::Source;
+
 pub use older::Resident;
 pub use remote::project_key;
 pub use worktrees::NewWorktree;
@@ -42,6 +44,8 @@ pub enum Checkout {
 pub struct Ours {
     /// The full name of what it is compared with. Without one, it is the repository's main branch.
     pub base: Option<String>,
+    /// Whose code is in it, if the user does not trust it.
+    pub untrusted: Option<Source>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -412,6 +416,10 @@ impl Workspaces {
             }
             let workspace = &mut self.workspaces[index];
             workspace.follow(folder.checkout, around.now);
+            if workspace.archived_at.is_some() {
+                self.hear_of_source(index, folder.checkout);
+            }
+            let workspace = &mut self.workspaces[index];
             if workspace.archived_at.take().is_some() {
                 workspace.updated_at = around.now.into();
             }
@@ -429,8 +437,9 @@ impl Workspaces {
         folder: &Folder,
         around: &Surroundings,
     ) -> Option<String> {
-        let mut workspaces = self.workspaces.iter_mut();
-        let workspace = workspaces.find(|one| one.workspace_id == id)?;
+        let mut workspaces = self.workspaces.iter();
+        let place = workspaces.position(|one| one.workspace_id == id)?;
+        let workspace = &mut self.workspaces[place];
         let mut projects = self.projects.iter();
         let project = match &workspace.project_id {
             Some(id) => Some(projects.position(|one| one.project_id == *id)?),
@@ -439,6 +448,7 @@ impl Workspaces {
         let since = workspace.archived_at.take()?;
         workspace.follow(folder.checkout, around.now);
         workspace.updated_at = around.now.into();
+        self.hear_of_source(place, folder.checkout);
         if let Some(index) = project {
             self.follow_project(index, folder, around);
             let project = &mut self.projects[index];
@@ -527,12 +537,16 @@ impl Workspaces {
             Checkout::Git { ours, .. } => ours.as_ref().and_then(|ours| ours.base.clone()),
             Checkout::None => None,
         };
+        let source = match is_made {
+            true => None,
+            false => self.source_at(folder.path, folder.checkout).flatten(),
+        };
         let name = match placement.branch.clone() {
             Some(branch) => branch,
             None if is_made && *folder.checkout == Checkout::None => "New workspace".into(),
             None => last_part(folder.path),
         };
-        let workspace = Workspace {
+        let mut workspace = Workspace {
             parent_workspace_id: wishes.parent,
             workspace_id: wishes.id.unwrap_or_else(new_id),
             project_id,
@@ -556,6 +570,9 @@ impl Workspaces {
             background: wishes.background == Some(true),
             extra: Map::new(),
         };
+        if let Some(source) = source {
+            workspace.distrust(&source);
+        }
         let id = workspace.workspace_id.clone();
         self.workspaces.push(workspace);
         id
