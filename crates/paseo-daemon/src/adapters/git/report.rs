@@ -1,0 +1,230 @@
+use std::path::Path;
+
+use paseo_core::git::{Base, Config, Distance, Push, Refs, Status, Upstream, pull_remote, push};
+
+use super::{Places, git};
+
+/// The state of a checkout, read once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub root: String,
+    /// The repository's first folder, if this one is an extra worktree of it.
+    pub main_root: Option<String>,
+    /// The path from the root to the folder that was asked for. Empty for the root itself.
+    pub below_root: Option<String>,
+    pub branch: Option<String>,
+    pub dirty: bool,
+    /// The address of `origin`.
+    pub remote: Option<String>,
+    pub base: Option<Base>,
+    /// How far the branch is from its base. `None` on the base branch.
+    pub apart: Option<Distance>,
+    pub upstream: Upstream,
+    pub pull_remote: Option<String>,
+    pub push_remote: Option<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("Git could not read the repository at {0}")]
+pub struct Unreadable(String);
+
+/// Reads a checkout. `None` if the folder is not in a repository.
+pub async fn report(folder: &str) -> Result<Option<Report>, Unreadable> {
+    let Some(places) = Places::of(folder).await else {
+        return Ok(None);
+    };
+    let unreadable = || Unreadable(folder.to_owned());
+    let status = [
+        "status",
+        "--porcelain=v2",
+        "--branch",
+        "--ahead-behind",
+        "--untracked-files=normal",
+    ];
+    let format = format!("--format={}", Refs::FORMAT);
+    let refs = ["for-each-ref", &format, "refs/heads/", "refs/remotes/"];
+    let (status, config, refs, remotes, main_root) = tokio::join!(
+        git(folder, &status),
+        git(folder, &["config", "--list", "-z"]),
+        git(folder, &refs),
+        git(folder, &["remote"]),
+        places.main_root(folder),
+    );
+    let status = status.as_deref().and_then(Status::read);
+    let status = status.ok_or_else(unreadable)?;
+    let config = Config::read(&config.unwrap_or_default());
+    let refs = Refs::read(
+        &refs.ok_or_else(unreadable)?,
+        &remotes.ok_or_else(unreadable)?,
+    );
+
+    let branch = match &status.commit {
+        Some(_) => status.branch.clone().or_else(|| moving(&places.own)),
+        None => None,
+    };
+    let base = refs.base(branch.as_deref());
+    let apart = async {
+        let (Some(base), Some(branch)) = (&base, &branch) else {
+            return Ok(None);
+        };
+        if !base.is_apart_from(branch) {
+            return Ok(None);
+        }
+        let between = format!("{}...refs/heads/{branch}", base.reference);
+        let counts = git(folder, &["rev-list", "--left-right", "--count", &between]).await;
+        Ok(distance(&counts.ok_or_else(unreadable)?))
+    };
+    let push_remote = async {
+        let to = push(&config, branch.as_deref()?);
+        let agrees = match &to {
+            Push::IfGitAgrees(place) => goes_up(folder, branch.as_deref()?, &place.remote).await,
+            _ => false,
+        };
+        to.remote(agrees)
+    };
+    let (apart, push_remote) = tokio::join!(apart, push_remote);
+    let of_branch = branch.as_deref();
+    Ok(Some(Report {
+        below_root: below(&places.root, folder),
+        dirty: status.dirty,
+        remote: config.of_remote("origin", "url").map(str::to_owned),
+        apart: apart?,
+        upstream: of_branch.map_or(Upstream::None, |branch| {
+            status.upstream(branch, &config, &refs.tracking(branch))
+        }),
+        pull_remote: of_branch
+            .and_then(|branch| pull_remote(&config, branch))
+            .map(str::to_owned),
+        push_remote,
+        root: places.root,
+        main_root,
+        branch,
+        base,
+    }))
+}
+
+/// The branch whose commits Git is moving in a rebase.
+fn moving(own: &str) -> Option<String> {
+    ["rebase-merge", "rebase-apply"].iter().find_map(|step| {
+        let name = std::fs::read_to_string(Path::new(own).join(step).join("head-name")).ok()?;
+        let name = name.trim();
+        let name = name.strip_prefix("refs/heads/").unwrap_or(name);
+        (!name.is_empty()).then(|| name.to_owned())
+    })
+}
+
+/// Two counts with a tab in between: commits that only the base has, and those that only the branch has.
+fn distance(counts: &str) -> Option<Distance> {
+    let (behind, ahead) = counts.trim().split_once('\t')?;
+    Some(Distance {
+        ahead: ahead.parse().ok()?,
+        behind: behind.parse().ok()?,
+    })
+}
+
+/// Whether a plain `git push` sends the branch to the one it follows. The remote counts too,
+/// because two remotes can have the same branches.
+async fn goes_up(folder: &str, branch: &str, remote: &str) -> bool {
+    let format = "--format=%(push:remotename)%00%(push)%00%(upstream)";
+    let branch = format!("refs/heads/{branch}");
+    let printed = git(folder, &["for-each-ref", format, &branch]).await;
+    let printed = printed.unwrap_or_default();
+    let parts: Vec<&str> = printed.trim().split('\0').collect();
+    matches!(parts[..], [to, push, upstream] if to == remote && !push.is_empty() && push == upstream)
+}
+
+fn below(root: &str, folder: &str) -> Option<String> {
+    let real = |path: &str| std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
+    let below = real(folder);
+    let below = below.strip_prefix(real(root)).ok()?;
+    Some(below.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapters::files::TestFolder;
+
+    async fn run(folder: &str, commands: &[&str]) {
+        for command in commands {
+            let person = ["-c", "user.name=T", "-c", "user.email=t@example.com"];
+            let args: Vec<&str> = person.into_iter().chain(command.split(' ')).collect();
+            assert!(git(folder, &args).await.is_some(), "git {command}");
+        }
+    }
+
+    /// A repository with a branch `side`, one commit after `main`, on a remote.
+    async fn repository(base: &TestFolder) -> String {
+        let path = |name: &str| base.0.join(name).to_str().unwrap().to_owned();
+        std::fs::create_dir_all(base.0.join("repo/deep")).unwrap();
+        let commands = [
+            "init -q -b main",
+            "commit -q --allow-empty -m one",
+            &format!("init -q --bare {}", path("there")),
+            &format!("remote add origin {}", path("there")),
+            "push -q -u origin main",
+            "switch -q -c side",
+            "commit -q --allow-empty -m two",
+        ];
+        run(&path("repo"), &commands).await;
+        path("repo")
+    }
+
+    #[tokio::test]
+    async fn reads_a_branch_and_how_far_it_is() {
+        let base = TestFolder::new();
+        let repo = repository(&base).await;
+        std::fs::write(format!("{repo}/new.txt"), "").unwrap();
+        let found = report(&format!("{repo}/deep")).await.unwrap().unwrap();
+        assert_eq!(found.below_root.as_deref(), Some("deep"));
+        assert_eq!(found.branch.as_deref(), Some("side"));
+        assert!(found.dirty);
+        assert_eq!(found.base.unwrap().reference, "refs/remotes/origin/main");
+        let one = |ahead, behind| Some(Distance { ahead, behind });
+        assert_eq!(found.apart, one(1, 0));
+        assert_eq!(found.upstream, Upstream::None);
+        assert_eq!(found.pull_remote, None);
+        assert_eq!(found.push_remote.as_deref(), Some("origin"));
+
+        run(
+            &repo,
+            &["switch -q main", "commit -q --allow-empty -m three"],
+        )
+        .await;
+        let found = report(&repo).await.unwrap().unwrap();
+        assert_eq!(found.apart, None);
+        assert_eq!(found.pull_remote.as_deref(), Some("origin"));
+        assert_eq!(
+            found.upstream,
+            Upstream::Tracked {
+                reference: "refs/remotes/origin/main".into(),
+                distance: Distance {
+                    ahead: 1,
+                    behind: 0
+                },
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn only_pushes_past_origin_where_git_would() {
+        let base = TestFolder::new();
+        let repo = repository(&base).await;
+        run(&repo, &["remote rename origin other", "switch -q main"]).await;
+        let to = async || report(&repo).await.unwrap().unwrap().push_remote;
+        assert_eq!(to().await.as_deref(), Some("other"));
+        run(&repo, &["config remote.pushDefault nowhere"]).await;
+        assert_eq!(to().await, None);
+    }
+
+    #[tokio::test]
+    async fn a_new_repository_and_a_plain_folder_have_little_to_say() {
+        let base = TestFolder::new();
+        let path = base.0.to_str().unwrap();
+        assert_eq!(report(path).await.unwrap(), None);
+        run(path, &["init -q -b main"]).await;
+        let found = report(path).await.unwrap().unwrap();
+        assert_eq!((found.branch, found.base), (None, None));
+        assert_eq!(found.below_root.as_deref(), Some(""));
+    }
+}

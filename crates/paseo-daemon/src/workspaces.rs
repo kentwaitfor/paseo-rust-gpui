@@ -40,7 +40,7 @@ pub struct Entry {
     pub workspace: Workspace,
     pub project: Option<Project>,
     /// Only for repositories that were read since the daemon started.
-    pub git: Option<git::State>,
+    pub git: Option<git::Report>,
     /// Neither it nor its project is archived or gone.
     pub active: bool,
     /// Since when it is being put away.
@@ -213,10 +213,24 @@ mod tests {
     async fn a_list_does_not_wait_for_git_and_clients_hear_what_it_says() {
         let base = TestFolder::new();
         let repo = base.0.join("repo").to_string_lossy().into_owned();
-        let made = std::process::Command::new("git")
-            .args(["init", "--quiet", "--initial-branch", "work", &repo])
-            .status();
-        assert!(made.unwrap().success());
+        let git = |args: &[&str]| {
+            let person = ["-c", "user.name=T", "-c", "user.email=t@example.com"];
+            let made = std::process::Command::new("git")
+                .args(person)
+                .args(args)
+                .status();
+            assert!(made.unwrap().success());
+        };
+        git(&["init", "--quiet", "--initial-branch", "work", &repo]);
+        git(&[
+            "-C",
+            &repo,
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--message",
+            "one",
+        ]);
         let id = load(&base).0.open(&repo).await.unwrap();
         let id = id.workspace.workspace_id;
 
