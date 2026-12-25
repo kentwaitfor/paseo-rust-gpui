@@ -15,6 +15,7 @@ mod changing;
 mod closing;
 mod create;
 mod daemon;
+mod file;
 mod files;
 mod fork;
 mod importing;
@@ -57,7 +58,8 @@ pub use adding::{Added, AddsProjects, Matches};
 pub use background_work::BackgroundWork;
 pub use changing::ChangesWorkspaces;
 pub use daemon::{
-    Answer, Daemon, Delivery, FromTerminal, Hear, History, Switched, Told, Waited, Withdrawn,
+    Answer, Daemon, Delivery, FromTerminal, Hear, History, OpenFile, Switched, Told, Waited,
+    Withdrawn,
 };
 pub use importing::{Imported, ImportsSessions};
 pub use labels::LabelsWorkspaces;

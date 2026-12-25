@@ -75,6 +75,8 @@ mod changing;
 mod commands;
 #[path = "screens/content_width.rs"]
 mod content_width;
+#[path = "screens/files.rs"]
+mod files;
 #[path = "screens/find.rs"]
 mod find;
 #[path = "screens/forks.rs"]
@@ -147,7 +149,8 @@ const TIME: &str = "2026-01-01T00:00:00.000Z";
 struct Asked {
     page: new_workspace::AskedByPage,
     background_work: background_work::Wishes,
-    notes: RefCell<Vec<String>>,
+    notes: Rc<RefCell<Vec<String>>>,
+    files: files::Files,
     folders: RefCell<Vec<Option<String>>>,
     lists: Heard<List>,
     terminals: Heard<FromTerminal>,
@@ -189,7 +192,8 @@ impl Default for Asked {
         Self {
             page: Default::default(),
             background_work: Default::default(),
-            notes: RefCell::default(),
+            notes: Rc::default(),
+            files: Default::default(),
             folders: RefCell::default(),
             lists: Heard::default(),
             terminals: Heard::default(),
@@ -546,11 +550,21 @@ impl Daemon for Asked {
         }])))
     }
 
+    fn open_file(
+        &self,
+        file: ReadFile,
+        hear: Hear<paseo_client::files::open::News>,
+        cx: &mut gpui::App,
+    ) -> Rc<dyn paseo_screens::OpenFile> {
+        self.note(format!("open {} in {}", file.path, file.workspace));
+        self.files.open(file, self.notes.clone(), hear, cx)
+    }
+
     fn read_file(&self, file: ReadFile) -> Answer<Read> {
-        let path = file.path;
+        let (path, folder) = (file.path, file.workspace);
         self.note(match &file.unless {
-            Some(known) => format!("read {path} unless {known}"),
-            None => format!("read {path}"),
+            Some(known) => format!("read {path} in {folder} unless {known}"),
+            None => format!("read {path} in {folder}"),
         });
         let revision = self.revision.borrow().clone();
         let about = AboutFile {

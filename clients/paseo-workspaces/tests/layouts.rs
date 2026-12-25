@@ -4,7 +4,7 @@
 use paseo_client::directory::Progress;
 use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals::{List, Terminal};
-use paseo_workspaces::{DraftSetup, HostId, Layouts, Subject, Tabs, WorkspaceKey};
+use paseo_workspaces::{DraftSetup, FileSpot, HostId, Layouts, Subject, Tabs, WorkspaceKey};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -45,6 +45,11 @@ enum Target {
         draft_id: String,
         setup: Option<Value>,
     },
+    File {
+        path: String,
+        line_start: Option<u64>,
+        line_end: Option<u64>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -59,6 +64,7 @@ impl From<Target> for Subject {
             Target::Agent { agent_id } => Self::Agent(agent_id),
             Target::Terminal { terminal_id } => Self::Terminal(terminal_id),
             Target::Draft { draft_id, .. } => Self::Draft(draft_id),
+            Target::File { path, .. } => Self::File(path),
         }
     }
 }
@@ -76,6 +82,11 @@ fn run(step: Step, tabs: &mut Tabs) {
             let setup = setup.as_ref().and_then(DraftSetup::read);
             tabs.go_to_new(&draft_id, setup);
         }
+        Step::Go(Target::File {
+            path,
+            line_start,
+            line_end,
+        }) => tabs.go_to_file(&FileSpot::new(&path, line_start, line_end).unwrap()),
         Step::Go(target) => tabs.go_to(target.into()),
         Step::Select(target) => tabs.select(&target.into()),
         Step::Close(target) => tabs.close(&[target.into()]),
@@ -103,6 +114,7 @@ fn name(subject: &Subject) -> String {
         Subject::Terminal(id) => format!("terminal_{id}"),
         Subject::Draft(id) => id.clone(),
         Subject::Subagent(_) => unreachable!("the stories have none"),
+        Subject::File(path) => format!("file_{path}"),
     }
 }
 

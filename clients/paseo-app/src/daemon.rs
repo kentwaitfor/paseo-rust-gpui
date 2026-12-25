@@ -22,7 +22,8 @@ use paseo_client::connection::State;
 use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{ArchiveWish, Choice, Notice, WishNews};
 use paseo_client::files::folders::Found;
-use paseo_client::files::{Read, ReadFile};
+use paseo_client::files::open::{News as FileNews, Trouble};
+use paseo_client::files::{FileRead, Read, ReadFile};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::providers::Catalog;
@@ -46,8 +47,8 @@ use paseo_protocol::{
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Page, Prompts,
-    Screens, Setup, Switched, Told, Waited, Web, Withdrawn,
+    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, OpenFile, Page,
+    Prompts, Screens, Setup, Switched, Told, Waited, Web, Withdrawn,
 };
 use paseo_settings_view::{
     Host, HostChange, Known, Problem, Reach, SettingsScreen, SetupAgain, Speed, Updates, Way,
@@ -644,6 +645,48 @@ impl Daemon for Shared {
         let client = self.client.clone();
         let (script, terminal) = (script.to_owned(), terminal.to_owned());
         Box::pin(async move { client.stop_script(&script, &terminal).await })
+    }
+    fn open_file(
+        &self,
+        file: ReadFile,
+        mut hear: Hear<FileNews>,
+        cx: &mut App,
+    ) -> Rc<dyn OpenFile> {
+        let (file, mut news) = self.client.open_file(&file.workspace, &file.path);
+        let hearing = cx.spawn(async move |cx| {
+            while let Some(news) = news.next().await {
+                cx.update(|cx| hear(news, cx));
+            }
+        });
+        Rc::new(OpenedFile {
+            file,
+            _hearing: hearing,
+        })
+    }
+}
+
+struct OpenedFile {
+    file: paseo_network::OpenFile,
+    _hearing: Task<()>,
+}
+
+impl OpenFile for OpenedFile {
+    fn look(&self, looks: bool) {
+        self.file.look(looks);
+    }
+
+    fn retry(&self) {
+        self.file.retry();
+    }
+
+    fn read(&self, cx: &mut App) -> Task<Result<FileRead, String>> {
+        let read = self.file.read_bytes();
+        cx.spawn(async move |_| {
+            read.await.map_err(|trouble| match trouble {
+                Trouble::Failed(failure) => why(failure),
+                trouble => trouble.to_string(),
+            })
+        })
     }
 }
 

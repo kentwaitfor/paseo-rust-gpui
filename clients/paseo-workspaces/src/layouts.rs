@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 
 use crate::draft_setup::DraftSetup;
 use crate::key::WorkspaceKey;
-use crate::tabs::{Subject, Tabs};
+use crate::tabs::{FileSpot, Lines, Subject, Tabs};
 
 const VERSION: u32 = 2;
 const LAYOUTS: &str = "layoutByWorkspace";
@@ -75,20 +75,23 @@ impl Layouts {
                 .or_else(|| tabs.iter().rev().find_map(subject))
         });
         let mut open: Vec<Subject> = Vec::new();
-        for subject in panes
-            .iter()
-            .flat_map(|pane| items(&pane["tabs"]))
-            .filter_map(subject)
-        {
-            if !open.contains(&subject) {
-                open.push(subject);
+        let mut lines = BTreeMap::new();
+        for tab in panes.iter().flat_map(|pane| items(&pane["tabs"])) {
+            let Some(subject) = subject(tab).filter(|subject| !open.contains(subject)) else {
+                continue;
+            };
+            if let Some(file) = file(&tab["target"])
+                && let Some(own) = file.lines()
+            {
+                lines.insert(file.path().to_owned(), own);
             }
+            open.push(subject);
         }
         let setups = panes.iter().flat_map(|pane| items(&pane["tabs"]));
         let setups = setups.filter_map(setup).collect();
         let asked = items(self.of(PINNED, &id));
         let asked: BTreeSet<_> = asked.iter().filter_map(text_of).collect();
-        let tabs = Tabs::kept(workspace.clone(), open, selected, asked, setups);
+        let tabs = Tabs::kept(workspace.clone(), open, selected, asked, setups, lines);
         self.known.insert(workspace.clone(), tabs.clone());
         tabs
     }
@@ -120,6 +123,9 @@ impl Layouts {
                 || json!({ "target": target(subject, tabs), "createdAt": now }),
                 |tab| (*tab).clone(),
             );
+            if let Subject::File(_) = subject {
+                tab["target"] = target(subject, tabs);
+            }
             tab["tabId"] = tab_id(subject).into();
             tab
         };
@@ -229,7 +235,7 @@ fn subject(tab: &Value) -> Option<Subject> {
             let id = text_of(&target["subagentId"])?;
             Some(Subject::Subagent(SubagentKey { agent, id }))
         }
-        _ => None,
+        _ => file(target).map(|file| Subject::File(file.path().into())),
     }
 }
 
@@ -239,6 +245,24 @@ fn setup(tab: &Value) -> Option<(String, DraftSetup)> {
         return None;
     };
     Some((id, DraftSetup::read(&tab["target"]["setup"])?))
+}
+
+fn file(target: &Value) -> Option<FileSpot> {
+    // Paseo rounds numbers down.
+    let number = |name: &str| target[name].as_f64().map(|number| number as u64);
+    let is_file = target["kind"] == "file";
+    let path = target["path"].as_str().filter(|_| is_file)?;
+    FileSpot::new(path, number("lineStart"), number("lineEnd"))
+}
+
+fn with_lines(mut target: Value, lines: Option<Lines>) -> Value {
+    if let Some(Lines { start, end }) = lines {
+        target["lineStart"] = start.into();
+        if let Some(end) = end {
+            target["lineEnd"] = end.into();
+        }
+    }
+    target
 }
 
 fn target(subject: &Subject, tabs: &Tabs) -> Value {
@@ -251,6 +275,9 @@ fn target(subject: &Subject, tabs: &Tabs) -> Value {
         },
         Subject::Subagent(SubagentKey { agent, id }) => {
             json!({ "kind": "provider_subagent", "parentAgentId": agent, "subagentId": id })
+        }
+        Subject::File(path) => {
+            with_lines(json!({ "kind": "file", "path": path }), tabs.lines(path))
         }
     }
 }
@@ -265,5 +292,6 @@ fn tab_id(subject: &Subject) -> String {
             let (own, parent) = (length(id), length(agent));
             format!("provider_subagent_{parent}_{agent}_{own}_{id}")
         }
+        Subject::File(path) => format!("file_{path}"),
     }
 }

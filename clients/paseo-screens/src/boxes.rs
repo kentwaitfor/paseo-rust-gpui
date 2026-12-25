@@ -370,7 +370,9 @@ impl Screens {
         }
         let own = match self.shown_tab()? {
             Subject::Agent(id) => self.boxes.all.get(id).filter(|_| self.has_box(id)),
-            Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) => None,
+            Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) | Subject::File(_) => {
+                None
+            }
         };
         own.cloned()
     }

@@ -112,6 +112,7 @@ pub fn tab(subject: &Subject) -> Name {
         Subject::Terminal(id) => Name::of("workspace-tab", format_args!("terminal_{id}")),
         Subject::Subagent(key) => Name::of("workspace-tab", of_subagent(key)),
         Subject::Draft(id) => Name::of("workspace-tab", id),
+        Subject::File(path) => Name::of("workspace-tab", format_args!("file_{path}")),
     }
 }
 
@@ -138,6 +139,8 @@ pub fn close_tab(subject: &Subject) -> Name {
         Subject::Terminal(id) => Name::of("workspace-terminal-close", id),
         Subject::Subagent(key) => Name::of("workspace-provider-subagent-close", &key.id),
         Subject::Draft(id) => Name::of("workspace-draft-close", id),
+        // Paseo writes the path in Base64.
+        Subject::File(path) => Name::of("workspace-file-close", path),
     }
 }
 
@@ -155,6 +158,7 @@ pub fn tab_menu(subject: &Subject) -> Name {
         Subject::Terminal(id) => Name::of("workspace-tab-context", format_args!("terminal_{id}")),
         Subject::Subagent(key) => Name::of("workspace-tab-context", of_subagent(key)),
         Subject::Draft(id) => Name::of("workspace-tab-context", id),
+        Subject::File(path) => Name::of("workspace-tab-context", format_args!("file_{path}")),
     }
 }
 

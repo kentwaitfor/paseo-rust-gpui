@@ -427,23 +427,32 @@ pub(crate) fn plain(state: State, theme: &Theme) -> Div {
 /// The icon of a tab, with how its agent or terminal is in the corner. The original calls both an
 /// agent.
 pub(crate) fn tab(
-    (icon, size): (Icon, Pixels),
+    (picture, size): (AnyElement, Pixels),
     state: Option<State>,
-    color_of_icon: Color,
     backdrop: &Backdrop,
     theme: &Theme,
 ) -> Div {
+    let badge = state.and_then(|state| small_badge(state, backdrop, theme));
+    let place = div().relative().size(size).flex_none();
+    place.child(picture).children(badge)
+}
+
+/// An icon that stands for a tab.
+pub(crate) fn tab_icon(
+    (icon, size): (Icon, Pixels),
+    color: Color,
+    backdrop: &Backdrop,
+    theme: &Theme,
+) -> (AnyElement, Pixels) {
     let hovered = theme.colors.foreground;
-    let icon = icon.draw(size, Sizing::Pointer).text_color(color_of_icon);
+    let icon = icon.draw(size, Sizing::Pointer).text_color(color);
     let icon = match backdrop.of {
         Painter::Tabs => {
             icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered))
         }
         Painter::Sidebar | Painter::Switcher | Painter::Panel => icon,
     };
-    let badge = state.and_then(|state| small_badge(state, backdrop, theme));
-    let place = div().relative().size(size).flex_none();
-    place.child(icon).children(badge)
+    (icon.into_any_element(), size)
 }
 
 /// How something is, in the corner of its picture. It cuts less out of it than the one of a project

@@ -68,6 +68,7 @@ impl Screens {
             Subject::Draft(id) if self.has_written(id, cx) => Loss::Changes,
             Subject::Draft(_) | Subject::Subagent(_) => Loss::Nothing,
             Subject::Terminal(_) => Loss::Terminal,
+            Subject::File(_) => Loss::Nothing,
             Subject::Agent(id) => {
                 let (agent, host) = (self.agent(id), self.selected.as_ref().map(|key| &key.host));
                 let goes = |(agent, host)| archives_with_tab(agent, host, |id| self.agent(id));
@@ -109,7 +110,7 @@ impl Screens {
         self.archive_closed(key, agents, is_one, window, cx);
         let terminal = |(tab, _): &(Subject, Loss)| match tab {
             Subject::Terminal(id) => Some(id.clone()),
-            Subject::Agent(_) | Subject::Subagent(_) | Subject::Draft(_) => None,
+            Subject::Agent(_) | Subject::Subagent(_) | Subject::Draft(_) | Subject::File(_) => None,
         };
         let terminals: Vec<_> = closed.iter().filter_map(terminal).collect();
         self.close_terminals(key, terminals, is_one);
