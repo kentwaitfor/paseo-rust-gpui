@@ -84,14 +84,22 @@ async fn start(way: Way, root: &Path, ignored: &[&str], limit: usize) -> Result<
     };
     let follower = match way {
         Way::Inventory => {
-            let make = move |shared: Arc<Shared>, mut watcher: RecommendedWatcher| {
+            let make = move |shared: Arc<Shared>, news: mpsc::Sender<Message>| {
+                let mut watcher = alone(news)?;
                 watcher.watch(&shared.root, RecursiveMode::Recursive)?;
                 Ok(Inventory::new(shared, watcher, limit))
             };
             follow(shared, make).await?
         }
         Way::Folders => {
-            let make = move |shared, watcher| Ok(Folders::new(shared, watcher, limit));
+            let make = move |shared, news| {
+                // Where this is not used, the system starts over for all of them after each change.
+                let together = match cfg!(target_os = "macos") {
+                    true => Together::new(),
+                    false => Together::of_the_daemon(),
+                };
+                Ok(Folders::new(shared, together?.join(news), limit))
+            };
             follow(shared, make).await?
         }
     };
