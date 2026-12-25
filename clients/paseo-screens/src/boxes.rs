@@ -647,14 +647,6 @@ fn toast_of(notice: Notice) -> Toast {
     }
 }
 
-fn toast_of(notice: Notice) -> Toast {
-    match notice.tone {
-        Tone::Info => Toast::info(notice.text),
-        Tone::Warning => Toast::warning(notice.text).stays(WARNING),
-        Tone::Error => Toast::error(notice.text),
-    }
-}
-
 /// What a message said that does not wait any more. Otherwise the box says why it still does.
 fn taken_back(
     own: &mut MessageBox,
