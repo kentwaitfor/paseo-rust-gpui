@@ -9,7 +9,7 @@ use tokio::task::JoinHandle;
 use super::*;
 use crate::adapters::files::TestFolder;
 use crate::connections::lists::tests::daemon;
-use crate::connections::outbox::{Inbox, Outgoing};
+use crate::connections::outbox::{Inbox, Outgoing, Waiting};
 use crate::connections::provider_requests::{Form, Old};
 use crate::connections::requests;
 use crate::connections::sessions::Session;
@@ -133,6 +133,36 @@ impl Client {
         self.got.pop_front().unwrap()
     }
 
+    /// Receives as slowly as a client can: everything that comes still counts as waiting. Ends
+    /// with a second screen, or once the output ends with `text`.
+    async fn fall_behind(&mut self, waiting: &mut Vec<Waiting<Vec<u8>>>, text: &str) {
+        loop {
+            let frames = self.got.iter().rev();
+            let frames = frames.filter_map(|got| match got {
+                Got::Frame(kind, _, text) => Some((*kind, text)),
+                Got::Message(_) => None,
+            });
+            let end = frames.clone().flat_map(|(_, text)| text.bytes().rev());
+            let is_there = end.take(text.len()).eq(text.bytes().rev());
+            if is_there || frames.filter(|(kind, _)| *kind == 6).count() > 1 {
+                return;
+            }
+            let outgoing = tokio::time::timeout(LONG, self.inbox.queue.recv());
+            match outgoing.await.expect("nothing comes").unwrap() {
+                Outgoing::Frame(mut frame) => {
+                    self.frame(frame.take());
+                    waiting.push(frame);
+                }
+                other => self.take(other).await,
+            }
+        }
+    }
+
+    fn frame(&mut self, frame: Vec<u8>) {
+        let text = String::from_utf8(frame[2..].to_vec()).unwrap();
+        self.got.push_back(Got::Frame(frame[0], frame[1], text));
+    }
+
     async fn take(&mut self, outgoing: Outgoing) {
         let message = |frame| {
             let frame = self.outbox.fit(frame).unwrap();
@@ -143,11 +173,7 @@ impl Client {
                 let mut frame: Value = serde_json::from_str(&text.take()).unwrap();
                 self.got.push_back(Got::Message(frame["message"].take()));
             }
-            Outgoing::Frame(mut frame) => {
-                let frame = frame.take();
-                let text = String::from_utf8(frame[2..].to_vec()).unwrap();
-                self.got.push_back(Got::Frame(frame[0], frame[1], text));
-            }
+            Outgoing::Frame(mut frame) => self.frame(frame.take()),
             Outgoing::Update(update) => {
                 let frames = self.outbox.messages(&update, &self.daemon).await;
                 self.got.extend(frames.into_iter().map(message));
@@ -362,23 +388,34 @@ async fn a_client_that_leaves_gets_nothing_more() {
 async fn a_client_that_is_behind_gets_the_screen_instead() {
     let place = Place::new().await;
     let mut client = place.client("c", new_form());
-    let script = "read line; for i in $(seq 1 300000); do echo \"a rather long line $i\"; done; \
-        printf last; read line; printf more";
+    // The program waits after each part. If it wrote everything at once and the daemon were too slow
+    // for that, the worker of the terminals would break off the connection, as Paseo's does.
+    let script = "for part in 0 1 2 3 4 5; do read line; \
+        for i in $(seq $((part * 50000 + 1)) $((part * 50000 + 50000))); do \
+        echo \"a rather long line $i\"; done; printf last; done; read line; printf more";
     let terminal = place.run(&mut client, script).await;
     let seat = client.show(&terminal, Value::Null).await;
-    client.type_in(&seat["slot"], 2, "\r");
-    // The client reads nothing until the program has written everything.
     let mut other = place.client("other", new_form());
-    while !other
-        .lines(&terminal)
-        .await
-        .iter()
-        .any(|line| line == "last")
-    {
-        tokio::time::sleep(Duration::from_millis(20)).await;
+    let mut waiting = vec![];
+    for part in 1..=6 {
+        client.type_in(&seat["slot"], 2, "\r");
+        let line = format!("a rather long line {}", part * 50_000);
+        let end = [&line, "last"];
+        while !other
+            .lines(&terminal)
+            .await
+            .windows(2)
+            .any(|lines| lines == end)
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        client
+            .fall_behind(&mut waiting, &format!("{line}\r\nlast"))
+            .await;
     }
     let all = 300_000 * "a rather long line 300000\r\n".len();
     assert!(all > BEHIND);
+    drop(waiting);
     client.type_in(&seat["slot"], 2, "\r");
     let (kinds, shown, _) = client.until_end().await;
     assert!(shown.len() < all, "{}", shown.len());
@@ -566,8 +603,10 @@ async fn old_clients_hear_of_the_terminals_in_their_lists() {
     let (token, _) = token.split_once('>').unwrap();
     let id = Id::new(terminal["id"].as_str().unwrap());
     let terminals = &place.daemon.terminals;
-    assert!(!terminals.report(&id, "guess", Reported::Attention));
-    assert!(terminals.report(&id, token, Reported::Attention));
+    let guessed = terminals.report(&id, "guess", Reported::Attention).await;
+    assert!(!guessed.unwrap());
+    let told = terminals.report(&id, token, Reported::Attention).await;
+    assert!(told.unwrap());
     let notice = near.message("terminal_attention_required").await;
     let expected = json!({"serverId": "s", "terminalId": terminal["id"], "cwd": place.cwd(),
         "workspaceId": place.workspace, "reason": "needs_input", "title": "Terminal needs input",

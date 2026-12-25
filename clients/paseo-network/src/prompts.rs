@@ -8,7 +8,8 @@ use paseo_client::synced::{AgentQueue, Shown, Status};
 use paseo_client::upload::File;
 use paseo_client::{Ask, Failure};
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentProviderSwitchRequest,
+    ActiveTurnBehavior, AgentPermissionResponse, AgentPermissionResponseMessage,
+    AgentPermissionResponseMessageType, AgentProviderSwitchRequest,
     AgentProviderSwitchResponseMessagePayloadDeliveryStatus, AgentQueueMissReason,
     AgentQueuePromoteRequestMessage, AgentQueuePromoteRequestMessageType,
     AgentQueueWithdrawRequestMessage, AgentQueueWithdrawRequestMessageType, AgentSnapshotPayload,
@@ -183,6 +184,23 @@ impl Client {
             Some(error) => Err(refused::<CancelAgentRequestMessage>(error)),
             None => Ok(()),
         }
+    }
+
+    /// Answers what an agent asked the user. The agent's next update no longer has the question.
+    pub async fn answer_request(
+        &self,
+        agent: &str,
+        request: &str,
+        response: AgentPermissionResponse,
+    ) -> Result<(), Failure> {
+        self.ask(AgentPermissionResponseMessage {
+            r#type: AgentPermissionResponseMessageType::AgentPermissionResponse,
+            agent_id: agent.into(),
+            request_id: request.into(),
+            response,
+        })
+        .await
+        .map(drop)
     }
 
     /// The prompts that wait for an agent, for as long as somebody has this.

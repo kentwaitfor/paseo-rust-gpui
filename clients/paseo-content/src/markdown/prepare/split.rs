@@ -1,6 +1,10 @@
 //! Splits a text that is still being written, so that only its last part has to be read again for each new word.
 
+use std::borrow::Cow;
+
+use super::Stabilizer;
 use super::math::blocks;
+use crate::characters::is_blank;
 use crate::markdown::syntax::{Extensions, Kind, NodeId, Tree, outline};
 
 /// A part of this size doesn't grow anymore. The original counts UTF-16 units.
@@ -95,6 +99,36 @@ impl Splitter {
             self.part_starts.push(self.boundary);
         }
         self.boundary += settled;
+    }
+}
+
+/// Whether somebody still writes a text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Growth {
+    Growing,
+    #[default]
+    Complete,
+}
+
+/// Gives the parts of one text that are read for themselves, again and again while it grows. They are shown below each
+/// other like the blocks of one text.
+#[derive(Clone, Debug, Default)]
+pub struct Parts {
+    splitter: Splitter,
+    stabilizer: Stabilizer,
+}
+
+impl Parts {
+    pub fn of<'t>(&mut self, text: &'t str, growth: Growth) -> Vec<Cow<'t, str>> {
+        if growth == Growth::Complete {
+            return vec![text.into()];
+        }
+        let Split { head, tail } = self.splitter.split(text);
+        let tail = self.stabilizer.stabilize(tail);
+        let is_shown = head.is_empty() || !is_blank(&tail);
+        let mut parts: Vec<_> = head.into_iter().map(Cow::from).collect();
+        parts.extend(is_shown.then_some(tail));
+        parts
     }
 }
 

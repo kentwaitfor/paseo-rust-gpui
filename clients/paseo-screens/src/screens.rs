@@ -7,6 +7,7 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{AnyElement, AnyView, App, Context, Entity, Subscription, WeakEntity, Window, div};
 use jiff::Zoned;
+use paseo_chat::approval;
 use paseo_chat_view::{ChatEvent, ChatView, Feed, Known};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
 use paseo_client::directory::{Agent, Progress};
@@ -116,7 +117,15 @@ impl Screens {
 
     /// Takes over what a daemon tells now.
     pub fn follow(&mut self, told: Told, window: &mut Window, cx: &mut Context<Self>) {
-        self.told = told;
+        self.told = if told.host.is_some() {
+            told
+        } else {
+            Told {
+                is_connected: told.is_connected,
+                directory: told.directory,
+                ..std::mem::take(&mut self.told)
+            }
+        };
         if self.is_gone() {
             self.selected = None;
             self.show_in_shell(None, cx);
@@ -238,10 +247,11 @@ impl Screens {
             let title = agent.said.title.clone()?;
             Some((agent.said.id.clone(), title))
         });
+        let asked = agent.map_or(&[][..], |agent| &agent.said.pending_permissions);
         Feed {
             activity: Activity::of(agent, Some(&open)).in_chat(Some(&open)),
-            waits_for_permission: agent
-                .is_some_and(|agent| !agent.said.pending_permissions.is_empty()),
+            waits_for_permission: !asked.is_empty(),
+            approvals: asked.iter().filter_map(approval).collect(),
             known: Arc::new(Known {
                 folder: agent.map(|agent| agent.said.cwd.clone()),
                 agents: agents.collect(),
@@ -276,13 +286,36 @@ impl Screens {
         let clock = self.clock.clone();
         let view = cx.new(|cx| ChatView::new(feed, move |cx| clock(cx), cx));
         let own = agent.clone();
-        cx.subscribe(&view, move |screens, _, event, _| match event {
-            ChatEvent::LoadOlder => screens.daemon.load_older(&own),
-            // There is no view of a file yet.
-            ChatEvent::OpenFile(_) => {}
+        cx.subscribe_in(&view, window, move |screens, view, event, window, cx| {
+            screens.hear_chat(&own, view, event, window, cx);
         })
         .detach();
         self.chats.insert(agent, view);
+    }
+
+    fn hear_chat(
+        &self,
+        agent: &str,
+        view: &Entity<ChatView>,
+        event: &ChatEvent,
+        window: &Window,
+        cx: &Context<Self>,
+    ) {
+        match event {
+            ChatEvent::LoadOlder => self.daemon.load_older(agent),
+            // There is no view of a file yet.
+            ChatEvent::OpenFile(_) => {}
+            ChatEvent::Answer { request, response } => {
+                let answer = self.daemon.answer(agent, request, response.clone());
+                let (view, request) = (view.downgrade(), request.clone());
+                cx.spawn_in(window, async move |_, cx| {
+                    let is_ok = answer.await.is_ok();
+                    // The chat may be closed by then.
+                    let _ = view.update(cx, |view, cx| view.answered(&request, is_ok, cx));
+                })
+                .detach();
+            }
+        }
     }
 
     fn open_agents(&self) -> BTreeSet<String> {

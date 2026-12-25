@@ -20,17 +20,22 @@ use paseo_protocol::{
 
 mod actions;
 mod branches;
+mod committing;
 mod diffs;
 mod live;
 mod merges;
+mod pull_requests;
 mod worktrees;
 
+pub use pull_requests::describe as describe_pull_request;
 pub use worktrees::source as worktree;
 
 use super::{Reply, unless_missing};
 use crate::adapters::git::{self, Report};
-use crate::connections::Daemon;
+use crate::code_hosts::Web;
+use crate::connections::describe::forge_web;
 use crate::connections::outbox::Outbox;
+use crate::connections::{Daemon, worktree_archives};
 
 /// Gives the request back if it is about something else.
 pub async fn answer(
@@ -42,6 +47,11 @@ pub async fn answer(
     let answer = match request {
         Request::CheckoutStatusRequest(request) => {
             SessionOutboundMessage::CheckoutStatusResponse(Box::new(status(daemon, *request).await))
+        }
+        Request::CheckoutPrStatusRequest(request) => {
+            SessionOutboundMessage::CheckoutPrStatusResponse(Box::new(
+                pull_requests::status(daemon, *request).await,
+            ))
         }
         Request::CheckoutCommitsListRequest(request) => {
             SessionOutboundMessage::CheckoutCommitsListResponse(Box::new(
@@ -56,6 +66,11 @@ pub async fn answer(
         Request::PaseoWorktreeListRequest(request) => {
             SessionOutboundMessage::PaseoWorktreeListResponse(Box::new(
                 worktrees::list(daemon, *request).await,
+            ))
+        }
+        Request::PaseoWorktreeArchiveRequest(request) => {
+            SessionOutboundMessage::PaseoWorktreeArchiveResponse(Box::new(
+                worktree_archives::archive(daemon, *request, outbox).await,
             ))
         }
         Request::CreatePaseoWorktreeRequest(request) => {
@@ -83,6 +98,10 @@ pub async fn answer(
                 Err(other) => other,
                 answered => return answered,
             };
+            let other = match committing::answer(daemon, other, outbox).await {
+                Err(other) => other,
+                answered => return answered,
+            };
             return live::answer(daemon, other, text, outbox).await;
         }
     };
@@ -93,14 +112,11 @@ async fn status(daemon: &Daemon, request: CheckoutStatusRequest) -> CheckoutStat
     let folder = daemon.workspaces.absolute(&request.cwd);
     daemon.workspaces.look(&folder);
     let payload = match daemon.workspaces.repository(&folder).await {
-        Ok(Some(report)) => {
-            CheckoutStatusResponsePayload::Option_(Box::new(describe(report, request)))
-        }
-        Ok(None) => {
-            let mut none = no_repository(request);
-            none.upstream_ref = Some(None);
-            none.worktree_relative_cwd = Some(None);
-            CheckoutStatusResponsePayload::Option(Box::new(none))
+        Ok(report) => {
+            let web = report
+                .as_ref()
+                .and_then(|report| daemon.code_hosts.shown(&folder, report).1);
+            status_of(report, web, request)
         }
         Err(error) => {
             let mut none = no_repository(request);
@@ -114,8 +130,24 @@ async fn status(daemon: &Daemon, request: CheckoutStatusRequest) -> CheckoutStat
     }
 }
 
+/// `None` if there is no repository.
+pub fn status_of(
+    report: Option<Report>,
+    web: Option<Web>,
+    request: CheckoutStatusRequest,
+) -> CheckoutStatusResponsePayload {
+    let Some(report) = report else {
+        let mut none = no_repository(request);
+        none.upstream_ref = Some(None);
+        none.worktree_relative_cwd = Some(None);
+        return CheckoutStatusResponsePayload::Option(Box::new(none));
+    };
+    CheckoutStatusResponsePayload::Option_(Box::new(describe(report, web, request)))
+}
+
 fn describe(
     report: Report,
+    web: Option<Web>,
     request: CheckoutStatusRequest,
 ) -> CheckoutStatusResponsePayloadOption2 {
     let count = |count: u32| f64::from(count).into();
@@ -172,7 +204,7 @@ fn describe(
         ),
         push_remote: Some(report.push_remote),
         worktree_relative_cwd: Some(report.below_root),
-        forge_web: None,
+        forge_web: web.map(forge_web),
         is_git: Default::default(),
         is_paseo_owned_worktree: Default::default(),
         repo_root: report.root,

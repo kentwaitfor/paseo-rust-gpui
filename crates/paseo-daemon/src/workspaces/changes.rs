@@ -6,7 +6,7 @@ use std::sync::PoisonError;
 
 use indexmap::IndexMap;
 use paseo_core::workspaces::{
-    Folder, Managed, Resident, Surroundings, Wishes, Workspace, Workspaces,
+    Folder, Managed, Resident, Surroundings, Wishes, Workspace, WorkspaceKind, Workspaces,
 };
 
 use super::{Directory, Entry, OpenError, real_path};
@@ -115,17 +115,29 @@ impl Directory {
             },
         )?;
         let projects = changed_projects(&known, &next);
+        let mut before = known.workspaces.iter();
+        let before = before.find(|one| one.workspace_id == id);
+        let since = before.and_then(|one| one.archived_at.clone());
         self.save(&mut known, next)?;
         let entry = self.entry(&known, &id).ok_or(OpenError::NotFound(path))?;
+        let updates = &self.repositories.updates;
+        let back_since = since.filter(|_| entry.workspace.archived_at.is_none());
+        if back_since.is_some() {
+            // Its agents come first. Then `is_back` tells the rest.
+            updates.publish(Update::Returns(id.clone()));
+        }
         drop(known);
         self.read_again(&entry.workspace.cwd).await;
-        let updates = &self.repositories.updates;
         for project in projects {
             updates.publish(Update::Project(project));
         }
         updates.publish(Update::Workspace(id));
         // The answer has only what is saved, like Paseo's. Lists and updates have the rest.
-        Ok(Entry { git: None, ..entry })
+        Ok(Entry {
+            git: None,
+            back_since,
+            ..entry
+        })
     }
 
     /// Saves what is known if it changed. The lock is held meanwhile, so that saves cannot overtake
@@ -186,9 +198,14 @@ impl Directory {
 
     /// Puts a workspace away. Its folder stays as it is.
     pub async fn archive(&self, id: &str, at: &str) -> io::Result<()> {
+        let found = self.find(id).await.map(|entry| entry.workspace);
+        let head = match found.filter(|found| found.kind == WorkspaceKind::Worktree) {
+            Some(found) => git::head(found.worktree_root.as_ref().unwrap_or(&found.cwd)).await,
+            None => None,
+        };
         let mut known = self.known.lock().await;
         let mut next = known.clone();
-        if next.archive(id, at) {
+        if next.archive(id, at, head) {
             self.save(&mut known, next)?;
             drop(known);
             self.publish(Update::Workspace(id.into()));
@@ -218,6 +235,17 @@ impl Directory {
             Err(OpenError::NotFound(_)) => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// Clients hear nothing of a workspace from now on, because its agents come back first.
+    pub fn returns(&self, id: &str) {
+        self.publish(Update::Returns(id.to_owned()));
+    }
+
+    /// The agents of a workspace that came back are back too.
+    pub fn is_back(&self, id: &str) {
+        self.publish(Update::Returned(id.to_owned()));
+        self.publish(Update::Workspace(id.to_owned()));
     }
 
     /// Shows to clients that these workspaces are being put away, since `at`, or no longer.
@@ -306,7 +334,7 @@ impl Directory {
 }
 
 /// The ids of projects that are new or not as before.
-fn changed_projects(known: &Workspaces, next: &Workspaces) -> Vec<String> {
+pub(super) fn changed_projects(known: &Workspaces, next: &Workspaces) -> Vec<String> {
     let changed = next.projects.iter();
     let changed = changed.filter(|one| known.project(&one.project_id) != Some(one));
     changed.map(|one| one.project_id.clone()).collect()

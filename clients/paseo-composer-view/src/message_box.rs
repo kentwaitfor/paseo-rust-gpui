@@ -11,6 +11,7 @@ use gpui::{
 };
 use paseo_client::prompts::When;
 use paseo_composer::{Arrow, Button, Context as Held, Queue, Recall, Situation};
+use paseo_ui::alert;
 use paseo_ui::color::Color;
 use paseo_ui::control::Press;
 use paseo_ui::font::line_height;
@@ -23,7 +24,7 @@ use paseo_ui::theme::ActiveTheme;
 
 use crate::sizes::Sizes;
 use crate::waiting::{self, Tell};
-use crate::{alert, disc, meter, names};
+use crate::{disc, meter, names};
 
 /// Browsers and desktops leave room for two lines, and an iPhone for one.
 const LEAST: Pixels = if cfg!(target_os = "ios") {
@@ -466,7 +467,7 @@ impl Render for MessageBox {
             .flex_col()
             .gap_3()
             .children(queue)
-            .children(error.map(|error| alert::error(error, window, cx)))
+            .children(error.map(|error| alert::error(names::ERROR, error, window, cx)))
             .child(self.draw_box(is_compact, sizes, window, cx))
     }
 }

@@ -1,0 +1,164 @@
+//! Short messages, used without a window. Places are the original's, whose sizes follow from its styles.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{Pixels, Size, point, px, size};
+use paseo_ui::driver::{Driver, Heard};
+use paseo_ui::names::Name;
+use paseo_ui::shell::Shell;
+use paseo_ui::theme::Preference;
+use paseo_ui::toast::{self, Button, Gone, Id, TOAST, Toast};
+use paseo_ui::window_buttons::WindowButtons;
+
+const PHONE: Size<Pixels> = size(px(390.), px(844.));
+const DESKTOP: Size<Pixels> = size(px(1200.), px(800.));
+const UNDO: Name = Name::new("undo");
+
+fn millis(millis: u64) -> Duration {
+    Duration::from_millis(millis)
+}
+
+fn open(window: Size<Pixels>, has_tabs: bool) -> Driver {
+    Driver::open(window, Preference::Auto, |window, cx| {
+        let mut shell = Shell::new(window, cx);
+        shell.set_window_buttons(WindowButtons::Outside, cx);
+        shell.start(cx);
+        shell.show_tabs(has_tabs, cx);
+        shell
+    })
+}
+
+fn show(driver: &mut Driver, toast: Toast) -> Id {
+    driver.update(|_, cx| toast::show(toast, cx))
+}
+
+fn text(driver: &mut Driver) -> Option<String> {
+    let Heard { role, label, .. } = driver.heard(&TOAST)?;
+    assert_eq!(role, "Alert");
+    label
+}
+
+/// Pictures come one after another, so what moves has time for it.
+fn settle(driver: &mut Driver) {
+    for _ in 0..12 {
+        driver.wait(millis(16));
+    }
+}
+
+#[test]
+fn it_goes_when_its_time_is_over() {
+    let mut driver = open(DESKTOP, false);
+    show(&mut driver, Toast::copied(None));
+    driver.wait(millis(2190));
+    assert_eq!(text(&mut driver).as_deref(), Some("Copied"));
+    driver.wait(millis(10));
+    // It fades first.
+    assert!(driver.find(&TOAST).is_some());
+    settle(&mut driver);
+    assert_eq!(text(&mut driver), None);
+
+    show(&mut driver, Toast::error("No"));
+    driver.wait(millis(3190));
+    assert!(driver.find(&TOAST).is_some());
+    driver.wait(millis(10));
+    settle(&mut driver);
+    assert!(driver.find(&TOAST).is_none());
+}
+
+#[test]
+fn a_new_one_takes_the_place_of_the_old_one() {
+    let mut driver = open(DESKTOP, false);
+    let heard = Rc::new(RefCell::new(vec![]));
+    let toast = |text: &'static str| {
+        let heard = heard.clone();
+        Toast::new(text).when_gone(move |gone, _| heard.borrow_mut().push((text, gone)))
+    };
+    let first = show(&mut driver, toast("first"));
+    driver.wait(millis(2000));
+    let second = show(&mut driver, toast("second"));
+    assert_eq!(*heard.borrow(), [("first", Gone::Replaced)]);
+    // Neither the time of the first one nor its owner takes the second one away.
+    driver.wait(millis(1000));
+    driver.update(|_, cx| toast::dismiss(first, cx));
+    assert_eq!(text(&mut driver).as_deref(), Some("second"));
+    driver.update(|_, cx| toast::dismiss(second, cx));
+    driver.update(|_, cx| toast::dismiss(second, cx));
+    let all = [("first", Gone::Replaced), ("second", Gone::Dismissed)];
+    assert_eq!(*heard.borrow(), all);
+
+    // One that comes while another one fades is there again.
+    driver.wait(millis(16));
+    show(&mut driver, toast("third"));
+    settle(&mut driver);
+    assert_eq!(text(&mut driver).as_deref(), Some("third"));
+    assert_eq!(*heard.borrow(), all);
+    show(&mut driver, Toast::new(" "));
+    assert_eq!(text(&mut driver).as_deref(), Some("third"));
+}
+
+#[test]
+fn it_stays_while_the_mouse_is_on_it() {
+    let mut driver = open(DESKTOP, false);
+    show(&mut driver, Toast::new("Read me"));
+    driver.wait(millis(1200));
+    driver.hover(&TOAST);
+    driver.wait(millis(60_000));
+    assert!(driver.find(&TOAST).is_some());
+    driver.move_mouse(point(px(600.), px(700.)));
+    // It has the rest of its time.
+    driver.wait(millis(990));
+    assert!(driver.find(&TOAST).is_some());
+    driver.wait(millis(10));
+    settle(&mut driver);
+    assert!(driver.find(&TOAST).is_none());
+}
+
+#[test]
+fn its_button_works_until_it_goes() {
+    let mut driver = open(DESKTOP, false);
+    let count = Rc::new(RefCell::new(0));
+    let presses = count.clone();
+    let undo = Button::new(UNDO, "Undo", move |id, _, cx| {
+        *presses.borrow_mut() += 1;
+        toast::dismiss(id, cx);
+    });
+    let toast = Toast::new("Agent archived").button(undo).stays_on();
+    show(&mut driver, toast);
+    driver.wait(millis(60_000));
+    driver.click(&UNDO);
+    assert_eq!(*count.borrow(), 1);
+    driver.click(&UNDO);
+    assert_eq!(*count.borrow(), 1);
+    settle(&mut driver);
+    assert!(driver.find(&TOAST).is_none());
+}
+
+#[test]
+fn it_is_below_the_header_in_the_middle() {
+    let place = |window, has_tabs| {
+        let mut driver = open(window, has_tabs);
+        show(&mut driver, Toast::new("Hello").stays_on());
+        settle(&mut driver);
+        let found = driver.find(&TOAST).unwrap();
+        (f32::from(found.top()), f32::from(found.center().x))
+    };
+    assert_eq!(place(PHONE, false), (72., 195.));
+    assert_eq!(place(PHONE, true), (72., 195.));
+    assert_eq!(place(DESKTOP, false), (44., 600.));
+    // There it is in the middle of what is beside the sidebar.
+    assert_eq!(place(DESKTOP, true), (86., 320. + 440.));
+}
+
+#[test]
+fn a_long_one_has_several_lines() {
+    for (window, most) in [(DESKTOP, 480.), (PHONE, 0.92 * (390. - 32.))] {
+        let mut driver = open(window, false);
+        show(&mut driver, Toast::warning("word ".repeat(60)));
+        settle(&mut driver);
+        let found = driver.find(&TOAST).unwrap();
+        assert!((f32::from(found.size.width) - most).abs() < 1., "{found:?}");
+        assert!(found.size.height > px(60.), "{found:?}");
+    }
+}

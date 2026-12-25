@@ -148,6 +148,7 @@ pub(crate) fn compact_toggle(open: bool, press: Press, theme: &Theme) -> Control
     let button = header_button((names::MENU_BUTTON, menu_label(open)), Sizing::Touch, theme)
         .aria_expanded(open)
         .on_click(press)
+        .rounded(radius::FULL)
         .child(
             div()
                 .w(px(16.))
@@ -157,7 +158,7 @@ pub(crate) fn compact_toggle(open: bool, press: Press, theme: &Theme) -> Control
                 .justify_between()
                 .children([line(16.), line(16.), line(8.)]),
         );
-    Control::new(names::MENU_BUTTON, button, Ring::Inside(radius::MD))
+    Control::new(names::MENU_BUTTON, button, Ring::Inside(radius::FULL))
         .tooltip(toggle_tooltip(Side::Right))
 }
 

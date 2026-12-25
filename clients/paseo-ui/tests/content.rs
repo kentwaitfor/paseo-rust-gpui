@@ -1,0 +1,561 @@
+//! Chat text, used without a window. `compare/markdown-actions.ts` shows how the original looks then.
+
+use std::cell::{Cell, RefCell};
+use std::fs;
+use std::path::Path;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::prelude::*;
+use gpui::{
+    Context, Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, Subscription, Window, div, point, px, size,
+};
+use paseo_content::markdown::prepare::{Growth, Options};
+use paseo_ui::content::{
+    Choices, Density, Enlarged, Followed, Markdown, Picture, Place, Press, Selection, selectable,
+};
+use paseo_ui::driver::Driver;
+use paseo_ui::names::Name;
+use paseo_ui::theme::Preference;
+
+const WIDTH: f32 = 600.;
+/// Each text has this much room, so that a test knows where it starts.
+const HEIGHT: f32 = 400.;
+
+struct Chat {
+    selection: Entity<Selection>,
+    texts: Vec<Entity<Markdown>>,
+    _events: Vec<Subscription>,
+}
+
+impl Render for Chat {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let texts = self
+            .texts
+            .iter()
+            .map(|text| div().h(px(HEIGHT)).child(text.clone()));
+        selectable(&self.selection, div().w(px(WIDTH)).children(texts), cx)
+    }
+}
+
+struct Person {
+    driver: Driver,
+    texts: Vec<Entity<Markdown>>,
+    followed: Rc<RefCell<Vec<(Followed, Press)>>>,
+    /// How many pictures were pressed to see them larger.
+    enlarged: Rc<Cell<usize>>,
+}
+
+impl Person {
+    fn reads(texts: &[&str]) -> Self {
+        let followed = Rc::new(RefCell::new(Vec::new()));
+        let shown = Rc::new(RefCell::new(Vec::new()));
+        let enlarged = Rc::new(Cell::new(0));
+        let (log, views, count) = (followed.clone(), shown.clone(), enlarged.clone());
+        let window = size(px(WIDTH + 100.), px(HEIGHT * texts.len() as f32));
+        let texts: Vec<_> = texts.iter().map(|text| (*text).to_owned()).collect();
+        let driver = Driver::open(window, Preference::Auto, move |_, cx| {
+            let selection = cx.new(Selection::new);
+            let texts: Vec<_> = texts
+                .iter()
+                .enumerate()
+                .map(|(message, text)| {
+                    let choices = Choices {
+                        ui: "Sans".into(),
+                        mono: "Mono".into(),
+                        syntax: paseo_highlight::Theme::One,
+                    };
+                    let markdown =
+                        Markdown::new(text, Options::default(), choices, Density::default());
+                    cx.new(|cx| markdown.selected_in(&selection, Place { message, part: 0 }, cx))
+                })
+                .collect();
+            let events = texts.iter().flat_map(|text| {
+                let (log, count) = (log.clone(), count.clone());
+                [
+                    cx.subscribe(text, move |_, _, event: &(Followed, Press), _| {
+                        log.borrow_mut().push(event.clone());
+                    }),
+                    cx.subscribe(text, move |_, _, _: &Enlarged, _| {
+                        count.set(count.get() + 1)
+                    }),
+                ]
+            });
+            let events = events.collect();
+            views.borrow_mut().clone_from(&texts);
+            Chat {
+                selection,
+                texts,
+                _events: events,
+            }
+        });
+        let texts = shown.take();
+        Self {
+            driver,
+            texts,
+            followed,
+            enlarged,
+        }
+    }
+
+    /// Gives a picture to the first message, or tells it that there is none.
+    fn gets_picture(&mut self, source: &str, file: Option<&str>) {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pictures");
+        let text = self.texts[0].clone();
+        self.driver.update(|_, cx| {
+            let picture = file.map_or(Picture::Unavailable, |file| {
+                let bytes = fs::read(folder.join(file)).expect("a picture");
+                Picture::read(bytes, &cx.svg_renderer())
+            });
+            text.update(cx, |text, cx| text.set_picture(source, picture, cx));
+        });
+    }
+
+    /// Gives the first message more text, or another one.
+    fn gets_text(&mut self, source: &str) {
+        let text = self.texts[0].clone();
+        self.driver.update(|_, cx| {
+            text.update(cx, |text, cx| {
+                text.set_source(source, Growth::Growing, Options::default(), cx);
+            });
+        });
+    }
+
+    fn finds_picture(&mut self, number: usize) -> Point<Pixels> {
+        let text = self.texts[0].clone();
+        self.driver
+            .update(|window, cx| text.read(cx).picture_at(number, WIDTH, window, cx))
+    }
+
+    fn missing(&mut self) -> Vec<String> {
+        let text = self.texts[0].clone();
+        self.driver.update(|_, cx| text.read(cx).missing_pictures())
+    }
+
+    fn clicks_at(&mut self, place: Point<Pixels>) {
+        self.presses(place, 1, Modifiers::default());
+        self.lets_go(place);
+    }
+
+    /// Where a text starts, in the first message that has it.
+    #[track_caller]
+    fn find(&mut self, said: &str) -> Point<Pixels> {
+        let texts = self.texts.clone();
+        let place = self.driver.update(|window, cx| {
+            texts.iter().enumerate().find_map(|(at, text)| {
+                let place = text.read(cx).place_of(said, WIDTH, window, cx)?;
+                Some(place + point(px(0.), px(HEIGHT * at as f32)))
+            })
+        });
+        place.unwrap_or_else(|| panic!("nothing says {said}"))
+    }
+
+    fn does(&mut self, event: impl Into<PlatformInput>) {
+        let event = event.into();
+        self.driver
+            .update(|window, cx| window.dispatch_event(event, cx));
+    }
+
+    fn presses(&mut self, position: Point<Pixels>, click_count: usize, modifiers: Modifiers) {
+        self.does(PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers,
+            click_count,
+            first_mouse: false,
+        }));
+    }
+
+    fn moves(&mut self, position: Point<Pixels>, pressed_button: Option<MouseButton>) {
+        let modifiers = Modifiers::default();
+        self.does(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button,
+            modifiers,
+        }));
+    }
+
+    fn lets_go(&mut self, position: Point<Pixels>) {
+        self.does(PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..MouseUpEvent::default()
+        }));
+    }
+
+    #[track_caller]
+    fn clicks(&mut self, said: &str, times: usize) {
+        let place = self.find(said) + point(px(1.), px(0.));
+        self.presses(place, times, Modifiers::default());
+        self.lets_go(place);
+    }
+
+    /// Holds the mouse from where one text starts to where another one does.
+    #[track_caller]
+    fn selects(&mut self, from: &str, to: &str) {
+        let (from, to) = (self.find(from), self.find(to));
+        self.presses(from, 1, Modifiers::default());
+        self.moves(to, Some(MouseButton::Left));
+        self.lets_go(to);
+    }
+
+    fn copies(&mut self) -> Option<String> {
+        let keys = if cfg!(target_os = "macos") {
+            "cmd-c"
+        } else {
+            "ctrl-c"
+        };
+        self.driver.press(keys);
+        self.clipboard()
+    }
+
+    fn clipboard(&mut self) -> Option<String> {
+        self.driver.update(|_, cx| cx.read_from_clipboard()?.text())
+    }
+}
+
+#[test]
+fn a_selection_is_copied_as_markdown() {
+    let mut person = Person::reads(&["One **strong** word\n\n- and a `list`\n- of two"]);
+    assert_eq!(person.copies(), None);
+    person.selects("strong", "of two");
+    assert_eq!(
+        person.copies().as_deref(),
+        Some("**strong** word\n\n- and a `list`")
+    );
+    // It works as well from the end to the start.
+    person.selects("word", "One");
+    assert_eq!(person.copies().as_deref(), Some("One **strong**"));
+    // A click elsewhere ends it, and then nothing new is copied.
+    person.clicks("word", 1);
+    assert_eq!(person.copies().as_deref(), Some("One **strong**"));
+}
+
+#[test]
+fn a_selection_grows_by_words_and_lines_after_more_clicks() {
+    let mut person = Person::reads(&["One two three\n\nFour\n\n```\nfive six\nseven\n```"]);
+    person.clicks("two", 2);
+    assert_eq!(person.copies().as_deref(), Some("two"));
+    person.clicks("two", 3);
+    assert_eq!(person.copies().as_deref(), Some("One two three"));
+    person.clicks("six", 3);
+    assert_eq!(person.copies().as_deref(), Some("five six"));
+
+    let (start, end) = (
+        person.find("two") + point(px(1.), px(0.)),
+        person.find("three") + point(px(1.), px(0.)),
+    );
+    person.presses(start, 2, Modifiers::default());
+    person.moves(end, Some(MouseButton::Left));
+    assert_eq!(person.copies().as_deref(), Some("two three"));
+    person.lets_go(end);
+}
+
+#[test]
+fn shift_moves_the_end_of_a_selection() {
+    let mut person = Person::reads(&["One two three four"]);
+    person.selects("two", "three");
+    let end = person.find("four");
+    person.presses(end, 1, Modifiers::shift());
+    person.lets_go(end);
+    assert_eq!(person.copies().as_deref(), Some("two three"));
+}
+
+#[test]
+fn a_selection_goes_across_messages() {
+    let mut person = Person::reads(&["First\n\nmessage", "Second message", "Third"]);
+    person.selects("message", "Third");
+    assert_eq!(
+        person.copies().as_deref(),
+        Some("message\n\nSecond message")
+    );
+}
+
+#[test]
+fn links_tell_when_they_are_pressed() {
+    let mut person = Person::reads(&[
+        "See [a page](https://a.b/c) or [a script](javascript:x) or [a file](src/a.rs)",
+    ]);
+    person.clicks("a page", 1);
+    person.clicks("a script", 1);
+    person.clicks("a file", 1);
+    let urls: Vec<_> = person
+        .followed
+        .take()
+        .into_iter()
+        .map(|(link, _)| link.url)
+        .collect();
+    assert_eq!(urls, ["https://a.b/c", "src/a.rs"]);
+
+    // A link that the mouse left again is not followed, and nothing is selected.
+    let (link, away) = (person.find("page"), person.find("or"));
+    person.presses(link, 1, Modifiers::default());
+    person.moves(away, Some(MouseButton::Left));
+    person.lets_go(away);
+    assert_eq!(person.followed.take(), []);
+    assert_eq!(person.copies(), None);
+
+    person.does(PlatformInput::MouseDown(MouseDownEvent {
+        button: MouseButton::Right,
+        position: link,
+        ..MouseDownEvent::default()
+    }));
+    assert_eq!(person.followed.take()[0].1, Press::Menu(link));
+}
+
+#[test]
+fn a_link_says_where_it_leads_after_a_while() {
+    let mut person = Person::reads(&["\n\nSee [a page](https://a.b/c) and https://a.b/d"]);
+    let tooltip = |number| Name::of("link-tooltip", format!("0-0-{number}"));
+    let place = person.find("a page") + point(px(1.), px(0.));
+    person.moves(place, None);
+    person.driver.wait(Duration::from_millis(390));
+    assert_eq!(person.driver.find(&tooltip(0)), None);
+    person.driver.wait(Duration::from_millis(20));
+    let shown = person.driver.find(&tooltip(0)).expect("the tooltip");
+    // It has no room above.
+    assert!(shown.top() > place.y);
+    let place = person.find("https://a.b/d") + point(px(1.), px(0.));
+    person.moves(place, None);
+    person.driver.wait(Duration::from_millis(80));
+    assert_eq!(person.driver.find(&tooltip(0)), None);
+    // This one says it already.
+    person.driver.wait(Duration::from_secs(1));
+    assert_eq!(person.driver.find(&tooltip(1)), None);
+}
+
+#[test]
+fn code_and_quotes_have_a_button_that_copies() {
+    let mut person =
+        Person::reads(&["```rs\nfn a() {}\n```\n\n> Some *quoted* text\n>\n> > and more"]);
+    let button = |number| Name::of("block-copy", format!("0-0-{number}"));
+    let label =
+        |person: &mut Person, number| person.driver.heard(&button(number)).unwrap().label.unwrap();
+    assert_eq!(label(&mut person, 0), "Copy code");
+    person.driver.click(&button(0));
+    assert_eq!(person.clipboard().as_deref(), Some("fn a() {}"));
+    assert_eq!(label(&mut person, 0), "Copied");
+    person.driver.wait(Duration::from_millis(1510));
+    assert_eq!(label(&mut person, 0), "Copy code");
+
+    // The inner quote ends first.
+    assert_eq!(label(&mut person, 1), "Copy quote");
+    person.driver.click(&button(1));
+    assert_eq!(person.clipboard().as_deref(), Some("and more"));
+    person.driver.click(&button(2));
+    assert_eq!(
+        person.clipboard().as_deref(),
+        Some("Some _quoted_ text\n\n> and more")
+    );
+    // Pressing them selects nothing.
+    assert_eq!(
+        person.copies().as_deref(),
+        Some("Some _quoted_ text\n\n> and more")
+    );
+}
+
+#[test]
+fn a_wide_table_moves_sideways_only() {
+    let cells = |text: &str| format!("|{}\n", format!(" {text} |").repeat(12));
+    let table = cells("headings") + &cells("-") + &cells("contents");
+    let mut person = Person::reads(&[&table]);
+    let place = point(px(20.), px(20.));
+    person.moves(place, None);
+    let mut after = |x: f32, y: f32| {
+        person.does(PlatformInput::Scroll(ScrollEvent {
+            position: place,
+            delta: ScrollDelta::Pixels(point(px(x), px(y))),
+            ..ScrollEvent::default()
+        }));
+        let table = person.texts[0].clone();
+        person.driver.update(|_, cx| table.read(cx).scrolled(0))
+    };
+    assert_eq!(after(-50., 10.), 50.);
+    // The chat scrolls then.
+    assert_eq!(after(10., -200.), 50.);
+    assert_eq!(after(500., 0.), 0.);
+    let end = after(-1e6, 0.);
+    assert!(end > 50. && end < 1e5, "{end}");
+}
+
+#[test]
+fn a_picture_is_waited_for_and_then_opens_when_it_is_pressed() {
+    let mut person =
+        Person::reads(&["One ![a](a.png) and ![b](<b c.png>) and [![a](a.png)](https://a.b) here"]);
+    assert_eq!(person.missing(), ["a.png", "b c.png"]);
+    let place = person.finds_picture(0);
+    person.clicks_at(place);
+    assert_eq!(person.enlarged.get(), 0);
+
+    let after = person.find("here");
+    person.gets_picture("a.png", Some("wide.png"));
+    assert_eq!(person.missing(), ["b c.png"]);
+    // It is wider than the empty square was.
+    assert!(person.find("here").x > after.x);
+    let place = person.finds_picture(0);
+    person.clicks_at(place);
+    assert_eq!(person.enlarged.get(), 1);
+    // A press that ends elsewhere does nothing, and one with a link follows it.
+    person.presses(place, 1, Modifiers::default());
+    person.lets_go(after);
+    let linked = person.finds_picture(2);
+    person.clicks_at(linked);
+    assert_eq!(person.enlarged.get(), 1);
+    assert_eq!(person.followed.take()[0].0.url, "https://a.b");
+}
+
+#[test]
+fn a_missing_picture_is_replaced_by_its_description() {
+    let mut person = Person::reads(&["See ![a *cat*](cat.png) here"]);
+    person.selects("See", "here");
+    person.gets_picture("cat.png", None);
+    // The selection ended, because the text is another one now.
+    assert_eq!(person.copies(), None);
+    assert!(person.missing().is_empty());
+    person.selects("See", "here");
+    assert_eq!(person.copies().as_deref(), Some("See a cat"));
+}
+
+#[test]
+fn a_picture_is_copied_with_the_address_that_somebody_wrote() {
+    let mut person = Person::reads(&["One\n\n![a](<b c.svg>)"]);
+    person.gets_picture("b c.svg", Some("icon.svg"));
+    let start = person.find("One");
+    let end = person.finds_picture(0) + point(px(10.), px(0.));
+    person.presses(start, 1, Modifiers::default());
+    person.moves(end, Some(MouseButton::Left));
+    person.lets_go(end);
+    assert_eq!(person.copies().as_deref(), Some("One\n\n![a](b c.svg)"));
+}
+
+#[test]
+fn a_moving_picture_goes_on_by_itself() {
+    let mut person = Person::reads(&["![a](a.gif)"]);
+    person.gets_picture("a.gif", Some("moving.gif"));
+    let moved = |person: &mut Person| {
+        let text = person.texts[0].clone();
+        person.driver.update(|_, cx| text.read(cx).moved_for())
+    };
+    let millis = Duration::from_millis;
+    person.driver.wait(millis(210));
+    assert_eq!(moved(&mut person), millis(200));
+    person.driver.wait(millis(45));
+    assert_eq!(moved(&mut person), millis(250));
+}
+
+#[test]
+fn a_growing_text_keeps_what_is_selected_before_its_end() {
+    let mut person = Person::reads(&["One two\n\nThree fo"]);
+    person.selects("two", "fo");
+    person.gets_text("One two\n\nThree four **fi");
+    // As in a browser, a text that changed is not selected anymore.
+    assert_eq!(person.copies().as_deref(), Some("two"));
+    person.selects("One", "two");
+    person.gets_text("One two\n\nThree four **five** six");
+    assert_eq!(person.copies().as_deref(), Some("One"));
+
+    // Somebody can go on with a selection while the text grows.
+    let start = person.find("two");
+    person.presses(start, 1, Modifiers::default());
+    let end = person.find("four");
+    person.moves(end, Some(MouseButton::Left));
+    person.gets_text("One two\n\nThree four **five** six seven");
+    let end = person.find("seven");
+    person.moves(end, Some(MouseButton::Left));
+    person.lets_go(end);
+    assert_eq!(
+        person.copies().as_deref(),
+        Some("two\n\nThree four **five** six")
+    );
+}
+
+#[test]
+fn a_growing_text_keeps_its_pictures_and_buttons() {
+    let mut person = Person::reads(&["```\na\n```\n\n![a](a.png) and"]);
+    person.gets_picture("a.png", Some("wide.png"));
+    let button = Name::of("block-copy", "0-0-0");
+    person.driver.click(&button);
+    person.gets_text("```\na\n```\n\n![a](a.png) and ![b](b.png)");
+    assert_eq!(person.missing(), ["b.png"]);
+    let label = person.driver.heard(&button).unwrap().label;
+    assert_eq!(label.as_deref(), Some("Copied"));
+    let place = person.finds_picture(0);
+    person.clicks_at(place);
+    assert_eq!(person.enlarged.get(), 1);
+}
+
+#[test]
+fn a_growing_table_stays_where_it_was_moved_to() {
+    let cells = |text: &str| format!("|{}\n", format!(" {text} |").repeat(12));
+    let table = cells("headings") + &cells("-") + &cells("contents");
+    let mut person = Person::reads(&[&table]);
+    let place = point(px(20.), px(20.));
+    person.moves(place, None);
+    person.does(PlatformInput::Scroll(ScrollEvent {
+        position: place,
+        delta: ScrollDelta::Pixels(point(px(-50.), px(0.))),
+        ..ScrollEvent::default()
+    }));
+    person.gets_text(&(table + &cells("more") + "\nAfter"));
+    let text = person.texts[0].clone();
+    let scrolled = person.driver.update(|_, cx| text.read(cx).scrolled(0));
+    assert_eq!(scrolled, 50.);
+}
+
+#[test]
+fn an_unfinished_link_leads_nowhere() {
+    let mut person = Person::reads(&[""]);
+    person.gets_text("See [a page](https://a.");
+    person.clicks("a page", 1);
+    assert_eq!(person.followed.take(), []);
+    person.gets_text("See [a page](https://a.b)");
+    person.clicks("a page", 1);
+    assert_eq!(person.followed.take()[0].0.url, "https://a.b");
+}
+
+#[test]
+fn what_an_agent_writes_comes_at_an_even_pace() {
+    let mut person = Person::reads(&["Hello"]);
+    let text = person.texts[0].clone();
+    let whole = "Hello, this is a long answer that arrives all at once";
+    person.driver.update(|window, cx| {
+        text.update(cx, |text, cx| {
+            let options = Options::default();
+            text.grow(whole, Growth::Growing, options, window, cx);
+        });
+    });
+    let mut shown = |wait: u64| {
+        person.driver.wait(Duration::from_millis(wait));
+        let text = person.texts[0].clone();
+        person.driver.update(|_, cx| text.read(cx).source())
+    };
+    let mut last = shown(0).len();
+    let mut steps = 0;
+    while last < whole.len() {
+        let now = shown(17);
+        assert!(whole.starts_with(&now));
+        assert!(now.len() > last && now.len() <= last + 6, "{now}");
+        last = now.len();
+        steps += 1;
+    }
+    assert!(steps > 10, "{steps}");
+}
+
+#[test]
+fn a_line_can_end_between_a_long_link_and_what_follows() {
+    let mut breaks = 0;
+    for length in 40..110 {
+        let mut person = Person::reads(&[&format!(
+            "a [{}Z](https://example.com),,,, or",
+            "n".repeat(length)
+        )]);
+        let (link, after) = (person.find("Z"), person.find(",,,, or"));
+        if after.y > link.y {
+            assert_eq!(after.x, px(0.), "{length}");
+            breaks += 1;
+        }
+    }
+    assert!(breaks > 0, "no commas came to another line");
+}

@@ -7,8 +7,7 @@ use paseo_protocol::{
     AgentQueueSyncResponseMessagePayloadSnapshot,
     AgentQueueSyncResponseMessagePayloadSnapshotItemsItem,
     AgentQueueSyncResponseMessagePayloadSnapshotMeta, AgentQueueUpdateMessage,
-    AgentQueueUpdateMessagePayload, SessionOutboundMessage, SyncResponseMeta, SyncResponseMetaMode,
-    SyncResponseMetaReason, VersionedRemoval,
+    AgentQueueUpdateMessagePayload, SessionOutboundMessage, VersionedRemoval,
 };
 
 use super::{Lists, number};
@@ -120,22 +119,7 @@ pub async fn answer(
                 outbox.follow_queue(id.clone(), agent, update.last);
             }
             payload.subscription_id = id;
-            payload.sync = Some(SyncResponseMeta {
-                mode: match update.whole {
-                    Some(_) => SyncResponseMetaMode::Snapshot,
-                    None => SyncResponseMetaMode::Changes,
-                },
-                epoch: lists.count.clone(),
-                head_seq: number(update.last),
-                start_seq: None,
-                has_older: None,
-                has_newer: None,
-                reason: update.whole.map(|why| match why {
-                    Whole::New => SyncResponseMetaReason::NoCursor,
-                    Whole::OtherCount => SyncResponseMetaReason::EpochChanged,
-                    Whole::TooOld => SyncResponseMetaReason::CursorExpired,
-                }),
-            });
+            payload.sync = Some(lists.sync(lists.count.clone(), &update));
             let whole = update.whole.is_some();
             let delta = delta(update);
             if whole {

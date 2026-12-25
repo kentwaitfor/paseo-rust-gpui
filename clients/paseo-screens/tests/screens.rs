@@ -8,6 +8,7 @@ use std::time::Duration;
 use gpui::{Entity, Pixels, Size, px, size};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use paseo_chat_view::names as chat;
 use paseo_client::chats::{self, OpenChat, ShownChat, Status};
 use paseo_client::directory::{
     Agent, Agents, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
@@ -16,7 +17,7 @@ use paseo_client::prompts::When;
 use paseo_client::questions::Failure;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_composer_view::names as composer;
-use paseo_protocol::ActiveTurnBehavior;
+use paseo_protocol::{ActiveTurnBehavior, AgentPermissionResponse};
 use paseo_screens::{Answer, Daemon, Screens, Told, Withdrawn, names};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
@@ -90,6 +91,15 @@ impl Daemon for Asked {
         self.answer(())
     }
 
+    fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()> {
+        let what = match response {
+            AgentPermissionResponse::Allow(_) => "allow",
+            AgentPermissionResponse::Deny(_) => "deny",
+        };
+        self.note(format!("{what} {agent} {request}"));
+        self.answer(())
+    }
+
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
         let how = if at_once { "cancel" } else { "edit" };
         self.note(format!("{how} {agent} {message}"));
@@ -138,34 +148,17 @@ impl App {
     }
 
     fn tell(&mut self, agents: Vec<Agent>) {
-        let project = |id: &str| {
-            from(json!({
-                "projectId": id, "projectDisplayName": id, "projectRootPath": "/",
-                "projectKind": "git", "projectCustomName": null,
-            }))
-        };
-        let workspace = |id: &str| {
-            from(json!({
-                "id": id, "projectId": "repo", "projectDisplayName": "repo",
-                "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": "/",
-                "projectKind": "git", "workspaceKind": "local_checkout", "name": id,
-                "status": "done", "statusEnteredAt": null, "activityAt": null, "diffStat": null,
-                "archivingAt": null, "scripts": [], "createdAt": TIME,
-            }))
-        };
-        let told = Told {
+        self.follow(Told {
             host: Some("host".into()),
             is_connected: true,
             has_times: true,
             has_queue: true,
-            directory: Shown {
-                agents: agents.into_iter().collect::<Agents>(),
-                workspaces: Workspaces::new([project("repo")], ["one", "two"].map(workspace)),
-                agents_progress: Progress::Ready,
-                workspaces_progress: Progress::Ready,
-            },
+            directory: directory(agents),
             ..Told::default()
-        };
+        });
+    }
+
+    fn follow(&mut self, told: Told) {
         let screens = self.screens.clone();
         self.driver.update(|window, cx| {
             screens.update(cx, |screens, cx| screens.follow(told, window, cx));
@@ -233,6 +226,31 @@ impl App {
 
 fn from<T: serde::de::DeserializeOwned>(said: Value) -> T {
     serde_json::from_value(said).expect("what a daemon says")
+}
+
+fn directory(agents: Vec<Agent>) -> Shown {
+    let project = |id: &str| {
+        from(json!({
+            "projectId": id, "projectDisplayName": id, "projectRootPath": "/",
+            "projectKind": "git", "projectCustomName": null,
+        }))
+    };
+    let workspace = |id: &str| {
+        from(json!({
+            "id": id, "projectId": "repo", "projectDisplayName": "repo",
+            "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": "/",
+            "projectKind": "git", "workspaceKind": "local_checkout", "name": id,
+            "status": "done", "statusEnteredAt": null, "activityAt": null, "diffStat": null,
+            "archivingAt": null, "scripts": [], "createdAt": TIME,
+        }))
+    };
+    Shown {
+        archiving: Arc::default(),
+        agents: agents.into_iter().collect::<Agents>(),
+        workspaces: Workspaces::new([project("repo")], ["one", "two"].map(workspace)),
+        agents_progress: Progress::Ready,
+        workspaces_progress: Progress::Ready,
+    }
 }
 
 fn agent(id: &str, workspace: &str, more: &Value) -> Agent {
@@ -344,13 +362,32 @@ fn on_a_phone_the_sidebar_makes_room_for_the_workspace() {
 }
 
 #[test]
+fn everything_stays_while_the_daemon_is_away() {
+    let mut app = App::open(WIDE);
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.asked.take();
+    app.follow(Told {
+        directory: Shown {
+            agents_progress: Progress::default(),
+            workspaces_progress: Progress::default(),
+            ..directory(agents())
+        },
+        ..Told::default()
+    });
+    assert!(app.is_there(&row("one")));
+    assert!(app.is_there(&row("two")));
+    assert!(app.is_there(&list::HEADER_TITLE));
+    assert_eq!(app.asked.take(), Vec::<String>::new());
+}
+
+#[test]
 fn a_workspace_that_is_gone_closes() {
     let mut app = App::open(WIDE);
     app.tell(agents());
     app.driver.click(&row("one"));
     app.asked.take();
-    let screens = app.screens.clone();
-    let told = Told {
+    app.follow(Told {
         host: Some("host".into()),
         directory: Shown {
             workspaces_progress: Progress::Ready,
@@ -358,9 +395,6 @@ fn a_workspace_that_is_gone_closes() {
             ..Shown::default()
         },
         ..Told::default()
-    };
-    app.driver.update(|window, cx| {
-        screens.update(cx, |screens, cx| screens.follow(told, window, cx));
     });
     assert_eq!(app.asked.take(), ["view nothing", "keep "]);
     assert!(!app.is_there(&list::HEADER_TITLE));
@@ -455,4 +489,37 @@ fn messages_that_wait_can_be_changed_sent_and_taken_back() {
     assert!(app.is_there(&composer::ERROR), "the agent gets it already");
     app.driver.click(&composer::edit("one"));
     assert_eq!(app.written(), "waited");
+}
+
+#[test]
+fn what_an_agent_asks_is_answered_in_its_chat() {
+    let question = json!({
+        "id": "r", "provider": "mock", "name": "Ask", "kind": "question",
+        "input": { "questions": [{
+            "question": "Which one?", "header": "one", "options": [{ "label": "This" }],
+            "multiSelect": false,
+        }] },
+    });
+    let plan = json!({
+        "id": "p", "provider": "mock", "name": "Plan", "kind": "plan", "input": { "plan": "Go" },
+    });
+    let asks = |requests: Value| agent("a", "one", &json!({ "pendingPermissions": requests }));
+    let mut app = App::open(WIDE);
+    app.tell(vec![asks(json!([plan, question]))]);
+    app.driver.click(&row("one"));
+    app.load("a", Status::Ready, true);
+    app.driver.wait(Duration::from_millis(16));
+    app.asked.take();
+
+    app.driver.click(&chat::approval_action("p", "accept"));
+    assert_eq!(app.asked.take(), ["allow a p"]);
+    app.tell(vec![asks(json!([question]))]);
+    app.driver.wait(Duration::from_millis(16));
+    assert!(!app.is_there(&chat::approval("p")));
+
+    app.asked.is_broken.set(true);
+    app.driver.click(&chat::dismiss_questions("r"));
+    assert_eq!(app.asked.take(), ["deny a r"]);
+    app.driver.wait(Duration::from_millis(16));
+    assert!(app.is_there(&chat::questions_error("r")));
 }

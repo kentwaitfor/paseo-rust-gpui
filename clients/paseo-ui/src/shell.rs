@@ -4,12 +4,13 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, Bounds, Context, CursorStyle, Div, FocusHandle, IntoElement,
+    AnyElement, AnyView, App, Bounds, Context, CursorStyle, Div, Entity, FocusHandle, IntoElement,
     KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
     ScrollEvent, ScrollSource, Subscription, Task, TouchEvent, TouchId, TouchPhase, WeakEntity,
     Window, actions, canvas, div, point, px,
 };
 
+use crate::content;
 use crate::control::Press;
 use crate::device::Device;
 use crate::floating::Side;
@@ -19,9 +20,11 @@ use crate::layout::{
     Header, Insets, Intent, Layout, Overlay, Placement, ToggleOwner, Viewport, arrange,
     sidebar_width,
 };
-use crate::names::{self, Named};
+use crate::names::{self, Name, Named};
 use crate::pointer::Pointer;
+use crate::question;
 use crate::scroller;
+use crate::sheet::{self, Filling, Form, Gone};
 use crate::shortcut::Keyboard;
 use crate::sidebar;
 use crate::slide::Slide;
@@ -29,6 +32,7 @@ use crate::startup::splash;
 use crate::storage::{Kept, Panels};
 use crate::swipe::{self, Step, Swipe};
 use crate::theme::{self, ActiveTheme, Preference};
+use crate::toast::{self, Toasts};
 use crate::welcome::welcome;
 use crate::window_buttons::{self, WindowButtons};
 
@@ -41,7 +45,11 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
     cx.set_global(device.pointer);
     cx.set_global(Kept(device.storage));
     font::init(cx);
+    sheet::init(cx);
     theme::init(preference, cx);
+    question::init(cx);
+    toast::init(cx);
+    content::init(keyboard, cx);
     let toggle = |keys| KeyBinding::new(keys, ToggleSidebar, None);
     cx.bind_keys([toggle(match keyboard {
         Keyboard::Mac => "cmd-b",
@@ -76,6 +84,10 @@ pub struct Shell {
     stage: Stage,
     screen: Option<Screen>,
     workspaces: Option<AnyView>,
+    sheet: Option<OpenSheet>,
+    toasts: Entity<Toasts>,
+    /// Below the header there is a row of tabs.
+    has_tabs: bool,
     /// None to ask the window.
     window_buttons: Option<WindowButtons>,
     scrollers_keep_fingers: bool,
@@ -94,6 +106,12 @@ pub struct Shell {
     edge: Edge,
     focus: FocusHandle,
     _subscriptions: [Subscription; 3],
+}
+
+struct OpenSheet {
+    view: AnyView,
+    focus: FocusHandle,
+    _gone: Subscription,
 }
 
 /// How far the start got.
@@ -130,6 +148,9 @@ impl Shell {
             stage: Stage::Starting,
             screen: None,
             workspaces: None,
+            sheet: None,
+            toasts: Toasts::of(cx),
+            has_tabs: false,
             window_buttons: None,
             scrollers_keep_fingers: MOBILE_APP,
             intent: Intent {
@@ -160,7 +181,8 @@ impl Shell {
                 }),
                 // Otherwise no key would reach the shell after a pressed button went away.
                 cx.on_focus_lost(window, |shell, window, cx| {
-                    window.focus(&shell.focus, cx);
+                    let sheet = shell.sheet.as_ref().map(|sheet| &sheet.focus);
+                    window.focus(sheet.unwrap_or(&shell.focus), cx);
                 }),
             ],
         }
@@ -194,6 +216,36 @@ impl Shell {
     /// Fills the main area, in place of what was there.
     pub fn show(&mut self, screen: Screen, cx: &mut Context<Self>) {
         self.screen = Some(screen);
+        cx.notify();
+    }
+
+    /// Tells whether the screen starts with a row of tabs, which short messages leave free.
+    pub fn show_tabs(&mut self, has_tabs: bool, cx: &mut Context<Self>) {
+        if self.has_tabs != has_tabs {
+            self.has_tabs = has_tabs;
+            cx.notify();
+        }
+    }
+
+    /// Shows something over everything else, until the user or `filling` itself is done with it.
+    pub fn open_sheet<F: Filling>(
+        &mut self,
+        name: Name,
+        filling: Entity<F>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sheet = cx.new(|cx| Form::new(name, filling, window, cx));
+        self.sheet = Some(OpenSheet {
+            focus: sheet.read(cx).focus().clone(),
+            _gone: cx.subscribe(&sheet, |shell, _, Gone, cx| {
+                shell.sheet = None;
+                cx.notify();
+            }),
+            view: sheet.into(),
+        });
+        // A finger that holds the sidebar has something else below it now.
+        self.swipe = None;
         cx.notify();
     }
 
@@ -262,7 +314,7 @@ impl Shell {
                 && f32::from(event.position.y) >= viewport.height - system;
             self.swipe = (!opening || in_reach && !at_bottom).then(|| Swipe::new(opening));
             scroller::forget(cx);
-        } else if self.scrollers_keep_fingers && scroller::is_kept(cx) {
+        } else if scroller::is_kept(self.scrollers_keep_fingers, cx) {
             self.swipe = None;
         }
         let Some(mut swipe) = self.swipe.take() else {
@@ -670,13 +722,13 @@ impl Shell {
                     .and_then(|screen| screen.header.clone())
                     .map(|header| div().flex_1().min_w_0().h_full().child(header)),
             );
-        // Only a wide window draws it. The others keep its place.
-        let has_line = !compact && self.screen.as_ref().is_some_and(|own| own.header.is_some());
+        // A wide window without a header keeps its place.
+        let has_line = self.screen.as_ref().is_some_and(|own| own.header.is_some());
         div().child(
             moves_window(div())
                 .named(names::HEADER)
                 .w_full()
-                .border_b_1()
+                .when(!compact, gpui::Styled::border_b_1)
                 .when(has_line, |header| header.border_color(theme.colors.border))
                 .h(px(layout.center.header_height))
                 .pt(px(insets.top + if compact { 8. } else { 0. }))
@@ -714,7 +766,7 @@ impl Shell {
 /// GPUI lets a fast finger scroll on after it lifted, and until that is over it takes the next tap
 /// for a stop. There is nothing left to scroll after a swipe, so a finger beside the window stops
 /// it.
-fn end_momentum(window: &mut Window, cx: &mut App) {
+pub(crate) fn end_momentum(window: &mut Window, cx: &mut App) {
     for phase in [TouchPhase::Started, TouchPhase::Cancelled] {
         let finger = TouchEvent {
             id: TouchId(u64::MAX),
@@ -761,7 +813,7 @@ pub fn covered_end_of_list(window: &Window) -> Pixels {
     }
 }
 
-fn viewport(window: &Window) -> Viewport {
+pub(crate) fn viewport(window: &Window) -> Viewport {
     let size = window.viewport_size();
     let safe_area = window.insets().safe_area;
     Viewport {
@@ -792,6 +844,9 @@ impl Render for Shell {
             .font_family(font::family())
             .text_size(theme.font_sizes.base)
             .child(follow_mouse());
+        let sheet = self.sheet.as_ref().map(|sheet| sheet.view.clone());
+        let toasts =
+            toast::place(&viewport(window), &layout, self.has_tabs).child(self.toasts.clone());
         let window_buttons = drawn.then(|| window_buttons::draw(window, theme));
         let grips = has_grips.then(window_buttons::grips).into_iter().flatten();
         let front = match self.stage {
@@ -807,11 +862,15 @@ impl Render for Shell {
                 .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
                 .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
                 .child(front)
+                .children(sheet)
+                .child(toasts)
                 .children(window_buttons)
                 .children(grips)
                 .into_any_element();
         }
         let docked = layout.sidebar.region.placement == Placement::Docked;
+        // A finger on a sheet moves that.
+        let can_swipe = self.sheet.is_none() && layout.sidebar.region.placement == Placement::Over;
         let covering = !docked && self.slide != Slide::OUT && self.slide.place() > 0.
             || self.slide.is_moving();
         root.on_action(cx.listener(|shell, _: &ToggleSidebar, window, cx| {
@@ -819,9 +878,7 @@ impl Render for Shell {
         }))
         .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
         .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
-        .when(layout.sidebar.region.placement == Placement::Over, |root| {
-            root.child(Self::follow_finger(cx))
-        })
+        .when(can_swipe, |root| root.child(Self::follow_finger(cx)))
         .child(
             div()
                 .named(if layout.compact {
@@ -862,6 +919,8 @@ impl Render for Shell {
             root.cursor(CursorStyle::ResizeColumn)
                 .child(Self::follow_pointer(cx))
         })
+        .children(sheet)
+        .child(toasts)
         .children(window_buttons)
         .children(grips)
         .into_any_element()

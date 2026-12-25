@@ -32,7 +32,7 @@ pub enum Destinations {
     Https,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Options<'a> {
     pub workspace: Option<&'a str>,
     /// The commands of the agent, which are links in code such as `/review`.

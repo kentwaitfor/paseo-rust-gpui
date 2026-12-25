@@ -4,7 +4,7 @@ use std::pin::Pin;
 
 use paseo_client::prompts::When;
 use paseo_client::{Failure, directory};
-use paseo_protocol::ActiveTurnBehavior;
+use paseo_protocol::{ActiveTurnBehavior, AgentPermissionResponse};
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Failure>>>>;
@@ -33,6 +33,8 @@ pub trait Daemon {
     fn send(&self, agent: &str, text: String, when: When) -> Answer<()>;
     /// Stops the agent's turn.
     fn stop(&self, agent: &str) -> Answer<()>;
+    /// Answers what the agent asked the user.
+    fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()>;
     /// Takes back a message that waits. If `at_once`, it is gone from the list before the daemon
     /// agrees.
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn>;
@@ -45,7 +47,8 @@ pub trait Daemon {
 /// All that is known of a daemon, but for the chats.
 #[derive(Debug, Clone, Default)]
 pub struct Told {
-    /// The id that it gives itself. `None` until it was there for the first time.
+    /// The id that it gives itself. `None` as long as it is away. What it said about itself before
+    /// still counts then.
     pub host: Option<String>,
     pub is_connected: bool,
     /// Whether it says when a workspace was made and last used.

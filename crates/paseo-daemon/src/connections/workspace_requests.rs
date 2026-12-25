@@ -1,6 +1,9 @@
 //! Answers to requests that show one workspace, put workspaces away, remove projects, and mark what happened in a
 //! workspace as seen or not.
 
+use std::path::Path;
+use std::sync::Arc;
+
 use indexmap::IndexMap;
 use paseo_core::agents::{Agent, Reason, Visibility, patch};
 use paseo_core::workspaces::Workspace;
@@ -25,7 +28,10 @@ use paseo_protocol::{
 };
 
 use super::Daemon;
+use super::clearing::{self, Lost, Stopped};
+use super::lanes::{Cancel, Ended};
 use super::outbox::Outbox;
+use super::sessions::Session;
 use crate::agents::now;
 use crate::workspaces::Cleared;
 
@@ -35,11 +41,17 @@ enum ArchiveError {
     Unknown(String),
     #[error("Workspace is already archived")]
     Away,
-    /// Paseo deletes such a folder with its workspace.
-    #[error("This daemon cannot delete a folder that Paseo made yet: {0}")]
-    MadeByPaseo(String),
+    #[error("Couldn't delete {path}: {reason}. The project was kept.")]
+    Left { path: String, reason: String },
     #[error("{0}")]
     Save(#[from] std::io::Error),
+    /// Something changed after everybody was asked.
+    #[error("{}", summary(.1).unwrap_or_default())]
+    Blocked(String, Vec<WorkspaceArchiveWarning>),
+    #[error("{UNDONE}")]
+    Undone,
+    #[error("{0}")]
+    Other(String),
 }
 
 /// One workspace, as in the list. `null` if it is unknown or archived.
@@ -68,24 +80,30 @@ pub async fn fetch(
     }))
 }
 
-pub async fn archive(daemon: &Daemon, request: ArchiveWorkspaceRequest, outbox: &Outbox) -> Answer {
+pub async fn archive(
+    daemon: &Arc<Daemon>,
+    request: ArchiveWorkspaceRequest,
+    outbox: &Outbox,
+) -> Answer {
     let id = request.workspace_id;
+    let force = request.force == Some(true);
+    let ended = put_away(daemon, &id, force, outbox.form.warnings, &outbox.session).await;
     let mut warnings = vec![];
-    if outbox.form.warnings && request.force != Some(true) {
-        warnings = warnings_for(daemon, &id, std::slice::from_ref(&id)).await;
-    }
-    let archived = match summary(&warnings) {
-        Some(blocked) => Err(blocked),
-        None => put_away(daemon, &id, request.force == Some(true), outbox)
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, workspace = id, "a workspace was not archived");
-                error.to_string()
-            }),
-    };
-    let (archived_at, cleared, error) = match archived {
-        Ok(Away { at, cleared }) => (Some(at), cleared, None),
-        Err(error) => (None, None, Some(error)),
+    let mut canceled = None;
+    let (archived_at, cleared, error) = match ended {
+        Ended::Away(Put::Away { at, cleared, .. }) => (Some(at), cleared, None),
+        Ended::Away(Put::Blocked(found)) => {
+            warnings = found;
+            (None, None, summary(&warnings))
+        }
+        Ended::Canceled(_) => {
+            canceled = Some(true);
+            (None, None, Some(UNDONE.into()))
+        }
+        Ended::Failed(error) => {
+            tracing::error!(%error, workspace = id, "a workspace was not archived");
+            (None, None, Some(error))
+        }
     };
     let left = match &cleared {
         Some((path, Cleared::Left(reason))) => Some(LeftBehind {
@@ -102,7 +120,7 @@ pub async fn archive(daemon: &Daemon, request: ArchiveWorkspaceRequest, outbox: 
         archived_at,
         error,
         directory_left_behind: left,
-        canceled: None,
+        canceled,
         warnings: Some(warnings).filter(|warnings| !warnings.is_empty()),
     };
     Answer::ArchiveWorkspaceResponse(Box::new(ArchiveWorkspaceResponseMessage {
@@ -111,50 +129,119 @@ pub async fn archive(daemon: &Daemon, request: ArchiveWorkspaceRequest, outbox: 
     }))
 }
 
-/// An archived workspace.
-struct Away {
-    at: String,
-    /// The folder that was made for it, and what became of that.
-    cleared: Option<(String, Cleared)>,
+const UNDONE: &str = "Workspace archive was undone";
+
+/// What became of a workspace that somebody archives.
+#[derive(Clone)]
+pub enum Put {
+    Away {
+        at: String,
+        /// The agents that were archived with it.
+        agents: Vec<String>,
+        /// The folder that was made for it, and what became of that.
+        cleared: Option<(String, Cleared)>,
+    },
+    /// Nothing happened, because the user should know this first.
+    Blocked(Vec<WorkspaceArchiveWarning>),
 }
 
-/// Archives a workspace and everything that works in it. `force` also deletes the files in a
-/// folder that was made for it.
-async fn put_away(
-    daemon: &Daemon,
+/// Archives a workspace and everything that works in it, when its turn comes. `force` also deletes
+/// the files in a folder that was made for it, and nobody is `warned` then.
+pub fn put_away(
+    daemon: &Arc<Daemon>,
     id: &str,
     force: bool,
-    outbox: &Outbox,
-) -> Result<Away, ArchiveError> {
-    let entry = daemon.workspaces.find(id).await;
-    let entry = entry.ok_or_else(|| ArchiveError::Unknown(id.into()))?;
-    if let Some(at) = entry.workspace.archived_at {
-        return Ok(Away { at, cleared: None });
-    }
-    can_go(&entry.workspace)?;
-    let at = now();
-    let ids = [id.to_owned()];
-    daemon.workspaces.show_archiving(&ids, Some(&at));
-    tokio::join!(
-        daemon.agents.archive_all(id, &at),
-        daemon.terminals.end_all_of(id, &outbox.session.id),
-    );
-    let saved = daemon.workspaces.archive(id, &at).await;
-    daemon.workspaces.show_archiving(&ids, None);
-    saved?;
-    let workspace = &entry.workspace;
-    let cleared = daemon.workspaces.clear_away(workspace, force).await;
-    Ok(Away {
-        at,
-        cleared: cleared.map(|cleared| (workspace.cwd.clone(), cleared)),
+    warned: bool,
+    by: &Arc<Session>,
+) -> impl Future<Output = Ended<Put>> + Send + 'static {
+    let (daemon_, id_, by) = (Arc::clone(daemon), id.to_owned(), Arc::clone(by));
+    daemon.lanes.leave(id, force, move |cancel| async move {
+        // Nobody makes the same worktree again meanwhile.
+        let found = daemon_.workspaces.find(&id_).await;
+        let _turn = match &found {
+            Some(found) => Some(daemon_.workspaces.turn(&found.workspace).await),
+            None => None,
+        };
+        if warned && !force {
+            let warnings = warnings_for(&daemon_, &id_, std::slice::from_ref(&id_)).await;
+            if !warnings.is_empty() {
+                return Ended::Away(Put::Blocked(warnings));
+            }
+        }
+        put_away_now(&daemon_, &id_, force, &by, &cancel)
+            .await
+            .unwrap_or_else(|error| Ended::Failed(error.to_string()))
     })
 }
 
-fn can_go(workspace: &Workspace) -> Result<(), ArchiveError> {
-    if workspace.is_paseo_owned_worktree {
-        return Err(ArchiveError::MadeByPaseo(workspace.cwd.clone()));
+async fn put_away_now(
+    daemon: &Daemon,
+    id: &str,
+    force: bool,
+    by: &Session,
+    cancel: &Cancel,
+) -> Result<Ended<Put>, ArchiveError> {
+    let entry = daemon.workspaces.find(id).await;
+    let entry = entry.ok_or_else(|| ArchiveError::Unknown(id.into()))?;
+    let workspace = &entry.workspace;
+    if let Some(at) = &workspace.archived_at {
+        // Its folder can still be there from the last time.
+        return clear_files(daemon, workspace, at, vec![], force, cancel).await;
     }
-    Ok(())
+    let at = now();
+    if cancel.is_wanted() {
+        return Ok(Ended::Canceled(at));
+    }
+    let ids = [id.to_owned()];
+    daemon.workspaces.show_archiving(&ids, Some(&at));
+    let ended = match put_record_away(daemon, id, &at, by, cancel).await {
+        Ok(Some(agents)) => clear_files(daemon, workspace, &at, agents, force, cancel).await,
+        Ok(None) => Ok(Ended::Canceled(at)),
+        Err(error) => Err(error.into()),
+    };
+    daemon.workspaces.show_archiving(&ids, None);
+    ended
+}
+
+/// Archives everything about a workspace but its files, and returns its agents. `None` if somebody wanted it back
+/// in time.
+pub async fn put_record_away(
+    daemon: &Daemon,
+    id: &str,
+    at: &str,
+    by: &Session,
+    cancel: &Cancel,
+) -> std::io::Result<Option<Vec<String>>> {
+    let (agents, ()) = tokio::join!(
+        daemon.agents.archive_all(id, at),
+        daemon.terminals.end_all_of(id, &by.id),
+    );
+    if cancel.is_wanted() {
+        return Ok(None);
+    }
+    daemon.workspaces.archive(id, at).await?;
+    daemon.scripts.put_away(id);
+    Ok(Some(agents))
+}
+
+/// Clears away the files of a workspace that is archived since `at`.
+async fn clear_files(
+    daemon: &Daemon,
+    workspace: &Workspace,
+    at: &str,
+    agents: Vec<String>,
+    force: bool,
+    cancel: &Cancel,
+) -> Result<Ended<Put>, ArchiveError> {
+    match clearing::clear(daemon, workspace, force, cancel).await {
+        Ok(cleared) => Ok(Ended::Away(Put::Away {
+            at: at.to_owned(),
+            agents,
+            cleared,
+        })),
+        Err(Stopped::Canceled) => Ok(Ended::Canceled(at.to_owned())),
+        Err(Stopped::Failed(why)) => Err(ArchiveError::Other(why)),
+    }
 }
 
 /// What the user should know before a workspace is archived, maybe with others that are `leaving`.
@@ -163,59 +250,87 @@ async fn warnings_for(
     id: &str,
     leaving: &[String],
 ) -> Vec<WorkspaceArchiveWarning> {
+    let lost = match daemon.workspaces.find(id).await {
+        Some(entry) => clearing::loss(daemon, &entry.workspace, leaving).await,
+        None => Lost::Nothing,
+    };
+    warnings_about(daemon, &[id.to_owned()], lost).await
+}
+
+/// What the user should know before these workspaces are archived, if so much is lost with them.
+pub async fn warnings_about(
+    daemon: &Daemon,
+    ids: &[String],
+    lost: Lost,
+) -> Vec<WorkspaceArchiveWarning> {
     let agents = daemon.agents.all(false).await.into_iter();
-    let here = agents.filter(|agent| agent.workspace_id.as_deref() == Some(id));
+    let here = agents.filter(|agent| {
+        let workspace = agent.workspace_id.as_ref();
+        workspace.is_some_and(|workspace| ids.contains(workspace))
+    });
     let running = match here.filter(|agent| agent.works()).count() {
         0 => None,
-        1 => Some((1, "1 agent is still running and will be stopped.".into())),
+        1 => Some((
+            1,
+            "1 agent is still running and will be stopped.".to_owned(),
+        )),
         count => {
             let message = format!("{count} agents are still running and will be stopped.");
             Some((count, message))
         }
     };
-    let files = match files_to_delete(daemon, id, leaving).await {
-        0 => None,
-        1 => Some((
-            1,
-            "This workspace's folder contains 1 item that will be permanently deleted.".into(),
-        )),
-        count => {
+    let warning = |code: &str, message: String, params: &[(&str, usize)]| WorkspaceArchiveWarning {
+        message,
+        code: Some(code.into()),
+        params: (!params.is_empty()).then(|| {
+            let params = params.iter().map(|&(name, count)| {
+                let count = u32::try_from(count).unwrap_or(u32::MAX);
+                let count = WorkspaceArchiveWarningParamsValue::Number(f64::from(count).into());
+                (name.to_owned(), count)
+            });
+            params.collect::<IndexMap<_, _>>()
+        }),
+        plugin: None,
+    };
+    let running =
+        running.map(|(count, message)| warning("agents.running", message, &[("count", count)]));
+    let files = match lost {
+        Lost::Nothing => None,
+        Lost::Items(count) => {
+            let what = if count == 1 { "item" } else { "items" };
             let message = format!(
-                "This workspace's folder contains {count} items that will be permanently deleted."
+                "This workspace's folder contains {count} {what} that will be permanently deleted."
             );
-            Some((count, message))
+            Some(warning(
+                "directory.not_empty",
+                message,
+                &[("entries", count)],
+            ))
         }
-    };
-    let warning = |code: &str, name: &str, (count, message): (usize, String)| {
-        let count = u32::try_from(count).unwrap_or(u32::MAX);
-        let count = WorkspaceArchiveWarningParamsValue::Number(f64::from(count).into());
-        WorkspaceArchiveWarning {
-            message,
-            code: Some(code.into()),
-            params: Some(IndexMap::from([(name.into(), count)])),
-            plugin: None,
+        Lost::Changes(loss) => {
+            let what = if loss.files == 1 {
+                "file has"
+            } else {
+                "files have"
+            };
+            let message = format!(
+                "{} {what} uncommitted changes that will be deleted.",
+                loss.files
+            );
+            let params = [
+                ("files", loss.files),
+                ("additions", loss.additions),
+                ("deletions", loss.deletions),
+            ];
+            Some(warning("worktree.uncommitted_changes", message, &params))
         }
+        Lost::Unknown(error) => Some(warning("check_failed", error.to_string(), &[])),
     };
-    let running = running.map(|about| warning("agents.running", "count", about));
-    let files = files.map(|about| warning("directory.not_empty", "entries", about));
     running.into_iter().chain(files).collect()
 }
 
-/// How much is in a folder that goes with its workspace.
-async fn files_to_delete(daemon: &Daemon, id: &str, leaving: &[String]) -> usize {
-    let folder = match daemon.workspaces.find(id).await {
-        Some(entry) => {
-            let workspaces = &daemon.workspaces;
-            workspaces.goes_with(&entry.workspace, leaving).await
-        }
-        None => None,
-    };
-    let read = folder.and_then(|folder| std::fs::read_dir(folder).ok());
-    read.map_or(0, Iterator::count)
-}
-
 /// One line for a client that shows only that. `None` if there is nothing to warn about.
-fn summary(warnings: &[WorkspaceArchiveWarning]) -> Option<String> {
+pub fn summary(warnings: &[WorkspaceArchiveWarning]) -> Option<String> {
     let (first, more) = warnings.split_first()?;
     let first = &first.message;
     Some(match more.len() {
@@ -232,7 +347,7 @@ pub async fn inspect(daemon: &Daemon, request: WorkspaceArchiveInspectRequest) -
         let error = match daemon.workspaces.find(&id).await {
             None => Some(ArchiveError::Unknown(id.clone())),
             Some(entry) if !entry.active => Some(ArchiveError::Away),
-            Some(entry) => can_go(&entry.workspace).err(),
+            Some(_) => None,
         };
         let warnings = match error {
             None => warnings_for(daemon, &id, &leaving).await,
@@ -255,7 +370,7 @@ pub async fn inspect(daemon: &Daemon, request: WorkspaceArchiveInspectRequest) -
 }
 
 pub async fn remove_project(
-    daemon: &Daemon,
+    daemon: &Arc<Daemon>,
     request: ProjectRemoveRequest,
     outbox: &Outbox,
 ) -> Answer {
@@ -282,15 +397,24 @@ pub async fn remove_project(
     let error = match summary(&all.collect::<Vec<_>>()) {
         Some(blocked) => Some(blocked),
         None => {
-            let error = clear(daemon, &id, &workspaces, &mut removed, outbox)
-                .await
-                .err();
-            if let Some(error) = &error {
+            let force = request.force == Some(true);
+            let error = clear(daemon, &id, &workspaces, force, &mut removed, outbox).await;
+            let error = error.err();
+            if let Some(error) = &error
+                && !matches!(error, ArchiveError::Left { .. } | ArchiveError::Blocked(..))
+            {
                 tracing::error!(%error, project = id, "a project was not removed");
                 let error = format!("Failed to remove project: {error}");
                 outbox.log(&error).await;
             }
-            error.map(|error| error.to_string())
+            let text = error.as_ref().map(ToString::to_string);
+            if let Some(ArchiveError::Blocked(workspace_id, warnings)) = error {
+                blocked.push(ProjectRemoveBlockedWorkspace {
+                    workspace_id,
+                    warnings,
+                });
+            }
+            text
         }
     };
     let payload = ProjectRemoveResponsePayload {
@@ -310,22 +434,59 @@ pub async fn remove_project(
 /// Puts the workspaces of a project away, and then forgets it. `removed` has those that are away,
 /// also after an error.
 async fn clear(
-    daemon: &Daemon,
+    daemon: &Arc<Daemon>,
     id: &str,
     workspaces: &[Workspace],
+    force: bool,
     removed: &mut Vec<String>,
     outbox: &Outbox,
 ) -> Result<(), ArchiveError> {
-    // Nothing is touched if a part of it cannot be done.
-    workspaces.iter().try_for_each(can_go)?;
-    for workspace in workspaces {
-        put_away(daemon, &workspace.workspace_id, false, outbox).await?;
-        removed.push(workspace.workspace_id.clone());
+    let by = &outbox.session;
+    let mut ordered: Vec<_> = workspaces.iter().collect();
+    if outbox.form.warnings {
+        // What is inside another folder goes first.
+        ordered.sort_by_key(|one| {
+            let depth = Path::new(&one.cwd).components().count();
+            std::cmp::Reverse((depth, one.cwd.len()))
+        });
+    }
+    for workspace in ordered {
+        let id = &workspace.workspace_id;
+        if !outbox.form.warnings {
+            // Such a client cannot say what would be lost, so all files stay.
+            put_away_only(daemon, id, by).await?;
+            removed.push(id.clone());
+            continue;
+        }
+        let put = match put_away(daemon, id, force, true, by).await {
+            Ended::Away(put) => put,
+            Ended::Canceled(_) => return Err(ArchiveError::Undone),
+            Ended::Failed(error) => return Err(ArchiveError::Other(error)),
+        };
+        match put {
+            Put::Blocked(warnings) => return Err(ArchiveError::Blocked(id.clone(), warnings)),
+            Put::Away { cleared, .. } => {
+                removed.push(id.clone());
+                if let Some((path, Cleared::Left(reason))) = cleared {
+                    return Err(ArchiveError::Left { path, reason });
+                }
+            }
+        }
     }
     let removed = removed.clone();
     daemon.workspaces.remove_project(id, removed).await?;
     daemon.icons.remove(id).await;
     Ok(())
+}
+
+/// Archives a workspace and leaves its files.
+async fn put_away_only(daemon: &Daemon, id: &str, by: &Session) -> std::io::Result<()> {
+    let at = now();
+    let ids = [id.to_owned()];
+    daemon.workspaces.show_archiving(&ids, Some(&at));
+    let put = put_record_away(daemon, id, &at, by, &Cancel::default()).await;
+    daemon.workspaces.show_archiving(&ids, None);
+    put.map(drop)
 }
 
 /// The user has seen what the agents and terminals of these workspaces did. Open questions stay.
@@ -520,6 +681,7 @@ async fn see(daemon: &Daemon, workspace: &str) -> Result<Vec<String>, String> {
     let here: Vec<_> = here.map(|agent| agent.id).collect();
     let seen = daemon.agents.seen(&here).await;
     seen.map_err(|error| error.to_string())?;
-    daemon.terminals.seen_in(workspace);
+    let seen = daemon.terminals.seen_in(workspace).await;
+    seen.map_err(|error| error.to_string())?;
     Ok(here)
 }

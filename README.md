@@ -17,9 +17,12 @@ Early. There is nothing to install or use yet. So far the repository holds:
 | `crates/paseo-highlight` | Which part of code is what, and its colors, for the daemon and the clients. Languages are still being added |
 | `crates/paseo-protocol` | The messages between Paseo's clients and daemon, as Rust types |
 | `clients/paseo-client` | The rules for a client's connection to a daemon, without any network or interface |
-| `clients/paseo-content` | What the clients show of markdown and which links are in it, without drawing it. Nothing uses it yet |
+| `clients/paseo-content` | What the clients show and copy of markdown, and which links are in it, without drawing it |
+| `clients/paseo-hosts-view` | The form for a direct connection to a daemon. The app does not open it yet |
+| `clients/paseo-hosts` | What a person types to reach a daemon, and the daemons that the app knows, without any interface. Nothing uses it yet |
 | `clients/paseo-network` | The same connection over real WebSockets, on Mac, Linux, iOS and in the browser |
-| `clients/paseo-ui` | The interface, drawn with GPUI: themes, names for elements, screens, and a driver for its tests |
+| `clients/paseo-settings` | What a person chose for the app, as Paseo keeps it, without any interface. Nothing uses it yet |
+| `clients/paseo-ui` | The interface, drawn with GPUI: themes, names for elements, screens, chat text, and a driver for its tests |
 | `clients/paseo-app` | The app for Mac, Linux, iOS and the browser |
 | `clients/paseo-terminal` | What a terminal of the clients does: keys, mouse reports, its size, following the daemon, and what to draw where |
 | `clients/paseo-terminal-view` | Draws a terminal with GPUI |

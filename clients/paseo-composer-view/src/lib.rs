@@ -3,7 +3,6 @@
 //! [`MessageBox`] is all of it. It tells its owner what the user wants, and the owner tells it what
 //! came of that. What happens with a message is decided in `paseo-composer`.
 
-mod alert;
 mod disc;
 mod message_box;
 mod meter;

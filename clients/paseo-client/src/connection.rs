@@ -16,6 +16,7 @@ use paseo_protocol::{
 
 use crate::address::Address;
 use crate::chat::Time;
+use crate::files::{self, Downloads, Read, ReadFile};
 use crate::frames::{Agreed, Frame, TooLarge, Wire};
 use crate::hello::{Introduction, Rejection, ServerInfo};
 pub use crate::liveness::MeasurementId;
@@ -157,8 +158,10 @@ pub enum Effect {
     Settled(Result<(), Failure>),
     /// Every message, also those that answer a request or belong to a subscription.
     Message(Arc<SessionOutboundMessage>),
-    /// Bytes of a terminal, a file or a diff.
+    /// Bytes of a terminal or a diff.
     Bytes(Vec<u8>),
+    /// What came of [`Connection::read_file`].
+    File(QuestionId, Result<Read, Failure>),
     Answer(QuestionId, Result<Arc<SessionOutboundMessage>, Failure>),
     /// The state from which the updates go on. It comes again after each lost connection.
     Snapshot(SubscriptionId, Arc<SessionOutboundMessage>),
@@ -201,6 +204,8 @@ struct Waiting {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Asker {
     Caller,
+    /// To read a file.
+    Reader,
     /// To begin a subscription.
     Subscription(SubscriptionId),
     /// To end one.
@@ -254,6 +259,7 @@ pub struct Connection {
     taken_in_at: Option<Moment>,
     queue: Vec<(QuestionId, SessionInboundMessage)>,
     uploads: Uploads,
+    downloads: Downloads,
     subscriptions: BTreeMap<SubscriptionId, Subscription>,
     next_subscription: u64,
     routes: HashMap<String, SubscriptionId>,
@@ -282,6 +288,7 @@ impl Connection {
             taken_in_at: None,
             queue: vec![],
             uploads: Uploads::default(),
+            downloads: Downloads::default(),
             subscriptions: BTreeMap::new(),
             next_subscription: 0,
             routes: HashMap::new(),
@@ -434,6 +441,15 @@ impl Connection {
         id
     }
 
+    /// Reads a file of a workspace. [`Effect::File`] brings it.
+    pub fn read_file(&mut self, now: Moment, wanted: ReadFile) -> QuestionId {
+        let id = self.ask_for(now, &wanted.question(), Asker::Reader);
+        if self.questions.contains_key(&id) {
+            self.downloads.add(id, wanted);
+        }
+        id
+    }
+
     /// Whether a part of a file waits for room in the socket.
     pub fn has_piece(&self) -> bool {
         self.next_upload().is_some()
@@ -552,7 +568,7 @@ impl Connection {
                 self.liveness.heard();
                 match message {
                     Some(Frame::Text(json)) => self.read(now, &json),
-                    Some(Frame::Binary(bytes)) => self.effects.push_back(Effect::Bytes(bytes)),
+                    Some(Frame::Binary(bytes)) => self.read_bytes(bytes),
                     None => {}
                 }
             }
@@ -782,14 +798,17 @@ impl Connection {
     fn fail_all(&mut self, failure: impl Fn(bool) -> Failure) {
         self.taken_in_at = None;
         self.uploads.clear();
+        self.downloads.clear();
         for (id, _) in self.queue.drain(..) {
             self.timers.cancel(&Due::Queue(id));
         }
         for (id, waiting) in std::mem::take(&mut self.questions) {
             self.timers.cancel(&Due::Answer(id));
-            if waiting.asker == Asker::Caller {
-                let failure = failure(waiting.sent);
-                self.effects.push_back(Effect::Answer(id, Err(failure)));
+            let failure = failure(waiting.sent);
+            match waiting.asker {
+                Asker::Caller => self.effects.push_back(Effect::Answer(id, Err(failure))),
+                Asker::Reader => self.effects.push_back(Effect::File(id, Err(failure))),
+                Asker::Subscription(_) | Asker::Release(_) => {}
             }
         }
         for id in self.liveness.disconnected(&mut self.timers) {
@@ -850,7 +869,8 @@ impl Connection {
     }
 
     fn ask_for(&mut self, now: Moment, question: &Question, asker: Asker) -> QuestionId {
-        let request = RequestId((self.settings.new_id)());
+        let new_id = || RequestId((self.settings.new_id)());
+        let request = question.id.clone().unwrap_or_else(new_id);
         let message = question.message(&request);
         let waiting = Waiting {
             request,
@@ -905,12 +925,14 @@ impl Connection {
     fn finish(&mut self, id: QuestionId) -> Option<Waiting> {
         self.timers.cancel(&Due::Answer(id));
         self.uploads.remove(id);
+        self.downloads.remove(id);
         self.questions.remove(&id)
     }
 
     fn unanswered(&mut self, now: Moment, id: QuestionId, asker: Asker, failure: Failure) {
         match asker {
             Asker::Caller => self.effects.push_back(Effect::Answer(id, Err(failure))),
+            Asker::Reader => self.effects.push_back(Effect::File(id, Err(failure))),
             Asker::Subscription(subscription) => {
                 // Unless the daemon said no, it may have granted it. Only a new connection makes
                 // sure that nothing is left of it.
@@ -1037,6 +1059,13 @@ impl Connection {
                 .questions
                 .get(&id)
                 .is_some_and(|waiting| waiting.answer == label.kind);
+            // Finishing forgets which revision the reader has.
+            let read = match &*message {
+                SessionOutboundMessage::FileExplorerResponse(answer) => {
+                    self.downloads.answered(id, &answer.payload)
+                }
+                _ => None,
+            };
             if (refused.is_some() || answers)
                 && let Some(waiting) = self.finish(id)
             {
@@ -1045,6 +1074,10 @@ impl Connection {
                     (None, Asker::Caller) => {
                         let answer = Effect::Answer(id, Ok(message.clone()));
                         self.effects.push_back(answer);
+                    }
+                    (None, Asker::Reader) => {
+                        let read = read.expect("only this answers one who reads");
+                        self.effects.push_back(Effect::File(id, read));
                     }
                     (None, Asker::Release(_)) => {}
                     (None, Asker::Subscription(subscription)) => {
@@ -1058,6 +1091,18 @@ impl Connection {
             && let Some(id) = self.routes.get(name)
         {
             self.effects.push_back(Effect::Update(*id, message));
+        }
+    }
+
+    fn read_bytes(&mut self, bytes: Vec<u8>) {
+        let Some(piece) = files::Piece::read(&bytes) else {
+            return self.effects.push_back(Effect::Bytes(bytes));
+        };
+        if let Some(id) = self.asked(Some(&piece.request))
+            && let Some(read) = self.downloads.take(id, piece.part)
+        {
+            self.finish(id);
+            self.effects.push_back(Effect::File(id, read));
         }
     }
 
