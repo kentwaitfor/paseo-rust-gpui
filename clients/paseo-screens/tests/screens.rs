@@ -13,10 +13,11 @@ use std::time::Duration;
 use gpui::{Entity, Pixels, Point, Size, Task, point, px, size};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use paseo_attachments_view::names as attached;
 use paseo_chat_view::names as chat;
 use paseo_client::chat::{Content, Image, Position, Prompt, Reply, Row, Time};
 use paseo_client::chats::{self, OpenChat, ShownChat, Status};
-use paseo_client::creation::NewAgent;
+use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{
     Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Tone, Turn, Workspaces,
 };
@@ -28,9 +29,9 @@ use paseo_client::terminals::{List, Place, Terminal};
 use paseo_client::upload::File;
 use paseo_composer_view::names as composer;
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentRewindMode,
-    SessionInboundMessage, SubscribeTerminalRequest, TerminalDefaultColors, TerminalInputMessage,
-    UploadedFileAttachment,
+    ActiveTurnBehavior, AgentAttachment, AgentAttachmentText, AgentPermissionResponse,
+    AgentRewindMode, SessionInboundMessage, SubscribeTerminalRequest, TerminalDefaultColors,
+    TerminalInputMessage, UploadedFileAttachment,
 };
 use paseo_screens::{
     Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, Screens, Setup, Switched,
@@ -175,6 +176,11 @@ impl Daemon for Asked {
         self.note(format!(
             "start {provider} {model} {mode} in {workspace} {folder}: {prompt}"
         ));
+        for attachment in &new.prompt.attachments {
+            if let AgentAttachment::Text(own) = attachment {
+                self.note(format!("with {}", own.text));
+            }
+        }
         let started = self.started.clone();
         Box::pin(poll_fn(move |cx| {
             let waits = Started::Waits(cx.waker().clone());
@@ -270,6 +276,14 @@ impl Daemon for Asked {
     fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()> {
         self.note(format!("rewind {agent} to {message} with {mode:?}"));
         self.answer(())
+    }
+
+    fn fork_context(&self, agent: &str, boundary: Boundary) -> Answer<AgentAttachmentText> {
+        self.note(format!("fork {agent} at {boundary:?}"));
+        self.answer(from(json!({
+            "type": "text", "mimeType": "text/plain", "text": "We talked", "title": "Our talk",
+            "contextKind": "chat_history",
+        })))
     }
 
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
@@ -1544,6 +1558,10 @@ impl App {
     }
 
     fn provide(&mut self) {
+        self.provide_in("/");
+    }
+
+    fn provide_in(&mut self, folder: &str) {
         let model = |id: &str| json!({ "provider": "mock", "id": id, "label": id });
         let modes = json!([{ "id": "ask", "label": "Ask" }, { "id": "do", "label": "Do" }]);
         let provider = from(json!({
@@ -1553,7 +1571,7 @@ impl App {
         let screens = self.screens.clone();
         self.driver.update(|window, cx| {
             let all = vec![provider].into();
-            screens.update(cx, |own, cx| own.follow_providers("/", all, window, cx));
+            screens.update(cx, |own, cx| own.follow_providers(folder, all, window, cx));
         });
     }
 
@@ -1728,4 +1746,91 @@ fn an_agent_whose_draft_closed_gets_a_tab_of_its_own() {
     let none = json!({});
     app.tell(vec![agent("a", "one", &none), agent("new", "one", &none)]);
     assert!(app.is_there(&agent_tab("new")));
+}
+
+/// One that somebody can fork after its reply.
+fn open_forkable(kept: &Rc<Memory>) -> App {
+    let mut app = App::open_again(WIDE, kept);
+    let said = json!({ "cwd": "/deep", "model": "large", "currentModeId": "do" });
+    app.tell(vec![agent("a", "one", &said)]);
+    app.driver.click(&row("one"));
+    let reply = Reply {
+        text: "Done".into(),
+        message_id: Some("r".into()),
+    };
+    show_row(&mut app, Content::Reply(reply));
+    app.asked.take();
+    app
+}
+
+fn fork(app: &mut App) {
+    app.driver.click(&chat::fork(ROW));
+    app.driver.click(&chat::FORK_IN_TAB);
+    app.driver.wait(Duration::from_millis(16));
+}
+
+#[test]
+fn a_fork_goes_on_in_a_tab_with_what_was_said() {
+    let kept = Rc::new(Memory::default());
+    let mut app = open_forkable(&kept);
+    fork(&mut app);
+    let asked = app.asked.take();
+    assert_eq!(asked, [r#"fork a at Message("r")"#, "view nothing"]);
+    assert!(!app.is_there(&chat::FORK_MENU));
+    let draft = app.draft();
+    let Subject::Draft(id) = &draft else {
+        panic!("{draft:?} is no draft");
+    };
+    let said = attached::chip(&format!("composer-{id}"), "chat_history");
+    assert!(app.is_there(&said));
+    assert_eq!(app.asked.folders.take().pop(), Some(Some("/deep".into())));
+
+    // Its choices are those of the other agent.
+    app.provide_in("/deep");
+    assert_eq!(app.model(), "Select model (large)");
+    assert!(app.driver.has_focus(&composer::TEXT));
+    app.driver.type_text("Go on");
+    app.asked.take();
+    app.driver.press("enter");
+    let started = "start mock large do in one /deep: Go on";
+    assert_eq!(app.asked.take(), [started, "with We talked"]);
+    app.finish(Err(Failure::TimedOut("It took too long".into())));
+    assert!(app.is_there(&said), "it comes back with the message");
+}
+
+#[test]
+fn a_fork_keeps_its_choices_over_a_restart_but_not_what_was_said() {
+    let kept = Rc::new(Memory::default());
+    let mut app = open_forkable(&kept);
+    fork(&mut app);
+    let draft = app.draft();
+    let mut app = App::open_again(WIDE, &kept);
+    app.tell(vec![agent("a", "one", &json!({}))]);
+    app.provide_in("/deep");
+    assert_eq!(app.model(), "Select model (large)");
+    let Subject::Draft(id) = &draft else {
+        panic!("{draft:?} is no draft");
+    };
+    assert!(!app.is_there(&attached::chip(&format!("composer-{id}"), "chat_history")));
+}
+
+#[test]
+fn a_fork_without_a_message_closes_at_once() {
+    let mut app = open_forkable(&Rc::default());
+    fork(&mut app);
+    let draft = app.draft();
+    app.driver.hover(&list::tab(&draft));
+    app.driver.click(&list::close_tab(&draft));
+    assert!(!app.is_there(&YES));
+    assert!(!app.is_there(&list::tab(&draft)));
+}
+
+#[test]
+fn a_fork_that_fails_says_why() {
+    let mut app = open_forkable(&Rc::default());
+    app.asked.is_broken.set(true);
+    fork(&mut app);
+    assert_eq!(app.said(), "It took too long");
+    assert!(!app.is_there(&chat::FORK_MENU));
+    assert_eq!(app.asked.take(), [r#"fork a at Message("r")"#]);
 }

@@ -15,10 +15,10 @@ use paseo_client::chats::OpenChat;
 use paseo_client::creation::NewAgent;
 use paseo_client::prompts::Draft;
 use paseo_client::providers::Catalog;
-use paseo_composer::{For, Form, Known, LastUsed, Setup, new_draft};
+use paseo_composer::{For, Form, Known, LastUsed, Setup, Start, new_draft};
 use paseo_composer_view::{BoxEvent, Feed, MessageBox};
 use paseo_ui::storage::{Storage, storage};
-use paseo_workspaces::{Subject, WorkspaceKey};
+use paseo_workspaces::{DraftSetup, Subject, WorkspaceKey};
 
 use crate::attach::FAILED_TO_PASTE;
 use crate::boxes::dock;
@@ -63,6 +63,18 @@ impl NewAgents {
     }
 }
 
+fn start(setup: &DraftSetup) -> Start {
+    let setup = setup.clone();
+    Start {
+        provider: Some(setup.provider),
+        model: setup.model,
+        mode: setup.mode,
+        thinking: setup.thinking,
+        options: setup.options.into_iter().collect(),
+        system_prompt: setup.system_prompt,
+    }
+}
+
 fn known<'a>(
     told: &Told,
     providers: &'a BTreeMap<String, Catalog>,
@@ -92,7 +104,15 @@ impl Screens {
         }
     }
 
-    fn folder_of_new(&self) -> Option<String> {
+    fn setup_of(&self, draft: &str) -> Option<&DraftSetup> {
+        self.tabs.values().find_map(|tabs| tabs.setup(draft))
+    }
+
+    /// Where the agent will work. One that goes on from another agent works in the same folder.
+    pub(crate) fn folder_of_new(&self, draft: &str) -> Option<String> {
+        if let Some(setup) = self.setup_of(draft) {
+            return Some(setup.folder.clone());
+        }
         self.place().map(|place| place.folder)
     }
 
@@ -106,13 +126,15 @@ impl Screens {
         let Some(workspace) = self.selected.clone() else {
             return;
         };
-        let folder = self.folder_of_new();
+        let (folder, start) = (self.folder_of_new(draft), self.setup_of(draft).map(start));
         let known = known(&self.told, &self.providers, folder.as_deref());
         let mut there = self.new_agents.all.get_mut(draft);
-        let mut form = there.as_mut().map_or_else(Form::default, |new| {
+        let mut form = match (&mut there, start) {
             // It comes back below.
-            mem::take(&mut new.form)
-        });
+            (Some(new), _) => mem::take(&mut new.form),
+            (None, Some(start)) => Form::new(start),
+            (None, None) => Form::default(),
+        };
         form.follow(known, &self.new_agents.last);
         let question = form.question(known, folder.as_deref().unwrap_or_default());
         let feed = Feed {
@@ -212,7 +234,7 @@ impl Screens {
                 });
             }
             BoxEvent::RetryProvider(provider) => {
-                let Some(folder) = self.folder_of_new() else {
+                let Some(folder) = self.folder_of_new(draft) else {
                     return;
                 };
                 let answer = self.daemon.retry_provider(&folder, provider);
@@ -241,7 +263,7 @@ impl Screens {
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut Form, Known<'_>, &mut LastUsed),
     ) {
-        let folder = self.folder_of_new();
+        let folder = self.folder_of_new(draft);
         let known = known(&self.told, &self.providers, folder.as_deref());
         let NewAgents { all, last } = &mut self.new_agents;
         if let Some(new) = all.get_mut(draft) {
@@ -260,7 +282,7 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
-        let folder = self.folder_of_new();
+        let folder = self.folder_of_new(draft);
         let known = known(&self.told, &self.providers, folder.as_deref());
         let NewAgents { all, last } = &mut self.new_agents;
         let Some(new) = all.get(draft) else {
@@ -353,7 +375,9 @@ impl Screens {
     pub(crate) fn has_written(&self, draft: &str, cx: &Context<Self>) -> bool {
         if let Some(own) = self.new_agents.box_of(draft) {
             let own = own.read(cx);
-            return !own.text(cx).is_empty() || !own.items().is_empty();
+            // As in Paseo, what was said in another chat does not count.
+            let is_own = |item: &Item| !matches!(item, Item::Chat(_));
+            return !own.text(cx).is_empty() || own.items().iter().any(is_own);
         }
         let host = self.selected.as_ref().map(|key| &*key.host.0);
         host.is_some_and(|host| self.has_kept(host, For::New(draft)))

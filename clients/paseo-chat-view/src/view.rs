@@ -7,21 +7,22 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, BoxShadow, Context, Entity,
-    EventEmitter, FocusHandle, Focusable, FollowMode, KeyDownEvent, ListAlignment, ListOffset,
-    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role,
-    ScrollEvent, SharedString, Subscription, Task, Window, canvas, container_query, div, list,
-    point, px,
+    Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, BoxShadow, Context, Div,
+    Entity, EventEmitter, FocusHandle, Focusable, FollowMode, KeyDownEvent, ListAlignment,
+    ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role,
+    ScrollEvent, SharedString, Stateful, Subscription, Task, Window, canvas, container_query, div,
+    list, point, px,
 };
 use jiff::Zoned;
 use paseo_attachments::Entry;
 use paseo_attachments_view::Album;
 use paseo_chat::{
-    Approval, Around, Asks, Display, Item, LiveTurn, Older, Placed, Reach, Seen, Shown, Status,
-    show,
+    Approval, Around, Asks, Display, Footer, Item, LiveTurn, Older, Placed, Reach, Seen, Shown,
+    Status, show,
 };
 use paseo_client::chat::{Content, Place, Prompt as Written, Time};
 use paseo_client::chats::{Activity, Load, OpenChat};
+use paseo_client::creation::Boundary;
 use paseo_client::directory::OpenTurn;
 use paseo_client::time::Moment;
 use paseo_content::links::{self, Address, Link};
@@ -39,6 +40,7 @@ use crate::approval::{Card, Move, Progress};
 use crate::attached::{self, Attached};
 use crate::edits::edits;
 use crate::footer::{self, Clock};
+use crate::fork::{Fork, TurnEnd};
 use crate::known::Known;
 use crate::message::{self, Prompt};
 use crate::opened::{Fold, Opened};
@@ -74,6 +76,8 @@ pub struct Feed {
     pub known: Arc<Known>,
     /// How the agent can go back to an earlier message, see [`rewinds`](crate::rewinds).
     pub rewinds: Rc<[AgentRewindMode]>,
+    /// Whether the daemon forks a chat after any row, and not only after a reply with an ID.
+    pub forks_by_row: bool,
 }
 
 /// What the user wants.
@@ -99,16 +103,19 @@ pub enum ChatEvent {
         /// What the user wrote there.
         prompt: Box<Written>,
     },
+    /// Another agent goes on from here. Tell that it is over with [`ChatView::forked`].
+    Fork { turn: TurnEnd, boundary: Boundary },
 }
 
 pub struct ChatView {
     pub(crate) feed: Feed,
     pub(crate) rewind: Rewind,
+    pub(crate) fork: Fork,
     display: Display,
     opened: Opened,
     /// Long prompts that show all of their text.
     long: HashSet<String>,
-    shown: Shown,
+    pub(crate) shown: Shown,
     /// The turn that ran at the last look.
     live: Option<LiveTurn>,
     window: paseo_chat::Window,
@@ -208,6 +215,7 @@ impl ChatView {
             older: Older::new(feed.open.is_synced || has_rows),
             feed,
             rewind: Rewind::new(cx),
+            fork: Fork::new(cx),
             display: Display::default(),
             opened: Opened::default(),
             long: HashSet::new(),
@@ -799,8 +807,7 @@ impl ChatView {
         };
         let content = self.draw_item(placed, growth, view, window, cx);
         let footer = placed.footer.as_ref();
-        let footer = footer
-            .map(|footer| footer::completed(footer, &(self.clock)(cx), cx).into_any_element());
+        let footer = footer.map(|footer| self.draw_footer(footer, view, cx).into_any_element());
         row::place(content, placed, footer, is_compact, cx)
     }
 
@@ -874,6 +881,11 @@ impl ChatView {
             // Plugins draw their own rows.
             Content::Prompt(_) | Content::Plugin(_) => div().into_any_element(),
         }
+    }
+
+    fn draw_footer(&self, footer: &Footer, view: &Entity<Self>, cx: &App) -> Stateful<Div> {
+        let fork = self.fork_button(TurnEnd::Row(footer.id.clone()), view, cx);
+        footer::completed(footer, fork, &(self.clock)(cx), cx)
     }
 
     fn draw_start(&self, view: &Entity<Self>, cx: &App) -> AnyElement {
@@ -961,13 +973,14 @@ impl ChatView {
     ) -> AnyElement {
         let footer = if self.feed.activity.is_working {
             Some(footer::working(
+                self.fork_button(TurnEnd::Running, view, cx),
                 self.shown.running_since,
                 self.clock.clone(),
                 cx,
             ))
         } else {
             let footer = self.shown.footer.as_ref();
-            footer.map(|footer| footer::completed(footer, &(self.clock)(cx), cx))
+            footer.map(|footer| self.draw_footer(footer, view, cx))
         };
         let footer = footer.map(|footer| row::place_plain(footer.into_any_element(), is_compact));
         // The footer has some of the space below it already.
@@ -1214,6 +1227,7 @@ impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.make_forms(window, cx);
         self.arrange_texts(cx);
+        self.follow_fork(window, cx);
         let size = window.viewport_size();
         let is_compact = Viewport::new(size.width.into(), size.height.into()).is_compact();
         let theme = cx.theme();

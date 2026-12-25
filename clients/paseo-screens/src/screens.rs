@@ -443,6 +443,7 @@ impl Screens {
                 folder,
                 agents: agents.collect(),
             }),
+            forks_by_row: self.told.forks_by_row,
             rewinds: agent.map_or_else(Rc::default, |agent| rewinds(&agent.said.capabilities)),
             open,
         }
@@ -553,6 +554,9 @@ impl Screens {
                 mode,
                 prompt,
             } => self.rewind(agent, message, *mode, prompt, window, cx),
+            ChatEvent::Fork { turn, boundary } => {
+                self.fork(agent, view, turn, boundary, window, cx);
+            }
             ChatEvent::Answer { request, response } => {
                 let answer = self.daemon.answer(agent, request, response.clone());
                 let (view, request) = (view.downgrade(), request.clone());
@@ -579,7 +583,7 @@ impl Screens {
         }
         let agent = self.viewed.as_deref().and_then(|id| self.agent(id));
         let folder = match self.shown_draft() {
-            Some(_) => self.place().map(|place| place.folder),
+            Some(draft) => self.folder_of_new(draft),
             None => agent.map(|agent| agent.said.cwd.clone()),
         };
         if self.folder != folder {
@@ -661,8 +665,7 @@ impl Screens {
     /// Opens a workspace, and on a phone goes from the list to it.
     fn go_to(&mut self, key: WorkspaceKey, window: &Window, cx: &mut Context<Self>) {
         last::write(&*storage(cx), &key);
-        self.select(key);
-        self.show_in_shell(Some(self.header.clone().into()), cx);
+        self.open_workspace(key, cx);
         let size = window.viewport_size();
         if Viewport::new(size.width.into(), size.height.into()).is_compact() {
             // Without the shell there is nothing left to show it in.
@@ -670,6 +673,11 @@ impl Screens {
                 .shell
                 .update(cx, |shell, cx| shell.toggle_sidebar(window, cx));
         }
+    }
+
+    pub(crate) fn open_workspace(&mut self, key: WorkspaceKey, cx: &mut Context<Self>) {
+        self.select(key);
+        self.show_in_shell(Some(self.header.clone().into()), cx);
     }
 
     fn show_in_shell(&self, header: Option<AnyView>, cx: &mut Context<Self>) {

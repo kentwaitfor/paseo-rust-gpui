@@ -10,6 +10,7 @@ mod copy;
 mod details;
 mod edits;
 mod footer;
+mod fork;
 mod known;
 mod message;
 pub mod names;
@@ -30,6 +31,7 @@ mod view;
 mod when;
 mod work;
 
+pub use fork::TurnEnd;
 pub use known::{Known, Provider};
 pub use rewind::rewinds;
 pub use stats::reported;

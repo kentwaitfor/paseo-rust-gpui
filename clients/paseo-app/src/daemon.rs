@@ -9,7 +9,7 @@ use jiff::Zoned;
 use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::connection::State;
-use paseo_client::creation::NewAgent;
+use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{self, Choice, Notice};
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::hello::{ClientId, Introduction};
@@ -18,9 +18,10 @@ use paseo_client::terminals;
 use paseo_client::upload::File;
 use paseo_network::{Client, Delivered, Event, NewTerminal, News, Queue, Shows, Viewer};
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentPermissionResponse, AgentRewindMode, ClearAgentAttentionMessage,
-    ClearAgentAttentionMessageAgentId, SessionInboundMessage, SessionOutboundMessage,
-    SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
+    ActiveTurnBehavior, AgentAttachmentText, AgentPermissionResponse, AgentRewindMode,
+    ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId, SessionInboundMessage,
+    SessionOutboundMessage, SubscribeTerminalRequest, TerminalDefaultColors,
+    UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
     Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, Screens, Setup, Switched,
@@ -250,6 +251,14 @@ impl Daemon for Shared {
         Box::pin(async move { client.answer_request(&agent, &request, response).await })
     }
 
+    fn fork_context(&self, agent: &str, boundary: Boundary) -> Answer<AgentAttachmentText> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move {
+            let fork = client.fork_context(&agent, boundary).await?;
+            Ok(fork.attachment)
+        })
+    }
+
     fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()> {
         let client = self.client.clone();
         let (agent, message) = (agent.to_owned(), message.to_owned());
@@ -467,6 +476,7 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
         has_times: can("workspaceSortTimes"),
         has_queue: can("agentMessageQueue"),
         switches_providers: can("providerSwitching"),
+        forks_by_row: can("agentForkContextCursor"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
         terminals: Abilities {

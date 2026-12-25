@@ -8,6 +8,7 @@ mod attention;
 mod boxes;
 mod closing;
 mod daemon;
+mod fork;
 mod last;
 pub mod names;
 mod new_agent;

@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use gpui::{App, Task};
-use paseo_client::creation::NewAgent;
+use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{Choice, Notice};
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
@@ -12,8 +12,8 @@ use paseo_client::upload::File;
 use paseo_client::{Failure, directory, terminals};
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentRewindMode,
-    QueuedProviderSwitch, SessionInboundMessage, SubscribeTerminalRequest,
+    ActiveTurnBehavior, AgentAttachment, AgentAttachmentText, AgentPermissionResponse,
+    AgentRewindMode, QueuedProviderSwitch, SessionInboundMessage, SubscribeTerminalRequest,
     SubscribeTerminalResponsePayload, TerminalDefaultColors, TerminalStreamExitPayload,
     UploadedFileAttachment,
 };
@@ -70,6 +70,8 @@ pub trait Daemon {
     fn clear_attention(&self, agent: &str);
     /// Starts an agent with its first prompt, and tells its ID.
     fn start_agent(&self, new: NewAgent) -> Answer<String>;
+    /// Gets what a new agent has to know to go on from a chat.
+    fn fork_context(&self, agent: &str, boundary: Boundary) -> Answer<AgentAttachmentText>;
     fn send(
         &self,
         agent: &str,
@@ -160,6 +162,8 @@ pub struct Told {
     pub has_queue: bool,
     /// Whether an agent can go on with another provider.
     pub switches_providers: bool,
+    /// Whether it forks a chat after any row, and not only after a reply with an ID.
+    pub forks_by_row: bool,
     /// Whether it can add a workspace to a project without Git, and to none.
     pub adds_workspaces: bool,
     pub adds_loose_workspaces: bool,

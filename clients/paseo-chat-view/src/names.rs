@@ -55,6 +55,17 @@ pub fn copy_turn(id: &str) -> Name {
     Name::of("turn-footer-copy", id)
 }
 
+/// The button that goes on from a turn in another chat.
+pub fn fork(id: &str) -> Name {
+    Name::of("assistant-fork-menu-trigger", id)
+}
+
+/// The same for the turn that runs.
+pub const FORK_RUNNING: Name = Name::new("assistant-fork-menu-trigger");
+pub const FORK_MENU: Name = Name::new("assistant-fork-menu-content");
+pub const FORK_IN_TAB: Name = Name::new("assistant-fork-menu-new-tab");
+pub const FORK_IN_WORKSPACE: Name = Name::new("assistant-fork-menu-new-workspace");
+
 /// The button for the numbers of a turn.
 pub fn turn_stats(id: &str) -> Name {
     Name::of("turn-metrics-trigger", id)
