@@ -37,18 +37,22 @@ struct Chat {
     asked: Rc<Cell<usize>>,
     /// That it wanted to show.
     files: Rc<RefCell<Vec<String>>>,
+    ends: Rc<Cell<usize>>,
 }
 
 impl Chat {
     fn open(size: Size<Pixels>, feed: Feed) -> Self {
         let asked = Rc::new(Cell::new(0));
         let files = Rc::<RefCell<Vec<String>>>::default();
+        let ends = Rc::new(Cell::new(0));
         let mut entity = None;
         let mut driver = Driver::open(size, Preference::Auto, |_, cx| {
             let view = ChatView::new(feed, album(cx), |_| at(100_000), cx);
             let (asked, wanted) = (asked.clone(), files.clone());
+            let ends = ends.clone();
             cx.subscribe_self(move |_, event, _| match event {
                 ChatEvent::LoadOlder => asked.set(asked.get() + 1),
+                ChatEvent::LoadEnd => ends.set(ends.get() + 1),
                 ChatEvent::OpenFile(path) => wanted.borrow_mut().push(path.clone()),
                 ChatEvent::OpenPage(url) => wanted.borrow_mut().push(url.clone()),
                 ChatEvent::Enlarge(_) => wanted.borrow_mut().push("a picture".into()),
@@ -80,6 +84,7 @@ impl Chat {
             view,
             asked,
             files,
+            ends,
         }
     }
 
@@ -166,6 +171,29 @@ fn it_opens_at_the_end_and_stays_there() {
     chat.show(feed(turns(1..10)));
     assert_eq!(end(&mut chat, 9), first);
     assert!(!chat.has(&names::TO_END));
+}
+
+#[test]
+fn the_newest_messages_are_loaded_before_it_goes_to_the_end() {
+    let behind = change(&feed(turns(1..9)), |open| open.has_newer = true);
+    let mut chat = Chat::open(DESKTOP, behind.clone());
+    chat.scroll(400.);
+    let before = chat.place(&question(6));
+    chat.driver.click(&names::TO_END);
+    chat.settle();
+    assert_eq!(chat.ends.get(), 1);
+    assert_eq!(chat.place(&question(6)), before, "it waits");
+
+    chat.show(change(&behind, |open| {
+        open.newest = Load::Failed(Failure::TimedOut("Too late".into()));
+        open.ended_returns = 1;
+    }));
+    assert_eq!(chat.place(&question(6)), before);
+    chat.driver.click(&names::TO_END);
+    assert_eq!(chat.ends.get(), 2);
+    let whole = feed(turns(1..12));
+    chat.show(change(&whole, |open| open.ended_returns = 2));
+    assert!(chat.place(&answer(11)).bottom() < px(700.));
 }
 
 #[test]

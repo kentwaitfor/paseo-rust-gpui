@@ -600,6 +600,7 @@ impl Screens {
                 })
                 .detach();
             }
+            ChatEvent::LoadEnd => self.daemon.return_to_end(agent),
             ChatEvent::Jump(place) => self.daemon.jump(agent, place.clone()),
             ChatEvent::Fork { turn, boundary } => {
                 self.fork(agent, view, turn, boundary, window, cx);

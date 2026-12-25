@@ -320,6 +320,10 @@ impl Daemon for Asked {
         })
     }
 
+    fn return_to_end(&self, agent: &str) {
+        self.note(format!("end of {agent}"));
+    }
+
     fn jump(&self, agent: &str, to: paseo_client::chat::Place) {
         self.note(format!("jump {agent} to {}", to.seq));
     }

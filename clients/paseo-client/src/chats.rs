@@ -50,6 +50,10 @@ pub struct OpenChat {
     pub jump: Load,
     /// How many jumps came to their end, in one way or the other.
     pub ended_jumps: u64,
+    /// The newest rows, which the user wants to go to while newer pages follow.
+    pub newest: Load,
+    /// How often asking for them came to its end, in one way or the other.
+    pub ended_returns: u64,
     /// The turn that the rows belong to, if they can still miss its end. The agent can be done
     /// already.
     pub unsettled: Option<OpenTurn>,
@@ -227,6 +231,12 @@ impl Chats {
         self.jumps += 1;
         let jump = For::Jump(self.jumps);
         self.fetch(around, agent, Asked::Around(to), jump);
+    }
+
+    /// Asks for the newest rows, which take the place of the pages in between.
+    pub fn return_to_end(&mut self, around: &mut Around<'_>, agent: &str) {
+        self.change(agent).newest = Load::Loading;
+        self.fetch(around, agent, Asked::Tail, For::Return);
     }
 
     /// Shows what the user sends, before the daemon has it. `id` is the client's name for it.
@@ -566,7 +576,12 @@ impl Chats {
                 open.jump = load();
                 open.ended_jumps += 1;
             }
-            For::Replacement | For::Older | For::Jump(_) => {}
+            For::Return if self.open.contains_key(agent) => {
+                let open = self.change(agent);
+                open.newest = load();
+                open.ended_returns += 1;
+            }
+            For::Replacement | For::Older | For::Jump(_) | For::Return => {}
         }
     }
 

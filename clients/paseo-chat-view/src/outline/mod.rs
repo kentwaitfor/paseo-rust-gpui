@@ -13,10 +13,9 @@ use gpui::{Context, Entity, Pixels, Subscription, px};
 use paseo_chat::outline::Prompts;
 use paseo_client::chat::{Content, Place, Row};
 use paseo_client::chats::{Load, OpenChat};
-use paseo_ui::toast::{self, Toast};
 
 use crate::reveal::Goal;
-use crate::view::{ChatEvent, ChatView};
+use crate::view::{ChatEvent, ChatView, tell_of_failure};
 use rail::Jump;
 pub(crate) use rail::Rail;
 
@@ -183,7 +182,7 @@ impl ChatView {
             self.outline.jump = None;
         }
         if has_ended && matches!(self.feed.open.jump, Load::Failed(_)) {
-            toast::show(Toast::error("Couldn't load agent history"), cx);
+            tell_of_failure(cx);
         }
     }
 }

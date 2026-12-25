@@ -299,6 +299,10 @@ impl Daemon for Shared {
         Box::pin(async move { Ok(client.list_prompts(&agent).await?.into()) })
     }
 
+    fn return_to_end(&self, agent: &str) {
+        self.client.return_to_end(agent);
+    }
+
     fn jump(&self, agent: &str, to: Place) {
         self.client.jump(agent, to);
     }

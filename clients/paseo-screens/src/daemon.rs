@@ -99,6 +99,8 @@ pub trait Daemon {
     fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<Page>;
     /// All prompts of an agent's chat, also those that are not loaded.
     fn list_prompts(&self, agent: &str) -> Answer<Prompts>;
+    /// Gets the end of a chat whose newer pages are not loaded. The chat itself tells when that is over.
+    fn return_to_end(&self, agent: &str);
     /// Gets the part of a chat around this place. The chat itself tells when that is over.
     fn jump(&self, agent: &str, to: Place);
     /// Archives an agent, or makes it active again. It shows in the directory at once, and is as

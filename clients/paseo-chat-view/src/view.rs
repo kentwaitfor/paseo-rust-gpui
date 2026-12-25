@@ -36,6 +36,7 @@ use paseo_ui::layout::{Sizing, Viewport};
 use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::Named;
 use paseo_ui::theme::{ActiveTheme, radius};
+use paseo_ui::toast::{self, Toast};
 
 use crate::approval::{Card, Move, Progress};
 use crate::attached::{self, Attached};
@@ -92,6 +93,8 @@ pub struct Feed {
 pub enum ChatEvent {
     /// The rows before the first one are needed.
     LoadOlder,
+    /// The newest rows are needed, and not all pages before them.
+    LoadEnd,
     /// A file beside the chat. Its path is as the agent wrote it.
     OpenFile(String),
     /// A page on the web.
@@ -152,6 +155,8 @@ pub struct ChatView {
     /// Rows came in above the first one, which has to stay where it is.
     kept_down: Option<KeptDown>,
     to_end: ToEnd,
+    /// How many returns to the end were over when the user wanted this one.
+    returns: Option<u64>,
     /// How wide the rows were when they were last drawn.
     width: Pixels,
     /// What was beside them.
@@ -256,6 +261,7 @@ impl ChatView {
             held: None,
             kept_down: None,
             to_end: ToEnd::Hidden,
+            returns: None,
             width: px(0.),
             sides: Sides::of(px(0.), false, false),
             progress: HashMap::new(),
@@ -296,6 +302,7 @@ impl ChatView {
         self.find_in_new(cx);
         self.outline.is_stale = true;
         self.go_on_with_jump(cx);
+        self.go_on_to_end(cx);
         cx.notify();
     }
 
@@ -442,6 +449,26 @@ impl ChatView {
     pub fn go_to_end(&mut self, cx: &mut Context<Self>) {
         self.list.set_follow_mode(FollowMode::Tail);
         cx.notify();
+    }
+
+    /// The user wants to see the end. If newer pages follow, it has to be loaded first.
+    fn return_to_end(&mut self, cx: &mut Context<Self>) {
+        if !self.feed.open.has_newer {
+            return self.go_to_end(cx);
+        }
+        self.returns = Some(self.feed.open.ended_returns);
+        cx.emit(ChatEvent::LoadEnd);
+    }
+
+    fn go_on_to_end(&mut self, cx: &mut Context<Self>) {
+        let ended = self.feed.open.ended_returns;
+        if self.returns.take_if(|before| ended > *before).is_none() {
+            return;
+        }
+        match self.feed.open.newest {
+            Load::Failed(_) => tell_of_failure(cx),
+            Load::Idle | Load::Loading => self.go_to_end(cx),
+        }
     }
 
     /// Opens the row with this ID, if it is closed.
@@ -1152,7 +1179,7 @@ impl ChatView {
         let view = view.clone();
         let button = Control::new(names::TO_END, button, Ring::Around(TO_END_SIZE / 2.)).on_click(
             Box::new(move |_, _, cx| {
-                view.update(cx, Self::go_to_end);
+                view.update(cx, Self::return_to_end);
             }),
         );
         let fade = if leaving { "leaving" } else { "coming" };
@@ -1306,4 +1333,9 @@ impl Render for ChatView {
             .children(is_visible.then(|| self.outline.rail.clone()))
             .children(self.draw_find_bar(window, cx))
     }
+}
+
+/// Rows that the user asked for did not come.
+pub(crate) fn tell_of_failure(cx: &mut App) {
+    toast::show(Toast::error("Couldn't load agent history"), cx);
 }
