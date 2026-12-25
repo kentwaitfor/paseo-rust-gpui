@@ -114,6 +114,11 @@ pub(crate) fn ease_out(time: f32) -> f32 {
     bezier([0., 0.], [0.58, 1.], time)
 }
 
+/// The curve with which things come that cover the window.
+pub fn ease_out_cubic(time: f32) -> f32 {
+    bezier([0.215, 0.61], [0.355, 1.], time)
+}
+
 /// A curve from (0, 0) to (1, 1) that is drawn towards two points.
 fn bezier([x1, y1]: [f32; 2], [x2, y2]: [f32; 2], time: f32) -> f32 {
     let curve = |one: f32, two: f32, at: f32| {

@@ -6,6 +6,9 @@ use std::rc::Rc;
 
 use gpui::{App, Global};
 
+pub use crate::popup::focus_beside;
+pub use crate::slide::ease_out_cubic;
+
 /// Each [`Overlay`] has a share of it.
 #[derive(Default)]
 struct Shares(Rc<()>);
@@ -13,12 +16,12 @@ struct Shares(Rc<()>);
 impl Global for Shares {}
 
 /// Whatever is open keeps it until it closes.
-pub(crate) struct Overlay {
+pub struct Overlay {
     _share: Rc<()>,
 }
 
 impl Overlay {
-    pub(crate) fn new(cx: &mut App) -> Self {
+    pub fn new(cx: &mut App) -> Self {
         Self {
             _share: cx.default_global::<Shares>().0.clone(),
         }

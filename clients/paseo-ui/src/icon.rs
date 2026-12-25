@@ -13,6 +13,8 @@ pub enum Icon {
     ArchiveRestore,
     ArrowDown,
     ArrowDownUp,
+    ArrowLeft,
+    ArrowLeftRight,
     ArrowLeftToLine,
     ArrowRight,
     ArrowRightLeft,
@@ -30,6 +32,7 @@ pub enum Icon {
     CircleAlert,
     CircleCheck,
     CircleCheckBig,
+    CircleDashed,
     CircleDot,
     CircleGauge,
     CircleQuestionMark,
@@ -68,8 +71,10 @@ pub enum Icon {
     Gitea,
     Globe,
     HeartPulse,
+    House,
     Import,
     Info,
+    Keyboard,
     Link,
     ListChevronsDownUp,
     ListChevronsUpDown,
@@ -81,6 +86,7 @@ pub enum Icon {
     Monitor,
     /// Paseo's own: a folder with gaps in its line.
     NoProject,
+    Palette,
     PanelLeft,
     PanelRight,
     Paperclip,
@@ -137,6 +143,8 @@ impl Icon {
             Self::ArchiveRestore => include_str!("../assets/icons/archive-restore.svg"),
             Self::ArrowDown => include_str!("../assets/icons/arrow-down.svg"),
             Self::ArrowDownUp => include_str!("../assets/icons/arrow-down-up.svg"),
+            Self::ArrowLeft => include_str!("../assets/icons/arrow-left.svg"),
+            Self::ArrowLeftRight => include_str!("../assets/icons/arrow-left-right.svg"),
             Self::ArrowRight => include_str!("../assets/icons/arrow-right.svg"),
             Self::ArrowRightLeft => include_str!("../assets/icons/arrow-right-left.svg"),
             Self::ArrowLeftToLine => include_str!("../assets/icons/arrow-left-to-line.svg"),
@@ -154,6 +162,7 @@ impl Icon {
             Self::CircleAlert => include_str!("../assets/icons/circle-alert.svg"),
             Self::CircleCheck => include_str!("../assets/icons/circle-check.svg"),
             Self::CircleCheckBig => include_str!("../assets/icons/circle-check-big.svg"),
+            Self::CircleDashed => include_str!("../assets/icons/circle-dashed.svg"),
             Self::CircleDot => include_str!("../assets/icons/circle-dot.svg"),
             Self::CircleGauge => include_str!("../assets/icons/circle-gauge.svg"),
             Self::CircleQuestionMark => include_str!("../assets/icons/circle-question-mark.svg"),
@@ -194,8 +203,10 @@ impl Icon {
             Self::Gitea => include_str!("../assets/icons/forges/gitea.svg"),
             Self::Globe => include_str!("../assets/icons/globe.svg"),
             Self::HeartPulse => include_str!("../assets/icons/heart-pulse.svg"),
+            Self::House => include_str!("../assets/icons/house.svg"),
             Self::Import => include_str!("../assets/icons/import.svg"),
             Self::Info => include_str!("../assets/icons/info.svg"),
+            Self::Keyboard => include_str!("../assets/icons/keyboard.svg"),
             Self::Link => include_str!("../assets/icons/link-2.svg"),
             Self::ListChevronsDownUp => include_str!("../assets/icons/list-chevrons-down-up.svg"),
             Self::ListChevronsUpDown => include_str!("../assets/icons/list-chevrons-up-down.svg"),
@@ -206,6 +217,7 @@ impl Icon {
             Self::MicVocal => include_str!("../assets/icons/mic-vocal.svg"),
             Self::Monitor => include_str!("../assets/icons/monitor.svg"),
             Self::NoProject => include_str!("../assets/no-project.svg"),
+            Self::Palette => include_str!("../assets/icons/palette.svg"),
             Self::PanelLeft => include_str!("../assets/icons/panel-left.svg"),
             Self::PanelRight => include_str!("../assets/icons/panel-right.svg"),
             Self::Paperclip => include_str!("../assets/icons/paperclip.svg"),
@@ -252,11 +264,19 @@ impl Icon {
 
     /// Paseo's lines are thinner than Lucide's own, and a little less so for a finger.
     pub fn draw(self, size: Pixels, sizing: Sizing) -> Svg {
-        let stroke = match sizing {
-            Sizing::Touch => r#"stroke-width="1.75""#,
-            Sizing::Pointer => r#"stroke-width="1.5""#,
-        };
-        let file = self.file().replace(r#"stroke-width="2""#, stroke);
+        self.draw_with(
+            match sizing {
+                Sizing::Touch => 1.75,
+                Sizing::Pointer => 1.5,
+            },
+            size,
+        )
+    }
+
+    /// With lines as thick as this. An icon of Lucide is 24 wide.
+    pub fn draw_with(self, stroke: f32, size: Pixels) -> Svg {
+        let stroke = format!(r#"stroke-width="{stroke}""#);
+        let file = self.file().replace(r#"stroke-width="2""#, &stroke);
         svg().data(file.as_bytes()).size(size).flex_none()
     }
 }

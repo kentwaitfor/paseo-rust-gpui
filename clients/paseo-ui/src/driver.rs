@@ -221,6 +221,7 @@ impl Driver {
             role: text("role")?,
             label: text("label"),
             value: text("value"),
+            is_selected: node["aria"]["selected"].as_bool() == Some(true),
         })
     }
 
@@ -249,9 +250,10 @@ pub struct Heard {
     pub role: String,
     pub label: Option<String>,
     pub value: Option<String>,
+    pub is_selected: bool,
 }
 
-/// Something done with the mouse before a picture is taken.
+/// Something done before a picture is taken.
 #[derive(Debug, Clone, Copy)]
 pub enum Step {
     MoveTo(Point<Pixels>),
@@ -264,6 +266,8 @@ pub enum Step {
     /// Goes on by so much to the right and down.
     Scroll(Point<Pixels>, Point<Pixels>),
     Wait(Duration),
+    /// Keys that are pressed one after the other, written as in `p i n enter`.
+    Press(&'static str),
 }
 
 impl Step {
@@ -277,7 +281,7 @@ impl Step {
             })
         };
         match self {
-            Self::Wait(_) => Vec::new(),
+            Self::Wait(_) | Self::Press(_) => Vec::new(),
             Self::MoveTo(position) => vec![moved(position, None)],
             Self::Click(position, count) => {
                 let clicks = (1..=count).flat_map(|click_count| {
@@ -375,6 +379,16 @@ pub fn picture_after<V: Render + 'static>(
         .expect("a window that is never shown");
     app.run_until_parked();
     for step in steps {
+        if let Step::Press(keys) = step {
+            for key in keys.split_whitespace() {
+                let key = Keystroke::parse(key).expect("a key");
+                app.update_window(window.into(), |_, window, cx| {
+                    window.dispatch_keystroke(key, cx);
+                })
+                .expect("the window is open");
+                app.run_until_parked();
+            }
+        }
         for event in step.events() {
             app.update_window(window.into(), |_, window, cx| {
                 window.dispatch_event(event, cx)

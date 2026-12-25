@@ -3,9 +3,13 @@
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, ElementId, GlobalElementId, InspectorElementId, LayoutId, Length, Pixels,
-    ShapedLine, SharedString, Style, TextAlign, TextRun, TruncateFrom, Window, px, size,
+    ShapedLine, SharedString, Style, TextAlign, TextRun, TruncateFrom, Window, fill, point, px,
+    size,
 };
-use std::slice;
+use std::ops::Range;
+
+use crate::color::Color;
+use crate::font::reach;
 
 /// A short text on one line. GPUI makes its own texts up to a point wider, and what is beside them
 /// moves.
@@ -13,15 +17,55 @@ pub fn tight(text: impl Into<SharedString>) -> Tight {
     Tight {
         text: text.into(),
         shortens: false,
+        parts: vec![],
     }
 }
 
 pub struct Tight {
     text: SharedString,
     shortens: bool,
+    parts: Vec<Part>,
+}
+
+/// A part of a text that looks different.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    /// In bytes.
+    pub range: Range<usize>,
+    pub color: Color,
+    /// Behind the letters. It is as high as they can get, and not as the line.
+    pub background: Option<Color>,
 }
 
 impl Tight {
+    /// They follow each other, and do not meet.
+    #[must_use]
+    pub fn parts(mut self, parts: Vec<Part>) -> Self {
+        self.parts = parts;
+        self
+    }
+
+    fn runs(&self, plain: &TextRun) -> Vec<TextRun> {
+        let mut runs = vec![];
+        let mut end = 0;
+        let run = |len, color| TextRun {
+            len,
+            color,
+            ..plain.clone()
+        };
+        for part in &self.parts {
+            if part.range.start > end {
+                runs.push(run(part.range.start - end, plain.color));
+            }
+            runs.push(run(part.range.len(), part.color.into()));
+            end = part.range.end;
+        }
+        if end < self.text.len() || runs.is_empty() {
+            runs.push(run(self.text.len() - end, plain.color));
+        }
+        runs
+    }
+
     /// It ends with "…" where there is less room.
     pub const fn shortens(mut self) -> Self {
         self.shortens = true;
@@ -31,10 +75,14 @@ impl Tight {
 
 pub struct Shaped {
     line: ShapedLine,
-    run: TextRun,
+    runs: Vec<TextRun>,
     font_size: Pixels,
     height: Pixels,
+    /// How much of the text is there, in bytes.
+    len: usize,
 }
+
+const MORE: &str = "…";
 
 impl Shaped {
     /// The start of the line that has room in `width`.
@@ -43,12 +91,41 @@ impl Shaped {
         if self.line.width <= width + px(0.5) {
             return;
         }
+        let Some(first) = self.runs.first() else {
+            return;
+        };
         let system = window.text_system();
-        let runs = [self.run.clone()];
         let (text, runs) = system
-            .line_wrapper(self.run.font.clone(), self.font_size)
-            .truncate_line(self.line.text.clone(), width, "…", &runs, TruncateFrom::End);
+            .line_wrapper(first.font.clone(), self.font_size)
+            .truncate_line(
+                self.line.text.clone(),
+                width,
+                MORE,
+                &self.runs,
+                TruncateFrom::End,
+            );
+        self.len = match text.strip_suffix(MORE) {
+            Some(rest) if text != self.line.text => rest.len(),
+            _ => text.len(),
+        };
         self.line = system.shape_line(text, self.font_size, &runs, None);
+    }
+
+    fn paint_backgrounds(&self, parts: &[Part], place: Bounds<Pixels>, window: &mut Window) {
+        let (above, below) = reach(self.font_size, window);
+        let top = place.top() + (self.height - above - below) / 2.;
+        for part in parts {
+            let Some(background) = part.background else {
+                continue;
+            };
+            let x = |at: usize| place.left() + self.line.x_for_index(at.min(self.len));
+            let (left, right) = (x(part.range.start), x(part.range.end));
+            if left < right {
+                let place =
+                    Bounds::from_corners(point(left, top), point(right, top + above + below));
+                window.paint_quad(fill(place, background));
+            }
+        }
     }
 }
 
@@ -74,13 +151,10 @@ impl Element for Tight {
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let height = window.line_height();
-        let run = style.to_run(self.text.len());
-        let line = window.text_system().shape_line(
-            self.text.clone(),
-            font_size,
-            slice::from_ref(&run),
-            None,
-        );
+        let runs = self.runs(&style.to_run(self.text.len()));
+        let line = window
+            .text_system()
+            .shape_line(self.text.clone(), font_size, &runs, None);
         let room = Style {
             size: size(line.width.into(), height.into()),
             min_size: size(px(0.).into(), Length::Auto),
@@ -90,9 +164,10 @@ impl Element for Tight {
         let id = window.request_layout(room, [], cx);
         let shaped = Shaped {
             line,
-            run,
+            runs,
             font_size,
             height,
+            len: self.text.len(),
         };
         (id, shaped)
     }
@@ -121,6 +196,7 @@ impl Element for Tight {
         if self.shortens {
             shaped.shorten(bounds.size.width, window);
         }
+        shaped.paint_backgrounds(&self.parts, bounds, window);
         // Without its letters there is only an empty place.
         let _ = shaped.line.paint(
             bounds.origin,

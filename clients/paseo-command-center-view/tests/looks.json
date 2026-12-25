@@ -1,0 +1,18 @@
+{
+  "branches": { "w1": "feature/pull-request", "w3": "main", "w6": "works-on-something-with-a-name-that-is-much-too-long-for-the-command-center", "w19": "main" },
+  "archived": [
+    { "workspaceId": "a1", "projectId": "alpha", "projectName": "owner/alpha", "name": "Fix the pictures", "branch": "fix/pictures", "archivedAt": "2026-01-15T11:20:00.000Z", "background": false, "agents": [{ "id": "agent-1", "title": "Look at the pictures", "provider": "claude" }] },
+    { "workspaceId": "a2", "projectId": "beta", "projectName": "beta", "name": "Pinned long ago, with a name that has no room beside the button to bring it back", "branch": null, "archivedAt": "2026-01-12T12:00:00.000Z", "background": false, "agents": [] },
+    { "workspaceId": "a3", "projectId": null, "projectName": null, "name": "Belongs to nothing", "branch": "main", "archivedAt": "2025-12-24T12:00:00.000Z", "background": false, "agents": [{ "id": "agent-3", "title": "Pin the version", "provider": "codex" }] }
+  ],
+  "looks": [
+    { "name": "all" },
+    { "name": "found", "typed": "pin" },
+    { "name": "workspaces", "tab": "workspaces" },
+    { "name": "actions", "tab": "actions" },
+    { "name": "archived", "tab": "archived" },
+    { "name": "loading", "tab": "archived", "isLanding": true },
+    { "name": "themes", "typed": "change theme", "enter": true },
+    { "name": "nothing", "typed": "zzzz" }
+  ]
+}
