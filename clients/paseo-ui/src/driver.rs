@@ -79,19 +79,22 @@ impl Driver {
             .simulate_click(place.center(), Modifiers::default());
     }
 
-    pub fn click_at(&mut self, place: Point<Pixels>) {
-        self.window.simulate_click(place, Modifiers::default());
+    /// Clicks with another button than the left one.
+    pub fn click_with(&mut self, button: MouseButton, name: &Name) {
+        self.hover(name);
+        let place = self.find(name).expect("the mouse is on it").center();
+        let none = Modifiers::default();
+        self.window.simulate_mouse_down(place, button, none);
+        self.window.simulate_mouse_up(place, button, none);
     }
 
     /// Clicks with the right button in the middle of an element.
     pub fn right_click(&mut self, name: &Name) {
-        let place = self
-            .find(name)
-            .unwrap_or_else(|| panic!("there is no {name:?} to click on"))
-            .center();
-        let (button, none) = (MouseButton::Right, Modifiers::default());
-        self.window.simulate_mouse_down(place, button, none);
-        self.window.simulate_mouse_up(place, button, none);
+        self.click_with(MouseButton::Right, name);
+    }
+
+    pub fn click_at(&mut self, place: Point<Pixels>) {
+        self.window.simulate_click(place, Modifiers::default());
     }
 
     /// Moves the mouse to the middle of an element.

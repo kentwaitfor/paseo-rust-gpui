@@ -9,6 +9,7 @@ use gpui::{Bounds, Context, Entity, Pixels, Size, Window, div, px, size};
 use paseo_client::directory::Choice;
 use paseo_client::prompts::When;
 use paseo_composer::controls::{Chosen, Controls, Level, Mode, ModeSign, Shape, ToggleOption};
+use paseo_composer::models::{Models, Offer, Provider, Row as Model};
 use paseo_composer::{Queue, Situation, Waiting};
 use paseo_composer_view::{BoxEvent, Feed, MessageBox, names};
 use paseo_protocol::ActiveTurnBehavior;
@@ -151,7 +152,8 @@ fn it_is_where_paseo_has_it() {
     let mut phone = Writer::open(PHONE, Pointer::Finger, feed());
     assert_eq!(phone.at(&names::BOX), [16., 708., 358., 120.]);
     assert_eq!(phone.at(&names::SEND), [329., 783., 36., 36.]);
-    assert!(!phone.is_there(&names::FOCUS_HINT));
+    // As in Paseo's web page on a phone.
+    assert!(phone.is_there(&names::FOCUS_HINT));
 }
 
 #[test]
@@ -341,6 +343,31 @@ fn the_hint_goes_when_the_caret_comes() {
     assert!(!writer.is_there(&names::FOCUS_HINT));
 }
 
+fn model(id: &str, is_older: bool) -> Model {
+    Model {
+        provider: "somebody".into(),
+        provider_label: "Somebody".into(),
+        model: id.into(),
+        label: id.into(),
+        description: Some(format!("The {id} one")),
+        is_older,
+    }
+}
+
+fn offer(models: Models) -> Offer {
+    Offer {
+        can_switch: false,
+        providers: vec![Provider {
+            id: "somebody".into(),
+            label: "Somebody".into(),
+            models,
+            picked: Vec::new(),
+        }],
+        provider: "somebody".into(),
+        model: "fast".into(),
+    }
+}
+
 fn controls() -> Controls {
     let level = |id: &str| Level {
         id: id.into(),
@@ -351,9 +378,15 @@ fn controls() -> Controls {
         label: id.into(),
         description: None,
         sign: ModeSign::Check,
+        is_unattended: false,
     };
     Controls {
         model: "somebody/Fast".into(),
+        models: offer(Models::Ready(vec![
+            model("fast", false),
+            model("slow", false),
+            model("first", true),
+        ])),
         chosen: Chosen {
             model: Some("fast".into()),
             levels: ["Low", "High"].map(level).into(),
@@ -457,4 +490,160 @@ fn on_a_phone_all_is_behind_the_model() {
     for name in [names::THINKING, names::MODE, names::option("fast_mode")] {
         assert!(!writer.is_there(&name));
     }
+}
+
+const MODELS_KEY: &str = match Keyboard::NATIVE {
+    Keyboard::Mac => "cmd-/",
+    Keyboard::Other => "ctrl-/",
+};
+
+fn chose(model: &str) -> [BoxEvent; 1] {
+    [BoxEvent::Pick {
+        provider: "somebody".into(),
+        model: model.into(),
+    }]
+}
+
+#[test]
+fn the_models_are_in_a_list_above_their_button() {
+    let mut writer = Writer::at_desk(choosing());
+    writer.driver.click(&names::MODEL);
+    let [left, top, width, height] = writer.at(&names::MODEL_LIST);
+    // With one provider there is no rail.
+    assert!((width - 360.).abs() <= 2., "{width}");
+    assert!(top + height < 843.);
+    assert!(!writer.is_there(&names::MODEL_RAIL));
+    assert!(writer.driver.has_focus(&names::MODEL_SEARCH));
+
+    // Above are the search, with 8 twice and a line below it, and the provider's name with 36.
+    let [_, _, _, text] = writer.at(&names::MODEL_SEARCH);
+    let first = top + text + 33. + 36.;
+    let fast = names::model("somebody", "fast");
+    assert_eq!(writer.at(&fast), [left, first, width, 36.]);
+    let slow = names::model("somebody", "slow");
+    assert_eq!(writer.at(&slow), [left, first + 36., width, 36.]);
+
+    writer.driver.click(&slow);
+    assert_eq!(writer.heard(), chose("slow"));
+    assert!(!writer.is_there(&names::MODEL_LIST));
+    assert!(writer.driver.has_focus(&names::TEXT));
+
+    // Whoever hears it knows whether the agent has this one already.
+    writer.driver.click(&names::MODEL);
+    writer.driver.click(&fast);
+    assert_eq!(writer.heard(), chose("fast"));
+    assert!(!writer.is_there(&names::MODEL_LIST));
+}
+
+#[test]
+fn another_provider_can_be_chosen_and_cancelled() {
+    let own = controls();
+    let mut models = own.models.clone();
+    let other = Model {
+        provider: "other".into(),
+        ..model("else", false)
+    };
+    models.providers.push(Provider {
+        id: "other".into(),
+        label: "Other".into(),
+        models: Models::Ready(vec![other]),
+        picked: Vec::new(),
+    });
+    let mut writer = Writer::at_desk(Feed {
+        controls: Some(Controls { models, ..own }),
+        ..feed()
+    });
+    writer.driver.click(&names::MODEL);
+    writer.driver.click(&names::provider("other"));
+    writer.driver.click(&names::model("other", "else"));
+    let picked = BoxEvent::Pick {
+        provider: "other".into(),
+        model: "else".into(),
+    };
+    assert_eq!(writer.heard(), [picked]);
+    assert!(!writer.is_there(&names::SWITCH));
+
+    let feed = Feed {
+        switch: Some("Switching to Other on next message".into()),
+        ..choosing()
+    };
+    let own = writer.own.clone();
+    let update = |_: &mut Window, cx: &mut gpui::App| own.update(cx, |own, cx| own.show(feed, cx));
+    writer.driver.update(update);
+    // It ends 12 above the box: a button of 28, with 4 and a line around it.
+    assert_eq!(writer.at(&names::SWITCH), [470., 718., 820., 38.]);
+    writer.driver.click(&names::SWITCH_CANCEL);
+    assert_eq!(writer.heard(), [BoxEvent::CancelSwitch]);
+}
+
+#[test]
+fn older_models_are_behind_a_row() {
+    let mut writer = Writer::at_desk(choosing());
+    writer.driver.click(&names::MODEL);
+    let first = names::model("somebody", "first");
+    assert!(!writer.is_there(&first));
+    let fold = names::model_fold("somebody");
+    assert_eq!(writer.label(&fold).as_deref(), Some("Older models (1)"));
+    writer.driver.click(&fold);
+    assert!(writer.is_there(&first));
+    assert!(writer.driver.has_focus(&names::MODEL_SEARCH));
+    writer.driver.click(&fold);
+    assert!(!writer.is_there(&first));
+}
+
+#[test]
+fn keys_open_search_and_choose_a_model() {
+    let mut writer = Writer::at_desk(choosing());
+    writer.driver.click(&names::TEXT);
+    writer.driver.press(MODELS_KEY);
+    assert!(writer.is_there(&names::MODEL_LIST));
+    writer.driver.press(MODELS_KEY);
+    assert!(!writer.is_there(&names::MODEL_LIST));
+    assert!(writer.driver.has_focus(&names::TEXT));
+
+    writer.driver.press(MODELS_KEY);
+    writer.driver.press("down enter");
+    assert_eq!(writer.heard(), chose("slow"));
+
+    // A search also finds the older ones.
+    writer.driver.press(MODELS_KEY);
+    writer.driver.type_text("first");
+    assert!(!writer.is_there(&names::model("somebody", "slow")));
+    writer.driver.press("enter");
+    assert_eq!(writer.heard(), chose("first"));
+
+    writer.driver.press(MODELS_KEY);
+    writer.driver.type_text("nothing like it");
+    assert!(writer.is_there(&names::NO_MODELS_FOUND));
+    writer.driver.press("escape");
+    assert!(!writer.is_there(&names::MODEL_LIST));
+    assert!(writer.driver.has_focus(&names::TEXT));
+}
+
+#[test]
+fn a_provider_that_failed_can_be_tried_again() {
+    let failed = Feed {
+        controls: Some(Controls {
+            models: offer(Models::Failed("Not signed in".into())),
+            ..controls()
+        }),
+        ..feed()
+    };
+    let mut writer = Writer::at_desk(failed);
+    writer.driver.click(&names::MODEL);
+    writer.driver.click(&names::MODELS_RETRY);
+    let retry = BoxEvent::RetryProvider("somebody".into());
+    assert_eq!(writer.heard(), [retry]);
+    let label = writer.label(&names::MODELS_RETRY);
+    assert_eq!(label.as_deref(), Some("Retrying..."));
+    // It is asked once until there is an answer.
+    writer.driver.click(&names::MODELS_RETRY);
+    assert!(writer.heard().is_empty());
+
+    let own = writer.own.clone();
+    writer
+        .driver
+        .update(|_, cx| own.update(cx, |own, cx| own.retried(cx)));
+    let label = writer.label(&names::MODELS_RETRY);
+    assert_eq!(label.as_deref(), Some("Retry"));
 }

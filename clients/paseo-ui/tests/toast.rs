@@ -8,6 +8,7 @@ use gpui::{Pixels, Size, point, px, size};
 use paseo_ui::driver::{Driver, Heard};
 use paseo_ui::names::{Name, SIDEBAR, SIDEBAR_SETTINGS};
 use paseo_ui::shell::Shell;
+use paseo_ui::shortcut::Keyboard;
 use paseo_ui::theme::Preference;
 use paseo_ui::toast::{self, Button, Gone, Id, ROOM, TOAST, Toast};
 use paseo_ui::window_buttons::WindowButtons;
@@ -189,7 +190,10 @@ fn one_of_the_list_goes_with_the_sidebar() {
     let gone = heard.clone();
     let toast = Toast::new("Pinned").when_gone(move |how, _| gone.borrow_mut().push(how));
     driver.update(|_, cx| toast::show_in_sidebar(toast, cx));
-    driver.press("ctrl-b");
+    driver.press(match Keyboard::NATIVE {
+        Keyboard::Mac => "cmd-b",
+        Keyboard::Other => "ctrl-b",
+    });
     settle(&mut driver);
     assert_eq!(*heard.borrow(), [Gone::Dismissed]);
     assert!(driver.find(&TOAST).is_none());

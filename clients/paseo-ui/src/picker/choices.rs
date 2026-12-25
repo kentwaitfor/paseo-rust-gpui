@@ -3,8 +3,8 @@
 use std::cmp::Ordering;
 
 use gpui::SharedString;
+use paseo_search::{Score, score};
 
-use super::matching::{Score, score};
 use crate::icon::Icon;
 
 /// One thing to pick, which stands for the value `T`.
@@ -24,6 +24,8 @@ pub struct Choice<T> {
     pub also_found_by: Option<SharedString>,
     /// It stays above the others, behind a line.
     pub is_pinned: bool,
+    /// It has a check mark, also if it is not what is picked now.
+    pub is_checked: bool,
 }
 
 impl<T> Choice<T> {
@@ -38,6 +40,7 @@ impl<T> Choice<T> {
             id: None,
             also_found_by: None,
             is_pinned: false,
+            is_checked: false,
         }
     }
 
@@ -83,6 +86,12 @@ impl<T> Choice<T> {
         self
     }
 
+    #[must_use]
+    pub const fn checked(mut self, is_checked: bool) -> Self {
+        self.is_checked = is_checked;
+        self
+    }
+
     fn score(&self, search: &str) -> Option<Score> {
         let own = || std::iter::once(self.label.as_ref()).chain(self.id.as_deref());
         score(search, own()).or_else(|| {
@@ -103,7 +112,7 @@ pub enum Finds {
     BestFirst,
     /// Only labels that contain the text, and they keep their order. Paseo does this for modes.
     InOrder,
-    /// Whoever hears of the search fills the list.
+    /// Whoever hears of [`Searched`](super::Searched) searches, and shows other choices then.
     Elsewhere,
 }
 

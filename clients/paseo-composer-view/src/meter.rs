@@ -6,7 +6,7 @@ use gpui::prelude::*;
 use gpui::{App, Div, Pixels, Role, Stateful, Svg, Window, div, px, svg};
 use paseo_composer::Context;
 use paseo_ui::color::Color;
-use paseo_ui::control::{Control, Details, Ring};
+use paseo_ui::control::{Control, Details, MOST, Ring};
 use paseo_ui::floating::Side;
 use paseo_ui::font::line_height;
 use paseo_ui::layout::Sizing;
@@ -56,6 +56,7 @@ pub(crate) fn draw(context: Context, sizes: Sizes, window: &Window, cx: &App) ->
     Control::new(names::METER, meter, Ring::Around(radius::FULL)).details(Details {
         side: Side::Top,
         delay: std::time::Duration::ZERO,
+        most: MOST,
         content: details(context, rounded, window, cx).into_any_element(),
     })
 }

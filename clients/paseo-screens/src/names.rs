@@ -11,5 +11,15 @@ pub const CHAT_RETRY: Name = Name::new("agent-load-error-retry");
 /// Not in Paseo, where it has none.
 pub const TERMINAL_DISCONNECTED: Name = Name::new("terminal-disconnected");
 pub const TERMINAL_LOADING: Name = Name::new("terminal-attach-loading");
+pub const FILE_UPLOADING: Name = Name::new("terminal-file-uploading");
+/// Not in Paseo, whose menu is one of the system, and neither are these.
+pub const TERMINAL_MENU: Name = Name::new("terminal-menu");
+pub const TERMINAL_COPY: Name = Name::new("terminal-menu-copy");
+pub const TERMINAL_PASTE: Name = Name::new("terminal-menu-paste");
+pub const TERMINAL_SELECT_ALL: Name = Name::new("terminal-menu-select-all");
 /// Not in Paseo either.
 pub const TERMINAL_PROBLEM: Name = Name::new("terminal-stream-error");
+
+pub fn rename_terminal(id: &str) -> Name {
+    Name::of("workspace-tab-rename-modal-terminal", id)
+}

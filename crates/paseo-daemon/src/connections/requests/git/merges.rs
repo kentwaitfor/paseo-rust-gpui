@@ -67,7 +67,7 @@ async fn pull(daemon: &Arc<Daemon>, request: CheckoutPullRequest) -> CheckoutPul
     let work = async move { git::pull(&folder).await };
     let error = act(daemon, &request.cwd, work).await.err();
     if error.is_none() {
-        ask_again(daemon, &request.cwd);
+        ask_again(daemon, &request.cwd).await;
     }
     CheckoutPullResponse {
         r#type: Default::default(),
@@ -86,7 +86,7 @@ async fn send(daemon: &Arc<Daemon>, request: CheckoutPushRequest) -> CheckoutPus
     let work = async move { git::send(&folder, &all).await };
     let error = act(daemon, &request.cwd, work).await.err();
     if error.is_none() {
-        ask_again(daemon, &request.cwd);
+        ask_again(daemon, &request.cwd).await;
     }
     CheckoutPushResponse {
         r#type: Default::default(),
@@ -110,7 +110,7 @@ async fn merge_from(
     let work = async move { git::merge_from(&folder, base.as_deref(), only_clean, &all).await };
     let error = act(daemon, &request.cwd, work).await.err();
     if error.is_none() {
-        ask_again(daemon, &request.cwd);
+        ask_again(daemon, &request.cwd).await;
     }
     CheckoutMergeFromBaseResponse {
         r#type: Default::default(),
@@ -159,9 +159,9 @@ async fn try_merge_into(
     let all = daemon.workspaces.all_worktrees().to_owned();
     let work = async move { git::merge_into(&folder, &base, how, &all).await };
     let place = act(daemon, &request.cwd, work).await?;
-    ask_again(daemon, &place);
     if place != request.cwd {
         daemon.workspaces.read_again(&place).await;
     }
+    ask_again(daemon, &place).await;
     Ok(())
 }

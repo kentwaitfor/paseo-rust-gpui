@@ -6,11 +6,14 @@ use paseo_client::Failure;
 use paseo_client::directory::{Choice, Notice};
 use paseo_client::providers::{Catalog, Catalogs, Told};
 use paseo_protocol::{
+    ListProviderFeaturesRequestMessageDraftConfig, ProviderControlsListRequestMessage,
+    ProviderControlsListResponseMessagePayload, RefreshProvidersSnapshotRequestMessage,
     SessionEventSubscription, SessionEventsSetSubscriptionRequest, SessionOutboundMessage,
 };
 use tokio::sync::oneshot;
 
 use crate::client::{Client, Event, Subscription};
+use crate::prompts::refused;
 
 /// The catalogs that came so far, for all who follow providers over one client.
 #[derive(Default)]
@@ -103,6 +106,38 @@ impl Client {
             client: self.clone(),
             folder: plain(folder).map(Into::into),
             events,
+        }
+    }
+
+    /// Lets the daemon look again whether a provider works. What it finds comes with
+    /// [`Self::providers`].
+    pub async fn retry_provider(&self, folder: &str, provider: String) -> Result<(), Failure> {
+        let question = RefreshProvidersSnapshotRequestMessage {
+            r#type: Default::default(),
+            cwd: plain(Some(folder)).map(Into::into),
+            providers: Some(vec![provider]),
+            request_id: String::new(),
+        };
+        self.ask(question).await.map(drop)
+    }
+
+    /// The options that an agent would have, and what is chosen.
+    pub async fn provider_controls(
+        &self,
+        draft_config: ListProviderFeaturesRequestMessageDraftConfig,
+    ) -> Result<ProviderControlsListResponseMessagePayload, Failure> {
+        type Asked = ProviderControlsListRequestMessage;
+        let question = Asked {
+            r#type: Default::default(),
+            draft_config,
+            request_id: String::new(),
+        };
+        let answer = self.ask(question).await?;
+        let said = answer.payload.clone();
+        let error = said.error.clone().flatten();
+        match error.filter(|error| !error.is_empty()) {
+            Some(error) => Err(refused::<Asked>(error)),
+            None => Ok(said),
         }
     }
 

@@ -58,6 +58,32 @@ impl Tabs {
         }
     }
 
+    /// As they were when the app ran last.
+    pub(crate) fn kept(
+        workspace: WorkspaceKey,
+        open: Vec<Subject>,
+        selected: Option<Subject>,
+        asked: BTreeSet<String>,
+    ) -> Self {
+        Self {
+            workspace,
+            open,
+            recent: selected.iter().cloned().collect(),
+            selected,
+            asked,
+        }
+    }
+
+    /// Whether there is no difference that lasts until the next start.
+    pub(crate) fn is_kept_as(&self, other: &Self) -> bool {
+        (&self.open, &self.selected, &self.asked) == (&other.open, &other.selected, &other.asked)
+    }
+
+    /// The agents that the user asked for.
+    pub(crate) fn asked(&self) -> impl Iterator<Item = &String> {
+        self.asked.iter()
+    }
+
     pub fn workspace(&self) -> &WorkspaceKey {
         &self.workspace
     }
@@ -97,6 +123,11 @@ impl Tabs {
         }
         self.add(subject.clone());
         self.show(Some(subject));
+    }
+
+    /// The user is done with these.
+    pub fn close(&mut self, subjects: &[Subject]) {
+        self.close_unless(|subject| !subjects.contains(subject));
     }
 
     /// Takes over which agents there are. `is_complete` is false while more are to come. An agent
@@ -243,7 +274,7 @@ fn workspace_id(agent: &Agent) -> Option<&str> {
 }
 
 /// The original starts agents with a name that says nothing.
-fn own_title(title: &str) -> Option<String> {
+pub(crate) fn own_title(title: &str) -> Option<String> {
     let title = title.trim();
     let says_nothing = title.is_empty() || title.to_lowercase() == "new agent";
     (!says_nothing).then(|| title.into())
@@ -256,17 +287,27 @@ const AROUND_TITLE: f32 = 14. + 4. + 2. * 8.;
 const GAP: f32 = 4.;
 const ROW_PADDING: f32 = 4.;
 
+/// Whether not even the narrowest tabs fit into the row.
+pub fn row_scrolls(room: f32, tabs: usize) -> bool {
+    room_of_tabs(room, tabs) < LEAST * tabs as f32
+}
+
+fn room_of_tabs(room: f32, tabs: usize) -> f32 {
+    let gaps = tabs.saturating_sub(1) as f32 * GAP;
+    (room - ROW_PADDING * 2. - gaps).max(0.)
+}
+
 /// Shares the row among its tabs, of which each is as wide as its title needs. If there is not
 /// enough room they all get narrower, and in the end the row scrolls. All sizes are in points.
 pub fn tab_widths(room: f32, titles: &[f32]) -> Vec<f32> {
-    let count = titles.len() as f32;
-    let room = (room - ROW_PADDING * 2. - (count - 1.).max(0.) * GAP).max(0.);
+    let count = titles.len();
+    let is_scrolling = row_scrolls(room, count);
+    let room = room_of_tabs(room, count);
     let wanted = titles
         .iter()
         .map(|title| (AROUND_TITLE + title).clamp(LEAST, MOST));
-    let (total, least) = (wanted.clone().sum::<f32>(), LEAST * count);
-    let scrolls = room < least;
-    let less = if !scrolls && total > room {
+    let (total, least) = (wanted.clone().sum::<f32>(), LEAST * count as f32);
+    let less = if !is_scrolling && total > room {
         (total - room) / (total - least)
     } else {
         0.
@@ -277,34 +318,11 @@ pub fn tab_widths(room: f32, titles: &[f32]) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
-    use paseo_client::directory::{Placement, Turn};
     use serde_json::{Value, json};
 
     use super::*;
     use crate::key::HostId;
-
-    fn agent(id: &str, workspace: &str, minute: u32, more: &Value) -> Agent {
-        let time = format!("2026-01-01T00:{minute:02}:00.000Z");
-        let mut said = json!({
-            "id": id, "provider": "mock", "cwd": "/", "workspaceId": workspace, "model": null,
-            "createdAt": time, "updatedAt": time, "lastUserMessageAt": null, "status": "idle",
-            "capabilities": {
-                "supportsStreaming": true, "supportsSessionPersistence": true,
-                "supportsDynamicModes": true, "supportsMcpServers": true,
-                "supportsReasoningStream": true, "supportsToolInvocations": true,
-            },
-            "currentModeId": null, "availableModes": [], "pendingPermissions": [],
-            "persistence": null, "title": null, "labels": {},
-        });
-        let more = more.as_object().unwrap().clone();
-        said.as_object_mut().unwrap().extend(more);
-        Agent {
-            said: serde_json::from_value(said).unwrap(),
-            placement: Placement::Unsaid,
-            turn: Turn::default(),
-            stopping: None,
-        }
-    }
+    use crate::testing::agent;
 
     fn own(ids: &[&str]) -> Vec<Subject> {
         let agent = |id: &&str| Subject::Agent((*id).into());

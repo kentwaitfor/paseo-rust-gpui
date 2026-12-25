@@ -2,6 +2,7 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -16,20 +17,25 @@ use paseo_client::address::Address;
 use paseo_client::connection::State;
 use paseo_client::directory::{self, Choice, Notice};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
-use paseo_client::prompts::{Draft, When};
+use paseo_client::prompts::{Draft, Switch, When};
 use paseo_client::terminals;
+use paseo_client::upload::File;
 use paseo_hosts::{
     Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
 };
 use paseo_hosts_view::names::ADD_HOST;
 use paseo_hosts_view::{AddHost, Connect};
-use paseo_network::{Client, Event, News, Queue, Shows, Viewer};
+use paseo_network::{Client, Delivered, Event, NewTerminal, News, Queue, Shows, Viewer};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
     ClearAgentAttentionMessageAgentId, SessionInboundMessage, SessionOutboundMessage,
-    SubscribeTerminalRequest, WSClientType,
+    SubscribeTerminalRequest, TerminalDefaultColors, WSClientType,
 };
-use paseo_screens::{Answer, Daemon, FromTerminal, Hear, Screens, Told, Withdrawn};
+use paseo_screens::{
+    Answer, Available, Daemon, Delivery, FromTerminal, Hear, Screens, Setup, Switched, Told,
+    Withdrawn,
+};
+use paseo_settings_view::{Host, Machine, Reach, SettingsScreen};
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
@@ -250,21 +256,45 @@ impl Daemon for Shared {
         self.client.tell_now(message);
     }
 
-    fn send(&self, agent: &str, text: String, when: When) -> Answer<()> {
+    fn send(
+        &self,
+        agent: &str,
+        text: String,
+        switch: Option<Switch>,
+        when: When,
+    ) -> Pin<Box<dyn Future<Output = Delivery>>> {
         let (client, agent) = (self.client.clone(), agent.to_owned());
         let draft = Draft {
             text,
+            switch,
             ..Draft::default()
         };
+        let wanted = draft.switch.as_ref().map(|switch| switch.provider.clone());
         Box::pin(async move {
             let sent = match when {
-                When::Now(if_working) => {
-                    let sent = client.send_prompt(&agent, draft, if_working).await;
-                    sent.map(drop)
+                When::Now(if_working) => client.send_prompt(&agent, draft, if_working).await,
+                When::Later => {
+                    let queued = client.queue_prompt(&agent, draft).await;
+                    queued.map(|()| Delivered {
+                        waits: true,
+                        agent: None,
+                    })
                 }
-                When::Later => client.queue_prompt(&agent, draft).await,
             };
-            sent.map_err(|undelivered| undelivered.failure)
+            let (result, switched) = match sent {
+                Ok(sent) if sent.waits => (Ok(()), Switched::Later),
+                Ok(sent) => {
+                    let provider = sent.agent.map(|agent| agent.provider).or(wanted);
+                    (Ok(()), provider.map_or(Switched::No, Switched::To))
+                }
+                Err(undelivered) => {
+                    let agent = undelivered.agent;
+                    let provider = agent.map(|agent| agent.provider);
+                    let switched = provider.map_or(Switched::No, Switched::To);
+                    (Err(undelivered.failure), switched)
+                }
+            };
+            Delivery { result, switched }
         })
     }
 
@@ -294,7 +324,10 @@ impl Daemon for Shared {
                 return Ok(Withdrawn::Busy);
             };
             Ok(match result? {
-                Ok(item) => Withdrawn::Text(item.text),
+                Ok(item) => Withdrawn::Message {
+                    text: item.text,
+                    switch: item.provider_switch,
+                },
                 Err(_) => Withdrawn::TooLate,
             })
         })
@@ -321,10 +354,92 @@ impl Daemon for Shared {
         }
     }
 
+    fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()> {
+        let (client, folder) = (self.client.clone(), folder.to_owned());
+        let provider = provider.to_owned();
+        Box::pin(async move { client.retry_provider(&folder, provider).await })
+    }
+
+    fn options(&self, setup: Setup) -> Answer<Available> {
+        let client = self.client.clone();
+        Box::pin(async move {
+            let said = client.provider_controls(setup).await?;
+            Ok(Available {
+                controls: said.controls.unwrap_or_default(),
+                options: said.options.into_iter().flatten().collect(),
+            })
+        })
+    }
+
     fn retry_queue(&self, agent: &str) {
         if let Some(queue) = self.queue(agent) {
             queue.retry();
         }
+    }
+
+    fn create_terminal(
+        &self,
+        place: terminals::Place,
+        colors: TerminalDefaultColors,
+        cx: &mut App,
+    ) -> Task<Result<Option<terminals::Terminal>, String>> {
+        let client = self.client.clone();
+        let new = NewTerminal {
+            colors: Some(colors),
+            ..NewTerminal::default()
+        };
+        cx.spawn(async move |_| client.create_terminal(&place, new).await.map_err(why))
+    }
+
+    fn rename_terminal(&self, id: &str, title: &str, cx: &mut App) -> Task<Result<(), String>> {
+        let (client, id, title) = (self.client.clone(), id.to_owned(), title.to_owned());
+        cx.spawn(async move |_| client.rename_terminal(&id, &title).await.map_err(why))
+    }
+
+    fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>> {
+        let client = self.client.clone();
+        cx.spawn(async move |_| {
+            let file = client.send_file(file).await.map_err(why)?;
+            Ok(file.path)
+        })
+    }
+
+    fn close_terminal(&self, id: &str) {
+        let (client, id) = (self.client.clone(), id.to_owned());
+        self.do_and_say("A terminal was not closed", async move {
+            client.close_terminal(&id).await
+        });
+    }
+
+    fn close_terminals(&self, ids: Vec<String>) {
+        let client = self.client.clone();
+        self.do_and_say("Terminals were not closed", async move {
+            client.close_terminals(ids).await
+        });
+    }
+}
+
+impl Connected {
+    /// The user learns of it in another way, or not at all, as in Paseo.
+    fn do_and_say(
+        &self,
+        problem: &'static str,
+        work: impl Future<Output = Result<(), Failure>> + 'static,
+    ) {
+        let work = async move {
+            if let Err(why) = work.await {
+                say(&format!("{problem}: {why}"));
+            }
+        };
+        self.cx.spawn(async move |_| work.await).detach();
+    }
+}
+
+/// What the user reads. The daemon's own words are enough.
+fn why(failure: Failure) -> String {
+    match failure {
+        Failure::Refused { error, .. } => error,
+        failure => failure.to_string(),
     }
 }
 
@@ -338,8 +453,7 @@ fn from_terminal(event: Result<Event<SubscribeTerminalRequest>, Failure>) -> Opt
             _ => return None,
         },
         Ok(Event::Bytes(frame)) => FromTerminal::Frame(frame),
-        Err(Failure::Refused { error, .. }) => FromTerminal::Refused(error),
-        Err(failure) => FromTerminal::Refused(failure.to_string()),
+        Err(failure) => FromTerminal::Refused(why(failure)),
     })
 }
 
@@ -365,6 +479,7 @@ fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
         name: server.and_then(|server| server.hostname.clone()),
         has_times: can("workspaceSortTimes"),
         has_queue: can("agentMessageQueue"),
+        switches_providers: can("providerSwitching"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
         terminals: Abilities {
@@ -472,6 +587,7 @@ const PATIENCE: Duration = Duration::from_secs(6);
 /// the user adds takes its place.
 pub(crate) struct Daemons {
     shell: WeakEntity<Shell>,
+    settings: Entity<SettingsScreen>,
     storage: Rc<dyn Storage>,
     hosts: Hosts,
     links: BTreeMap<LinkId, Link>,
@@ -482,19 +598,20 @@ pub(crate) struct Daemons {
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.
 pub(crate) fn connect(
     shell: &Entity<Shell>,
+    settings: Entity<SettingsScreen>,
     storage: &Rc<dyn Storage>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let daemons = cx.new(|cx| Daemons::new(shell, storage, window, cx));
+    let daemons = cx.new(|cx| Daemons::new(shell, settings, storage, window, cx));
     // The shell keeps them.
     window
         .subscribe(shell, cx, move |_, asked, window, cx| match asked {
             Asked::DirectConnection => daemons.update(cx, |daemons, cx| {
                 daemons.ask_where(window, cx);
             }),
-            // The screens hear it.
-            Asked::AddProject => {}
+            // The screens or the settings hear it.
+            Asked::AddProject | Asked::OpenSettings | Asked::ToggleSettings => {}
         })
         .detach();
 }
@@ -502,6 +619,7 @@ pub(crate) fn connect(
 impl Daemons {
     fn new(
         shell: &Entity<Shell>,
+        settings: Entity<SettingsScreen>,
         storage: &Rc<dyn Storage>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -517,6 +635,7 @@ impl Daemons {
         .detach();
         let mut daemons = Self {
             shell: shell.downgrade(),
+            settings,
             hosts: Hosts::open(storage.clone()),
             storage: storage.clone(),
             links: BTreeMap::new(),
@@ -536,6 +655,7 @@ impl Daemons {
                 client.came_to_front();
             }
         }
+        daemons.tell_settings(cx);
         daemons
     }
 
@@ -597,6 +717,19 @@ impl Daemons {
             }
             State::Idle | State::Connecting { .. } | State::Closed => {}
         }
+        self.tell_settings(cx);
+    }
+
+    /// Tells the settings about the daemon that the screens show, or about the first known one.
+    fn tell_settings(&self, cx: &mut Context<Self>) {
+        let shown = self.shown.as_ref().and_then(|(id, _)| self.links.get(id));
+        let mut known = shown.into_iter().chain(self.links.values());
+        let host = known.find_map(|link| {
+            let label = self.hosts.label(&link.connection)?;
+            Some(host(label, &link.client))
+        });
+        self.settings
+            .update(cx, |settings, cx| settings.set_host(host, cx));
     }
 
     /// Keeps where the daemon is for the next start.
@@ -628,6 +761,7 @@ impl Daemons {
             show_screens(&shell, &link.client, is_near(&link.connection), window, cx),
         ));
         shell.update(cx, |shell, cx| shell.start(cx));
+        self.tell_settings(cx);
     }
 
     /// Opens the form for a direct connection.
@@ -704,6 +838,22 @@ impl Daemons {
             });
         })
         .detach();
+    }
+}
+
+fn host(label: &str, client: &Client) -> Host {
+    let status = client.status();
+    let server = status.server.as_ref();
+    let machine = server.and_then(|server| server.all.get("machineKind")?.as_str());
+    Host {
+        label: label.to_owned().into(),
+        machine: machine.map(Machine::named).unwrap_or_default(),
+        reach: match status.state {
+            State::Connected => Reach::Online,
+            State::Idle | State::Connecting { .. } => Reach::Connecting,
+            State::Disconnected { .. } | State::Closed => Reach::Offline,
+        },
+        has_mcp_server: server.is_some_and(|server| server.can("mcpServer")),
     }
 }
 
