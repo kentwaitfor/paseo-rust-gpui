@@ -60,9 +60,19 @@ pub fn highlight(key: &str) -> Option<Highlight> {
 
 /// The options of an agent.
 pub fn options(agent: &AgentSnapshotPayload) -> Vec<Shape> {
-    let value = |key: &str| agent.options.as_ref().and_then(|all| all.get(key));
-    let controls = agent.controls.iter().flatten();
+    let controls = agent.controls.as_deref().unwrap_or_default();
+    shapes(controls, |key| {
+        agent.options.as_ref().and_then(|all| all.get(key))
+    })
+}
+
+/// `value` finds what is chosen, by the key of the option.
+pub(super) fn shapes<'a>(
+    controls: &[AgentOptionControl],
+    value: impl Fn(&str) -> Option<&'a Value>,
+) -> Vec<Shape> {
     controls
+        .iter()
         .map(|control| match control {
             AgentOptionControl::Toggle(control) => {
                 Shape::Toggle(toggle(control, value(&control.key)))

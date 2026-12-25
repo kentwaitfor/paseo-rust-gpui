@@ -2,7 +2,7 @@
 //! works in, and the options that its provider has.
 
 mod labels;
-mod models;
+pub(crate) mod models;
 mod options;
 mod room;
 mod shown;
