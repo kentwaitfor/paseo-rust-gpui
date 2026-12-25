@@ -62,7 +62,7 @@ use crate::setup::Guide;
 
 /// A page connects to the daemon that it came from.
 #[cfg(target_family = "wasm")]
-fn nearest() -> Option<Direct> {
+pub(crate) fn nearest() -> Option<Direct> {
     let page = web_sys::window()?.location();
     let use_tls = page.protocol().ok()? == "https:";
     let port = page.port().ok().filter(|port| !port.is_empty());
@@ -74,7 +74,7 @@ fn nearest() -> Option<Direct> {
 /// The port's own daemon on this machine, or what `PASEO_LOCAL_DAEMON` names, such as
 /// `127.0.0.1:6869`.
 #[cfg(not(target_family = "wasm"))]
-fn nearest() -> Option<Direct> {
+pub(crate) fn nearest() -> Option<Direct> {
     let place = std::env::var("PASEO_LOCAL_DAEMON").unwrap_or_else(|_| "127.0.0.1:6869".into());
     Some(Direct {
         endpoint: Endpoint::read(&place)?,
@@ -814,6 +814,7 @@ pub(crate) fn connect(
     settings: Entity<SettingsScreen>,
     guide: Entity<Guide>,
     storage: &Rc<dyn Storage>,
+    near: Option<Direct>,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Daemons> {
@@ -822,11 +823,13 @@ pub(crate) fn connect(
         again.update(cx, |guide, cx| guide.reopen(cx));
     })
     .detach();
-    let daemons = cx.new(|cx| Daemons::new(shell, settings.clone(), guide, storage, window, cx));
-    let changing = daemons.clone();
+    let daemons =
+        cx.new(|cx| Daemons::new(shell, settings.clone(), guide, storage, near, window, cx));
+    // It knows the settings, so the settings must not keep it: a closed window would stay connected.
+    let changing = daemons.downgrade();
     window
         .subscribe(&settings, cx, move |_, change: &HostChange, window, cx| {
-            changing.update(cx, |daemons, cx| daemons.change(change.clone(), window, cx));
+            let _ = changing.update(cx, |daemons, cx| daemons.change(change.clone(), window, cx));
         })
         .detach();
     let own = daemons.clone();
@@ -855,6 +858,7 @@ impl Daemons {
         settings: Entity<SettingsScreen>,
         guide: Entity<Guide>,
         storage: &Rc<dyn Storage>,
+        near: Option<Direct>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -881,7 +885,7 @@ impl Daemons {
             last: None,
         };
         let last = paseo_screens::last_host(&**storage);
-        let places = daemons.hosts.places(nearest(), last.as_deref());
+        let places = daemons.hosts.places(near, last.as_deref());
         let last = last.and_then(|last| daemons.hosts.find(&last));
         daemons.last = last.map(|host| host.server_id().clone());
         if places.is_empty() {
