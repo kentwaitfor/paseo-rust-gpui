@@ -6,6 +6,8 @@ pub const WORKSPACE_LOADING: Name = Name::new("workspace-loading");
 pub const CHAT_LOADING: Name = Name::new("agent-history-overlay");
 /// Not in Paseo, where it has none.
 pub const SPINNER: Name = Name::new("loading-spinner");
+pub const SUBAGENT: Name = Name::new("provider-subagent-panel");
+pub const SUBAGENT_UNSUPPORTED: Name = Name::new("provider-subagent-panel-unsupported");
 pub const CHAT_FAILED: Name = Name::new("agent-load-error");
 pub const CHAT_RETRY: Name = Name::new("agent-load-error-retry");
 /// Not in Paseo, where it has none.
@@ -20,6 +22,11 @@ pub const TERMINAL_SELECT_ALL: Name = Name::new("terminal-menu-select-all");
 /// Not in Paseo either.
 pub const TERMINAL_PROBLEM: Name = Name::new("terminal-stream-error");
 
+pub const AGENT_ARCHIVED: Name = Name::new("agent-archived-toast");
+pub const UNDO_ARCHIVE: Name = Name::new("agent-archived-toast-undo");
+
 pub fn rename_terminal(id: &str) -> Name {
     Name::of("workspace-tab-rename-modal-terminal", id)
 }
+pub const PROFILE_SAVED: Name = Name::new("model-profile-created-toast");
+pub const PROFILE_UNDO: Name = Name::new("model-profile-created-undo");

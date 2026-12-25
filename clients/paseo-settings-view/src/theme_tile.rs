@@ -1,16 +1,16 @@
 //! A theme to choose, with a small sketch of the app in its colors.
 
 use gpui::prelude::*;
-use gpui::{Div, Pixels, Role, Window, div, px, relative};
+use gpui::{App, Div, Entity, Pixels, Role, Stateful, Window, div, px, relative};
 use paseo_settings::ThemeChoice;
 use paseo_ui::color::Color;
 use paseo_ui::control::{Control, Press, Ring};
 use paseo_ui::names::Named;
-use paseo_ui::theme::{Preference, Theme, ThemeName, radius};
+use paseo_ui::theme::{ActiveTheme, Preference, Theme, ThemeName, prefer, radius};
 
-use crate::choices::preference;
+use crate::choices::{Choices, preference};
 use crate::names;
-use crate::parts::line;
+use paseo_ui::card::line;
 
 /// In Paseo's order, which begins with the choice of a new app.
 const OFFERED: [(ThemeChoice, &str); 9] = [
@@ -28,14 +28,33 @@ const OFFERED: [(ThemeChoice, &str); 9] = [
 /// Within the frame's line.
 const CORNER: Pixels = px(5.);
 
-/// All themes. A press on one gives it to `choose`.
-pub(crate) fn themes(
+/// All themes. A press on one keeps it and shows it at once.
+pub fn theme_tiles(
+    choices: &Entity<Choices>,
+    is_compact: bool,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let choose = |choice| -> Press {
+        let choices = choices.clone();
+        Box::new(move |_, window, cx| {
+            choices.update(cx, |choices, cx| {
+                choices.change(|settings| settings.theme = choice, cx);
+            });
+            prefer(preference(choice), window, cx);
+        })
+    };
+    let chosen = choices.read(cx).settings().theme;
+    themes(chosen, is_compact, choose, cx.theme(), window)
+}
+
+fn themes(
     chosen: ThemeChoice,
     is_compact: bool,
     choose: impl Fn(ThemeChoice) -> Press,
     theme: &Theme,
     window: &Window,
-) -> impl IntoElement {
+) -> Stateful<Div> {
     // As in Paseo, a theme that is gone shows as the system's.
     let chosen = match chosen {
         ThemeChoice::Plugin => ThemeChoice::Auto,

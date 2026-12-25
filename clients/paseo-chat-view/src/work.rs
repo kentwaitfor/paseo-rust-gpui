@@ -76,7 +76,13 @@ impl Work<'_> {
             Content::Thought(thought) => thinking(thought),
             Content::ToolCall(call) => {
                 if let Some(said) = spoken(call) {
-                    return Some(notes::spoken(&row.id, &said, window, cx));
+                    return Some(notes::spoken(
+                        &row.id,
+                        &said,
+                        &self.shelf(&row.id),
+                        window,
+                        cx,
+                    ));
                 }
                 let agent = target(call).and_then(|id| self.known.agents.get(&id));
                 let place = Place {

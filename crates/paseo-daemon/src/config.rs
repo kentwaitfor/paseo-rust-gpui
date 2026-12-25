@@ -1,22 +1,35 @@
 //! Settings from the environment and `config.json`.
 
+mod file;
+mod log;
 mod profiles;
 mod providers;
 mod proxies;
 mod relay;
+mod reload;
 mod settings;
+mod shape;
 
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
+use paseo_core::git::Limits;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub use self::log::{LogFormat, LogLevel, LogPlace, LogStyle};
 pub use self::providers::{ModelSettings, ProviderSettings};
 pub use self::proxies::Proxies;
 pub use self::relay::{RelayPlace, RelaySettings};
+pub use self::reload::Variables;
 pub use self::settings::{Settings, SettingsError, catalog_limit};
 use crate::adapters::files;
 
+/// The option that turns the tools of the daemon off.
+pub const NO_TOOLS: &str = "--no-mcp";
+/// The option that keeps them from agents.
+pub const NO_TOOLS_FOR_AGENTS: &str = "--no-inject-mcp";
 /// Paseo's web app. A new `config.json` lists it, so that the user can take it out.
 const WEB_APP: &str = "https://app.paseo.sh";
 /// What agents are told to go on with after a restart, unless the user chose other words.
@@ -67,6 +80,8 @@ pub struct Config {
     pub web_app: Option<PathBuf>,
     /// The folder for new worktrees, if the user chose one.
     pub worktrees: Option<PathBuf>,
+    /// How many Git commands there may be.
+    pub git: Limits,
     /// The proxies that may say how a browser reached them.
     pub proxies: Proxies,
     pub relay: RelaySettings,
@@ -95,7 +110,8 @@ impl Config {
     pub fn load(variable: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
         let Places { user_home, home } = Places::find(&variable)?;
         files::private_folder(&home)?;
-        let saved = saved_settings(&home)?;
+        let file = home.join(FILE);
+        let saved = saved_settings(&file)?;
 
         let listen = variable("PASEO_LISTEN")
             .or_else(|| text_at(&saved, "/daemon/listen"))
@@ -111,29 +127,24 @@ impl Config {
             Some(text) => Password::Environment(text.trim().into()),
             None => saved_password(&saved),
         };
-        providers::read(saved.pointer("/agents/providers"))
-            .context("config.json: agents.providers")?;
-        let app = variable("PASEO_APP_BASE_URL")
-            .or_else(|| text_at(&saved, "/app/baseUrl"))
-            .unwrap_or_else(|| WEB_APP.into());
-        let origins = origins(&saved, variable("PASEO_CORS_ORIGINS"));
-        let proxies = Proxies::read(
-            variable("PASEO_TRUSTED_PROXIES").as_deref(),
-            saved.pointer("/daemon/trustedProxies"),
-        )
-        .context("daemon.trustedProxies")?;
-        let relay = RelaySettings::read(&saved, &variable)?;
+        let Resolved {
+            settings,
+            origins,
+            proxies,
+            relay,
+            git,
+        } = Resolved::read(file, &saved, &variable)?;
         let web_app = web_app(&home, &saved, &variable)?;
         let worktrees = worktrees(&home, &user_home, &saved);
         Ok(Self {
-            settings: Settings::new(home.join(FILE), &saved, app, origins.clone())
-                .with_relay(relay.enabled, relay.is_fixed),
+            settings,
             user_home,
             home,
             listen,
             origins,
             web_app,
             worktrees,
+            git,
             proxies,
             relay,
             push_service: variable("PASEO_PUSH_URL"),
@@ -141,6 +152,51 @@ impl Config {
             password,
             desktop: variable("PASEO_DESKTOP_MANAGED").as_deref() == Some("1"),
             development: variable("PASEO_NODE_ENV").as_deref() == Some("development"),
+        })
+    }
+}
+
+/// What the file and the environment say together. The file can be read again while the daemon runs.
+struct Resolved {
+    settings: Settings,
+    origins: Vec<String>,
+    proxies: Proxies,
+    relay: RelaySettings,
+    git: Limits,
+}
+
+impl Resolved {
+    fn read(
+        file: PathBuf,
+        saved: &Value,
+        variable: impl Fn(&str) -> Option<String>,
+    ) -> anyhow::Result<Self> {
+        providers::read(saved.pointer("/agents/providers"))
+            .context("config.json: agents.providers")?;
+        let app = variable("PASEO_APP_BASE_URL")
+            .or_else(|| text_at(saved, "/app/baseUrl"))
+            .unwrap_or_else(|| WEB_APP.into());
+        let origins = origins(saved, variable("PASEO_CORS_ORIGINS"));
+        let proxies = Proxies::read(
+            variable("PASEO_TRUSTED_PROXIES").as_deref(),
+            saved.pointer("/daemon/trustedProxies"),
+        )
+        .context("daemon.trustedProxies")?;
+        let relay = RelaySettings::read(saved, &variable)?;
+        let git = git_limits(saved, &variable).context("config.json: daemon.git")?;
+        let settings = Settings::new(file, saved, app, origins.clone())
+            .with_relay(relay.enabled, relay.is_fixed)
+            .without_tools(
+                variable(NO_TOOLS).is_some(),
+                variable(NO_TOOLS_FOR_AGENTS).is_some(),
+            )
+            .with_git(git);
+        Ok(Self {
+            settings,
+            origins,
+            proxies,
+            relay,
+            git,
         })
     }
 }
@@ -193,6 +249,30 @@ fn worktrees(home: &Path, user_home: &Path, saved: &Value) -> Option<PathBuf> {
     })
 }
 
+fn git_limits(saved: &Value, variable: impl Fn(&str) -> Option<String>) -> anyhow::Result<Limits> {
+    let usual = Limits::default();
+    let limit = |name: &str, variables: &[&str], usual: NonZeroUsize| {
+        let saved = saved.pointer(&format!("/daemon/git/{name}"));
+        let saved = saved.map(NonZeroUsize::deserialize).transpose();
+        let saved = saved.with_context(|| name.to_owned())?;
+        let set = variables.iter().filter_map(|name| variable(name));
+        let set = set.filter_map(|text| text.trim().parse().ok()).next();
+        anyhow::Ok(set.or(saved).unwrap_or(usual))
+    };
+    Ok(Limits {
+        at_once: limit(
+            "maxProcessConcurrency",
+            &["PASEO_GIT_MAX_PROCESS_CONCURRENCY", "PASEO_GIT_CONCURRENCY"],
+            usual.at_once,
+        )?,
+        per_second: limit(
+            "maxProcessesPerSecond",
+            &["PASEO_GIT_MAX_PROCESSES_PER_SECOND"],
+            usual.per_second,
+        )?,
+    })
+}
+
 fn is_on(text: &str) -> bool {
     ["1", "true", "yes", "on"].contains(&&*text.to_lowercase())
 }
@@ -210,9 +290,8 @@ fn saved_password(saved: &Value) -> Password {
 }
 
 /// Reads `config.json`, and writes one with the defaults if there is none.
-fn saved_settings(home: &Path) -> anyhow::Result<Value> {
-    let path = home.join(FILE);
-    if let Some(saved) = open_file(&path)? {
+fn saved_settings(path: &Path) -> anyhow::Result<Value> {
+    if let Some(saved) = file::open(path)? {
         return Ok(saved);
     }
     let settings = json!({
@@ -223,17 +302,8 @@ fn saved_settings(home: &Path) -> anyhow::Result<Value> {
             "relay": { "enabled": false },
         },
     });
-    files::write_private(&path, format!("{settings:#}\n"))?;
+    files::write_private(path, format!("{settings:#}\n"))?;
     Ok(settings)
-}
-
-/// `None` if there is no such file.
-fn open_file(path: &Path) -> anyhow::Result<Option<Value>> {
-    let text = files::read_optional(path);
-    let text = text.with_context(|| format!("cannot read {}", path.display()))?;
-    let read = |text: String| serde_json::from_str(text.trim_start_matches('\u{feff}'));
-    let read = text.map(read).transpose();
-    read.with_context(|| format!("{} is not valid JSON", path.display()))
 }
 
 #[cfg(test)]
@@ -271,6 +341,27 @@ mod tests {
         let config = load(&settings, Some(saved)).unwrap();
         assert_eq!(config.listen, "127.0.0.1:7001");
         assert_eq!(config.password, Password::Environment("secret".into()));
+    }
+
+    #[test]
+    fn the_number_of_git_commands_has_a_limit() {
+        let limits = |saved: &str, set: &[(&str, &str)]| {
+            let saved = serde_json::from_str(saved).unwrap();
+            let find = |name: &str| set.iter().find(|(one, _)| *one == name);
+            let limits = git_limits(&saved, |name| Some(find(name)?.1.to_owned())).ok()?;
+            Some((limits.at_once.get(), limits.per_second.get()))
+        };
+        assert_eq!(limits("{}", &[]), Some((8, 64)));
+        let saved = r#"{"daemon":{"git":{"maxProcessConcurrency":3,"maxProcessesPerSecond":5}}}"#;
+        assert_eq!(limits(saved, &[]), Some((3, 5)));
+        let older = ("PASEO_GIT_CONCURRENCY", "2");
+        let wrong = ("PASEO_GIT_MAX_PROCESS_CONCURRENCY", "0");
+        assert_eq!(limits(saved, &[older, wrong]), Some((2, 5)));
+        let newer = ("PASEO_GIT_MAX_PROCESS_CONCURRENCY", "4");
+        let starts = ("PASEO_GIT_MAX_PROCESSES_PER_SECOND", "6");
+        assert_eq!(limits(saved, &[older, newer, starts]), Some((4, 6)));
+        let wrong = r#"{"daemon":{"git":{"maxProcessConcurrency":0}}}"#;
+        assert_eq!(limits(wrong, &[]), None);
     }
 
     #[test]

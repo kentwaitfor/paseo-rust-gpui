@@ -378,6 +378,7 @@ impl Conversation {
         // The failure goes first. Otherwise the agent seems to be done for a moment.
         events.extend(helpers);
         events.extend(self.nothing_goes_on());
+        self.going = Going::lost();
         events
     }
 
@@ -440,8 +441,11 @@ impl Conversation {
 
     /// The work in the background ended with its program.
     fn nothing_goes_on(&mut self) -> Option<Event> {
-        let before = std::mem::take(&mut self.going);
-        let had_list = before.is_told();
+        let next = match self.going.is_lost() {
+            true => Going::lost(),
+            false => Going::default(),
+        };
+        let had_list = std::mem::replace(&mut self.going, next).is_told();
         had_list.then(|| self.event(What::Background(None)))
     }
 
@@ -600,6 +604,40 @@ impl Conversation {
             Change::Thinking(_) | Change::Options(_) => {}
         }
         change.note(&mut self.metadata);
+    }
+
+    /// Another program started for the conversation.
+    pub fn started(&mut self) {
+        self.going = Going::default();
+    }
+
+    /// Notes that the program gets the message of a turn. `false` if the turn is over.
+    pub fn sends(&mut self, turn: &str) -> bool {
+        let runs = self.runs(turn);
+        if runs {
+            self.going.asked();
+        }
+        runs
+    }
+
+    /// Claude has none of the messages any more that were stopped.
+    pub fn forgot_messages(&mut self) {
+        if self.turn.is_none() && !self.working {
+            self.going.taken_back();
+        }
+    }
+
+    /// See [`Going::stops`].
+    pub fn stops(&mut self, timers: Option<u64>) {
+        self.going.stops(timers);
+    }
+
+    /// Whether nothing goes on or waits that ends with the program.
+    pub fn can_stop(&self) -> bool {
+        let is_busy = self.turn.is_some() || self.working || self.interrupted;
+        let waits =
+            !self.unread.is_empty() || !self.taken_back.is_empty() || !self.waiting.is_empty();
+        !is_busy && !waits && self.going.can_stop()
     }
 
     /// See [`Going::stop`].

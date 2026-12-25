@@ -1,12 +1,12 @@
 //! What a pull request says about its branch.
 
-use paseo_core::git::provenance::repository_in;
 use paseo_core::git::{Fork, Offered, OfferedAt, Source};
 use paseo_core::remotes::{Address, HostKind};
 use serde::Deserialize;
 
-use super::reading::{RepositoryView, lenient};
+use super::reading::RepositoryView;
 use super::{Failure, GitHub, Place};
+use crate::adapters::host_program::lenient;
 
 /// Paseo's question.
 const QUESTION: &str = "
@@ -126,42 +126,27 @@ impl Found {
             Some(there) => (filled(there.ssh_url), filled(there.url)),
             None => (None, None),
         };
-        let fork = match self.is_cross_repository {
-            true => {
-                let name = name_of(owner.as_deref(), url.as_ref().or(ssh.as_ref()));
-                let source = Source::of_pull_request(HostKind::GitHub.id(), number, &name);
-                Some(Fork {
-                    source: source.ok_or_else(not_found)?,
-                    address: ssh.or(url),
-                    owner,
-                })
-            }
-            false => None,
-        };
+        let fork = self.is_cross_repository.then_some(());
+        let untrusted = fork.map(|()| {
+            let name = Fork::shown(owner.as_deref(), url.as_deref().or(ssh.as_deref()));
+            Source::of_pull_request(HostKind::GitHub.id(), number, &name).ok_or_else(not_found)
+        });
         Ok(Offered {
             number,
             head: self.head_ref_name.trim().to_owned(),
             base: self.base_ref_name.trim().to_owned(),
             at: vec![],
-            fork,
+            untrusted: untrusted.transpose()?,
+            fork: fork.map(|()| Fork {
+                address: ssh.or(url),
+                owner,
+                keeps_name: false,
+            }),
+            has_branch: true,
         })
     }
 }
 
 fn not_found() -> Failure {
     Failure::Useless("Pull request not found".into())
-}
-
-/// What the user sees as the name of a fork, which can be gone.
-fn name_of(owner: Option<&str>, address: Option<&String>) -> String {
-    let unknown = || "unknown repository".to_owned();
-    let Some(address) = address else {
-        return owner.map_or_else(unknown, str::to_owned);
-    };
-    let found = repository_in(address).unwrap_or_else(unknown);
-    match (owner, found.rsplit_once('/')) {
-        (Some(owner), Some((_, name))) => format!("{owner}/{name}"),
-        (Some(owner), None) => format!("{owner}/{found}"),
-        (None, _) => found,
-    }
 }

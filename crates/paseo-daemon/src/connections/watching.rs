@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use paseo_core::agents::{Agent, Standing, Status, Visibility};
-use paseo_core::git::Followed;
+use paseo_core::git::{Followed, Urgency};
 use paseo_core::workspaces::WorkspaceKind;
 use paseo_core::workspaces::watching::{Plan, Shown};
 use tokio::sync::Semaphore;
@@ -17,9 +17,10 @@ use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::Daemon;
+use super::outbox::{Looks, Outbox};
 use crate::adapters::git;
 use crate::updates::Update;
-use crate::workspaces::{Filter, Reading};
+use crate::workspaces::{Entry, Filter, Kept, Reading};
 
 /// News that comes this close together makes one plan.
 const TOGETHER: Duration = Duration::from_millis(150);
@@ -89,6 +90,7 @@ pub async fn keep(daemon: Arc<Daemon>) {
         for folder in &plan.watch {
             let watcher = watchers.entry(folder.clone()).or_insert_with(|| {
                 let work = watch(Arc::clone(&daemon), folder.clone(), Arc::clone(&reads));
+                let work = git::with_urgency(Urgency::Background, work);
                 Watcher {
                     task: tokio::spawn(work).abort_handle(),
                     until: None,
@@ -161,7 +163,8 @@ fn read_next(
         let daemon = Arc::clone(daemon);
         let is_left = left.contains(&folder);
         reading.spawn(async move {
-            let result = read_once(&daemon, &folder, is_left).await;
+            let read = read_once(&daemon, &folder, is_left);
+            let result = git::with_urgency(Urgency::Background, read).await;
             (folder, result)
         });
     }
@@ -200,13 +203,39 @@ fn is_settled(daemon: &Daemon, folder: &str) -> bool {
 /// `left` are the folders that nobody watches any more. Something may have happened there just before.
 async fn plan(daemon: &Daemon, left: &HashSet<String>) -> Plan {
     let looks = daemon.screens.looks();
+    let entries = everything(daemon).await;
+    let folders = entries.iter().map(|entry| entry.workspace.cwd.as_str());
+    daemon.workspaces.forget_others(&folders.collect());
+    let recent = daemon.workspaces.looks().into_keys().collect();
+    planned(daemon, &entries, &looks, &recent, left).await
+}
+
+/// How many folders are watched for a client, and at how many the code host is asked only for it.
+pub async fn observed(daemon: &Daemon, client: &Outbox) -> (usize, usize) {
+    let mut looks = Looks::default();
+    client.add_looks(&mut looks);
+    let recent = daemon.workspaces.looks_of(client.looker());
+    let entries = everything(daemon).await;
+    let plan = planned(daemon, &entries, &looks, &recent, &HashSet::new()).await;
+    (plan.watch.len(), plan.ask.len())
+}
+
+async fn everything(daemon: &Daemon) -> Vec<Entry> {
     let everything = Filter {
         background: true,
         ..Filter::default()
     };
-    let entries = daemon.workspaces.list(&everything).await;
-    let folders = entries.iter().map(|entry| entry.workspace.cwd.as_str());
-    daemon.workspaces.forget_others(&folders.collect());
+    daemon.workspaces.list(&everything).await
+}
+
+/// `recent` are folders where somebody did something a moment ago.
+async fn planned(
+    daemon: &Daemon,
+    entries: &[Entry],
+    looks: &Looks,
+    recent: &HashSet<String>,
+    left: &HashSet<String>,
+) -> Plan {
     if looks.is_empty() {
         return Plan::default();
     }
@@ -221,7 +250,12 @@ async fn plan(daemon: &Daemon, left: &HashSet<String>) -> Plan {
             None => folders.insert(agent.cwd.as_str()),
         };
     }
-    let recent = daemon.workspaces.looks();
+    let terminals = daemon.terminals.all();
+    for terminal in &terminals {
+        if looks.terminals.contains(terminal.opened.id.as_str()) {
+            workspaces.insert(&terminal.opened.workspace);
+        }
+    }
     let mut own: HashMap<&str, Vec<&Agent>> = HashMap::new();
     for agent in &agents {
         if let Some(workspace) = &agent.workspace_id {
@@ -245,7 +279,7 @@ async fn plan(daemon: &Daemon, left: &HashSet<String>) -> Plan {
             background: workspace.background,
             looked_at: workspaces.contains(id)
                 || folders.contains(folder)
-                || recent.contains_key(folder),
+                || recent.contains(folder),
             is_working: own.iter().any(|agent| works(agent)),
             urgency: open.filter_map(|agent| urgency(agent.standing())).min(),
             pinned: workspace.pinned_at.is_some(),
@@ -274,24 +308,28 @@ fn urgency(standing: Standing) -> Option<u8> {
     }
 }
 
-/// Reads a folder now and after every change.
+/// Reads a folder now and after every change, and fetches what is new at its remote.
 async fn watch(daemon: Arc<Daemon>, folder: String, reads: Arc<Semaphore>) {
     let mut watch_again = WATCH_AGAIN.0;
     let mut watch_at = Instant::now();
     let mut pause = LOOK_AGAIN.0;
+    let mut kept = None;
     loop {
         if watch_at <= Instant::now() {
             match git::watch(&folder).await {
                 Ok(watched) => {
                     let began = Instant::now();
-                    let error = follow(&daemon, &folder, &reads, watched).await;
+                    let error = follow(&daemon, &folder, &reads, watched, &mut kept).await;
                     tracing::warn!(folder, %error, "a workspace is not watched any more");
                     if began.elapsed() > WATCH_AGAIN.1 {
                         watch_again = WATCH_AGAIN.0;
                     }
                 }
                 // It can become one again at any time, and asking costs little.
-                Err(git::NotWatched::NoRepository) => watch_again = LOOK_AGAIN.0,
+                Err(git::NotWatched::NoRepository) => {
+                    watch_again = LOOK_AGAIN.0;
+                    kept = None;
+                }
                 Err(error) => tracing::warn!(folder, %error, "cannot watch a workspace"),
             }
             watch_at = Instant::now() + watch_again;
@@ -301,6 +339,7 @@ async fn watch(daemon: Arc<Daemon>, folder: String, reads: Arc<Semaphore>) {
             Reading::New => LOOK_AGAIN.0,
             _ => (pause * 2).min(LOOK_AGAIN.1),
         };
+        keep_fetched(&daemon, &folder, &mut kept).await;
         sleep(pause).await;
     }
 }
@@ -311,17 +350,20 @@ async fn follow(
     folder: &str,
     reads: &Semaphore,
     mut watched: git::Watched,
+    kept: &mut Option<Kept>,
 ) -> impl std::error::Error + use<> {
     loop {
         let began = Instant::now();
         read(daemon, folder, reads).await;
+        keep_fetched(daemon, folder, kept).await;
         let followed = match daemon.workspaces.state_of(folder) {
             Some(state) => {
                 let base = state
                     .base
                     .as_ref()
                     .and_then(|base| base.reference.as_deref());
-                Followed::new(state.branch.as_deref(), base, &state.upstream)
+                let bases = base.into_iter().chain(state.main.as_deref());
+                Followed::new(state.branch.as_deref(), bases, &state.upstream)
             }
             None => Followed::default(),
         };
@@ -329,6 +371,21 @@ async fn follow(
             return error;
         }
         sleep_until(began + GAP).await;
+    }
+}
+
+async fn keep_fetched(daemon: &Daemon, folder: &str, kept: &mut Option<Kept>) {
+    let Some(state) = daemon.workspaces.state_of(folder) else {
+        return;
+    };
+    let remote = state.remote.as_deref();
+    match kept {
+        Some(kept) => kept.has_remote(remote),
+        None => {
+            if let Some(shared) = git::shared_folder(folder).await {
+                *kept = Some(daemon.workspaces.keep_fetched(folder, shared, remote));
+            }
+        }
     }
 }
 
@@ -346,6 +403,7 @@ mod tests {
     use crate::connections::outbox::Outbox;
     use crate::connections::provider_requests::Form;
     use crate::connections::sessions::Session;
+    use crate::workspaces::Looker;
 
     const LONG: Duration = Duration::from_secs(20);
 
@@ -412,7 +470,7 @@ mod tests {
         }
         daemon
             .workspaces
-            .look(base.0.join("used").to_str().unwrap());
+            .look(base.0.join("used").to_str().unwrap(), Looker::Daemon);
         for folder in ["quiet", "used"] {
             git(folder, "switch -q -c next");
         }

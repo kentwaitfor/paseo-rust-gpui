@@ -4,6 +4,7 @@ use gpui::{Pixels, SharedString};
 
 use crate::color::Color;
 use crate::icon::Icon;
+use crate::menu::row::Row;
 use crate::names::Name;
 use crate::shortcut::Shortcut;
 use crate::theme::icon;
@@ -12,11 +13,23 @@ use crate::theme::icon;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry<A> {
     Item(Box<Item<A>>),
+    /// One that draws itself.
+    Row(Row<A>),
     /// Above the items that belong together.
     Label(SharedString),
     Separator,
     /// Something to read, with a value at the end of its line if there is one.
     Hint(SharedString, Option<SharedString>),
+    /// Lines like hints, close to each other.
+    Facts(Vec<Fact>),
+}
+
+/// What something is called, and what is known of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fact {
+    pub name: Name,
+    pub label: SharedString,
+    pub value: SharedString,
 }
 
 impl<A> From<Item<A>> for Entry<A> {
@@ -31,9 +44,8 @@ pub struct Item<A> {
     pub(super) label: SharedString,
     pub(super) does: Does<A>,
     pub(super) description: Option<SharedString>,
-    pub(super) icon: Option<(Icon, Pixels)>,
-    /// Muted if there is none.
-    pub(super) icon_color: Option<Color>,
+    pub(super) front: Option<Front>,
+    pub(super) has_bright_icon: bool,
     pub(super) mark: Mark,
     pub(super) shortcut: Option<Shortcut>,
     pub(super) hint: Option<SharedString>,
@@ -55,6 +67,14 @@ pub(super) enum Does<A> {
         has_dot: bool,
         on_hover: bool,
     },
+}
+
+/// What stands before the label.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Front {
+    /// Muted, if it has no color.
+    Icon(Icon, Pixels, Option<Color>),
+    Swatch(Option<Color>),
 }
 
 /// Whether an item is chosen, for one that can be.
@@ -108,8 +128,8 @@ impl<A> Item<A> {
             label,
             does,
             description: None,
-            icon: None,
-            icon_color: None,
+            front: None,
+            has_bright_icon: false,
             mark: Mark::None,
             shortcut: None,
             hint: None,
@@ -131,16 +151,31 @@ impl<A> Item<A> {
         self.icon_of(icon, icon::MD)
     }
 
-    #[must_use]
-    pub const fn icon_color(mut self, color: Color) -> Self {
-        self.icon_color = Some(color);
-        self
-    }
-
     /// Paseo draws some of them smaller than others.
     #[must_use]
     pub const fn icon_of(mut self, icon: Icon, size: Pixels) -> Self {
-        self.icon = Some((icon, size));
+        self.front = Some(Front::Icon(icon, size, None));
+        self
+    }
+
+    /// An icon that has a color of its own.
+    #[must_use]
+    pub const fn colored_icon(mut self, icon: Icon, size: Pixels, color: Color) -> Self {
+        self.front = Some(Front::Icon(icon, size, Some(color)));
+        self
+    }
+
+    /// A disc in this color, or an empty one.
+    #[must_use]
+    pub const fn swatch(mut self, color: Option<Color>) -> Self {
+        self.front = Some(Front::Swatch(color));
+        self
+    }
+
+    /// The icon has the color of the text, and not a paler one.
+    #[must_use]
+    pub const fn bright_icon(mut self) -> Self {
+        self.has_bright_icon = true;
         self
     }
 

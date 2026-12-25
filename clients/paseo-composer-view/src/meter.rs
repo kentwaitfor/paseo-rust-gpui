@@ -1,31 +1,62 @@
 //! A ring that fills as an agent has less room to remember more.
 
 use std::f32::consts::TAU;
+use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, Div, Pixels, Role, Stateful, Svg, Window, div, px, svg};
 use paseo_composer::Context;
 use paseo_ui::color::Color;
-use paseo_ui::control::{Control, Details, MOST, Ring};
-use paseo_ui::floating::Side;
 use paseo_ui::font::line_height;
+use paseo_ui::hover_card::{Around, HoverCard};
 use paseo_ui::layout::Sizing;
+use paseo_ui::metrics::{self, Metric};
 use paseo_ui::names::Named;
+use paseo_ui::pointer::Pointer;
 use paseo_ui::theme::{ActiveTheme, radius};
 
 use crate::names;
-use crate::sizes::Sizes;
+use crate::sizes::{Sizes, is_compact};
 
 /// The same in every theme.
 const NEARLY_FULL: Color = Color::hex(0xf59e0b);
 const LINE: f32 = 2.;
 
-pub(crate) fn draw(context: Context, sizes: Sizes, window: &Window, cx: &App) -> Control {
+const TITLE: &str = "Context window";
+/// How wide the details are if the provider tells more.
+const WIDE: Pixels = px(300.);
+/// How much of a window they leave free then.
+const FREE: Pixels = px(24.);
+
+pub(crate) fn draw(
+    context: Context,
+    session: &Rc<[Metric]>,
+    sizes: Sizes,
+    window: &Window,
+    cx: &App,
+) -> HoverCard {
+    let is_pressed = is_compact(window) || Pointer::of(cx).is_finger();
+    let session = session.clone();
+    HoverCard::new(
+        names::METER,
+        names::METER_DETAILS,
+        TITLE,
+        move |_, cx| {
+            let colors = &cx.theme().colors;
+            let pressed = colors.surface2;
+            ring(context, sizes, cx).when(is_pressed, |meter| {
+                meter.active(move |style| style.bg(pressed))
+            })
+        },
+        move |around, window, cx| details(context, &session, around, window, cx).into_any_element(),
+    )
+}
+
+fn ring(context: Context, sizes: Sizes, cx: &App) -> Stateful<Div> {
     let colors = &cx.theme().colors;
     let percentage = context.percentage();
-    let rounded = percentage.map(f64::round);
-    let label = rounded.map_or("Context window: No context data".into(), |percentage| {
-        format!("Context window {percentage}% used")
+    let label = percentage.map_or("Context window: No context data".into(), |percentage| {
+        format!("Context window {}% used", percentage.round())
     });
     let size = match sizes.sizing {
         Sizing::Pointer => 16.,
@@ -42,7 +73,7 @@ pub(crate) fn draw(context: Context, sizes: Sizes, window: &Window, cx: &App) ->
         .size(px(size))
         .child(circle(size, 1.).text_color(colors.surface3))
         .children(filled.map(|part| circle(size, part).text_color(color)));
-    let meter = div()
+    div()
         .named(names::METER)
         .role(Role::Image)
         .aria_label(label)
@@ -52,13 +83,7 @@ pub(crate) fn draw(context: Context, sizes: Sizes, window: &Window, cx: &App) ->
         .flex()
         .items_center()
         .justify_center()
-        .child(ring);
-    Control::new(names::METER, meter, Ring::Around(radius::FULL)).details(Details {
-        side: Side::Top,
-        delay: std::time::Duration::ZERO,
-        most: MOST,
-        content: details(context, rounded, window, cx).into_any_element(),
-    })
+        .child(ring)
 }
 
 /// A part of a circle from its top on, with round ends.
@@ -74,32 +99,55 @@ fn circle(size: f32, part: f32) -> Svg {
     circle.absolute().inset_0().size_full()
 }
 
-fn details(context: Context, percentage: Option<f64>, window: &Window, cx: &App) -> Stateful<Div> {
+fn details(context: Context, session: &[Metric], around: Around, window: &Window, cx: &App) -> Div {
+    let summary = summary(context, session, around, window, cx);
+    let list = (!session.is_empty())
+        .then(|| metrics::list(session.iter().cloned(), cx).into_any_element());
+    let all = div().flex().flex_col();
+    let all = match around {
+        Around::Sheet => all.gap_4(),
+        Around::Card if list.is_none() => all.px_2().py_1(),
+        Around::Card => {
+            // The width of the card is with its line.
+            let width = WIDE.min(window.viewport_size().width - FREE) - px(2.);
+            all.w(width).p_3().gap_3()
+        }
+    };
+    all.child(summary).children(list)
+}
+
+fn summary(context: Context, session: &[Metric], around: Around, window: &Window, cx: &App) -> Div {
     let theme = cx.theme();
     let (base, small) = (theme.font_sizes.base, theme.font_sizes.sm);
     let line = |size: Pixels| div().text_size(size).line_height(size * 1.4);
-    let text = |text: String| line(base).child(text);
     let detail = |text: String| {
         let detail = line(small).text_color(theme.colors.foreground_muted);
         detail.child(text)
     };
+    let title = || {
+        let title = div().text_size(base).line_height(line_height(base, window));
+        title.child(TITLE)
+    };
     let tokens = context
         .tokens()
         .unwrap_or_else(|| "No context data".to_owned());
-    let title = div().text_size(base).line_height(line_height(base, window));
+    // The provider's own number is better.
+    let has_cost = session
+        .iter()
+        .any(|metric| metric.label.to_lowercase() == "cost");
+    let cost = context.cost().filter(|_| !has_cost);
     div()
-        .named(names::METER_DETAILS)
         .min_w(px(200.))
         .flex()
         .flex_col()
         .gap(px(6.))
         .text_color(theme.colors.foreground)
-        .child(title.child("Context window"))
-        .children(percentage.map(|percentage| text(format!("{percentage}% used"))))
-        .child(detail(tokens))
+        .when(around == Around::Card, |summary| summary.child(title()))
         .children(
             context
-                .cost()
-                .map(|cost| detail(format!("Session cost {cost}"))),
+                .percentage()
+                .map(|percentage| line(base).child(format!("{}% used", percentage.round()))),
         )
+        .child(detail(tokens))
+        .children(cost.map(|cost| detail(format!("Session cost {cost}"))))
 }

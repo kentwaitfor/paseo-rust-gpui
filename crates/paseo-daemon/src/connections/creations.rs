@@ -466,6 +466,7 @@ impl Run<'_, '_> {
             let NewWorkspace {
                 place, mut wishes, ..
             } = new;
+            let has_new_worktree = matches!(place, Location::NewWorktree(_));
             wishes.id = self.record.snapshot.workspace_id.clone();
             if let Some(caller) = self.caller(new.caller).await? {
                 let hidden = caller.visibility == Visibility::Background;
@@ -488,7 +489,10 @@ impl Run<'_, '_> {
                 }
             };
             if let Some(namer) = order.namer.take() {
-                namer(&entry.workspace);
+                match has_new_worktree {
+                    true => namer.name_with_branch(&entry.workspace),
+                    false => namer.name(&entry.workspace),
+                }
             }
             let scripts = self.makers.scripts.of(&entry.workspace).await;
             let workspace = entry.workspace.clone();
@@ -631,7 +635,7 @@ impl Run<'_, '_> {
             let made_now = Box::pin(new_worktrees::make(workspaces, hosts, *wish, wishes));
             let workspace = made_now.await?.workspace;
             if let Some(namer) = namer.take() {
-                namer(&workspace);
+                namer.name_with_branch(&workspace);
             }
             if let Some(prepare) = prepare {
                 prepare(&workspace);
@@ -690,7 +694,7 @@ impl Run<'_, '_> {
         }
         let agent = describe_agent::agent(&agents.announce(&id).await?);
         if let (Some(namer), Some(workspace)) = (namer, unnamed) {
-            namer(&workspace);
+            namer.name(&workspace);
         }
         self.record.in_flight = None;
         match started {

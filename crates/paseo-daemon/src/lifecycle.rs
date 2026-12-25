@@ -21,6 +21,10 @@ pub enum TerminalFate {
 }
 
 impl TerminalFate {
+    pub fn stay(self) -> bool {
+        self == Self::Stay
+    }
+
     /// The line that asks the worker to end.
     pub fn stop(self) -> &'static str {
         match self {
@@ -43,10 +47,16 @@ pub enum Notice {
         server_id: String,
         owner: String,
     },
-    /// A client asked for a new worker.
-    Restart { terminals: TerminalFate },
+    /// A client asked for a new worker. The reason is for the log.
+    Restart {
+        terminals: TerminalFate,
+        reason: String,
+    },
     /// A client asked for the end of the whole daemon.
-    Stop { terminals: TerminalFate },
+    Stop {
+        terminals: TerminalFate,
+        reason: String,
+    },
 }
 
 impl Notice {

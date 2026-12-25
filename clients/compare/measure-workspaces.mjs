@@ -10,6 +10,8 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 import { Daemon, originalDaemon } from "../../parity/src/daemon.ts";
+import { PROVIDERS_OFF } from "../../parity/src/programs.ts";
+import { sandboxed } from "../../parity/src/sandbox.ts";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -88,12 +90,16 @@ const looks = [
   { name: "nothing-phone", size: PHONE, isEmpty: true },
 ];
 
-const home = await mkdtemp(path.join(await realpath(os.tmpdir()), "paseo-client-test-"));
-const daemon = await Daemon.start(originalDaemon(), {
-  userHome: home, logFile: path.join(home, "daemon.log"), env: { PASEO_WEB_UI_ENABLED: "true" },
-});
+// Before the daemon, which would run on if there is no browser.
 const { chromium } = createRequire(path.join(import.meta.dirname, "../../parity/package.json"))("playwright");
 const browser = await chromium.launch({ executablePath: values.browser });
+const home = await mkdtemp(path.join(await realpath(os.tmpdir()), "paseo-client-test-"));
+// Nobody's account may be used.
+await mkdir(path.join(home, ".paseo"));
+await writeFile(path.join(home, ".paseo/config.json"), JSON.stringify({ version: 1, agents: { providers: PROVIDERS_OFF } }));
+const daemon = await Daemon.start(sandboxed(originalDaemon()), {
+  userHome: home, logFile: path.join(home, "daemon.log"), env: { PASEO_WEB_UI_ENABLED: "true" },
+});
 try {
   if (values.pictures) await mkdir(values.pictures, { recursive: true });
   const measured = await Promise.all(looks.map(measure));

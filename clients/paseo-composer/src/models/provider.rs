@@ -2,9 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use paseo_protocol::{ProviderSnapshotEntry, ProviderSnapshotEntryStatus};
+use paseo_protocol::{AgentProfile, ProviderSnapshotEntry, ProviderSnapshotEntryStatus};
 
 use crate::controls::models::selectable;
+use crate::profiles::Profile;
 
 /// A model in the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,8 +58,14 @@ pub(super) struct Parts<'a> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Offer {
     pub providers: Vec<Provider>,
+    /// Whether it may be a model of another provider.
+    pub can_switch: bool,
     pub provider: String,
     pub model: String,
+    /// `None` if the daemon keeps none for this, or if its settings are not known yet.
+    pub profiles: Option<Vec<Profile>>,
+    /// Whether the app has a place to edit them. Without it, nothing leads there.
+    pub can_edit_profiles: bool,
 }
 
 impl Provider {
@@ -158,13 +165,39 @@ impl Offer {
         let all = providers.into_iter().flatten().filter(works);
         let all: Vec<_> = all.map(Provider::of).collect();
         if all.is_empty() {
-            return Self::own(providers, provider, model);
+            return Self {
+                can_switch: true,
+                ..Self::own(providers, provider, model)
+            };
         }
         Self {
             providers: all,
+            can_switch: true,
             provider: provider.into(),
             model: model.unwrap_or_default().into(),
+            profiles: None,
+            can_edit_profiles: false,
         }
+    }
+
+    /// The same with those of the profiles `kept` that an agent can have here. `providers` are those
+    /// of the daemon, for its names of things.
+    pub fn show_profiles(
+        &mut self,
+        kept: Option<&[AgentProfile]>,
+        providers: Option<&[ProviderSnapshotEntry]>,
+    ) {
+        let works: Vec<_> = self.providers.iter().map(|one| &*one.id).collect();
+        self.profiles = kept.map(|kept| Profile::offered(kept, &works, providers));
+    }
+
+    /// The profiles with the model. The last one stands for them all.
+    pub fn profiles_of(&self, row: &Row) -> Vec<&Profile> {
+        let profiles = self.profiles.iter().flatten();
+        let has = |profile: &&Profile| {
+            !row.model.is_empty() && profile.provider == row.provider && profile.model == row.model
+        };
+        profiles.filter(has).collect()
     }
 
     /// The models of the agent's own provider. `providers` are `None` until they came.
@@ -185,8 +218,11 @@ impl Offer {
         });
         Self {
             providers: vec![own],
+            can_switch: false,
             provider: provider.into(),
             model: model.unwrap_or_default().into(),
+            profiles: None,
+            can_edit_profiles: false,
         }
     }
 }

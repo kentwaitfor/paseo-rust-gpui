@@ -23,6 +23,7 @@ use self::conversation::{Conversation, Current};
 use self::offer::Offer;
 use self::server::{Errors, Incoming, Refused, Server, failed};
 use self::talk::{Start, Talk, read_file, write_file};
+use super::installed;
 use super::program::Launch;
 use super::shapes::Shape::{self, Fields, Flag};
 use crate::providers::{Opened, Opening, Provider, ProviderError};
@@ -161,6 +162,10 @@ impl Provider for Acp {
 
     fn program(&self) -> Option<PathBuf> {
         self.launch.find()
+    }
+
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async { Ok(installed::is_there(&self.launch).await) })
     }
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {

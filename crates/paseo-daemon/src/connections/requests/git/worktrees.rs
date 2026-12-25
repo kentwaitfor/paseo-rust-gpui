@@ -19,7 +19,7 @@ use paseo_protocol::{
 use super::unknown;
 use crate::agents::now;
 use crate::connections::new_worktrees::{self, Goal, Place, Wish};
-use crate::connections::{Daemon, describe, setup_requests};
+use crate::connections::{Daemon, agent_requests, describe, naming, setup_requests};
 
 /// What a client wants in the worktree of a new workspace.
 pub fn source(asked: WorkspaceCreateRequestSourceWorktree) -> Result<Wish, &'static str> {
@@ -70,6 +70,7 @@ fn known(branch: Option<String>) -> Wanted {
 pub async fn create(
     daemon: &Arc<Daemon>,
     request: CreatePaseoWorktreeRequest,
+    looks_at: Option<String>,
 ) -> Result<CreatePaseoWorktreeResponse, &'static str> {
     let wish = source(WorkspaceCreateRequestSourceWorktree {
         kind: Default::default(),
@@ -86,21 +87,23 @@ pub async fn create(
         github_pr_number: request.github_pr_number,
         worktree_slug: request.worktree_slug,
     })?;
-    let prompt = match request.first_agent_context {
-        Some(first) => first.prompt,
-        None => request.name_context,
+    let (prompt, attached) = match request.first_agent_context {
+        Some(first) => (first.prompt, first.attachments),
+        None => (request.name_context, request.attachments),
     };
     let wishes = Wishes {
         title: prompt.as_deref().and_then(title_from),
         project: request.project_id,
         ..Wishes::default()
     };
+    let first = agent_requests::first_words(prompt, attached);
     let created = new_worktrees::make(&daemon.workspaces, &daemon.code_hosts, wish, wishes).await;
     let mut setup_skipped_reason = None;
     let (workspace, error, error_code) = match created {
         Ok(entry) => {
             let source = entry.workspace.untrusted_source();
             setup_skipped_reason = source.map(|source| source.warning());
+            naming::after(daemon, looks_at, &first, None).name_with_branch(&entry.workspace);
             setup_requests::begin(daemon, &entry.workspace);
             (Some(describe::new_worktree(entry)), None, None)
         }

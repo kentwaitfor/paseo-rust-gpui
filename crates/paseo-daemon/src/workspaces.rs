@@ -17,21 +17,24 @@ use crate::setups::Setups;
 use crate::updates::Updates;
 
 mod changes;
+mod fetching;
 mod filter;
 mod labels;
 mod lists;
 mod managed;
+mod missing;
 mod projects;
 mod repositories;
 mod roots;
 mod worktrees;
 
+pub use fetching::Kept;
 pub use filter::{Filter, Query};
 use labels::Labels;
 pub use labels::{LabelNews, LabelsError};
 pub use managed::Cleared;
-pub use repositories::Reading;
 use repositories::Repositories;
+pub use repositories::{Looker, Reading};
 pub use worktrees::{Own, Source, folder_name, own};
 
 pub struct Directory {
@@ -47,11 +50,13 @@ pub struct Directory {
     home: PathBuf,
     user_home: PathBuf,
     repositories: Repositories,
+    fetches: fetching::Fetches,
     /// How far the commands came that prepare new worktrees.
     pub setups: Setups,
     /// The workspaces that are being put away, by id, and since when.
     archiving: StdMutex<HashMap<String, String>>,
     turns: worktrees::Turns,
+    looks: missing::Looks,
 }
 
 /// A workspace with its project, as they are now.
@@ -144,6 +149,7 @@ impl Directory {
         let registry = Registry::new(home);
         let mut known = registry.load()?;
         let labels = registry.load_labels(&mut known)?;
+        worktrees::note_branches(known.listed(true));
         Ok(Self {
             known: Mutex::new(known),
             labels: Mutex::new(Labels::new(labels)),
@@ -154,9 +160,11 @@ impl Directory {
             home: home.to_owned(),
             user_home,
             repositories: Repositories::new(Arc::clone(&updates)),
+            fetches: fetching::Fetches::default(),
             setups: Setups::new(updates),
             archiving: StdMutex::default(),
             turns: worktrees::Turns::default(),
+            looks: missing::Looks::default(),
         })
     }
 
@@ -219,6 +227,38 @@ mod tests {
         assert!(matches!(missing, Err(OpenError::NotFound(path)) if path.ends_with("/missing")));
     }
 
+    /// The home can be on another disk, behind a link.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_folder_stays_while_a_workspace_uses_it_by_another_path() {
+        let base = TestFolder::new();
+        let disk = base.0.join("disk");
+        std::fs::create_dir(&disk).unwrap();
+        std::os::unix::fs::symlink(&disk, base.0.join("home")).unwrap();
+        let (directory, _) = load(&base);
+        let one = directory.create_managed(Wishes::default()).await.unwrap();
+        let one = one.workspace;
+        let below = Path::new(&real_path(&one.cwd)).join("below");
+        std::fs::create_dir(&below).unwrap();
+        let there = below.to_string_lossy();
+        let other = directory.create(&there, Wishes::default()).await;
+        let other = other.unwrap().workspace;
+        assert!(!other.cwd.starts_with(&one.cwd), "{}", other.cwd);
+        let at = "2026-01-01T00:00:00.000Z";
+        let id = &one.workspace_id;
+        directory.archive(id, at, None).await.unwrap();
+        assert_eq!(directory.clear_away(&one, true).await, None);
+
+        // Nobody can tell where a link to nowhere leads, so the folder stays.
+        std::fs::remove_dir(&below).unwrap();
+        std::os::unix::fs::symlink(base.0.join("nowhere"), &below).unwrap();
+        assert_eq!(directory.clear_away(&one, true).await, None);
+        assert!(Path::new(&one.cwd).is_dir());
+
+        let id = &other.workspace_id;
+        directory.archive(id, at, None).await.unwrap();
+        assert_eq!(directory.clear_away(&one, true).await, Some(Cleared::Gone));
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_workspace_without_a_project_has_a_folder_that_goes_with_it() {
         let base = TestFolder::new();
@@ -248,13 +288,13 @@ mod tests {
         assert_eq!(directory.goes_with(&one, &both[..1]).await, None);
         assert!(directory.goes_with(&one, &both).await.is_some());
         directory
-            .archive(&second.workspace_id, "2026-01-01T00:00:00.000Z")
+            .archive(&second.workspace_id, "2026-01-01T00:00:00.000Z", None)
             .await
             .unwrap();
 
         assert_eq!(directory.clear_away(&one, true).await, None, "still in use");
         directory
-            .archive(&one.workspace_id, "2026-01-01T00:00:00.000Z")
+            .archive(&one.workspace_id, "2026-01-01T00:00:00.000Z", None)
             .await
             .unwrap();
         let file = Path::new(&one.cwd).join("file");

@@ -11,7 +11,8 @@ use serde_json::Value;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use super::managed::is_used;
-use super::{Directory, Entry, OpenError, real_path};
+use super::{Directory, Entry, Looker, OpenError, real_path};
+use crate::adapters::files::certain_path;
 use crate::adapters::git::{self, Again, Made, NotMade, NotRemoved, Place, Tip};
 use crate::updates::Update;
 
@@ -27,7 +28,7 @@ pub struct Source {
 
 /// Who works on a folder now, so that nobody makes a worktree while somebody else deletes it.
 #[derive(Default)]
-pub(super) struct Turns(StdMutex<HashMap<String, Arc<Mutex<()>>>>);
+pub(super) struct Turns(StdMutex<HashMap<PathBuf, Arc<Mutex<()>>>>);
 
 /// A worktree that goes with its workspaces.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +49,23 @@ pub fn own(workspace: &Workspace) -> Option<Own> {
         root: root.clone(),
         repository: repository.clone(),
     })
+}
+
+/// Writes the branches of these workspaces into notes that do not have one yet, because older versions of Paseo
+/// left it out. It is the branch that clients saw last, and not what Git says now.
+pub(super) fn note_branches<'a>(workspaces: impl IntoIterator<Item = &'a Workspace>) {
+    for workspace in workspaces {
+        let (Some(root), Some(branch)) = (&workspace.worktree_root, &workspace.branch) else {
+            continue;
+        };
+        if !workspace.is_paseo_owned_worktree {
+            continue;
+        }
+        if let Err(error) = git::change_note(root, |note| note.with_branch(branch)) {
+            let id = &workspace.workspace_id;
+            tracing::warn!(id, %error, "cannot note the branch of a worktree");
+        }
+    }
 }
 
 /// Why a workspace is not compared with something else.
@@ -86,12 +104,15 @@ impl Directory {
     }
 
     pub async fn turn_at(&self, root: &str) -> OwnedMutexGuard<()> {
+        // Workspaces can know the same folder by different paths, and it can be gone meanwhile.
+        let root = Path::new(root);
+        let root = certain_path(root).unwrap_or_else(|| root.to_owned());
         let turn = {
             // Every change is a single step, so the map is whole after a panic.
             let turns = self.turns.0.lock();
             let mut turns = turns.unwrap_or_else(PoisonError::into_inner);
             turns.retain(|_, turn| Arc::strong_count(turn) > 1);
-            Arc::clone(turns.entry(root.to_owned()).or_default())
+            Arc::clone(turns.entry(root).or_default())
         };
         turn.lock_owned().await
     }
@@ -183,7 +204,7 @@ impl Directory {
     /// Deletes a worktree. Without `force`, it stays if anything in it is not committed.
     pub async fn delete_worktree(&self, own: &Own, force: bool) -> Result<(), NotRemoved> {
         git::remove(&own.repository, &own.root, force).await?;
-        self.look(&own.repository);
+        self.look(&own.repository, Looker::Daemon);
         Ok(())
     }
 
@@ -292,7 +313,8 @@ impl Directory {
             changed.push((workspace.workspace_id.clone(), workspace.cwd.clone()));
         }
         if let Err(error) = self.save(&mut known, next) {
-            before.keep(&before.note)?;
+            git::change_note(&root, |note| Some(note.with_base(&before)))
+                .map_err(io::Error::other)?;
             return Err(error.into());
         }
         drop(known);

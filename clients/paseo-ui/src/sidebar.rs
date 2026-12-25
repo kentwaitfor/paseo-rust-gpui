@@ -9,12 +9,25 @@ use gpui::{
 use crate::button::{Place, header_button, icon_button};
 use crate::control::{Control, Press, Ring, Tooltip};
 use crate::floating::Side;
+use crate::footer::{self, Footer, FooterAction, Rest};
 use crate::grab::moves_window;
 use crate::icon::Icon;
 use crate::layout::{Layout, Sizing, ToggleOwner};
 use crate::names::{self, Name, Named};
+use crate::shell::AddProject;
 use crate::shortcut::Shortcut;
 use crate::theme::{Theme, icon, radius};
+
+/// What opens a menu there, with its menu. Until it comes there is a button that does nothing.
+#[derive(Clone, Default)]
+pub struct Menus {
+    /// The help, in the footer of a wide sidebar.
+    pub help: Option<AnyView>,
+    /// What finds no room in that footer.
+    pub rest: Option<Rest>,
+    /// The rest of the footer, in the bar over a phone's list.
+    pub more: Option<AnyView>,
+}
 
 const LOCKUP: &[u8] = include_bytes!("../assets/lockup.svg");
 
@@ -25,6 +38,8 @@ pub(crate) const FLOATING_BAR_HEIGHT: f32 = 108.;
 pub(crate) fn wide(
     layout: &Layout,
     list: Option<AnyView>,
+    menus: &Menus,
+    has_usage: bool,
     toggle: Press,
     settings: Press,
     theme: &Theme,
@@ -58,7 +73,7 @@ pub(crate) fn wide(
                     IntoElement::into_any_element,
                 )),
         )
-        .child(footer(layout, settings, theme))
+        .child(footer(layout, menus, has_usage, settings, theme))
 }
 
 /// The sidebar of a phone, or of a window as narrow as one. It keeps clear of what the window has
@@ -66,6 +81,7 @@ pub(crate) fn wide(
 pub(crate) fn compact(
     layout: &Layout,
     list: Option<AnyView>,
+    menus: &Menus,
     above: f32,
     top: impl FnOnce() -> Div,
     settings: Press,
@@ -87,11 +103,17 @@ pub(crate) fn compact(
         .pt(px(insets.top + above))
         .bg(theme.colors.surface_sidebar)
         .child(div().size_full().overflow_hidden().child(content))
-        .child(floating_bar(insets.bottom, settings, theme))
+        .child(floating_bar(insets.bottom, menus, settings, theme))
 }
 
 /// What a phone has over the list of workspaces. It scrolls away with it.
-pub(crate) fn top_of_list(layout: &Layout, has_mouse: bool, close: Press, theme: &Theme) -> Div {
+pub(crate) fn top_of_list(
+    layout: &Layout,
+    has_usage: bool,
+    has_mouse: bool,
+    close: Press,
+    theme: &Theme,
+) -> Div {
     let inset = layout.sidebar.region.insets.right;
     div()
         .w_full()
@@ -102,13 +124,10 @@ pub(crate) fn top_of_list(layout: &Layout, has_mouse: bool, close: Press, theme:
                 .mb(px(2.))
                 .child(logo_line(inset, has_mouse, close, theme)),
         )
-        .child(
-            div()
-                .px_2()
-                .pt_1()
-                .pb(px(2.))
-                .child(usage(Sizing::Touch, theme)),
-        )
+        .when(has_usage, |top| {
+            let usage = usage(Sizing::Touch, theme);
+            top.child(div().px_2().pt_1().pb(px(2.)).child(usage))
+        })
 }
 
 /// Opens or closes the sidebar, in a wide window.
@@ -279,70 +298,69 @@ fn usage(sizing: Sizing, theme: &Theme) -> Div {
     div().overflow_hidden().child(row)
 }
 
-/// The buttons of the footer, in their order.
-const FOOTER: [(Name, &str, Icon, Option<&str>); 6] = [
-    (
-        names::SIDEBAR_ADD_PROJECT,
-        "Add project",
-        Icon::FolderPlus,
-        Some("O"),
-    ),
-    (names::SIDEBAR_HOSTS, "Hosts", Icon::Server, None),
-    (
-        names::SIDEBAR_SCHEDULES,
-        "Schedules",
-        Icon::CalendarClock,
-        None,
-    ),
-    (names::SIDEBAR_ARCHIVED, "Archived", Icon::Archive, None),
-    (
-        names::SIDEBAR_HELP,
-        "Help and support",
-        Icon::CircleQuestionMark,
-        None,
-    ),
-    (
-        names::SIDEBAR_SETTINGS,
-        "Settings",
-        Icon::Settings,
-        Some(","),
-    ),
-];
-
-/// They always fit, because the sidebar is at least 200 points wide and they need 184. With a
-/// finger's larger ones or with those of plugins they may not, and Paseo then puts some in a menu.
-fn footer(layout: &Layout, settings: Press, theme: &Theme) -> Div {
+fn footer(layout: &Layout, menus: &Menus, has_usage: bool, settings: Press, theme: &Theme) -> Div {
     let sizing = layout.sizing;
+    let Footer { shown, rest } = layout.footer(has_usage);
     let mut settings = Some(settings);
-    let mut buttons = FOOTER.into_iter().map(|(name, label, icon, key)| {
-        let color = theme.colors.foreground_muted;
+    let muted = theme.colors.foreground_muted;
+    let icon_button = |(name, label), icon, tooltip| {
+        let button = icon_button((name, label), icon, muted, Place::Footer, sizing, theme);
+        button.tooltip(tooltip)
+    };
+    let mut button = |action: FooterAction| {
+        if let Some(help) = menus.help.as_ref().filter(|_| action == FooterAction::Help) {
+            return help.clone().into_any_element();
+        }
+        let label = action.label();
         let tooltip = Tooltip {
-            shortcut: key.map(Shortcut::same),
+            shortcut: action.shortcut(),
             ..Tooltip::new(label, Side::Top)
         };
-        let is_settings = name == names::SIDEBAR_SETTINGS;
-        let button = icon_button((name, label), icon, color, Place::Footer, sizing, theme);
-        let press = is_settings.then(|| settings.take()).flatten();
-        let button = button.tooltip(tooltip);
+        let press: Option<Press> = match action {
+            FooterAction::AddProject => Some(Box::new(|_, window, cx| {
+                window.dispatch_action(Box::new(AddProject), cx);
+            })),
+            FooterAction::Settings => settings.take(),
+            _ => None,
+        };
+        let button = icon_button((action.name(), label), action.icon(), tooltip);
         match press {
-            Some(press) => button.on_click(press),
-            None => button,
+            Some(press) => button.on_click(press).into_any_element(),
+            None => button.into_any_element(),
+        }
+    };
+    let mut more = (!rest.is_empty()).then(|| match &menus.rest {
+        Some(rest) => rest.button.clone().into_any_element(),
+        None => {
+            let named = (names::SIDEBAR_FOOTER_OVERFLOW, footer::MORE);
+            let tooltip = Tooltip::new(footer::MORE, Side::Top);
+            icon_button(named, Icon::ChevronUp, tooltip).into_any_element()
         }
     });
-    let line = div()
+    let (end, start): (Vec<_>, Vec<_>) = shown.into_iter().partition(|own| own.is_at_end());
+    let mut line = div()
         .flex()
         .items_center()
-        .px_2()
+        .px(px(footer::PADDING))
         .py(px(6.))
-        .children(buttons.by_ref().take(4))
-        .child(div().flex_1())
-        .children(buttons);
+        .children(start.into_iter().map(&mut button).collect::<Vec<_>>())
+        .child(div().flex_1());
+    for action in end {
+        if action == FooterAction::Settings {
+            line = line.children(more.take());
+        }
+        line = line.child(button(action));
+    }
+    let line = line.children(more);
     div().child(
         div()
             .named(names::SIDEBAR_FOOTER)
             .border_t_1()
-            .child(div().px_2().py(px(6.)).child(usage(sizing, theme)))
-            .child(div().h(px(1.)))
+            .when(has_usage, |footer| {
+                let usage = usage(sizing, theme);
+                let row = div().px_2().py(px(6.)).child(usage);
+                footer.child(row).child(div().h(px(1.)))
+            })
             .child(line.named(names::SIDEBAR_FOOTER_LINE)),
     )
 }
@@ -386,7 +404,7 @@ fn logo_line(inset: f32, has_mouse: bool, close: Press, theme: &Theme) -> Div {
 }
 
 /// Lies over the end of the list, which fades below it.
-fn floating_bar(inset: f32, settings: Press, theme: &Theme) -> Stateful<Div> {
+fn floating_bar(inset: f32, menus: &Menus, settings: Press, theme: &Theme) -> Stateful<Div> {
     let button = |named, icon| floating_button(named, icon, theme);
     let bright = theme.colors.accent_bright;
     let new_workspace = div()
@@ -432,7 +450,13 @@ fn floating_bar(inset: f32, settings: Press, theme: &Theme) -> Stateful<Div> {
                             button((names::SIDEBAR_SETTINGS, "Settings"), Icon::Settings)
                                 .on_click(settings),
                         )
-                        .child(button((names::SIDEBAR_MORE, "More"), Icon::Ellipsis)),
+                        .child(menus.more.clone().map_or_else(
+                            || {
+                                let named = (names::SIDEBAR_MORE, "More");
+                                button(named, Icon::Ellipsis).into_any_element()
+                            },
+                            IntoElement::into_any_element,
+                        )),
                 )
                 .child(new_workspace),
         )

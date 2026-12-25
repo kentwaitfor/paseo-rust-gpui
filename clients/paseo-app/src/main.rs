@@ -1,18 +1,43 @@
 //! The app for macOS, Linux, iOS and browsers.
 
+mod adding;
 mod daemon;
+mod help;
+mod host_config;
+mod host_lifecycle;
 mod hosts;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod log;
+#[cfg(target_os = "macos")]
+mod menus;
+mod motion;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod placement;
+mod profiles;
+mod project_config;
 mod settings;
+mod setup;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod signals;
 mod storage;
+
+use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, point, px, size,
+    App, Entity, Global, TitlebarOptions, WeakEntity, Window, WindowDecorations, WindowOptions,
+    point, px,
 };
+use paseo_hosts::Direct;
+use paseo_settings_view::Choices;
 use paseo_ui::device::Device;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::{self, Shell};
 use paseo_ui::shortcut::Keyboard;
+use paseo_ui::storage::Storage;
+
+use crate::daemon::Daemons;
+use crate::setup::Guide;
 
 fn main() {
     #[cfg(target_family = "wasm")]
@@ -27,7 +52,22 @@ fn main() {
     #[cfg(not(target_family = "wasm"))]
     let _guard = runtime.enter();
 
-    application().run(|cx| {
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    if let Some(folder) = storage::folder() {
+        log::start(&folder);
+    }
+
+    let app = application();
+    // macOS keeps the app without a window. A click on it in the Dock asks for one again.
+    #[cfg(target_os = "macos")]
+    app.on_reopen(|cx| {
+        if cx.windows().is_empty()
+            && let Some(kept) = cx.try_global::<Kept>().cloned()
+        {
+            open(kept, cx);
+        }
+    });
+    app.run(|cx| {
         let storage = storage::storage();
         let device = Device {
             keyboard: keyboard(),
@@ -36,19 +76,59 @@ fn main() {
         };
         let choices = settings::load(&storage, cx);
         shell::init(choices.read(cx).preference(), device, cx);
+        choices.update(cx, |choices, cx| choices.set_fonts(cx));
         paseo_screens::init(cx);
-        let options = window_options(cx);
-        cx.open_window(options, move |window, cx| {
-            #[cfg(target_os = "ios")]
-            status_bar(window);
-            let shell = cx.new(|cx| Shell::new(window, cx));
-            let settings = settings::follow(&shell, choices, window, cx);
-            daemon::connect(&shell, settings, &storage, window, cx);
-            shell
-        })
-        .detach_and_log_err(cx);
+        settings::tell_screens(&choices, cx);
+        #[cfg(target_os = "macos")]
+        menus::init(cx);
+        #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+        signals::follow(cx);
+        let kept = Kept { storage, choices };
+        cx.set_global(kept.clone());
+        open(kept, cx);
         cx.activate(true);
     });
+}
+
+/// What outlives a window.
+#[derive(Clone)]
+struct Kept {
+    storage: Rc<dyn Storage>,
+    choices: Entity<Choices>,
+}
+
+impl Global for Kept {}
+
+fn open(kept: Kept, cx: &mut App) {
+    let options = window_options(&*kept.storage, cx);
+    cx.open_window(options, move |window, cx| {
+        #[cfg(target_os = "ios")]
+        status_bar(window);
+        let (shell, _) = fill(&kept, daemon::nearest(), window, cx);
+        shell.update(cx, |_, cx| {
+            motion::follow(window, cx);
+            #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+            placement::follow(kept.storage.clone(), window, cx);
+        });
+        shell
+    })
+    .detach_and_log_err(cx);
+}
+
+/// Everything in a window. It ends with the window, and so do its connections.
+fn fill(
+    kept: &Kept,
+    near: Option<Direct>,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Entity<Shell>, WeakEntity<Daemons>) {
+    let Kept { storage, choices } = kept.clone();
+    let shell = cx.new(|cx| Shell::new(window, cx));
+    let guide = Guide::new(&shell, choices.clone(), storage.clone(), window, cx);
+    let settings = settings::follow(&shell, choices.clone(), window, cx);
+    let daemons = daemon::connect(&shell, settings, guide, &storage, near, window, cx);
+    help::follow(&shell, &choices, &daemons, window, cx);
+    (shell, daemons.downgrade())
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -113,10 +193,21 @@ fn pointer() -> Pointer {
 }
 
 /// As the original's desktop app opens a window. Phones and browsers choose the size themselves.
-fn window_options(cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
+#[cfg_attr(
+    any(target_family = "wasm", target_os = "ios"),
+    expect(unused_variables, reason = "there is one place for the window")
+)]
+fn window_options(storage: &dyn Storage, cx: &App) -> WindowOptions {
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    let (bounds, display_id) = placement::find(storage, cx);
+    #[cfg(any(target_family = "wasm", target_os = "ios"))]
+    let (bounds, display_id) = (
+        gpui::WindowBounds::centered(None, gpui::size(px(1200.), px(800.)), cx),
+        None,
+    );
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(bounds),
+        display_id,
         titlebar: Some(TitlebarOptions {
             title: Some("Paseo".into()),
             appears_transparent: true,
@@ -147,10 +238,63 @@ fn status_bar(window: &mut gpui::Window) {
         .detach();
 }
 
-/// Tells developers something. People who use the app don't see it.
+/// Tells developers something. People who use the app only see it in the log and the report about
+/// the app, so it says nothing that somebody wrote and no secret.
 fn say(what: &str) {
+    say_aside(what);
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    log::write(what);
+}
+
+/// What may hold parts of a message does not go into the log.
+fn say_aside(what: &str) {
     #[cfg(not(target_family = "wasm"))]
     eprintln!("{what}");
     #[cfg(target_family = "wasm")]
     web_sys::console::log_1(&what.into());
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::OnceCell;
+
+    use gpui::TestAppContext;
+    use paseo_ui::theme::Preference;
+
+    use super::*;
+
+    /// On macOS the app goes on without a window, and may open another one.
+    #[test]
+    fn a_closed_window_ends_its_connections() {
+        let mut app = TestAppContext::single();
+        let kept = app.update(|cx| {
+            let device = Device::forgetful();
+            let storage = device.storage.clone();
+            shell::init(Preference::Auto, device, cx);
+            paseo_screens::init(cx);
+            let choices = settings::load(&storage, cx);
+            Kept { storage, choices }
+        });
+        for _ in 0..2 {
+            let (kept, seen) = (kept.clone(), Rc::new(OnceCell::new()));
+            let filled = seen.clone();
+            app.update(|cx| {
+                cx.open_window(WindowOptions::default(), move |window, cx| {
+                    let (shell, daemons) = fill(&kept, None, window, cx);
+                    let _ = filled.set(daemons);
+                    shell
+                })
+                .detach();
+            });
+            app.run_until_parked();
+            let daemons = seen.get().expect("a window");
+            assert!(daemons.upgrade().is_some());
+            let opened = app.windows()[0];
+            app.update_window(opened, |_, window, _| window.remove_window())
+                .expect("it is open");
+            app.run_until_parked();
+            assert!(app.windows().is_empty());
+            assert!(daemons.upgrade().is_none(), "it is still connected");
+        }
+    }
 }
