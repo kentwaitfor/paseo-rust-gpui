@@ -20,10 +20,10 @@ use paseo_terminal::session::Abilities;
 use paseo_workspaces::{Abilities as WorkspaceAbilities, adding, importing};
 
 use crate::adding::AddsProjects;
-use crate::archiving::ArchivesWorkspaces;
+use crate::changing::ChangesWorkspaces;
 use crate::importing::ImportsSessions;
 use crate::removing::RemovesProjects;
-use crate::workspaces::ChangesWorkspaces;
+use crate::workspace_archives::ArchivesWorkspaces;
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Failure>>>>;

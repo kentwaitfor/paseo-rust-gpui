@@ -1,6 +1,7 @@
 //! The app for macOS, Linux, iOS and browsers.
 
 mod adding;
+mod changing;
 mod daemon;
 mod host_config;
 mod hosts;
@@ -8,7 +9,6 @@ mod importing;
 mod project_config;
 mod settings;
 mod storage;
-mod workspaces;
 
 use gpui::prelude::*;
 use gpui::{
