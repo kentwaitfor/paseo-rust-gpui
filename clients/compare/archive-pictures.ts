@@ -90,7 +90,7 @@ try {
     await both.click(project, "right");
     await look("project-menu");
     await page.keyboard.press("Escape");
-    // The last item, and the only one of ours.
+    // The last item. The first two of the original are missing in ours.
     both.ours("xdotool", "key", "Down", "Return");
     await look("project-question");
     both.ours("xdotool", "key", "Return");

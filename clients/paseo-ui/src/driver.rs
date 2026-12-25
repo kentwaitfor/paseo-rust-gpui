@@ -1,7 +1,7 @@
 //! Uses the interface as a person would, for tests. It opens no window, so tests can run while
 //! somebody works on the same machine.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -236,6 +236,11 @@ impl Driver {
         let id = format!("{:?}", ElementId::from(name.shared()));
         let focused = tree["gpui_focus"].as_str();
         focused.is_some_and(|node| tree["nodes"][node]["element_id"] == id)
+    }
+
+    /// What the system was asked to open last.
+    pub fn opened(&self) -> Option<PathBuf> {
+        self.window.opened_path()
     }
 
     /// For what the other methods can't do.

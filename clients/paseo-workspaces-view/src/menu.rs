@@ -18,6 +18,7 @@ use crate::sizes::{Sizes, TITLE_LINE};
 
 const ARCHIVE_KEYS: Shortcut = Shortcut::same("⌫").shifted();
 pub(crate) const PROJECT_WIDTH: Pixels = px(220.);
+const OPEN_FOLDER: &str = "Open in file manager";
 pub(crate) const TITLE: &str = "Workspace actions";
 pub(crate) const WIDTH: Pixels = px(260.);
 /// What is below the dots fades towards them.
@@ -56,6 +57,7 @@ pub(crate) fn entries(
             Action::MarkUnread => ("mark-as-unread", "Mark as unread", Icon::Circle),
             Action::Pin => ("pin", "Pin to top", Icon::Pin),
             Action::Unpin => ("pin", "Unpin", Icon::PinOff),
+            Action::OpenFolder => ("open-folder", OPEN_FOLDER, Icon::FolderOpen),
             Action::Select => ("select", "Select", Icon::SquareCheckBig),
             Action::Archive => ("archive", "Archive", Icon::Archive),
         };
@@ -70,7 +72,12 @@ pub(crate) fn entries(
             false => item.into(),
         }
     };
-    let is_last = |action: &Action| matches!(action, Action::Select | Action::Archive);
+    let is_last = |action: &Action| {
+        matches!(
+            action,
+            Action::OpenFolder | Action::Select | Action::Archive
+        )
+    };
     let (last, first): (Vec<_>, Vec<_>) = own.actions().into_iter().partition(is_last);
     let labels = labels::entry(own, labelling, catalog, cx);
     let first = first.into_iter().map(entry).chain([labels]);
@@ -211,17 +218,24 @@ pub(crate) fn new(cx: &mut App) -> Entity<Menu<MenuAction>> {
 /// What the user can do with a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProjectAction {
+    OpenFolder,
     Remove,
 }
 
 pub(crate) fn project_entries(key: &ProjectKey, group: &Group) -> Vec<Entry<ProjectAction>> {
+    let open = group.near_folder.as_ref().map(|_| {
+        let name = names::open_project_folder(key);
+        let item = Item::new(name, OPEN_FOLDER, ProjectAction::OpenFolder);
+        item.icon_of(Icon::FolderOpen, icon::SM).into()
+    });
     let name = names::remove_project(key);
     let item = Item::new(name, "Remove project", ProjectAction::Remove);
     let item = item.icon_of(Icon::Trash, icon::SM);
-    vec![match group.is_removing {
+    let remove = match group.is_removing {
         true => item.pending("Removing...").into(),
         false => item.into(),
-    }]
+    };
+    open.into_iter().chain([remove]).collect()
 }
 
 /// Only at the mouse.

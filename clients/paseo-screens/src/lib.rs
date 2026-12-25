@@ -12,6 +12,7 @@ mod importing;
 mod labels;
 mod last;
 pub mod names;
+mod near;
 mod removing;
 mod screens;
 mod selecting;

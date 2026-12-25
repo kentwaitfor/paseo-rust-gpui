@@ -85,6 +85,7 @@ pub struct App {
     pub labels: Catalog,
     pub archiving: BTreeSet<String>,
     pub removing: BTreeSet<String>,
+    pub is_near: bool,
 }
 
 impl App {
@@ -115,6 +116,7 @@ impl App {
                 archives: true,
                 tells_losses: true,
                 removes_projects: true,
+                opens_folders: self.is_near,
             },
             labels: &self.labels,
             archiving: &self.archiving,
@@ -213,6 +215,7 @@ pub fn shell(
                 labels: Catalog::default(),
                 archiving: BTreeSet::new(),
                 removing: BTreeSet::new(),
+                is_near: false,
                 is_empty: look.is_empty,
                 view,
                 events: vec![],

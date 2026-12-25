@@ -416,6 +416,7 @@ fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
             archives: can("workspaceArchiveWarnings") && can("workspaceArchiveUndo"),
             tells_losses: can("workspaceArchiveWarnings"),
             removes_projects: can("projectRemove"),
+            opens_folders: is_near,
         },
         has_labels: can("workspaceLabels"),
         directory,

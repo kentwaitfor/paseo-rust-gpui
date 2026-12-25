@@ -68,6 +68,8 @@ pub enum ListEvent {
     AddProject,
     /// The user has not agreed to it yet. With its name.
     RemoveProject(ProjectHome, String),
+    /// Shows this folder in the program of the system for that.
+    OpenFolder(String),
     ImportSession,
     ClearFilters,
     /// In the browser.
@@ -458,15 +460,19 @@ impl ListView {
         cx: &mut Context<Self>,
     ) {
         cx.notify();
-        let (MenuEvent::Chosen(ProjectAction::Remove), Some((_, own))) =
-            (event, self.project_group())
-        else {
+        let (MenuEvent::Chosen(action), Some((_, own))) = (event, self.project_group()) else {
             return;
         };
-        let name = own.title.clone().unwrap_or_default();
-        // The app has one daemon at a time.
-        if let Some(home) = own.homes.first().cloned() {
-            cx.emit(ListEvent::RemoveProject(home, name));
+        let event = match action {
+            ProjectAction::OpenFolder => own.near_folder.clone().map(ListEvent::OpenFolder),
+            // The app has one daemon at a time.
+            ProjectAction::Remove => own.homes.first().map(|home| {
+                let name = own.title.clone().unwrap_or_default();
+                ListEvent::RemoveProject(home.clone(), name)
+            }),
+        };
+        if let Some(event) = event {
+            cx.emit(event);
         }
     }
 

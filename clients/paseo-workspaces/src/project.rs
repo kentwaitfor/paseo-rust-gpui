@@ -60,11 +60,20 @@ pub struct Host<'a> {
     pub removing: &'a BTreeSet<String>,
 }
 
+impl Host<'_> {
+    /// The folder, if this machine can show it.
+    pub(crate) fn near_folder(&self, folder: &str) -> Option<String> {
+        let folder = folder.trim();
+        (self.can.opens_folders && !folder.is_empty()).then(|| folder.to_owned())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Project {
     pub(crate) key: ProjectKey,
     pub(crate) name: String,
     pub(crate) homes: Vec<ProjectHome>,
+    pub(crate) near_folder: Option<String>,
     pub(crate) is_removing: bool,
     pub(crate) adds_workspaces: bool,
     pub(crate) workspaces: Vec<Arc<Workspace>>,
@@ -159,12 +168,14 @@ fn add(
         host: host.id.clone(),
         id: said.project_id.clone(),
     };
+    let near_folder = host.near_folder(&said.project_root_path);
     let is_removing = host.removing.contains(&said.project_id);
     let Some(known) = projects.get_mut(key) else {
         let project = Project {
             key: key.clone(),
             name: own_name.unwrap_or_else(|| said.project_display_name.clone()),
             homes: vec![home],
+            near_folder,
             is_removing,
             adds_workspaces: adds,
             workspaces: vec![],
@@ -174,6 +185,7 @@ fn add(
         return;
     };
     known.homes.push(home);
+    known.near_folder = known.near_folder.take().or(near_folder);
     known.is_removing |= is_removing;
     known.adds_workspaces |= adds;
     if let Some(name) = own_name

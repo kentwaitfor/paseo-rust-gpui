@@ -26,6 +26,8 @@ pub struct Workspace {
     pub folder: Option<String>,
     /// Its folder in few words.
     pub folder_label: Option<String>,
+    /// The folder, or that of its project, if this machine can show it.
+    pub near_folder: Option<String>,
     /// What its daemon is called.
     pub host_name: String,
     /// How many lines are new and gone since the last commit.
@@ -145,6 +147,11 @@ impl Workspace {
                 .workspace_directory
                 .clone()
                 .filter(|folder| !folder.trim().is_empty()),
+            near_folder: said
+                .workspace_directory
+                .as_ref()
+                .or(said.project_root_path.as_ref())
+                .and_then(|folder| host.near_folder(folder)),
             folder_label: said
                 .worktree_slug
                 .clone()
