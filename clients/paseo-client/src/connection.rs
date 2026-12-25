@@ -143,6 +143,8 @@ pub enum Effect {
     },
 
     State(State),
+    /// The connection does not hold any more. This comes before all that fails because of it.
+    Interrupted,
     /// How it went after [`Connection::connect`]. Later losses do not come here.
     Settled(Result<(), Failure>),
     /// Every message, also those that answer a request or belong to a subscription.
@@ -240,6 +242,8 @@ pub struct Connection {
     timers: Timers<Due>,
     questions: BTreeMap<QuestionId, Waiting>,
     next_question: u64,
+    /// Set until the queue is sent.
+    taken_in_at: Option<Moment>,
     queue: Vec<(QuestionId, SessionInboundMessage)>,
     subscriptions: BTreeMap<SubscriptionId, Subscription>,
     next_subscription: u64,
@@ -266,6 +270,7 @@ impl Connection {
             timers: Timers::default(),
             questions: BTreeMap::new(),
             next_question: 0,
+            taken_in_at: None,
             queue: vec![],
             subscriptions: BTreeMap::new(),
             next_subscription: 0,
@@ -302,6 +307,11 @@ impl Connection {
     }
 
     pub fn next_effect(&mut self) -> Option<Effect> {
+        if self.effects.is_empty()
+            && let Some(now) = self.taken_in_at.take()
+        {
+            self.send_queue(now);
+        }
         self.effects.pop_front()
     }
 
@@ -532,9 +542,9 @@ impl Connection {
         self.lose(now, &reason, false);
     }
 
-    /// Does what is due.
+    /// Does the first thing that is due. [`Connection::wake_at`] tells of the next one.
     pub fn tick(&mut self, now: Moment) {
-        while let Some(due) = self.timers.take_due(now) {
+        if let Some(due) = self.timers.take_due(now) {
             match due {
                 Due::Handshake => {
                     self.drop_socket(1001, "Connection timed out");
@@ -616,6 +626,7 @@ impl Connection {
     fn open(&mut self, now: Moment, reason: &'static str) {
         self.timers.cancel(&Due::Retry);
         self.drop_socket(1001, reason);
+        self.effects.push_back(Effect::Interrupted);
         self.server = None;
         self.rejection = None;
         self.attempt = Some(now);
@@ -657,6 +668,7 @@ impl Connection {
         self.timers.cancel(&Due::Retry);
         self.last_error = Some(reason.to_owned());
         let releases = self.releases();
+        self.effects.push_back(Effect::Interrupted);
         self.fail_all(|sent| Failure::Lost {
             reason: reason.to_owned(),
             sent,
@@ -698,6 +710,7 @@ impl Connection {
     }
 
     fn fail_all(&mut self, failure: impl Fn(bool) -> Failure) {
+        self.taken_in_at = None;
         for (id, _) in self.queue.drain(..) {
             self.timers.cancel(&Due::Queue(id));
         }
@@ -944,6 +957,7 @@ impl Connection {
                     error: refusal.payload.error.clone(),
                     code: refusal.payload.code.clone(),
                     request: refusal.payload.request_type.clone(),
+                    in_answer: false,
                 }),
                 _ => None,
             };
@@ -997,6 +1011,7 @@ impl Connection {
                 error: error.clone(),
                 code: None,
                 request: Some(name.into()),
+                in_answer: true,
             };
             return self.unanswered(now, question, asker, failure);
         }
@@ -1035,6 +1050,11 @@ impl Connection {
         self.set_state(State::Connected);
         self.liveness.connected(now, &mut self.timers);
         self.start_subscriptions(now);
+        self.taken_in_at = Some(now);
+    }
+
+    /// Sends what waited for the connection, after all that others ask for once they hear of it.
+    fn send_queue(&mut self, now: Moment) {
         for (id, message) in std::mem::take(&mut self.queue) {
             self.timers.cancel(&Due::Queue(id));
             self.submit(now, id, message);

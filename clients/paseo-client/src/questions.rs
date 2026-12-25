@@ -136,6 +136,8 @@ pub enum Failure {
         code: Option<String>,
         /// The request it speaks of, by its name in the protocol.
         request: Option<String>,
+        /// The answer itself said so, and not an error in its place.
+        in_answer: bool,
     },
     /// The daemon's answer breaks the protocol.
     #[error("Response validation failed for {0}")]

@@ -10,6 +10,7 @@ pub mod frames;
 pub mod hello;
 mod liveness;
 pub mod questions;
+pub mod synced;
 pub mod time;
 
 pub use connection::{Connection, Effect, Settings, State};

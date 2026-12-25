@@ -10,10 +10,13 @@ use std::time::Duration;
 use paseo_client::address::Address;
 use paseo_client::connection::{Effect, MeasurementId, QuestionId, SocketId, SubscriptionId};
 use paseo_client::hello::{Introduction, ServerInfo};
+use paseo_client::synced::{Collection, Lists, Overlay, OverlayId, Resource, Shown, WatchId};
 use paseo_client::time::Moment;
 use paseo_client::{Ask, Connection, Failure, Question, Settings, State};
 use paseo_protocol::{SessionInboundMessage, SessionOutboundMessage};
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::{
+    UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel,
+};
 use tokio::sync::{oneshot, watch};
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -47,6 +50,7 @@ pub enum News {
     Unreadable(String),
 }
 
+type ListWork = Box<dyn FnOnce(&mut Lists, &mut Connection, Moment) + Send>;
 type Answered = oneshot::Sender<Result<Arc<SessionOutboundMessage>, Failure>>;
 
 enum Order {
@@ -64,6 +68,7 @@ enum Order {
     Subscribe(Question, Ticket, UnboundedSender<Heard>),
     Unsubscribe(Ticket),
     Follow(UnboundedSender<News>),
+    WithLists(ListWork),
 }
 
 /// Names a subscription before the connection knows of it.
@@ -173,6 +178,55 @@ impl Client {
         }
     }
 
+    /// Keeps a list up to date for as long as somebody has it, over all connections to come.
+    pub fn sync<R: Resource>(&self, list: R) -> Synced<R> {
+        let (sender, shown) = watch::channel(Shown::default());
+        let (tell_id, id) = oneshot::channel();
+        let watched = list.clone();
+        self.with_lists(move |lists, connection, now| {
+            let id = lists.watch(now, connection, watched, move |shown| {
+                sender.send_replace(shown.clone());
+            });
+            // If nobody has it any more, it is dropped below.
+            let _ = tell_id.send(id);
+        });
+        Synced {
+            list,
+            shown,
+            id: Some(id),
+            orders: self.orders.downgrade(),
+        }
+    }
+
+    /// Reads a list once.
+    pub async fn read<R: Resource>(&self, list: R) -> Result<Arc<Collection<R>>, Failure> {
+        let (sender, answer) = oneshot::channel();
+        self.with_lists(move |lists, connection, now| {
+            lists.read(now, connection, list, move |read| {
+                let _ = sender.send(read);
+            });
+        });
+        answer.await.unwrap_or(Err(Failure::Closed))
+    }
+
+    /// Shows a change to a list before the daemon agrees to it.
+    pub fn show_early<R: Resource>(&self, list: R, overlay: Overlay<R>) -> Early<R> {
+        let (tell_id, id) = oneshot::channel();
+        let shown_on = list.clone();
+        self.with_lists(move |lists, connection, now| {
+            let _ = tell_id.send(lists.overlay(now, connection, shown_on, overlay));
+        });
+        Early {
+            list,
+            id,
+            orders: self.orders.downgrade(),
+        }
+    }
+
+    fn with_lists(&self, act: impl FnOnce(&mut Lists, &mut Connection, Moment) + Send + 'static) {
+        let _ = self.orders.send(Order::WithLists(Box::new(act)));
+    }
+
     /// Measures how long the daemon takes to answer. It never ends the connection.
     pub async fn measure(&self, patience: Duration) -> Result<Duration, Failure> {
         self.order(|done| Order::Measure(patience, done)).await
@@ -223,7 +277,7 @@ impl<A> fmt::Debug for Reply<A> {
 pub struct Subscription<A> {
     ticket: Ticket,
     heard: UnboundedReceiver<Heard>,
-    orders: tokio::sync::mpsc::WeakUnboundedSender<Order>,
+    orders: WeakUnboundedSender<Order>,
     asked: PhantomData<fn(A)>,
 }
 
@@ -254,6 +308,86 @@ impl<A> Drop for Subscription<A> {
     }
 }
 
+/// A list that stays the same as the daemon's. Dropping it ends that.
+pub struct Synced<R: Resource> {
+    list: R,
+    shown: watch::Receiver<Shown<R>>,
+    /// Comes once the client got to it.
+    id: Option<oneshot::Receiver<WatchId>>,
+    orders: WeakUnboundedSender<Order>,
+}
+
+impl<R: Resource> Synced<R> {
+    pub fn shown(&self) -> Shown<R> {
+        self.shown.borrow().clone()
+    }
+
+    /// Waits until there is something else to see. `None` if the client is closed.
+    pub async fn changed(&mut self) -> Option<Shown<R>> {
+        self.shown.changed().await.ok()?;
+        Some(self.shown.borrow_and_update().clone())
+    }
+
+    /// Tries again now, if the last attempt failed.
+    pub fn retry(&self) {
+        let list = self.list.clone();
+        order_later(&self.orders, |lists, connection, now| {
+            lists.retry(now, connection, list);
+        });
+    }
+}
+
+impl<R: Resource> Drop for Synced<R> {
+    fn drop(&mut self) {
+        let Some(mut id) = self.id.take() else {
+            return;
+        };
+        order_later(&self.orders, move |lists, connection, now| {
+            // Orders keep their order, so the one that sends it is done.
+            if let Ok(id) = id.try_recv() {
+                lists.unwatch(now, connection, id);
+            }
+        });
+    }
+}
+
+/// A change that is shown before the daemon agrees to it. It stays until one of these is called.
+#[must_use = "tell it what the daemon said"]
+pub struct Early<R: Resource> {
+    list: R,
+    id: oneshot::Receiver<OverlayId>,
+    orders: WeakUnboundedSender<Order>,
+}
+
+impl<R: Resource> Early<R> {
+    /// The daemon agreed. The change is shown until the list itself has it.
+    pub fn agreed(self) {
+        self.end(Lists::agreed);
+    }
+
+    /// The daemon did not agree.
+    pub fn undo(self) {
+        self.end(Lists::undo);
+    }
+
+    fn end(mut self, end: fn(&mut Lists, Moment, &mut Connection, R, OverlayId)) {
+        order_later(&self.orders, move |lists, connection, now| {
+            if let Ok(id) = self.id.try_recv() {
+                end(lists, now, connection, self.list, id);
+            }
+        });
+    }
+}
+
+fn order_later(
+    orders: &WeakUnboundedSender<Order>,
+    act: impl FnOnce(&mut Lists, &mut Connection, Moment) + Send + 'static,
+) {
+    if let Some(orders) = orders.upgrade() {
+        let _ = orders.send(Order::WithLists(Box::new(act)));
+    }
+}
+
 fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
@@ -261,6 +395,7 @@ fn new_id() -> String {
 /// Runs a connection: carries out its effects and tells it what happens.
 struct Driver<N: Network> {
     connection: Connection,
+    lists: Lists,
     network: N,
     started: Instant,
     socket: Option<(SocketId, N::Socket)>,
@@ -288,6 +423,7 @@ impl<N: Network> Driver<N> {
         });
         let driver = Self {
             connection: Connection::new(settings),
+            lists: Lists::default(),
             network,
             started: Instant::now(),
             socket: None,
@@ -320,7 +456,8 @@ impl<N: Network> Driver<N> {
 
     async fn run(mut self) {
         while self.connection.state() != &State::Closed {
-            let wake = self.connection.wake_at();
+            let (own, lists) = (self.connection.wake_at(), self.lists.wake_at());
+            let wake = own.into_iter().chain(lists).min();
             let sleep = async {
                 match wake {
                     Some(at) => {
@@ -340,7 +477,11 @@ impl<N: Network> Driver<N> {
                 Some((socket, report)) = self.reported.recv() => self.hear(socket, report),
                 () = sleep => {
                     let now = self.now();
-                    self.connection.tick(now);
+                    if wake == own {
+                        self.connection.tick(now);
+                    } else {
+                        self.lists.tick(now, &mut self.connection);
+                    }
                 }
             }
             self.carry_out();
@@ -387,6 +528,7 @@ impl<N: Network> Driver<N> {
                 }
             }
             Order::Follow(follower) => self.followers.push(follower),
+            Order::WithLists(act) => act(&mut self.lists, &mut self.connection, now),
         }
     }
 
@@ -402,6 +544,10 @@ impl<N: Network> Driver<N> {
 
     fn carry_out(&mut self) {
         while let Some(effect) = self.connection.next_effect() {
+            let now = self.now();
+            let Some(effect) = self.lists.hear(now, &mut self.connection, effect) else {
+                continue;
+            };
             match effect {
                 Effect::Open(socket) => {
                     let reports = Reports {
@@ -456,6 +602,8 @@ impl<N: Network> Driver<N> {
                     self.subscribed.remove(&id);
                     self.tickets.retain(|_, one| *one != id);
                 }
+                // Only the lists care, and they heard it above.
+                Effect::Interrupted => {}
                 Effect::Unreadable(what) => self.spread(&News::Unreadable(what)),
             }
         }

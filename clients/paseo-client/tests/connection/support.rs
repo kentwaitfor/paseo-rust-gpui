@@ -1,13 +1,14 @@
 //! A connection whose daemons and clock the test plays.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use paseo_client::connection::{Connection, Effect, QuestionId, Settings, SocketId, State};
 use paseo_client::frames::Frame;
 use paseo_client::hello::{ClientId, Introduction};
 use paseo_client::questions::Failure;
+use paseo_client::synced::Lists;
 use paseo_client::time::Moment;
 use paseo_protocol::{SessionOutboundMessage, WSClientType};
 use serde_json::{Value, json};
@@ -29,12 +30,17 @@ pub enum Did {
     Close(usize, &'static str),
     Send(usize, Value),
     Effect(Effect),
+    /// What somebody was told of a list.
+    Told(String),
 }
 
 pub struct Rig {
     pub did: Vec<(Moment, Did)>,
     default_pong: Pong,
     pub connection: Connection,
+    pub lists: Lists,
+    /// Where those who watch lists write what they are told.
+    pub told: Arc<Mutex<Vec<String>>>,
     pub now: Moment,
     sockets: Vec<SocketId>,
     /// What the client did, without what it did to the sockets.
@@ -67,6 +73,8 @@ impl Rig {
             did: vec![],
             default_pong: Pong::After(ms(0)),
             connection: Connection::new(settings),
+            lists: Lists::default(),
+            told: Arc::default(),
             now: Moment {
                 steady: ms(0),
                 wall: ms(1_000_000),
@@ -111,6 +119,11 @@ impl Rig {
         self.run();
     }
 
+    pub fn does_with_lists(&mut self, act: impl FnOnce(&mut Lists, &mut Connection, Moment)) {
+        act(&mut self.lists, &mut self.connection, self.now);
+        self.run();
+    }
+
     pub fn connect(&mut self) {
         self.does(Connection::connect);
     }
@@ -122,6 +135,9 @@ impl Rig {
     /// Does what the connection says.
     pub fn run(&mut self) {
         while let Some(effect) = self.connection.next_effect() {
+            let Some(effect) = self.lists.hear(self.now, &mut self.connection, effect) else {
+                continue;
+            };
             match effect {
                 Effect::Open(socket) => {
                     self.did.push((self.now, Did::Open(self.sockets.len())));
@@ -169,6 +185,9 @@ impl Rig {
                 }
             }
         }
+        for line in self.told.lock().unwrap().drain(..) {
+            self.did.push((self.now, Did::Told(line)));
+        }
     }
 
     fn place(&self, socket: SocketId) -> usize {
@@ -180,7 +199,8 @@ impl Rig {
         loop {
             let pong = self.coming.iter().map(|(due, _)| *due).min();
             let wake = self.connection.wake_at();
-            let next = [wake, pong].into_iter().flatten().min();
+            let lists = self.lists.wake_at();
+            let next = [wake, lists, pong].into_iter().flatten().min();
             let Some(next) = next.filter(|next| *next <= end) else {
                 break;
             };
@@ -189,8 +209,10 @@ impl Rig {
                 let first = self.coming.iter().position(|(due, _)| *due == next);
                 let (_, daemon) = self.coming.remove(first.unwrap());
                 self.say_pong(daemon);
-            } else {
+            } else if wake == Some(next) {
                 self.does(Connection::tick);
+            } else {
+                self.does_with_lists(|lists, connection, now| lists.tick(now, connection));
             }
         }
         self.go_to(end);

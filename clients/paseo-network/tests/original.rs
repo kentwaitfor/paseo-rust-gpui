@@ -3,16 +3,18 @@
 //! They need Node and `parity/node_modules`, so `node scripts/check.mjs --only client-original`
 //! runs them.
 
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
 use paseo_client::Failure;
 use paseo_client::connection::State;
 use paseo_client::hello::{ClientId, Introduction, Password};
-use paseo_network::{Client, Event, Subscription};
+use paseo_client::synced::{Shown, Status, WorkspaceArchive};
+use paseo_network::{Client, Event, Subscription, Synced};
 use paseo_protocol::{
-    FetchWorkspacesRequestMessage, OpenProjectRequest, SessionOutboundMessage, WSClientType,
-    WorkspaceUpdateMessagePayload,
+    ArchiveWorkspaceRequest, FetchWorkspacesRequestMessage, OpenProjectRequest,
+    SessionOutboundMessage, WSClientType, WorkspaceUpdateMessagePayload,
 };
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
@@ -69,6 +71,45 @@ impl Daemon {
     }
 }
 
+async fn open_project(client: &Client, folder: &Path) -> String {
+    let open = OpenProjectRequest {
+        r#type: Default::default(),
+        cwd: folder.to_str().unwrap().into(),
+        request_id: String::new(),
+    };
+    let opened = client.ask(open).await.unwrap();
+    opened.payload.workspace.as_ref().unwrap().id.clone()
+}
+
+async fn archive(client: &Client, workspace: &str) {
+    let archive = ArchiveWorkspaceRequest {
+        r#type: Default::default(),
+        workspace_id: workspace.into(),
+        force: None,
+        request_id: String::new(),
+    };
+    let archived = client.ask(archive).await.unwrap();
+    assert_eq!(archived.payload.error, None);
+}
+
+/// Waits until the list is up to date and has these, newest first.
+async fn shows(archive: &mut Synced<WorkspaceArchive>, workspaces: &[&str]) {
+    let shows = |shown: Shown<WorkspaceArchive>| {
+        let Some(list) = shown.list.filter(|_| shown.status == Status::Ready) else {
+            return false;
+        };
+        let ids = list.items().iter().map(|one| one.workspace_id.as_str());
+        ids.eq(workspaces.iter().copied())
+    };
+    let shown = async {
+        while !shows(archive.shown()) {
+            archive.changed().await.expect("an open client");
+        }
+    };
+    let shown = tokio::time::timeout(PATIENCE, shown).await;
+    shown.unwrap_or_else(|_| panic!("{:?}", archive.shown()));
+}
+
 async fn next<A: paseo_client::Ask>(subscription: &mut Subscription<A>) -> Event<A> {
     let next = tokio::time::timeout(PATIENCE, subscription.next()).await;
     next.expect("something new")
@@ -103,13 +144,7 @@ async fn a_state_and_its_updates_live_through_a_restart() {
     std::fs::create_dir_all(&folder).unwrap();
     let writer = daemon.client("writer", None);
     writer.connect().await.unwrap();
-    let open = OpenProjectRequest {
-        r#type: Default::default(),
-        cwd: folder.to_str().unwrap().into(),
-        request_id: String::new(),
-    };
-    let opened = writer.ask(open).await.unwrap();
-    let workspace = opened.payload.workspace.as_ref().unwrap().id.clone();
+    let workspace = open_project(&writer, &folder).await;
     loop {
         if let Event::Update(message) = next(&mut seen).await
             && let SessionOutboundMessage::WorkspaceUpdate(update) = &*message
@@ -130,6 +165,44 @@ async fn a_state_and_its_updates_live_through_a_restart() {
     let ids: Vec<_> = again.payload.entries.iter().map(|one| &one.id).collect();
     assert_eq!(ids, [&workspace]);
 
+    drop((client, writer));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn a_list_stays_the_same_as_the_daemons() {
+    let mut daemon = Daemon::start(None).await;
+    let client = daemon.client("reader", None);
+    let mut archived = client.sync(WorkspaceArchive);
+    assert_eq!(archived.shown().status, Status::Loading);
+    client.connect().await.unwrap();
+    shows(&mut archived, &[]).await;
+
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-archive-{}", std::process::id()));
+    let mut workspaces = vec![];
+    let writer = daemon.client("writer", None);
+    writer.connect().await.unwrap();
+    for name in ["first", "second"] {
+        let folder = folder.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        workspaces.push(open_project(&writer, &folder).await);
+    }
+    let [first, second] = [&*workspaces[0], &*workspaces[1]];
+    archive(&writer, first).await;
+    shows(&mut archived, &[first]).await;
+
+    // What happens while nobody listens comes with the next connection.
+    let lost = client.until(|status| status.state != State::Connected);
+    tokio::join!(daemon.order("restart"), lost);
+    writer.connect().await.unwrap();
+    archive(&writer, second).await;
+    shows(&mut archived, &[second, first]).await;
+
+    let read = client.read(WorkspaceArchive).await.unwrap();
+    assert_eq!(read.items().len(), 2);
     drop((client, writer));
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
