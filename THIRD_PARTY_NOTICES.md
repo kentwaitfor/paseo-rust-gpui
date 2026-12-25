@@ -60,8 +60,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
 | `clients/paseo-workspaces-view/tests/original-places.json` | Where Paseo's app draws made-up workspaces in 12 looks of its list, measured in its web app |
-| `clients/paseo-command-center-view/src` | Written in Rust after the command center of Paseo's app on a wide window, with its texts, sizes and test IDs |
-| `clients/paseo-command-center-view/tests/original-places.json` | Where Paseo's app draws its command center with made-up workspaces in 8 looks, measured in its web app |
+| `clients/paseo-command-center-view/src` | Written in Rust after the command center of Paseo's app, on wide windows and on phones, with its texts, sizes and test IDs |
+| `clients/paseo-command-center-view/tests/original-places.json` | Where Paseo's app draws its command center with made-up workspaces in 18 looks, measured in its web app |
 | `clients/paseo-changes/src` | Written in Rust after the parts of Paseo's app, client library and protocol package that follow changed files, with their texts |
 | `clients/paseo-changes-view/src` | Written in Rust after the panel of changes, the Git button and the list of commits in Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-git-actions/src` | Written in Rust after the part of Paseo's app that decides which Git actions it offers, with its texts |

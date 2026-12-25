@@ -4,11 +4,12 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{Animation, AnimationExt, Div, Pixels, Role, Stateful, div, px, relative};
+use paseo_ui::layout::Sizing;
 use paseo_ui::names::Named;
 use paseo_ui::theme::{Theme, radius};
 
 use crate::names;
-use crate::row::SMALL_BUTTON;
+use crate::shape::small_button;
 
 /// How much one sees of a row, and how wide its title and what is below are.
 const ROWS: [(f32, f32, f32); 5] = [
@@ -21,7 +22,7 @@ const ROWS: [(f32, f32, f32); 5] = [
 const PULSE: Duration = Duration::from_secs(2);
 
 /// Shapes of rows that breathe together.
-pub(crate) fn rows(height: Pixels, theme: &Theme) -> Stateful<Div> {
+pub(crate) fn rows(height: Pixels, sizing: Sizing, theme: &Theme) -> Stateful<Div> {
     let color = theme.colors.surface2;
     let shape = move |rounded| div().flex_none().rounded(rounded).bg(color);
     let row = move |(opacity, title, subtitle): (f32, f32, f32), part: f32| {
@@ -55,7 +56,7 @@ pub(crate) fn rows(height: Pixels, theme: &Theme) -> Stateful<Div> {
                             ),
                     ),
             )
-            .child(shape(radius::FULL).w(px(84.)).h(SMALL_BUTTON))
+            .child(shape(radius::FULL).w(px(84.)).h(small_button(sizing)))
     };
     let pulse = Animation::new(PULSE).repeat();
     div()

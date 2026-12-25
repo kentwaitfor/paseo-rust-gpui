@@ -4,9 +4,11 @@
 //! [`CenterEvent`] what the user wants. It does not know the connection to the daemons.
 
 mod contents;
+mod full;
 pub mod names;
 mod panel;
 mod row;
+mod shape;
 mod view;
 mod waiting;
 

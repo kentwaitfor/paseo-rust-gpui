@@ -1,25 +1,24 @@
 //! The command center from when it opens until it closes, and what the user does in it.
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Keystroke, Pixels, ScrollHandle, SharedString,
-    Subscription, Task, Window, point, px,
+    Subscription, Task, Window, px,
 };
 use jiff::Zoned;
 use paseo_client::chat::Time;
 use paseo_command_center::{
-    Archived, Center, Did, Direction, Expected, Key, List, Metrics, Page, Row, SublistName, Tab,
-    View,
+    Archived, Center, Did, Expected, Key, List, Page, Row, SublistName, Tab, View,
 };
 use paseo_shortcuts::{Platform, Shortcuts};
-use paseo_ui::layout::Viewport;
 use paseo_ui::overlay::{Overlay, focus_beside};
 use paseo_ui::text_field::{Help, Kind, TextField, TextFieldEvent};
-use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces_view::{ago, until};
 
+use crate::shape::{Scroll, Shape};
 use crate::{Contents, Looks, names};
 
 /// What the user wants.
@@ -48,6 +47,10 @@ pub struct CenterView<T: Looks> {
     pub(crate) focus: FocusHandle,
     focus_before: Option<FocusHandle>,
     pub(crate) open: Option<Open<T>>,
+    /// Whether it fills the screen of a phone, as in Paseo's app for phones. In a browser it does not.
+    pub(crate) fills_phones: bool,
+    /// On a phone, of the reason why something is missing.
+    pub(crate) error_height: Pixels,
     /// How often it was open.
     pub(crate) count: usize,
     /// Draws it again when a time in it changes, and when that is.
@@ -59,10 +62,16 @@ pub struct CenterView<T: Looks> {
 pub(crate) struct Open<T: Looks> {
     pub(crate) center: Center<T>,
     pub(crate) bar: Bar,
-    pub(crate) scroll: ScrollHandle,
-    /// Of what one sees of the list. Not known before it was drawn.
+    pub(crate) scroll: Scroll,
+    /// Of what one sees of the list. For the panel it is not known before it was drawn.
     pub(crate) height: Option<Pixels>,
-    metrics: Metrics,
+    pub(crate) shape: Shape,
+    /// Of the bar with the tabs.
+    pub(crate) tabs: ScrollHandle,
+    /// The tab that is open has to come into view.
+    pub(crate) reveals_tab: bool,
+    /// On a phone, what stands above the list.
+    pub(crate) above: Pixels,
     /// How high the list was when more of it was asked for.
     asked_at: Option<f32>,
     _overlay: Overlay,
@@ -77,6 +86,32 @@ pub(crate) enum Bar {
         title: SharedString,
         placeholder: SharedString,
     },
+}
+
+impl<T: Looks> Open<T> {
+    /// How high all of it is that one scrolls on a phone.
+    pub(crate) fn whole(&self) -> Option<Pixels> {
+        let full = self.shape.full?;
+        let list = px(self.center.chooser.list().height());
+        Some((full.clearance() + list + self.above).max(full.height))
+    }
+
+    /// How far one can scroll on a phone.
+    fn end(&self) -> Option<Pixels> {
+        Some(self.whole()? - self.shape.full?.height)
+    }
+
+    /// Which part of the list is in view, also below the field.
+    pub(crate) fn seen(&self, window: &Window) -> Range<Pixels> {
+        match self.shape.full {
+            Some(full) => self.scroll.seen(full.height, full.clearance()),
+            None => {
+                // Before it is known, as many as the window has room for.
+                let height = self.height.unwrap_or(window.viewport_size().height);
+                self.scroll.seen(height, px(0.))
+            }
+        }
+    }
 }
 
 impl Bar {
@@ -138,10 +173,19 @@ impl<T: Looks> CenterView<T> {
             focus: cx.focus_handle(),
             focus_before: None,
             open: None,
+            fills_phones: cfg!(target_os = "ios"),
+            error_height: px(0.),
             count: 0,
             tick: None,
             clock: Rc::new(clock),
         }
+    }
+
+    /// For tests and pictures on another system.
+    #[must_use]
+    pub const fn fill_phones(mut self) -> Self {
+        self.fills_phones = true;
+        self
     }
 
     pub const fn is_open(&self) -> bool {
@@ -202,9 +246,12 @@ impl<T: Looks> CenterView<T> {
         self.open = Some(Open {
             center,
             bar: Bar::Tabs(Tab::All),
-            scroll: ScrollHandle::new(),
+            scroll: Scroll::default(),
             height: None,
-            metrics: Self::metrics(window, cx),
+            shape: Shape::of(window, self.fills_phones, cx),
+            tabs: ScrollHandle::new(),
+            reveals_tab: true,
+            above: px(0.),
             asked_at: None,
             _overlay: Overlay::new(cx),
         });
@@ -232,12 +279,6 @@ impl<T: Looks> CenterView<T> {
         cx.notify();
     }
 
-    pub(crate) fn metrics(window: &Window, cx: &App) -> Metrics {
-        let area = window.viewport_size();
-        let viewport = Viewport::new(area.width.into(), area.height.into());
-        Metrics::new(cx.theme().font_sizes.base.into(), viewport.is_compact())
-    }
-
     pub(crate) fn key(key: &Keystroke) -> Option<Key> {
         Some(match &*key.key {
             "escape" => Key::Escape,
@@ -254,7 +295,7 @@ impl<T: Looks> CenterView<T> {
         let Some(open) = &mut self.open else {
             return false;
         };
-        let did = open.center.press(key, Direction::Down);
+        let did = open.center.press(key, open.shape.direction());
         self.follow(did, window, cx)
     }
 
@@ -271,6 +312,14 @@ impl<T: Looks> CenterView<T> {
         open.center.chooser.type_text(self.field.read(cx).text());
         self.list_again(window, cx);
         cx.emit(CenterEvent::Changed);
+    }
+
+    pub(crate) fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.field.update(cx, |field, cx| {
+            field.set_text("", window, cx);
+            field.focus(window, cx);
+        });
+        self.type_text(window, cx);
     }
 
     /// Somebody clicked the row.
@@ -321,9 +370,9 @@ impl<T: Looks> CenterView<T> {
         true
     }
 
-    fn scroll_to(&self, to: Option<f32>) {
-        if let (Some(open), Some(to)) = (&self.open, to) {
-            open.scroll.set_offset(point(px(0.), px(-to)));
+    fn scroll_to(&mut self, to: Option<f32>) {
+        if let (Some(open), Some(to)) = (&mut self.open, to) {
+            open.scroll.set(px(to), open.end());
         }
     }
 
@@ -333,9 +382,10 @@ impl<T: Looks> CenterView<T> {
             return;
         };
         cx.notify();
+        let scrolled = open.scroll.get();
         let center = &mut open.center;
         let page = center.page(&contents.entries);
-        open.bar = match page {
+        let bar = match page {
             Page::Tab(tab) => Bar::Tabs(tab),
             Page::Sublist(list) => Bar::Sublist {
                 is_files: list.name == SublistName::Files,
@@ -344,10 +394,17 @@ impl<T: Looks> CenterView<T> {
             },
         };
         let view = Self::listed(contents, center, page);
-        let list = List::new(view.sections(), &open.metrics, Direction::Down);
-        let expected = Self::expected(contents, &open.bar);
+        let list = List::new(view.sections(), &open.shape.metrics, open.shape.direction());
+        let expected = Self::expected(contents, &bar);
         let settled = center.chooser.show(list, expected);
-        let placeholder = open.bar.placeholder();
+        open.reveals_tab |= open.bar != bar;
+        open.bar = bar;
+        let placeholder = match open.shape.full {
+            Some(_) => "Search...".into(),
+            None => open.bar.placeholder(),
+        };
+        let end = open.end();
+        open.scroll.set(scrolled, end);
         self.field.update(cx, |field, cx| {
             field.set_placeholder(placeholder, cx);
         });
@@ -394,13 +451,22 @@ impl<T: Looks> CenterView<T> {
     }
 
     /// Text can get another size while it is open, and the window can.
-    pub(crate) fn measure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let metrics = Self::metrics(window, cx);
-        if let Some(open) = &mut self.open
-            && open.metrics != metrics
-        {
-            open.metrics = metrics;
+    pub(crate) fn measure(&mut self, above: Pixels, window: &mut Window, cx: &mut Context<Self>) {
+        let shape = Shape::of(window, self.fills_phones, cx);
+        let Some(open) = &mut self.open else { return };
+        let is_new = open.shape != shape;
+        if is_new || open.above != above {
+            let scrolled = open.scroll.get();
+            (open.shape, open.above) = (shape, above);
+            let end = open.end();
+            open.scroll.set(scrolled, end);
+        }
+        if is_new {
+            open.reveals_tab = true;
             self.list_again(window, cx);
+        }
+        if let Some(full) = shape.full {
+            self.resize(full.height - full.clearance(), cx);
         }
     }
 
@@ -422,7 +488,7 @@ impl<T: Looks> CenterView<T> {
             return;
         };
         let height = open.center.chooser.list().height();
-        let rest = height + f32::from(open.scroll.offset().y) - room;
+        let rest = height - f32::from(open.scroll.get()) - room;
         if rest > room / 2. {
             open.asked_at = None;
         } else if open.asked_at != Some(height) {

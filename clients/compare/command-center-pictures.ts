@@ -42,7 +42,7 @@ const places: Record<string, Record<string, number[]>> = {};
 try {
   const endpoint = `127.0.0.1:${world.daemon.port}`;
   for (const theme of ["light", "dark"]) {
-    for (const { name, tab, typed, enter, isLanding } of looks) {
+    for (const { name, on, tab, typed, enter, isLanding } of looks) {
       const context = await browser.newContext({ viewport: null, locale: "en-US" });
       await context.addInitScript(prepare, { endpoint, theme, fonts: FONTS });
       const page = await context.newPage();
@@ -55,12 +55,26 @@ try {
           if (told !== null) own.send(told);
         });
       });
-      await resize(page, { width: 1200, height: 800 });
+      if (on === "app") {
+        // As in the app for phones, where it fills the screen.
+        await page.route(/index-\w+\.js/, async (route: any) => {
+          const response = await route.fetch();
+          const [before, after] = ["usesCompactBottomSheet:t.isNative", "usesCompactBottomSheet:!0"];
+          const script = await response.text();
+          if (!script.includes(before)) throw new Error("The web app has changed");
+          await route.fulfill({ response, body: script.replace(before, after) });
+        });
+      }
+      await resize(page, on ? { width: 390, height: 844 } : { width: 1200, height: 800 });
       await page.goto(`http://${endpoint}/`);
-      await page.getByTestId("sidebar-pinned-section").waitFor();
-      await page.waitForTimeout(500);
+      await page.getByTestId(on ? "menu-button" : "sidebar-pinned-section").waitFor();
+      await page.waitForTimeout(on ? 1500 : 500);
       await page.keyboard.press("Control+k");
       await page.getByTestId("command-center-panel").waitFor();
+      if (on === "app") {
+        // The app turns the list and each row over. A browser leaves out the first.
+        await page.addStyleTag({ content: ":has(+ [data-testid=command-center-bar]) { transform: scaleY(-1) }" });
+      }
       if (tab) await page.getByTestId(`command-center-tab-${tab}`).click();
       if (typed) await page.keyboard.type(typed);
       await page.waitForTimeout(500);

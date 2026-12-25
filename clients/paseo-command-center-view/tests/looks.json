@@ -13,6 +13,16 @@
     { "name": "archived", "tab": "archived" },
     { "name": "loading", "tab": "archived", "isLanding": true },
     { "name": "themes", "typed": "change theme", "enter": true },
-    { "name": "nothing", "typed": "zzzz" }
+    { "name": "nothing", "typed": "zzzz" },
+    { "name": "browser-all", "on": "browser" },
+    { "name": "browser-archived", "on": "browser", "tab": "archived" },
+    { "name": "app-all", "on": "app" },
+    { "name": "app-found", "on": "app", "typed": "pin" },
+    { "name": "app-workspaces", "on": "app", "tab": "workspaces" },
+    { "name": "app-actions", "on": "app", "tab": "actions" },
+    { "name": "app-archived", "on": "app", "tab": "archived" },
+    { "name": "app-loading", "on": "app", "tab": "archived", "isLanding": true },
+    { "name": "app-themes", "on": "app", "typed": "change theme", "enter": true },
+    { "name": "app-nothing", "on": "app", "typed": "zzzz" }
   ]
 }
