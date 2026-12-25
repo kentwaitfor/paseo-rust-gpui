@@ -27,6 +27,8 @@ pub(crate) struct Painter<'a> {
     pub scrolls: &'a [f32],
     pub selected: Option<Range<Spot>>,
     pub marking: Marking,
+    /// What somebody looked for.
+    pub found: Option<Range<Spot>>,
     /// The link that the mouse is on.
     pub hovered: Option<usize>,
     pub figures: &'a [Figure],
@@ -45,6 +47,7 @@ impl Painter<'_> {
             let moved = Painter {
                 origin: self.origin - point(px(Page::scroll(self.scrolls, Some(at))), px(0.)),
                 selected: self.selected.clone(),
+                found: self.found.clone(),
                 ..*self
             };
             window.with_content_mask(Some(mask), |window| moved.part(Some(at), window, cx));
@@ -69,12 +72,17 @@ impl Painter<'_> {
                 self.frames(text, window);
             }
         });
-        if let Some(selected) = &self.selected {
-            window.paint_layer(|window| {
-                for text in texts.iter().filter(|text| !text.is_marker) {
-                    self.marks(text, selected, window);
-                }
-            });
+        for (marked, marking) in [
+            (&self.found, self.style.found),
+            (&self.selected, self.marking),
+        ] {
+            if let Some(marked) = marked {
+                window.paint_layer(|window| {
+                    for text in texts.iter().filter(|text| !text.is_marker) {
+                        self.marks(text, marked, marking.ground, window);
+                    }
+                });
+            }
         }
         window.paint_layer(|window| {
             for text in &texts {
@@ -111,11 +119,11 @@ impl Painter<'_> {
         });
     }
 
-    /// What is selected of a text.
-    fn marks(&self, text: &SetText, selected: &Range<Spot>, window: &mut Window) {
+    /// The ground of what is marked of a text.
+    fn marks(&self, text: &SetText, marked: &Range<Spot>, ground: Hsla, window: &mut Window) {
         let passage = &text.passage;
-        let range = passage.place_of(selected.start)..passage.place_of(selected.end);
-        let goes_on = selected.start < passage.end() && selected.end > passage.end();
+        let range = passage.place_of(marked.start)..passage.place_of(marked.end);
+        let goes_on = marked.start < passage.end() && marked.end > passage.end();
         if range.is_empty() && !goes_on {
             return;
         }
@@ -127,7 +135,7 @@ impl Painter<'_> {
                     width: end - start,
                     height: line.height,
                 };
-                self.fill(area, self.marking.ground, Corners::default(), window);
+                self.fill(area, ground, Corners::default(), window);
             }
         }
     }
@@ -347,10 +355,14 @@ impl Painter<'_> {
         let start = line.range.start.max(stretch.range.start) - stretch.range.start;
         let end = line.range.end.min(stretch.range.end) - stretch.range.start;
         let size = stretch.glyphs.font_size;
-        let marked = self.selected.as_ref().zip(self.marking.letters);
-        let marked = marked.filter(|_| !text.is_marker).map(|(selected, color)| {
-            let range = passage.place_of(selected.start)..passage.place_of(selected.end);
-            (range, color)
+        let marked = [
+            self.selected.as_ref().zip(self.marking.letters),
+            self.found.as_ref().zip(self.style.found.letters),
+        ];
+        let marked = marked.map(|marked| {
+            let (marked, color) = marked.filter(|_| !text.is_marker)?;
+            let range = passage.place_of(marked.start)..passage.place_of(marked.end);
+            Some((range, color))
         });
         for run in &stretch.glyphs.runs {
             let glyphs = run.glyphs.iter();
@@ -359,9 +371,10 @@ impl Painter<'_> {
                     break;
                 }
                 let at = stretch.range.start + glyph.index;
-                let color = match &marked {
-                    Some((range, color)) if range.contains(&at) => *color,
-                    _ => passage.look(at).color,
+                let mut marked = marked.iter().flatten();
+                let color = match marked.find(|(range, _)| range.contains(&at)) {
+                    Some((_, color)) => *color,
+                    None => passage.look(at).color,
                 };
                 let x = self.origin.x + px(line_x) + glyph.position.x;
                 let place = point(x, baseline + glyph.position.y);

@@ -4,33 +4,54 @@
 //! What the user wants of the daemon goes to a [`Daemon`]. The app has one with a connection.
 
 mod adding;
+mod answers;
+mod archiving;
 mod attach;
 mod attention;
+mod background_work;
 mod boxes;
 mod changing;
 mod closing;
+mod create;
 mod daemon;
 mod files;
+mod fork;
 mod last;
 pub mod names;
+mod new_agent;
+mod new_workspace;
+mod offers;
+mod profiles;
 mod provider_subagent;
+mod references;
 mod removing;
+mod rewind;
 mod screens;
+mod sending;
 mod subagents;
 mod terminal;
 mod terminals;
 mod waiting;
+mod web;
 mod workspace_archives;
+mod workspaces;
 
 pub use adding::{Added, AddsProjects, Matches};
+pub use background_work::BackgroundWork;
 pub use changing::ChangesWorkspaces;
 pub use daemon::{
     Answer, Daemon, Delivery, FromTerminal, Hear, History, Switched, Told, Waited, Withdrawn,
 };
 pub use last::last_host;
 pub use paseo_attachments::There;
-pub use paseo_composer::{Available, Setup};
+pub use paseo_attachments_view::Fetched;
+pub use paseo_chat::find::Page;
+pub use paseo_chat::outline::Prompts;
+pub use paseo_composer::{Available, SendBehavior, SendKey, Setup};
 pub use removing::{Removal, RemovesProjects};
 pub use screens::Screens;
-pub use terminals::{CloseTab, NewTerminal, init};
+pub use sending::Sending;
+pub use terminals::{CloseTab, Find, NewAgent, NewTerminal, NewWorkspace, ReopenTab, init};
+pub use web::Web;
 pub use workspace_archives::ArchivesWorkspaces;
+pub use workspaces::{Machine, Workspaces};

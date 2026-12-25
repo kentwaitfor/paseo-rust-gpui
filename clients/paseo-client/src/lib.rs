@@ -5,6 +5,7 @@
 //! and when, and says what to do about it.
 
 pub mod address;
+pub mod background_work;
 pub mod cache;
 pub mod chat;
 pub mod chats;

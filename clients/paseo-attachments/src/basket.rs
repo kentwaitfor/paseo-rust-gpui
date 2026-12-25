@@ -1,10 +1,13 @@
 //! What goes with a message that is not sent yet.
 
 use paseo_client::chat::Picture;
-use paseo_protocol::{AgentAttachment, UploadedFileAttachment, UploadedFileAttachmentRole};
+use paseo_client::references::{Found, Kind as Referred, Reference};
+use paseo_protocol::{
+    AgentAttachment, AgentAttachmentText, UploadedFileAttachment, UploadedFileAttachmentRole,
+};
 
 use crate::entry::{Entry, Glyph, Kind, Lead, Source, There};
-use crate::sent::other;
+use crate::sent::{change_request, other};
 
 /// Something that the user added to a message.
 #[derive(Debug, Clone, PartialEq)]
@@ -15,6 +18,18 @@ pub enum Item {
     File(UploadedFileAttachment),
     /// It came back with a message that waited. The daemon has it, too.
     Returned(AgentAttachment),
+    /// An issue or change request.
+    Reference(Found),
+    /// What was said in the chat that this one forks.
+    Chat(AgentAttachmentText),
+}
+
+/// Such as "issue #7".
+fn call(found: &Found) -> String {
+    match (found.kind, found.forge.as_deref()) {
+        (Referred::Issue, _) => format!("issue #{}", found.number),
+        (Referred::ChangeRequest, forge) => change_request(forge, found.number),
+    }
 }
 
 /// A file on its way to the daemon.
@@ -52,6 +67,20 @@ impl Item {
             Self::File(file) => format!("file:{}", file.id),
             // The daemon does not give all of them an ID.
             Self::Returned(_) => format!("restored:{at}"),
+            Self::Reference(found) => match found.kind {
+                Referred::Issue => format!("issue:{}", found.number),
+                Referred::ChangeRequest => format!("change_request:{}", found.number),
+            },
+            Self::Chat(_) => "chat_history".into(),
+        }
+    }
+
+    /// The issue or change request that it is.
+    pub fn reference(&self) -> Option<Reference> {
+        match self {
+            Self::Reference(found) => Some(found.reference()),
+            Self::Returned(attachment) => Reference::of(attachment),
+            Self::Picture(_) | Self::File(_) | Self::Chat(_) => None,
         }
     }
 
@@ -75,6 +104,20 @@ impl Item {
                 (entry, "Remove file attachment")
             }
             Self::Returned(attachment) => (other(attachment, at), "Remove attachment"),
+            Self::Reference(found) => {
+                let name = call(found);
+                return Entry {
+                    key: self.key(at),
+                    opens: true,
+                    open_label: format!("Open {name}"),
+                    remove_label: Some(format!("Remove {name}")),
+                    ..other(&found.clone().attachment(), at)
+                };
+            }
+            Self::Chat(chat) => {
+                let entry = other(&AgentAttachment::Text(Box::new(chat.clone())), at);
+                (entry, "Remove chat history attachment")
+            }
         };
         Entry {
             key: self.key(at),
@@ -115,15 +158,33 @@ impl Basket {
         !self.pending.is_empty()
     }
 
+    /// What was said in another chat stays behind all others.
     pub fn add(&mut self, items: impl IntoIterator<Item = Item>) {
         self.items.extend(items);
+        self.items.sort_by_key(|item| matches!(item, Item::Chat(_)));
     }
 
     /// Takes away the one with this key.
-    pub fn remove(&mut self, key: &str) {
+    pub fn remove(&mut self, key: &str) -> Option<Item> {
+        let at = self.find(key)?;
+        Some(self.items.remove(at))
+    }
+
+    fn find(&self, key: &str) -> Option<usize> {
         let mut all = self.items.iter().enumerate();
-        if let Some(at) = all.find_map(|(at, item)| (item.key(at) == key).then_some(at)) {
-            self.items.remove(at);
+        all.find_map(|(at, item)| (item.key(at) == key).then_some(at))
+    }
+
+    pub fn remove_reference(&mut self, reference: Reference) {
+        self.items
+            .retain(|item| item.reference() != Some(reference));
+    }
+
+    /// The web page of the one with this key.
+    pub fn address(&self, key: &str) -> Option<&str> {
+        match self.items.get(self.find(key)?)? {
+            Item::Reference(found) => Some(&found.url),
+            _ => None,
         }
     }
 
@@ -170,6 +231,8 @@ pub fn split(items: Vec<Item>) -> (Vec<Picture>, Vec<AgentAttachment>) {
             Item::Picture(picture) => pictures.push(picture),
             Item::File(file) => others.push(AgentAttachment::UploadedFile(Box::new(file))),
             Item::Returned(attachment) => others.push(attachment),
+            Item::Reference(found) => others.push(found.attachment()),
+            Item::Chat(chat) => others.push(AgentAttachment::Text(Box::new(chat))),
         }
     }
     (pictures, others)
@@ -236,6 +299,25 @@ mod tests {
     }
 
     #[test]
+    fn what_was_said_in_another_chat_comes_last() {
+        let chat = json!({
+            "type": "text", "mimeType": "text/plain", "text": "hi", "title": "Fix it",
+            "contextKind": "chat_history",
+        });
+        let mut basket = Basket::new(vec![Item::Chat(serde_json::from_value(chat).unwrap())]);
+        basket.add([file("a.csv")]);
+        let entry = basket.entries().remove(1);
+        assert_eq!(
+            (&*entry.title, &*entry.label),
+            ("Fix it", "Previous conversation")
+        );
+        let label = entry.remove_label.as_deref();
+        assert_eq!(label, Some("Remove chat history attachment"));
+        basket.remove(&entry.key);
+        assert_eq!(titles(&basket), ["a.csv"]);
+    }
+
+    #[test]
     fn each_can_be_removed_by_its_key() {
         let text = json!({ "type": "text", "mimeType": "text/plain", "text": "hi" });
         let items = [
@@ -277,5 +359,27 @@ mod tests {
         // The daemon has it, so it does not go there again.
         let (pictures, others) = split(basket.replace(vec![]));
         assert_eq!((pictures.len(), others.len()), (0, 1));
+    }
+
+    #[test]
+    fn an_issue_goes_as_an_attachment_and_leads_to_its_page() {
+        let found = json!({
+            "kind": "issue", "number": 7, "title": "Fix it", "body": "Now",
+            "url": "https://github.com/a/b/issues/7",
+        });
+        let found: Found = serde_json::from_value(found).unwrap();
+        let reference = found.reference();
+        let mut basket = Basket::new(vec![Item::Reference(found)]);
+        let entry = basket.entries().remove(0);
+        assert_eq!((&*entry.title, &*entry.label), ("Fix it", "Issue #7"));
+        assert_eq!(entry.open_label, "Open issue #7");
+        assert_eq!(entry.remove_label.as_deref(), Some("Remove issue #7"));
+        let address = basket.address(&entry.key);
+        assert_eq!(address, Some("https://github.com/a/b/issues/7"));
+        let mut without = basket.clone();
+        without.remove_reference(reference);
+        assert!(!without.has_items());
+        let (_, others) = split(basket.replace(vec![]));
+        assert!(matches!(&others[..], [AgentAttachment::ForgeIssue(one)] if one.number == 7));
     }
 }
