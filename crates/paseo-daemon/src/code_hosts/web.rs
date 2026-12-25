@@ -47,7 +47,7 @@ impl CodeHosts {
         let web = server.map(|server| Web {
             host: match HostKind::of(&server.host) {
                 Some(HostKind::GitHub) => "github.com".into(),
-                None => server.host,
+                Some(HostKind::GitLab) | None => server.host,
             },
             origin: locked(&self.origins)
                 .get(&question.remote)

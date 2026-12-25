@@ -1038,6 +1038,20 @@ impl Shell {
     }
 }
 
+/// The header that the main area of this window has room for.
+pub fn header_in(window: &Window, cx: &App) -> Header {
+    match window.root::<Shell>().flatten() {
+        Some(shell) => {
+            arrange(&viewport(window), &shell.read(cx).intent)
+                .center
+                .header
+        }
+        // A screen that stands alone, as in a test of only this screen.
+        None if viewport(window).is_compact() => Header::Compact,
+        None => Header::Full,
+    }
+}
+
 /// GPUI lets a fast finger scroll on after it lifted, and until that is over it takes the next tap
 /// for a stop. There is nothing left to scroll after a swipe, so a finger beside the window stops
 /// it.
