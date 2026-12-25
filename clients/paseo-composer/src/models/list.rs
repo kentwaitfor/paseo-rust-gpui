@@ -3,9 +3,10 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use paseo_search::score;
+use paseo_text_match::{Leniency, Search, Text};
 
 use super::provider::{Fold, Models, Offer, Parts, Provider, Row};
+use crate::profiles::Profile;
 
 /// How high it is with several providers, and at most.
 const HIGHEST: u16 = 392;
@@ -22,6 +23,14 @@ pub enum Focus {
     List,
 }
 
+/// What can be open beside the rail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    Profiles,
+    /// The models of a provider.
+    Provider(String),
+}
+
 /// What Return acts on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Active {
@@ -31,14 +40,16 @@ pub enum Active {
     },
     /// The fold of a provider.
     Fold(String),
+    /// By its ID.
+    Profile(String),
+    CreateProfile,
 }
 
 /// What the user did in the list since it opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct State {
     search: String,
-    /// The provider whose models are to see.
-    open: String,
+    open: Place,
     focus: Focus,
     /// Where the user went. Until then it is the chosen model.
     active: Option<Active>,
@@ -59,6 +70,9 @@ pub enum Item {
         count: usize,
         is_open: bool,
     },
+    Profile(Profile),
+    /// Only if there are no profiles.
+    CreateProfile,
 }
 
 impl Item {
@@ -69,6 +83,24 @@ impl Item {
                 model: row.model.clone(),
             },
             Self::Fold { provider, .. } => Active::Fold(provider.clone()),
+            Self::Profile(profile) => Active::Profile(profile.id.clone()),
+            Self::CreateProfile => Active::CreateProfile,
+        }
+    }
+}
+
+/// A line in the rail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    Profiles,
+    Provider(Railed),
+}
+
+impl Entry {
+    pub fn place(&self) -> Place {
+        match self {
+            Self::Profiles => Place::Profiles,
+            Self::Provider(railed) => Place::Provider(railed.id.clone()),
         }
     }
 }
@@ -83,27 +115,86 @@ pub struct Railed {
     pub begins_failed: bool,
 }
 
-/// What is beside the rail.
+/// What is beside the rail. Without a rail, the profiles are above all that there is to see of the
+/// only provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pane {
-    /// The models of one provider, with its name.
+    /// Those of one provider, with its name.
     Models(String, Vec<Item>),
-    Loading(String),
+    Loading {
+        label: String,
+        profiles: Vec<Item>,
+    },
     Failed {
         label: String,
         provider: String,
         why: String,
+        profiles: Vec<Item>,
     },
+    Profiles(Vec<Item>),
+    /// The profiles are before the models.
     Found(Vec<Item>),
     /// With what was searched for.
     NothingFound(String),
 }
 
+/// What is above some of the items if there are both profiles and models.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Heading {
+    Profiles,
+    /// With the name of the provider if they are all from that one.
+    Models(Option<String>),
+}
+
 impl Pane {
     pub fn items(&self) -> &[Item] {
         match self {
-            Self::Models(_, items) | Self::Found(items) => items,
-            Self::Loading(_) | Self::Failed { .. } | Self::NothingFound(_) => &[],
+            Self::Models(_, items)
+            | Self::Loading {
+                profiles: items, ..
+            }
+            | Self::Failed {
+                profiles: items, ..
+            }
+            | Self::Profiles(items)
+            | Self::Found(items) => items,
+            Self::NothingFound(_) => &[],
+        }
+    }
+
+    const fn provider(&self) -> Option<&String> {
+        match self {
+            Self::Models(label, _) | Self::Loading { label, .. } | Self::Failed { label, .. } => {
+                Some(label)
+            }
+            Self::Profiles(_) | Self::Found(_) | Self::NothingFound(_) => None,
+        }
+    }
+
+    /// Each with the place of the item that it is above. That is one more than there are if it is
+    /// above none.
+    pub fn headings(&self) -> Vec<(usize, Heading)> {
+        let items = self.items();
+        let profiles = items
+            .iter()
+            .take_while(|item| matches!(item, Item::Profile(_)));
+        let profiles = profiles.count();
+        if profiles == 0 || matches!(self, Self::Profiles(_)) {
+            return Vec::new();
+        }
+        let label = self.provider().cloned();
+        let has_models = label.is_some() || items.len() > profiles;
+        let models = has_models.then_some((profiles, Heading::Models(label)));
+        let first = (0, Heading::Profiles);
+        [first].into_iter().chain(models).collect()
+    }
+
+    /// What the pane says above everything. Headings take the place of it.
+    pub fn title(&self) -> Option<&str> {
+        match self {
+            Self::Profiles(_) => Some("Profiles"),
+            _ if !self.headings().is_empty() => None,
+            _ => self.provider().map(|label| &**label),
         }
     }
 }
@@ -112,8 +203,8 @@ impl Pane {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct List {
     /// Empty if there is only one provider.
-    pub rail: Vec<Railed>,
-    /// The place in the rail of the one whose models are to see.
+    pub rail: Vec<Entry>,
+    /// The place in the rail of what is to see.
     pub open: usize,
     pub focus: Focus,
     pub pane: Pane,
@@ -140,6 +231,24 @@ pub enum Outcome {
         provider: String,
         model: String,
     },
+    /// The profile with this ID.
+    Applied(String),
+    CreateProfile,
+}
+
+impl Item {
+    /// What comes of it if the user takes it. `None` for a fold.
+    pub(super) fn outcome(&self) -> Option<Outcome> {
+        Some(match self {
+            Self::Model { row, .. } => Outcome::Chosen {
+                provider: row.provider.clone(),
+                model: row.model.clone(),
+            },
+            Self::Fold { .. } => return None,
+            Self::Profile(profile) => Outcome::Applied(profile.id.clone()),
+            Self::CreateProfile => Outcome::CreateProfile,
+        })
+    }
 }
 
 impl Offer {
@@ -155,7 +264,14 @@ impl Offer {
         let rows = self.providers.first().map_or(0, |provider| {
             provider.rows().len() + usize::from(provider.parts().folded.is_some())
         });
-        let rows = u16::try_from(rows).unwrap_or(u16::MAX);
+        let profiles = match self.profiles.as_ref().map(Vec::len) {
+            None => 0,
+            // The user can create one.
+            Some(0) => 1,
+            // With their heading and that of the provider.
+            Some(count) => count + 2,
+        };
+        let rows = u16::try_from(rows + profiles).unwrap_or(u16::MAX);
         let height = AROUND.saturating_add(rows.saturating_mul(ROW));
         height.clamp(LOWEST, HIGHEST)
     }
@@ -176,11 +292,40 @@ impl Offer {
         chosen.or_else(ready).or(self.providers.first())
     }
 
-    fn rail(&self) -> Vec<Railed> {
-        match self.has_rail() {
-            true => self.ordered(),
-            false => Vec::new(),
+    /// The same, unless the profiles are to see.
+    fn place(&self) -> Place {
+        let is_known = self.find(&self.provider).is_some();
+        if !is_known && self.has_rail() && self.has_profiles() {
+            return Place::Profiles;
         }
+        let provider = self.opens_at().map(|provider| provider.id.clone());
+        provider.map_or(Place::Profiles, Place::Provider)
+    }
+
+    pub fn has_profiles(&self) -> bool {
+        self.profiles
+            .as_ref()
+            .is_some_and(|profiles| !profiles.is_empty())
+    }
+
+    /// The profiles, or a way to the first one.
+    pub fn profile_items(&self) -> Vec<Item> {
+        match self.profiles.as_deref() {
+            None => Vec::new(),
+            Some([]) if self.can_edit_profiles => vec![Item::CreateProfile],
+            Some(profiles) => profiles.iter().cloned().map(Item::Profile).collect(),
+        }
+    }
+
+    fn rail(&self) -> Vec<Entry> {
+        if !self.has_rail() {
+            return Vec::new();
+        }
+        let has_items = self.has_profiles() || self.can_edit_profiles;
+        let profiles = self.profiles.as_ref().filter(|_| has_items);
+        let profiles = profiles.map(|_| Entry::Profiles);
+        let providers = self.ordered().into_iter().map(Entry::Provider);
+        profiles.into_iter().chain(providers).collect()
     }
 
     /// All providers, and last those that failed.
@@ -204,10 +349,9 @@ impl Offer {
 
 impl State {
     pub fn new(offer: &Offer) -> Self {
-        let open = offer.opens_at();
         Self {
             search: String::new(),
-            open: open.map(|provider| provider.id.clone()).unwrap_or_default(),
+            open: offer.place(),
             focus: Focus::default(),
             active: None,
             folds: BTreeMap::new(),
@@ -219,9 +363,9 @@ impl State {
         self.active = None;
     }
 
-    /// Goes to the models of a provider in the rail.
-    pub fn open(&mut self, provider: &str) {
-        provider.clone_into(&mut self.open);
+    /// Goes to something in the rail.
+    pub fn open(&mut self, place: Place) {
+        self.open = place;
         self.active = None;
         self.focus = Focus::List;
     }
@@ -235,14 +379,19 @@ impl State {
 
     pub fn list(&self, offer: &Offer) -> List {
         let rail = offer.rail();
-        let open = rail.iter().position(|railed| railed.id == self.open);
+        let open = rail.iter().position(|entry| entry.place() == self.open);
         let open = open.unwrap_or(0);
         let search = self.search.trim();
         let pane = if search.is_empty() {
-            let shown = rail.get(open).and_then(|railed| offer.find(&railed.id));
-            match shown.or(offer.providers.first()) {
+            let shown = match rail.get(open) {
+                Some(Entry::Profiles) => None,
+                Some(Entry::Provider(railed)) => offer.find(&railed.id),
+                None => offer.providers.first(),
+            };
+            match shown {
+                Some(provider) if rail.is_empty() => alone(offer, provider, &self.folds),
                 Some(provider) => models(offer, provider, &self.folds),
-                None => Pane::Models(String::new(), Vec::new()),
+                None => Pane::Profiles(offer.profile_items()),
             }
         } else {
             find(offer, search)
@@ -286,7 +435,7 @@ impl State {
         match (key, list.focus) {
             (Move::Up | Move::Down, Focus::Rail) => {
                 let to = step(list.open, list.rail.len(), key);
-                self.open.clone_from(&list.rail[to].id);
+                self.open = list.rail[to].place();
                 self.active = None;
             }
             (Move::Up | Move::Down, Focus::List) => {
@@ -308,15 +457,10 @@ impl State {
                 self.active = None;
             }
             (Move::Return, Focus::List) => match list.active.map(|at| &items[at]) {
-                Some(Item::Model { row, .. }) => {
-                    return Outcome::Chosen {
-                        provider: row.provider.clone(),
-                        model: row.model.clone(),
-                    };
-                }
                 Some(Item::Fold {
                     provider, is_open, ..
                 }) => self.toggle(provider, *is_open),
+                Some(item) => return item.outcome().unwrap_or(Outcome::NotHeard),
                 None => return Outcome::NotHeard,
             },
             (Move::Left | Move::Right, _) => return Outcome::NotHeard,
@@ -329,12 +473,18 @@ impl State {
 pub(super) fn models(offer: &Offer, provider: &Provider, folds: &BTreeMap<String, bool>) -> Pane {
     let label = provider.label.clone();
     match &provider.models {
-        Models::Loading => return Pane::Loading(label),
+        Models::Loading => {
+            return Pane::Loading {
+                label,
+                profiles: Vec::new(),
+            };
+        }
         Models::Failed(why) => {
             return Pane::Failed {
                 label,
                 provider: provider.id.clone(),
                 why: why.clone(),
+                profiles: Vec::new(),
             };
         }
         Models::Ready(_) => {}
@@ -363,10 +513,29 @@ pub(super) fn models(offer: &Offer, provider: &Provider, folds: &BTreeMap<String
     Pane::Models(label, items)
 }
 
+/// The same with the profiles, because there is no rail to have them.
+fn alone(offer: &Offer, provider: &Provider, folds: &BTreeMap<String, bool>) -> Pane {
+    let mut pane = models(offer, provider, folds);
+    let profiles = offer.profile_items();
+    match &mut pane {
+        Pane::Models(_, items) if offer.has_profiles() => {
+            items.splice(0..0, profiles);
+        }
+        Pane::Models(_, items) => items.extend(profiles),
+        Pane::Loading { profiles: all, .. } | Pane::Failed { profiles: all, .. }
+            if offer.has_profiles() =>
+        {
+            *all = profiles;
+        }
+        _ => {}
+    }
+    pane
+}
+
 pub(super) fn place_of_chosen(offer: &Offer, items: &[Item]) -> Option<usize> {
     items.iter().position(|item| match item {
         Item::Model { row, .. } => offer.is_chosen(row),
-        Item::Fold { .. } => false,
+        Item::Fold { .. } | Item::Profile(_) | Item::CreateProfile => false,
     })
 }
 
@@ -384,8 +553,27 @@ fn by_name(one: &str, other: &str) -> Ordering {
     plain.then_with(|| other.cmp(one))
 }
 
+fn find_profiles(offer: &Offer, search: &str) -> Vec<Item> {
+    let wanted = Search::new(search);
+    let profiles = offer.profiles.iter().flatten();
+    let found = profiles.filter_map(|profile| {
+        let texts = [Text::new(&profile.name), Text::new(&profile.summary)];
+        Some((wanted.score(&texts, Leniency::SCATTERED)?, profile))
+    });
+    let mut found: Vec<_> = found.collect();
+    found.sort_by(|(score, profile), (other_score, other)| {
+        let fits = score.cmp(other_score);
+        fits.then_with(|| by_name(&profile.name, &other.name))
+    });
+    let items = found.into_iter();
+    items
+        .map(|(_, profile)| Item::Profile(profile.clone()))
+        .collect()
+}
+
 /// What fits best comes first, wherever it is. Of those that fit alike, the folded ones are last.
 pub(super) fn find(offer: &Offer, search: &str) -> Pane {
+    let wanted = Search::new(search);
     let mut found = Vec::new();
     for provider in &offer.providers {
         let Parts { first, folded } = provider.parts();
@@ -395,10 +583,12 @@ pub(super) fn find(offer: &Offer, search: &str) -> Pane {
         found.extend(first.chain(folded).filter_map(|(row, fold)| {
             let texts = [&*row.label, &*row.model, &*row.provider_label];
             let texts = texts.into_iter().chain(row.description.as_deref());
-            Some((score(search, texts)?, row, fold))
+            let texts: Vec<_> = texts.map(Text::new).collect();
+            Some((wanted.score(&texts, Leniency::SCATTERED)?, row, fold))
         }));
     }
-    if found.is_empty() {
+    let mut items = find_profiles(offer, search);
+    if found.is_empty() && items.is_empty() {
         return Pane::NothingFound(search.into());
     }
     found.sort_by(|(score, row, fold), (other_score, other, other_fold)| {
@@ -407,9 +597,9 @@ pub(super) fn find(offer: &Offer, search: &str) -> Pane {
         let named = || by_name(&row.label, &other.label);
         fits.then(shows).then_with(named)
     });
-    let items = found.into_iter().map(|(_, row, fold)| Item::Model {
+    items.extend(found.into_iter().map(|(_, row, fold)| Item::Model {
         row: row.clone(),
         fold,
-    });
-    Pane::Found(items.collect())
+    }));
+    Pane::Found(items)
 }

@@ -31,6 +31,7 @@ pub(crate) fn wide(
     list: Option<AnyView>,
     has_usage: bool,
     toggle: Press,
+    new: Press,
     settings: Press,
     cx: &App,
 ) -> Div {
@@ -48,7 +49,7 @@ pub(crate) fn wide(
         .when(layout.spine.is_none(), |sidebar| {
             sidebar.border_r_1().border_color(theme.colors.border)
         })
-        .child(top_line(layout, toggle, theme))
+        .child(top_line(layout, toggle, new, theme))
         .child(
             div()
                 .relative()
@@ -75,6 +76,7 @@ pub(crate) fn compact(
     list: Option<AnyView>,
     above: f32,
     top: impl FnOnce() -> Div,
+    new: Press,
     settings: Press,
     cx: &App,
 ) -> Div {
@@ -97,7 +99,7 @@ pub(crate) fn compact(
         .child(div().size_full().overflow_hidden().child(content))
         .child(toast::over_list(FLOATING_BUTTONS + insets.bottom, cx))
         // The list fades below its buttons, and so does a message over the end of the list.
-        .child(floating_bar(insets.bottom, settings, theme))
+        .child(floating_bar(insets.bottom, new, settings, theme))
 }
 
 /// What a phone has over the list of workspaces. It scrolls away with it.
@@ -189,7 +191,7 @@ const fn menu_label(open: bool) -> &'static str {
     if open { "Close menu" } else { "Open menu" }
 }
 
-fn top_line(layout: &Layout, press: Press, theme: &Theme) -> Div {
+fn top_line(layout: &Layout, press: Press, new: Press, theme: &Theme) -> Div {
     let sizing = layout.sizing;
     let action = |(name, label): (Name, _), icon, key| {
         let color = theme.colors.foreground_muted;
@@ -219,11 +221,14 @@ fn top_line(layout: &Layout, press: Press, theme: &Theme) -> Div {
                 .items_center()
                 .gap(px(2.))
                 .child(action((names::SIDEBAR_SEARCH, "Search"), Icon::Search, "K"))
-                .child(action(
-                    (names::SIDEBAR_NEW_WORKSPACE, "New workspace"),
-                    Icon::Plus,
-                    "N",
-                )),
+                .child(
+                    action(
+                        (names::SIDEBAR_NEW_WORKSPACE, "New workspace"),
+                        Icon::Plus,
+                        "N",
+                    )
+                    .on_click(new),
+                ),
         )
 }
 
@@ -428,7 +433,7 @@ fn logo_line(
 }
 
 /// Lies over the end of the list, which fades below it.
-fn floating_bar(inset: f32, settings: Press, theme: &Theme) -> Stateful<Div> {
+fn floating_bar(inset: f32, new: Press, settings: Press, theme: &Theme) -> Stateful<Div> {
     let button = |named, icon| floating_button(named, icon, theme);
     let bright = theme.colors.accent_bright;
     let new_workspace = div()
@@ -448,7 +453,8 @@ fn floating_bar(inset: f32, settings: Press, theme: &Theme) -> Stateful<Div> {
                 .text_color(theme.colors.accent_foreground),
         );
     let ring = Ring::Around(radius::FULL);
-    let new_workspace = Control::new(names::SIDEBAR_NEW_WORKSPACE, new_workspace, ring);
+    let new_workspace =
+        Control::new(names::SIDEBAR_NEW_WORKSPACE, new_workspace, ring).on_click(new);
     div()
         .named(names::SIDEBAR_FLOATING_BAR)
         .absolute()

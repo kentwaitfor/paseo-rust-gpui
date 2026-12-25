@@ -387,7 +387,7 @@ impl Screens {
 
     fn show_offer(&self, number: u64, text: String, cx: &mut Context<Self>) -> Offer {
         let screens = cx.weak_entity();
-        let undo = Button::new(names::UNDO_ARCHIVE, "Undo", move |_, _, cx| {
+        let undo = Button::new(names::UNDO_WORKSPACE_ARCHIVE, "Undo", move |_, _, cx| {
             // Without the screens nobody shows what comes back.
             let _ = screens.update(cx, |screens, cx| screens.undo_archive(number, cx));
         });

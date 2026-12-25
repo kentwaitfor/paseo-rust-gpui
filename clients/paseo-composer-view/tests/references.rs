@@ -133,7 +133,7 @@ fn what_is_picked_goes_with_the_message_and_away_again() {
     assert_eq!(person.says(&option(0)), "#17 Fix focus outline");
     person.driver.press("enter");
     let first = both("github").remove(0);
-    assert_eq!(person.heard(), [ReferenceEvent::Add(first)]);
+    assert_eq!(person.heard(), [ReferenceEvent::Add(Box::new(first))]);
     person.tell(|references, cx| references.changed("", [ISSUE], cx));
     // What was found is still new.
     person.open();
@@ -170,7 +170,7 @@ fn a_link_brings_what_it_points_at() {
     let mut person = Person::new(None);
     let text = "See https://github.com/acme/paseo/pull/42.";
     person.tell(|references, cx| references.changed(text, [], cx));
-    assert!(person.heard().is_empty());
+    assert_eq!(person.heard(), [ReferenceEvent::Linked], "no search yet");
     person.driver.wait(Duration::from_millis(300));
     assert_eq!(person.heard(), [search("42")]);
     person.tell(|references, cx| references.answered("42", Some(both("github")), cx));

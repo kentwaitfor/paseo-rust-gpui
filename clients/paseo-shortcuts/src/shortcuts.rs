@@ -295,6 +295,25 @@ impl Shortcuts {
             .collect()
     }
 
+    /// What else the keys of a shortcut do, by what people read. Another shortcut for the same action is in
+    /// nobody's way.
+    pub fn others(&self, id: Id, conflicts: &[Conflict]) -> Vec<&'static str> {
+        let own = self.get(id).action;
+        let mut others = Vec::new();
+        for conflict in conflicts {
+            let other = match (conflict.one == id, conflict.other == id) {
+                (true, _) => conflict.other,
+                (_, true) => conflict.one,
+                _ => continue,
+            };
+            let action = self.get(other).action;
+            if action != own && !others.contains(&action.label()) {
+                others.push(action.label());
+            }
+        }
+        others
+    }
+
     /// What would be in the way if the person chose these keys. `None` if they would never do anything.
     pub fn conflicts_with(&self, id: Id, keys: &Keys, platform: Platform) -> Option<Vec<Conflict>> {
         let mut shortcut = self.get(id).clone();

@@ -10,8 +10,10 @@ pub mod adding;
 mod archiving;
 mod arrangement;
 mod change;
+mod closed;
 mod closing;
 mod collation;
+mod draft_setup;
 mod elsewhere;
 mod filter;
 pub mod importing;
@@ -20,6 +22,7 @@ mod labels;
 mod layouts;
 mod list;
 mod managing;
+pub mod new_workspace;
 mod project;
 mod removing;
 mod renaming;
@@ -34,14 +37,16 @@ mod testing;
 mod workspace;
 
 pub use actions::{Abilities, Action};
-pub use activity::{Activities, Activity};
+pub use activity::{Activities, Activity, archives_with_tab};
 pub use archiving::{
     ToArchive, deeper_first, describe_loss, question_before_archiving,
     question_before_archiving_some,
 };
 pub use arrangement::{Arrange, Arrangement, Fold, Grouping, Order, Sort};
 pub use change::{ChangeRequest, ChangeState, CheckKind, Checks};
-pub use closing::{Closing, Loss, Question, can_close};
+pub use closed::{ClosedTab, ClosedTabs};
+pub use closing::{Closing, Loss, Question};
+pub use draft_setup::DraftSetup;
 pub use elsewhere::Elsewhere;
 pub use filter::{Filter, Labelled};
 pub use key::{HostId, ProjectHome, ProjectKey, WorkspaceKey};

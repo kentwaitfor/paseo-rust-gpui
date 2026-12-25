@@ -49,6 +49,8 @@ pub enum Source {
     Here(Picture),
     /// The daemon has it.
     Daemon(There),
+    /// Its address, which starts with `http:` or `https:`.
+    Web(String),
 }
 
 /// A file on the daemon's machine.

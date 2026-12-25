@@ -5,10 +5,10 @@ use gpui::{AnyElement, App, Div, SharedString, Window, div};
 use paseo_client::chat::{Task, TaskList, TaskNews, TaskStatus};
 use paseo_ui::font;
 use paseo_ui::icon::Icon;
-use paseo_ui::layout::Sizing;
-use paseo_ui::theme::{ActiveTheme, icon};
+use paseo_ui::task::Stage;
+use paseo_ui::theme::ActiveTheme;
 
-use crate::badge::{Act, Badge, Shape, one_line};
+use crate::badge::{Act, Badge, Shape};
 use crate::names;
 
 pub(crate) fn tasks(
@@ -58,38 +58,14 @@ fn all(tasks: &[Task], window: &Window, cx: &App) -> Div {
     if tasks.is_empty() {
         return list.child("No tasks yet.");
     }
-    list.children(tasks.iter().map(|task| row(task, cx)))
+    list.children(tasks.iter().map(|task| row(task, window, cx)))
 }
 
-fn row(task: &Task, cx: &App) -> Div {
-    let colors = &cx.theme().colors;
-    let is_done = task.completed || task.status == Some(TaskStatus::Completed);
-    let is_running = !is_done && task.status == Some(TaskStatus::InProgress);
-    let doing = task.active_form.as_ref();
-    let doing = doing.filter(|text| is_running && !text.is_empty());
-    let (icon, color) = if is_done {
-        (Icon::CircleCheck, colors.foreground_extra_muted)
-    } else if is_running {
-        (Icon::CircleDot, colors.signals.status_dot_running)
-    } else {
-        (Icon::Circle, colors.foreground_extra_muted)
+fn row(task: &Task, window: &Window, cx: &App) -> Div {
+    let stage = match task.status() {
+        TaskStatus::Pending => Stage::Waiting,
+        TaskStatus::InProgress => Stage::Running,
+        TaskStatus::Completed => Stage::Done,
     };
-    let text = div()
-        .flex_auto()
-        .min_w_0()
-        .truncate()
-        .child(one_line(doing.unwrap_or(&task.text)));
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(icon.draw(icon::MD, Sizing::Pointer).text_color(color))
-        .child(if is_done {
-            text.text_color(colors.foreground_extra_muted)
-                .line_through()
-        } else if is_running {
-            text.text_color(colors.foreground)
-        } else {
-            text
-        })
+    paseo_ui::task::task(task.label(), stage, window, cx)
 }

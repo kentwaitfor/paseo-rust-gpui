@@ -179,12 +179,12 @@ impl Screens {
     }
 
     /// Opens the agent that was waited for, once the daemon told of its workspace.
-    pub(crate) fn follow_arrival(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn follow_arrival(&mut self, cx: &mut Context<Self>) {
         let workspaces = &self.told.directory.workspaces;
         let is_there = |(key, _): &mut (WorkspaceKey, String)| workspaces.get(&key.id).is_some();
         if let Some((key, agent)) = self.sessions.arriving.take_if(is_there) {
             if self.selected.as_ref() != Some(&key) {
-                self.go_to(key.clone(), window, cx);
+                self.go_to(key.clone(), cx);
             }
             if let Some(tabs) = self.tabs.get_mut(&key) {
                 tabs.go_to(Subject::Agent(agent));
