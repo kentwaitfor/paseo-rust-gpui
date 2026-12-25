@@ -34,6 +34,8 @@ pub enum Failure {
     NoRepositoryToCheckOut,
     #[error("Pull request not found")]
     NoPullRequest,
+    #[error("GitHub repository is missing owner identity: {0}")]
+    NoOwner(String),
     #[error("Unable to verify GitHub Enterprise host {0}")]
     HostUnclear(String),
     /// The regular looks leave the rest of what GitHub allows to the user.

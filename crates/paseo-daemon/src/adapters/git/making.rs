@@ -15,7 +15,7 @@ use super::branches::{NotDone, check_name};
 use super::command::{Call, Failure, run};
 use super::notes::{Noted, kept_base, noted};
 use super::removing;
-use super::worktrees::{Place, is_within, real, worktrees};
+use super::worktrees::{Place, is_below, is_placed, real, worktrees};
 use super::{Places, git, read_refs};
 use crate::adapters::files;
 
@@ -233,9 +233,15 @@ pub async fn made_worktrees(folder: &str, all: &Path) -> Result<Vec<Place>, NotM
     Ok(found)
 }
 
-/// Whether Paseo made the worktree around a folder. `all` has its worktrees.
+/// Whether Paseo treats the worktree around a folder as its own. `all` has its worktrees. As in Paseo, that says
+/// nothing about who made it: the place alone is enough, and so is a note.
 pub fn is_made(folder: &str, all: &Path) -> bool {
-    is_within(folder, all) || noted(folder).is_ok_and(|noted| noted.is_some())
+    let is_noted = || match noted(folder) {
+        // The folder of all worktrees can be in a worktree itself, which has nothing to do with those.
+        Ok(Some(noted)) => !(is_below(folder, all) && noted.is_around(all)),
+        _ => false,
+    };
+    is_placed(folder, all) || is_noted()
 }
 
 /// The checkout from which Git can delete the worktree at `root`. `None` if Git cannot read that folder.
@@ -568,7 +574,13 @@ mod tests {
             name: Option<&str>,
             wanted: Wanted,
         ) -> Result<Made, NotMade> {
-            make(&self.path(source), name, wanted, &self.base.join("all")).await
+            make(
+                &self.path(source),
+                name,
+                wanted,
+                &self.base.join("worktrees"),
+            )
+            .await
         }
 
         async fn made(&self, source: &str, name: Option<&str>, wanted: Wanted) -> Made {
@@ -612,7 +624,7 @@ mod tests {
         assert_eq!(second.repository, test.path("repo"));
         assert_eq!(second.root, format!("{}-1", made.root));
         assert_eq!(read_note(&second)["version"], 1);
-        let all = test.base.join("all");
+        let all = test.base.join("worktrees");
         let found = made_worktrees(&test.path("repo"), &all).await.unwrap();
         let found: Vec<_> = found.into_iter().map(|one| one.worktree.path).collect();
         assert_eq!(found, [&*made.root, &*second.root]);
@@ -711,7 +723,7 @@ mod tests {
         assert!(error.starts_with("Selected project directory is missing from the worktree: "));
         let left = worktrees(&test.path("repo")).await.unwrap();
         assert_eq!(left.len(), 1);
-        let folder = folder_of(&test.path("repo"), &test.base.join("all"));
+        let folder = folder_of(&test.path("repo"), &test.base.join("worktrees"));
         assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0);
     }
 
@@ -732,7 +744,7 @@ mod tests {
     #[tokio::test]
     async fn a_worktree_is_compared_with_the_base_it_has_now() {
         let test = Test::new().await;
-        let (repo, all) = (test.path("repo"), test.base.join("all"));
+        let (repo, all) = (test.path("repo"), test.base.join("worktrees"));
         commands(&repo, &["branch side", "commit -q --allow-empty -m two"]).await;
         let made = test.made("repo", Some("new"), new(None, None)).await;
         let state = async || report(&made.root, &all).await.unwrap().unwrap();
@@ -760,9 +772,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_worktree_is_ours_by_its_place_or_its_note() {
+        let test = Test::new().await;
+        let all = test.base.join("worktrees");
+        let made = test.made("repo", Some("new"), new(None, None)).await;
+        let other = test.base.join("other");
+        assert!(is_made(&made.root, &other));
+
+        let by_hand = |folder: &Path| folder.to_string_lossy().into_owned();
+        let near = by_hand(&Path::new(&made.root).with_file_name("by-hand"));
+        let far = by_hand(&test.base.join("far"));
+        for folder in [&near, &far] {
+            let add = ["worktree", "add", "-q", "--detach", folder];
+            run(&made.root, &add).await.unwrap();
+        }
+        assert!(is_made(&near, &all));
+        assert!(!is_made(&far, &all));
+        // Paseo doesn't look at the place if the folder has another name.
+        std::fs::rename(&all, &other).unwrap();
+        let moved = by_hand(&other.join(Path::new(&near).strip_prefix(&all).unwrap()));
+        assert!(!is_made(&moved, &other));
+        std::fs::rename(&other, &all).unwrap();
+
+        // A worktree around the folder of all worktrees says nothing about those.
+        let inner = Path::new(&made.root).join("home/worktrees");
+        std::fs::create_dir_all(inner.join("repo/name")).unwrap();
+        assert!(!is_made(&by_hand(&inner.join("repo")), &inner));
+        assert!(is_made(&by_hand(&inner.join("repo/name")), &inner));
+    }
+
+    #[tokio::test]
     async fn a_damaged_note_is_an_error_only_where_paseo_keeps_worktrees() {
         let test = Test::new().await;
-        let all = test.base.join("all");
+        let all = test.base.join("worktrees");
         let made = test.made("repo", Some("new"), new(None, None)).await;
         rename(&made.root, &NewName::new("other").unwrap())
             .await
