@@ -162,6 +162,8 @@ mod web;
 mod workspace_archives;
 #[path = "screens/writing.rs"]
 mod writing;
+#[path = "screens/setups.rs"]
+mod setups;
 
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -182,6 +184,7 @@ struct Asked {
     /// By the folders, who wants to know about their repositories.
     remotes: Heard<Option<String>>,
     forges: Heard<Option<String>>,
+    setups: Heard<paseo_screens::FromSetup>,
     is_broken: Cell<bool>,
     /// What a provider says about the next choice.
     notice: Cell<Option<Notice>>,

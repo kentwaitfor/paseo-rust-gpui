@@ -3,7 +3,9 @@
 use std::collections::HashSet;
 
 use paseo_protocol::{
-    CreationSnapshotWorkspaceSetupStatus as KnownStatus, WorkspaceSetupSnapshot as Told,
+    CreationSnapshotWorkspaceSetupStatus as KnownStatus,
+    WorkspaceSetupProgressMessagePayload as Progress,
+    WorkspaceSetupProgressMessagePayloadStatus as ProgressStatus, WorkspaceSetupSnapshot as Told,
     WorkspaceSetupSnapshotDetailCommandsItem as ToldCommand,
     WorkspaceSetupSnapshotDetailCommandsItemStatus as ToldState,
     WorkspaceSetupSnapshotStatus as ToldStatus,
@@ -145,6 +147,23 @@ impl From<&Told> for WorktreeSetup {
                 ToldStatus::Completed => Status::Completed,
                 ToldStatus::Failed => Status::Failed,
                 ToldStatus::Blocked => Status::Blocked,
+            },
+            commands: told.detail.commands.iter().map(Command::from).collect(),
+            problem: told.error.clone().filter(|problem| !problem.is_empty()),
+            repository: source.map(|source| source.head_repository.clone()),
+        }
+    }
+}
+
+impl From<&Progress> for WorktreeSetup {
+    fn from(told: &Progress) -> Self {
+        let source = told.blocked_source.as_ref();
+        Self {
+            status: match told.status {
+                ProgressStatus::Running => Status::Running,
+                ProgressStatus::Completed => Status::Completed,
+                ProgressStatus::Failed => Status::Failed,
+                ProgressStatus::Blocked => Status::Blocked,
             },
             commands: told.detail.commands.iter().map(Command::from).collect(),
             problem: told.error.clone().filter(|problem| !problem.is_empty()),

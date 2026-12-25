@@ -53,6 +53,7 @@ use crate::workspace_archives::ArchivesWorkspaces;
 use crate::background_work::BackgroundWork;
 use crate::center::SearchesArchive;
 use crate::workspaces::{Machine, Workspaces};
+use crate::setups::{PreparesWorktrees, SetupAbilities};
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Failure>>>>;
@@ -109,6 +110,7 @@ pub trait Daemon:
     + ImportsSessions
     + KnowsArchived
     + LabelsWorkspaces
+    + PreparesWorktrees
     + RemovesProjects
     + SearchesArchive
     + Workspaces
@@ -424,6 +426,7 @@ pub struct Told {
     pub archive: paseo_command_center_contents::Can,
     /// What it can do with folders.
     pub can: Can,
+    pub setups: SetupAbilities,
     pub directory: directory::Shown,
 }
 

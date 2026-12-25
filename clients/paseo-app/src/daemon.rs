@@ -49,6 +49,7 @@ use paseo_protocol::{
     ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SessionOutboundMessage,
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
+use paseo_screens::SetupAbilities;
 use paseo_screens::{
     Answer, Available, Can, Checkout, Daemon, Delivery, Fetched, FromCheckout, FromTerminal, Hear,
     History, OpenFile, Page, Prompts, Screens, Setup, Switched, Told, Tree, Waited, Web, Withdrawn,
@@ -890,6 +891,10 @@ fn told(
             set_auto_merge: can("checkoutForgeSetAutoMerge") || can("checkoutGithubSetAutoMerge"),
             use_other_forges: can("forgeProviders"),
             tell_checks: server.map(|server| Telling::of(server)).unwrap_or_default(),
+        },
+        setups: SetupAbilities {
+            observes: can("workspaceSetupObservation"),
+            runs: can("workspaceSetupRun"),
         },
     }
 }

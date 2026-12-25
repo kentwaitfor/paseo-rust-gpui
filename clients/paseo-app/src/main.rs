@@ -17,6 +17,7 @@ mod profiles;
 mod project_config;
 mod settings;
 mod setup;
+mod setups;
 mod storage;
 mod workspaces;
 

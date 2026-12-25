@@ -18,6 +18,7 @@ mod drops;
 mod elsewhere;
 mod everywhere;
 mod explorer;
+mod failed_setups;
 mod filter;
 pub mod importing;
 mod key;
@@ -64,6 +65,7 @@ pub use drops::{DropPlace, Insertion};
 pub use elsewhere::Elsewhere;
 pub use everywhere::{Everywhere, Found};
 pub use explorer::{Explorer, ExplorerView};
+pub use failed_setups::{FailedSetups, can_show_setup};
 pub use filter::{Filter, Labelled};
 pub use key::{HostId, ProjectHome, ProjectKey, WorkspaceKey};
 pub use labels::{
