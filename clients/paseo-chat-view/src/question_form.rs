@@ -11,7 +11,7 @@ use paseo_ui::color::Color;
 use paseo_ui::control::{Control, Press, Ring};
 use paseo_ui::font::{self, line_height};
 use paseo_ui::icon::Icon;
-use paseo_ui::layout::{Sizing, Viewport};
+use paseo_ui::layout::Sizing;
 use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::Pointer;
 use paseo_ui::text_field::{Kind, TextField, TextFieldEvent};
@@ -20,6 +20,7 @@ use paseo_ui::{alert, form};
 
 use crate::approval::{Button, buttons, card};
 use crate::names;
+use crate::row::is_compact;
 use crate::scroll::{Capped, keep};
 use crate::texts::{Prose, Shelf};
 
@@ -417,11 +418,6 @@ impl QuestionForm {
             .child(dismiss.draw(window, cx))
             .child(go_on.draw(window, cx))
     }
-}
-
-fn is_compact(window: &Window) -> bool {
-    let size = window.viewport_size();
-    Viewport::new(size.width.into(), size.height.into()).is_compact()
 }
 
 fn control(name: Name, button: gpui::Stateful<Div>, press: Option<Press>) -> AnyElement {
