@@ -3,7 +3,9 @@
 //! A theme picks a few colors, and the others follow from them. `tests/original-themes.json` holds
 //! what Paseo makes of the same picks.
 
-use gpui::{App, Global, Pixels, Window, WindowAppearance, px};
+use gpui::{
+    App, BoxShadow, Context, Global, Pixels, Subscription, Window, WindowAppearance, point, px,
+};
 
 use crate::color::Color;
 
@@ -145,7 +147,21 @@ pub struct Shadows {
 pub struct Shadow {
     pub color: Color,
     pub drop: Pixels,
+    /// As a browser counts it.
     pub blur: Pixels,
+}
+
+impl Shadow {
+    pub fn cast(self) -> BoxShadow {
+        BoxShadow {
+            color: self.color.into(),
+            offset: point(px(0.), self.drop),
+            // GPUI's is how far half of it reaches, and that of a browser is twice as much.
+            blur_radius: self.blur / 2.,
+            spread_radius: px(0.),
+            inset: false,
+        }
+    }
 }
 
 /// The user can change them.
@@ -669,6 +685,14 @@ pub fn init(preference: Preference, cx: &mut App) {
 pub fn prefer(preference: Preference, window: &Window, cx: &mut App) {
     cx.global_mut::<Active>().preference = preference;
     follow_system(window, cx);
+}
+
+/// Calls `act` whenever there may be another theme, for views that keep something of it.
+pub fn on_change<V: 'static>(
+    cx: &mut Context<V>,
+    act: impl FnMut(&mut V, &mut Context<V>) + 'static,
+) -> Subscription {
+    cx.observe_global::<Active>(act)
 }
 
 pub(crate) fn follow_system(window: &Window, cx: &mut App) {

@@ -1,7 +1,7 @@
 //! What a model is asked when it names a workspace after the first message, and what its answer
 //! may be. The words are Paseo's.
 
-use serde_json::Value;
+use crate::asking::{Form, for_all_projects, words};
 
 const TASK: &str = "\
 Generate a title and a git branch name for a coding agent from the user prompt and attachments.
@@ -19,7 +19,7 @@ Example: \"Refactor PR #2638 Playwright specs\".";
 const BRANCH: &str = "\
 A short task-shaped slug preserving the operation, target, and explicit identifier when present.";
 
-const FORM: &str = r#"You must respond with JSON only that matches this JSON Schema:
+const JSON: &str = r#"You must respond with JSON only that matches this JSON Schema:
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
@@ -93,93 +93,37 @@ pub struct Names {
     pub branch: String,
 }
 
-fn words(text: Option<&String>) -> Option<&str> {
-    text.map(|text| text.trim()).filter(|text| !text.is_empty())
-}
-
 /// What to ask. `None` if there is nothing to name a workspace after.
 pub fn question(beginning: &Beginning, style: &Style) -> Option<String> {
     let described = beginning.described()?;
+    let everywhere = style.everywhere.as_ref();
     let (title, branch) = (words(style.title.as_ref()), words(style.branch.as_ref()));
     let mut parts = vec![
         TASK.to_owned(),
         format!("Title style:\n{}", title.unwrap_or(TITLE)),
         format!("Branch style:\n{}", branch.unwrap_or(BRANCH)),
     ];
-    if let Some(everywhere) = words(style.everywhere.as_ref()) {
-        let label = match title.or(branch) {
-            Some(_) => {
-                "Additional host instructions (follow these too, unless the style above says \
-                 otherwise)"
-            }
-            None => "Additional instructions",
-        };
-        parts.push(format!("{label}:\n{everywhere}"));
-    }
+    parts.extend(for_all_projects(everywhere, title.or(branch).is_some()));
     parts.push("Return JSON only with fields 'title' and 'branch'.".into());
     parts.push(described);
-    parts.push(FORM.into());
+    parts.push(JSON.into());
     Some(parts.join("\n\n"))
-}
-
-/// Asks again after an answer that [`read`] did not take.
-pub fn ask_again(question: &str, issues: &[String]) -> String {
-    let issues: Vec<_> = issues.iter().map(|issue| format!("- {issue}")).collect();
-    let issues = issues.join("\n");
-    format!(
-        "{question}\n\nPrevious response was invalid with validation errors:\n{issues}\n\n\
-         Respond again with JSON only that matches the schema."
-    )
 }
 
 /// Reads an answer, or says what is wrong with it.
 pub fn read(answer: &str) -> Result<Names, Vec<String>> {
-    let Some(answer) = first_json(answer) else {
-        return Err(vec!["Invalid JSON: there is none in the response".into()]);
-    };
-    if !answer.is_object() {
-        return Err(vec!["(root): Invalid input: expected object".into()]);
-    }
-    let mut issues = vec![];
-    let mut text = |name: &str, longest: usize| match answer[name].as_str() {
-        None => {
-            issues.push(format!("{name}: Invalid input: expected string"));
-            String::new()
-        }
-        Some(text) => {
-            if text.is_empty() {
-                let why = "Too small: expected string to have >=1 characters";
-                issues.push(format!("{name}: {why}"));
-            } else if text.encode_utf16().count() > longest {
-                let why = format!("Too big: expected string to have <={longest} characters");
-                issues.push(format!("{name}: {why}"));
-            }
-            text.trim().to_owned()
-        }
-    };
+    let mut form = Form::read(answer)?;
     let names = Names {
-        title: text("title", 80),
-        branch: text("branch", 100),
+        title: form.text("title", Some(80)).trim().to_owned(),
+        branch: form.text("branch", Some(100)).trim().to_owned(),
     };
-    match issues.is_empty() {
-        true => Ok(names),
-        false => Err(issues),
-    }
-}
-
-/// Models like to add words or a code block around what they were asked for.
-fn first_json(text: &str) -> Option<Value> {
-    let starts = text.match_indices(['{', '[']);
-    let mut found = starts.map(|(at, _)| {
-        let mut values = serde_json::Deserializer::from_str(&text[at..]).into_iter();
-        values.next()?.ok()
-    });
-    found.find_map(|value| value)
+    form.check().map(|()| names)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::asking::ask_again;
 
     #[test]
     fn asks_with_paseos_words() {
@@ -193,7 +137,7 @@ mod tests {
         let expected = format!(
             "{TASK}\n\nTitle style:\n{TITLE}\n\nBranch style:\n{BRANCH}\n\nReturn JSON only with \
              fields 'title' and 'branch'.\n\n<user-prompt>\nFix it\n</user-prompt>\n\n\
-             <attachments>\n2 image attachments\n\na file\n</attachments>\n\n{FORM}"
+             <attachments>\n2 image attachments\n\na file\n</attachments>\n\n{JSON}"
         );
         assert_eq!(asked, expected);
     }

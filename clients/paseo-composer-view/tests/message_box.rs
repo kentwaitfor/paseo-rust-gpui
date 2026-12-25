@@ -151,7 +151,8 @@ fn it_is_where_paseo_has_it() {
     let mut phone = Writer::open(PHONE, Pointer::Finger, feed());
     assert_eq!(phone.at(&names::BOX), [16., 708., 358., 120.]);
     assert_eq!(phone.at(&names::SEND), [329., 783., 36., 36.]);
-    assert!(!phone.is_there(&names::FOCUS_HINT));
+    // As in Paseo's web page on a phone.
+    assert!(phone.is_there(&names::FOCUS_HINT));
 }
 
 #[test]

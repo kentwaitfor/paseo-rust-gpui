@@ -8,12 +8,14 @@ use std::time::Duration;
 use gpui::{
     App, Bounds, Context, ElementId, HeadlessAppContext, KeyUpEvent, Keystroke, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
-    Render, Size, TestAppContext, TouchEvent, TouchId, TouchPhase, VisualTestContext, Window, px,
+    Render, ScrollDelta, ScrollEvent, Size, TestAppContext, TouchEvent, TouchId, TouchPhase,
+    VisualTestContext, Window, px,
 };
 use serde_json::Value;
 
 use crate::device::Device;
 use crate::names::Name;
+use crate::question;
 use crate::shell;
 use crate::theme::Preference;
 
@@ -40,7 +42,11 @@ impl Driver {
         view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> Self {
         let mut app = TestAppContext::single();
-        app.update(|cx| shell::init(preference, device, cx));
+        app.update(|cx| {
+            shell::init(preference, device, cx);
+            // A test has no system to ask.
+            question::draw_in_window(cx);
+        });
         let window = app.open_window(size, view);
         let mut window = VisualTestContext::from_window(window.into(), &app);
         // Then the window also tells what a screen reader would hear.
@@ -73,6 +79,24 @@ impl Driver {
             .simulate_click(place.center(), Modifiers::default());
     }
 
+    /// Clicks with another button than the left one.
+    pub fn click_with(&mut self, button: MouseButton, name: &Name) {
+        self.hover(name);
+        let place = self.find(name).expect("the mouse is on it").center();
+        let none = Modifiers::default();
+        self.window.simulate_mouse_down(place, button, none);
+        self.window.simulate_mouse_up(place, button, none);
+    }
+
+    /// Clicks with the right button in the middle of an element.
+    pub fn right_click(&mut self, name: &Name) {
+        self.click_with(MouseButton::Right, name);
+    }
+
+    pub fn click_at(&mut self, place: Point<Pixels>) {
+        self.window.simulate_click(place, Modifiers::default());
+    }
+
     /// Moves the mouse to the middle of an element.
     pub fn hover(&mut self, name: &Name) {
         let Some(place) = self.find(name) else {
@@ -89,6 +113,20 @@ impl Driver {
 
     /// Presses the mouse on an element, moves it sideways point by point, and lets go.
     pub fn drag(&mut self, name: &Name, points: i16) {
+        self.drag_along(name, points, |end| &mut end.x);
+    }
+
+    /// As [`Self::drag`], but downwards.
+    pub fn drag_down(&mut self, name: &Name, points: i16) {
+        self.drag_along(name, points, |end| &mut end.y);
+    }
+
+    fn drag_along(
+        &mut self,
+        name: &Name,
+        points: i16,
+        along: fn(&mut Point<Pixels>) -> &mut Pixels,
+    ) {
         let Some(place) = self.find(name) else {
             panic!("there is no {} to drag", name.as_str());
         };
@@ -97,7 +135,7 @@ impl Driver {
         self.window.simulate_mouse_down(start, button, none);
         let mut end = start;
         for _ in 0..points.abs() {
-            end.x += px(f32::from(points.signum()));
+            *along(&mut end) += px(f32::from(points.signum()));
             self.window.simulate_mouse_move(end, button, none);
         }
         self.window.simulate_mouse_up(end, button, none);
@@ -219,6 +257,12 @@ pub enum Step {
     MoveTo(Point<Pixels>),
     /// The left button goes down, moves on to the second place, and comes up.
     Drag(Point<Pixels>, Point<Pixels>),
+    /// The left button is pressed quickly so many times.
+    Click(Point<Pixels>, usize),
+    /// The right button is pressed once.
+    RightClick(Point<Pixels>),
+    /// Goes on by so much to the right and down.
+    Scroll(Point<Pixels>, Point<Pixels>),
     Wait(Duration),
 }
 
@@ -235,6 +279,47 @@ impl Step {
         match self {
             Self::Wait(_) => Vec::new(),
             Self::MoveTo(position) => vec![moved(position, None)],
+            Self::Click(position, count) => {
+                let clicks = (1..=count).flat_map(|click_count| {
+                    let down = MouseDownEvent {
+                        button,
+                        position,
+                        click_count,
+                        ..MouseDownEvent::default()
+                    };
+                    let up = MouseUpEvent {
+                        button,
+                        position,
+                        click_count,
+                        ..MouseUpEvent::default()
+                    };
+                    [PlatformInput::MouseDown(down), PlatformInput::MouseUp(up)]
+                });
+                [moved(position, None)].into_iter().chain(clicks).collect()
+            }
+            Self::RightClick(position) => vec![
+                moved(position, None),
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Right,
+                    position,
+                    click_count: 1,
+                    ..MouseDownEvent::default()
+                }),
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Right,
+                    position,
+                    click_count: 1,
+                    ..MouseUpEvent::default()
+                }),
+            ],
+            Self::Scroll(position, by) => vec![
+                moved(position, None),
+                PlatformInput::Scroll(ScrollEvent {
+                    position,
+                    delta: ScrollDelta::Pixels(-by),
+                    ..ScrollEvent::default()
+                }),
+            ],
             Self::Drag(from, to) => vec![
                 moved(from, None),
                 PlatformInput::MouseDown(MouseDownEvent {
