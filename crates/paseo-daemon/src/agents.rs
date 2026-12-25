@@ -5,6 +5,7 @@
 
 mod asking;
 mod callers;
+mod drafts;
 mod import;
 mod keeping;
 mod live;
@@ -102,6 +103,12 @@ pub enum AgentError {
         agent: String,
         expected: String,
         provider: String,
+    },
+    #[error("Invalid mode \"{mode}\" for {provider}. Valid modes are: {valid}")]
+    NoMode {
+        mode: String,
+        provider: String,
+        valid: String,
     },
     #[error("Agent data cannot be read or saved: {0}")]
     Storage(String),
@@ -211,6 +218,8 @@ struct Message {
     fingerprint: Option<String>,
     /// `None` for the user.
     sender: Option<Sender>,
+    /// The mode that the agent changes to for it.
+    mode: Option<String>,
     /// What the client heard, for when it asks again.
     answer: Option<Queued>,
 }
@@ -226,6 +235,10 @@ impl Mail for Message {
 
     fn is_command(&self) -> bool {
         is_command(&self.content.prompt.typed())
+    }
+
+    fn mode(&self) -> Option<&str> {
+        self.mode.as_deref()
     }
 }
 
@@ -609,9 +622,31 @@ impl Agents {
             fingerprint: message.map(|_| fingerprint(&content, sender.as_ref(), when)),
             content: Arc::new(content),
             sender,
+            mode: None,
             answer: None,
         };
         self.find(id).await?.send(message, when).await
+    }
+
+    /// Like [`Agents::send_from`], and the agent changes to a mode for it.
+    pub async fn send_in_mode(
+        &self,
+        id: &str,
+        text: &str,
+        sender: Option<Sender>,
+        when: When,
+        mode: Option<String>,
+    ) -> Result<Option<Queued>, AgentError> {
+        let live = self.find(id).await?;
+        let message = Message {
+            id: Uuid::new_v4().to_string(),
+            content: Arc::new(self.read_words(Words::from(text)).await?),
+            fingerprint: None,
+            sender,
+            mode: mode.filter(|mode| !mode.is_empty()),
+            answer: None,
+        };
+        live.send(message, when).await
     }
 
     /// Starts a new agent on the first message of the one that made it.
@@ -632,6 +667,7 @@ impl Agents {
             fingerprint,
             content: Arc::new(content),
             sender,
+            mode: None,
             answer: None,
         };
         self.find(id).await?.begin(message).await
@@ -1831,6 +1867,7 @@ mod tests {
             sender,
             fingerprint: None,
             haste: None,
+            mode: None,
             held: false,
             interrupted: false,
         };

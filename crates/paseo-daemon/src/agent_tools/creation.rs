@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 
 const TITLE: usize = 60;
 const NO_MODEL: &str = "provider must be provider/model, for example codex/gpt-5.4";
+const UNCLEAR: &str = "provider must be provider or provider/model, for example codex/gpt-5.4";
 
 /// The agent that is asked for.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,9 +50,18 @@ pub enum Place {
 }
 
 /// What Paseo's checker says about a text besides its schema. Spaces around these do not count.
-pub fn mistake(field: &str, text: &mut String) -> Option<&'static str> {
-    if !matches!(field, "title" | "provider" | "initialPrompt") {
-        return None;
+pub fn mistake(tool: &str, field: &str, text: &mut String) -> Option<&'static str> {
+    match (tool, field) {
+        ("create_agent", "title" | "provider" | "initialPrompt") => {}
+        ("inspect_provider", "provider") => {
+            *text = text.trim().to_owned();
+            let unclear = text.contains('/') && split(text).is_none();
+            return match text.is_empty() {
+                true => Some("provider is required"),
+                false => unclear.then_some(UNCLEAR),
+            };
+        }
+        _ => return None,
     }
     *text = text.trim().to_owned();
     match field {
@@ -66,7 +76,7 @@ pub fn mistake(field: &str, text: &mut String) -> Option<&'static str> {
 }
 
 /// `codex/gpt-5.4`. A model can have more strokes in its name.
-fn split(text: &str) -> Option<(&str, &str)> {
+pub fn split(text: &str) -> Option<(&str, &str)> {
     let (provider, model) = text.trim().split_once('/')?;
     let (provider, model) = (provider.trim(), model.trim());
     (!provider.is_empty() && !model.is_empty()).then_some((provider, model))
@@ -470,7 +480,7 @@ mod tests {
     fn names_and_messages_have_words_in_them() {
         let find = |field, text: &str| {
             let mut text = text.to_owned();
-            (mistake(field, &mut text), text)
+            (mistake("create_agent", field, &mut text), text)
         };
         assert_eq!(find("title", " a ").1, "a");
         assert_eq!(find("title", "  ").0, Some("Title is required"));
@@ -481,5 +491,10 @@ mod tests {
             assert_eq!(find("provider", provider).0, Some(NO_MODEL));
         }
         assert_eq!(find("workspaceId", " a "), (None, " a ".into()));
+
+        let find = |text: &str| mistake("inspect_provider", "provider", &mut text.to_owned());
+        assert_eq!(find(" "), Some("provider is required"));
+        assert_eq!((find("codex"), find("codex/a")), (None, None));
+        assert_eq!((find("codex/"), find("/a")), (Some(UNCLEAR), Some(UNCLEAR)));
     }
 }

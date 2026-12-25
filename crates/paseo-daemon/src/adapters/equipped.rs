@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
-    About, Answer, Catalog, Change, Command, Earlier, Prompt, RemoteServer, Session, ToolServer,
+    About, Answer, Catalog, Change, Command, Config, Earlier, Prompt, RemoteServer, Session,
+    Setting, ToolServer,
 };
 use paseo_core::timeline::Item;
 use serde_json::{Map, Value};
@@ -117,6 +118,13 @@ impl Provider for Equipped {
                 ..opened
             })
         })
+    }
+
+    fn settings_before<'a>(
+        &'a self,
+        config: &'a Config,
+    ) -> BoxFuture<'a, Result<Option<Vec<Setting>>, ProviderError>> {
+        self.provider.settings_before(config)
     }
 
     fn options(&self, own: Map<String, Value>) -> Map<String, Value> {

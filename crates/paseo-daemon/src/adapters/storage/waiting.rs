@@ -27,6 +27,8 @@ pub struct WaitingMessage {
     pub haste: Option<Haste>,
     /// The user stopped the agent, so it waits for their next message.
     pub held: bool,
+    /// The mode that the agent changes to for it.
+    pub mode: Option<String>,
     /// The daemon stopped while it gave this message to the provider.
     pub interrupted: bool,
 }
@@ -61,8 +63,8 @@ impl Waiting {
         self.database.read(|sql| {
             let mut rows = sql.prepare(
                 "SELECT recipient_id, id_json, text_json, fingerprint_json, held, \
-                 state = 'dispatching', session_mode_json IS NULL \
-                 AND provider_switch_json IS NULL, attachments_json, source_json, urgency \
+                 state = 'dispatching', provider_switch_json IS NULL, attachments_json, \
+                 source_json, urgency, session_mode_json \
                  FROM agent_message_queue_items ORDER BY recipient_id, seq",
             )?;
             let mut rows = rows.query([])?;
@@ -95,6 +97,7 @@ impl Waiting {
                     fingerprint: text(3)?,
                     haste: haste(row.get::<_, Option<String>>(9)?.as_deref()),
                     held: row.get(4)?,
+                    mode: text(10)?,
                     interrupted: row.get(5)?,
                 });
             }
@@ -143,8 +146,8 @@ impl Waiting {
             sql.execute(
                 "INSERT INTO agent_message_queue_items (recipient_id, id_json, seq, enqueued_at, \
                  text_json, attachments_json, unarchive, clear_pending_permissions, held, state, \
-                 fingerprint_json, source_json, urgency) \
-                 VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 'queued', ?, ?, ?)",
+                 fingerprint_json, source_json, urgency, session_mode_json) \
+                 VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 'queued', ?, ?, ?, ?)",
                 params![
                     agent,
                     json!(message.id).to_string(),
@@ -163,6 +166,7 @@ impl Waiting {
                         .and_then(Sender::to_json)
                         .map(|form| form.to_string()),
                     message.haste.map(name),
+                    message.mode.as_ref().map(|mode| json!(mode).to_string()),
                 ],
             )
             .map(drop)
@@ -286,6 +290,7 @@ mod tests {
             }),
             haste: (id == "c").then_some(Haste::Join),
             held: false,
+            mode: (id == "a").then(|| "plan".into()),
             interrupted: false,
         };
         for id in ["b", "a", "c"] {

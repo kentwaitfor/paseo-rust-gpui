@@ -51,8 +51,7 @@ describe("create_agent", { timeout: 60_000 }, () => {
     const { client, daemon } = context;
     const lead = await agent(context, { title: "Lead" });
     const workspaceId = (await client.fetchAgent(lead.id))!.agent.workspaceId;
-    daemon.codex.hold("turn/completed");
-    const attached = await lead.tools.use("create_agent", { ...CHILD, labels: { team: "a" } });
+    const attached = await lead.tools.use("create_agent", { ...CHILD, initialPrompt: "Run: sleep 1", labels: { team: "a" } });
     expect(attached).toMatchObject({
       type: "codex",
       status: "running",
@@ -64,7 +63,6 @@ describe("create_agent", { timeout: 60_000 }, () => {
       guidance: expect.stringContaining("durable subscription"),
       serverId: expect.stringMatching(/^srv_/),
     });
-    daemon.codex.release("turn/completed");
     const labels = { team: "a", [PARENT]: lead.id, "paseo.parent-server-id": attached.serverId };
     expect(await made(context, attached)).toMatchObject({ title: "Child", model: "gpt-5.4-mini", labels });
 
@@ -161,6 +159,73 @@ describe("create_agent", { timeout: 60_000 }, () => {
     const own = await user.use("create_agent", { ...CHILD, cwd: sub, mode: "full-access" });
     expect(own).toMatchObject({ cwd: sub, currentModeId: "full-access", detached: true, subscribed: false });
     expect(own.guidance).toMatch(/^Creation acknowledged\. Observe completion/);
+  });
+
+  test("an agent can look at the providers before it chooses one", async () => {
+    const context = await startWithAcp();
+    const { tools } = await agent(context);
+    const { providers } = await tools.use("list_providers");
+    expect(providers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "codex", enabled: true, status: "available" }),
+        expect.objectContaining({ id: "acp-echo", label: "ACP Echo", modes: [] }),
+      ]),
+    );
+    const { models } = await tools.use("list_models", { provider: "claude" });
+    expect(models).toEqual(expect.arrayContaining([expect.objectContaining({ provider: "claude", isDefault: true })]));
+
+    const inspect = async (provider: string, settings?: Fields) => {
+      const { features, ...more } = await tools.use("inspect_provider", { provider, settings });
+      return { ...more, features: (features as Fields[]).map(({ id, value }) => [id, value]) };
+    };
+    expect(await inspect("codex")).toMatchObject({ selectedModel: null, features: [] });
+    const codex = { provider: "codex", label: "Codex", enabled: true, status: "available", selectedModel: "gpt-5.4" };
+    expect(await inspect("codex/gpt-5.4")).toMatchObject({ ...codex, features: [["service_tier", "default"]] });
+    const accepts = { features: { auto_accept: true } };
+    expect(await inspect("acp-echo", accepts)).toMatchObject({ modes: [], features: [["auto_accept", true]] });
+    const why = async (tool: string, args: Fields) => (await tools.call(tool, args)).content[0].text;
+    expect(await why("list_models", { provider: "nobody" })).toBe("Provider nobody is not configured");
+    const wrong = { provider: "codex/gpt-5.4", settings: { features: { other: 1 } } };
+    expect(await why("inspect_provider", wrong)).toContain('Unrecognized key: "other"');
+    expect(await why("inspect_provider", { provider: "codex/" })).toContain("provider must be provider or provider/model");
+    const user = await (await owner(context.daemon)).call("inspect_provider", { provider: "codex" });
+    expect(user.content[0].text).toBe("cwd is required");
+  });
+
+  test("a prompt can change the mode, also when it waits", async () => {
+    const context = await start();
+    const { client, daemon } = context;
+    const lead = await agent(context);
+    const other = await agent(context);
+    const prompt = (sessionMode: string, more: Fields = {}) => ({ agentId: other.id, prompt: `In ${sessionMode}`, sessionMode, ...more });
+    const now = async () => (await client.fetchAgent(other.id))!.agent;
+    const said = async () => {
+      const { entries } = await client.fetchAgentTimeline(other.id, { limit: 0 });
+      return JSON.stringify(entries);
+    };
+    await lead.tools.use("send_agent_prompt", prompt("full-access"));
+    await expect.poll(async () => (await now()).currentModeId).toBe("full-access");
+    await expect.poll(said).toContain("In full-access");
+
+    // It is accepted, and then nobody can deliver it.
+    await lead.tools.use("send_agent_prompt", prompt("nope"));
+    const user = await owner(daemon);
+    const refused = await user.call("send_agent_prompt", prompt("nope"));
+    expect(text(refused)).toBe('Invalid mode "nope" for codex. Valid modes are: auto, auto-review, full-access');
+    expect(await user.use("send_agent_prompt", prompt("auto-review"))).toMatchObject({ disposition: "turn_started" });
+    await client.waitForFinish(other.id, 15_000);
+    expect((await now()).currentModeId).toBe("auto-review");
+    expect(await said()).not.toContain("In nope");
+
+    const itself = await other.tools.call("send_agent_prompt", prompt("full-access"));
+    expect(text(itself)).toBe("Agent caller in mode 'auto-review' (codex) cannot set unattended mode or options for 'codex'");
+
+    await client.sendMessage(other.id, "Run: sleep 2");
+    await expect.poll(async () => (await now()).status).toBe("running");
+    await user.use("send_agent_prompt", prompt("auto", { activeTurnBehavior: "queue" }));
+    expect((await now()).currentModeId).toBe("auto-review");
+    await expect.poll(said, { timeout: 10_000 }).toMatch(/In auto[^-]/);
+    expect((await now()).currentModeId).toBe("auto");
   });
 
   test("a request that cannot be met says why, and makes no agent", async () => {

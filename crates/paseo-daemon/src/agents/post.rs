@@ -54,6 +54,7 @@ impl Agents {
             content: Arc::new(content),
             fingerprint: None,
             sender: letter.sender,
+            mode: None,
             answer: None,
         };
         live.tell(message).await

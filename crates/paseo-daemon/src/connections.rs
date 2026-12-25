@@ -22,6 +22,7 @@ mod outbox;
 mod password_requests;
 mod projectless;
 mod provider_requests;
+mod provider_tools;
 mod queue_requests;
 mod receiving;
 mod requests;

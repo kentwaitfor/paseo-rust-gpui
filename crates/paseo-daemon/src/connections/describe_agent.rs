@@ -62,7 +62,7 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
         cwd: agent.cwd.clone(),
         workspace_id: agent.workspace_id.clone(),
         model: agent.config.model.clone(),
-        features: Some(features(agent)),
+        features: Some(features(&session.settings, &agent.options)),
         options: Some(agent.options.clone().into_iter().collect()),
         controls: Some(
             session
@@ -181,7 +181,7 @@ fn shown<T: FromIterator<(String, Value)>>(saved: &Map<String, Value>) -> Option
 }
 
 /// The settings again, with their values, in the form that older clients read.
-fn features(agent: &Agent) -> Vec<AgentFeature> {
+pub fn features(settings: &[Setting], options: &Map<String, Value>) -> Vec<AgentFeature> {
     let feature = |setting: &Setting| {
         let mut form = serde_json::to_value(setting).ok()?;
         let fields = form.as_object_mut()?;
@@ -197,12 +197,12 @@ fn features(agent: &Agent) -> Vec<AgentFeature> {
             });
             fields.insert("options".into(), choices.collect());
         }
-        let chosen = agent.options.get(setting.key());
+        let chosen = options.get(setting.key());
         fields.insert("value".into(), setting.value(chosen));
         fields.insert("id".into(), id);
         serde_json::from_value(form).ok()
     };
-    agent.session.settings.iter().filter_map(feature).collect()
+    settings.iter().filter_map(feature).collect()
 }
 
 fn capabilities(can: Capabilities) -> AgentSnapshotPayloadCapabilities {
@@ -228,13 +228,15 @@ fn capabilities(can: Capabilities) -> AgentSnapshotPayloadCapabilities {
 }
 
 pub fn mode(mode: &Mode) -> AgentMode {
+    // Only for a mode that looks as if nobody is asked in it, Paseo also says when that is wrong.
+    let dangerous = mode.permission_tier.as_deref() == Some("dangerous");
     AgentMode {
         id: mode.id.clone(),
         label: mode.label.clone(),
         description: mode.description.clone(),
         icon: mode.icon.clone(),
         color_tier: mode.color_tier.clone(),
-        is_unattended: mode.unattended.then_some(true),
+        is_unattended: (mode.unattended || dangerous).then_some(mode.unattended),
         permission_tier: mode.permission_tier.clone().map(Value::String),
     }
 }

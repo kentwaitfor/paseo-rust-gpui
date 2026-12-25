@@ -5,13 +5,13 @@ use serde_json::{Map, Value};
 use super::creation::mistake;
 
 /// Finds a mistake in a field that the schema says nothing about.
-type Own = fn(&str, &mut String) -> Option<&'static str>;
+type Own<'a> = &'a dyn Fn(&str, &mut String) -> Option<&'static str>;
 
 /// Fills in what the schema has a default for. Returns every mistake.
 pub fn check(tool: &str, schema: &Value, arguments: &mut Map<String, Value>) -> Result<(), String> {
     let mut mistakes = vec![];
-    let own = (tool == "create_agent").then_some(mistake as Own);
-    object(schema, arguments, "", own, &mut mistakes);
+    let own = |field: &str, text: &mut String| mistake(tool, field, text);
+    object(schema, arguments, "", Some(&own), &mut mistakes);
     if mistakes.is_empty() {
         Ok(())
     } else {

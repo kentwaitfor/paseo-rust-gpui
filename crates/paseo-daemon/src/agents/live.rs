@@ -125,6 +125,8 @@ enum Given {
     Refused,
     /// The turn that they had to join is over.
     TooLate,
+    /// The agent has no such mode, so those that ask for it can never be delivered.
+    Unfit,
     Failed(AgentError),
 }
 
@@ -311,6 +313,40 @@ impl Live {
         change: Change,
     ) -> Result<Option<&'static str>, AgentError> {
         let _lane = self.lane.lock().await;
+        self.change_now(change).await
+    }
+
+    /// Changes to the mode that messages ask for. Only called with the lane held.
+    async fn enter_mode(self: &Arc<Self>, messages: &[Message]) -> Result<(), AgentError> {
+        let mode = messages
+            .iter()
+            .rev()
+            .find_map(|message| message.mode.clone());
+        let Some(mode) = mode else {
+            return Ok(());
+        };
+        self.open_for_message().await?;
+        let Err(error) = self.change_now(Change::Mode(mode.clone())).await else {
+            return Ok(());
+        };
+        let state = self.state.lock().await;
+        let modes = &state.agent.session.modes;
+        if modes.is_empty() || modes.iter().any(|known| known.id == mode) {
+            return Err(error);
+        }
+        let valid: Vec<_> = modes.iter().map(|mode| &*mode.id).collect();
+        Err(AgentError::NoMode {
+            mode,
+            provider: state.agent.provider.clone(),
+            valid: valid.join(", "),
+        })
+    }
+
+    /// Only called with the lane held.
+    async fn change_now(
+        self: &Arc<Self>,
+        change: Change,
+    ) -> Result<Option<&'static str>, AgentError> {
         let handle = self.open().await?;
         let provider = self.provider().await;
         let given = match (&change, &provider) {
@@ -640,6 +676,7 @@ impl Live {
                 content,
                 fingerprint: message.fingerprint,
                 sender: message.sender,
+                mode: message.mode,
                 answer: None,
             };
             known.answer = Some(state.queued(&known, message.haste, self.can_steer()));
@@ -703,7 +740,7 @@ impl Live {
             }
         }
         if when == When::Next {
-            if self.state.lock().await.agent.turn().is_some() {
+            if message.mode.is_none() && self.state.lock().await.agent.turn().is_some() {
                 let _lane = self.lane.lock().await;
                 if self.aside(&message).await? {
                     return Ok(None);
@@ -721,6 +758,7 @@ impl Live {
             let turn = state.agent.turn().map(|turn| turn.id.clone());
             (turn, state.stops)
         };
+        self.enter_mode(std::slice::from_ref(&message)).await?;
         if self.aside(&message).await? {
             return Ok(None);
         }
@@ -895,6 +933,7 @@ impl Live {
                 fingerprint: message.fingerprint.clone(),
                 haste,
                 held: false,
+                mode: message.mode.clone(),
                 interrupted: false,
             };
             self.storage.waiting.add(&agent, &saved, &now())?;
@@ -1015,6 +1054,11 @@ impl Live {
         way: Way,
         turn: Option<&str>,
     ) -> Given {
+        match self.enter_mode(messages).await {
+            Ok(()) => {}
+            Err(AgentError::NoMode { .. }) => return Given::Unfit,
+            Err(error) => return Given::Failed(error),
+        }
         if let Some(turn) = turn {
             if matches!(way, Way::Join | Way::JoinOrReplace) {
                 match self.steer(turn, messages).await {
@@ -1046,14 +1090,26 @@ impl Live {
         let mut state = self.state.lock().await;
         let waiting = &self.storage.waiting;
         let agent = state.agent.id.clone();
-        let saved = if matches!(given, Given::Taken | Given::Shown) {
-            state.queue.remove(ids);
-            waiting.remove(&agent, ids)
-        } else {
-            state.queue.come_back(ids);
-            waiting.deliver(&agent, ids, None)
+        let is_over = |id: &str| match given {
+            Given::Taken | Given::Shown => true,
+            Given::Unfit => {
+                let found = state.queue.find(id);
+                found.is_none_or(|(message, _)| message.mode.is_some())
+            }
+            _ => false,
         };
-        if let Err(error) = saved {
+        let (over, back): (Vec<_>, Vec<_>) = ids.iter().partition(|id| is_over(id));
+        if matches!(given, Given::Unfit) {
+            tracing::warn!(
+                agent,
+                ?over,
+                "messages for an unknown mode were not delivered"
+            );
+        }
+        state.queue.remove(&over);
+        state.queue.come_back(&back);
+        let removed = waiting.remove(&agent, &over);
+        if let Err(error) = removed.and_then(|()| waiting.deliver(&agent, &back, None)) {
             tracing::error!(%error, "what became of a waiting message was not saved");
         }
         match given {
@@ -1067,11 +1123,11 @@ impl Live {
                 tracing::warn!(%error, "waiting messages stay until the user's next message");
                 state.hold();
             }
-            Given::Taken | Given::Shown | Given::TooLate => {}
+            Given::Taken | Given::Shown | Given::TooLate | Given::Unfit => {}
         }
         state.publish_queue();
         self.changed.send_replace(());
-        !matches!(given, Given::TooLate)
+        !matches!(given, Given::TooLate | Given::Unfit)
     }
 
     /// The waiting messages stay where they are after an error.

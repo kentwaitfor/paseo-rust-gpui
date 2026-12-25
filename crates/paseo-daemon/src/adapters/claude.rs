@@ -32,7 +32,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
     About, Answer, Block, Capabilities, Catalog, Change, Command, Config, Earlier, Mode, Picture,
-    Prompt, Session, written,
+    Prompt, Session, Setting, written,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, MutexGuard, OwnedMutexGuard, mpsc};
@@ -155,6 +155,18 @@ impl Provider for Claude {
 
     fn check(&self, options: &Map<String, Value>) -> Result<(), ProviderError> {
         options::check(options)
+    }
+
+    fn settings_before<'a>(
+        &'a self,
+        config: &'a Config,
+    ) -> BoxFuture<'a, Result<Option<Vec<Setting>>, ProviderError>> {
+        Box::pin(async move {
+            let installed = Installed::find(&self.launch).await?;
+            let version = installed.and_then(|installed| installed.version);
+            let model = config.model.as_deref().unwrap_or_default().trim();
+            Ok(Some(setup::settings(model, version)))
+        })
     }
 
     fn takes_tool_servers(&self) -> bool {

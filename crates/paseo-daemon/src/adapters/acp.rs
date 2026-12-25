@@ -13,7 +13,7 @@ pub mod tools;
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
-    About, Capabilities, Catalog, Saved, Session, Setting, ToolServer, ToolServers,
+    About, Capabilities, Catalog, Config, Saved, Session, Setting, ToolServer, ToolServers,
 };
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
@@ -161,6 +161,13 @@ impl Provider for Acp {
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(self.converse(opening))
+    }
+
+    fn settings_before<'a>(
+        &'a self,
+        _config: &'a Config,
+    ) -> BoxFuture<'a, Result<Option<Vec<Setting>>, ProviderError>> {
+        Box::pin(async { Ok(Some(settings())) })
     }
 
     fn takes_tool_servers(&self) -> bool {
