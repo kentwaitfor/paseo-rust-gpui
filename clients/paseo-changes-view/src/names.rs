@@ -63,3 +63,32 @@ pub fn git_item(action: Action) -> Name {
         other => Name::of("changes-menu", other.id()),
     }
 }
+
+pub const REPOSITORY: Name = Name::new("changes-repository-header");
+pub const BRANCH: Name = Name::new("changes-branch-switcher");
+/// Not in Paseo, where the lists have no names of their own.
+pub const BRANCHES: Name = Name::new("changes-branches");
+pub const BRANCHES_FAILED: Name = Name::new("changes-branches-error");
+pub const BASE: Name = Name::new("workspace-base-branch-trigger");
+pub const BASES: Name = Name::new("workspace-base-branches");
+pub const BASE_FAILED: Name = Name::new("workspace-base-branch-error");
+/// Not in Paseo, where it has only a label.
+pub const BASES_AGAIN: Name = Name::new("workspace-base-branch-retry");
+pub const BASE_RUNNING: Name = Name::new("workspace-base-branch-spinner");
+pub const REQUEST: Name = Name::new("changes-open-pull-request");
+pub const REQUEST_OUTSIDE: Name = Name::new("changes-open-pull-request-external");
+pub const SETUP: Name = Name::new("forge-setup-callout");
+/// Not in Paseo, where it has no name.
+pub const REQUEST_PROBLEM: Name = Name::new("changes-pull-request-error");
+
+pub const COMMITS: Name = Name::new("commits-section-header");
+pub const COMMITS_LOADING: Name = Name::new("commits-section-skeleton");
+pub const NO_COMMITS: Name = Name::new("commits-section-no-workspace-commits");
+pub const COMMITS_FAILED: Name = Name::new("commits-section-error");
+/// These two are not in Paseo.
+pub const COMMIT_LIST: Name = Name::new("commits-section-list");
+pub const COMMIT_COUNT: Name = Name::new("commits-section-count");
+
+pub fn commit(short_sha: &str) -> Name {
+    Name::of("commit-row", short_sha)
+}

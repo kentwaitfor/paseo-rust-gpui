@@ -4,20 +4,27 @@ use std::collections::HashSet;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyView, ClipboardItem, Context, Entity, EventEmitter, Pixels, SharedString, Subscription,
-    Window, div, px,
+    AnyView, App, ClipboardItem, Context, Div, Entity, EventEmitter, Pixels, SharedString,
+    Stateful, Subscription, Window, div, px, relative,
 };
-use paseo_changes::{Checkout, Comparison, Diff, Git};
+use paseo_changes::{Checkout, Commits, Comparison, Diff, Git};
 use paseo_content::diff::Arrangement;
+use paseo_git_actions::Hosting;
 use paseo_ui::content::{Choices, Diffs, DiffsEvent};
 use paseo_ui::file_menu::{FileAction, Offers};
+use paseo_ui::font::line_height;
 use paseo_ui::layout::Viewport;
 use paseo_ui::menu::{Entry, Item, Menu, MenuEvent, Opens};
+use paseo_ui::names::Named;
 use paseo_ui::pointer::sizing;
 use paseo_ui::rail::{Rail, Resized};
+use paseo_ui::theme::{ActiveTheme, radius};
 
 use crate::body::{Body, Says, Switched};
+use crate::branches::{BranchEvent, Branches, Repository};
+use crate::commit_list::{CommitList, CommitsEvent};
 use crate::files::{Files, FilesEvent, file_menu, kind, open_file_menu};
+use crate::git_button::GitButton;
 use crate::names;
 use crate::toolbar::{Bar, Choice, Parts, comparison_menu, comparisons, option_menu};
 
@@ -47,6 +54,12 @@ pub struct Told {
     pub diff: Diff,
     /// Whether it is reading everything again. None if the daemon can't do that.
     pub refreshes: Option<bool>,
+    pub hosting: Hosting,
+    pub commits: Commits,
+    /// The daemon can't be reached.
+    pub is_offline: bool,
+    /// The daemon can set the base of a worktree.
+    pub sets_base: bool,
 }
 
 /// How a person likes to see changes, in every workspace.
@@ -75,6 +88,7 @@ impl Default for Preferences {
 pub struct Layout {
     pub shows_tree: bool,
     pub tree_width: Pixels,
+    pub shows_commits: bool,
     /// The paths of the files and folders that are closed.
     pub files: HashSet<String>,
     pub folders: HashSet<String>,
@@ -85,6 +99,7 @@ impl Default for Layout {
         Self {
             shows_tree: false,
             tree_width: px(220.),
+            shows_commits: false,
             files: HashSet::new(),
             folders: HashSet::new(),
         }
@@ -103,6 +118,9 @@ pub enum PanelEvent {
     Refresh,
     /// Open the tab with the changes, at this file if there is one.
     OpenChanges(Option<String>),
+    /// Open the commit with this name.
+    OpenCommit(String),
+    Branch(BranchEvent),
     /// Do it. The changes of a file that got another name are also those of the old name.
     File {
         action: FileAction,
@@ -131,6 +149,8 @@ pub struct Panel {
     files: Entity<Files>,
     body: Entity<Body>,
     rail: Entity<Rail>,
+    branches: Entity<Branches>,
+    commits: Entity<CommitList>,
     bar: Parts<Self>,
     header_menu: Entity<Menu<FileAction>>,
     /// The file that the menu is about.
@@ -151,6 +171,8 @@ impl Panel {
         cx: &mut Context<Self>,
     ) -> Self {
         let layout = Layout::default();
+        let branches = cx.new(|cx| Branches::new(shows == Shows::Tree, cx));
+        let commits = cx.new(|_| CommitList::new(look.mono.clone()));
         let diffs = cx.new(|cx| Diffs::new(vec![], look, cx));
         let files = cx.new(|cx| Files::new(offers.clone(), cx));
         let body = cx.new(|_| Body::new(diffs.clone()));
@@ -163,6 +185,16 @@ impl Panel {
         let header_menu = cx.new(|cx| file_menu(names::header(0), cx));
         let text_menu = cx.new(|cx| Menu::new(names::TEXT_MENU, Opens::Below, cx));
         let subscriptions = vec![
+            cx.subscribe(&branches, |_, _, event, cx| {
+                cx.emit(PanelEvent::Branch(event.clone()));
+            }),
+            cx.subscribe(&commits, |panel, commits, event, cx| match event {
+                CommitsEvent::Chosen(sha) => cx.emit(PanelEvent::OpenCommit(sha.clone())),
+                CommitsEvent::Toggled => {
+                    panel.layout.shows_commits = commits.read(cx).is_open();
+                    panel.keep_layout(cx);
+                }
+            }),
             cx.subscribe_in(&diffs, window, Self::hear_diffs),
             cx.subscribe(&files, Self::hear_files),
             cx.subscribe(&body, |panel, _, Switched(comparison), cx| {
@@ -203,6 +235,8 @@ impl Panel {
             files,
             body,
             rail,
+            branches,
+            commits,
             bar: Parts {
                 comparisons,
                 options,
@@ -227,8 +261,53 @@ impl Panel {
         self.diffs
             .update(cx, |diffs, cx| diffs.set_files(files, cx));
         self.files.update(cx, |tree, cx| tree.set_files(all, cx));
+        self.commits.update(cx, |list, cx| {
+            list.set_commits(told.commits.clone(), cx);
+        });
         self.told = told;
+        let repository = self.git().map(|git| Repository {
+            git: git.clone(),
+            hosting: self.told.hosting.clone(),
+            is_offline: self.told.is_offline,
+            sets_base: self.told.sets_base,
+        });
+        self.branches
+            .update(cx, |branches, cx| branches.show(repository, cx));
         self.say(cx);
+    }
+
+    /// The answer to [`BranchEvent::List`].
+    pub fn tell_branches(&mut self, told: Result<Vec<String>, String>, cx: &mut Context<Self>) {
+        self.branches
+            .update(cx, |branches, cx| branches.tell_branches(told, cx));
+    }
+
+    /// The answer to [`BranchEvent::FindBases`] with this text. It has whole references.
+    pub fn tell_bases(
+        &mut self,
+        text: &str,
+        told: Result<Vec<String>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.branches
+            .update(cx, |branches, cx| branches.tell_bases(text, told, cx));
+    }
+
+    /// The answer to [`BranchEvent::SetBase`].
+    pub fn base_was_set(
+        &mut self,
+        result: Result<(), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.branches.update(cx, |branches, cx| {
+            branches.base_was_set(result, window, cx);
+        });
+    }
+
+    /// The Git button for narrow windows, where the header has none.
+    pub fn git_button<'a>(&self, cx: &'a App) -> &'a Entity<GitButton> {
+        self.branches.read(cx).git_button()
     }
 
     /// What the panel compares, which is the same for all panels of a workspace.
@@ -261,11 +340,16 @@ impl Panel {
         });
         self.rail
             .update(cx, |rail, cx| rail.set_width(layout.tree_width, cx));
+        self.commits.update(cx, |list, cx| {
+            list.set_open(layout.shows_commits, cx);
+        });
         self.layout = layout;
         cx.notify();
     }
 
     pub fn set_look(&mut self, look: Choices, cx: &mut Context<Self>) {
+        let mono = look.mono.clone();
+        self.commits.update(cx, |list, cx| list.set_mono(mono, cx));
         self.diffs.update(cx, |diffs, cx| diffs.set_look(look, cx));
     }
 
@@ -458,6 +542,41 @@ impl Panel {
         (branch != base).then(|| format!("{branch} -> {base}").into())
     }
 
+    /// What is missing to work with the host of the repository, and what it did not tell.
+    fn notices(&self, window: &Window, cx: &App) -> Vec<Stateful<Div>> {
+        let theme = cx.theme();
+        let size = theme.font_sizes.sm;
+        let text = |name, text: String| {
+            div()
+                .named(name)
+                .flex_none()
+                .px_3()
+                .text_size(size)
+                .line_height(line_height(size, window))
+                .child(text)
+        };
+        let hosting = &self.told.hosting;
+        let remote = self.git().and_then(|git| git.remote.as_deref());
+        let setup = hosting.forge.setup(hosting.sign_in, remote).map(|setup| {
+            text(names::SETUP, setup)
+                .mx_3()
+                .mb_2()
+                .py_2()
+                .border_1()
+                .border_color(theme.colors.border)
+                .rounded(radius::MD)
+                .bg(theme.colors.surface1)
+                .text_color(theme.colors.foreground_muted)
+        });
+        let problem = hosting.problem.clone().filter(|_| hosting.is_connected);
+        let problem = problem.map(|problem| {
+            text(names::REQUEST_PROBLEM, problem)
+                .pb_1()
+                .text_color(theme.colors.destructive)
+        });
+        setup.into_iter().chain(problem).collect()
+    }
+
     fn toolbar(&self, is_compact: bool, cx: &mut Context<Self>) -> Option<Bar> {
         let git = self.git()?;
         let files = match &self.told.diff {
@@ -516,12 +635,25 @@ impl Render for Panel {
         };
         let bar = self.toolbar(is_compact, cx);
         let bar = bar.map(|bar| bar.draw(&self.bar, sizing(window, cx), window, cx));
+        let is_git = self.git().is_some() && self.shows != Shows::Changes;
         div()
             .size_full()
             .flex()
             .flex_col()
+            .children(is_git.then(|| self.branches.clone()))
             .children(bar)
+            .children(self.notices(window, cx))
             .child(div().flex_1().min_h_0().w_full().child(content))
+            .children((self.shows != Shows::Changes).then(|| {
+                // The files keep half of the room.
+                div()
+                    .flex_shrink_1()
+                    .min_h_0()
+                    .max_h(relative(0.5))
+                    .flex()
+                    .flex_col()
+                    .child(self.commits.clone())
+            }))
             .child(self.header_menu.clone())
             .child(self.text_menu.clone())
     }

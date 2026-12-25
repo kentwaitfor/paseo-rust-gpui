@@ -84,6 +84,7 @@ fn told(files: Vec<Arc<File>>) -> Told {
             is_too_large: false,
         },
         refreshes: Some(false),
+        ..Told::default()
     }
 }
 

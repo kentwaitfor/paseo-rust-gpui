@@ -1,4 +1,5 @@
-//! Icons, drawn in one color. They are from Lucide, except for Paseo's own mark.
+//! Icons, drawn in one color. They are from Lucide, except for the marks of Paseo and of
+//! others.
 
 use gpui::prelude::*;
 use gpui::{Pixels, Svg, svg};
@@ -48,6 +49,7 @@ pub enum Icon {
     GitCommit,
     GitMerge,
     GitPullRequest,
+    GitPullRequestClosed,
     Import,
     Info,
     Link,
@@ -86,6 +88,12 @@ pub enum Icon {
     Upload,
     Wrench,
     X,
+    /// The marks of the places that host repositories.
+    GitHub,
+    GitLab,
+    Gitea,
+    Forgejo,
+    Codeberg,
 }
 
 impl Icon {
@@ -129,8 +137,16 @@ impl Icon {
             Self::FolderTree => include_str!("../assets/icons/folder-tree.svg"),
             Self::GitBranch => include_str!("../assets/icons/git-branch.svg"),
             Self::GitCommit => include_str!("../assets/icons/git-commit-horizontal.svg"),
+            Self::GitHub => include_str!("../assets/icons/forges/github.svg"),
+            Self::GitLab => include_str!("../assets/icons/forges/gitlab.svg"),
+            Self::Gitea => include_str!("../assets/icons/forges/gitea.svg"),
+            Self::Forgejo => include_str!("../assets/icons/forges/forgejo.svg"),
+            Self::Codeberg => include_str!("../assets/icons/forges/codeberg.svg"),
             Self::GitMerge => include_str!("../assets/icons/git-merge.svg"),
             Self::GitPullRequest => include_str!("../assets/icons/git-pull-request.svg"),
+            Self::GitPullRequestClosed => {
+                include_str!("../assets/icons/git-pull-request-closed.svg")
+            }
             Self::Import => include_str!("../assets/icons/import.svg"),
             Self::Info => include_str!("../assets/icons/info.svg"),
             Self::Link => include_str!("../assets/icons/link-2.svg"),

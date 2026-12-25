@@ -52,7 +52,7 @@ impl Place {
 
 /// A button and its icon, whose `color` turns into the foreground's under a mouse.
 pub fn icon_button(
-    (name, label): (Name, &'static str),
+    (name, label): (Name, impl Into<SharedString>),
     drawing: Icon,
     color: Color,
     place: Place,
@@ -122,7 +122,7 @@ pub fn header_button(named: (Name, &'static str), sizing: Sizing, theme: &Theme)
 }
 
 fn frame(
-    (name, label): (Name, &'static str),
+    (name, label): (Name, impl Into<SharedString>),
     place: Place,
     size: Pixels,
     theme: &Theme,

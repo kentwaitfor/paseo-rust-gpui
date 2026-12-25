@@ -10,14 +10,15 @@ use std::{env, fs};
 
 use gpui::prelude::*;
 use gpui::{Context, Entity, Pixels, Point, Window, div, point, px, size};
-use paseo_changes::{Checkout, Diff, Git, Tree, file};
+use jiff::Timestamp;
+use paseo_changes::{Checkout, Commits, Diff, Git, Tree, file};
 use paseo_changes_view::{
     GitButton, GitButtonStyle, Layout, Panel, Preferences, Shows, Status, Told,
 };
 use paseo_git_actions::{
     Actions, Archiving, Base, Hosting, Progress, Repository, Ship, Situation, Upstream,
 };
-use paseo_protocol::CheckoutDiffGetResponsePayloadFilesItem;
+use paseo_protocol::{CheckoutCommitsListResponsePayload, CheckoutDiffGetResponsePayloadFilesItem};
 use paseo_ui::content::Choices;
 use paseo_ui::driver::{Step, picture_after};
 use paseo_ui::file_menu::{FileAction, Offers};
@@ -26,13 +27,13 @@ use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
 
 const UI: &str = "Liberation Sans";
 
-/// The panel where the original has it: in a sidebar, below the bar of the repository.
+/// The panel where the original has it: in a sidebar, below its tabs.
 struct Page(Entity<Panel>);
 
 impl Render for Page {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let panel = div().absolute().left(px(880.)).top(px(72.));
-        let panel = panel.w(px(320.)).h(px(695.)).child(self.0.clone());
+        let panel = div().absolute().left(px(880.)).top(px(36.));
+        let panel = panel.w(px(320.)).h(px(764.)).child(self.0.clone());
         let panel = panel.bg(cx.theme().colors.surface_sidebar);
         div()
             .size_full()
@@ -127,6 +128,22 @@ fn cases() -> Vec<Case> {
         case("inline", Shows::Both, vec![]),
         case("inline-options", Shows::Both, click(options)),
         case("text-menu", Shows::Both, menu(at(980., 168.))),
+        case("commits", Shows::Tree, click(at(1040., 784.))),
+        case(
+            "commits-hover",
+            Shows::Tree,
+            vec![
+                Step::Click(at(1040., 784.), 1),
+                Step::Wait(Duration::from_millis(100)),
+                Step::MoveTo(at(1040., 762.)),
+            ],
+        ),
+        case("branches", Shows::Tree, click(at(918., 53.5))),
+        case(
+            "branch-tooltip",
+            Shows::Tree,
+            vec![Step::MoveTo(at(918., 53.5))],
+        ),
         case("git", Shows::Tree, vec![]),
         case("git-hover", Shows::Tree, vec![Step::MoveTo(at(772., 17.5))]),
         case("git-open", Shows::Tree, click(at(828., 17.5))),
@@ -134,12 +151,12 @@ fn cases() -> Vec<Case> {
     ]
 }
 
-fn told(files: &[CheckoutDiffGetResponsePayloadFilesItem]) -> Told {
+fn told(files: &[CheckoutDiffGetResponsePayloadFilesItem], commits: &Commits) -> Told {
     let git = Git {
         branch: Some("feature".into()),
         base: Some("main".into()),
         is_dirty: true,
-        ahead: 1,
+        ahead: 3,
         ..Git::default()
     };
     let files: Vec<_> = files.iter().map(|wire| Arc::new(file(wire))).collect();
@@ -154,6 +171,8 @@ fn told(files: &[CheckoutDiffGetResponsePayloadFilesItem]) -> Told {
             is_too_large: false,
         },
         refreshes: Some(false),
+        commits: commits.clone(),
+        ..Told::default()
     }
 }
 
@@ -164,6 +183,14 @@ fn main() {
     let changed = fs::read_to_string(folder.join("changed.json")).expect("the changes");
     let changed: Vec<CheckoutDiffGetResponsePayloadFilesItem> =
         serde_json::from_str(&changed).expect("files");
+    let commits = fs::read_to_string(folder.join("commits.json")).expect("the commits");
+    let mut commits: CheckoutCommitsListResponsePayload =
+        serde_json::from_str(&commits).expect("commits");
+    for commit in &mut commits.commits {
+        // As fresh as in the original.
+        commit.author_date = Timestamp::now().to_string();
+    }
+    let commits = Commits::from(&commits);
     let look = Choices {
         ui: UI.into(),
         mono: "Liberation Mono".into(),
@@ -225,7 +252,9 @@ fn main() {
                             ..Preferences::default()
                         };
                         panel.set_preferences(preferences, cx);
-                        panel.tell(told(&changed), cx);
+                        panel.tell(told(&changed, &commits), cx);
+                        let branches = vec!["feature".into(), "main".into()];
+                        panel.tell_branches(Ok(branches), cx);
                         panel
                     });
                     Page(panel)

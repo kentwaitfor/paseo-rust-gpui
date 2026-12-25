@@ -1,7 +1,7 @@
 //! The bar over what a panel shows.
 
 use gpui::prelude::*;
-use gpui::{Div, MouseButton, Pixels, Role, SharedString, Stateful, Window, div, px};
+use gpui::{AnyElement, Div, MouseButton, Pixels, Role, SharedString, Stateful, Window, div, px};
 
 use crate::button::{Place, icon_button};
 use crate::control::{Control, Ring, Tooltip};
@@ -11,6 +11,7 @@ use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
 use crate::theme::{Theme, icon, radius};
+use crate::tight::tight;
 
 /// From the edge of the panel to what can be seen at its end.
 const RAIL: Pixels = px(8.);
@@ -57,22 +58,57 @@ pub fn controls() -> Div {
 }
 
 pub fn toolbar_button(
-    (name, label): (Name, &'static str),
+    (name, label): (Name, impl Into<SharedString>),
     icon: Icon,
     sizing: Sizing,
     theme: &Theme,
 ) -> Control {
+    let label = label.into();
     let color = theme.colors.foreground_extra_muted;
-    icon_button((name, label), icon, color, Place::Block, sizing, theme)
-        .tooltip(Tooltip::new(label, Side::Bottom).small())
+    icon_button(
+        (name, label.clone()),
+        icon,
+        color,
+        Place::Block,
+        sizing,
+        theme,
+    )
+    .tooltip(Tooltip::new(label, Side::Bottom).small())
 }
 
 /// A text that opens a menu, such as the name of what is chosen.
 pub fn label_button(
-    (name, label): (Name, impl Into<SharedString>),
+    named: (Name, impl Into<SharedString>),
     text: impl Into<SharedString>,
     is_open: bool,
     sizing: Sizing,
+    window: &Window,
+    theme: &Theme,
+) -> Control {
+    let arrow = Icon::ChevronDown
+        .draw(icon::XS, sizing)
+        .text_color(theme.colors.foreground_extra_muted);
+    let parts = |words: Div| [words.into_any_element(), arrow.into_any_element()];
+    words_button(named, text, is_open, parts, window, theme)
+}
+
+/// A text behind an icon, that goes somewhere.
+pub fn link_button(
+    named: (Name, impl Into<SharedString>),
+    icon: impl IntoElement,
+    text: impl Into<SharedString>,
+    window: &Window,
+    theme: &Theme,
+) -> Control {
+    let parts = |words: Div| [icon.into_any_element(), words.into_any_element()];
+    words_button(named, text, false, parts, window, theme)
+}
+
+fn words_button(
+    (name, label): (Name, impl Into<SharedString>),
+    text: impl Into<SharedString>,
+    is_open: bool,
+    parts: impl FnOnce(Div) -> [AnyElement; 2],
     window: &Window,
     theme: &Theme,
 ) -> Control {
@@ -81,7 +117,7 @@ pub fn label_button(
     let group = name.as_str().to_owned();
     let words = div()
         .min_w_0()
-        .truncate()
+        .flex()
         .text_size(size)
         .line_height(line_height(size, window))
         .text_color(if is_open {
@@ -90,10 +126,7 @@ pub fn label_button(
             theme.colors.foreground_muted
         })
         .group_hover(group.clone(), move |words| words.text_color(bright))
-        .child(text.into());
-    let arrow = Icon::ChevronDown
-        .draw(icon::XS, sizing)
-        .text_color(theme.colors.foreground_extra_muted);
+        .child(tight(text).shortens());
     let button = div()
         .group(group)
         .named(name.clone())
@@ -109,7 +142,6 @@ pub fn label_button(
         .active(move |button| button.bg(highlight))
         .when(is_open, |button| button.bg(highlight))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(words)
-        .child(arrow);
+        .children(parts(words));
     Control::new(name, button, Ring::Around(radius::MD))
 }

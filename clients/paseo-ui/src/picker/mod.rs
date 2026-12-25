@@ -20,9 +20,9 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Empty, Entity, EventEmitter, Focusable, FontWeight,
-    KeyDownEvent, Keystroke, Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription,
-    Window, div, px,
+    AnyElement, AnyView, App, Bounds, Context, Div, Empty, Entity, EventEmitter, Focusable,
+    FontWeight, KeyDownEvent, Keystroke, Pixels, Role, ScrollHandle, SharedString, Stateful,
+    Subscription, Window, div, px,
 };
 
 pub use self::choices::{Choice, Finds};
@@ -36,7 +36,7 @@ pub use crate::popup::Opens;
 use crate::popup::{INNER_RADIUS, IS_NATIVE, Opening, backdrop, frame, is_compact};
 use crate::sheet::{Gone, Leave, Panel, Stops, header, panel};
 use crate::text_field::{Kind, TextField, TextFieldEvent};
-use crate::theme::{ActiveTheme, icon};
+use crate::theme::{ActiveTheme, Theme, icon};
 
 /// Paseo's name for the box of every picker.
 pub const PICKER: Name = Name::new("combobox-desktop-container");
@@ -62,6 +62,10 @@ pub enum PickerEvent<T> {
     Picked(T),
     Closed,
 }
+
+/// Somebody typed this into the search of a [`Picker`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Searched(pub String);
 
 struct Search {
     placeholder: SharedString,
@@ -94,10 +98,17 @@ pub struct Picker<T> {
     /// In a narrow window it is in this.
     sheet: Entity<Panel>,
     has_header: bool,
+    /// It stays open after a pick.
+    stays_open: bool,
+    /// Nothing can be picked meanwhile.
+    is_busy: bool,
+    /// Below the list.
+    footer: Option<AnyView>,
     _sheet: [Subscription; 2],
 }
 
 impl<T: 'static> EventEmitter<PickerEvent<T>> for Picker<T> {}
+impl<T: 'static> EventEmitter<Searched> for Picker<T> {}
 
 impl<T: Clone + PartialEq + 'static> Picker<T> {
     /// `title` is what a screen reader calls it, and what is above the list on a phone.
@@ -119,6 +130,9 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             ],
             sheet,
             has_header: false,
+            stays_open: false,
+            is_busy: false,
+            footer: None,
             name,
             title: title.into(),
             opens,
@@ -164,6 +178,30 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
     pub const fn with_header(mut self) -> Self {
         self.has_header = true;
         self
+    }
+
+    /// Whoever hears of a pick closes it.
+    #[must_use]
+    pub const fn stays_open(mut self) -> Self {
+        self.stays_open = true;
+        self
+    }
+
+    /// While something happens with what was picked, nothing else can be.
+    pub fn set_busy(&mut self, is_busy: bool, cx: &mut Context<Self>) {
+        self.is_busy = is_busy;
+        cx.notify();
+    }
+
+    pub fn set_nothing_found(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.nothing_found = text.into();
+        cx.notify();
+    }
+
+    /// Something below the list, behind a line.
+    pub fn set_footer(&mut self, footer: Option<AnyView>, cx: &mut Context<Self>) {
+        self.footer = footer;
+        cx.notify();
     }
 
     /// Adds or removes the search the next time it opens, for a list that can be short.
@@ -216,6 +254,9 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
                 _changed: cx.subscribe(&field, |own, _, event, cx| {
                     if *event == TextFieldEvent::Changed {
                         own.find(cx);
+                        if let Some(searching) = &own.searching {
+                            cx.emit(Searched(searching.field.read(cx).text().to_owned()));
+                        }
                     }
                 }),
                 field,
@@ -291,9 +332,14 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
     }
 
     fn pick(&mut self, place: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_busy {
+            return;
+        }
         if let Some(index) = self.shown.get(place) {
             cx.emit(PickerEvent::Picked(self.choices[*index].value.clone()));
-            self.close(window, cx);
+            if !self.stays_open {
+                self.close(window, cx);
+            }
         }
     }
 
@@ -430,6 +476,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             .py_2()
             .when(IS_NATIVE, |row| row.mx_1().mb_1())
             .cursor_pointer()
+            .when(self.is_busy, |row| row.opacity(0.55))
             .map(|row| {
                 if is_active {
                     row.aria_active_descendant().bg(pressed)
@@ -440,7 +487,12 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             })
             .on_click(cx.listener(move |own, _, window, cx| own.pick(place, window, cx)))
             .children(choice.icon.map(|drawing| {
-                slot().child(drawing.draw(glyph, sizing).text_color(colors.foreground))
+                let (size, color) = if choice.has_quiet_icon {
+                    (icon::SM, colors.foreground_muted)
+                } else {
+                    (glyph, colors.foreground)
+                };
+                slot().child(drawing.draw(size, sizing).text_color(color))
             }))
             .child(
                 div()
@@ -512,6 +564,12 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         })
     }
 
+    fn draw_footer(&self, theme: &Theme) -> Option<Div> {
+        let footer = div().flex_none().border_t_1();
+        let footer = footer.border_color(theme.colors.border);
+        Some(footer.child(self.footer.clone()?))
+    }
+
     fn draw_in_sheet(&self, leave: Leave, window: &Window, cx: &Context<Self>) -> AnyElement {
         let below = window.insets().safe_area.bottom - window.insets().ime.bottom;
         div()
@@ -526,6 +584,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             .on_key_down(cx.listener(Self::hear_key_down))
             .child(self.draw_title(leave, window, cx))
             .child(self.draw_list(true, window, cx))
+            .children(self.draw_footer(cx.theme()))
             .into_any_element()
     }
 
@@ -551,6 +610,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             .on_key_down(cx.listener(Self::hear_key_down))
             .children(search)
             .child(self.draw_list(false, window, cx))
+            .children(self.draw_footer(theme))
             .into_any_element()
     }
 }

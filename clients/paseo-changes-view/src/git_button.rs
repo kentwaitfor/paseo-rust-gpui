@@ -3,8 +3,9 @@
 use gpui::prelude::*;
 use gpui::{Context, Div, Entity, EventEmitter, MouseButton, Role, SharedString, Stateful};
 use gpui::{Subscription, Window, div, px};
-use paseo_git_actions::{Action, Actions, Offer, Progress};
+use paseo_git_actions::{Action, Actions, Forge, Offer, Progress};
 use paseo_ui::button::Place;
+use paseo_ui::color::Color;
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
@@ -96,7 +97,12 @@ impl GitButton {
     fn item(&self, offer: &Offer) -> Item<Action> {
         let action = offer.action;
         let item = Item::new(names::git_item(action), offer.label.clone(), action);
-        let item = item.icon(drawing(action)).disabled(offer.is_disabled);
+        let (icon, color) = drawing(action, &self.actions.forge);
+        let item = item.icon(icon).disabled(offer.is_disabled);
+        let item = match color {
+            Some(color) => item.icon_color(color),
+            None => item,
+        };
         let item = match offer.progress {
             Progress::Idle => item,
             Progress::Running => item.pending(offer.running.clone()),
@@ -147,7 +153,8 @@ impl GitButton {
                 .justify_center()
                 .child(ring)
         } else {
-            let icon = drawing(first.action).draw(icon::MD, sizing);
+            let (icon, color) = drawing(first.action, &self.actions.forge);
+            let icon = icon.draw(icon::MD, sizing);
             div()
                 .flex()
                 .items_center()
@@ -155,7 +162,7 @@ impl GitButton {
                     true => content.gap_2(),
                     false => content.gap_1(),
                 })
-                .child(icon.text_color(theme.colors.foreground_muted))
+                .child(icon.text_color(color.unwrap_or(theme.colors.foreground_muted)))
                 .child(
                     div()
                         .text_size(size)
@@ -260,8 +267,9 @@ fn part(name: Name, label: SharedString, theme: &Theme) -> Stateful<Div> {
         .active(move |part| part.bg(ground))
 }
 
-const fn drawing(action: Action) -> Icon {
-    match action {
+/// What stands for an action, and its color if it has one of its own.
+const fn drawing(action: Action, forge: &Forge) -> (Icon, Option<Color>) {
+    let icon = match action {
         Action::Commit => Icon::GitCommit,
         Action::Pull => Icon::Download,
         Action::Push => Icon::Upload,
@@ -269,10 +277,23 @@ const fn drawing(action: Action) -> Icon {
         Action::Request
         | Action::MergeRequest(_)
         | Action::EnableAutoMerge(_)
-        | Action::DisableAutoMerge => Icon::GitPullRequest,
+        | Action::DisableAutoMerge => return mark(forge),
         Action::MergeBranch => Icon::GitMerge,
         Action::MergeFromBase => Icon::RefreshCcw,
         Action::Archive => Icon::Archive,
+    };
+    (icon, None)
+}
+
+/// The mark of a host. Its color is the same in every theme.
+const fn mark(forge: &Forge) -> (Icon, Option<Color>) {
+    match forge {
+        Forge::GitHub => (Icon::GitHub, None),
+        Forge::GitLab => (Icon::GitLab, Some(Color::hex(0xfc_6d_26))),
+        Forge::Gitea => (Icon::Gitea, Some(Color::hex(0x60_99_26))),
+        Forge::Forgejo => (Icon::Forgejo, Some(Color::hex(0xfb_92_3c))),
+        Forge::Codeberg => (Icon::Codeberg, Some(Color::hex(0x21_85_d0))),
+        Forge::Other(_) => (Icon::GitPullRequest, None),
     }
 }
 

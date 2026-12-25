@@ -444,7 +444,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             Status::Idle => item.icon.map(|(drawing, size)| {
                 let drawing = drawing.draw(size, sizing);
                 drawing
-                    .text_color(colors.foreground_muted)
+                    .text_color(item.icon_color.unwrap_or(colors.foreground_muted))
                     .into_any_element()
             }),
         };

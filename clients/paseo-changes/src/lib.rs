@@ -5,6 +5,7 @@
 
 mod changes;
 mod checkout;
+mod commits;
 mod comparison;
 mod frames;
 mod older;
@@ -13,6 +14,7 @@ mod tree;
 
 pub use changes::{Changes, Diff, Problem, WatchId, Wish};
 pub use checkout::{Checkout, Git};
+pub use commits::{Commit, Commits};
 pub use comparison::Comparison;
 pub use older::file;
 pub use revision::{Broken, Revisions, Told};

@@ -25,6 +25,8 @@ export function change(repo: string) {
   write("config.yaml", ["a: 1"]);
   git("add", "-A");
   git("commit", "-m", "Add the last value");
+  git("commit", "--allow-empty", "-m", "Say in a line that is too long for the sidebar what this commit is for");
+  git("commit", "--allow-empty", "-m", "Try again");
   write("src/app/main.ts", [...before.slice(0, 3), "const other = 1;", ...before.slice(3, 20), ...before.slice(21)]);
   rmSync(path.join(repo, "src/app/old.css"));
   const long = "src/app/a-component-with-a-name-that-is-much-too-long-for-the-tree.tsx";

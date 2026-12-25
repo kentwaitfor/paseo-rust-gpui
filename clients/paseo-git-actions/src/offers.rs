@@ -1,8 +1,8 @@
 //! Which actions are offered, and which one is first.
 
 use crate::{
-    Action, Hosting, Mergeable, Merging, Method, Progress, Repository, Request, RequestState, Ship,
-    Upstream,
+    Action, Forge, Hosting, Mergeable, Merging, Method, Progress, Repository, Request,
+    RequestState, Ship, Upstream,
 };
 
 /// Whether the workspace can be archived.
@@ -49,6 +49,8 @@ pub struct Offer {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Actions {
+    /// Whose mark is on what is done there.
+    pub forge: Forge,
     /// What somebody most likely wants to do next.
     pub first: Option<Offer>,
     /// The first one can be among them.
@@ -110,6 +112,7 @@ impl Situation<'_> {
             others.push(Action::Archive);
         }
         Actions {
+            forge: self.hosting.forge.clone(),
             first: first.map(offer),
             others: others.into_iter().map(offer).collect(),
         }

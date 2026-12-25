@@ -10,7 +10,7 @@ mod repository;
 mod request;
 
 pub use action::{Action, Method, Progress, Ship};
-pub use forge::Forge;
+pub use forge::{Forge, SignIn};
 pub use offers::{Actions, Archiving, Offer, Situation};
 pub use repository::{Base, Repository, Upstream};
-pub use request::{Hosting, Mergeable, Merging, Request, RequestState};
+pub use request::{Hosting, Mergeable, Merging, Outcome, Request, RequestState};

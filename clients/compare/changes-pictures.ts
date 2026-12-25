@@ -38,6 +38,14 @@ const cases: Record<string, (page: any) => Promise<void>> = {
     const { x, y } = await seen(page, "git-diff-scroll").boundingBox();
     await page.mouse.click(x + 100, y + 60, { button: "right" });
   },
+  commits: click("commits-section-header"),
+  "commits-hover": async (page) => {
+    await click("commits-section-header")(page);
+    await page.waitForTimeout(700);
+    await page.locator('[data-testid^="commit-row-"]').nth(1).hover();
+  },
+  branches: click("changes-branch-switcher"),
+  "branch-tooltip": (page) => seen(page, "changes-branch-switcher").hover(),
   git: async () => {},
   "git-hover": (page) => seen(page, "changes-primary-cta").hover(),
   "git-open": click("changes-primary-cta-caret"),
@@ -61,7 +69,7 @@ async function take(open: any) {
       await page.waitForTimeout(900);
       await page.screenshot({ path: path.join(folder!, `${name}-${theme}-original.png`) });
       const boxes = await page.evaluate(() =>
-        [...document.querySelectorAll('[data-testid^="changes-"], [data-testid^="workspace-archive"], [data-testid^="commits-"]')]
+        [...document.querySelectorAll('[data-testid^="changes-"], [data-testid^="workspace-archive"], [data-testid^="commit"], [data-testid^="combobox"]')]
           .map((element) => [element, element.getBoundingClientRect()] as const)
           .filter(([, box]) => box.width > 0)
           .map(([element, box]) => `${element.getAttribute("data-testid")} ${box.x},${box.y} ${box.width}x${box.height}`),
@@ -77,6 +85,8 @@ async function take(open: any) {
 async function keep(client: any, repo: string) {
   const diff = await client.getCheckoutDiff(repo, { mode: "all", baseRef: "main" });
   writeFileSync(path.join(folder!, "changed.json"), JSON.stringify(diff.files));
+  const commits = await client.listCheckoutCommits(repo);
+  writeFileSync(path.join(folder!, "commits.json"), JSON.stringify({ cwd: "/", requestId: "", error: null, ...commits }));
 }
 
 await withChats({ one: "Hello" }, take, PORT, change, keep);

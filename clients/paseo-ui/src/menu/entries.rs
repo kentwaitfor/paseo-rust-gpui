@@ -2,6 +2,7 @@
 
 use gpui::{Pixels, SharedString};
 
+use crate::color::Color;
 use crate::icon::Icon;
 use crate::names::Name;
 use crate::shortcut::Shortcut;
@@ -31,6 +32,8 @@ pub struct Item<A> {
     pub(super) does: Does<A>,
     pub(super) description: Option<SharedString>,
     pub(super) icon: Option<(Icon, Pixels)>,
+    /// Muted if there is none.
+    pub(super) icon_color: Option<Color>,
     pub(super) mark: Mark,
     pub(super) shortcut: Option<Shortcut>,
     pub(super) status: Status,
@@ -105,6 +108,7 @@ impl<A> Item<A> {
             does,
             description: None,
             icon: None,
+            icon_color: None,
             mark: Mark::None,
             shortcut: None,
             status: Status::Idle,
@@ -126,6 +130,12 @@ impl<A> Item<A> {
     }
 
     /// Paseo draws some of them smaller than others.
+    #[must_use]
+    pub const fn icon_color(mut self, color: Color) -> Self {
+        self.icon_color = Some(color);
+        self
+    }
+
     #[must_use]
     pub const fn icon_of(mut self, icon: Icon, size: Pixels) -> Self {
         self.icon = Some((icon, size));

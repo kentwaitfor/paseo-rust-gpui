@@ -4,13 +4,16 @@ use paseo_protocol::{CheckoutPrStatusMergeable, CheckoutPrStatusResponsePayload 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{Forge, Method};
+use crate::{Forge, Method, SignIn};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hosting {
     pub forge: Forge,
     /// Somebody is signed in there.
     pub is_connected: bool,
+    pub sign_in: SignIn,
+    /// Why it doesn't know the change request.
+    pub problem: Option<String>,
     pub request: Option<Request>,
 }
 
@@ -20,6 +23,8 @@ impl Default for Hosting {
         Self {
             forge: Forge::default(),
             is_connected: true,
+            sign_in: SignIn::NothingToDo,
+            problem: None,
             request: None,
         }
     }
@@ -41,7 +46,40 @@ pub struct Request {
 pub enum RequestState {
     Open,
     Closed,
+    Merged,
     Other,
+}
+
+/// What people call it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Open,
+    Merged,
+    Closed,
+}
+
+impl Request {
+    /// Its number, which is only in its address.
+    pub fn number(&self) -> Option<u64> {
+        let (_, rest) = self.url.split_once("://")?;
+        let path = rest.split(['?', '#']).next()?;
+        let parts: Vec<_> = path.split('/').skip(1).collect();
+        parts.windows(2).find_map(|pair| {
+            let is_number =
+                !pair[1].is_empty() && pair[1].bytes().all(|byte| byte.is_ascii_digit());
+            (matches!(pair[0], "pull" | "pulls" | "merge_requests") && is_number)
+                .then(|| pair[1].parse().ok())?
+        })
+    }
+
+    pub const fn outcome(&self) -> Outcome {
+        match self.state {
+            _ if self.is_merged => Outcome::Merged,
+            RequestState::Merged => Outcome::Merged,
+            RequestState::Open => Outcome::Open,
+            RequestState::Closed | RequestState::Other => Outcome::Closed,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +120,7 @@ impl From<&Payload> for Hosting {
                 state: match told.state.as_str() {
                     "open" => RequestState::Open,
                     "closed" => RequestState::Closed,
+                    "merged" => RequestState::Merged,
                     _ => RequestState::Other,
                 },
                 is_draft: told.is_draft == Some(true),
@@ -97,6 +136,12 @@ impl From<&Payload> for Hosting {
         Self {
             forge: Forge::new(payload.forge.as_deref()),
             is_connected: payload.github_features_enabled,
+            sign_in: match payload.auth_state.as_ref().and_then(Value::as_str) {
+                Some("cli_missing") => SignIn::ProgramMissing,
+                Some("unauthenticated") => SignIn::Missing,
+                _ => SignIn::NothingToDo,
+            },
+            problem: payload.error.as_ref().map(|error| error.message.clone()),
             request,
         }
     }
@@ -224,5 +269,34 @@ impl GitLab {
             methods: Method::ALL.to_vec(),
             preferred: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn its_number_is_in_its_address() {
+        let number = |url: &str| {
+            let request = Request {
+                url: url.into(),
+                state: RequestState::Open,
+                is_draft: false,
+                is_merged: false,
+                mergeable: Mergeable::Unknown,
+                merging: None,
+            };
+            request.number()
+        };
+        assert_eq!(number("https://github.com/a/b/pull/12"), Some(12));
+        assert_eq!(number("https://a.example/a/b/pulls/3/files"), Some(3));
+        assert_eq!(
+            number("https://a.example/a/-/merge_requests/7?x=1"),
+            Some(7)
+        );
+        assert_eq!(number("https://a.example/pull/b/pull/9"), Some(9));
+        assert_eq!(number("https://a.example/a/b/issues/3"), None);
+        assert_eq!(number("https://a.example/pull/3a"), None);
     }
 }

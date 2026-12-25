@@ -53,7 +53,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the list of workspaces shows |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
 | `clients/paseo-changes/src` | Written in Rust after the parts of Paseo's app, client library and protocol package that follow changed files, with their texts |
-| `clients/paseo-changes-view/src` | Written in Rust after the panel of changes and the Git button in Paseo's app, with its texts, sizes and test IDs |
+| `clients/paseo-changes-view/src` | Written in Rust after the panel of changes, the Git button and the list of commits in Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-git-actions/src` | Written in Rust after the part of Paseo's app that decides which Git actions it offers, with its texts |
 | `clients/paseo-git-actions/tests/original-offers.jsonl` | Which Git actions Paseo's app offered in 250 random repositories, recorded from its source |
 | `clients/paseo-changes/tests/original-changes.jsonl` | What Paseo's client made of 30 random stories of changed files, recorded from its source |
@@ -140,7 +140,8 @@ It is available under the MIT License:
 
 <https://lucide.dev>, version 1.50.0
 
-The files in `clients/paseo-ui/assets/icons`, except its `admonitions` folder, are icons of Lucide, copied without
+The files in `clients/paseo-ui/assets/icons`, except its `admonitions` and `forges`
+folders, are icons of Lucide, copied without
 changes. `pending-picture.svg` is one of them in a large empty square, as Paseo sets it. The license of Lucide, which
 also covers the icons that come from Feather:
 
@@ -518,6 +519,13 @@ above, Copyright (c) 2017 Dom Christie.
 The files in `clients/paseo-ui/assets/icons/admonitions` are icons of <https://github.com/primer/octicons>, copied
 without changes to the shapes. They are available under the MIT License, with the same text as above, Copyright (c)
 GitHub Inc.
+
+## Marks of hosts of repositories
+
+The files in `clients/paseo-ui/assets/icons/forges` are the marks of GitHub, GitLab, Gitea, Forgejo and Codeberg, copied
+from Paseo's app without changes to the shapes. The clients show them only next to what is done at that host. The marks
+belong to their owners: GitHub, GitLab, the Gitea project, the Forgejo project and Codeberg. None of them has a part in
+this project or endorses it. The license of this repository gives no right to the marks.
 
 ## Packages in the plugins for OpenCode
 
