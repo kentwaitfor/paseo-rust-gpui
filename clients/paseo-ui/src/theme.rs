@@ -3,7 +3,9 @@
 //! A theme picks a few colors, and the others follow from them. `tests/original-themes.json` holds
 //! what Paseo makes of the same picks.
 
-use gpui::{App, Context, Global, Pixels, Subscription, Window, WindowAppearance, px};
+use gpui::{
+    App, BoxShadow, Context, Global, Pixels, Subscription, Window, WindowAppearance, point, px,
+};
 
 use crate::color::Color;
 
@@ -145,7 +147,21 @@ pub struct Shadows {
 pub struct Shadow {
     pub color: Color,
     pub drop: Pixels,
+    /// As a browser counts it.
     pub blur: Pixels,
+}
+
+impl Shadow {
+    pub fn cast(self) -> BoxShadow {
+        BoxShadow {
+            color: self.color.into(),
+            offset: point(px(0.), self.drop),
+            // GPUI's is how far half of it reaches, and that of a browser is twice as much.
+            blur_radius: self.blur / 2.,
+            spread_radius: px(0.),
+            inset: false,
+        }
+    }
 }
 
 /// The user can change them.

@@ -10,6 +10,7 @@ pub mod content;
 pub mod control;
 pub mod device;
 pub mod drop_zone;
+pub mod find_bar;
 pub mod floating;
 pub mod font;
 pub mod form;
