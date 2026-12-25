@@ -207,6 +207,13 @@ impl Agents {
             {
                 taken.insert((agent.provider.clone(), agent.session.id.clone()));
             }
+            if agent.archived_at.is_none() || agent.visibility != Visibility::Shown {
+                for former in &agent.former {
+                    let names = [Some(&*former.saved.id), former.native_name()];
+                    let names = names.into_iter().flatten();
+                    taken.extend(names.map(|name| (former.provider.clone(), name.to_owned())));
+                }
+            }
         }
         taken
     }
@@ -225,11 +232,17 @@ impl Agents {
         let mut archived = None;
         for live in live {
             let agent = &live.state.lock().await.agent;
-            if agent.provider != provider || agent.session.id != session {
+            let is_current = agent.provider == provider && agent.session.id == session;
+            let mut former = agent.former.iter();
+            if !is_current && !former.any(|former| former.has_name(provider, session)) {
                 continue;
             }
             if agent.archived_at.is_none() {
                 return Err(AgentError::AlreadyImported(session.into()));
+            }
+            if !is_current {
+                // It went on with another provider, so it does not come back for this.
+                continue;
             }
             archived = Some(agent.clone());
         }

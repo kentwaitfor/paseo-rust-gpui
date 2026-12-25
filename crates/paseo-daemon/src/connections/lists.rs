@@ -74,7 +74,7 @@ pub struct Lists {
 /// An entry in a queue's list. The hold has a number too, so that a client hears about it.
 #[derive(Debug, Clone, PartialEq)]
 enum Waiting {
-    Message(Listed),
+    Message(Box<Listed>),
     Held(bool),
 }
 
@@ -191,9 +191,12 @@ impl Lists {
         let mut queues = self.queues.lock().await;
         let waiting = daemon.agents.waiting(agent).await?;
         let held = Waiting::Held(waiting.iter().any(|message| message.held));
-        let messages = waiting
-            .into_iter()
-            .map(|message| (format!("item:{}", message.id), Waiting::Message(message)));
+        let messages = waiting.into_iter().map(|message| {
+            (
+                format!("item:{}", message.id),
+                Waiting::Message(Box::new(message)),
+            )
+        });
         let queue = queues.entry(agent.to_owned()).or_default();
         queue.set_all(std::iter::once(("meta".to_owned(), held)).chain(messages));
         Ok(queue.read(after))
@@ -611,7 +614,7 @@ fn delta(update: Update<Waiting>) -> AgentQueueSyncResponseMessagePayloadDelta {
             Waiting::Message(message) => {
                 upserts.push(AgentQueueSyncResponseMessagePayloadSnapshotItemsItem {
                     seq: number(seq),
-                    value: queue_requests::waiting(message),
+                    value: queue_requests::waiting(*message),
                 });
             }
         }

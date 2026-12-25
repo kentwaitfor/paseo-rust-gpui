@@ -23,6 +23,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-core/src/agents/news.rs` | Written in Rust after Paseo, with its texts for agents |
 | `crates/paseo-core/src/agents/following.rs`, `crates/paseo-core/src/agents/reported.rs` | Written in Rust after Paseo's subscriptions between agents |
 | `crates/paseo-core/src/agents/mailbox.rs` | Written in Rust after Paseo's delivery of messages that wait |
+| `crates/paseo-core/src/agents/switching.rs`, `crates/paseo-core/src/timeline/handing_over.rs`, `crates/paseo-daemon/src/agents/live/switch.rs`, `crates/paseo-daemon/src/adapters/storage/moving.rs` | Written in Rust after the way Paseo moves a conversation to another provider, with its texts |
 | `crates/paseo-core/src/agents/caller.rs` | Written in Rust after Paseo's rules for agents that use its tools, with its texts |
 | `crates/paseo-core/src/agents/creating.rs`, `crates/paseo-daemon/src/agent_tools/creation.rs`, `crates/paseo-daemon/src/connections/agent_making.rs`, `crates/paseo-daemon/src/connections/provider_tools.rs` | Written in Rust after Paseo's tools that create agents and show providers, with their texts |
 | `crates/paseo-daemon/src/agent_tools/tools.json` and `tools-of-the-user.json` | The descriptions of Paseo's tools for agents, copied without changes from what its server sends |

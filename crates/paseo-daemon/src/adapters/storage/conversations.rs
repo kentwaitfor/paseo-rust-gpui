@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde::de::{Deserializer, Visitor};
 use serde_json::{Map, Value, json};
 
-use super::Database;
+use super::{Database, Moving};
 
 const SCOPE: &str = "SELECT id FROM timeline_scopes WHERE agent_id = ? AND subagent_id IS NULL";
 
@@ -110,6 +110,63 @@ impl Conversations {
         })
     }
 
+    /// The moves to another provider that are not finished, by agent. Those that this daemon
+    /// cannot read are left out.
+    pub fn moving(&self) -> rusqlite::Result<Vec<(String, Moving)>> {
+        self.database.read(|sql| {
+            let mut found = sql.prepare(
+                "SELECT agent_id, provider_switch FROM timeline_scopes \
+                 WHERE provider_switch IS NOT NULL AND subagent_id IS NULL",
+            )?;
+            let mut rows = found.query([])?;
+            let mut moving = vec![];
+            while let Some(row) = rows.next()? {
+                let (agent, saved): (String, String) = (row.get(0)?, row.get(1)?);
+                match Moving::read(&saved) {
+                    Ok(one) => moving.push((agent, one)),
+                    Err(error) => tracing::warn!(%error, agent, "an unknown kind of move"),
+                }
+            }
+            Ok(moving)
+        })
+    }
+
+    pub fn set_moving(&self, agent: &str, moving: Option<&Moving>) -> rusqlite::Result<()> {
+        self.database.write(|sql| {
+            let scope: i64 = sql.query_row(SCOPE, [agent], |row| row.get(0))?;
+            set_moving(sql, scope, moving)
+        })
+    }
+
+    /// Saves the row with which the agent moves to another provider. From here on the move counts.
+    pub fn move_over(
+        &self,
+        agent: &str,
+        added: &Appended,
+        item: &Item,
+        moving: &Moving,
+    ) -> rusqlite::Result<()> {
+        self.database.write(|sql| {
+            let scope: i64 = sql.query_row(SCOPE, [agent], |row| row.get(0))?;
+            // Another provider can use the same names for its turns and tool calls.
+            sql.execute(
+                "UPDATE timeline_rows SET identity_live = 0 \
+                 WHERE scope_id = ? AND identity_live = 1",
+                [scope],
+            )?;
+            sql.execute(
+                "DELETE FROM timeline_retired_keys WHERE scope_id = ?",
+                [scope],
+            )?;
+            add(sql, scope, added, item)?;
+            sql.execute(
+                "UPDATE timeline_scopes SET active_segment_start_seq = ? WHERE id = ?",
+                params![added.seq, scope],
+            )?;
+            set_moving(sql, scope, Some(moving))
+        })
+    }
+
     /// Takes the entries in `left` out of the conversation, which finishes a rewind. The helpers
     /// that they started leave with them. All of it stays in the database.
     pub fn retire(
@@ -190,6 +247,14 @@ impl Conversations {
             save(sql, scope, entry)
         })
     }
+}
+
+fn set_moving(sql: &Transaction, scope: i64, moving: Option<&Moving>) -> rusqlite::Result<()> {
+    sql.execute(
+        "UPDATE timeline_scopes SET provider_switch = ? WHERE id = ?",
+        params![moving.map(Moving::write), scope],
+    )
+    .map(drop)
 }
 
 /// What left a conversation in earlier rewinds.

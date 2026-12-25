@@ -55,6 +55,7 @@ impl Agents {
             fingerprint: None,
             sender: letter.sender,
             mode: None,
+            target: None,
             answer: None,
         };
         live.tell(message).await

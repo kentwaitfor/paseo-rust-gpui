@@ -19,6 +19,7 @@ mod reported;
 mod settings;
 mod standing;
 pub mod subagents;
+mod switching;
 mod tool_policy;
 mod tool_servers;
 mod visibility;
@@ -38,6 +39,7 @@ pub use permissions::{Action, Answer, Request, RequestKind};
 pub use prompt::{Block, Picture, Prompt, written};
 pub use settings::{Choice, Setting};
 pub use standing::Standing;
+pub use switching::{Former, Target};
 pub use tool_policy::{ToolPolicy, ToolRef, Unmatched};
 pub use tool_servers::{RemoteServer, ToolServer, ToolServers};
 pub use visibility::{Reach, Visibility};
@@ -247,6 +249,8 @@ pub struct Agent {
     /// When a helper that the provider started changed last, while one of them works. It is not
     /// saved, because no helper outlives the daemon.
     pub subagents_work_since: Option<String>,
+    /// Its conversations with other providers, before it moved to this one.
+    pub former: Vec<Former>,
 }
 
 /// The parts of a new agent that are decided before its provider starts.
@@ -318,6 +322,7 @@ impl Agent {
             background: None,
             awaited: 0,
             subagents_work_since: None,
+            former: vec![],
         }
     }
 
@@ -448,7 +453,15 @@ impl Agent {
         if !expected || self.turn.is_some() {
             return false;
         }
-        self.rest(Reason::Finished, now);
+        let failed = self.last_error.is_some();
+        self.rest(
+            if failed {
+                Reason::Error
+            } else {
+                Reason::Finished
+            },
+            now,
+        );
         true
     }
 
@@ -815,5 +828,22 @@ mod tests {
         back.ready("4");
         assert_eq!((back.status(), back.last_turn()), (Status::Idle, Some("t")));
         assert_eq!(back.standing(), Standing::Failed);
+    }
+
+    #[test]
+    fn a_failure_is_shown_when_no_turn_follows_after_all() {
+        let mut agent = agent();
+        agent.start("t1".into(), "2").unwrap();
+        agent.expect_turn();
+        let failed = Outcome::Failed {
+            error: "busy".into(),
+            code: None,
+            details: None,
+        };
+        assert!(agent.end("t1", &failed, "3"));
+        assert_eq!(agent.status(), Status::Running);
+        assert!(agent.expect_no_turn("4"));
+        assert_eq!(agent.status(), Status::Error);
+        assert_eq!(agent.attention().unwrap().reason, Reason::Error);
     }
 }

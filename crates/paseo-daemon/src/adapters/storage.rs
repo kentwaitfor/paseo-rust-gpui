@@ -2,6 +2,7 @@
 
 mod conversations;
 mod database;
+mod moving;
 mod receipts;
 mod records;
 mod subagents;
@@ -16,6 +17,7 @@ use anyhow::Context;
 use super::uploads::Uploads;
 pub use conversations::Conversations;
 pub use database::Database;
+pub use moving::Moving;
 pub use receipts::{Receipts, State as ReceiptState, digest};
 pub use records::Records;
 pub use subagents::Subagents;

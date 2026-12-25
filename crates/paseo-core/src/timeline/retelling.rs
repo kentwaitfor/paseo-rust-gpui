@@ -7,11 +7,11 @@ use serde_json::Value;
 use super::{DELIVERED, History, Item, ToolCall, ToolStatus};
 
 /// All lengths count as JavaScript does, in units of UTF-16.
-const LIMIT: usize = 100_000;
-const LONGEST_NAME: usize = 1_000;
+pub(super) const LIMIT: usize = 100_000;
+pub(super) const LONGEST_NAME: usize = 1_000;
 const LONGEST_SUMMARY: usize = 200;
 const LONGEST_INPUT: usize = 400;
-const LEFT_OUT: &str = "[Earlier chat history omitted]\n";
+pub(super) const LEFT_OUT: &str = "[Earlier chat history omitted]\n";
 const CUT: &str = "\n[Message truncated]\n";
 
 /// Where a retelling ends.
@@ -66,7 +66,8 @@ pub fn retell(items: &[Item], title: Option<&str>, folder: &str) -> String {
     if parts.is_empty() {
         text.push_str("No chat history to display.");
     } else {
-        text.push_str(&fit(&parts, LIMIT - length(&text) - length(end)));
+        let room = LIMIT - length(&text) - length(end);
+        text.push_str(&fit(&parts, room, false).text);
     }
     text + end
 }
@@ -91,7 +92,7 @@ pub fn activity(history: &History, limit: usize) -> String {
 }
 
 /// What an item says to somebody who looks at the agent's work.
-fn all_parts(item: &Item) -> Vec<String> {
+pub(super) fn all_parts(item: &Item) -> Vec<String> {
     let labeled = |label: &str, text: &str| match text.trim() {
         "" => vec![],
         text => vec![format!("{label}{text}")],
@@ -149,7 +150,7 @@ fn input_of(call: &ToolCall) -> Option<String> {
 }
 
 /// What an item says. Thoughts, tasks and errors are not told.
-fn parts(item: &Item) -> Vec<String> {
+pub(super) fn parts(item: &Item) -> Vec<String> {
     match item {
         Item::UserMessage { text, .. } => vec![format!("[User] {}", text.trim())],
         Item::AssistantMessage { text, .. } => match text.trim() {
@@ -252,11 +253,26 @@ fn tool_name(call: &ToolCall) -> String {
     first.chain(letters).collect()
 }
 
+/// Parts of a conversation as one text.
+pub(super) struct Fitted {
+    pub text: String,
+    /// How many parts it has.
+    pub count: usize,
+    /// Some did not fit.
+    pub cut: bool,
+}
+
 /// The newest parts that fit, one on each line. If not even the last one fits, its middle goes.
-fn fit(parts: &[String], limit: usize) -> String {
+/// `more` says that there were older ones, which the text then tells too.
+pub(super) fn fit(parts: &[String], limit: usize, more: bool) -> Fitted {
+    let before = if more { LEFT_OUT } else { "" };
     let all = parts.iter().map(|part| length(part) + 1).sum::<usize>();
-    if all <= limit + 1 {
-        return parts.join("\n");
+    if length(before) + all <= limit + 1 {
+        return Fitted {
+            text: before.to_owned() + &parts.join("\n"),
+            count: parts.len(),
+            cut: false,
+        };
     }
     let mut left = limit.saturating_sub(length(LEFT_OUT));
     let mut kept = vec![];
@@ -278,15 +294,19 @@ fn fit(parts: &[String], limit: usize) -> String {
         left -= size;
     }
     kept.reverse();
-    LEFT_OUT.to_owned() + &kept.join("\n")
+    Fitted {
+        text: LEFT_OUT.to_owned() + &kept.join("\n"),
+        count: kept.len(),
+        cut: true,
+    }
 }
 
-fn length(text: &str) -> usize {
+pub(super) fn length(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
 /// The first `most` units, without half a letter at the end.
-fn start(text: &str, most: usize) -> &str {
+pub(super) fn start(text: &str, most: usize) -> &str {
     let mut length = 0;
     let cut = text.char_indices().find(|(_, letter)| {
         length += letter.len_utf16();
