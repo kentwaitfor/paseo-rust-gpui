@@ -158,6 +158,18 @@ pub fn thinking(thought: &Thought) -> Told {
     }
 }
 
+/// What the agent said aloud, which shows as a message.
+#[must_use]
+pub fn spoken(call: &ToolCall) -> Option<String> {
+    let Detail::Unknown(detail) = &call.detail else {
+        return None;
+    };
+    match value(&detail.input) {
+        Value::String(text) if call.name == "speak" && !text.trim().is_empty() => Some(text),
+        _ => None,
+    }
+}
+
 /// `None` if the call is no plan, or is over without an answer.
 #[must_use]
 pub fn outcome(call: &ToolCall) -> Option<Outcome> {

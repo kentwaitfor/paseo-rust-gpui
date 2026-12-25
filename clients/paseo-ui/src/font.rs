@@ -1,8 +1,8 @@
-//! The font of the interface.
+//! The fonts of the interface.
 
 use std::borrow::Cow;
 
-use gpui::{App, Pixels, SharedString, Window, px};
+use gpui::{App, Font, Global, Pixels, SharedString, Window, font, px};
 
 /// The system's own, as in the original.
 #[cfg(not(target_family = "wasm"))]
@@ -21,7 +21,49 @@ const FILES: [&[u8]; 2] = [
     include_bytes!("../assets/fonts/Inter-Medium.ttf"),
 ];
 
-pub(crate) fn init(cx: &App) {
+/// What Paseo asks a browser for, and then what a browser takes if none of them is there.
+const CODE_FAMILIES: [&str; 8] = [
+    "SFMono-Regular",
+    "Menlo",
+    "Monaco",
+    "Consolas",
+    "Liberation Mono",
+    "Courier New",
+    "DejaVu Sans Mono",
+    "Noto Sans Mono",
+];
+
+struct Code(SharedString);
+
+impl Global for Code {}
+
+pub(crate) fn init(cx: &mut App) {
+    add_files(cx);
+    let installed = cx.text_system().all_font_names();
+    let is_there = |family: &&str| installed.iter().any(|name| name == family);
+    let family = CODE_FAMILIES.into_iter().find(is_there);
+    cx.set_global(Code(family.unwrap_or("monospace").into()));
+}
+
+/// The family of code, whose letters are all equally wide.
+pub fn code(cx: &App) -> SharedString {
+    cx.global::<Code>().0.clone()
+}
+
+/// The height that a browser gives to a line of the interface that asks for none.
+pub fn line_height(size: Pixels, window: &Window) -> Pixels {
+    let texts = window.text_system();
+    let font: Font = font(family());
+    let font = texts.resolve_font(&font);
+    let above = texts.ascent(font, size);
+    let below = texts.descent(font, size).abs();
+    // It rounds both to whole pixels of the screen.
+    let scale = window.scale_factor();
+    let round = |part: Pixels| px((f32::from(part) * scale).round() / scale);
+    round(above) + round(below)
+}
+
+fn add_files(cx: &App) {
     if FILES.is_empty() {
         return;
     }
