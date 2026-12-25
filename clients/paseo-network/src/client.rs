@@ -14,6 +14,7 @@ use paseo_client::checkouts::{self, Checkouts};
 use paseo_client::connection::{Effect, MeasurementId, QuestionId, SocketId, SubscriptionId};
 use paseo_client::daemon_config::{self, DaemonConfig};
 use paseo_client::directory::{self, Directory, Intent, IntentId, StopId, WishId, WishNews};
+use paseo_client::files::open::OpenFiles;
 use paseo_client::files::{self, Folder, Read, ReadFile};
 use paseo_client::hello::Rejection;
 use paseo_client::hello::{Introduction, ServerInfo};
@@ -83,6 +84,7 @@ pub enum News {
 type ListWork = Box<dyn FnOnce(&mut Lists, &mut Connection, Moment) + Send>;
 type DirectoryWork = Box<dyn FnOnce(&mut Directory, &mut Connection, Moment) + Send>;
 type ChatWork = Box<dyn FnOnce(&mut Chats, &mut Around<'_>) + Send>;
+type FileWork = Box<dyn FnOnce(&mut OpenFiles, &mut Connection, Moment) + Send>;
 type CheckoutWork = Box<dyn FnOnce(&mut Checkouts, &mut Connection, Moment) + Send>;
 type TerminalWork = Box<dyn FnOnce(&mut Terminals, &mut Connection, Moment) + Send>;
 type Answered = oneshot::Sender<Result<Arc<SessionOutboundMessage>, Failure>>;
@@ -112,6 +114,7 @@ pub(crate) enum Order {
     HurryArchiving,
     WithChats(ChatWork),
     WithCheckouts(CheckoutWork),
+    WithFiles(FileWork),
     WithTerminals(TerminalWork),
     FollowConfig,
 }
@@ -197,15 +200,28 @@ impl Client {
     }
 
     pub async fn ask<A: Ask>(&self, asked: A) -> Result<Reply<A>, Failure> {
-        let question = asked.into();
-        let answer = self.order(|answered| Order::Ask(question, answered)).await;
-        answer.map(Reply::new)
+        self.ask_any(asked.into()).await.map(Reply::new)
+    }
+
+    /// For questions whose kind is only known when the program runs.
+    pub(crate) async fn ask_any(
+        &self,
+        question: Question,
+    ) -> Result<Arc<SessionOutboundMessage>, Failure> {
+        self.order(|answered| Order::Ask(question, answered)).await
     }
 
     /// Tells the daemon something that has no answer.
     pub async fn tell(&self, message: SessionInboundMessage) -> Result<(), Failure> {
         let message = Box::new(message);
         self.order(|done| Order::Tell(message, done)).await
+    }
+
+    /// As [`Self::tell`], for messages that are of no use later. It goes out before all that
+    /// follows, and nobody hears whether it did.
+    pub fn tell_now(&self, message: SessionInboundMessage) {
+        let (done, _) = oneshot::channel();
+        let _ = self.orders.send(Order::Tell(Box::new(message), done));
     }
 
     pub async fn send_bytes(&self, bytes: Vec<u8>) -> Result<(), Failure> {
@@ -784,6 +800,7 @@ struct Driver<N: Network> {
     directory: Directory,
     chats: Chats,
     checkouts: Checkouts,
+    files: OpenFiles,
     terminals: Terminals,
     config: DaemonConfig,
     /// How many want the directory.
@@ -840,6 +857,7 @@ impl<N: Network> Driver<N> {
             directory: Directory::default(),
             chats: Chats::default(),
             checkouts: Checkouts::default(),
+            files: OpenFiles::default(),
             wanting: 0,
             wishing: HashMap::new(),
             shown,
@@ -1015,6 +1033,7 @@ impl<N: Network> Driver<N> {
                 self.directory.set_wanted(now, &mut self.connection, wanted);
             }
             Order::WithCheckouts(act) => act(&mut self.checkouts, &mut self.connection, now),
+            Order::WithFiles(act) => act(&mut self.files, &mut self.connection, now),
             Order::WithDirectory(act) => act(&mut self.directory, &mut self.connection, now),
             Order::Archive(wishes) => {
                 let (directory, connection) = (&mut self.directory, &mut self.connection);
@@ -1064,6 +1083,7 @@ impl<N: Network> Driver<N> {
                 .lists
                 .hear(now, connection, effect)
                 .and_then(|effect| self.checkouts.hear(now, connection, effect))
+                .and_then(|effect| self.files.hear(now, connection, effect))
                 .and_then(|effect| self.terminals.hear(now, connection, effect))
                 .and_then(|effect| self.config.hear(now, connection, effect))
                 .and_then(|effect| self.directory.hear(now, connection, effect));
