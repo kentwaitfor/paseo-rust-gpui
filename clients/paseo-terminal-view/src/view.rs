@@ -33,10 +33,14 @@ pub enum TerminalEvent {
     Input(String),
     /// The held modifiers of [`TerminalView::hold`] were used and do not hold any more.
     HeldUsed,
-    /// To be told to the daemon.
+    /// So many cells are drawn from now on. It comes at once, and again after each change.
+    Measured(Size),
+    /// The size settled, and is to be told to the daemon.
     Resize(Resize),
     /// The person pressed a button of the mouse, and so wants to use this terminal.
     Pressed,
+    /// The person clicked on a link to this web page.
+    Open(String),
     /// The person wants to search.
     Find,
     /// The person wants a menu, at this place of the window.
@@ -192,6 +196,16 @@ impl<E: Engine + 'static> TerminalView<E> {
         }
     }
 
+    /// For what comes later than the person asked for it. The view stays where it is.
+    pub fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
+        cx.emit(TerminalEvent::Input(self.terminal.as_pasted(text)));
+    }
+
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.terminal.select_all();
+        self.changed(cx);
+    }
+
     /// From the clipboard.
     pub fn paste(&mut self, cx: &mut Context<Self>) {
         if let Some(item) = cx.read_from_clipboard() {
@@ -230,6 +244,7 @@ impl<E: Engine + 'static> TerminalView<E> {
 
     /// To be called after everything that can change the picture.
     fn changed(&mut self, cx: &mut Context<Self>) {
+        self.terminal.check_link();
         self.set_alarm(cx);
         cx.notify();
     }
@@ -368,6 +383,7 @@ impl<E: Engine + 'static> TerminalView<E> {
             return;
         };
         let now = self.now(cx);
+        self.terminal.press_link();
         let reports = self.terminal.engine().modes().tracking != Tracking::Off;
         self.pastes_primary = button == Button::Middle && (!reports || event.modifiers.shift);
         let clicks = event.click_count;
@@ -420,6 +436,13 @@ impl<E: Engine + 'static> TerminalView<E> {
         let now = self.now(cx);
         if let Some(keys) = self.terminal.release_mouse(button, mouse, now) {
             self.send(keys, cx);
+        }
+        // The right button is for the menu.
+        if let Some(page) = self.terminal.release_link(mouse)
+            && over
+            && button != Button::Right
+        {
+            cx.emit(TerminalEvent::Open(page));
         }
         if button == Button::Middle && std::mem::take(&mut self.pastes_primary) && over {
             self.paste_primary(cx);
@@ -495,6 +518,9 @@ impl<E: Engine + 'static> TerminalView<E> {
         let now = self.now(cx);
         self.terminal.resize(size, now);
         let claims = std::mem::take(&mut self.claims);
+        if self.told != Some(size) {
+            cx.emit(TerminalEvent::Measured(size));
+        }
         if claims || self.told != Some(size) {
             self.told = Some(size);
             let resize = Resize {
@@ -521,7 +547,11 @@ impl<E: Engine + 'static> TerminalView<E> {
             let x = f64::from(at.x - origin.x);
             Some(x >= self.width - Slider::WIDTH)
         };
-        if reports || on_scrollbar() == Some(true) {
+        if on_scrollbar() == Some(true) {
+            CursorStyle::Arrow
+        } else if self.terminal.is_on_link() {
+            CursorStyle::PointingHand
+        } else if reports {
             CursorStyle::Arrow
         } else if window.modifiers().alt {
             CursorStyle::Crosshair

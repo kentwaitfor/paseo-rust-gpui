@@ -212,18 +212,20 @@ impl AddHost {
             .then(|| Tooltip::new("Pairing links only work as a URI", Side::Bottom));
         let form = Segment {
             name: names::MODE_FORM,
-            label: "Form",
+            label: "Form".into(),
             icon: Some(Icon::Form),
             is_selected: mode == Mode::Form,
             why_not,
+            is_disabled: false,
             on_choose: choose(Mode::Form),
         };
         let uri = Segment {
             name: names::MODE_URI,
-            label: "URI",
+            label: "URI".into(),
             icon: Some(Icon::Chain),
             is_selected: mode == Mode::Uri,
             why_not: None,
+            is_disabled: false,
             on_choose: choose(Mode::Uri),
         };
         segments(names::MODE, [form, uri], sizing, window, cx)

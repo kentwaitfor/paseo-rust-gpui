@@ -1,0 +1,16 @@
+[package]
+name = "paseo-changes"
+description = "What changed in a workspace, as the daemon tells it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+paseo-client = { path = "../paseo-client" }
+paseo-content = { path = "../paseo-content" }
+paseo-protocol = { path = "../../crates/paseo-protocol" }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"

@@ -59,6 +59,10 @@ pub struct Form {
     pub replacements: bool,
     /// Knows this much about the helpers that providers start.
     pub subagents: SubagentForm,
+    /// Follows the setup of one workspace, and gets no other news of that kind.
+    pub setups: bool,
+    /// Knows that a setup can wait until the user allows it.
+    pub blocked_setups: bool,
     /// Is from before version 0.8, when subscriptions had no names yet.
     pub old: Option<Old>,
 }
