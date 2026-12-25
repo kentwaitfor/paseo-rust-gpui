@@ -3993,6 +3993,7 @@ dependencies = [
  "jiff",
  "paseo-chat",
  "paseo-client",
+ "paseo-protocol",
  "paseo-ui",
  "serde_json",
 ]
@@ -4007,6 +4008,26 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "url",
+]
+
+[[package]]
+name = "paseo-composer"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-client",
+ "paseo-protocol",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-composer-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "paseo-client",
+ "paseo-composer",
+ "paseo-protocol",
+ "paseo-ui",
 ]
 
 [[package]]
@@ -4098,8 +4119,11 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
  "jiff",
+ "paseo-chat",
  "paseo-chat-view",
  "paseo-client",
+ "paseo-composer",
+ "paseo-composer-view",
  "paseo-protocol",
  "paseo-ui",
  "paseo-workspaces",
