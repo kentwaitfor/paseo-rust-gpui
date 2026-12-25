@@ -1,7 +1,7 @@
 // Runs a command so that a mistake in a test cannot reach an installed Paseo or a real account.
 // Only for macOS. Usage: node sandbox.mjs <command> [arguments...]
 //
-// The command and everything it starts can reach localhost only, and not port 6767. It cannot write
+// The command and everything it starts can reach localhost only, and not the ports 6767 and 6869. It cannot write
 // to the home folder of the user, nor read the settings of Paseo, Claude and Codex there. So its
 // test folders must be somewhere else, such as in the system's folder for temporary files.
 //
