@@ -28,9 +28,9 @@ use paseo_protocol::{
 
 use tokio::sync::oneshot::error::TryRecvError;
 
-use super::Daemon;
 use super::frames::{self, Begin, Encoding, Part};
 use super::outbox::Outbox;
+use super::{Daemon, subscription_id};
 use crate::adapters::folder::{self, About, FolderError, Open, Place};
 use crate::adapters::suggest::{self, Asked, Found};
 
@@ -122,9 +122,7 @@ pub async fn explore(
 
 /// Tells a client about a file, and again after every change of it.
 pub async fn follow(daemon: &Daemon, request: FileSubscribeRequest, outbox: &Outbox) {
-    let id = request.subscription_id.map(|id| id.trim().to_owned());
-    let id = id.filter(|id| !id.is_empty());
-    let id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let id = subscription_id::new(request.subscription_id.as_deref());
     let mut ended = outbox.follow_file(id.clone());
     let places = Arc::new(Places::new(daemon, &request.cwd, &request.path, outbox));
     let asked = request.path;
