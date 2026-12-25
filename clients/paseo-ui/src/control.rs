@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle,
-    Pixels, Role, SharedString, Stateful, Subscription, Task, Window, div, point, px,
+    Pixels, Role, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
 
 use crate::floating::{Side, beside};
@@ -25,7 +25,7 @@ pub(crate) const FADE: Duration = Duration::from_millis(80);
 /// How opaque a disabled button is.
 pub(crate) const PALE: f32 = 0.5;
 /// How wide most tooltips can get.
-const MOST: Pixels = px(280.);
+pub const MOST: Pixels = px(280.);
 
 /// What a tooltip says and where.
 #[derive(Debug, Clone)]
@@ -328,6 +328,15 @@ impl Control {
         self
     }
 
+    /// As under a mouse, for what is on or open.
+    #[must_use]
+    pub fn highlighted(mut self, is_highlighted: bool, theme: &Theme) -> Self {
+        if is_highlighted {
+            self.button = self.button.bg(theme.colors.interaction_highlight);
+        }
+        self
+    }
+
     /// Can't be seen, except while it has the focus.
     pub(crate) fn hidden(mut self) -> Self {
         self.button = self.button.opacity(0.).focus(|style| style.opacity(1.));
@@ -339,6 +348,12 @@ impl Control {
             self.button = self.button.on_click(press);
         }
         self
+    }
+}
+
+impl ParentElement for Control {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.button.extend(elements);
     }
 }
 
@@ -444,14 +459,7 @@ pub(crate) fn card(name: Name, theme: &Theme) -> Stateful<Div> {
         .border_1()
         .border_color(theme.colors.border_accent)
         .bg(theme.colors.popover)
-        .shadow(vec![gpui::BoxShadow {
-            color: shadow.color.into(),
-            offset: point(px(0.), shadow.drop),
-            // GPUI's is how far half of it reaches, and that of a browser is twice as much.
-            blur_radius: shadow.blur / 2.,
-            spread_radius: px(0.),
-            inset: false,
-        }])
+        .shadow(vec![shadow.cast()])
 }
 
 pub(crate) fn faded(tooltip: Stateful<Div>, is_leaving: bool) -> impl IntoElement {

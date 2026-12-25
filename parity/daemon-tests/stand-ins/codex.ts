@@ -257,6 +257,7 @@ async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[
   notify("item/completed", { ...about, item });
   const command = commandIn(prompt);
   let outcome: "done" | "stopped" = "done";
+  if (prompt === "Emit a turn failure.") return fail(thread, turn);
   if (prompt.includes("HOLD_CHILD")) outcome = await turn.stopped;
   else if (prompt === "SAY_WHAT_THE_TEST_SAYS") return sayWhatTheTestSays(thread, turn);
   else if (command) outcome = await runCommand(thread, turn, command);
@@ -269,6 +270,12 @@ async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[
   thread.turn = null;
   const status = outcome === "done" ? "completed" : "interrupted";
   notify("turn/completed", { threadId: thread.id, turn: shown(turn, status) });
+}
+
+function fail(thread: Thread, turn: Turn): void {
+  thread.turn = null;
+  const error = { message: "Requested stand-in failure" };
+  notify("turn/completed", { threadId: thread.id, turn: { ...shown(turn, "failed"), error } });
 }
 
 /** Turns that the program starts itself, as after a background command. See support/codex-stand-in.ts. */

@@ -10,7 +10,6 @@ use paseo_client::chat::{
     Compaction, Content, Level, Notice, Plugin, Position, Prompt, ProviderSwitch, Reply, Row, Rows,
     Switched, TaskList, TaskNews, Thought, Time, ToolCall, ToolStatus,
 };
-use paseo_client::creation::Boundary;
 use paseo_client::directory::OpenTurn;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -133,13 +132,8 @@ fn plain_footer(footer: &Footer) -> Value {
     });
     let replies: Vec<_> = replies.collect();
     let took = footer.timing.and_then(|timing| timing.took);
-    let forks = [true, false].map(|takes_rows| match footer.boundary(takes_rows) {
-        Some(Boundary::Row(at)) => json!([&*at.epoch, at.seq]),
-        Some(Boundary::Message(id)) => json!(id),
-        Some(Boundary::Now) | None => Value::Null,
-    });
     json!({
-        "forks": forks, "id": footer.id, "ended": footer.timing.map(|timing| timing.ended.0),
+        "id": footer.id, "ended": footer.timing.map(|timing| timing.ended.0),
         "took": took.map(|took| took.as_millis() as i64),
         "metrics": (!footer.metrics.is_empty()).then_some(&footer.metrics),
         "copies": (!replies.is_empty()).then(|| replies.join("\n\n")),

@@ -12,11 +12,10 @@ use gpui::{
     PlatformInput, Point, ScrollDelta, ScrollEvent, Size, point, px, size,
 };
 use paseo_attachments_view::names as attachments;
-use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, TurnEnd, names};
+use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, names};
 use paseo_client::Failure;
 use paseo_client::chat::{Row, ToolStatus};
 use paseo_client::chats::Load;
-use paseo_client::creation::Boundary;
 use paseo_protocol::AgentRewindMode;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
@@ -62,14 +61,6 @@ impl Chat {
                 | ChatEvent::Jump(_) => {}
                 ChatEvent::Rewind { message, mode, .. } => {
                     wanted.borrow_mut().push(format!("{mode:?} {message}"));
-                }
-                ChatEvent::Fork { turn, boundary } => {
-                    let place = match boundary {
-                        Boundary::Now => "now".into(),
-                        Boundary::Row(at) => format!("row {}", at.seq),
-                        Boundary::Message(id) => id.clone(),
-                    };
-                    wanted.borrow_mut().push(format!("{turn:?} at {place}"));
                 }
             })
             .detach();
@@ -333,9 +324,9 @@ fn a_turn_tells_what_the_provider_counted() {
     assert!(!chat.has(&stats("row-5")));
 
     let button = chat.place(&stats("row-3"));
-    let fork = chat.place(&names::fork("row-3"));
-    assert_eq!(button.size, fork.size);
-    assert_eq!(button.left() - fork.right(), px(8.));
+    let copy = chat.place(&names::copy_turn("row-3"));
+    assert_eq!(button.size, copy.size);
+    assert_eq!(button.left() - copy.right(), px(8.));
     chat.driver.hover(&stats("row-3"));
     let details = chat.place(&names::TURN_STATS);
     assert_eq!(details.left(), button.left());
@@ -387,61 +378,6 @@ fn the_agent_goes_back_to_an_earlier_message() {
 }
 
 #[test]
-fn a_chat_can_be_forked_after_each_turn() {
-    let button = names::fork("row-3");
-    let mut chat = Chat::open(DESKTOP, feed(turns(1..3)));
-    // Between the button that copies and the time.
-    let place = chat.place(&button);
-    assert_eq!(place.size, size(px(22.), px(22.)));
-    let copy = chat.place(&names::copy_turn("row-3"));
-    assert_eq!(place.left() - copy.right(), px(8.));
-    assert_eq!(
-        chat.place(&names::turn_time("row-3")).left() - place.right(),
-        px(8.)
-    );
-
-    chat.driver.click(&button);
-    let menu = chat.place(&names::FORK_MENU);
-    assert_eq!(
-        (menu.left(), menu.top() - place.bottom()),
-        (place.left(), px(4.))
-    );
-    chat.driver.click(&names::FORK_IN_WORKSPACE);
-    assert!(chat.files.take().is_empty(), "there is no screen for it");
-    chat.driver.click(&names::FORK_IN_TAB);
-    assert_eq!(chat.files.take(), [r#"Row("row-3") at row 3"#]);
-
-    // It stays until the new chat is there.
-    chat.driver.press("escape");
-    chat.driver.click(&names::FORK_IN_TAB);
-    assert!(chat.files.take().is_empty());
-    assert!(chat.has(&names::FORK_MENU));
-    let view = chat.view.clone();
-    chat.driver.update(|window, cx| {
-        let turn = TurnEnd::Row("row-3".into());
-        view.update(cx, |view, cx| view.forked(&turn, window, cx));
-    });
-    chat.settle();
-    assert!(!chat.has(&names::FORK_MENU));
-    chat.driver.click(&names::fork("row-5"));
-    assert!(chat.has(&names::FORK_MENU));
-}
-
-#[test]
-fn the_menu_goes_with_the_turn_that_ran() {
-    let own = feed(turns(1..3));
-    let runs = working(own.clone(), 2, Duration::ZERO);
-    let mut chat = Chat::open(DESKTOP, runs.clone());
-    chat.driver.click(&names::FORK_RUNNING);
-    chat.driver.click(&names::FORK_IN_TAB);
-    assert_eq!(chat.files.take(), ["Running at now"]);
-    chat.show(own);
-    assert!(!chat.has(&names::FORK_RUNNING) && !chat.has(&names::FORK_MENU));
-    chat.show(runs);
-    assert!(chat.has(&names::FORK_RUNNING) && !chat.has(&names::FORK_MENU));
-}
-
-#[test]
 fn copying_puts_the_text_on_the_clipboard() {
     let mut chat = Chat::open(DESKTOP, feed(turns(1..2)));
     let question = chat.place(&question(1)).center();
@@ -481,11 +417,7 @@ fn select(chat: &mut Chat, from: Point<Pixels>, to: Point<Pixels>, click_count: 
             window.dispatch_event(event, cx);
         });
     }
-    chat.driver.press(if cfg!(target_os = "macos") {
-        "cmd-c"
-    } else {
-        "ctrl-c"
-    });
+    chat.driver.press("secondary-c");
     let copied = chat.driver.update(|_, cx| cx.read_from_clipboard());
     copied.and_then(|item| item.text()).unwrap_or_default()
 }
@@ -793,6 +725,66 @@ fn links_open_pages_and_files() {
     let mut files = chat.files.borrow().clone();
     files.dedup();
     assert_eq!(files, ["https://example.com/a", "/work/src/main.rs"]);
+}
+
+#[test]
+fn a_selection_goes_across_replies() {
+    let rows = [
+        prompt(2, 1, "Go"),
+        reply(3, 1, "First **one**."),
+        prompt(4, 2, "Go on"),
+        reply(5, 2, "Second one."),
+    ];
+    let mut chat = Chat::open(DESKTOP, feed(rows.into()));
+    let first = chat.place(&names::reply("row-3"));
+    let second = chat.place(&names::reply("row-5"));
+    let start = point(first.left() + px(1.), first.center().y);
+    let end = point(second.right() - px(1.), second.center().y);
+    let left = Some(MouseButton::Left);
+    chat.driver.update(|window, cx| {
+        let down = MouseDownEvent {
+            button: MouseButton::Left,
+            position: start,
+            click_count: 1,
+            ..MouseDownEvent::default()
+        };
+        window.dispatch_event(PlatformInput::MouseDown(down), cx);
+    });
+    for position in [second.origin, end] {
+        chat.driver.update(|window, cx| {
+            let to = MouseMoveEvent {
+                position,
+                pressed_button: left,
+                ..MouseMoveEvent::default()
+            };
+            window.dispatch_event(PlatformInput::MouseMove(to), cx);
+        });
+        chat.settle();
+    }
+    chat.driver.press("secondary-c");
+    let copied = chat.driver.update(|_, cx| cx.read_from_clipboard());
+    let copied = copied.and_then(|item| item.text()).unwrap_or_default();
+    // Only the letters, because a browser does so for more than one message.
+    assert_eq!(copied, "First one.\n\nGo on\nSecond one.");
+}
+
+#[test]
+fn who_reads_above_is_not_moved_by_a_growing_reply() {
+    let live = |text: &str| {
+        let mut feed = working(feed(turns(1..9)), 9, RUNS);
+        let open = Arc::make_mut(&mut feed.open);
+        open.chat.rows.live = vec![prompt(18, 9, "Do it.").into(), reply(19, 9, text).into()];
+        feed
+    };
+    let mut chat = Chat::open(DESKTOP, live("One line."));
+    chat.scroll(400.);
+    let before = chat.place(&question(6));
+    chat.show(live(&"Another line.\n\n".repeat(20)));
+    for _ in 0..60 {
+        chat.driver.wait(FRAME);
+        assert_eq!(chat.place(&question(6)), before);
+    }
+    assert!(chat.has(&names::TO_END));
 }
 
 #[test]

@@ -143,14 +143,14 @@ impl Screens {
     /// Takes files that are dropped anywhere on this chat into its box.
     pub(crate) fn with_drops(
         &self,
-        name: &str,
-        own: Option<Entity<MessageBox>>,
+        agent: &str,
         chat: impl IntoElement,
         cx: &Context<Self>,
     ) -> DropZone {
+        let own = self.boxes.of(agent).cloned();
         let is_refusing = own.as_ref().is_none_or(|own| own.read(cx).is_busy());
         let screens = cx.weak_entity();
-        let zone = DropZone::new(format!("drop-{name}"), chat, move |paths, window, cx| {
+        let zone = DropZone::new(format!("drop-{agent}"), chat, move |paths, window, cx| {
             let Some(own) = own.clone() else { return };
             // The app is closing if they are gone.
             let _ = screens.update(cx, |screens, cx| screens.take_drop(own, paths, window, cx));

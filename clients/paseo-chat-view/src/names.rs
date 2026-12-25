@@ -1,6 +1,7 @@
 //! The names of the elements of a chat. They are Paseo's test IDs.
 
 use paseo_ui::names::Name;
+pub use paseo_ui::names::{SCROLLBAR, SCROLLBAR_GRAB};
 
 pub const CHAT: Name = Name::new("agent-chat-scroll");
 pub const OLDER: Name = Name::new("older-history-slot");
@@ -9,8 +10,6 @@ pub const OLDER_SPINNER: Name = Name::new("load-older-history-spinner");
 pub const OLDER_RETRY: Name = Name::new("load-older-history-retry");
 pub const FIRST_FILL: Name = Name::new("agent-initial-fill");
 pub const TO_END: Name = Name::new("scroll-to-bottom-button");
-pub const SCROLLBAR: Name = Name::new("workspace-overlay-scrollbar");
-pub const SCROLLBAR_GRAB: Name = Name::new("workspace-overlay-scrollbar-grab");
 pub const WORKING: Name = Name::new("turn-working-indicator");
 pub const WORKING_ELAPSED: Name = Name::new("turn-working-elapsed");
 /// Not in Paseo, where it has only a text.
@@ -54,17 +53,6 @@ pub const REWIND_BOTH: Name = Name::new("rewind-menu-both");
 pub fn copy_turn(id: &str) -> Name {
     Name::of("turn-footer-copy", id)
 }
-
-/// The button that goes on from a turn in another chat.
-pub fn fork(id: &str) -> Name {
-    Name::of("assistant-fork-menu-trigger", id)
-}
-
-/// The same for the turn that runs.
-pub const FORK_RUNNING: Name = Name::new("assistant-fork-menu-trigger");
-pub const FORK_MENU: Name = Name::new("assistant-fork-menu-content");
-pub const FORK_IN_TAB: Name = Name::new("assistant-fork-menu-new-tab");
-pub const FORK_IN_WORKSPACE: Name = Name::new("assistant-fork-menu-new-workspace");
 
 /// The button for the numbers of a turn.
 pub fn turn_stats(id: &str) -> Name {

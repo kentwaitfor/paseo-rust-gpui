@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
+use tokio::sync::oneshot;
 
 type Done<T> = Shared<BoxFuture<'static, T>>;
 type Back = Result<(), String>;
@@ -127,7 +128,7 @@ impl<T: Clone + Send + Sync + 'static> Lanes<T> {
     {
         let mut turns = self.turns.lock().unwrap_or_else(PoisonError::into_inner);
         let before = turns.get(id).map(|(_, turn)| turn.clone());
-        let done = match before {
+        match before {
             Some(Turn::Leaving {
                 force: other,
                 leaving,
@@ -149,17 +150,17 @@ impl<T: Clone + Send + Sync + 'static> Lanes<T> {
                     }
                     work(asked).await
                 };
-                let (number, done) = self.start(id, work, || Ended::Failed(STOPPED.into()));
+                let (number, done, begin) = self.start(id, work, || Ended::Failed(STOPPED.into()));
                 let leaving = Leaving {
                     cancel,
                     done: done.clone(),
                 };
                 turns.insert(id.into(), (number, Turn::Leaving { force, leaving }));
+                drop(turns);
+                begin.now();
                 done
             }
-        };
-        drop(turns);
-        done
+        }
     }
 
     /// Brings a workspace back. An undo first cancels what puts it away now, and `work` hears
@@ -210,7 +211,7 @@ impl<T: Clone + Send + Sync + 'static> Lanes<T> {
             }
             work(since).await
         };
-        let (number, done) = self.start(id, work, || Err(STOPPED.into()));
+        let (number, done, begin) = self.start(id, work, || Err(STOPPED.into()));
         if let Some(superseded) = superseded {
             let _ = superseded.set(done.clone());
         }
@@ -222,28 +223,57 @@ impl<T: Clone + Send + Sync + 'static> Lanes<T> {
         };
         turns.insert(id.into(), (number, turn));
         drop(turns);
+        begin.now();
         done
     }
 
-    /// Runs on its own, so that it also ends if whoever asked is gone.
+    /// Runs on its own, so that it also ends if whoever asked is gone. It waits for `Begin::now`, which comes when the
+    /// turn is known.
     fn start<A: Clone + Send + Sync + 'static>(
         &self,
         id: &str,
         work: impl Future<Output = A> + Send + 'static,
         stopped: impl FnOnce() -> A + Send + 'static,
-    ) -> (u64, Done<A>) {
+    ) -> (u64, Done<A>, Begin<A>) {
         let number = self.count.fetch_add(1, Ordering::Relaxed);
         let (turns, id) = (Arc::clone(&self.turns), id.to_owned());
+        let (begin, begun) = oneshot::channel::<Work<A>>();
         let task = tokio::spawn(async move {
-            let answer = std::panic::AssertUnwindSafe(work).catch_unwind().await;
+            let answer = match begun.await {
+                Ok(work) => work.await,
+                Err(_) => None,
+            };
             let mut turns = turns.lock().unwrap_or_else(PoisonError::into_inner);
             if turns.get(&id).is_some_and(|(last, _)| *last == number) {
                 turns.remove(&id);
             }
-            answer.ok()
+            answer
         });
         let done = async move { task.await.ok().flatten().unwrap_or_else(stopped) };
-        (number, done.boxed().shared())
+        let work = std::panic::AssertUnwindSafe(work).catch_unwind();
+        let work = work.map(Result::ok).boxed();
+        (number, done.boxed().shared(), Begin { work, begin })
+    }
+}
+
+/// `None` if it panicked.
+type Work<A> = BoxFuture<'static, Option<A>>;
+
+/// Work that did not begin yet.
+struct Begin<A> {
+    work: Work<A>,
+    begin: oneshot::Sender<Work<A>>,
+}
+
+impl<A: Send + 'static> Begin<A> {
+    /// Does all up to the first point where it waits, so that the next request of the same client finds it begun.
+    fn now(mut self) {
+        let work = match (&mut self.work).now_or_never() {
+            Some(answer) => std::future::ready(answer).boxed(),
+            None => self.work,
+        };
+        // The other side waits for exactly this, unless the daemon ends.
+        let _ = self.begin.send(work);
     }
 }
 
@@ -266,6 +296,29 @@ mod tests {
             }
             .boxed()
         }
+    }
+
+    #[tokio::test]
+    async fn work_begins_before_the_next_request() {
+        let lanes = Lanes::<u8>::default();
+        let begun = Arc::new(AtomicU64::default());
+        let count = || begun.load(Ordering::Relaxed);
+        let (one, two) = (Arc::clone(&begun), Arc::clone(&begun));
+        let away = lanes.leave("w", false, |_| async move {
+            one.fetch_add(1, Ordering::Relaxed);
+            tokio::task::yield_now().await;
+            Ended::Away(1)
+        });
+        assert_eq!(count(), 1);
+        let back = lanes.come_back("w", false, |_| async move {
+            two.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        });
+        // It waits for the one before.
+        assert_eq!(count(), 1);
+        assert_eq!(away.await, Ended::Away(1));
+        back.await.unwrap();
+        assert_eq!(count(), 2);
     }
 
     #[tokio::test]

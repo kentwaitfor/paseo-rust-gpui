@@ -103,7 +103,7 @@ impl Story {
     /// The model, the mode, the level and the fast mode, as the user sees them.
     fn shown(&self) -> [String; 4] {
         let shown = self.rig.directory.shown();
-        let agent = shown.chosen.of(&shown.agents.get("a").unwrap().said);
+        let agent = shown.wanted.of(&shown.agents.get("a").unwrap().said);
         let fast = agent.options.as_ref().and_then(|all| all.get("fast_mode"));
         let text = |id: Option<&String>| id.cloned().unwrap_or_default();
         [
