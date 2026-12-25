@@ -36,7 +36,11 @@ pub enum Refused {
     Ready,
     #[error("unsupported protected envelope version")]
     Version,
-    #[error("the handshake message is wrong")]
+    #[error("handshake message truncated")]
+    Short,
+    #[error("invalid DH public key")]
+    NoiseKey,
+    #[error("authentication failed")]
     Noise,
     #[error("invalid parameter payload")]
     Abilities,
@@ -45,8 +49,12 @@ pub enum Refused {
 }
 
 impl From<snow::Error> for Refused {
-    fn from(_: snow::Error) -> Self {
-        Self::Noise
+    fn from(error: snow::Error) -> Self {
+        match error {
+            snow::Error::Input => Self::Short,
+            snow::Error::Dh => Self::NoiseKey,
+            _ => Self::Noise,
+        }
     }
 }
 
@@ -77,6 +85,8 @@ impl Refused {
             Self::OlderDaemon => "daemon offered only legacy endpoint security",
             Self::Ready => "malformed ready envelope",
             Self::Version => "unsupported protected envelope version",
+            Self::Short => "handshake message truncated",
+            Self::NoiseKey => "invalid DH public key",
             Self::Abilities => "invalid parameter payload",
             _ => "authentication failed",
         };
@@ -137,11 +147,15 @@ pub fn older_ready(takes_bytes: bool) -> String {
     ready.text()
 }
 
-/// What both hello and answer have.
-pub struct Greeting {
+/// What the first version of a greeting has, and every later one too.
+pub struct OlderGreeting {
     /// Only in a hello. Only the older encryption uses it.
     pub key: String,
-    pub takes_bytes: bool,
+    takes_bytes: bool,
+}
+
+struct Greeting {
+    older: OlderGreeting,
     protected: Option<Protected>,
 }
 
@@ -150,10 +164,9 @@ struct Protected {
     message: String,
 }
 
-impl Greeting {
+impl OlderGreeting {
     /// `None` if it is not a whole greeting of this kind.
     pub fn read(found: &Value, kind: &str) -> Option<Self> {
-        let found = found.as_object()?;
         if found.get("type")? != kind {
             return None;
         }
@@ -169,12 +182,18 @@ impl Greeting {
                 Some(takes) => takes.as_bool()?,
             },
         };
+        Some(Self { key, takes_bytes })
+    }
+}
+
+impl Greeting {
+    fn read(found: &Value, kind: &str) -> Option<Self> {
+        let older = OlderGreeting::read(found, kind)?;
         // A wrong field must not look like one that is not there, because that means the older
         // encryption.
         let protected = match found.get("protected") {
             None => None,
             Some(envelope) => {
-                let envelope = envelope.as_object()?;
                 let message = envelope.get("message")?.as_str()?;
                 Some(Protected {
                     is_known: envelope.get("v")?.as_f64()? == f64::from(VERSION),
@@ -182,11 +201,7 @@ impl Greeting {
                 })
             }
         };
-        Some(Self {
-            key,
-            takes_bytes,
-            protected,
-        })
+        Some(Self { older, protected })
     }
 }
 
@@ -232,9 +247,9 @@ pub fn accept(
         if least > Security::Older {
             return Err(Refused::OlderClient);
         }
-        let older = Older::new(&keys.secret, PublicKey::read(&greeting.key)?, random)?;
-        let ready = older_ready(greeting.takes_bytes);
-        let channel = Channel::older(older, greeting.takes_bytes, Side::Daemon);
+        let older = Older::new(&keys.secret, PublicKey::read(&greeting.older.key)?, random)?;
+        let ready = older_ready(greeting.older.takes_bytes);
+        let channel = Channel::older(older, greeting.older.takes_bytes, Side::Daemon);
         return Ok((channel, ready));
     };
     let message = protected.message()?;
@@ -310,7 +325,7 @@ impl ClientHandshake {
             if self.least > Security::Older {
                 return Err(Refused::OlderDaemon);
             }
-            let channel = Channel::older(self.older, ready.takes_bytes, Side::Client);
+            let channel = Channel::older(self.older, ready.older.takes_bytes, Side::Client);
             return Ok(Answer::Open(channel));
         };
         let takes_bytes = takes_bytes(&mut self.noise, &protected.message()?)?;

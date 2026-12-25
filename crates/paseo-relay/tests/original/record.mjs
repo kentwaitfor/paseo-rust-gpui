@@ -13,6 +13,11 @@ const relay = await import("../../../../parity/node_modules/@getpaseo/relay/dist
 const SECRET = Buffer.from(Array.from({ length: 32 }, (_, index) => index * 5 + 9));
 const secretKey = relay.importSecretKey(SECRET.toString("base64"));
 const { default: nacl } = await import("../../../../parity/node_modules/tweetnacl/nacl-fast.js");
+nacl.setPRNG((bytes, length) => {
+  for (let index = 0; index < length; index++) bytes[index] = random();
+});
+// The first use takes one number more.
+relay.generateKeyPair();
 const { publicKey } = nacl.box.keyPair.fromSecretKey(new Uint8Array(SECRET));
 const daemonKeyPair = { publicKey, secretKey };
 const daemonPublicKeyB64 = relay.exportPublicKey(publicKey);
@@ -201,7 +206,24 @@ const talks = [
     old: "client",
     steps: [...both, { at: "daemon", text: `{"type":"e2ee_hello","key":"${"B".repeat(42)}E="}` }],
   },
-  { name: "a wrong older hello later", old: "client", steps: [...both, { at: "daemon", text: '{"type":"e2ee_hello"}' }, { at: "daemon", text: '{"type":"e2ee_ready"}' }] },
+  { name: "a wrong older hello later", old: "client", steps: [...both, { at: "daemon", text: '{"type":"e2ee_hello"}' }] },
+  ...["protected", "older"].flatMap((kind) =>
+    ["client", "daemon"].flatMap((at) =>
+      [
+        '{"type":"e2ee_hello","key":" "}',
+        '{"type":"e2ee_hello","key":"AAAA"}',
+        `{"type":"e2ee_hello","key":"${ZERO}"}`,
+        '{"type":"e2ee_ready"}',
+        '{"type":"e2ee_ready","capabilities":1}',
+        '{"type":"e2ee_ready","protected":null}',
+        ' {"type":"e2ee_ready"}',
+      ].map((text) => ({
+        name: `${text} later to the ${at}, ${kind}`,
+        old: kind === "older" ? "client" : undefined,
+        steps: [...both, { at, text }],
+      })),
+    ),
+  ),
   { name: "greetings that mean nothing", steps: [...both, { at: "daemon", wire: 1 }, { at: "client", wire: 0 }, { at: "client", text: '{"type":"e2ee_hello"}' }, from("client", all[0]), { at: "daemon", wire: 2 }] },
   ...["client", "daemon"].flatMap((at) => [
     { name: `open text to the ${at}`, steps: [...both, { at, text: '{"type":"ping"}' }] },
@@ -260,6 +282,7 @@ const talks = [
     ["a short message", { text: '{"type":"e2ee_ready","protected":{"v":1,"message":"AAAA"}}' }],
     ["a harmful message", { text: `{"type":"e2ee_ready","protected":{"v":1,"message":"${"A".repeat(68)}"}}` }],
     ["no protected", { text: '{"type":"e2ee_ready"}' }],
+    ["a changed message", { wire: 1, swap: ['"message":"6', '"message":"7'] }],
   ].map(([name, step]) => ({ name: `ready: ${name}`, steps: [hello, { at: "client", ...step }] })),
   { name: "ready: no protected, but it has to be", client: "protected", steps: [hello, { at: "client", text: '{"type":"e2ee_ready"}' }] },
 ];

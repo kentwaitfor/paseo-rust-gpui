@@ -139,3 +139,97 @@ pub fn open(sealed: &[u8], noise: &mut TransportState) -> Result<Frame, Wrong> {
         Some(_) => Ok(Frame::Binary(data)),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys::DaemonKeys;
+    use crate::noise;
+
+    fn sides() -> (TransportState, TransportState) {
+        let random = |bytes: &mut [u8]| bytes.fill(7);
+        let keys = DaemonKeys::new([3; 32]);
+        let mut client = noise::client(keys.public(), random).unwrap();
+        let mut daemon = noise::daemon(&keys, random).unwrap();
+        let (mut message, mut read) = ([0; 100], [0; 100]);
+        let length = client.write_message(&[], &mut message).unwrap();
+        daemon.read_message(&message[..length], &mut read).unwrap();
+        let length = daemon.write_message(&[], &mut message).unwrap();
+        client.read_message(&message[..length], &mut read).unwrap();
+        (
+            client.into_transport_mode().unwrap(),
+            daemon.into_transport_mode().unwrap(),
+        )
+    }
+
+    /// Encrypts parts that a client with the right key, but with a fault, could send.
+    fn opened(parts: &[(u8, u8, u32, usize)]) -> Result<Frame, Wrong> {
+        let (mut client, mut daemon) = sides();
+        let mut sealed = vec![];
+        for (kind, place, whole, length) in parts {
+            let mut part = vec![*kind, *place];
+            part.extend(whole.to_be_bytes());
+            part.resize(HEAD + length, b'a');
+            let mut encrypted = vec![0; part.len() + TAG];
+            client.write_message(&part, &mut encrypted).unwrap();
+            sealed.extend(u16::try_from(encrypted.len()).unwrap().to_be_bytes());
+            sealed.extend(encrypted);
+        }
+        open(&sealed, &mut daemon)
+    }
+
+    #[test]
+    fn a_faulty_client_cannot_make_up_records() {
+        const LONG: u32 = FULL as u32 + 1;
+        let both = FIRST | LAST;
+        assert_eq!(opened(&[(TEXT, both, 2, 2)]), Ok(Frame::Text("aa".into())));
+        let whole = opened(&[(BINARY, FIRST, LONG, FULL), (BINARY, LAST, LONG, 1)]);
+        assert_eq!(whole, Ok(Frame::Binary(vec![b'a'; FULL + 1])));
+
+        let wrong: [(&[_], _); 12] = [
+            (&[(TEXT, both | 4, 2, 2)], "reserved flag set"),
+            (&[(2, both, 2, 2)], "invalid frame kind"),
+            (&[(TEXT, LAST, 2, 2)], "record does not start with FIRST"),
+            (&[(TEXT, FIRST, 2, 2)], "FINAL flag mismatch"),
+            (&[(TEXT, both, 3, 2)], "record length mismatch"),
+            (&[(TEXT, both, u32::MAX, 2)], "record length mismatch"),
+            (
+                &[(TEXT, both, 2, 2), (TEXT, both, 2, 2)],
+                "record length mismatch",
+            ),
+            (
+                &[(TEXT, FIRST, LONG, FULL), (TEXT, both, LONG, 1)],
+                "FIRST repeated inside record",
+            ),
+            (
+                &[(TEXT, FIRST, LONG, FULL), (BINARY, LAST, LONG, 1)],
+                "frame kind changed inside record",
+            ),
+            (
+                &[(TEXT, FIRST, LONG, FULL), (TEXT, LAST, LONG + 1, 1)],
+                "frame length changed inside record",
+            ),
+            (
+                &[(TEXT, FIRST, LONG, 1), (TEXT, LAST, LONG, FULL)],
+                "chunk size mismatch",
+            ),
+            (
+                &[(TEXT, both, LONG, FULL), (TEXT, LAST, LONG, 1)],
+                "FINAL flag mismatch",
+            ),
+        ];
+        for (parts, reason) in wrong {
+            assert_eq!(opened(parts), Err(Wrong(reason)), "{parts:?}");
+        }
+    }
+
+    #[test]
+    fn text_has_to_be_text() {
+        let (mut client, mut daemon) = sides();
+        let mut sealed = [0; LENGTH + HEAD + 1 + TAG];
+        sealed[1] = 23;
+        let part = [TEXT, FIRST | LAST, 0, 0, 0, 1, 0xff];
+        client.write_message(&part, &mut sealed[LENGTH..]).unwrap();
+        assert!(open(&sealed, &mut daemon).is_err());
+    }
+}

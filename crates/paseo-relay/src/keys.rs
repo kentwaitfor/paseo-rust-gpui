@@ -21,6 +21,16 @@ impl PublicKey {
     pub fn write(&self) -> String {
         BASE64_STANDARD.encode(self.0)
     }
+
+    /// Some keys give the same result with every other key, so anybody would know it.
+    pub(crate) fn is_harmful(&self) -> bool {
+        let Some(mut any) = DefaultResolver.resolve_dh(&DHChoice::Curve25519) else {
+            return true;
+        };
+        any.set(&[1; 32]);
+        let mut shared = [0; 32];
+        any.dh(&self.0, &mut shared).is_err() || shared == [0; 32]
+    }
 }
 
 /// The lasting keys of a daemon.
@@ -56,14 +66,4 @@ impl DaemonKeys {
 fn bytes(text: &str) -> Result<[u8; 32], WrongKey> {
     let bytes = BASE64_STANDARD.decode(text).map_err(|_| WrongKey)?;
     bytes.try_into().map_err(|_| WrongKey)
-}
-
-/// Some keys give the same result with every other key, so anybody could know it.
-pub fn is_harmless(secret: &[u8; 32], public: &PublicKey) -> bool {
-    let Some(mut own) = DefaultResolver.resolve_dh(&DHChoice::Curve25519) else {
-        return false;
-    };
-    own.set(secret);
-    let mut shared = [0; 32];
-    own.dh(&public.0, &mut shared).is_ok() && shared != [0; 32]
 }

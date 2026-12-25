@@ -4,11 +4,13 @@
 use crypto_box::aead::Aead;
 use crypto_box::{SalsaBox, SecretKey};
 
-use crate::keys::{PublicKey, WrongKey, is_harmless};
+use crate::keys::{PublicKey, WrongKey};
 use crate::{Frame, Random};
 
 const NONCE: usize = 24;
 const TAG: usize = 16;
+pub const WRONG: &str = "Decryption failed";
+const SHORT: &str = "Ciphertext bundle too short";
 
 pub struct Older {
     cipher: SalsaBox,
@@ -18,7 +20,7 @@ pub struct Older {
 
 impl Older {
     pub fn new(secret: &[u8; 32], other: PublicKey, random: Random) -> Result<Self, WrongKey> {
-        if !is_harmless(secret, &other) {
+        if other.is_harmful() {
             return Err(WrongKey);
         }
         let cipher = SalsaBox::new(&other.0.into(), &SecretKey::from(*secret));
@@ -41,9 +43,11 @@ impl Older {
         Some([&nonce[..], &sealed].concat())
     }
 
-    pub fn open(&self, sealed: &[u8]) -> Option<Vec<u8>> {
-        let (nonce, sealed) = sealed.split_first_chunk::<NONCE>()?;
-        self.cipher.decrypt(&(*nonce).into(), sealed).ok()
+    /// The error is in Paseo's words.
+    pub fn open(&self, sealed: &[u8]) -> Result<Vec<u8>, &'static str> {
+        let (nonce, sealed) = sealed.split_first_chunk::<NONCE>().ok_or(SHORT)?;
+        let opened = self.cipher.decrypt(&(*nonce).into(), sealed);
+        opened.map_err(|_| WRONG)
     }
 }
 

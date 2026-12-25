@@ -3,7 +3,7 @@ use base64::prelude::BASE64_STANDARD;
 use serde_json::Value;
 use snow::TransportState;
 
-use crate::handshake::{Greeting, HELLO, READY, older_ready};
+use crate::handshake::{HELLO, OlderGreeting, READY, older_ready};
 use crate::keys::PublicKey;
 use crate::offer::forgiving;
 use crate::older::Older;
@@ -50,12 +50,6 @@ pub enum Received {
     Again(String),
     /// A repeated greeting that needs no answer.
     Nothing,
-}
-
-/// A message during an open connection that is not encrypted.
-enum Open {
-    Hello(Option<Greeting>),
-    Ready,
 }
 
 impl Channel {
@@ -161,17 +155,10 @@ fn failed(by_client: bool, reason: &'static str) -> Close {
     Close { code, reason }
 }
 
-/// `None` if the message is encrypted.
-fn read_open(text: &str) -> Option<Result<Open, &'static str>> {
-    if !text.trim_start().starts_with('{') {
-        return None;
-    }
-    let found: Value = serde_json::from_str(text).unwrap_or_default();
-    Some(match found["type"].as_str() {
-        Some(HELLO) => Ok(Open::Hello(Greeting::read(&found, HELLO))),
-        Some(READY) => Ok(Open::Ready),
-        _ => Err(OPEN_TEXT),
-    })
+/// The JSON of a message that is not encrypted, and `None` for the others.
+fn read_open(text: &str) -> Option<Result<Value, serde_json::Error>> {
+    let is_open = text.trim_start().starts_with('{');
+    is_open.then(|| serde_json::from_str(text))
 }
 
 fn open_protected(
@@ -184,18 +171,19 @@ fn open_protected(
     let sealed = match frame {
         Frame::Binary(sealed) => sealed,
         Frame::Text(text) => {
-            match (read_open(text).transpose().map_err(failed)?, greetings) {
-                (None, _) => {}
-                (Some(Open::Hello(_)), Some((hello, ready))) => {
-                    if text == hello {
-                        return Ok(Received::Again(ready.clone()));
+            if let Some(found) = read_open(text) {
+                let found = found.map_err(|_| failed(OPEN_TEXT))?;
+                return match (found["type"].as_str(), greetings) {
+                    (Some(HELLO), Some((hello, ready))) if text == hello => {
+                        Ok(Received::Again(ready.clone()))
                     }
-                    return Err(Close {
+                    (Some(HELLO), Some(_)) => Err(Close {
                         code: 1008,
                         reason: "E2EE re-handshake transcript mismatch",
-                    });
-                }
-                (Some(_), _) => return Ok(Received::Nothing),
+                    }),
+                    (Some(HELLO | READY), _) => Ok(Received::Nothing),
+                    _ => Err(failed(OPEN_TEXT)),
+                };
             }
             decoded = forgiving(text).ok_or_else(|| failed("record truncated"))?;
             &decoded
@@ -208,17 +196,19 @@ fn open_protected(
 }
 
 fn open_older(frame: &Frame, older: &Older, bytes: bool, side: Side) -> Result<Received, Close> {
-    const WRONG: &str = "Decryption failed";
     let failed = |reason| failed(false, reason);
     let decoded;
     let sealed = match frame {
         Frame::Binary(sealed) if bytes => sealed,
-        Frame::Binary(_) => return Err(failed(WRONG)),
+        Frame::Binary(_) => return Err(failed(older::WRONG)),
         Frame::Text(text) => {
-            match read_open(text).transpose().map_err(failed)? {
-                None => {}
-                Some(Open::Hello(Some(hello))) if side == Side::Daemon => {
-                    let key = PublicKey::read(&hello.key).map_err(|_| failed(WRONG))?;
+            if let Some(Ok(found)) = read_open(text) {
+                if side == Side::Daemon
+                    && let Some(hello) = OlderGreeting::read(&found, HELLO)
+                {
+                    let key = PublicKey::read(&hello.key).ok();
+                    let key = key.filter(|key| !key.is_harmful());
+                    let key = key.ok_or_else(|| failed(older::WRONG))?;
                     if older.is_with(key) {
                         return Ok(Received::Again(older_ready(bytes)));
                     }
@@ -227,13 +217,18 @@ fn open_older(frame: &Frame, older: &Older, bytes: bool, side: Side) -> Result<R
                         reason: "E2EE re-handshake key mismatch",
                     });
                 }
-                Some(_) => return Ok(Received::Nothing),
+                let is_known = [HELLO, READY].map(|kind| OlderGreeting::read(&found, kind));
+                if is_known.iter().any(Option::is_some) {
+                    return Ok(Received::Nothing);
+                }
+                return Err(failed(OPEN_TEXT));
             }
-            decoded = forgiving(text).ok_or_else(|| failed(WRONG))?;
+            // What is not base64 fails like a message with the wrong key.
+            decoded = forgiving(text).unwrap_or_else(|| vec![0; text.len() / 4 * 3]);
             &decoded
         }
     };
-    let opened = older.open(sealed).ok_or_else(|| failed(WRONG))?;
+    let opened = older.open(sealed).map_err(failed)?;
     let opened = match String::from_utf8(opened) {
         Ok(text) if !bytes || matches!(frame, Frame::Text(_)) => Frame::Text(text),
         Ok(text) => Frame::Binary(text.into_bytes()),
@@ -241,7 +236,9 @@ fn open_older(frame: &Frame, older: &Older, bytes: bool, side: Side) -> Result<R
         Err(error) if !bytes || matches!(frame, Frame::Binary(_)) => {
             Frame::Binary(error.into_bytes())
         }
-        Err(_) => return Err(failed("The encoded data was not valid for encoding utf-8")),
+        Err(_) => {
+            return Err(failed("The encoded data was not valid for encoding utf-8"));
+        }
     };
     Ok(Received::Message(opened))
 }
