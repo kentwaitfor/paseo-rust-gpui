@@ -21,6 +21,8 @@ pub mod picker;
 pub mod pointer;
 pub mod popover;
 mod popup;
+pub mod question;
+pub mod rename;
 pub mod scroller;
 pub mod segments;
 pub mod sheet;
