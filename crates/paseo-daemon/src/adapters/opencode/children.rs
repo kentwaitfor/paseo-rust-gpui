@@ -81,7 +81,7 @@ async fn session(talk: &Talk, id: &str) -> Result<Session, Failure> {
 }
 
 fn tell(talk: &Talk, change: Change) {
-    let mut state = lock(&talk.state);
+    let state = lock(&talk.state);
     if state.is_open {
         state.tell(What::Subagent(change));
     }

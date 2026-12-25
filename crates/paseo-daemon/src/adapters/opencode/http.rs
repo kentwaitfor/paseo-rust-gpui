@@ -23,6 +23,7 @@ use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use url::Url;
 
+use super::https::Https;
 use crate::providers::ProviderError;
 
 /// How long an answer may take. Whoever cannot wait that long sets a limit of its own.
@@ -88,6 +89,8 @@ pub struct Api {
     port: u16,
     /// What all paths begin with. Empty for most servers.
     base: String,
+    /// For an address that needs an encrypted connection.
+    https: Option<Https>,
     headers: HeaderMap,
     /// Is told when nobody listens at the address any more.
     refused: Option<watch::Sender<bool>>,
@@ -100,6 +103,7 @@ impl Api {
             host: "127.0.0.1".into(),
             port,
             base: String::new(),
+            https: None,
             headers: HeaderMap::new(),
             refused: None,
         };
@@ -109,20 +113,29 @@ impl Api {
 
     /// The server at an address without letters for a password.
     pub fn at(url: &Url) -> Result<Self, ProviderError> {
-        if url.scheme() != "http" {
-            // This needs a library for encryption.
-            let why = format!("This daemon cannot reach {} addresses yet", url.scheme());
-            return Err(ProviderError(why));
-        }
+        let https = match url.scheme() {
+            "http" => None,
+            "https" => Some(Https::usual().map_err(|error| ProviderError(error.to_string()))?),
+            other => {
+                let why = format!("This daemon cannot reach {other} addresses");
+                return Err(ProviderError(why));
+            }
+        };
         let host = url.host_str().unwrap_or_default();
         let host = host.trim_start_matches('[').trim_end_matches(']');
         Ok(Self {
             host: host.into(),
             port: url.port_or_known_default().unwrap_or(80),
             base: url.path().trim_end_matches('/').into(),
+            https,
             headers: HeaderMap::new(),
             refused: None,
         })
+    }
+
+    #[cfg(test)]
+    pub fn trust(&mut self, https: Https) {
+        self.https = Some(https);
     }
 
     pub fn sign_in(&mut self, password: &str) {
@@ -250,10 +263,14 @@ impl Api {
             letters.extend_pairs(query);
             target = format!("{path}?{}", letters.finish());
         }
-        let host = match self.host.contains(':') {
-            true => format!("[{}]:{}", self.host, self.port),
-            false => format!("{}:{}", self.host, self.port),
+        let mut host = match self.host.contains(':') {
+            true => format!("[{}]", self.host),
+            false => self.host.clone(),
         };
+        let usual = if self.https.is_some() { 443 } else { 80 };
+        if self.port != usual {
+            host = format!("{host}:{}", self.port);
+        }
         let mut request = Request::builder()
             .method(method)
             .uri(target)
@@ -275,7 +292,15 @@ impl Api {
         {
             refused.send_replace(true);
         }
-        let stream = Stream(stream.map_err(|error| broken(&error))?);
+        let stream = stream.map_err(|error| broken(&error))?;
+        let stream: Box<dyn Transport> = match &self.https {
+            None => Box::new(stream),
+            Some(https) => {
+                let secured = https.secure(&self.host, stream).await;
+                Box::new(secured.map_err(|error| broken(&error))?)
+            }
+        };
+        let stream = Stream(stream);
         let (mut sender, connection) = http1::handshake(stream)
             .await
             .map_err(|error| broken(&error))?;
@@ -481,7 +506,11 @@ impl Body for Letter {
 }
 
 /// Tokio's connection as hyper wants it.
-struct Stream(TcpStream);
+struct Stream(Box<dyn Transport>);
+
+trait Transport: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Transport for T {}
 
 impl Read for Stream {
     fn poll_read(
@@ -589,7 +618,8 @@ mod tests {
         let (api, refused) = at("http://127.0.0.1:1".into());
         assert!(api.get::<u8>("/say", &[]).await.is_err());
         assert!(*refused.borrow());
-        assert!(Api::at(&Url::parse("https://localhost").unwrap()).is_err());
+        assert!(Api::at(&Url::parse("https://localhost").unwrap()).is_ok());
+        assert!(Api::at(&Url::parse("ftp://localhost").unwrap()).is_err());
     }
 
     #[tokio::test]

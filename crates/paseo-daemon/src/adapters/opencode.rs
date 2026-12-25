@@ -10,6 +10,7 @@ mod details;
 mod follower;
 mod history;
 mod http;
+mod https;
 mod images;
 mod link;
 mod mcp;
@@ -153,8 +154,7 @@ impl OpenCode {
         match service::choose(&self.surroundings()).await {
             Ok(Choice::Own) => {}
             Ok(Choice::Named(place) | Choice::Found(place)) => {
-                let url = place.url.as_str().trim_end_matches('/');
-                return format!("OpenCode server: {url}");
+                return format!("OpenCode server: {}", place.shown());
             }
             Err(error) => return format!("OpenCode\n  Error: {error}"),
         }
