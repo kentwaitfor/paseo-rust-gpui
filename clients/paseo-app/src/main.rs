@@ -4,6 +4,7 @@ mod daemon;
 
 use gpui::prelude::*;
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px, size};
+use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::{self, Shell};
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::theme::Preference;
@@ -22,7 +23,7 @@ fn main() {
     let _guard = runtime.enter();
 
     application().run(|cx| {
-        shell::init(Preference::default(), keyboard(), cx);
+        shell::init(Preference::default(), keyboard(), pointer(), cx);
         let options = window_options(cx);
         cx.open_window(options, |window, cx| {
             #[cfg(target_os = "ios")]
@@ -73,6 +74,27 @@ fn keyboard() -> Keyboard {
         Keyboard::Mac
     } else {
         Keyboard::Other
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn pointer() -> Pointer {
+    Pointer::NATIVE
+}
+
+#[cfg(target_family = "wasm")]
+fn pointer() -> Pointer {
+    let has_mouse = web_sys::window()
+        .and_then(|window| {
+            window
+                .match_media("(hover: hover) and (pointer: fine)")
+                .ok()?
+        })
+        .is_some_and(|query| query.matches());
+    if has_mouse {
+        Pointer::Mouse
+    } else {
+        Pointer::Finger
     }
 }
 

@@ -5,8 +5,9 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, CursorStyle, Div, FocusHandle, IntoElement, KeyBinding,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Subscription, Task, Window,
-    actions, canvas, div, px,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollEvent,
+    ScrollSource, Subscription, Task, TouchEvent, TouchId, TouchPhase, Window, actions, canvas,
+    div, point, px,
 };
 
 use crate::control::Press;
@@ -17,17 +18,20 @@ use crate::layout::{
     sidebar_width,
 };
 use crate::names::{self, Named};
+use crate::pointer::Pointer;
 use crate::shortcut::Keyboard;
 use crate::sidebar::{self, moves_window};
 use crate::slide::Slide;
 use crate::startup::splash;
+use crate::swipe::{self, Step, Swipe};
 use crate::theme::{self, ActiveTheme, Preference};
 
 actions!(shell, [ToggleSidebar, FocusNext, FocusPrevious]);
 
 /// Sets up what every window needs.
-pub fn init(preference: Preference, keyboard: Keyboard, cx: &mut App) {
+pub fn init(preference: Preference, keyboard: Keyboard, pointer: Pointer, cx: &mut App) {
     cx.set_global(keyboard);
+    cx.set_global(pointer);
     font::init(cx);
     theme::init(preference, cx);
     let toggle = |keys| KeyBinding::new(keys, ToggleSidebar, None);
@@ -47,8 +51,8 @@ const WINDOW_BUTTONS_HEIGHT: f32 = 45.;
 /// How far the pointer moves before the sidebar follows it.
 const DRAG_THRESHOLD: Pixels = px(6.);
 const HIGHLIGHT_DELAY: Duration = Duration::from_millis(100);
-/// A finger needs more than a mouse to grab the edge of the sidebar.
-const TOUCH: bool = cfg!(target_os = "ios");
+/// Paseo's app for phones and tablets differs from its web app in a few places.
+const MOBILE_APP: bool = cfg!(target_os = "ios");
 
 /// The root of every window. The screens come into it.
 pub struct Shell {
@@ -58,12 +62,15 @@ pub struct Shell {
     slide: Slide,
     /// When `slide` was last looked at.
     looked_at: Duration,
+    swipe: Option<Swipe>,
+    /// The window as it was last drawn.
+    viewport: Option<Viewport>,
     /// The time since the window opened.
     clock: Box<dyn Fn(&App) -> Duration>,
     resize: Option<Resize>,
     edge: Edge,
     focus: FocusHandle,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 /// Somebody holds the edge of the sidebar.
@@ -89,13 +96,14 @@ impl Shell {
             started: false,
             window_buttons_at_left: cfg!(target_os = "macos"),
             intent: Intent {
-                // Paseo's app for tablets starts without it.
-                sidebar_open: !TOUCH,
-                touch: TOUCH,
+                sidebar_open: !MOBILE_APP,
+                touch: Pointer::of(cx).is_finger(),
                 ..Intent::default()
             },
             slide: Slide::OUT,
             looked_at: Duration::ZERO,
+            swipe: None,
+            viewport: None,
             clock: Box::new(move |cx| cx.background_executor().now() - opened),
             resize: None,
             edge: Edge::Plain,
@@ -103,6 +111,13 @@ impl Shell {
             _subscriptions: [
                 cx.observe_window_appearance(window, |_, window, cx| {
                     theme::follow_system(window, cx);
+                }),
+                // No finger is left half way, also not in the picture of the app that iOS keeps.
+                cx.observe_window_activation(window, |shell, window, cx| {
+                    if !window.is_window_active() && shell.swipe.take().is_some() {
+                        shell.slide = shell.slide.arrived();
+                        cx.notify();
+                    }
                 }),
                 // Otherwise no key would reach the shell after a pressed button went away.
                 cx.on_focus_lost(window, |shell, window, cx| {
@@ -142,30 +157,109 @@ impl Shell {
             Overlay::None
         };
         self.looked_at = (self.clock)(cx);
-        self.slide = self.slide.towards(open);
+        // An interrupted finger left it half way.
+        self.slide = if self.swipe.take().is_some_and(|swipe| swipe.is_followed()) {
+            self.slide.released(open)
+        } else {
+            self.slide.towards(open)
+        };
         cx.notify();
+    }
+
+    /// Lets the sidebar follow a finger. Whether the movement was meant for it.
+    fn pan(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if event.source != ScrollSource::Touch {
+            return false;
+        }
+        let viewport = viewport(window);
+        let now = (self.clock)(cx);
+        if event.touch_phase == TouchPhase::Started {
+            let opening = !self.slide.is_opening();
+            let from_edge = cfg!(target_family = "wasm") && viewport.is_compact();
+            let in_reach = !from_edge || f32::from(event.position.x) <= swipe::EDGE;
+            // Swipes at the bottom belong to the system.
+            let system = viewport.safe_area.bottom;
+            let at_bottom = MOBILE_APP
+                && system > 0.
+                && f32::from(event.position.y) >= viewport.height - system;
+            self.swipe = (!opening || in_reach && !at_bottom).then(|| Swipe::new(opening));
+        }
+        let Some(mut swipe) = self.swipe.take() else {
+            return false;
+        };
+        let was_followed = swipe.is_followed();
+        let by = event.delta.pixel_delta(px(1.)).x.into();
+        let width = arrange(&viewport, &self.intent).sidebar.region.width;
+        match event.touch_phase {
+            TouchPhase::Started | TouchPhase::Moved => {
+                match swipe.step(by, now, self.slide.place(), width) {
+                    Step::GiveUp => return false,
+                    Step::Wait => {}
+                    Step::Follow(place) => {
+                        self.slide = self.slide.held(place);
+                        cx.notify();
+                    }
+                }
+                let followed = swipe.is_followed();
+                self.swipe = Some(swipe);
+                followed
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                if !was_followed {
+                    return false;
+                }
+                let open = if event.touch_phase == TouchPhase::Ended {
+                    if let Step::Follow(place) = swipe.step(by, now, 0., width) {
+                        self.slide = self.slide.held(place);
+                    }
+                    swipe.opens(now)
+                } else {
+                    self.slide.is_opening()
+                };
+                self.swipe = Some(swipe);
+                self.cover(open, cx);
+                window.defer(cx, end_momentum);
+                true
+            }
+        }
     }
 
     fn arrange(&mut self, window: &Window, cx: &App) -> Layout {
         self.intent.window_buttons_at_left = self.window_buttons_at_left && !window.is_fullscreen();
-        let layout = arrange(&viewport(window), &self.intent);
+        let viewport = viewport(window);
+        let layout = arrange(&viewport, &self.intent);
+        if self.viewport.as_ref().is_some_and(|last| *last != viewport) {
+            self.swipe = None;
+            self.slide = self.slide.arrived();
+        }
+        self.viewport = Some(viewport);
         if layout.sidebar.region.placement == Placement::Over {
             let now = (self.clock)(cx);
-            self.slide = self.slide.after(now.saturating_sub(self.looked_at));
+            if !self.is_held() {
+                self.slide = self.slide.after(now.saturating_sub(self.looked_at));
+            }
             self.looked_at = now;
-            if self.slide.is_moving() {
+            if self.is_held() {
+                // It goes nowhere by itself.
+            } else if self.slide.is_moving() {
                 window.request_animation_frame();
             }
         } else {
             // It does not come back when the window gets narrow again.
             self.intent.overlay = Overlay::None;
             self.slide = Slide::OUT;
+            self.swipe = None;
         }
         if !layout.sidebar.resizable {
             self.resize = None;
             self.edge = Edge::Plain;
         }
         layout
+    }
+
+    /// Whether a finger moves the sidebar over the main area.
+    fn is_held(&self) -> bool {
+        self.swipe.as_ref().is_some_and(Swipe::is_followed)
     }
 
     fn press_edge(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -244,8 +338,8 @@ impl Shell {
             .occlude()
             .cursor(CursorStyle::ResizeColumn)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press_edge));
-        if TOUCH {
-            // In the middle, so that the rows of the list behind it stay in reach.
+        if self.intent.touch {
+            // A finger needs more than a mouse to grab it. In the middle, so that the rows of the list behind it stay in reach.
             return div()
                 .absolute()
                 .top_0()
@@ -324,6 +418,24 @@ impl Shell {
         .size_0()
     }
 
+    /// Sees a finger before the lists below it do.
+    fn follow_finger(cx: &Context<Self>) -> impl IntoElement {
+        let shell = cx.entity();
+        canvas(
+            |_, _, _| (),
+            move |_: Bounds<Pixels>, (), window, _| {
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if phase.capture() && shell.update(cx, |shell, cx| shell.pan(event, window, cx))
+                    {
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
     /// The sidebar over the main area, or on its way.
     fn covering_sidebar(&self, layout: &Layout, cx: &Context<Self>) -> impl IntoElement {
         let place = self.slide.place();
@@ -336,7 +448,7 @@ impl Shell {
             } else {
                 0.
             };
-            sidebar::compact(layout, above, !TOUCH, close(), theme)
+            sidebar::compact(layout, above, !self.intent.touch, close(), theme)
         } else {
             sidebar::wide(layout, Self::press_toggle(cx), theme)
         };
@@ -441,6 +553,21 @@ impl Shell {
     }
 }
 
+/// GPUI lets a fast finger scroll on after it lifted, and until that is over it takes the next tap
+/// for a stop. There is nothing left to scroll after a swipe, so a finger beside the window stops
+/// it.
+fn end_momentum(window: &mut Window, cx: &mut App) {
+    for phase in [TouchPhase::Started, TouchPhase::Cancelled] {
+        let finger = TouchEvent {
+            id: TouchId(u64::MAX),
+            phase,
+            position: point(px(-1.), px(-1.)),
+            ..TouchEvent::default()
+        };
+        window.dispatch_event(PlatformInput::Touch(finger), cx);
+    }
+}
+
 fn viewport(window: &Window) -> Viewport {
     let size = window.viewport_size();
     let safe_area = window.insets().safe_area;
@@ -501,6 +628,9 @@ impl Render for Shell {
         )
         .when(covering, |root| {
             root.child(self.covering_sidebar(&layout, cx))
+        })
+        .when(layout.sidebar.region.placement == Placement::Over, |root| {
+            root.child(Self::follow_finger(cx))
         })
         .when(layout.toggle_owner == ToggleOwner::Window, |root| {
             root.child(self.window_toggle(&layout, cx))

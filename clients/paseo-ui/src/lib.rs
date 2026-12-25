@@ -11,11 +11,13 @@ mod font;
 mod icon;
 pub mod layout;
 pub mod names;
+pub mod pointer;
 pub mod shell;
 pub mod shortcut;
 mod sidebar;
 mod slide;
 mod startup;
+mod swipe;
 pub mod theme;
 
 #[cfg(feature = "driver")]
