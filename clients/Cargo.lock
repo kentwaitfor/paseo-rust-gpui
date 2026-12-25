@@ -4006,6 +4006,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-hosts-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "paseo-hosts",
+ "paseo-ui",
+]
+
+[[package]]
 name = "paseo-network"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4060,6 +4069,13 @@ dependencies = [
  "paseo-workspaces",
  "paseo-workspaces-view",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-settings"
+version = "0.22.4-alpha.1"
+dependencies = [
  "serde_json",
 ]
 
