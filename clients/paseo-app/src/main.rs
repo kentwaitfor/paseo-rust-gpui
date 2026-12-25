@@ -35,6 +35,7 @@ fn main() {
             storage: storage.clone(),
         };
         shell::init(Preference::default(), device, cx);
+        paseo_screens::init(cx);
         let options = window_options(cx);
         cx.open_window(options, move |window, cx| {
             #[cfg(target_os = "ios")]

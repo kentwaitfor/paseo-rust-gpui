@@ -17,6 +17,7 @@ mod offered;
 mod pictures;
 mod reading;
 mod repositories;
+mod tickets;
 mod writing;
 
 pub use acting::Opened;

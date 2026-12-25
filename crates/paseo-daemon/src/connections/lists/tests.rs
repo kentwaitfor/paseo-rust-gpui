@@ -133,7 +133,10 @@ impl Client {
                     let answered = serde_json::to_value(answered).unwrap();
                     return answered["payload"].clone();
                 }
-                Outgoing::Text(_) | Outgoing::Frame(_) | Outgoing::Bytes(..) => {
+                Outgoing::Text(_)
+                | Outgoing::Page(_)
+                | Outgoing::Frame(_)
+                | Outgoing::Bytes(..) => {
                     panic!("not a list")
                 }
             }

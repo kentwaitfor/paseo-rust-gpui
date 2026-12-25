@@ -99,6 +99,11 @@ impl Tabs {
         self.show(Some(subject));
     }
 
+    /// The user is done with these.
+    pub fn close(&mut self, subjects: &[Subject]) {
+        self.close_unless(|subject| !subjects.contains(subject));
+    }
+
     /// Takes over which agents there are. `is_complete` is false while more are to come. An agent
     /// that another one started in the same workspace gets no tab by itself, but keeps the one it
     /// has.
@@ -256,17 +261,27 @@ const AROUND_TITLE: f32 = 14. + 4. + 2. * 8.;
 const GAP: f32 = 4.;
 const ROW_PADDING: f32 = 4.;
 
+/// Whether not even the narrowest tabs fit into the row.
+pub fn row_scrolls(room: f32, tabs: usize) -> bool {
+    room_of_tabs(room, tabs) < LEAST * tabs as f32
+}
+
+fn room_of_tabs(room: f32, tabs: usize) -> f32 {
+    let gaps = tabs.saturating_sub(1) as f32 * GAP;
+    (room - ROW_PADDING * 2. - gaps).max(0.)
+}
+
 /// Shares the row among its tabs, of which each is as wide as its title needs. If there is not
 /// enough room they all get narrower, and in the end the row scrolls. All sizes are in points.
 pub fn tab_widths(room: f32, titles: &[f32]) -> Vec<f32> {
-    let count = titles.len() as f32;
-    let room = (room - ROW_PADDING * 2. - (count - 1.).max(0.) * GAP).max(0.);
+    let count = titles.len();
+    let is_scrolling = row_scrolls(room, count);
+    let room = room_of_tabs(room, count);
     let wanted = titles
         .iter()
         .map(|title| (AROUND_TITLE + title).clamp(LEAST, MOST));
-    let (total, least) = (wanted.clone().sum::<f32>(), LEAST * count);
-    let scrolls = room < least;
-    let less = if !scrolls && total > room {
+    let (total, least) = (wanted.clone().sum::<f32>(), LEAST * count as f32);
+    let less = if !is_scrolling && total > room {
         (total - room) / (total - least)
     } else {
         0.

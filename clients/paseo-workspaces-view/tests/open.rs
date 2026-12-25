@@ -49,10 +49,11 @@ fn opened(size: Size<Pixels>, heading: Option<Heading>, tabs: Vec<Tab>) -> (Driv
             header
         });
         let row = cx.new(|cx| {
-            let mut row = TabsView::new(|_| {
+            let clock = |_: &gpui::App| {
                 let now = Timestamp::from_millisecond(10 * MINUTE).expect("a time");
                 now.to_zoned(TimeZone::UTC)
-            });
+            };
+            let mut row = TabsView::new(clock, cx);
             row.show(tabs, cx);
             row
         });
@@ -240,4 +241,26 @@ fn a_mark_tells_how_the_agent_is() {
     }
     let (mut driver, _) = opened(WIDE, None, vec![tab("a", None, State::Done)]);
     assert!(driver.find(&names::TAB_BADGE).is_none());
+}
+
+#[test]
+fn a_tab_looks_hovered_while_its_menu_is_open() {
+    let subject = Subject::Terminal("t".into());
+    let own = Tab {
+        subject: subject.clone(),
+        ..tab("", Some("zsh"), State::Done)
+    };
+    let (mut driver, _) = opened(WIDE, None, vec![own, tab("a", Some("Title"), State::Done)]);
+    let (chip, cross) = (names::tab(&subject), names::close_tab(&subject));
+    assert!(driver.find(&cross).is_none());
+    driver.right_click(&chip);
+    driver.wait(Duration::ZERO);
+    assert!(driver.find(&cross).is_some());
+    // As in the original, it stays so until the mouse has been on it again.
+    driver.press("escape");
+    driver.hover(&names::tab(&agent("a")));
+    assert!(driver.find(&cross).is_some());
+    driver.hover(&chip);
+    driver.hover(&names::tab(&agent("a")));
+    assert!(driver.find(&cross).is_none());
 }
