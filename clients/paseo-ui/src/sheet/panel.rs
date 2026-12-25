@@ -74,6 +74,8 @@ pub(crate) struct Panel {
     before_keyboard: Option<Goal>,
     comes_back: bool,
     scroll: ScrollHandle,
+    /// Where something else scrolls, whatever the sheet does.
+    apart: Option<Bounds<Pixels>>,
 }
 
 struct Drag {
@@ -120,6 +122,7 @@ impl Panel {
             before_keyboard: None,
             comes_back: false,
             scroll: ScrollHandle::new(),
+            apart: None,
         }
     }
 
@@ -140,6 +143,12 @@ impl Panel {
         self.before_keyboard = None;
         self.looked_at = self.now(cx);
         cx.notify();
+    }
+
+    /// What is in it now can scroll with something else than before.
+    pub(crate) fn hold_by(&mut self, scroll: ScrollHandle, apart: Option<Bounds<Pixels>>) {
+        self.scroll = scroll;
+        self.apart = apart;
     }
 
     /// Before it has arrived, it does not go back but is gone in the next picture, as in the
@@ -320,6 +329,10 @@ impl Panel {
         true
     }
 
+    fn is_apart(&self, place: Point<Pixels>) -> bool {
+        self.apart.is_some_and(|apart| apart.contains(&place))
+    }
+
     /// A finger, before anything in the sheet hears of it.
     fn hear_finger(
         &mut self,
@@ -328,15 +341,19 @@ impl Panel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let is_inside = is_inside && !self.is_apart(event.position);
         if event.source != ScrollSource::Touch {
             // A wheel does nothing while a finger would move the sheet.
             return is_inside && !self.is_highest();
         }
-        let up = -f32::from(event.delta.pixel_delta(px(1.)).y);
+        let moved = event.delta.pixel_delta(px(1.));
+        let up = -f32::from(moved.y);
         match event.touch_phase {
             TouchPhase::Started => {
                 scroller::keep_all(cx);
-                if is_inside {
+                // One that goes sideways is for what is in the sheet.
+                let is_sideways = moved.y == px(0.) && moved.x != px(0.);
+                if is_inside && !is_sideways {
                     self.hold(None, on_handle);
                     return self.drag(up, cx);
                 }
@@ -618,7 +635,9 @@ impl Element for Held {
                 if phase == DispatchPhase::Capture && is_inside && event.button == MouseButton::Left
                 {
                     own.update(cx, |sheet, _| {
-                        sheet.hold(Some(event.position.y), on_handle);
+                        if !sheet.is_apart(event.position) {
+                            sheet.hold(Some(event.position.y), on_handle);
+                        }
                     });
                 }
             });

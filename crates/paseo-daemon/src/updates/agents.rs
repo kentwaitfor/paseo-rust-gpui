@@ -30,6 +30,9 @@ pub struct Notice {
     pub reason: Reason,
     pub text: String,
     pub at: String,
+    /// Since when a result waits for the user. It stays the same while they do not look, and then
+    /// they hear of it only once.
+    pub unread_since: Option<String>,
     /// The connection that notifies the user. The first one that handles the notice decides, and
     /// the others go by that.
     pub notifies: OnceLock<Option<Uuid>>,

@@ -230,7 +230,7 @@ fn the_cursor_has_a_shape_and_an_outline_without_the_focus() {
         let situation = Situation {
             focused,
             cursor_out,
-            selected: vec![],
+            ..Situation::default()
         };
         drawn(&screen, &situation)
     };
