@@ -3,6 +3,7 @@
 
 mod arguments;
 pub mod creation;
+pub mod keys;
 mod rules;
 mod speech;
 

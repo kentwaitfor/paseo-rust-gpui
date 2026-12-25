@@ -8,6 +8,7 @@ use paseo_protocol::CreationSnapshot;
 use tokio::sync::{Notify, mpsc};
 
 use crate::catalogs::Offer;
+use crate::setups::SetupNews;
 use crate::workspaces::LabelNews;
 
 mod agents;
@@ -36,6 +37,13 @@ pub enum Update {
     Subagent(Box<SubagentUpdate>),
     /// The workspace with this id was opened or put away, or its repository changed.
     Workspace(String),
+    /// The workspace with this id comes back. Clients hear nothing of it until its agents are back too, so that they
+    /// never show it without them.
+    Returns(String),
+    /// That is over. What it is like now follows.
+    Returned(String),
+    /// What Git says about this folder is not as before.
+    Checkout(String),
     /// The project with this id is new, not as before, or gone.
     Project(String),
     /// A project was removed, after its workspaces were put away.
@@ -75,6 +83,8 @@ pub enum Update {
     Clients,
     /// The creation of a workspace or an agent came further.
     Creation(Box<CreationSnapshot>),
+    /// The setup of a new worktree came further.
+    Setup(Box<SetupNews>),
     /// The terminals in this folder are not as before.
     Terminals {
         cwd: String,

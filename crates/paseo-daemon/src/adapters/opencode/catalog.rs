@@ -116,7 +116,7 @@ fn choosable(agents: Vec<wire::Agent>) -> Vec<Mode> {
         icon: None,
         color_tier: None,
         permission_tier: None,
-        unattended: false,
+        unattended: None,
     });
     modes.collect()
 }

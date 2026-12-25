@@ -3,6 +3,7 @@
 mod profiles;
 mod providers;
 mod proxies;
+mod relay;
 mod settings;
 
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ use serde_json::{Value, json};
 
 pub use self::providers::{ModelSettings, ProviderSettings};
 pub use self::proxies::Proxies;
+pub use self::relay::{RelayPlace, RelaySettings};
 pub use self::settings::{Settings, SettingsError, catalog_limit};
 use crate::adapters::files;
 
@@ -67,6 +69,7 @@ pub struct Config {
     pub worktrees: Option<PathBuf>,
     /// The proxies that may say how a browser reached them.
     pub proxies: Proxies,
+    pub relay: RelaySettings,
     /// Offers the test provider.
     pub development: bool,
     /// Paseo's desktop app started this daemon.
@@ -117,10 +120,12 @@ impl Config {
             saved.pointer("/daemon/trustedProxies"),
         )
         .context("daemon.trustedProxies")?;
+        let relay = RelaySettings::read(&saved, &variable)?;
         let web_app = web_app(&home, &saved, &variable)?;
         let worktrees = worktrees(&home, &user_home, &saved);
         Ok(Self {
-            settings: Settings::new(home.join(FILE), &saved, app, origins.clone()),
+            settings: Settings::new(home.join(FILE), &saved, app, origins.clone())
+                .with_relay(relay.enabled, relay.is_fixed),
             user_home,
             home,
             listen,
@@ -128,6 +133,7 @@ impl Config {
             web_app,
             worktrees,
             proxies,
+            relay,
             server_id: variable("PASEO_SERVER_ID"),
             password,
             desktop: variable("PASEO_DESKTOP_MANAGED").as_deref() == Some("1"),
@@ -208,7 +214,11 @@ fn saved_settings(home: &Path) -> anyhow::Result<Value> {
     }
     let settings = json!({
         "version": 1,
-        "daemon": { "listen": DEFAULT_LISTEN, "cors": { "allowedOrigins": [WEB_APP] } },
+        "daemon": {
+            "listen": DEFAULT_LISTEN,
+            "cors": { "allowedOrigins": [WEB_APP] },
+            "relay": { "enabled": false },
+        },
     });
     files::write_private(&path, format!("{settings:#}\n"))?;
     Ok(settings)

@@ -376,3 +376,16 @@ fn it_can_be_locked() {
     assert_eq!(writer.after("backspace enter"), "[link]");
     assert_eq!(writer.heard.take(), []);
 }
+
+#[test]
+fn a_field_with_a_limit_takes_no_more_than_fits() {
+    let mut writer = Writer::with(Kind::Line, Keyboard::Other, |field| field.at_most(5));
+    writer.driver.type_text("abc");
+    writer.field(|field, window, cx| field.set_text("abc", window, cx));
+    writer.driver.press("end");
+    // It counts as JavaScript does, where this one takes two.
+    writer.driver.type_text("d\u{1f600}");
+    writer.driver.type_text("e");
+    writer.driver.type_text("f");
+    assert_eq!(writer.field(|field, _, _| field.text().to_owned()), "abcde");
+}

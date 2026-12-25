@@ -28,7 +28,7 @@ const STORE = `
       },
     };
     state = init(api.setState, api.getState, api);
-    return Object.assign(() => state, api);
+    return Object.assign((select) => (select ? select(state) : state), api);
   };
   export const create = (init) => (init ? make(init) : make);
   export const createStore = create;
@@ -41,18 +41,22 @@ const STORE = `
   export const shallow = Object.is;
 `;
 
+const LEFT_OUT = `const nothing = new Proxy(function () {}, {
+  get: (_, name) => (name === "__esModule" ? false : name === Symbol.toPrimitive ? () => "" : nothing),
+  apply: () => nothing, construct: () => nothing, getPrototypeOf: () => nothing,
+});`;
+
 /** In place of what is left out. It takes any use. */
-const NOTHING = {
-  contents: `const nothing = new Proxy(function () {}, {
-    get: (_, name) => (name === "__esModule" ? false : name === Symbol.toPrimitive ? () => "" : nothing),
-    apply: () => nothing, construct: () => nothing, getPrototypeOf: () => nothing,
-  }); module.exports = nothing;`,
-  loader: "js",
-};
+const NOTHING = { contents: `${LEFT_OUT} module.exports = nothing;`, loader: "js" };
+
+/** A package of which only these parts do something, for `standIns`. `before` is code that they use. */
+export const partly = (parts, before = "") =>
+  `${LEFT_OUT} ${before} module.exports = Object.setPrototypeOf({${parts}}, nothing);`;
 
 /**
  * Builds these parts of the app from its source. What has to do with a screen or a disk is left out, unless `standIns`
- * has code for it, by the name of the package. `screens` names the files that draw something and are wanted anyway.
+ * has code for it, by the name of the package, or by the name in `@/` for a file of the app. `screens` names the files
+ * that draw something and are wanted anyway.
  */
 export async function buildApp(source, exports, standIns = {}, screens = []) {
   const app = path.resolve(source, "packages/app/src");
@@ -63,10 +67,10 @@ export async function buildApp(source, exports, standIns = {}, screens = []) {
       build.onResolve({ filter: /^\.\.\/.*\/modules\// }, ({ path: name }) => ({ path: name, namespace: "nothing" }));
       build.onResolve({ filter: /^[^./]/ }, ({ path: name, kind }) => {
         if (kind === "entry-point") return;
-        if (name.startsWith("@/")) return build.resolve(`./${name.slice(2)}`, { resolveDir: app, kind });
         if (Object.hasOwn(standIns, name)) return { path: name, namespace: "stand-in" };
+        if (name.startsWith("@/")) return build.resolve(`./${name.slice(2)}`, { resolveDir: app, kind });
         if (name.startsWith("zustand")) return { path: name, namespace: "store" };
-        if (!/^(@getpaseo\/|fast-deep-equal$|zod$)/.test(name)) return { path: name, namespace: "nothing" };
+        if (!/^(@getpaseo\/|fast-deep-equal(\/es6)?$|zod$)/.test(name)) return { path: name, namespace: "nothing" };
         return { path: pathToFileURL(require.resolve(name)).href, external: true };
       });
       build.onLoad({ filter: /.*/, namespace: "store" }, () => ({ contents: STORE }));
