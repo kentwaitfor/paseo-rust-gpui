@@ -9,11 +9,13 @@ use paseo_protocol::{
     CreatePaseoWorktreeRequestAction as OldAction, CreatePaseoWorktreeResponse,
     CreatePaseoWorktreeResponsePayload, PaseoWorktreeListRequest, PaseoWorktreeListResponse,
     PaseoWorktreeListResponsePayload,
-    PaseoWorktreeListResponsePayloadWorktreesItem as ListedWorktree,
+    PaseoWorktreeListResponsePayloadWorktreesItem as ListedWorktree, WorkspaceBaseBranchSetRequest,
+    WorkspaceBaseBranchSetResponse, WorkspaceBaseBranchSetResponsePayload,
     WorkspaceCreateRequestSourceWorktree, WorkspaceCreateRequestSourceWorktreeAction as Action,
 };
 
 use super::unknown;
+use crate::agents::now;
 use crate::connections::{Daemon, describe};
 use crate::workspaces::Source;
 
@@ -90,6 +92,29 @@ pub async fn create(
             request_id: request.request_id,
         },
     })
+}
+
+pub async fn set_base(
+    daemon: &Daemon,
+    request: WorkspaceBaseBranchSetRequest,
+) -> WorkspaceBaseBranchSetResponse {
+    let id = request.workspace_id;
+    let at = now();
+    let set = daemon.workspaces.set_base(&id, &request.base_ref, &at);
+    let (base_ref, error) = match set.await {
+        Ok(base) => (Some(base), None),
+        Err(error) => (None, Some(error.to_string())),
+    };
+    WorkspaceBaseBranchSetResponse {
+        r#type: Default::default(),
+        payload: WorkspaceBaseBranchSetResponsePayload {
+            request_id: request.request_id,
+            workspace_id: id,
+            accepted: base_ref.is_some(),
+            base_ref,
+            error,
+        },
+    }
 }
 
 pub async fn list(daemon: &Daemon, request: PaseoWorktreeListRequest) -> PaseoWorktreeListResponse {
