@@ -81,9 +81,9 @@ impl<T: Looks> Default for Contents<T> {
 }
 
 impl Glyph {
-    pub(crate) fn draw(self, size: Pixels, theme: &Theme) -> AnyElement {
+    pub(crate) fn draw(self, size: Pixels, sizing: Sizing, theme: &Theme) -> AnyElement {
         let drawing = match self {
-            Self::Usual(icon) => icon.draw(size, Sizing::Pointer),
+            Self::Usual(icon) => icon.draw(size, sizing),
             Self::Bold(icon) => icon.draw_with(2.2, size),
             Self::Bolder(icon) => icon.draw_with(2.4, size),
             Self::Swatch(color) => {

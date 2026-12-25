@@ -18,10 +18,9 @@ use paseo_ui::theme::{Theme, icon, radius};
 use paseo_ui::tight::{Part, Tight, tight};
 use paseo_workspaces_view::ago;
 
+use crate::shape::small_button;
 use crate::{Contents, Glyph, Looks, names};
 
-/// Of a small button.
-pub(crate) const SMALL_BUTTON: Pixels = px(28.);
 /// Of the panel, inside of its border.
 const INNER_RADIUS: Pixels = px(7.);
 const UNARCHIVE: &str = "Unarchive";
@@ -43,6 +42,7 @@ pub(crate) struct Drawing<'a, T: Looks> {
     /// Written keys. `None` if there is no keyboard, or none are set.
     pub(crate) keys: &'a dyn Fn(paseo_shortcuts::Action) -> Option<Vec<String>>,
     pub(crate) small_line: Pixels,
+    pub(crate) sizing: Sizing,
     pub(crate) theme: &'a Theme,
 }
 
@@ -216,7 +216,7 @@ impl<T: Looks> Drawing<'_, T> {
             .gap(px(6.))
             .child(
                 Icon::of_provider(&agent.provider)
-                    .draw(icon::XS, Sizing::Pointer)
+                    .draw(icon::XS, self.sizing)
                     .text_color(self.theme.colors.foreground_muted),
             )
             .child(self.found(&agent.title, leniency))
@@ -224,7 +224,7 @@ impl<T: Looks> Drawing<'_, T> {
 
     fn archived_agent(&self, agent: &ArchivedAgent<T>) -> Div {
         let picture = Icon::of_provider(&agent.provider)
-            .draw(icon::MD, Sizing::Pointer)
+            .draw(icon::MD, self.sizing)
             .text_color(self.theme.colors.foreground_muted);
         let words = words()
             .child(self.title(&agent.title, IN_ARCHIVE, self.lines().title))
@@ -313,7 +313,8 @@ impl<T: Looks> Drawing<'_, T> {
             Some(_) => lines.title,
             None => lines.alone,
         };
-        let picture = glyph.map(|glyph| place(line).child(glyph.draw(icon::MD, self.theme)));
+        let picture =
+            glyph.map(|glyph| place(line).child(glyph.draw(icon::MD, self.sizing, self.theme)));
         let chevron = opens.then(|| {
             Icon::ChevronRight
                 .draw_with(2., icon::SM)
@@ -381,7 +382,8 @@ impl<T: Looks> Drawing<'_, T> {
                     false => text.flex_none().text_color(muted),
                 })
         });
-        let picture = glyph.map(|glyph| place(line).child(glyph.draw(icon::MD, self.theme)));
+        let picture =
+            glyph.map(|glyph| place(line).child(glyph.draw(icon::MD, self.sizing, self.theme)));
         let path = div()
             .flex_1()
             .min_w_0()
@@ -406,7 +408,7 @@ impl<T: Looks> Drawing<'_, T> {
         let picture: AnyElement = match is_running {
             true => spinner_of(spinner_name(&name), icon::XS, front).into_any_element(),
             false => Icon::ArchiveRestore
-                .draw(icon::XS, Sizing::Pointer)
+                .draw(icon::XS, self.sizing)
                 .text_color(front)
                 .into_any_element(),
         };
@@ -418,7 +420,7 @@ impl<T: Looks> Drawing<'_, T> {
             .named(name)
             .role(Role::Button)
             .aria_label(format!("{UNARCHIVE} {title}"))
-            .h(SMALL_BUTTON)
+            .h(small_button(self.sizing))
             .px_3()
             .flex()
             .items_center()

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, Window};
+use gpui::{Context, Entity, Pixels, Size, Window, px, size};
 use jiff::{Timestamp, tz::TimeZone};
 use paseo_command_center::{
     self as center, Agent, Archived, Entry, Group, Hit, Look, Rank, Shown, Sublist, SublistName,
@@ -74,10 +74,21 @@ struct AgentInArchive {
     provider: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum On {
+    /// Paseo's website.
+    Browser,
+    /// Paseo's app for phones.
+    App,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Looked {
     pub name: String,
+    /// On a phone if there is something here.
+    pub on: Option<On>,
     tab: Option<String>,
     typed: Option<String>,
     #[serde(default)]
@@ -347,7 +358,12 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(platform: Platform, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        on: Option<On>,
+        platform: Platform,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let places: Places = serde_json::from_str(PLACES).expect("a measurement");
         let start = cx.background_executor().now();
         let clock = move |cx: &gpui::App| {
@@ -356,7 +372,13 @@ impl App {
             time.to_zoned(TimeZone::UTC)
         };
         let shortcuts = cx.new(|_| Shortcuts::new(Changes::default()));
-        let center = cx.new(|cx| CenterView::new(shortcuts, platform, clock, window, cx));
+        let center = cx.new(|cx| {
+            let center = CenterView::new(shortcuts, platform, clock, window, cx);
+            match on {
+                Some(On::App) => center.fill_phones(),
+                _ => center,
+            }
+        });
         cx.subscribe_in(&center, window, |app, _, event, window, cx| match event {
             CenterEvent::Changed => app.show(window, cx),
             other => app.events.push(other.clone()),
@@ -423,6 +445,13 @@ impl App {
 }
 
 impl Looked {
+    pub fn size(&self) -> Size<Pixels> {
+        match self.on {
+            Some(_) => size(px(390.), px(844.)),
+            None => size(px(1200.), px(800.)),
+        }
+    }
+
     /// The keys that were pressed after it was opened, as in `p i n`.
     pub fn keys(&self) -> String {
         let typed = self.typed.as_deref().unwrap_or_default().chars();

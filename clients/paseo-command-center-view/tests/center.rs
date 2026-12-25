@@ -18,7 +18,7 @@ use paseo_ui::theme::Preference;
 use sample::{App, Made, shows, workspace};
 
 /// These are on more than one row in the original, or are not named here.
-const NOT_COMPARED: [&str; 10] = [
+const NOT_COMPARED: [&str; 11] = [
     // Theirs has the padding inside.
     "input",
     "workspace-subtitle",
@@ -32,6 +32,7 @@ const NOT_COMPARED: [&str; 10] = [
     // As wide as their texts, and the font is another one.
     "tab-",
     "sublist-back",
+    "bar-scrim",
 ];
 
 struct Try {
@@ -49,10 +50,9 @@ impl Try {
             is_desktop: true,
         };
         let mut app = None;
-        let area = size(px(1200.), px(800.));
-        let mut driver = Driver::open(area, Preference::Auto, |window, cx| {
+        let mut driver = Driver::open(look.size(), Preference::Auto, |window, cx| {
             app = Some(cx.entity());
-            App::new(platform, window, cx)
+            App::new(look.on, platform, window, cx)
         });
         let app = app.expect("it was opened");
         driver.update(|window, cx| app.update(cx, |app, cx| app.look(&look, window, cx)));
@@ -145,11 +145,17 @@ fn it_is_where_the_original_has_it() {
         serde_json::from_str(include_str!("original-places.json")).expect("a measurement");
     for (look, places) in measured {
         let mut this = Try::like(&look);
-        let end = places["command-center-results"];
-        let end = end[1] + end[3];
+        let results = places.get("command-center-results").copied();
+        // The app for phones does not name it. It is between the tabs and the end of the screen.
+        let [_, top, _, height] = results.unwrap_or([0., 56., 390., 788.]);
+        let end = top + height;
         for (id, [x, mut y, mut width, mut height]) in places {
             let short = id.strip_prefix("command-center-").expect("one of these");
-            if NOT_COMPARED.iter().any(|name| short.starts_with(name)) || y >= end {
+            let is_compared = !NOT_COMPARED.iter().any(|name| short.starts_with(name));
+            // A list that goes up ends above, and its other rows are out of view there.
+            let is_above = results.is_none() && short != "sublist-header" && y + height <= top;
+            let is_bar = matches!(short, "scope-bar" | "tabs");
+            if !is_compared && short != "input-container" || y >= end || is_above && !is_bar {
                 continue;
             }
             let theme = short.strip_prefix("theme-");
@@ -166,7 +172,9 @@ fn it_is_where_the_original_has_it() {
             let mut right = x + width;
             if short.starts_with("workspace-") && height == 34. {
                 // This is only what the padding of the row leaves.
-                (y, width, height, right) = (y - 6., width + 32., height + 12., right + 16.);
+                let gap = if look.contains('-') { 12. } else { 6. };
+                (y, width) = (y - gap, width + 32.);
+                (height, right) = (height + gap * 2., right + 16.);
             }
             // The last one is cut off here, and there only one does not see the rest.
             let height = height.min(end - y);
@@ -176,7 +184,8 @@ fn it_is_where_the_original_has_it() {
             let is_same = is.iter().zip(was).all(|(is, was)| (is - was).abs() <= 1.);
             assert!(is_same, "{look}: {id} is {is:?} and was {was:?}");
             if !short.starts_with("unarchive") {
-                assert_eq!(f32::from(place.size.width), width, "{look}: {id}");
+                // A browser keeps parts of a pixel, and GPUI puts edges on whole ones.
+                assert_eq!(f32::from(place.size.width), width.round(), "{look}: {id}");
             }
         }
     }
@@ -384,4 +393,89 @@ fn a_list_that_waits_says_nothing_about_no_matches() {
     });
     assert_eq!(this.driver.find(&names::EMPTY), None);
     assert!(this.driver.find(&names::ERROR).is_some());
+}
+
+#[test]
+fn on_a_phone_the_list_goes_up_from_the_field() {
+    let mut this = Try::like("app-workspaces");
+    let place = |this: &mut Try, id| this.driver.find(&row(id)).expect("the row");
+    let first = place(&mut this, "w1");
+    assert!(place(&mut this, "w2").bottom() <= first.top());
+    this.driver.press("up");
+    assert!(this.is_marked(&row("w2")));
+    this.driver.press("down");
+    assert!(this.is_marked(&row("w1")));
+
+    // The last row comes into view below the tabs, and the way back leads to the field again.
+    this.driver.press("down");
+    let last = Name::new("command-center-show-all-archived");
+    assert!(this.is_marked(&last));
+    let bar = this.driver.find(&names::SCOPE_BAR).expect("the tabs");
+    let top = this.driver.find(&last).expect("it is in view").top();
+    assert_eq!(top, bar.bottom());
+    assert_eq!(this.driver.find(&row("w1")), None);
+    this.driver.press("up");
+    assert_eq!(place(&mut this, "w1"), first);
+}
+
+#[test]
+fn on_a_phone_the_list_stays_while_more_comes() {
+    let mut this = Try::like("app-workspaces");
+    this.driver
+        .press("up up up up up up up up up up up up up up");
+    let marked = row("w16");
+    assert!(this.is_marked(&marked));
+    let before = this.driver.find(&marked);
+    let app = this.app.clone();
+    this.driver.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.change(|contents| contents.latest_archived.truncate(1), window, cx);
+        });
+    });
+    assert_eq!(this.driver.find(&marked), before);
+}
+
+#[test]
+fn a_finger_scrolls_the_list_of_a_phone() {
+    let mut this = Try::like("app-workspaces");
+    let before = this.driver.find(&row("w5")).expect("the row");
+    let steps = [(0., 20.); 5];
+    let every = Duration::from_millis(16);
+    this.driver.touch(point(px(200.), px(300.)), &steps, every);
+    let after = this.driver.find(&row("w5")).expect("the row");
+    assert!(after.top() > before.top() + px(60.), "{before:?} {after:?}");
+    this.driver.lift(true);
+    assert!(this.is_open());
+}
+
+#[test]
+fn on_a_phone_buttons_empty_the_field_and_close_it() {
+    let mut this = Try::like("app-found");
+    this.driver.click(&names::CLEAR);
+    assert_eq!(this.typed(), "");
+    assert_eq!(this.driver.find(&names::CLEAR), None);
+    this.driver.press("x");
+    assert_eq!(this.typed(), "x");
+    // Also above the pill that one sees.
+    let tab = names::tab(Tab::Actions);
+    let place = this.driver.find(&tab).expect("the tab");
+    this.driver
+        .click_at(point(place.center().x, place.top() + px(2.)));
+    assert_eq!(this.tab(), Some(Tab::Actions));
+    this.driver.click(&names::CLOSE);
+    assert!(!this.is_open());
+    assert_eq!(this.events(), []);
+}
+
+#[test]
+fn the_open_tab_comes_into_view() {
+    let mut this = Try::like("app-all");
+    this.driver.resize(size(px(200.), px(844.)));
+    let tab = names::tab(Tab::Actions);
+    let right = |this: &mut Try| this.driver.find(&tab).expect("the tab").right();
+    assert!(right(&mut this) > px(200.));
+    this.driver.press("shift-tab");
+    this.driver.wait(Duration::from_millis(50));
+    assert_eq!(this.tab(), Some(Tab::Actions));
+    assert_eq!(right(&mut this).round(), px(184.));
 }

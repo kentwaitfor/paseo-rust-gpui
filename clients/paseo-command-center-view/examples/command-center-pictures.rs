@@ -11,7 +11,6 @@ mod sample;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gpui::{px, size};
 use paseo_shortcuts::Platform;
 use paseo_ui::driver::{Step, picture_after};
 use paseo_ui::theme::{Preference, ThemeName};
@@ -32,10 +31,9 @@ fn main() {
         let steps = [wait, Step::Press(keys), wait];
         for theme in [ThemeName::Light, ThemeName::Dark] {
             let file = folder.join(format!("{}-{theme:?}.png", look.name).to_lowercase());
-            let area = size(px(1200.), px(800.));
             let preference = Preference::Always(theme);
-            picture_after(&steps, &file, area, preference, |window, cx| {
-                let mut app = App::new(PLATFORM, window, cx);
+            picture_after(&steps, &file, look.size(), preference, |window, cx| {
+                let mut app = App::new(look.on, PLATFORM, window, cx);
                 app.look(&look, window, cx);
                 app
             });

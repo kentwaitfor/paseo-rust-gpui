@@ -9,6 +9,14 @@ pub const PANEL: Name = Name::new("command-center-panel");
 /// Not in Paseo.
 pub const BACKDROP: Name = Name::new("command-center-backdrop");
 pub const HEADER: Name = Name::new("command-center-header");
+/// On a phone, with the tabs in it.
+pub const SCOPE_BAR: Name = Name::new("command-center-scope-bar");
+/// On a phone, with the field in it.
+pub const BAR: Name = Name::new("command-center-bar");
+pub const FIELD: Name = Name::new("command-center-input-container");
+/// Not in Paseo.
+pub const CLEAR: Name = Name::new("command-center-clear");
+pub const CLOSE: Name = Name::new("command-center-close");
 pub const INPUT: Name = Name::new("command-center-input");
 pub const SEARCHING: Name = Name::new("command-center-file-search-loading");
 pub const TABS: Name = Name::new("command-center-tabs");
