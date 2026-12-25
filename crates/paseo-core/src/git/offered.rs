@@ -29,6 +29,8 @@ pub struct Fork {
     pub owner: Option<String>,
     /// Where commits for the pull request go.
     pub address: Option<String>,
+    /// The branch has the same name here. Paseo does that for the forks on GitLab.
+    pub keeps_name: bool,
     /// For the user, who did not say yet whether to trust it.
     pub source: Source,
 }
@@ -36,7 +38,7 @@ pub struct Fork {
 impl Offered {
     /// The name for a local branch. That of a fork has its owner in front, because its own name can be `main`.
     pub fn local_name(&self) -> String {
-        let Some(fork) = &self.fork else {
+        let Some(fork) = self.fork.as_ref().filter(|fork| !fork.keeps_name) else {
             return self.head.clone();
         };
         match fork.owner.as_deref().and_then(plain_owner) {
@@ -85,6 +87,7 @@ mod tests {
             fork: Some(Fork {
                 owner: owner.map(str::to_owned),
                 address: None,
+                keeps_name: false,
                 source: Source::of_pull_request("github", 7, "ann/app").unwrap(),
             }),
         }

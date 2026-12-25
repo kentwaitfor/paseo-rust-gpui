@@ -21,7 +21,7 @@ use crate::host::Reach;
 use crate::host_look::{badge, color_name, disc, dot, front, icon_of, machine_name};
 use crate::names;
 use paseo_ui::card::{
-    Beside, Density, Detail, Room, card, detail_row, line, opening_row, row, rows, section,
+    Beside, Density, Detail, Room, card, detail_row, line, opening_row, round, row, rows, section,
     section_with,
 };
 
@@ -205,7 +205,9 @@ impl Hosts {
 
     fn list(&self, window: &Window, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
-        let hosts = self.known.iter().map(|host| self.host(host, window, cx));
+        let hosts = self.known.iter().enumerate();
+        let hosts = hosts
+            .map(|(at, host)| div().child(round(self.host(host, window, cx), (at == 0, false))));
         let plus = Icon::Plus
             .draw(icon::MD, self.sizing)
             .text_color(theme.colors.foreground_muted);
@@ -223,7 +225,8 @@ impl Hosts {
             .line_height(line(size, window))
             .text_color(theme.colors.foreground_muted)
             .child("Add host");
-        let add = div().child(add(vec![label.into_any_element()]));
+        let add = add(vec![label.into_any_element()]);
+        let add = div().child(round(add, (self.known.is_empty(), true)));
         let card = rows(hosts.chain([add]), theme).named(names::HOSTS_CARD);
         let beside = Beside {
             info: Some((
@@ -235,7 +238,7 @@ impl Hosts {
         div().child(section_with("Saved hosts", beside, card, theme, window).named(names::HOSTS))
     }
 
-    fn host(&self, host: &Known, window: &Window, cx: &Context<Self>) -> Div {
+    fn host(&self, host: &Known, window: &Window, cx: &Context<Self>) -> Control {
         let theme = cx.theme();
         let glyph = icon_of(host.machine())
             .draw(icon::MD, Sizing::Pointer)
@@ -254,14 +257,14 @@ impl Hosts {
             summary: host.summary(),
             summary_icon: None,
         };
-        div().child(detail_row(
+        detail_row(
             names::known_host(host.id.as_str()),
             detail,
             Some(Self::wish(Wish::Open(Some(host.id.clone())), cx)),
             Density::Page(self.sizing),
             theme,
             window,
-        ))
+        )
     }
 
     /// The name of the host, and in a wide window the way back to the list.

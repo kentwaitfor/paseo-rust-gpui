@@ -45,6 +45,7 @@ use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 use paseo_workspaces::adding;
 
+use crate::host_config::settings as host_settings;
 use crate::hosts::Hosts;
 use crate::project_config::{Remote, projects};
 use crate::say;
@@ -684,8 +685,8 @@ pub(crate) struct Daemons {
     links: BTreeMap<LinkId, Link>,
     next: LinkId,
     shown: Option<(LinkId, [Task<()>; 4])>,
-    /// Whose projects the settings show, and what follows them.
-    projects: Option<(LinkId, Task<()>)>,
+    /// Whose projects and own settings the settings show, and what follows them.
+    pages: Option<(LinkId, [Task<()>; 2])>,
 }
 
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.
@@ -744,7 +745,7 @@ impl Daemons {
             links: BTreeMap::new(),
             next: LinkId(0),
             shown: None,
-            projects: None,
+            pages: None,
             last: None,
         };
         let last = paseo_screens::last_host(&**storage);
@@ -864,16 +865,45 @@ impl Daemons {
             settings.set_host(host, cx);
             settings.set_known(known, cx);
         });
-        let followed = self.projects.as_ref().map(|(id, _)| *id);
+        let followed = self.pages.as_ref().map(|(id, _)| *id);
         if followed != of.as_ref().map(|(id, ..)| *id) {
-            self.projects = of.map(|(id, client, server, name)| {
-                (id, self.follow_projects(client, server, name, cx))
+            self.pages = of.map(|(id, client, server, name)| {
+                let config = self.follow_config(client.clone(), cx);
+                let projects = self.follow_projects(client, server, name, cx);
+                (id, [config, projects])
             });
-            if self.projects.is_none() {
-                self.settings
-                    .update(cx, |settings, cx| settings.set_project_store(None, cx));
+            if self.pages.is_none() {
+                self.settings.update(cx, |settings, cx| {
+                    settings.set_host_store(None, cx);
+                    settings.set_project_store(None, cx);
+                });
             }
         }
+    }
+
+    /// Shows the daemon's own settings, as long as the task is kept.
+    fn follow_config(&self, client: Client, cx: &mut Context<Self>) -> Task<()> {
+        let mut config = client.daemon_config();
+        let store = Rc::new(Remote(client.clone()));
+        self.settings.update(cx, |settings, cx| {
+            settings.set_host_store(Some(store), cx);
+        });
+        let settings = self.settings.downgrade();
+        cx.spawn(async move |_, cx| {
+            let mut next = Some(config.shown());
+            while let Some(shown) = next {
+                if let Some(config) = shown.config {
+                    let own = host_settings(&config, client.status().server.as_deref());
+                    let told = settings.update(cx, |settings, cx| {
+                        settings.set_host_settings(own, cx);
+                    });
+                    if told.is_err() {
+                        break;
+                    }
+                }
+                next = config.changed().await;
+            }
+        })
     }
 
     /// Shows the projects of this daemon in the settings, as long as the task is kept.
@@ -1192,6 +1222,7 @@ fn host(known: &paseo_hosts::Host, client: &Client) -> Host {
         machine: known.appearance().machine_or(machine(&status)),
         reach: reach_of(&status.state),
         has_mcp_server: server.is_some_and(|server| server.can("mcpServer")),
+        has_skills: server.is_some_and(|server| server.can("skillManagement")),
     }
 }
 

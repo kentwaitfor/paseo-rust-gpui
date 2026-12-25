@@ -21,7 +21,7 @@ use paseo_ui::text_field::{TextField, TextFieldEvent};
 use paseo_ui::theme::{ActiveTheme, icon, radius};
 use serde_json::Value;
 
-use crate::heading::{docs, group};
+use crate::heading::{group, link};
 use crate::names;
 use crate::script_form::ScriptForm;
 
@@ -332,7 +332,7 @@ impl ProjectForm {
         let end = match part {
             Part::Setup | Part::Teardown => {
                 let name = names::docs(part.id());
-                Some(docs(name, HOOKS_PAGE, HOOKS_MORE, window, cx))
+                Some(link(name, "Docs", HOOKS_PAGE, Some(HOOKS_MORE), window, cx))
             }
             Part::Prompt(_) => None,
         };
