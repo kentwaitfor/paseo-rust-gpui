@@ -377,9 +377,9 @@ impl Handle for Conversation {
         Box::pin(async { Ok(Some(vec![command])) })
     }
 
-    fn aside<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Option<String>> {
-        let answers = text == "/mock handled-command";
-        Box::pin(async move { answers.then(|| "Mock command handled".into()) })
+    fn aside<'a>(&'a self, text: &'a str) -> Option<BoxFuture<'a, Option<String>>> {
+        let answer = async { Some("Mock command handled".into()) };
+        (text == "/mock handled-command").then(|| Box::pin(answer) as _)
     }
 
     /// Takes any mode, model and thinking level, as Paseo's does.

@@ -1,6 +1,7 @@
 //! OpenAI's Codex. The daemon starts the user's own `codex` program, which keeps the sign-in and
 //! the conversations. This module never reads either.
 
+mod asides;
 mod background;
 mod conversation;
 mod form;
@@ -8,33 +9,40 @@ mod history;
 mod instructions;
 mod items;
 mod options;
+mod prompts;
 mod requests;
 mod rewind;
 mod server;
 mod setup;
+mod skills;
 mod subagents;
 mod texts;
 mod tool_servers;
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
-    About, Answer, Block, Capabilities, Catalog, Change, Earlier, Mode, Outcome, Prompt, Session,
-    ToolPolicy, ToolServers, patch, written,
+    About, Answer, Block, Capabilities, Catalog, Change, Command, Earlier, Mode, Outcome, Prompt,
+    Session, ToolPolicy, ToolServers, patch, written,
 };
+use paseo_core::names::by_language;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use uuid::Uuid;
 
+use self::asides::Aside;
 use self::background::Background;
 use self::conversation::{Conversation, Response};
 use self::history::{Told, Used};
 use self::instructions::Instructions;
 pub use self::options::rename_speed;
+use self::prompts::Typed;
 use self::server::{Incoming, Server, TURN_LIMIT};
 use self::setup::{Defaults, Offer, Preset, Version, some_choice};
+use self::skills::Skill;
 use super::child::{Refusal, lock};
 use super::installed;
 use super::program::Launch;
@@ -335,7 +343,12 @@ impl Codex {
             "shell_environment_policy.set.PASEO_AGENT_ID={}",
             json!(agent)
         );
-        let arguments = ["-c".into(), own_id];
+        let mut arguments = vec!["-c".into(), own_id];
+        // Codex keeps goals with saved conversations only.
+        let has_goals = asides::has_goals(version);
+        if has_goals && !passing {
+            arguments.extend(["--enable".into(), "goals".into()]);
+        }
         let started = Server::start(&launch, &arguments).await?;
         let (server, incoming) = started.ok_or_else(missing)?;
 
@@ -426,6 +439,8 @@ impl Codex {
             server,
             cwd,
             offer,
+            has_goals,
+            folder: prompts::folder(&launch),
             instructions,
             turn: Mutex::new(turn),
             events: sender.downgrade(),
@@ -526,6 +541,9 @@ struct Talk {
     conversation: Mutex<Conversation>,
     cwd: String,
     offer: Offer,
+    has_goals: bool,
+    /// Where Codex keeps the user's prompts.
+    folder: Option<PathBuf>,
     instructions: Instructions,
     turn: Mutex<TurnSettings>,
     /// Weak, so that the events end when the server does.
@@ -639,13 +657,14 @@ impl Talk {
     async fn start(&self, turn: &str, prompt: &Prompt) -> Result<(), ProviderError> {
         // An interrupted turn's commands must be over first.
         drop(self.ending.lock().await);
+        let input = self.input(prompt).await?;
         self.load().await?;
         self.look_back().await?;
         let settings = lock(&self.turn).clone();
         let model = settings.model.as_deref();
         let mut params = json!({
             "threadId": self.thread(),
-            "input": input(prompt),
+            "input": input,
             "serviceTier": self.offer.speed(model, &settings.options),
             "cwd": self.cwd,
         });
@@ -697,6 +716,121 @@ impl Talk {
             self.halt(turn, native).await?;
         }
         Ok(())
+    }
+
+    /// The skills that Codex has for the folder. `None` if it cannot list them.
+    async fn skills(&self) -> Option<Vec<Skill>> {
+        let listed = self
+            .server
+            .ask("skills/list", json!({ "cwds": [self.cwd] }))
+            .await;
+        match listed {
+            Ok(listed) => Some(Skill::read(&listed)),
+            Err(error) => {
+                tracing::debug!(%error, "Codex did not list its skills");
+                None
+            }
+        }
+    }
+
+    /// The skills that the user may have named in the text.
+    async fn skills_for(&self, text: &str) -> Vec<Skill> {
+        if !skills::may_name(text) {
+            return vec![];
+        }
+        self.skills().await.unwrap_or_default()
+    }
+
+    /// The message as Codex wants it, with the text of the user's own prompt and with the skills.
+    async fn input(&self, prompt: &Prompt) -> Result<Vec<Value>, ProviderError> {
+        if let Some((template, arguments)) = self.own_prompt(prompt)? {
+            let known = self.skills_for(arguments).await;
+            let mut named = vec![];
+            let arguments = skills::rewrite(arguments, &known, &mut named);
+            let filled = prompts::fill(&template, &arguments);
+            let parts = named.into_iter().map(Skill::part);
+            return Ok(parts.chain([written_part(&filled)]).collect());
+        }
+        let known = self.skills_for(&prompt.typed()).await;
+        let mut blocks = prompt.blocks.clone();
+        let named = skills::name_in(&mut blocks, &known);
+        let parts = named.into_iter().map(Skill::part);
+        Ok(parts.chain(input(&blocks)).collect())
+    }
+
+    /// The text of the prompt that the message calls, and the arguments for it.
+    fn own_prompt<'a>(
+        &self,
+        prompt: &'a Prompt,
+    ) -> Result<Option<(String, &'a str)>, ProviderError> {
+        let [Block::Typed(text)] = &prompt.blocks[..] else {
+            return Ok(None);
+        };
+        let (Some(typed), Some(folder)) = (Typed::read(text), &self.folder) else {
+            return Ok(None);
+        };
+        let found = prompts::find(folder, typed).transpose();
+        let found = found.map_err(|error| ProviderError(error.to_string()))?;
+        Ok(found.map(|template| (template, typed.arguments)))
+    }
+
+    /// Codex only looks for its commands and skills when a turn begins.
+    async fn needs_a_turn(&self, prompt: &Prompt) -> Result<bool, ProviderError> {
+        if self.own_prompt(prompt)?.is_some() {
+            return Ok(true);
+        }
+        let known = self.skills_for(&prompt.typed()).await;
+        Ok(!skills::name_in(&mut prompt.blocks.clone(), &known).is_empty())
+    }
+
+    async fn list_commands(&self) -> Vec<Command> {
+        let mut commands = Aside::commands(self.has_goals);
+        match self.skills().await {
+            Some(skills) => commands.extend(skills.into_iter().map(Skill::command)),
+            None => {
+                let cwd = std::path::Path::new(&self.cwd);
+                commands.extend(prompts::skills(self.folder.as_deref(), cwd));
+            }
+        }
+        commands.extend(self.folder.iter().flat_map(|folder| prompts::list(folder)));
+        commands.sort_by(|a, b| by_language(&a.name, &b.name));
+        commands
+    }
+
+    /// Runs a command beside the turns. The answer is what the user reads about it.
+    async fn run_aside(&self, aside: Aside) -> Option<String> {
+        let (failure, ran) = match &aside {
+            Aside::Compact => ("Failed to compact context", self.compact().await),
+            Aside::Goal(goal) => ("Failed to update goal", self.set_goal(goal).await),
+        };
+        let text = match (ran, aside) {
+            // Codex tells about it by itself.
+            (Ok(()), Aside::Compact) => return None,
+            (Ok(()), Aside::Goal(goal)) => goal.done(),
+            (Err(error), _) => format!("{failure}: {error}"),
+        };
+        Some(asides::paragraph(&text))
+    }
+
+    async fn compact(&self) -> Result<(), ProviderError> {
+        self.load().await?;
+        lock(&self.conversation).compacts(true);
+        let params = json!({ "threadId": self.thread() });
+        let asked = self.server.ask("thread/compact/start", params).await;
+        if asked.is_err() {
+            lock(&self.conversation).compacts(false);
+        }
+        Ok(asked.map(drop)?)
+    }
+
+    async fn set_goal(&self, goal: &asides::Goal) -> Result<(), ProviderError> {
+        let Some((method, params)) = goal.request(&self.thread()) else {
+            return Ok(());
+        };
+        self.load().await?;
+        // Codex works towards a goal in turns of its own.
+        self.look_back().await?;
+        Ok(self.server.ask(method, params).await.map(drop)?)
     }
 
     async fn halt(&self, turn: &str, native: &str) -> Result<(), ProviderError> {
@@ -808,7 +942,13 @@ impl Handle for Talk {
             let Some(native) = lock(&self.conversation).native_turn(turn) else {
                 return Ok(false);
             };
-            let input = input(prompt);
+            if self.needs_a_turn(prompt).await? {
+                return Ok(false);
+            }
+            if lock(&self.conversation).native_turn(turn).as_ref() != Some(&native) {
+                return Ok(false);
+            }
+            let input: Value = input(&prompt.blocks).collect();
             lock(&self.conversation).add(prompt, subagents::words(&input));
             let mut params = json!({
                 "threadId": self.thread(),
@@ -870,6 +1010,15 @@ impl Handle for Talk {
         Box::pin(async move { self.change_settings(change) })
     }
 
+    fn commands(&self) -> BoxFuture<'_, Result<Option<Vec<Command>>, ProviderError>> {
+        Box::pin(async { Ok(Some(self.list_commands().await)) })
+    }
+
+    fn aside<'a>(&'a self, text: &'a str) -> Option<BoxFuture<'a, Option<String>>> {
+        let aside = Aside::read(text, self.has_goals)?;
+        Some(Box::pin(self.run_aside(aside)))
+    }
+
     fn rewind<'a>(
         &'a self,
         message: &'a str,
@@ -926,9 +1075,13 @@ fn plain(mode: Mode) -> Mode {
     }
 }
 
-fn input(prompt: &Prompt) -> Value {
+fn written_part(text: &str) -> Value {
+    json!({ "type": "text", "text": text, "text_elements": [] })
+}
+
+fn input(blocks: &[Block]) -> impl Iterator<Item = Value> {
     let mut after_text = false;
-    let parts = prompt.blocks.iter().map(|block| {
+    blocks.iter().map(move |block| {
         let text = match block {
             Block::Picture(picture) => {
                 after_text = false;
@@ -941,9 +1094,8 @@ fn input(prompt: &Prompt) -> Value {
             Block::Attached(attached) => written(attached),
         };
         after_text = !text.is_empty();
-        json!({ "type": "text", "text": text, "text_elements": [] })
-    });
-    parts.collect()
+        written_part(&text)
+    })
 }
 
 /// The turn that runs instead of the one that the request named.
@@ -991,7 +1143,7 @@ mod tests {
             "type": "forge_issue", "forge": "github", "number": 1, "title": "Broken", "url": "u",
         });
         let prompt = Prompt::new("Look", vec![], vec![text("here"), issue]);
-        let parts = input(&prompt);
+        let parts: Vec<_> = input(&prompt.blocks).collect();
         let texts: Vec<_> = (0..3).filter_map(|at| parts[at]["text"].as_str()).collect();
         assert_eq!(texts[..2], ["Look", "here"]);
         assert!(texts[2].starts_with("\n\n"), "{texts:?}");
