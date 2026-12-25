@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use paseo_core::git::Offered;
 use paseo_core::pull_requests::{Access, CheckDetails, NoTimeline, PullRequest, Search, Timeline};
 use paseo_core::remotes::{Address, Transport, is_github};
 use paseo_core::tickets::Ticket;
@@ -18,6 +19,7 @@ mod acting;
 mod details;
 mod kept;
 mod looking;
+mod offers;
 mod searching;
 mod web;
 
@@ -56,6 +58,7 @@ pub struct CodeHosts {
     addresses: Mutex<HashMap<String, (Option<String>, Instant)>>,
     timelines: Kept<(String, u64), Result<Timeline, NoTimeline>>,
     checks: Kept<AskedCheck, CheckDetails>,
+    offers: Kept<(String, u64), Offered>,
     searches: Kept<searching::Asked, Vec<Ticket>>,
     chores: Mutex<Vec<Chore>>,
     /// Tells whoever does the chores that there is something new.

@@ -5,7 +5,7 @@ use paseo_core::tickets::{Kind, Ticket, newest_first, query};
 
 use super::acting::There;
 use super::{CodeHosts, no_access};
-use crate::adapters::github::{Failure, Hosted, Place};
+use crate::adapters::github::{Failure, Hosted};
 
 /// How many tickets of each kind are shown if nobody says it.
 const USUAL: i64 = 20;
@@ -17,17 +17,6 @@ pub struct Asked {
     kind: Kind,
     query: String,
     most: i64,
-}
-
-impl There {
-    /// github.com itself, for whoever runs `gh` in a folder that has no code host.
-    pub fn github(folder: &str) -> Self {
-        Self(Place {
-            folder: folder.to_owned(),
-            host: None,
-            origin: None,
-        })
-    }
 }
 
 impl CodeHosts {
