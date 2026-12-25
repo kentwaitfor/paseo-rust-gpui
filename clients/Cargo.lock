@@ -3968,6 +3968,7 @@ dependencies = [
  "gpui_platform",
  "paseo-terminal",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]

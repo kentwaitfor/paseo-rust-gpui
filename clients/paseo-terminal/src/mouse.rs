@@ -156,10 +156,8 @@ impl Wheel {
         if down == 0. || modifiers.shift || line <= 0. {
             return None;
         }
-        let mut lines = down / line;
-        if modifiers.alt || modifiers.control {
-            lines *= FAST;
-        }
+        let fast = modifiers.alt || modifiers.control;
+        let mut lines = down * if fast { FAST } else { 1. } / line;
         if down.abs() < TOUCHPAD {
             lines *= TOUCHPAD_SPEED;
         }
