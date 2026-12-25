@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use paseo_screen::{Engine, Event, Lines as _, Palette, Rio, Saved, Screen, Size, line_text};
 use rustix::process::{Pid, Signal, kill_process};
+use serde::{Deserialize, Serialize};
 use tokio::process::Child;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
@@ -14,9 +15,10 @@ use tokio::time::Instant;
 use crate::activity::{Reported, Tracker};
 use crate::decoder::Decoder;
 use crate::exit::{Exit, Recent};
-use crate::host::{Listener, News};
+use crate::host::{Listed, Listener, News};
 use crate::pty::Pty;
 use crate::title::{chosen, is_space};
+use crate::wire::SavedForm;
 
 /// The most lines to keep above the screen.
 const HISTORY: usize = 10_000;
@@ -25,7 +27,7 @@ const TITLE_REST: Duration = Duration::from_millis(150);
 /// How long to wait for the rest of the output after the program ended.
 const LAST_OUTPUT: Duration = Duration::from_millis(200);
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Id(Arc<str>);
 
 impl Id {
@@ -46,7 +48,7 @@ impl fmt::Display for Id {
 
 /// Counts the changes of a terminal, so that a saved screen can be continued with the output after
 /// it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Revision(u64);
 
 impl Revision {
@@ -56,7 +58,8 @@ impl Revision {
 }
 
 /// What does not change about a terminal.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Opened {
     pub id: Id,
     pub name: String,
@@ -68,15 +71,18 @@ pub struct Opened {
 }
 
 /// The screen and the history at one moment.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Cut {
+    #[serde(with = "SavedForm")]
     pub saved: Saved,
     /// Only output after this is new.
     pub revision: Revision,
 }
 
 /// Some lines as plain text.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Lines {
     pub lines: Vec<String>,
     /// How many there are with the history.
@@ -175,6 +181,17 @@ impl Terminal {
             state.tell(News::Exited(self.id(), exit.clone()));
         }
         state.title.shown.clone()
+    }
+
+    /// `None` once its end was told.
+    pub fn listed(&self) -> Option<Listed> {
+        let state = self.state();
+        state.exit.is_none().then(|| Listed {
+            terminal: self.opened.clone(),
+            title: state.title.shown.clone(),
+            activity: state.activity.activity(),
+            preamble: state.screen.input_modes().preamble(),
+        })
     }
 
     /// Whether its end was told, even if the program is still there.
