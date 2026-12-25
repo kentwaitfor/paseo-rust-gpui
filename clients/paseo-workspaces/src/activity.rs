@@ -98,20 +98,23 @@ pub(crate) fn workspace_of(agent: &Agent) -> Option<&str> {
         .filter(|id| !is_archived && !id.is_empty())
 }
 
+/// The agent of the same daemon that started this one.
+pub(crate) fn parent_of<'a>(agent: &'a Agent, host: &HostId) -> Option<&'a str> {
+    let label = |name: &str| {
+        let label = agent.said.labels.as_ref()?.get(name)?.trim();
+        (!label.is_empty()).then_some(label)
+    };
+    label(PARENT).filter(|_| label(PARENT_HOST).is_none_or(|own| own == host.0))
+}
+
 /// The workspace that an agent counts for. One that another agent started there does not count.
 pub(crate) fn counts_for<'a>(
     agent: &'a Agent,
     agents: &Agents<'_>,
     host: &HostId,
 ) -> Option<&'a str> {
-    let said = &agent.said;
-    let workspace = workspace_of(agent).filter(|_| said.background != Some(true))?;
-    let label = |name: &str| {
-        let label = said.labels.as_ref()?.get(name)?.trim();
-        (!label.is_empty()).then_some(label)
-    };
-    let parent = label(PARENT).filter(|_| label(PARENT_HOST).is_none_or(|own| own == host.0));
-    let is_first = parent.is_none_or(|parent| {
+    let workspace = workspace_of(agent).filter(|_| agent.said.background != Some(true))?;
+    let is_first = parent_of(agent, host).is_none_or(|parent| {
         let parent = agents.get(parent);
         let elsewhere = parent.and_then(|parent| parent.said.workspace_id.as_deref());
         elsewhere.is_some_and(|other| !other.trim().is_empty() && other.trim() != workspace.trim())
