@@ -33,6 +33,10 @@ name = "pictures"
 required-features = ["driver"]
 
 [[example]]
+name = "code"
+required-features = ["driver"]
+
+[[example]]
 name = "pickers"
 required-features = ["driver"]
 

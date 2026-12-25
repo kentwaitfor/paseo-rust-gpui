@@ -43,7 +43,8 @@ const prepare = await originalPreparation(values.paseo, values.packages);
 const cases = STEPS.flatMap((step) => {
   const texts = Array.from({ length: 200 }, () => randomText(step, random));
   // The results of a growing text are many.
-  const chosen = step === "stream" ? texts.filter((text) => text.length < 80) : [...texts, ...samples.map(sample)];
+  const longest = { stream: 80, compared: 4000 }[step];
+  const chosen = longest ? texts.filter((text) => text.length < longest) : [...texts, ...samples.map(sample)];
   return chosen.map((text) => [step, randomOptions(step, random), text]);
 });
 const results = cases.map((one) => `${JSON.stringify(one)}\n${JSON.stringify(prepare(one))}`).filter(isPublic);

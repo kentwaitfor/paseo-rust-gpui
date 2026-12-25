@@ -298,7 +298,9 @@ impl Markdown {
         cx: &mut Context<Self>,
     ) -> Self {
         // It can be copied before anybody has seen it.
-        selection.update(cx, |selection, _| selection.add(place, &self.document));
+        selection.update(cx, |selection, _| {
+            selection.add(place, (&self.document).into())
+        });
         let changes = cx.observe(selection, |_, _, cx| cx.notify());
         self.selection = Some((selection.clone(), changes));
         self.place = place;
@@ -331,7 +333,7 @@ impl Markdown {
     pub(crate) fn show(&self, seen: Seen, cx: &mut Context<Self>) {
         if let Some((selection, _)) = &self.selection {
             selection.update(cx, |selection, _| {
-                selection.show(self.place, &self.document, seen)
+                selection.show(self.place, (&self.document).into(), seen)
             });
         }
     }
@@ -644,43 +646,6 @@ impl Markdown {
     pub fn places(&self, width: f32, window: &Window, cx: &App) -> (f32, Vec<(String, [f32; 4])>) {
         let style = Style::new(cx.theme(), self.choices.clone(), self.density);
         let page = self.document.borrow_mut().page(&style, width, window);
-        let mut places: Vec<(String, [f32; 4])> = Vec::new();
-        for text in page
-            .texts
-            .iter()
-            .map(|text| &text.item)
-            .filter(|text| !text.is_marker)
-        {
-            let passage = &text.passage;
-            for line in &text.lines {
-                let mut last = None;
-                for stretch in passage.stretches_in(line.range.clone()) {
-                    let start = line.range.start.max(stretch.range.start);
-                    let end = line.range.end.min(stretch.range.end);
-                    for (at, _) in passage.text[start..end].char_indices() {
-                        let at = start + at;
-                        let next = at + passage.text[at..].chars().next().map_or(0, char::len_utf8);
-                        let x = |at| text.x + line.x + at - passage.x(line.range.start);
-                        let leaf = passage.origin(at).leaf;
-                        let right = if next == stretch.range.end {
-                            x(stretch.x + f32::from(stretch.glyphs.width))
-                        } else {
-                            x(passage.letter_x(next))
-                        };
-                        if last != Some((leaf, stretch.range.start)) {
-                            let top = text.y + line.baseline - stretch.reach.above;
-                            let height = stretch.reach.above + stretch.reach.below;
-                            let place = [x(passage.letter_x(at)), top, 0., height];
-                            places.push((String::new(), place));
-                            last = Some((leaf, stretch.range.start));
-                        }
-                        let (said, place) = places.last_mut().expect("one was added above");
-                        said.push_str(&passage.text[at..next]);
-                        place[2] = right - place[0];
-                    }
-                }
-            }
-        }
-        (page.height, places)
+        (page.height, page.places())
     }
 }

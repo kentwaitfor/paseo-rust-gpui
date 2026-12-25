@@ -15,6 +15,7 @@ use paseo_content::markdown::{Kind, Node};
 
 use super::document::Document;
 use super::page::{Closest, Page};
+use super::rows::Rows;
 use crate::shortcut::Keyboard;
 
 actions!(content, [Copy]);
@@ -68,14 +69,50 @@ impl Held {
 /// How a text was drawn last.
 pub(crate) struct Seen {
     pub bounds: Bounds<Pixels>,
+    /// The part that is not cut off.
+    pub visible: Bounds<Pixels>,
     pub page: Rc<Page>,
     /// How far each wide table is scrolled.
     pub scrolls: Vec<f32>,
 }
 
+/// What can be selected.
+#[derive(Clone)]
+pub(crate) enum Content {
+    Markdown(Weak<RefCell<Document>>),
+    Rows(Weak<Rows>),
+}
+
+impl Content {
+    fn is_there(&self) -> bool {
+        match self {
+            Self::Markdown(document) => document.strong_count() > 0,
+            Self::Rows(rows) => rows.strong_count() > 0,
+        }
+    }
+}
+
+impl From<&Rc<RefCell<Document>>> for Content {
+    fn from(document: &Rc<RefCell<Document>>) -> Self {
+        Self::Markdown(Rc::downgrade(document))
+    }
+}
+
+impl From<&Rc<Rows>> for Content {
+    fn from(rows: &Rc<Rows>) -> Self {
+        Self::Rows(Rc::downgrade(rows))
+    }
+}
+
 struct Shown {
-    document: Weak<RefCell<Document>>,
+    content: Content,
     seen: Option<Seen>,
+}
+
+/// What is copied of a message, or of something else.
+enum Copied {
+    Message(usize, Node, Range<Spot>),
+    Rows(String),
 }
 
 pub struct Selection {
@@ -105,18 +142,29 @@ impl Selection {
     /// What copying gives now.
     pub fn copied(&self) -> Option<String> {
         let range = self.held.as_ref()?.range();
-        let mut messages: Vec<(usize, Node, Range<Spot>)> = Vec::new();
+        let mut parts: Vec<Copied> = Vec::new();
         for (place, shown) in &self.texts {
-            let (Some(selected), Some(document)) =
-                (within(&range, *place), shown.document.upgrade())
-            else {
+            let Some(selected) = within(&range, *place) else {
+                continue;
+            };
+            let document = match &shown.content {
+                Content::Markdown(document) => document.upgrade(),
+                Content::Rows(rows) => {
+                    parts.extend(
+                        rows.upgrade()
+                            .map(|rows| Copied::Rows(rows.copied(selected))),
+                    );
+                    continue;
+                }
+            };
+            let Some(document) = document else {
                 continue;
             };
             let document = document.borrow();
             let node = document.node();
-            match messages.last_mut() {
+            match parts.last_mut() {
                 // The parts of a message are one text.
-                Some((message, whole, range)) if *message == place.message => {
+                Some(Copied::Message(message, whole, range)) if *message == place.message => {
                     let before = copy::count_leaves(whole);
                     range.end = Spot {
                         leaf: selected.end.leaf.saturating_add(before),
@@ -127,15 +175,31 @@ impl Selection {
                 _ => {
                     let mut whole = Node::new(Kind::Document);
                     whole.children.clone_from(&node.children);
-                    messages.push((place.message, whole, selected));
+                    parts.push(Copied::Message(place.message, whole, selected));
                 }
             }
         }
-        let copied = messages
-            .iter()
-            .filter_map(|(_, node, range)| copy::selection(node, range.clone()));
-        let copied: Vec<_> = copied.collect();
-        (!copied.is_empty()).then(|| copied.join("\n\n"))
+        let mut copied: Option<String> = None;
+        let mut is_after_message = false;
+        for part in parts {
+            let (is_message, part) = match part {
+                Copied::Message(_, node, range) => (true, copy::selection(&node, range)),
+                Copied::Rows(text) => (false, Some(text).filter(|text| !text.is_empty())),
+            };
+            let Some(part) = part else {
+                continue;
+            };
+            match &mut copied {
+                Some(copied) => {
+                    let is_between_messages = is_after_message && is_message;
+                    copied.push_str(if is_between_messages { "\n\n" } else { "\n" });
+                    copied.push_str(&part);
+                }
+                None => copied = Some(part),
+            }
+            is_after_message = is_message;
+        }
+        copied
     }
 
     /// What is selected of a text.
@@ -174,32 +238,19 @@ impl Selection {
         cx.notify();
     }
 
-    pub(crate) fn add(&mut self, place: Place, document: &Rc<RefCell<Document>>) {
-        let document = Rc::downgrade(document);
-        self.texts.insert(
-            place,
-            Shown {
-                document,
-                seen: None,
-            },
-        );
+    pub(crate) fn add(&mut self, place: Place, content: Content) {
+        let seen = None;
+        self.texts.insert(place, Shown { content, seen });
     }
 
-    pub(crate) fn show(&mut self, place: Place, document: &Rc<RefCell<Document>>, seen: Seen) {
-        let document = Rc::downgrade(document);
-        self.texts.insert(
-            place,
-            Shown {
-                document,
-                seen: Some(seen),
-            },
-        );
+    pub(crate) fn show(&mut self, place: Place, content: Content, seen: Seen) {
+        let seen = Some(seen);
+        self.texts.insert(place, Shown { content, seen });
     }
 
     /// Nothing is drawn yet in this frame.
     fn start_frame(&mut self) {
-        self.texts
-            .retain(|_, shown| shown.document.strong_count() > 0);
+        self.texts.retain(|_, shown| shown.content.is_there());
         for shown in self.texts.values_mut() {
             shown.seen = None;
         }
@@ -210,12 +261,12 @@ impl Selection {
         let seen = self
             .texts
             .iter()
-            .filter_map(|(place, shown)| Some((place, shown.seen.as_ref()?)));
-        let distance = |(_, seen): &(&Place, &Seen)| {
-            let (top, bottom) = (seen.bounds.top(), seen.bounds.bottom());
+            .filter_map(|(place, shown)| Some((place, &shown.content, shown.seen.as_ref()?)));
+        let distance = |(_, _, seen): &(&Place, &Content, &Seen)| {
+            let (top, bottom) = (seen.visible.top(), seen.visible.bottom());
             f32::from((top - point.y).max(point.y - bottom)).max(0.)
         };
-        let (place, seen) = seen.min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
+        let (place, content, seen) = seen.min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
         let point = point - seen.bounds.origin;
         let caret = |spot| Caret {
             place: *place,
@@ -253,7 +304,15 @@ impl Selection {
                 spot..spot
             }
             Unit::Word => spots(passage.word(letter)),
-            Unit::Line => spots(passage.whole_line(letter)),
+            Unit::Line => {
+                let mut spots = spots(passage.whole_line(letter));
+                if let Content::Rows(rows) = content
+                    && let Some(rows) = rows.upgrade()
+                {
+                    spots.end = rows.line_end(spots.start.leaf);
+                }
+                spots
+            }
         };
         Some(caret(spots.start)..caret(spots.end))
     }

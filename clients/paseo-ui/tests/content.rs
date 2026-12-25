@@ -542,3 +542,20 @@ fn what_an_agent_writes_comes_at_an_even_pace() {
     }
     assert!(steps > 10, "{steps}");
 }
+
+#[test]
+fn a_line_can_end_between_a_long_link_and_what_follows() {
+    let mut breaks = 0;
+    for length in 40..110 {
+        let mut person = Person::reads(&[&format!(
+            "a [{}Z](https://example.com),,,, or",
+            "n".repeat(length)
+        )]);
+        let (link, after) = (person.find("Z"), person.find(",,,, or"));
+        if after.y > link.y {
+            assert_eq!(after.x, px(0.), "{length}");
+            breaks += 1;
+        }
+    }
+    assert!(breaks > 0, "no commas came to another line");
+}

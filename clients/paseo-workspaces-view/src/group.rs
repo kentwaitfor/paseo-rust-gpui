@@ -24,10 +24,7 @@ pub(crate) fn header(
     let theme = cx.theme();
     let title = group.title.as_ref()?;
     let name = names::group_header(&group.key);
-    let backdrop = Backdrop {
-        item: name.as_str().to_owned().into(),
-        is_selected: false,
-    };
+    let backdrop = Backdrop::of_item(name.as_str().to_owned().into(), false);
     let tells_state = matches!(group.key, GroupKey::State(_));
     let is_open = !group.is_folded;
     let (hovered, pressed) = (
