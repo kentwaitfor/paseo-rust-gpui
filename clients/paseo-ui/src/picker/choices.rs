@@ -6,6 +6,8 @@ use gpui::SharedString;
 use paseo_text_match::{Leniency, Score, Search, Text};
 
 use crate::icon::Icon;
+use crate::names::Name;
+use crate::shortcut::Shortcut;
 
 /// One thing to pick, which stands for the value `T`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +28,16 @@ pub struct Choice<T> {
     pub is_pinned: bool,
     /// It has a check mark, also if it is not what is picked now.
     pub is_checked: bool,
+    /// Muted and before the label, such as the number of a pull request.
+    pub prefix: Option<SharedString>,
+    /// Small and muted at the end of its row.
+    pub note: Option<SharedString>,
+    /// The keys that do the same, at the end of its row.
+    pub shortcut: Option<Shortcut>,
+    /// What tests call it, instead of its place in the list.
+    pub name: Option<Name>,
+    /// What a screen reader says instead of the label.
+    pub spoken: Option<SharedString>,
 }
 
 impl<T> Choice<T> {
@@ -41,6 +53,11 @@ impl<T> Choice<T> {
             also_found_by: None,
             is_pinned: false,
             is_checked: false,
+            prefix: None,
+            note: None,
+            shortcut: None,
+            name: None,
+            spoken: None,
         }
     }
 
@@ -89,6 +106,36 @@ impl<T> Choice<T> {
     #[must_use]
     pub const fn checked(mut self, is_checked: bool) -> Self {
         self.is_checked = is_checked;
+        self
+    }
+
+    #[must_use]
+    pub fn prefix(mut self, prefix: impl Into<SharedString>) -> Self {
+        self.prefix = Some(prefix.into());
+        self
+    }
+
+    #[must_use]
+    pub fn note(mut self, note: impl Into<SharedString>) -> Self {
+        self.note = Some(note.into());
+        self
+    }
+
+    #[must_use]
+    pub const fn shortcut(mut self, shortcut: Shortcut) -> Self {
+        self.shortcut = Some(shortcut);
+        self
+    }
+
+    #[must_use]
+    pub fn named(mut self, name: Name) -> Self {
+        self.name = Some(name);
+        self
+    }
+
+    #[must_use]
+    pub fn spoken(mut self, spoken: impl Into<SharedString>) -> Self {
+        self.spoken = Some(spoken.into());
         self
     }
 
