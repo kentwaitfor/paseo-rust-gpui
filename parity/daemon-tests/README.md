@@ -53,7 +53,7 @@ relay for each daemon, and all other daemons have it off.
 | Codex | `stand-ins/codex.ts`, which speaks `codex app-server` messages | Those of Paseo's own fake provider, in `stand-ins/replies.ts` |
 | Codex, if a test sets `codexSettings` | A copy of your own `codex`, without your settings and sign-in | Those of the test, through `support/own-model.ts` |
 | Claude, if a test asks for it | The real `claude` from the Agent SDK, with the scripted model below | The same |
-| OpenCode, in the tests of the command line | `stand-ins/opencode.ts`, which answers like `opencode serve` of version 2 | Those of `stand-ins/replies.ts`. It calls no tools |
+| OpenCode, in the tests of the command line | `stand-ins/opencode-cli.ts`, which answers like `opencode serve` of version 2 | Those of `stand-ins/replies.ts`. It calls no tools |
 | An ACP program, if a test names it in `providerOverrides` | `stand-ins/acp-echo-fixture.cjs`, from Paseo's own tests | The prompt again |
 
 `stand-ins/claude-with-helpers.cjs` takes the place of `claude` in a test that sets it as the command. It starts helpers of its own and

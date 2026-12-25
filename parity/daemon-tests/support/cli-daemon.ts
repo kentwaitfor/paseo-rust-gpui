@@ -118,8 +118,11 @@ async function startAgents(paseoHome: string) {
   const script = (name: string, command: string) =>
     writeFile(path.join(folder, name), `#!/bin/sh\nexec ${command} "$@"\n`, { mode: 0o755 });
   await script("claude", `"${claudeProgram()}"`);
-  for (const name of ["codex", "opencode"]) {
-    await script(name, `"${process.execPath}" "${path.join(import.meta.dirname, "../stand-ins", `${name}.ts`)}"`);
+  for (const [name, file] of [
+    ["codex", "codex.ts"],
+    ["opencode", "opencode-cli.ts"],
+  ]) {
+    await script(name, `"${process.execPath}" "${path.join(import.meta.dirname, "../stand-ins", file)}"`);
   }
   return { programs: [folder], env: claudeEnv(model, path.join(paseoHome, ".claude")), stop: () => model.stop() };
 }
