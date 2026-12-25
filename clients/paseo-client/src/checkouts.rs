@@ -5,6 +5,7 @@
 //! client may have missed something: after each connection, and after each action.
 
 mod actions;
+pub mod branches;
 mod fetched;
 mod folder;
 mod status;
@@ -12,8 +13,8 @@ mod status;
 pub use actions::{Action, ActionKind, MergeMethod, Progress};
 pub use fetched::Fetched;
 pub use status::{
-    AheadBehind, BaseBranch, CheckoutError, CheckoutStatus, Commit, Commits, ForgeAccess, Git,
-    PullRequestStatus, Told, UpstreamState,
+    Activity, ActivityError, ActivityItem, AheadBehind, BaseBranch, CheckoutError, CheckoutStatus,
+    Commit, Commits, ForgeAccess, Git, PullRequestStatus, Told, UpstreamState,
 };
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -21,9 +22,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use paseo_protocol::{
-    CheckoutCommitsListRequest, CheckoutPrStatusRequest, CheckoutStatusRequest,
-    CheckoutStatusUpdatePayload, SessionEventSubscription, SessionEventsSetSubscriptionRequest,
-    SessionOutboundMessage,
+    CheckoutCommitsListRequest, CheckoutPrStatus, CheckoutPrStatusRequest, CheckoutStatusRequest,
+    CheckoutStatusUpdatePayload, Number, PullRequestTimelineRequest, SessionEventSubscription,
+    SessionEventsSetSubscriptionRequest, SessionOutboundMessage,
 };
 
 use crate::connection::{Connection, Effect, QuestionId, State, SubscriptionId};
@@ -45,9 +46,19 @@ pub enum Part {
     PullRequest,
     /// Only daemons for which [`lists_commits`] holds have these.
     Commits,
+    /// What people wrote about the pull request. This also keeps [`Part::PullRequest`] up to date.
+    Activity,
 }
 
-const PARTS: [Part; 3] = [Part::Status, Part::PullRequest, Part::Commits];
+/// One thing that the client asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Piece {
+    Status,
+    PullRequest,
+    Commits,
+    /// Of the pull request with this number.
+    Activity(i64),
+}
 
 /// Whether the daemon can list the commits of a branch.
 pub fn lists_commits(server: &ServerInfo) -> bool {
@@ -60,6 +71,10 @@ pub struct ShownCheckout {
     pub status: Fetched<CheckoutStatus>,
     pub pull_request: Fetched<PullRequestStatus>,
     pub commits: Fetched<Commits>,
+    /// Only while somebody watches it, because it depends on which pull request there is.
+    pub activity: Fetched<Activity>,
+    /// The last that there was, also if it is of the pull request before this one.
+    last_activity: Option<Arc<Activity>>,
     /// Those that are not idle.
     pub actions: BTreeMap<ActionKind, Progress>,
 }
@@ -67,6 +82,16 @@ pub struct ShownCheckout {
 impl ShownCheckout {
     pub fn progress(&self, action: ActionKind) -> Progress {
         self.actions.get(&action).copied().unwrap_or_default()
+    }
+
+    /// What to show as what people wrote about the pull request. While that of another pull request
+    /// comes for the first time, this is still that of the one before.
+    pub fn activity_to_show(&self) -> Option<&Arc<Activity>> {
+        let status = self.pull_request.value.as_deref()?;
+        status.pull_request.as_ref()?.number?;
+        let last = self.last_activity.as_ref();
+        let last = last.filter(|_| self.activity.failure.is_none());
+        self.activity.value.as_ref().or(last)
     }
 }
 
@@ -87,9 +112,12 @@ type Done = Box<dyn FnOnce(Result<(), Failure>) + Send>;
 pub struct Checkouts {
     known: BTreeMap<Folder, Known>,
     runs: BTreeMap<(Folder, ActionKind), Run>,
+    renewals: Vec<Renewal>,
     questions: HashMap<QuestionId, For>,
     /// What the daemon said of itself, also after the connection is gone.
     server: Option<ServerInfo>,
+    /// Pull requests for which the daemon does not know the question for their activity.
+    without_activity: BTreeSet<(Folder, i64)>,
     /// The daemon's news about every folder.
     news: Option<SubscriptionId>,
     timers: Timers<Due>,
@@ -105,7 +133,35 @@ struct Known {
     status: Slot<CheckoutStatus>,
     pull_request: Slot<PullRequestStatus>,
     commits: Slot<Commits>,
+    activities: BTreeMap<i64, Slot<Activity>>,
+    /// The owner and the name of the repository of each of these pull requests.
+    repositories: BTreeMap<i64, (String, String)>,
+    activity_watchers: usize,
+    /// The pull request whose activity they see.
+    followed: Option<Followed>,
+    last_activity: Option<Arc<Activity>>,
     done: BTreeSet<ActionKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Followed {
+    number: i64,
+    /// The daemon can be asked for it.
+    can_ask: bool,
+}
+
+impl Known {
+    fn pieces(&self) -> Vec<Piece> {
+        let activities = self.activities.keys().copied().map(Piece::Activity);
+        [Piece::Status, Piece::PullRequest, Piece::Commits]
+            .into_iter()
+            .chain(activities)
+            .collect()
+    }
+
+    fn watchers(&self) -> usize {
+        self.status.watchers + self.pull_request.watchers + self.commits.watchers
+    }
 }
 
 struct Run {
@@ -113,13 +169,22 @@ struct Run {
     waiting: Vec<Done>,
 }
 
+/// Somebody waits until these parts came again.
+struct Renewal {
+    folder: Folder,
+    parts: Settling,
+    over: Box<dyn FnOnce() + Send>,
+}
+
 enum Step {
     Asked {
         then: Option<Question>,
     },
     /// It went well, and now these parts are asked for again.
-    Settling(BTreeMap<Part, Patience>),
+    Settling(Settling),
 }
+
+type Settling = BTreeMap<Piece, Patience>;
 
 /// Whether an action goes on waiting for a part if the client starts to ask for it anew. The
 /// original's library lets that happen once, or not at all if the client was asking already.
@@ -130,14 +195,16 @@ enum Patience {
 }
 
 enum For {
-    Part(Folder, Part),
+    Part(Folder, Piece),
+    /// The activity of a pull request, but the client asked anew in the meantime.
+    Replaced(Folder, i64),
     Action(Folder, ActionKind),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 enum Due {
-    AskAgain(Folder, Part),
-    Forget(Folder, Part),
+    AskAgain(Folder, Piece),
+    Forget(Folder, Piece),
     /// An action stops showing that it went well.
     Rest(Folder, ActionKind),
 }
@@ -146,16 +213,20 @@ enum Due {
 macro_rules! with_slot {
     ($known:expr, $part:expr, |$slot:ident| $act:expr) => {
         match $part {
-            Part::Status => {
+            Piece::Status => {
                 let $slot = &mut $known.status;
                 $act
             }
-            Part::PullRequest => {
+            Piece::PullRequest => {
                 let $slot = &mut $known.pull_request;
                 $act
             }
-            Part::Commits => {
+            Piece::Commits => {
                 let $slot = &mut $known.commits;
+                $act
+            }
+            Piece::Activity(number) => {
+                let $slot = $known.activities.entry(number).or_default();
                 $act
             }
         }
@@ -192,23 +263,76 @@ impl Checkouts {
         let folder = Folder::new(path);
         let known = self.known.entry(folder.clone()).or_default();
         path.clone_into(&mut known.path);
+        let piece = match part {
+            Part::Status => Piece::Status,
+            Part::PullRequest | Part::Activity => Piece::PullRequest,
+            Part::Commits => Piece::Commits,
+        };
+        self.watch_piece(now, connection, &folder, piece);
+        if part == Part::Activity {
+            let before = self.known.get_mut(&folder).and_then(|known| {
+                known.activity_watchers += 1;
+                // Whoever comes to see it gets it anew if it is old or failed.
+                known.followed.take()
+            });
+            self.follow_activity(now, connection, &folder);
+            // Like the original, those who watched before do not notice yet if the daemon turned
+            // the question down.
+            if let Some(before) = before
+                && let Some(known) = self.known.get_mut(&folder)
+                && let Some(followed) = &mut known.followed
+                && followed.number == before.number
+            {
+                followed.can_ask |= before.can_ask;
+            }
+        }
+        self.show(&folder);
+    }
+
+    fn watch_piece(
+        &mut self,
+        now: Moment,
+        connection: &mut Connection,
+        folder: &Folder,
+        part: Piece,
+    ) {
+        let Some(known) = self.known.get_mut(folder) else {
+            return;
+        };
         let needs_asking = with_slot!(known, part, |slot| {
             slot.watchers += 1;
             slot.needs_asking()
         });
         self.timers.cancel(&Due::Forget(folder.clone(), part));
         // Nobody tells of new commits as such, so those who come to see them get them anew.
-        if needs_asking || part == Part::Commits {
-            self.ask_or_join(now, connection, &folder, part);
+        if needs_asking || part == Piece::Commits {
+            self.ask_or_join(now, connection, folder, part);
         }
-        self.show(&folder);
     }
 
     pub fn unwatch(&mut self, now: Moment, path: &str, part: Part) {
         let folder = Folder::new(path);
+        let piece = match part {
+            Part::Status => Piece::Status,
+            Part::PullRequest | Part::Activity => Piece::PullRequest,
+            Part::Commits => Piece::Commits,
+        };
+        if part == Part::Activity
+            && let Some(known) = self.known.get_mut(&folder)
+        {
+            known.activity_watchers = known.activity_watchers.saturating_sub(1);
+            if known.activity_watchers == 0 {
+                known.last_activity = None;
+                if let Some(Followed { number, .. }) = known.followed.take() {
+                    self.leave_activity(now, &folder, number);
+                }
+            }
+            self.show(&folder);
+        }
         let Some(known) = self.known.get_mut(&folder) else {
             return;
         };
+        let part = piece;
         let watchers = with_slot!(known, part, |slot| {
             slot.unwatch();
             slot.watchers
@@ -219,9 +343,27 @@ impl Checkouts {
     }
 
     /// Asks again for all that somebody watches of a folder, for example after something other
-    /// than an [`Action`] changed it.
-    pub fn renew(&mut self, now: Moment, connection: &mut Connection, path: &str) {
-        self.renew_parts(now, connection, &Folder::new(path), &PARTS);
+    /// than an [`Action`] changed it. `over` is called when all of it came, or is dropped when the
+    /// client is closed.
+    pub fn renew(
+        &mut self,
+        now: Moment,
+        connection: &mut Connection,
+        path: &str,
+        over: impl FnOnce() + Send + 'static,
+    ) {
+        let folder = Folder::new(path);
+        let pieces = self.pieces(&folder);
+        let parts = self.renew_parts(now, connection, &folder, &pieces);
+        if parts.is_empty() {
+            return over();
+        }
+        let over = Box::new(over);
+        self.renewals.push(Renewal {
+            folder,
+            parts,
+            over,
+        });
     }
 
     /// Does something with a checkout. If the same action runs there already, this waits for that
@@ -283,7 +425,12 @@ impl Checkouts {
             }
             Effect::Answer(id, answer) => match self.questions.remove(&id) {
                 Some(For::Part(folder, part)) => {
-                    self.part_answered(now, &folder, part, answer);
+                    self.part_answered(now, connection, &folder, part, answer);
+                }
+                Some(For::Replaced(folder, number)) => {
+                    if is_unknown(&answer) {
+                        self.without_activity.insert((folder, number));
+                    }
                 }
                 Some(For::Action(folder, kind)) => {
                     let outcome = answer.and_then(|answer| actions::outcome(&answer));
@@ -328,6 +475,11 @@ impl Checkouts {
                                 *slot = Slot::default();
                             }
                         );
+                        known.activities.retain(|_, slot| !slot.is_unknown());
+                        let left = &known.activities;
+                        known
+                            .repositories
+                            .retain(|number, _| left.contains_key(number));
                     }
                     self.show(&folder);
                 }
@@ -348,7 +500,10 @@ impl Checkouts {
         self.server = connection.server().cloned();
         let folders: Vec<_> = self.known.keys().cloned().collect();
         for folder in folders {
-            for part in PARTS {
+            if let Some(known) = self.known.get_mut(&folder) {
+                known.followed = None;
+            }
+            for part in self.pieces(&folder) {
                 let Some(known) = self.known.get_mut(&folder) else {
                     continue;
                 };
@@ -360,6 +515,7 @@ impl Checkouts {
                     self.ask_or_join(now, connection, &folder, part);
                 }
             }
+            self.follow_activity(now, connection, &folder);
             self.show(&folder);
         }
     }
@@ -382,21 +538,32 @@ impl Checkouts {
     ) {
         let status = CheckoutStatus::from(&payload.main);
         let folder = Folder::new(&status.folder);
-        self.know(now, &folder, &status.folder, Part::Status)
+        self.know(now, &folder, &status.folder, Piece::Status)
             .status
             .put(status);
-        self.renew_parts(now, connection, &folder, &[Part::Commits]);
+        self.renew_parts(now, connection, &folder, &[Piece::Commits]);
         if let Some(sent) = &payload.more.pr_status {
             let folder = Folder::new(&sent.cwd);
-            self.know(now, &folder, &sent.cwd, Part::PullRequest)
-                .pull_request
-                .put(sent.into());
+            let status = PullRequestStatus::from(sent);
+            let known = self.know(now, &folder, &sent.cwd, Piece::PullRequest);
+            let has_changed = known.pull_request.shown.value.as_deref() != Some(&status);
+            known.pull_request.put(status);
+            if has_changed {
+                // Nobody tells of the activity as such. Like the original, this still asks for that
+                // of the pull request before.
+                let pieces = known.pieces();
+                let activities = pieces.into_iter();
+                let activities = activities.filter(|piece| matches!(piece, Piece::Activity(_)));
+                let activities: Vec<_> = activities.collect();
+                self.renew_parts(now, connection, &folder, &activities);
+            }
+            self.follow_activity(now, connection, &folder);
             self.show(&folder);
         }
     }
 
     /// The daemon can speak of a folder before anybody asks for it. Then nobody may ever do.
-    fn know(&mut self, now: Moment, folder: &Folder, path: &str, part: Part) -> &mut Known {
+    fn know(&mut self, now: Moment, folder: &Folder, path: &str, part: Piece) -> &mut Known {
         let known = self.known.entry(folder.clone()).or_insert_with(|| Known {
             path: path.to_owned(),
             ..Known::default()
@@ -415,8 +582,8 @@ impl Checkouts {
         now: Moment,
         connection: &mut Connection,
         folder: &Folder,
-        parts: &[Part],
-    ) -> BTreeMap<Part, Patience> {
+        parts: &[Piece],
+    ) -> Settling {
         let mut asked = BTreeMap::new();
         for part in parts.iter().copied() {
             let Some(known) = self.known.get_mut(folder) else {
@@ -432,7 +599,7 @@ impl Checkouts {
                     slot.question(),
                 )
             });
-            if !is_watched || !can_ask(connection, folder, part) {
+            if !is_watched || !self.can_ask(connection, folder, part) {
                 continue;
             }
             // The answer on its way can be from before the change. Paseo takes it for the status
@@ -453,13 +620,19 @@ impl Checkouts {
                 };
                 self.timers.cancel(&Due::AskAgain(folder.clone(), part));
                 match question {
-                    Some(question) if part == Part::Status => {
+                    Some(question) if part == Piece::Status => {
                         with_slot!(known, part, |slot| slot.start(question));
                         continue;
                     }
                     Some(question) => {
-                        self.questions.remove(&question);
-                        connection.forget(question);
+                        if let Piece::Activity(number) = part {
+                            // It can still say that the daemon does not know such questions.
+                            let replaced = For::Replaced(folder.clone(), number);
+                            self.questions.insert(question, replaced);
+                        } else {
+                            self.questions.remove(&question);
+                            connection.forget(question);
+                        }
                     }
                     None => {}
                 }
@@ -468,8 +641,105 @@ impl Checkouts {
                 self.ask_or_join(now, connection, folder, part);
             }
         }
+        let is_shown = |part: &Piece| matches!(part, Piece::PullRequest | Piece::Activity(_));
+        if asked.keys().any(is_shown) {
+            self.follow_activity(now, connection, folder);
+        }
         self.show(folder);
         asked
+    }
+
+    fn pieces(&self, folder: &Folder) -> Vec<Piece> {
+        self.known
+            .get(folder)
+            .map(Known::pieces)
+            .unwrap_or_default()
+    }
+
+    fn can_ask(&self, connection: &Connection, folder: &Folder, part: Piece) -> bool {
+        let can = |server: &ServerInfo| part != Piece::Commits || lists_commits(server);
+        let is_followed = |number| {
+            let followed = self.known.get(folder).and_then(|known| known.followed);
+            followed.is_some_and(|followed| followed.number == number && followed.can_ask)
+        };
+        connection.state() == &State::Connected
+            && !folder.is_nowhere()
+            && connection.server().is_some_and(can)
+            && match part {
+                Piece::Activity(number) => is_followed(number),
+                _ => true,
+            }
+    }
+
+    /// Those who watch the activity see that of the pull request which there is now.
+    fn follow_activity(&mut self, now: Moment, connection: &mut Connection, folder: &Folder) {
+        let Some(known) = self.known.get_mut(folder) else {
+            return;
+        };
+        let watchers = known.activity_watchers;
+        if watchers == 0 {
+            return;
+        }
+        let status = known.pull_request.shown.value.as_deref();
+        let pull = status.and_then(|status| status.pull_request.as_ref());
+        // Pull requests have whole numbers.
+        #[allow(clippy::cast_possible_truncation)]
+        let number = pull
+            .and_then(|pull| pull.number)
+            .map(|number| number.0 as i64);
+        let repository = pull.and_then(repository);
+        let has_features = status.is_some_and(|status| status.has_forge_features);
+        let followed = number.map(|number| Followed {
+            number,
+            can_ask: repository.is_some()
+                && has_features
+                && connection.state() == &State::Connected
+                && !self.without_activity.contains(&(folder.clone(), number)),
+        });
+        let before = std::mem::replace(&mut known.followed, followed);
+        if let Some(followed) = followed {
+            if let Some(repository) = repository {
+                known.repositories.insert(followed.number, repository);
+            }
+            let slot = known.activities.entry(followed.number).or_default();
+            slot.watchers = watchers;
+            let needs_asking = slot.needs_asking();
+            let forget = Due::Forget(folder.clone(), Piece::Activity(followed.number));
+            self.timers.cancel(&forget);
+            let could_ask =
+                before.is_some_and(|before| before.number == followed.number && before.can_ask);
+            if needs_asking && followed.can_ask && !could_ask {
+                self.ask_or_join(now, connection, folder, Piece::Activity(followed.number));
+            }
+        }
+        let others = self
+            .pieces(folder)
+            .into_iter()
+            .filter_map(|piece| match piece {
+                Piece::Activity(number) => Some(number),
+                _ => None,
+            });
+        let current = followed.map(|followed| followed.number);
+        for number in others
+            .filter(|number| Some(*number) != current)
+            .collect::<Vec<_>>()
+        {
+            self.leave_activity(now, folder, number);
+        }
+    }
+
+    fn leave_activity(&mut self, now: Moment, folder: &Folder, number: i64) {
+        if let Some(slot) = self
+            .known
+            .get_mut(folder)
+            .and_then(|known| known.activities.get_mut(&number))
+            && slot.watchers > 0
+        {
+            slot.watchers = 1;
+            slot.unwatch();
+            let forget = Due::Forget(folder.clone(), Piece::Activity(number));
+            self.timers.set(now, KEPT, forget);
+        }
     }
 
     fn ask_or_join(
@@ -477,9 +747,9 @@ impl Checkouts {
         now: Moment,
         connection: &mut Connection,
         folder: &Folder,
-        part: Part,
+        part: Piece,
     ) {
-        if can_ask(connection, folder, part)
+        if self.can_ask(connection, folder, part)
             && let Some(known) = self.known.get_mut(folder)
             && !with_slot!(known, part, |slot| slot.join())
         {
@@ -487,7 +757,7 @@ impl Checkouts {
         }
     }
 
-    fn start(&mut self, now: Moment, connection: &mut Connection, folder: &Folder, part: Part) {
+    fn start(&mut self, now: Moment, connection: &mut Connection, folder: &Folder, part: Piece) {
         let id = self.ask(now, connection, folder, part);
         if let (Some(id), Some(known)) = (id, self.known.get_mut(folder)) {
             with_slot!(known, part, |slot| slot.start(id));
@@ -499,28 +769,43 @@ impl Checkouts {
         now: Moment,
         connection: &mut Connection,
         folder: &Folder,
-        part: Part,
+        part: Piece,
     ) -> Option<QuestionId> {
-        let (cwd, request_id) = (self.known.get(folder)?.path.clone(), String::new());
+        let known = self.known.get(folder)?;
+        let (cwd, request_id) = (known.path.clone(), String::new());
         let question: Question = match part {
-            Part::Status => CheckoutStatusRequest {
+            Piece::Status => CheckoutStatusRequest {
                 r#type: Default::default(),
                 cwd,
                 request_id,
             }
             .into(),
-            Part::PullRequest => CheckoutPrStatusRequest {
+            Piece::PullRequest => CheckoutPrStatusRequest {
                 r#type: Default::default(),
                 cwd,
                 request_id,
             }
             .into(),
-            Part::Commits => CheckoutCommitsListRequest {
+            Piece::Commits => CheckoutCommitsListRequest {
                 r#type: Default::default(),
                 cwd,
                 request_id,
             }
             .into(),
+            Piece::Activity(number) => {
+                let (repo_owner, repo_name) = known.repositories.get(&number)?.clone();
+                PullRequestTimelineRequest {
+                    r#type: Default::default(),
+                    cwd,
+                    // It was whole before.
+                    #[allow(clippy::cast_precision_loss)]
+                    pr_number: Number(number as f64),
+                    repo_owner,
+                    repo_name,
+                    request_id,
+                }
+                .into()
+            }
         };
         let id = connection.ask(now, question);
         self.questions.insert(id, For::Part(folder.clone(), part));
@@ -530,8 +815,9 @@ impl Checkouts {
     fn part_answered(
         &mut self,
         now: Moment,
+        connection: &mut Connection,
         folder: &Folder,
-        part: Part,
+        part: Piece,
         answer: Result<Arc<SessionOutboundMessage>, Failure>,
     ) {
         fn read<A: Ask, T>(
@@ -546,21 +832,31 @@ impl Checkouts {
             return;
         };
         let next = match part {
-            Part::Status => known
+            Piece::Status => known
                 .status
                 .hear(read::<CheckoutStatusRequest, _>(answer, |answer| {
                     Ok((&answer.payload).into())
                 })),
-            Part::PullRequest => known
+            Piece::PullRequest => known
                 .pull_request
                 .hear(read::<CheckoutPrStatusRequest, _>(answer, |answer| {
                     Ok((&answer.payload).into())
                 })),
-            Part::Commits => known
+            Piece::Commits => known
                 .commits
                 .hear(read::<CheckoutCommitsListRequest, _>(answer, |answer| {
                     (&answer.payload).try_into()
                 })),
+            Piece::Activity(number) => {
+                let slot = known.activities.entry(number).or_default();
+                if is_unknown(&answer) {
+                    self.without_activity.insert((folder.clone(), number));
+                    slot.give_up();
+                }
+                slot.hear(read::<PullRequestTimelineRequest, _>(answer, |answer| {
+                    Ok(answer.payload.as_ref().map(Into::into).unwrap_or_default())
+                }))
+            }
         };
         match next {
             Next::AskAgainIn(wait) => {
@@ -569,45 +865,44 @@ impl Checkouts {
             }
             Next::Settled => self.settled(now, folder, part),
         }
+        if matches!(part, Piece::PullRequest | Piece::Activity(_)) {
+            self.follow_activity(now, connection, folder);
+        }
         self.show(folder);
     }
 
     /// A part came, or the client gave up on it.
-    fn settled(&mut self, now: Moment, folder: &Folder, part: Part) {
+    fn settled(&mut self, now: Moment, folder: &Folder, part: Piece) {
         if let Some(known) = self.known.get_mut(folder)
             && with_slot!(known, part, |slot| slot.watchers == 0)
         {
             self.timers
                 .set(now, KEPT, Due::Forget(folder.clone(), part));
         }
-        let mut over = vec![];
-        for ((of, kind), run) in &mut self.runs {
-            if let Step::Settling(parts) = &mut run.step
-                && of == folder
-                && parts.remove(&part).is_some()
-                && parts.is_empty()
-            {
-                over.push(*kind);
-            }
-        }
-        for kind in over {
-            self.finish(now, folder.clone(), kind, Ok(()));
-        }
+        self.end_waits(now, folder, |parts| {
+            parts.remove(&part);
+        });
     }
 
     /// The client gives up on a question of this part and asks from the beginning.
-    fn started_anew(&mut self, now: Moment, folder: &Folder, part: Part) {
+    fn started_anew(&mut self, now: Moment, folder: &Folder, part: Piece) {
+        self.end_waits(now, folder, |parts| match parts.get_mut(&part) {
+            Some(patience @ Patience::OnceMore) => *patience = Patience::Gone,
+            Some(Patience::Gone) => {
+                parts.remove(&part);
+            }
+            None => {}
+        });
+    }
+
+    /// Changes what others wait for in a folder. Those with nothing left to wait for go on.
+    fn end_waits(&mut self, now: Moment, folder: &Folder, change: impl Fn(&mut Settling)) {
         let mut over = vec![];
         for ((of, kind), run) in &mut self.runs {
             if let Step::Settling(parts) = &mut run.step
                 && of == folder
-                && let Some(patience) = parts.get_mut(&part)
             {
-                if *patience == Patience::Gone {
-                    parts.remove(&part);
-                } else {
-                    *patience = Patience::Gone;
-                }
+                change(parts);
                 if parts.is_empty() {
                     over.push(*kind);
                 }
@@ -615,6 +910,16 @@ impl Checkouts {
         }
         for kind in over {
             self.finish(now, folder.clone(), kind, Ok(()));
+        }
+        let ended = self.renewals.extract_if(.., |renewal| {
+            if renewal.folder != *folder {
+                return false;
+            }
+            change(&mut renewal.parts);
+            renewal.parts.is_empty()
+        });
+        for renewal in ended {
+            (renewal.over)();
         }
     }
 
@@ -640,7 +945,8 @@ impl Checkouts {
             self.questions.insert(id, For::Action(folder, kind));
             return;
         }
-        let asked = self.renew_parts(now, connection, &folder, &PARTS);
+        let pieces = self.pieces(&folder);
+        let asked = self.renew_parts(now, connection, &folder, &pieces);
         if asked.is_empty() {
             self.finish(now, folder, kind, Ok(()));
         } else if let Some(run) = self.runs.get_mut(&key) {
@@ -670,21 +976,31 @@ impl Checkouts {
 
     /// Brings what there is to see of a folder up to date, and forgets it if nothing is left.
     fn show(&mut self, folder: &Folder) {
-        let Some(known) = self.known.get(folder) else {
+        let Some(known) = self.known.get_mut(folder) else {
             return;
         };
+        let activity = known.followed.and_then(|followed| {
+            let slot = known.activities.get(&followed.number)?;
+            Some(slot.shown.clone())
+        });
+        let activity = activity.unwrap_or_default();
+        if activity.value.is_some() {
+            known.last_activity.clone_from(&activity.value);
+        }
         let runs = self.runs.keys().filter(|(of, _)| of == folder);
         let done = known.done.iter().map(|kind| (*kind, Progress::Done));
         let shown = ShownCheckout {
             status: known.status.shown.clone(),
             pull_request: known.pull_request.shown.clone(),
             commits: known.commits.shown.clone(),
+            last_activity: known.last_activity.clone(),
+            activity,
             actions: done
                 .chain(runs.map(|(_, kind)| (*kind, Progress::Running)))
                 .collect(),
         };
-        let watchers = known.status.watchers + known.pull_request.watchers + known.commits.watchers;
-        if watchers == 0 && shown == ShownCheckout::default() {
+        if known.watchers() == 0 && known.activities.is_empty() && shown == ShownCheckout::default()
+        {
             self.known.remove(folder);
             self.has_changed |= self.shown.0.remove(folder).is_some();
         } else if self.shown.0.get(folder).is_none_or(|old| **old != shown) {
@@ -694,9 +1010,17 @@ impl Checkouts {
     }
 }
 
-fn can_ask(connection: &Connection, folder: &Folder, part: Part) -> bool {
-    let can = |server: &ServerInfo| part != Part::Commits || lists_commits(server);
-    connection.state() == &State::Connected
-        && !folder.is_nowhere()
-        && connection.server().is_some_and(can)
+/// The owner and the name of the repository that a pull request is in.
+fn repository(pull: &CheckoutPrStatus) -> Option<(String, String)> {
+    let named = |name: &Option<String>| name.clone().filter(|name| !name.is_empty());
+    Some((named(&pull.repo_owner)?, named(&pull.repo_name)?))
+}
+
+/// The daemon does not know the question for the activity of a pull request.
+fn is_unknown(answer: &Result<Arc<SessionOutboundMessage>, Failure>) -> bool {
+    let Err(Failure::Refused { code, request, .. }) = answer else {
+        return false;
+    };
+    code.as_deref() == Some("unknown_schema")
+        && request.as_deref() == Some(PullRequestTimelineRequest::NAME)
 }

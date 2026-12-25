@@ -72,6 +72,16 @@ pub const WINDOW_MINIMIZE: Name = Name::new("window-minimize");
 pub const WINDOW_MAXIMIZE: Name = Name::new("window-maximize");
 pub const WINDOW_CLOSE: Name = Name::new("window-close");
 
+pub const SCROLLBAR: Name = Name::new("workspace-overlay-scrollbar");
+pub const SCROLLBAR_GRAB: Name = Name::new("workspace-overlay-scrollbar-grab");
+
+pub const DIFFS: Name = Name::new("git-diff-scroll");
+
+/// The bar with a file's name, in a page of changes.
+pub fn diff_header(file: usize) -> Name {
+    Name(format!("diff-file-{file}-toggle").into())
+}
+
 /// Not in Paseo, where it has only a label.
 pub const SHEET_CLOSE: Name = Name::new("sheet-close");
 /// The bar by which a finger moves a sheet. Not in Paseo either.

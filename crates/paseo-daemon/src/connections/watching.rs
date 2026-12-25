@@ -63,6 +63,7 @@ pub async fn keep(daemon: Arc<Daemon>) {
     let mut waiting = VecDeque::new();
     let mut reading: JoinSet<(String, Reading)> = JoinSet::new();
     let mut failed: HashMap<String, (usize, Instant)> = HashMap::new();
+    let mut left: HashSet<String> = HashSet::new();
     let mut again = pin!(sleep(Duration::ZERO));
     loop {
         tokio::select! {
@@ -75,14 +76,15 @@ pub async fn keep(daemon: Arc<Daemon>) {
                         let wait = RETRIES[times.min(RETRIES.len() - 1)];
                         failed.insert(folder, (times + 1, Instant::now() + wait));
                     } else {
+                        left.remove(&folder);
                         failed.remove(&folder);
                     }
                 }
-                read_next(&daemon, &mut reading, &mut waiting);
+                read_next(&daemon, &mut reading, &mut waiting, &left);
                 continue;
             }
         }
-        let plan = plan(&daemon).await;
+        let plan = plan(&daemon, &left).await;
         let now = Instant::now();
         for folder in &plan.watch {
             let watcher = watchers.entry(folder.clone()).or_insert_with(|| {
@@ -94,18 +96,26 @@ pub async fn keep(daemon: Arc<Daemon>) {
             });
             watcher.until = None;
         }
+        left.retain(|folder| plan.read.contains(folder));
         watchers.retain(|folder, watcher| {
             if !plan.watch.contains(folder) {
                 watcher.until.get_or_insert(now + PATIENCE);
             }
-            watcher.until.is_none_or(|until| until > now)
+            let stays = watcher.until.is_none_or(|until| until > now);
+            if !stays {
+                left.insert(folder.clone());
+                looks.notify_one();
+            }
+            stays
         });
+        let asked = plan.ask.iter().chain(watchers.keys());
+        daemon.code_hosts.follow(asked.cloned().collect());
         failed.retain(|folder, _| plan.read.contains(folder));
         let may = |folder: &String| {
             failed.get(folder).is_none_or(|(_, at)| *at <= now) && !watchers.contains_key(folder)
         };
         waiting = plan.read.into_iter().filter(may).collect();
-        read_next(&daemon, &mut reading, &mut waiting);
+        read_next(&daemon, &mut reading, &mut waiting, &left);
 
         let looks = daemon.workspaces.looks().into_values();
         let ends = watchers.values().filter_map(|watcher| watcher.until);
@@ -143,19 +153,48 @@ fn read_next(
     daemon: &Arc<Daemon>,
     reading: &mut JoinSet<(String, Reading)>,
     waiting: &mut VecDeque<String>,
+    left: &HashSet<String>,
 ) {
     while reading.len() < FIRST_READS
         && let Some(folder) = waiting.pop_front()
     {
         let daemon = Arc::clone(daemon);
+        let is_left = left.contains(&folder);
         reading.spawn(async move {
-            let result = daemon.workspaces.read_folder(&folder).await;
+            let result = read_once(&daemon, &folder, is_left).await;
             (folder, result)
         });
     }
 }
 
-async fn plan(daemon: &Daemon) -> Plan {
+/// Also asks the code host, because the regular looks are only for folders where something happens.
+async fn read_once(daemon: &Daemon, folder: &str, again: bool) -> Reading {
+    let result = daemon.workspaces.read_folder(folder).await;
+    if result == Reading::Failed {
+        return result;
+    }
+    if let Some(report) = daemon.workspaces.state_of(folder)
+        && (again || !daemon.code_hosts.is_settled(folder, &report))
+    {
+        let said = match again {
+            true => daemon.code_hosts.ask_again(folder, &report).await,
+            false => daemon.code_hosts.ask(folder, &report).await,
+        };
+        if !said.is_answer() {
+            return Reading::Failed;
+        }
+    }
+    result
+}
+
+/// Whether Git was read there, and the code host asked if there is one.
+fn is_settled(daemon: &Daemon, folder: &str) -> bool {
+    let report = daemon.workspaces.state_of(folder);
+    report.is_some_and(|report| daemon.code_hosts.is_settled(folder, &report))
+}
+
+/// `left` are the folders that nobody watches any more. Something may have happened there just before.
+async fn plan(daemon: &Daemon, left: &HashSet<String>) -> Plan {
     let looks = daemon.screens.looks();
     let everything = Filter {
         background: true,
@@ -207,8 +246,10 @@ async fn plan(daemon: &Daemon) -> Plan {
             urgency: open.filter_map(|agent| urgency(agent.standing())).min(),
             pinned: workspace.pinned_at.is_some(),
             active_at: last.unwrap_or(&workspace.updated_at),
-            // Only a list has room for what Git says.
-            is_read: entry.git.is_some() || !looks.shown.contains(id),
+            // Only a list has room for what Git and the code host say.
+            is_read: !looks.shown.contains(id)
+                || (is_settled(daemon, folder) && !left.contains(folder)),
+            has_pull_request: daemon.code_hosts.has_open_one(folder),
         })
     });
     Plan::new(shown)
@@ -354,6 +395,7 @@ mod tests {
                 &agents,
                 &[],
                 &client.session.standings,
+                &daemon.code_hosts,
             );
             told.insert(id.clone(), row);
         }
