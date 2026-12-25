@@ -18,6 +18,7 @@ pub mod frames;
 pub mod hello;
 mod liveness;
 pub mod prompts;
+pub mod providers;
 pub mod questions;
 pub mod subagents;
 pub mod synced;

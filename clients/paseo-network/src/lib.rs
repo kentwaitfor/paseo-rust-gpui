@@ -11,6 +11,7 @@ mod files;
 mod folders;
 mod network;
 mod prompts;
+mod providers;
 mod shelf;
 #[cfg(not(target_family = "wasm"))]
 mod sqlite;
@@ -33,6 +34,7 @@ pub use client::{
 pub use files::{FileNews, OpenFile, WritesHeld};
 pub use folders::WorkspaceFolders;
 pub use prompts::{Delivered, Missed, Queue, Shows, Undelivered};
+pub use providers::Providers;
 pub use shelf::{Kept, Shelf, StoreError};
 pub use subagents::FollowedSubagents;
 pub use terminals::{NewTerminal, WorkspaceTerminals};
