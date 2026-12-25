@@ -3,6 +3,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import type { Page } from "playwright";
 import { captureFolder, originalDaemon } from "../daemon.ts";
+import { withoutProviders } from "../programs.ts";
 import { World } from "../world.ts";
 import { looksSame } from "./image.ts";
 import { type Screen, screens } from "./list.ts";
@@ -68,7 +69,7 @@ async function takeAll(theme: Theme): Promise<Map<string, Shot>> {
   const env = {
     PASEO_WEB_UI_ENABLED: "1",
     // Without the usual program folders, no agent installed on this machine shows up.
-    PATH: "/usr/bin:/bin",
+    PATH: withoutProviders("/usr/bin:/bin"),
   };
   const world = await World.create(originalDaemon(), `screens/${target}-${theme}`, env, port);
   let app: OpenApp | undefined;
