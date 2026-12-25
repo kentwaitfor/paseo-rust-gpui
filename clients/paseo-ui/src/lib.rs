@@ -24,6 +24,7 @@ pub mod picker;
 pub mod pointer;
 pub mod popover;
 mod popup;
+pub mod provider_icon;
 pub mod question;
 pub mod rename;
 pub mod scrollbar;

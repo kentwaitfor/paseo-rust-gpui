@@ -214,6 +214,13 @@ impl Registry {
         &self.hosts
     }
 
+    /// Whether a daemon was reached at this address before.
+    pub fn knows(&self, connection: &Direct) -> bool {
+        let named = |it: &Direct| (it.endpoint.clone().with_loopback_named(), it.use_tls);
+        let mut connections = self.hosts.iter().flat_map(|host| &host.connections);
+        connections.any(|known| named(known) == named(connection))
+    }
+
     /// Keeps a daemon that was reached. If the app knows it already, or knows another one at that
     /// very address, the new connection joins what is known.
     pub fn keep(&mut self, reached: Reached, now: &str) {
