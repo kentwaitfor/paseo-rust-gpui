@@ -4174,6 +4174,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-shortcuts"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-terminal"
 version = "0.22.4-alpha.1"
 dependencies = [
