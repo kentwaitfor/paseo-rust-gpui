@@ -1,0 +1,134 @@
+//! Text that is exactly as wide as its letters.
+
+use gpui::prelude::*;
+use gpui::{
+    App, Bounds, ElementId, GlobalElementId, InspectorElementId, LayoutId, Length, Pixels,
+    ShapedLine, SharedString, Style, TextAlign, TextRun, TruncateFrom, Window, px, size,
+};
+use std::slice;
+
+/// A short text on one line. GPUI makes its own texts up to a point wider, and what is beside them
+/// moves.
+pub fn tight(text: impl Into<SharedString>) -> Tight {
+    Tight {
+        text: text.into(),
+        shortens: false,
+    }
+}
+
+pub struct Tight {
+    text: SharedString,
+    shortens: bool,
+}
+
+impl Tight {
+    /// It ends with "…" where there is less room.
+    pub const fn shortens(mut self) -> Self {
+        self.shortens = true;
+        self
+    }
+}
+
+pub struct Shaped {
+    line: ShapedLine,
+    run: TextRun,
+    font_size: Pixels,
+    height: Pixels,
+}
+
+impl Shaped {
+    /// The start of the line that has room in `width`.
+    fn shorten(&mut self, width: Pixels, window: &Window) {
+        // Places snap to the pixels of the screen, which can take a little of the width.
+        if self.line.width <= width + px(0.5) {
+            return;
+        }
+        let system = window.text_system();
+        let runs = [self.run.clone()];
+        let (text, runs) = system
+            .line_wrapper(self.run.font.clone(), self.font_size)
+            .truncate_line(self.line.text.clone(), width, "…", &runs, TruncateFrom::End);
+        self.line = system.shape_line(text, self.font_size, &runs, None);
+    }
+}
+
+impl Element for Tight {
+    type RequestLayoutState = Shaped;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let height = window.line_height();
+        let run = style.to_run(self.text.len());
+        let line = window.text_system().shape_line(
+            self.text.clone(),
+            font_size,
+            slice::from_ref(&run),
+            None,
+        );
+        let room = Style {
+            size: size(line.width.into(), height.into()),
+            min_size: size(px(0.).into(), Length::Auto),
+            flex_shrink: if self.shortens { 1. } else { 0. },
+            ..Style::default()
+        };
+        let id = window.request_layout(room, [], cx);
+        let shaped = Shaped {
+            line,
+            run,
+            font_size,
+            height,
+        };
+        (id, shaped)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        shaped: &mut Self::RequestLayoutState,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.shortens {
+            shaped.shorten(bounds.size.width, window);
+        }
+        // Without its letters there is only an empty place.
+        let _ = shaped.line.paint(
+            bounds.origin,
+            shaped.height,
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+    }
+}

@@ -138,6 +138,19 @@ test("the repository that the user chose for gh gets the pull request", async ()
   expect(asked(POST)[1]).toEqual(posted("company/app", "work"));
 }, 60_000);
 
+test("a worktree's commits go to the branch that it was made from", async () => {
+  git("push", "-q", "origin", "main:release");
+  const source = { kind: "worktree", cwd, worktreeSlug: "fix", refName: "origin/release" } as const;
+  const { workspace } = await ctx.client.createWorkspace({ source });
+  cwd = workspace!.workspaceDirectory;
+  expect(await create(TEXT)).toMatchObject({ number: 7, error: null });
+  await create({ ...TEXT, baseRef: "release" });
+  const expected = posted("team/app", "fix").map((arg) => (arg === "base=main" ? "base=release" : arg));
+  expect(asked(POST)).toEqual([expected, expected]);
+  const other = (await create({ ...TEXT, baseRef: "main" })) as { error: { message: string } };
+  expect(other.error.message).toBe("Base ref mismatch: stored refs/remotes/origin/release, requested main");
+}, 60_000);
+
 test("no pull request is opened if something is missing", async () => {
   expect(await create({ ...TEXT, baseRef: "refs/tags/v1" })).toEqual(
     refused("No target branch is recorded for base ref refs/tags/v1"),
@@ -224,4 +237,17 @@ test("GitHub can merge a pull request later", async () => {
   expect(await answered(ctx.client.checkoutGithubSetAutoMerge(cwd, { enabled: false }))).toEqual(done(false));
   const merges = [["--auto", "--rebase"], ["--disable-auto"]];
   expect(asked("pr merge")).toEqual(merges.map((more) => ["pr", "merge", "7", ...more]));
+}, 60_000);
+
+test("a new pull request is known as soon as it is open, also if GitHub is slow", async () => {
+  const none = { to: "pr view", fails: 'no pull requests found for branch "work"' };
+  ctx.daemon.gh.answer(none);
+  expect(await ctx.client.checkoutPrStatus(cwd)).toMatchObject({ status: null, githubFeaturesEnabled: true });
+
+  knows({});
+  const slow = { runs: "sleep 1", after: POST };
+  const view = { number: 7, url: OPENED.html_url, title: "Work", state: "OPEN", baseRefName: "main", headRefName: "work" };
+  ctx.daemon.gh.answer(none, { to: "pr view", json: { ...view, mergedAt: null, headRepositoryOwner: { login: "team" } }, ...slow });
+  expect(await create(TEXT)).toMatchObject({ number: 7, error: null });
+  expect(await ctx.client.checkoutPrStatus(cwd)).toMatchObject({ status: { number: 7 } });
 }, 60_000);
