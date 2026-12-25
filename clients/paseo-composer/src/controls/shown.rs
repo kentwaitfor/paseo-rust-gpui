@@ -4,7 +4,9 @@ use paseo_client::directory::Choice;
 use paseo_protocol::{AgentSnapshotPayload, ProviderSnapshotEntry, ProviderSnapshotEntryStatus};
 
 use crate::models::Offer;
+use crate::switching::{Staged, find, usual_mode};
 
+use super::options::shapes;
 use super::{Chosen, Parts, Runs, Shape, mode_label, model_name, next, options};
 
 /// A way for an agent to work, such as asking before it changes anything.
@@ -46,12 +48,21 @@ impl ModeSign {
     }
 }
 
+fn name(
+    providers: Option<&[ProviderSnapshotEntry]>,
+    provider: Option<&ProviderSnapshotEntry>,
+    chosen: &Chosen,
+) -> String {
+    let is_loading = provider.map_or(providers.is_none(), |provider| {
+        provider.status == ProviderSnapshotEntryStatus::Loading
+    });
+    model_name(provider, chosen.model.as_deref(), is_loading)
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Controls {
     /// The name of the model.
     pub model: String,
-    /// The model by the name that the agent has for it.
-    pub runs: Option<String>,
     /// All that it could have instead.
     pub models: Offer,
     /// It, and how much it thinks.
@@ -64,14 +75,15 @@ pub struct Controls {
 
 impl Controls {
     /// `providers` are those that are known for the agent's folder. `None` until they came.
-    pub fn of(agent: &AgentSnapshotPayload, providers: Option<&[ProviderSnapshotEntry]>) -> Self {
-        let mut all = providers.into_iter().flatten();
-        let provider = all.find(|entry| entry.provider == agent.provider);
-        let is_loading = provider.map_or(providers.is_none(), |provider| {
-            provider.status == ProviderSnapshotEntryStatus::Loading
-        });
-        let runs = Runs::of(agent);
-        let chosen = Chosen::of(provider, runs);
+    /// `can_switch` offers the models of all of them, and otherwise only those of the agent's own.
+    pub fn of(
+        agent: &AgentSnapshotPayload,
+        providers: Option<&[ProviderSnapshotEntry]>,
+        can_switch: bool,
+    ) -> Self {
+        let provider = find(providers, &agent.provider);
+        let chosen = Chosen::of(provider, Runs::of(agent));
+        let offer = if can_switch { Offer::all } else { Offer::own };
         let listed = provider.and_then(|provider| provider.modes.as_ref());
         let modes = agent.available_modes.iter().map(|mode| Mode {
             id: mode.id.clone(),
@@ -80,13 +92,35 @@ impl Controls {
             sign: ModeSign::of(listed.into_iter().flatten().find(|one| one.id == mode.id)),
         });
         Self {
-            runs: runs.model.or(runs.chosen_model).map(Into::into),
-            models: Offer::own(providers, &agent.provider, chosen.model.as_deref()),
-            model: model_name(provider, chosen.model.as_deref(), is_loading),
+            models: offer(providers, &agent.provider, chosen.model.as_deref()),
+            model: name(providers, provider, &chosen),
             chosen,
             modes: modes.collect(),
             mode: agent.current_mode_id.clone(),
             options: options(agent),
+        }
+    }
+
+    /// The same for the provider that the user goes on with.
+    pub fn staged(staged: &Staged, providers: Option<&[ProviderSnapshotEntry]>) -> Self {
+        let provider = find(providers, &staged.provider);
+        let chosen = Chosen::of(provider, staged.runs());
+        let modes = provider.and_then(|provider| provider.modes.as_ref());
+        let modes = modes.into_iter().flatten().map(|mode| Mode {
+            id: mode.id.clone(),
+            label: mode_label(&mode.id, Some(&mode.label)),
+            description: mode.description.clone(),
+            sign: ModeSign::of(Some(mode)),
+        });
+        let mode = staged.mode.as_deref();
+        let options = staged.options();
+        Self {
+            models: Offer::all(providers, &staged.provider, chosen.model.as_deref()),
+            model: name(providers, provider, &chosen),
+            chosen,
+            modes: modes.collect(),
+            mode: mode.or(provider.and_then(usual_mode)).map(Into::into),
+            options: shapes(&options.controls, |key| options.options.get(key)),
         }
     }
 
@@ -165,7 +199,7 @@ mod tests {
 
     #[test]
     fn an_agent_shows_what_it_has() {
-        let shown = Controls::of(&agent(), Some(&providers()));
+        let shown = Controls::of(&agent(), Some(&providers()), false);
         assert_eq!(shown.model, "Fast One");
         assert_eq!(shown.chosen.level_name(), Some("Low"));
         assert_eq!(shown.mode().unwrap().id, "plan");
@@ -178,12 +212,15 @@ mod tests {
 
     #[test]
     fn before_the_providers_came_it_shows_what_the_agent_says() {
-        let shown = Controls::of(&agent(), None);
+        let shown = Controls::of(&agent(), None, false);
         assert_eq!(shown.model, "Loading...");
         assert_eq!(shown.mode().unwrap().sign, ModeSign::Robot);
         assert_eq!(shown.next_level(), None);
         assert!(!shown.parts().thinking);
         // A provider that the daemon does not know loads nothing.
-        assert_eq!(Controls::of(&agent(), Some(&[])).model, "Select model");
+        assert_eq!(
+            Controls::of(&agent(), Some(&[]), false).model,
+            "Select model"
+        );
     }
 }

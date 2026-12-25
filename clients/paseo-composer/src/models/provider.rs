@@ -143,6 +143,30 @@ impl Models {
 }
 
 impl Offer {
+    /// The models of all providers that work, and of `provider` in any case. `providers` are `None`
+    /// until they came.
+    pub fn all(
+        providers: Option<&[ProviderSnapshotEntry]>,
+        provider: &str,
+        model: Option<&str>,
+    ) -> Self {
+        let works = |entry: &&ProviderSnapshotEntry| {
+            let is_on = entry.enabled != Some(false);
+            entry.provider == provider
+                || is_on && entry.status != ProviderSnapshotEntryStatus::Unavailable
+        };
+        let all = providers.into_iter().flatten().filter(works);
+        let all: Vec<_> = all.map(Provider::of).collect();
+        if all.is_empty() {
+            return Self::own(providers, provider, model);
+        }
+        Self {
+            providers: all,
+            provider: provider.into(),
+            model: model.unwrap_or_default().into(),
+        }
+    }
+
     /// The models of the agent's own provider. `providers` are `None` until they came.
     pub fn own(
         providers: Option<&[ProviderSnapshotEntry]>,

@@ -179,6 +179,9 @@ fn on_a_phone_the_sidebar_slides_over_the_main_area() {
             (names::MENU_BUTTON, [12., 14., 44., 44.]),
         ],
     );
+    // No line below the header moves it up.
+    let button = driver.find(&names::MENU_BUTTON).unwrap();
+    assert_eq!(button.top(), px(14.));
     assert_eq!(driver.find(&names::SIDEBAR), None);
 
     driver.click(&names::MENU_BUTTON);
@@ -489,7 +492,7 @@ fn the_screen_and_the_list_of_workspaces_get_the_rest_of_the_window() {
     let mut phone = filled(PHONE);
     assert_places(
         &mut phone,
-        &[(BODY, [0., 64., 390., 780.]), (TITLE, [64., 8., 314., 55.])],
+        &[(BODY, [0., 64., 390., 780.]), (TITLE, [64., 8., 314., 56.])],
     );
     phone.click(&names::MENU_BUTTON);
     phone.wait(ARRIVED);

@@ -255,7 +255,7 @@ impl Edited {
     }
 
     /// The system may leave out which text it means.
-    fn meant(&self, range: Option<Range<usize>>) -> Range<usize> {
+    pub(super) fn meant(&self, range: Option<Range<usize>>) -> Range<usize> {
         let range = range
             .or_else(|| self.composing.clone())
             .unwrap_or_else(|| self.selected());

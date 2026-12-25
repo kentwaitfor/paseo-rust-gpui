@@ -81,6 +81,16 @@ impl Viewport {
         (self.width - self.safe_area.left - self.safe_area.right).max(0.)
     }
 
+    /// Where a header of its usual height ends.
+    pub(crate) fn below_header(&self) -> f32 {
+        let header = if self.is_compact() {
+            HEADER_TOP_PADDING + compact_header(self.font_scale)
+        } else {
+            Sizing::Pointer.bar()
+        };
+        self.safe_area.top + header
+    }
+
     /// How much of the top is covered at its two ends.
     fn covered_corners(&self) -> (f32, f32) {
         let mut left = 0_f32;
