@@ -143,6 +143,7 @@ pub struct Shell {
     toasts: Entity<Toasts>,
     /// Below the header there is a row of tabs.
     has_tabs: bool,
+    has_usage: bool,
     /// None to ask the window.
     window_buttons: Option<WindowButtons>,
     scrollers_keep_fingers: bool,
@@ -241,6 +242,7 @@ impl Shell {
             sheet: None,
             toasts: Toasts::of_app(cx),
             has_tabs: false,
+            has_usage: true,
             window_buttons: None,
             scrollers_keep_fingers: MOBILE_APP,
             intent: Intent {
@@ -303,6 +305,14 @@ impl Shell {
             self.stage = Stage::Welcome;
             cx.notify();
         }
+    }
+
+    /// Shows the ways to connect again, because the app knows no daemon any more.
+    pub fn forget(&mut self, cx: &mut Context<Self>) {
+        self.stage = Stage::Welcome;
+        self.screen = None;
+        self.workspaces = None;
+        cx.notify();
     }
 
     /// Fills the main area, in place of what was there.
@@ -386,6 +396,14 @@ impl Shell {
     pub fn list_workspaces(&mut self, list: AnyView, cx: &mut Context<Self>) {
         self.workspaces = Some(list);
         cx.notify();
+    }
+
+    /// Whether the sidebar has a row for the usage. Without it a wide one has a button.
+    pub fn show_usage(&mut self, has_usage: bool, cx: &mut Context<Self>) {
+        if self.has_usage != has_usage {
+            self.has_usage = has_usage;
+            cx.notify();
+        }
     }
 
     /// What scrolls away with the list of workspaces: on a phone the logo, its buttons and the usage,
@@ -747,6 +765,7 @@ impl Shell {
         let content = sidebar::wide(
             layout,
             self.workspaces.clone(),
+            self.has_usage,
             Self::press_toggle(cx),
             Self::press_settings(cx.weak_entity()),
             cx,
@@ -897,7 +916,7 @@ impl Shell {
                 above,
                 || {
                     let close = Self::press_close(cx.weak_entity());
-                    sidebar::top_of_list(layout, !self.intent.touch, close, theme)
+                    sidebar::top_of_list(layout, self.has_usage, !self.intent.touch, close, theme)
                 },
                 Self::press_settings(cx.weak_entity()),
                 cx,
@@ -906,6 +925,7 @@ impl Shell {
             sidebar::wide(
                 layout,
                 self.workspaces.clone(),
+                self.has_usage,
                 Self::press_toggle(cx),
                 Self::press_settings(cx.weak_entity()),
                 cx,
@@ -1054,16 +1074,18 @@ struct TopOfList {
 
 impl Render for TopOfList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let intent = self
-            .shell
-            .upgrade()
-            .map(|shell| shell.read(cx).intent.clone());
-        let intent = intent.unwrap_or_default();
+        let shell = self.shell.upgrade();
+        let known = shell.map(|shell| {
+            let shell = shell.read(cx);
+            (shell.intent.clone(), shell.has_usage)
+        });
+        let (intent, has_usage) = known.unwrap_or_default();
         let layout = arrange(&viewport(window), &intent);
         div().w_full().flex_none().when(layout.compact, |top| {
             let close = Shell::press_close(self.shell.clone());
             top.child(sidebar::top_of_list(
                 &layout,
+                has_usage,
                 !intent.touch,
                 close,
                 cx.theme(),
@@ -1114,7 +1136,7 @@ impl Render for Shell {
             .size_full()
             .bg(theme.colors.surface0)
             .text_color(theme.colors.foreground)
-            .font_family(font::family())
+            .font_family(font::interface(cx))
             .text_size(theme.font_sizes.base)
             .child(follow_mouse());
         let sheet = self.sheet.as_ref().map(|sheet| sheet.view.clone());

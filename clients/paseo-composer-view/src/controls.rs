@@ -29,7 +29,8 @@ use paseo_ui::shell::Shell;
 use paseo_ui::shortcut::Shortcut;
 use paseo_ui::theme::ActiveTheme;
 
-use self::button::{Button, mode_icon, option_icon, tooltip};
+pub(crate) use self::button::tooltip;
+use self::button::{Button, mode_icon, option_icon};
 use self::gathered::Gathered;
 pub(crate) use self::models::is_toggle;
 use self::models::{ModelList, size_for};

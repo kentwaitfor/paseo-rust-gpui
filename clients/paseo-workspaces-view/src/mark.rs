@@ -9,6 +9,7 @@ use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::loader::RunningRing;
 use paseo_ui::names::Named;
+use paseo_ui::project_tile::{initial_of_last, project_tile};
 use paseo_ui::theme::Theme;
 use paseo_workspaces::{Kind, ProjectKey, State, Workspace};
 
@@ -303,17 +304,9 @@ pub(crate) fn project(
     theme: &Theme,
 ) -> Div {
     let size = sizes.icon();
-    let tile = div()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded((size / 4.).round())
-        .bg(identity(&key.0))
+    let tile = project_tile(&key.0, initial_of_last(name), size)
         .text_size(px(9.))
-        .line_height(px(11.))
-        .text_color(Color::WHITE)
-        .children(initial(name));
+        .line_height(px(11.));
     let badge = state.and_then(|state| badge(state, backdrop, sizes.sizing, theme));
     slot(sizes).child(
         div()
@@ -431,63 +424,4 @@ pub(crate) fn state(state: State, sizes: Sizes, theme: &Theme) -> Svg {
         State::Waiting => waiting_icon(size),
     };
     drawing.text_color(color(state, theme).unwrap_or(theme.colors.foreground_muted))
-}
-
-/// The order is part of it: with another one, every project would change its color.
-const IDENTITIES: [Color; 10] = [
-    Color::hex(0x7a6aa8),
-    Color::hex(0x3d7ea6),
-    Color::hex(0x388068),
-    Color::hex(0xa4673a),
-    Color::hex(0xb05c80),
-    Color::hex(0x6a70b8),
-    Color::hex(0x368080),
-    Color::hex(0xb06260),
-    Color::hex(0x8f7838),
-    Color::hex(0x5179b0),
-];
-
-/// The color that a project has everywhere.
-fn identity(key: &str) -> Color {
-    let first_unit = |letter: char| u32::from(letter.encode_utf16(&mut [0; 2])[0]);
-    let hash = key
-        .chars()
-        .map(first_unit)
-        .fold(0_u32, |hash, unit| hash.wrapping_mul(31).wrapping_add(unit));
-    IDENTITIES[hash as usize % IDENTITIES.len()]
-}
-
-/// Of the last part of a name such as "owner/repository".
-fn initial(name: &str) -> Option<String> {
-    let last = name.trim().rsplit('/').find(|part| !part.is_empty());
-    let first = last.unwrap_or(name).trim().chars().next()?;
-    first.to_uppercase().next().map(String::from)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_project_is_known_by_its_letter_and_color() {
-        for (name, letter) in [
-            ("owner/repository", Some("R")),
-            ("ärger", Some("Ä")),
-            (" x/ ", Some("X")),
-            ("//", Some("/")),
-            ("a/ß", Some("S")),
-            ("", None),
-        ] {
-            assert_eq!(initial(name).as_deref(), letter, "{name:?}");
-        }
-        // The original gives these the same.
-        for (key, color) in [
-            ("", 0),
-            ("remote:github.com/a/b", 7),
-            ("/work/ä", 3),
-            ("😀", 7),
-        ] {
-            assert!(identity(key) == IDENTITIES[color], "{key:?}");
-        }
-    }
 }

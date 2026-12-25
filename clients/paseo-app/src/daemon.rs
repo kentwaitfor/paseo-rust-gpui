@@ -16,8 +16,9 @@ use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::connection::State;
 use paseo_client::directory::{self, ArchiveWish, Choice, Notice, WishNews};
+use paseo_client::files::{Read, ReadFile};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
-use paseo_client::prompts::{Draft, Switch, When};
+use paseo_client::prompts::{Draft, When};
 use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals;
 use paseo_client::upload::File;
@@ -26,23 +27,26 @@ use paseo_hosts::{
 };
 use paseo_hosts_view::names::ADD_HOST;
 use paseo_hosts_view::{AddHost, Connect};
-use paseo_network::{Archiving, Client, Delivered, Event, NewTerminal, News, Queue, Shows, Viewer};
+use paseo_network::{
+    Archiving, Client, Delivered, Event, NewTerminal, News, Queue, Shows, Status, Viewer,
+};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
     ClearAgentAttentionMessageAgentId, SessionInboundMessage, SessionOutboundMessage,
-    SubscribeTerminalRequest, TerminalDefaultColors, WSClientType,
+    SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
     Answer, Available, Daemon, Delivery, FromTerminal, Hear, History, Screens, Setup, Switched,
-    Told, Withdrawn,
+    Told, Waited, Withdrawn,
 };
-use paseo_settings_view::{Host, Machine, Reach, SettingsScreen};
+use paseo_settings_view::{Host, HostChange, Known, Problem, Reach, SettingsScreen, Speed, Way};
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 use paseo_workspaces::adding;
 
 use crate::hosts::Hosts;
+use crate::project_config::{Remote, projects};
 use crate::say;
 
 /// A page connects to the daemon that it came from.
@@ -298,16 +302,10 @@ impl Daemon for Shared {
     fn send(
         &self,
         agent: &str,
-        text: String,
-        switch: Option<Switch>,
+        draft: Draft,
         when: When,
     ) -> Pin<Box<dyn Future<Output = Delivery>>> {
         let (client, agent) = (self.client.clone(), agent.to_owned());
-        let draft = Draft {
-            text,
-            switch,
-            ..Draft::default()
-        };
         let wanted = draft.switch.as_ref().map(|switch| switch.provider.clone());
         Box::pin(async move {
             let sent = match when {
@@ -391,10 +389,11 @@ impl Daemon for Shared {
                 return Ok(Withdrawn::Busy);
             };
             Ok(match result? {
-                Ok(item) => Withdrawn::Message {
+                Ok(item) => Withdrawn::Message(Box::new(Waited {
                     text: item.text,
+                    attachments: item.attachments.unwrap_or_default(),
                     switch: item.provider_switch,
-                },
+                })),
                 Err(_) => Withdrawn::TooLate,
             })
         })
@@ -436,6 +435,16 @@ impl Daemon for Shared {
                 options: said.options.into_iter().flatten().collect(),
             })
         })
+    }
+
+    fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>> {
+        let client = self.client.clone();
+        Box::pin(async move { client.attach_files(files).await })
+    }
+
+    fn read_file(&self, file: ReadFile) -> Answer<Read> {
+        let client = self.client.clone();
+        Box::pin(async move { client.read_file(file).await })
     }
 
     fn retry_queue(&self, agent: &str) {
@@ -503,7 +512,7 @@ impl Connected {
 }
 
 /// What the user reads. The daemon's own words are enough.
-fn why(failure: Failure) -> String {
+pub(crate) fn why(failure: Failure) -> String {
     match failure {
         Failure::Refused { error, .. } => error,
         failure => failure.to_string(),
@@ -649,7 +658,7 @@ struct Link {
     client: Client,
     connection: Direct,
     password: Option<Password>,
-    _listen: Task<()>,
+    _listen: [Task<()>; 2],
 }
 
 impl Drop for Link {
@@ -672,9 +681,13 @@ pub(crate) struct Daemons {
     settings: Entity<SettingsScreen>,
     storage: Rc<dyn Storage>,
     hosts: Hosts,
+    /// The host of the workspace that was open last. At the start, only this one is shown.
+    last: Option<ServerId>,
     links: BTreeMap<LinkId, Link>,
     next: LinkId,
     shown: Option<(LinkId, [Task<()>; 4])>,
+    /// Whose projects the settings show, and what follows them.
+    projects: Option<(LinkId, Task<()>)>,
 }
 
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.
@@ -685,7 +698,13 @@ pub(crate) fn connect(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let daemons = cx.new(|cx| Daemons::new(shell, settings, storage, window, cx));
+    let daemons = cx.new(|cx| Daemons::new(shell, settings.clone(), storage, window, cx));
+    let changing = daemons.clone();
+    window
+        .subscribe(&settings, cx, move |_, change: &HostChange, window, cx| {
+            changing.update(cx, |daemons, cx| daemons.change(change.clone(), window, cx));
+        })
+        .detach();
     // The shell keeps them.
     window
         .subscribe(shell, cx, move |_, asked, window, cx| match asked {
@@ -727,19 +746,18 @@ impl Daemons {
             links: BTreeMap::new(),
             next: LinkId(0),
             shown: None,
+            projects: None,
+            last: None,
         };
         let last = paseo_screens::last_host(&**storage);
         let places = daemons.hosts.places(nearest(), last.as_deref());
+        let last = last.and_then(|last| daemons.hosts.find(&last));
+        daemons.last = last.map(|host| host.server_id().clone());
         if places.is_empty() {
             say("There is no daemon to connect to.");
         }
         for (connection, password) in places {
-            if let Some(address) = address(&connection) {
-                let introduction = introduction(&**storage, password.as_ref());
-                let client = Client::start(address, introduction);
-                daemons.follow(client.clone(), connection, password, window, cx);
-                client.came_to_front();
-            }
+            daemons.reach_out(connection, password, window, cx);
         }
         daemons.tell_settings(cx);
         daemons
@@ -770,11 +788,25 @@ impl Daemons {
                 }
             }
         });
+        // How long the daemon takes to answer is told by no news.
+        let watched = client.clone();
+        let measure = cx.spawn(async move |daemons, cx| {
+            let mut known = watched.status().round_trip;
+            while let Some(status) = watched.until(|status| status.round_trip != known).await {
+                known = status.round_trip;
+                if daemons
+                    .update(cx, |daemons, cx| daemons.tell_settings(cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
         let link = Link {
             client,
             connection,
             password,
-            _listen: listen,
+            _listen: [listen, measure],
         };
         self.links.insert(id, link);
         id
@@ -785,6 +817,7 @@ impl Daemons {
             return;
         };
         let server = link.client.status().server;
+        let may_show = self.shown.is_none() && self.is_first(link);
         let version = server.and_then(|server| server.version.clone());
         say(&format!(
             "Daemon {}: {state:?}",
@@ -793,29 +826,178 @@ impl Daemons {
         match state {
             State::Connected => {
                 self.keep(id);
-                if self.shown.is_none() {
+                if may_show {
                     self.show(id, window, cx);
                 }
             }
             // It goes on trying, and leaves the welcome behind when it connects.
-            State::Disconnected { .. } => {
+            State::Disconnected { .. } if may_show => {
                 let _ = self.shell.update(cx, |shell, cx| shell.welcome(cx));
             }
-            State::Idle | State::Connecting { .. } | State::Closed => {}
+            State::Idle | State::Connecting { .. } | State::Disconnected { .. } | State::Closed => {
+            }
         }
         self.tell_settings(cx);
     }
 
     /// Tells the settings about the daemon that the screens show, or about the first known one.
-    fn tell_settings(&self, cx: &mut Context<Self>) {
-        let shown = self.shown.as_ref().and_then(|(id, _)| self.links.get(id));
-        let mut known = shown.into_iter().chain(self.links.values());
-        let host = known.find_map(|link| {
-            let label = self.hosts.label(&link.connection)?;
-            Some(host(label, &link.client))
+    fn tell_settings(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown.as_ref().map(|(id, _)| *id);
+        let mut reached = shown.into_iter().chain(self.links.keys().copied());
+        let found = reached.find_map(|id| {
+            let link = self.links.get(&id)?;
+            Some((id, link, self.hosts.at(&link.connection)?))
         });
-        self.settings
-            .update(cx, |settings, cx| settings.set_host(host, cx));
+        let host = found.map(|(_, link, known)| host(known, &link.client));
+        let known = self.hosts.all().iter();
+        let known = known.map(|host| {
+            let is_it = |link: &&Link| {
+                let at = self.hosts.at(&link.connection);
+                at.is_some_and(|at| at.server_id() == host.server_id())
+            };
+            known_host(host, self.links.values().find(is_it))
+        });
+        let known = known.collect();
+        let of = found.map(|(id, link, known)| {
+            let name = known.label().to_owned();
+            (id, link.client.clone(), known.server_id().clone(), name)
+        });
+        self.settings.update(cx, |settings, cx| {
+            settings.set_host(host, cx);
+            settings.set_known(known, cx);
+        });
+        let followed = self.projects.as_ref().map(|(id, _)| *id);
+        if followed != of.as_ref().map(|(id, ..)| *id) {
+            self.projects = of.map(|(id, client, server, name)| {
+                (id, self.follow_projects(client, server, name, cx))
+            });
+            if self.projects.is_none() {
+                self.settings
+                    .update(cx, |settings, cx| settings.set_project_store(None, cx));
+            }
+        }
+    }
+
+    /// Shows the projects of this daemon in the settings, as long as the task is kept.
+    fn follow_projects(
+        &self,
+        client: Client,
+        server: ServerId,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let mut directory = client.directory();
+        self.settings.update(cx, |settings, cx| {
+            settings.set_project_store(Some(Rc::new(Remote(client))), cx);
+        });
+        let settings = self.settings.downgrade();
+        cx.spawn(async move |_, cx| {
+            let mut next = Some(directory.shown());
+            while let Some(shown) = next {
+                let projects = projects(server.as_str(), &name, &shown);
+                let told = settings.update(cx, |settings, cx| settings.set_projects(projects, cx));
+                if told.is_err() {
+                    break;
+                }
+                next = directory.changed().await;
+            }
+        })
+    }
+
+    /// Whether this is what to show at the start.
+    fn is_first(&self, link: &Link) -> bool {
+        let Some(last) = &self.last else {
+            return true;
+        };
+        let host = self.hosts.at(&link.connection);
+        host.is_some_and(|host| host.server_id() == last)
+    }
+
+    /// Does what the pages of the hosts in the settings ask for.
+    fn change(&mut self, change: HostChange, window: &mut Window, cx: &mut Context<Self>) {
+        match change {
+            HostChange::Add => return self.ask_where(window, cx),
+            HostChange::Rename(id, name) => self
+                .hosts
+                .change(|hosts, now| hosts.rename(&id, &name, now)),
+            HostChange::Look(id, look) => self
+                .hosts
+                .change(|hosts, now| hosts.change_look(&id, look, now)),
+            HostChange::Remove(id) => {
+                let gone = self.links_to(&id, |_| true);
+                self.hosts.change(|hosts, _| hosts.remove(&id));
+                self.leave(&gone, window, cx);
+            }
+            HostChange::RemoveWay(id, connection) => {
+                let known = self.hosts.find(id.as_str());
+                let is_last = known.is_some_and(|host| host.connections().len() == 1);
+                let gone = self.links_to(&id, |way| is_last || *way == connection);
+                self.hosts
+                    .change(|hosts, now| hosts.remove_connection(&id, &connection, now));
+                self.leave(&gone, window, cx);
+            }
+        }
+        self.tell_settings(cx);
+    }
+
+    /// The links to a host, on some of its ways.
+    fn links_to(&self, host: &ServerId, is_meant: impl Fn(&Direct) -> bool) -> Vec<LinkId> {
+        let links = self.links.iter().filter(|(_, link)| {
+            let at = self.hosts.at(&link.connection);
+            at.is_some_and(|at| at.server_id() == host) && is_meant(&link.connection)
+        });
+        links.map(|(id, _)| *id).collect()
+    }
+
+    /// Ends these links. Another daemon is shown if it was the shown one.
+    fn leave(&mut self, gone: &[LinkId], window: &mut Window, cx: &mut Context<Self>) {
+        self.links.retain(|id, _| !gone.contains(id));
+        // A host can still have another way.
+        for host in self.hosts.all().to_vec() {
+            let is_reached = !self.links_to(host.server_id(), |_| true).is_empty();
+            if !is_reached {
+                self.reach_out(
+                    host.preferred().clone(),
+                    host.password().cloned(),
+                    window,
+                    cx,
+                );
+            }
+        }
+        if self
+            .shown
+            .as_ref()
+            .is_none_or(|(id, _)| self.links.contains_key(id))
+        {
+            return;
+        }
+        self.shown = None;
+        self.last = None;
+        let connected = self
+            .links
+            .iter()
+            .find(|(_, link)| link.client.status().state == State::Connected);
+        if let Some(id) = connected.map(|(id, _)| *id) {
+            self.show(id, window, cx);
+        } else {
+            let _ = self.shell.update(cx, |shell, cx| shell.forget(cx));
+        }
+    }
+
+    /// Connects, and goes on trying.
+    fn reach_out(
+        &mut self,
+        connection: Direct,
+        password: Option<Password>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) {
+        if let Some(address) = address(&connection) {
+            let introduction = introduction(&*self.storage, password.as_ref());
+            let client = Client::start(address, introduction);
+            self.follow(client.clone(), connection, password, window, cx);
+            client.came_to_front();
+        }
     }
 
     /// Keeps where the daemon is for the next start.
@@ -836,9 +1018,16 @@ impl Daemons {
         }
     }
 
-    /// Shows this one in place of any other. The others are not needed any more.
+    /// Shows this one in place of any other. The links to other known hosts stay.
     fn show(&mut self, id: LinkId, window: &mut Window, cx: &mut Context<Self>) {
-        self.links.retain(|other, _| *other == id);
+        let host_of = |link: &Link| {
+            let host = self.hosts.at(&link.connection)?;
+            Some(host.server_id().clone())
+        };
+        let own = self.links.get(&id).and_then(host_of);
+        self.links.retain(|other, link| {
+            *other == id || host_of(link).is_some_and(|host| Some(&host) != own.as_ref())
+        });
         let (Some(link), Some(shell)) = (self.links.get(&id), self.shell.upgrade()) else {
             return;
         };
@@ -927,18 +1116,83 @@ impl Daemons {
     }
 }
 
-fn host(label: &str, client: &Client) -> Host {
+const fn reach_of(state: &State) -> Reach {
+    match state {
+        State::Connected => Reach::Online,
+        State::Idle | State::Connecting { .. } => Reach::Connecting,
+        State::Disconnected { .. } | State::Closed => Reach::Offline,
+    }
+}
+
+/// The kind of machine that the daemon says it runs on.
+fn machine(status: &Status) -> Option<&str> {
+    let server = status.server.as_ref()?;
+    server.all.get("machineKind")?.as_str()
+}
+
+/// A host for the settings, with what is known of the daemon from its link.
+fn known_host(host: &paseo_hosts::Host, link: Option<&Link>) -> Known {
+    let status = link.map(|link| link.client.status());
+    let reach = status
+        .as_ref()
+        .map_or(Reach::Offline, |status| reach_of(&status.state));
+    let label = host.label();
+    let problem = status.as_ref().filter(|_| reach == Reach::Offline);
+    let problem = problem.and_then(|status| match (&status.rejection, &status.last_error) {
+        (Some(why), _) => {
+            let message = why.message.as_deref();
+            let refusal = Refusal::new(&why.reason, &why.accepts, message, label);
+            Some(Problem::Refused(refusal))
+        }
+        (None, Some(error)) if !error.trim().is_empty() => {
+            Some(Problem::Failed(error.trim().to_owned().into()))
+        }
+        (None, _) => None,
+    });
+    let ways = host.connections().iter().map(|connection| {
+        // The nearest daemon can have another name for the same place.
+        let used = link
+            .is_some_and(|link| link.connection == *connection || host.connections().len() == 1);
+        let trip = status.as_ref().and_then(|status| status.round_trip);
+        let speed = match (used, reach, trip) {
+            (false, _, _) => Speed::Unknown,
+            (true, Reach::Online, Some(trip)) => {
+                Speed::Microseconds(trip.as_micros().try_into().unwrap_or(u64::MAX))
+            }
+            (true, Reach::Online | Reach::Connecting, _) => Speed::Measuring,
+            // Paseo doesn't call it a timeout when the daemon refuses the app.
+            (true, Reach::Offline, _) if matches!(problem, Some(Problem::Refused(_))) => {
+                Speed::Unknown
+            }
+            (true, Reach::Offline, _) => Speed::TimedOut,
+        };
+        Way {
+            connection: connection.clone(),
+            speed,
+            is_active: used && reach == Reach::Online,
+        }
+    });
+    Known {
+        id: host.server_id().clone(),
+        label: label.to_owned().into(),
+        appearance: host.appearance().clone(),
+        detected: status.as_ref().and_then(machine).map(str::to_owned),
+        reach,
+        version: status
+            .as_ref()
+            .and_then(|status| status.server.as_ref()?.version.clone()),
+        ways: ways.collect(),
+        problem,
+    }
+}
+
+fn host(known: &paseo_hosts::Host, client: &Client) -> Host {
     let status = client.status();
     let server = status.server.as_ref();
-    let machine = server.and_then(|server| server.all.get("machineKind")?.as_str());
     Host {
-        label: label.to_owned().into(),
-        machine: machine.map(Machine::named).unwrap_or_default(),
-        reach: match status.state {
-            State::Connected => Reach::Online,
-            State::Idle | State::Connecting { .. } => Reach::Connecting,
-            State::Disconnected { .. } | State::Closed => Reach::Offline,
-        },
+        label: known.label().to_owned().into(),
+        machine: known.appearance().machine_or(machine(&status)),
+        reach: reach_of(&status.state),
         has_mcp_server: server.is_some_and(|server| server.can("mcpServer")),
     }
 }
