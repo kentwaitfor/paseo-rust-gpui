@@ -4,7 +4,9 @@ mod daemon;
 mod storage;
 
 use gpui::prelude::*;
-use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px, size};
+use gpui::{
+    App, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, point, px, size,
+};
 use paseo_ui::device::Device;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::{self, Shell};
@@ -116,6 +118,8 @@ fn window_options(cx: &App) -> WindowOptions {
             traffic_light_position: Some(point(px(16.), px(14.))),
         }),
         app_id: Some("paseo".into()),
+        // On Linux, where the app draws its own buttons.
+        window_decorations: Some(WindowDecorations::Client),
         ..Default::default()
     }
 }
