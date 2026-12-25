@@ -4,6 +4,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use gpui::{App, Task};
+use paseo_client::creation::NewAgent;
 use paseo_client::directory::{Choice, Notice};
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
@@ -67,6 +68,8 @@ pub trait Daemon {
     fn retry(&self, agent: &str);
     /// The user has seen that the agent is done or has failed.
     fn clear_attention(&self, agent: &str);
+    /// Starts an agent with its first prompt, and tells its ID.
+    fn start_agent(&self, new: NewAgent) -> Answer<String>;
     fn send(
         &self,
         agent: &str,

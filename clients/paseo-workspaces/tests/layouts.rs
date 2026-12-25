@@ -23,6 +23,8 @@ enum Step {
     Select(Target),
     Close(Target),
     Terminals(Vec<String>),
+    /// A draft became this agent.
+    Started(String, String),
 }
 
 #[derive(Deserialize)]
@@ -34,6 +36,7 @@ enum Step {
 enum Target {
     Agent { agent_id: String },
     Terminal { terminal_id: String },
+    Draft { draft_id: String },
 }
 
 #[derive(Deserialize)]
@@ -47,6 +50,7 @@ impl From<Target> for Subject {
         match target {
             Target::Agent { agent_id } => Self::Agent(agent_id),
             Target::Terminal { terminal_id } => Self::Terminal(terminal_id),
+            Target::Draft { draft_id } => Self::Draft(draft_id),
         }
     }
 }
@@ -63,6 +67,7 @@ fn run(step: Step, tabs: &mut Tabs) {
         Step::Go(target) => tabs.go_to(target.into()),
         Step::Select(target) => tabs.select(&target.into()),
         Step::Close(target) => tabs.close(&[target.into()]),
+        Step::Started(draft, agent) => tabs.started(&draft, &agent),
         Step::Terminals(ids) => {
             let terminal = |id: String| Terminal {
                 name: id.clone(),
@@ -84,6 +89,7 @@ fn name(subject: &Subject) -> String {
     match subject {
         Subject::Agent(id) => format!("agent_{id}"),
         Subject::Terminal(id) => format!("terminal_{id}"),
+        Subject::Draft(id) => id.clone(),
     }
 }
 

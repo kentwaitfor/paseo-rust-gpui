@@ -86,6 +86,8 @@ pub(crate) struct Drafted<'a> {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Controls {
+    /// Only a new agent can be without one, until the user picks a model.
+    pub has_provider: bool,
     /// The name of the model.
     pub model: String,
     /// All that it could have instead.
@@ -117,6 +119,7 @@ impl Controls {
             sign: ModeSign::of(listed.into_iter().flatten().find(|one| one.id == mode.id)),
         });
         Self {
+            has_provider: true,
             models: offer(providers, &agent.provider, chosen.model.as_deref()),
             model: name(providers, provider, &chosen),
             chosen,
@@ -133,6 +136,7 @@ impl Controls {
         let mode = staged.mode.as_deref();
         let options = staged.options();
         Self {
+            has_provider: true,
             models: Offer::all(providers, &staged.provider, chosen.model.as_deref()),
             model: name(providers, provider, &chosen),
             chosen,
@@ -148,6 +152,7 @@ impl Controls {
         let provider = find(draft.providers, draft.provider);
         let chosen = Chosen::exactly(provider, draft.model, draft.thinking);
         Self {
+            has_provider: !draft.provider.is_empty(),
             models: Offer::all(draft.providers, draft.provider, chosen.model.as_deref()),
             model: model_name(provider, chosen.model.as_deref(), draft.is_loading),
             chosen,

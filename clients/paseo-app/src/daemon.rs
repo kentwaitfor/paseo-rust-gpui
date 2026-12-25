@@ -9,6 +9,7 @@ use jiff::Zoned;
 use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::connection::State;
+use paseo_client::creation::NewAgent;
 use paseo_client::directory::{self, Choice, Notice};
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::hello::{ClientId, Introduction};
@@ -195,6 +196,11 @@ impl Daemon for Shared {
                 }
             })
             .detach();
+    }
+
+    fn start_agent(&self, new: NewAgent) -> Answer<String> {
+        let client = self.client.clone();
+        Box::pin(async move { client.start_agent(new).await.map(|agent| agent.id) })
     }
 
     fn send(

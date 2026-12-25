@@ -219,6 +219,7 @@ fn subject(tab: &Value) -> Option<Subject> {
     match target["kind"].as_str()? {
         "agent" => text_of(&target["agentId"]).map(Subject::Agent),
         "terminal" => text_of(&target["terminalId"]).map(Subject::Terminal),
+        "draft" => text_of(&target["draftId"]).map(Subject::Draft),
         _ => None,
     }
 }
@@ -227,6 +228,7 @@ fn target(subject: &Subject) -> Value {
     match subject {
         Subject::Agent(id) => json!({ "kind": "agent", "agentId": id }),
         Subject::Terminal(id) => json!({ "kind": "terminal", "terminalId": id }),
+        Subject::Draft(id) => json!({ "kind": "draft", "draftId": id }),
     }
 }
 
@@ -234,5 +236,6 @@ fn tab_id(subject: &Subject) -> String {
     match subject {
         Subject::Agent(id) => format!("agent_{id}"),
         Subject::Terminal(id) => format!("terminal_{id}"),
+        Subject::Draft(id) => id.clone(),
     }
 }

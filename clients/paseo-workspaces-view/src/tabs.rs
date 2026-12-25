@@ -48,6 +48,7 @@ const SPARE: f32 = 4.;
 const DELAY: Duration = Duration::from_millis(400);
 /// Of what a tab tells while a mouse rests on it.
 const DETAILS: Pixels = px(720.);
+const NEW_AGENT: Shortcut = Shortcut::same("A").shifted();
 const NEW_TERMINAL: Shortcut = Shortcut::control("⇧`", "Shift+`");
 
 /// What the user wants.
@@ -64,6 +65,7 @@ pub enum TabsEvent {
 /// What a new tab can be about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NewTab {
+    Agent,
     Terminal,
 }
 
@@ -88,11 +90,14 @@ impl TabsView {
     pub fn new(clock: impl Fn(&App) -> Zoned + 'static, cx: &mut Context<Self>) -> Self {
         let new_tab = cx.new(|cx| {
             let mut menu = Menu::new(names::NEW_TAB_MENU, Opens::Below, cx).least_width(px(200.));
+            let agent = Item::new(names::NEW_AGENT, "Agent", TabsEvent::New(NewTab::Agent))
+                .icon_of(Icon::SquarePen, icon::SM)
+                .shortcut(NEW_AGENT);
             let terminal = TabsEvent::New(NewTab::Terminal);
             let terminal = Item::new(names::NEW_TERMINAL, "Terminal", terminal)
                 .icon_of(Icon::SquareTerminal, icon::SM)
                 .shortcut(NEW_TERMINAL);
-            menu.show(vec![terminal.into()], cx);
+            menu.show(vec![agent.into(), terminal.into()], cx);
             menu
         });
         Self {
@@ -195,6 +200,7 @@ impl TabsView {
             item(name, label, Icon::Copy, event).hint(start).into()
         };
         let mut entries = match subject {
+            Subject::Draft(_) => vec![],
             Subject::Agent(id) => vec![copy("copy-agent-id", "Copy agent id", id)],
             Subject::Terminal(id) => {
                 let rename = TabsEvent::Rename(subject.clone());
@@ -204,8 +210,10 @@ impl TabsView {
                 ]
             }
         };
+        if !entries.is_empty() {
+            entries.push(Entry::Separator);
+        }
         entries.extend([
-            Entry::Separator,
             close(
                 "close-left",
                 "Close to the left",
@@ -447,6 +455,7 @@ fn title(tab: &Tab) -> &str {
     let unnamed = match tab.subject {
         Subject::Agent(_) => "Agent",
         Subject::Terminal(_) => "Terminal",
+        Subject::Draft(_) => "New Agent",
     };
     tab.title.as_deref().unwrap_or(unnamed)
 }
@@ -455,6 +464,7 @@ pub(crate) const fn icon_of(subject: &Subject) -> Icon {
     match subject {
         Subject::Agent(_) => Icon::Bot,
         Subject::Terminal(_) => Icon::Terminal,
+        Subject::Draft(_) => Icon::SquarePen,
     }
 }
 
@@ -531,7 +541,7 @@ fn draw_tab(
         .child(label);
     let details = match &tab.subject {
         Subject::Agent(id) => details_of_agent(id, tab, whole, now, window, theme),
-        Subject::Terminal(_) => div()
+        Subject::Terminal(_) | Subject::Draft(_) => div()
             .text_size(base)
             .line_height(line_height(base, window))
             .text_color(foreground)
