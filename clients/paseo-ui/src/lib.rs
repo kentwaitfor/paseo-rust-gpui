@@ -20,6 +20,7 @@ mod slide;
 mod startup;
 pub mod storage;
 mod swipe;
+pub mod text_field;
 pub mod theme;
 mod welcome;
 pub mod window_buttons;
