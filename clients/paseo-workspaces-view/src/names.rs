@@ -46,6 +46,12 @@ pub const TAB_BADGE: Name = Name::new("workspace-tab-badge");
 /// The buttons that float above the message box.
 pub const TRACK: Name = Name::new("composer-track-scroll");
 pub const STARTER: Name = Name::new("composer-parent-agent-pill");
+/// What the agent has set itself to do.
+pub const TASKS: Name = Name::new("agent-task-list-header");
+pub const TASKS_PANEL: Name = Name::new("agent-task-list-header-panel");
+pub const TASKS_PART: Name = Name::new("agent-task-list-header-segment-0");
+/// The original has no name for a line of it. This goes before its place.
+pub const TASK: &str = "agent-task";
 pub const SUBAGENTS: Name = Name::new("subagents-track-header");
 pub const SUBAGENTS_PANEL: Name = Name::new("subagents-track-header-panel");
 pub const ARCHIVE_FINISHED: Name = Name::new("subagents-track-archive-finished");
