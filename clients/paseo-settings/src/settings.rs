@@ -7,7 +7,9 @@ use crate::choice::{
     SyntaxTheme, ThemeChoice, TitleSource, Trailing, Width,
 };
 use crate::font::{FontFamily, FontSize, SizeOf};
+use crate::notifications::Notifications;
 use crate::number::whole;
+use crate::sidebar::SidebarFooter;
 
 /// Paseo's apps for phones and tablets start with larger fonts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +99,8 @@ pub struct Settings {
     pub has_vim_keys: bool,
     pub side_pane: SidePane,
     pub pull_request_place: PullRequestPlace,
+    pub sidebar_footer: SidebarFooter,
+    pub notifications: Notifications,
 }
 
 impl Settings {
@@ -127,6 +131,8 @@ impl Settings {
             has_vim_keys: false,
             side_pane: SidePane::default(),
             pull_request_place: PullRequestPlace::Explorer,
+            sidebar_footer: SidebarFooter::default(),
+            notifications: Notifications::default(),
         }
     }
 
@@ -200,6 +206,8 @@ impl Settings {
                     own.pull_request_place
                 },
             ),
+            sidebar_footer: SidebarFooter::read(get("sidebarFooterItems")),
+            notifications: Notifications::read(get("notifications")),
         };
         let had_most = kept.get("contentMaxWidth").is_some_and(Value::is_null)
             || pixels("contentMaxWidth").is_some();
@@ -237,6 +245,8 @@ impl Settings {
                 "subagents": side.subagents,
             },
             "pullRequestOpenLocation": self.pull_request_place.as_str(),
+            "sidebarFooterItems": self.sidebar_footer.to_value(),
+            "notifications": self.notifications.to_value(),
         });
         let Value::Object(own) = own else {
             unreachable!("it is written as an object above")

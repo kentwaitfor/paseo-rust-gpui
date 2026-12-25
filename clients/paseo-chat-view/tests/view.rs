@@ -11,6 +11,7 @@ use gpui::{
     Bounds, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     PlatformInput, Point, ScrollDelta, ScrollEvent, Size, point, px, size,
 };
+use paseo_attachments_view::names as attachments;
 use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, names};
 use paseo_client::Failure;
 use paseo_client::chat::{Row, ToolStatus};
@@ -18,7 +19,10 @@ use paseo_client::chats::Load;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
 use paseo_ui::theme::Preference;
-use sample::{at, call, change, feed, notes, prompt, read, reply, shell, thought, turns, working};
+use sample::{
+    album, at, attached, call, change, feed, file, notes, own_picture, prompt, read, reply, shell,
+    thought, turns, working,
+};
 use serde_json::json;
 
 const DESKTOP: Size<Pixels> = size(px(900.), px(700.));
@@ -43,12 +47,13 @@ impl Chat {
         let files = Rc::<RefCell<Vec<String>>>::default();
         let mut entity = None;
         let mut driver = Driver::open(size, Preference::Auto, |_, cx| {
-            let view = made(ChatView::new(feed, |_| at(100_000), cx));
+            let view = made(ChatView::new(feed, album(cx), |_| at(100_000), cx));
             let (asked, wanted) = (asked.clone(), files.clone());
             cx.subscribe_self(move |_, event, _| match event {
                 ChatEvent::LoadOlder => asked.set(asked.get() + 1),
                 ChatEvent::OpenFile(path) => wanted.borrow_mut().push(path.clone()),
                 ChatEvent::OpenPage(url) => wanted.borrow_mut().push(url.clone()),
+                ChatEvent::Enlarge(_) => wanted.borrow_mut().push("a picture".into()),
                 ChatEvent::Answer { .. } => {}
             })
             .detach();
@@ -624,4 +629,78 @@ fn who_reads_above_is_not_moved_by_a_growing_reply() {
         assert_eq!(chat.place(&question(6)), before);
     }
     assert!(chat.has(&names::TO_END));
+}
+
+#[test]
+fn attachments_stand_above_the_text_of_a_prompt() {
+    let rows = vec![
+        attached(1, 1, "Look at this", &[own_picture("shot")], &[]),
+        attached(2, 2, "", &[own_picture("other")], &[]),
+        prompt(3, 3, "Look at this"),
+    ];
+    let mut chat = Chat::open(DESKTOP, feed(rows));
+    let line = chat.place(&attachments::line("row-1"));
+    let first = chat.place(&names::prompt("row-1"));
+    let plain = chat.place(&names::prompt("row-3"));
+    assert_eq!(line.top() - first.top(), px(16.));
+    assert_eq!(line.size.height, px(28.));
+    assert_eq!(first.size.height - plain.size.height, px(28. + 8.));
+    let bare = chat.place(&names::prompt("row-2"));
+    assert_eq!(bare.size.height, px(16. + 28. + 16. + 8. + 24.));
+    assert!(chat.has(&names::prompt_time("row-2")));
+    assert!(!chat.has(&names::copy_prompt("row-2")));
+
+    chat.driver.click(&attachments::open("row-1", "image:shot"));
+    assert_eq!(*chat.files.borrow(), ["a picture"]);
+}
+
+#[test]
+fn attachments_without_room_are_in_a_list() {
+    let files = ["plan.md", "data.csv", "more.csv", "rules.txt"].map(file);
+    let row = attached(1, 1, "Read these", &[own_picture("shot")], &files);
+    let mut chat = Chat::open(PHONE, feed(vec![row]));
+    let summary = chat.driver.heard(&attachments::summary("row-1"));
+    let summary = summary.expect("they do not fit").label;
+    assert_eq!(
+        summary.as_deref(),
+        Some("5 attachments, 1 image, 1 MD, 2 CSV, 1 TXT")
+    );
+    chat.driver.click(&attachments::summary("row-1"));
+    chat.driver.wait(Duration::from_secs(1));
+    chat.driver
+        .click(&attachments::open_row("row-1", "image:shot"));
+    assert_eq!(*chat.files.borrow(), ["a picture"]);
+}
+
+#[test]
+fn attachments_count_for_a_long_prompt() {
+    // Ten lines have room without the attachments, and not with them.
+    let text = "One line\n".repeat(10);
+    let text = text.trim_end();
+    let rows = vec![
+        prompt(1, 1, text),
+        attached(2, 2, text, &[own_picture("shot")], &[]),
+    ];
+    let mut chat = Chat::open(DESKTOP, feed(rows));
+    let (plain, long) = (names::prompt("row-1"), names::prompt("row-2"));
+    assert!(!chat.has(&names::more("row-1")));
+    let before = chat.place(&long).size.height;
+    chat.driver.click(&names::more("row-2"));
+    chat.settle();
+    let after = chat.place(&long).size.height;
+    assert!(after > before);
+    // The button is there as well.
+    assert!(after > chat.place(&plain).size.height + px(36.));
+}
+
+#[test]
+fn a_picture_in_a_reply_comes_from_the_daemon() {
+    let text = "Look:\n\n![A drawing](/work/drawing.svg)";
+    let mut chat = Chat::open(DESKTOP, feed(vec![prompt(1, 1, "Draw"), reply(2, 1, text)]));
+    chat.settle();
+    let place = chat.place(&names::reply("row-2"));
+    // It is 40 by 20, and in the lower half.
+    chat.driver
+        .click_at(place.origin + point(px(10.), place.size.height - px(10.)));
+    assert_eq!(*chat.files.borrow(), ["a picture"]);
 }

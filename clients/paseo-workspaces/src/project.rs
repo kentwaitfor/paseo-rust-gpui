@@ -53,6 +53,42 @@ pub struct Host<'a> {
     pub archiving: &'a BTreeSet<String>,
 }
 
+/// A project as a daemon knows it, for its settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    pub key: ProjectKey,
+    /// What the daemon calls it.
+    pub id: String,
+    pub name: String,
+    /// The name that somebody gave it.
+    pub own_name: Option<String>,
+    /// The folder with its `paseo.json`.
+    pub root: String,
+}
+
+/// All projects of a daemon, in the order of their names.
+pub fn placed(host: &HostId, told: &Told<'_>) -> Vec<Placed> {
+    let mut keys = Keys::new(told.projects.iter().copied());
+    let keys = keys.of_host(host, told);
+    let placed = told.projects.iter().map(|project| {
+        let id = &*project.project_id;
+        let mut own = told.workspaces.iter();
+        let own = own.find(|workspace| workspace.project_id.as_deref() == Some(id));
+        let root = own.and_then(|workspace| workspace.project_root_path.clone());
+        let root = root.filter(|root| !root.is_empty());
+        Placed {
+            key: keys[id].clone(),
+            id: id.into(),
+            name: project.project_display_name.clone(),
+            own_name: project.project_custom_name.clone().flatten(),
+            root: root.unwrap_or_else(|| project.project_root_path.clone()),
+        }
+    });
+    let mut placed: Vec<_> = placed.collect();
+    placed.sort_by(|a, b| by_name(&a.name, &b.name).then_with(|| by_text(&a.key.0, &b.key.0)));
+    placed
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Project {
     pub(crate) key: ProjectKey,

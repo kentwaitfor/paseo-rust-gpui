@@ -5,6 +5,7 @@
 
 mod adding;
 mod archiving;
+mod attach;
 mod attention;
 mod boxes;
 mod closing;
@@ -23,9 +24,10 @@ mod workspaces;
 pub use adding::{Added, AddsProjects, Matches};
 pub use archiving::ArchivesWorkspaces;
 pub use daemon::{
-    Answer, Daemon, Delivery, FromTerminal, Hear, History, Switched, Told, Withdrawn,
+    Answer, Daemon, Delivery, FromTerminal, Hear, History, Switched, Told, Waited, Withdrawn,
 };
 pub use last::last_host;
+pub use paseo_attachments::There;
 pub use paseo_composer::{Available, Setup};
 pub use screens::Screens;
 pub use terminals::{CloseTab, NewTerminal, init};
