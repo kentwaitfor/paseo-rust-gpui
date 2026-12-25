@@ -13,6 +13,8 @@ mod files;
 mod last;
 pub mod names;
 mod screens;
+#[expect(dead_code, reason = "no tab opens it until tabs can be about a setup")]
+mod setups;
 mod terminal;
 mod terminals;
 mod waiting;
@@ -23,4 +25,5 @@ pub use last::last_host;
 pub use paseo_attachments::There;
 pub use paseo_composer::{Available, Setup};
 pub use screens::Screens;
+pub use setups::{FromSetup, PreparesWorktrees, SetupAbilities, Started};
 pub use terminals::{CloseTab, NewTerminal, init};

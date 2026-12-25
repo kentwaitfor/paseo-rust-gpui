@@ -50,6 +50,8 @@ use serde_json::{Value, json};
 mod adding;
 #[path = "screens/pictures.rs"]
 mod pictures;
+#[path = "screens/setups.rs"]
+mod setups;
 
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -63,6 +65,7 @@ struct Asked {
     folders: RefCell<Vec<Option<String>>>,
     lists: Heard<List>,
     terminals: Heard<FromTerminal>,
+    setups: Heard<paseo_screens::FromSetup>,
     is_broken: Cell<bool>,
     /// Its answers do not come.
     is_slow: Cell<bool>,

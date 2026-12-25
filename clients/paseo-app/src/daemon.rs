@@ -32,6 +32,7 @@ use paseo_protocol::{
     ClearAgentAttentionMessageAgentId, SessionInboundMessage, SessionOutboundMessage,
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
+use paseo_screens::SetupAbilities;
 use paseo_screens::{
     Answer, Available, Daemon, Delivery, FromTerminal, Hear, Screens, Setup, Switched, Told,
     Waited, Withdrawn,
@@ -503,6 +504,10 @@ fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
             clones: can("projectGithubClone"),
             searches_repositories: can("workspaceGithubRepositorySearch"),
             creates_folders: can("projectCreateDirectory"),
+        },
+        setups: SetupAbilities {
+            observes: can("workspaceSetupObservation"),
+            runs: can("workspaceSetupRun"),
         },
         directory,
     }

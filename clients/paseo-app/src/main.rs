@@ -7,6 +7,7 @@ mod host_lifecycle;
 mod hosts;
 mod project_config;
 mod settings;
+mod setups;
 mod storage;
 
 use gpui::prelude::*;
