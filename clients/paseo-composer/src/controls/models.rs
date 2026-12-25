@@ -60,14 +60,14 @@ fn find<'a>(models: &[&'a Model], id: Option<&str>) -> Option<&'a Model> {
 }
 
 /// The models that the user can choose.
-fn selectable(provider: &ProviderSnapshotEntry) -> Vec<&Model> {
+pub(crate) fn selectable(provider: &ProviderSnapshotEntry) -> Vec<&Model> {
     let models = provider.models.iter().flatten();
     models
         .filter(|model| model.is_selectable != Some(false))
         .collect()
 }
 
-fn usual<'a>(models: &[&'a Model]) -> Option<&'a Model> {
+pub(crate) fn usual<'a>(models: &[&'a Model]) -> Option<&'a Model> {
     let usual = models.iter().find(|model| model.is_default == Some(true));
     usual.or_else(|| models.first()).copied()
 }
