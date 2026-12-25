@@ -17,11 +17,9 @@ use uuid::Uuid;
 
 use crate::adapters::service_ports::{self, NoPort, Place};
 use crate::project_configs::ProjectConfigs;
-use crate::terminals::{Failed, Happened, Terminals, Wish};
+use crate::terminals::{FIRST_OUTPUT, Failed, Happened, Terminals, Wish};
 use crate::updates::{Update, Updates};
 
-/// How long a new shell has to show that it listens to what is typed.
-const FIRST_OUTPUT: Duration = Duration::from_millis(1500);
 /// How often somebody looks whether the services listen.
 const LOOK: Duration = Duration::from_secs(3);
 

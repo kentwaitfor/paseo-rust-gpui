@@ -1,7 +1,8 @@
 //! Paseo's own cases for the list of models.
 
 use paseo_composer::models::{
-    Active, Focus, Fold, Item, List, Models, Move, Offer, Outcome, Pane, Provider, Row, State,
+    Active, Focus, Fold, Item, List, Models, Move, Offer, Outcome, Pane, Provider, Row, Stack,
+    StackState, State,
 };
 
 fn provider(id: &str, label: &str, models: &[&str], older: &[&str]) -> Provider {
@@ -64,6 +65,7 @@ fn opencode() -> Provider {
 
 fn offer(providers: Vec<Provider>, provider: &str, model: &str) -> Offer {
     Offer {
+        can_switch: providers.len() > 1,
         providers,
         provider: provider.into(),
         model: model.into(),
@@ -311,4 +313,149 @@ fn left_and_right_are_for_the_caret_without_a_rail() {
     assert_eq!(state.press(&all, Move::Right), Outcome::NotHeard);
     let one = offer(vec![claude()], "claude", "");
     assert_eq!(State::new(&one).press(&one, Move::Left), Outcome::NotHeard);
+}
+
+fn stacked(state: &StackState) -> Stack {
+    state.stack(&all(), true)
+}
+
+fn keys(stack: &Stack) -> Vec<String> {
+    let key = |item: &Item| match item.key() {
+        Active::Model { provider, model } => format!("{provider}:{model}"),
+        Active::Fold(provider) => format!("fold:{provider}"),
+    };
+    stack.items().iter().map(key).collect()
+}
+
+fn models_of(stack: &Stack) -> Vec<String> {
+    let own = |key: String| key.split_once(':').map(|(_, model)| model.to_owned());
+    keys(stack).into_iter().filter_map(own).collect()
+}
+
+fn open_one(stack: &Stack) -> Option<&str> {
+    stack.open.map(|open| &*stack.providers[open].id)
+}
+
+#[test]
+fn a_stack_opens_at_the_chosen_provider() {
+    let stack = stacked(&StackState::new(&all()));
+    let ids: Vec<_> = stack.providers.iter().map(|one| &*one.id).collect();
+    assert_eq!(ids, ["claude", "codex", "opencode", "pi", "copilot"]);
+    assert_eq!((stack.open, stack.is_alone()), (Some(0), false));
+    let first = [
+        "claude:opus-5.5",
+        "claude:fable-5.2",
+        "claude:sonnet-5.5",
+        "claude:haiku-5.5",
+        "fold:claude",
+    ];
+    assert_eq!(keys(&stack), first);
+    assert_eq!((stack.chosen, stack.active), (Some(0), None));
+    let none = offer(vec![copilot(), opencode(), codex()], "", "");
+    let stack = StackState::new(&none).stack(&none, true);
+    assert_eq!(open_one(&stack), Some("codex"));
+}
+
+#[test]
+fn one_provider_of_a_stack_is_open_at_most() {
+    let mut state = StackState::new(&all());
+    state.toggle("pi");
+    let stack = stacked(&state);
+    assert_eq!(open_one(&stack), Some("pi"));
+    let first = ["pi:anthropic/opus", "pi:openai/gpt-5", "fold:pi"];
+    assert_eq!(
+        (keys(&stack), stack.chosen),
+        (first.map(String::from).into(), None)
+    );
+    state.toggle("pi");
+    let stack = stacked(&state);
+    assert_eq!((stack.open, &stack.pane), (None, &None));
+    // A search comes back to where it was.
+    state.search("opus");
+    assert!(stacked(&state).is_search());
+    state.search("");
+    assert_eq!(stacked(&state), stack);
+}
+
+#[test]
+fn a_stack_shows_why_a_provider_has_no_models() {
+    let mut state = StackState::new(&all());
+    state.toggle("opencode");
+    let loading = Pane::Loading("OpenCode".into());
+    assert_eq!(stacked(&state).pane, Some(loading));
+    state.toggle("copilot");
+    let pane = stacked(&state).pane;
+    assert!(matches!(pane, Some(Pane::Failed { why, .. }) if why == "Not signed in"));
+    let none = Offer::default();
+    let mut state = StackState::new(&none);
+    state.search("opus");
+    let stack = state.stack(&none, true);
+    assert_eq!((stack.providers.len(), stack.pane), (0, None));
+}
+
+#[test]
+fn a_fold_of_a_stack_opens() {
+    let mut state = StackState::new(&all());
+    state.toggle_fold("claude", false);
+    let shown = keys(&stacked(&state));
+    assert_eq!((shown.len(), &*shown[5]), (20, "claude:claude-older-1"));
+    let folded = offer(vec![claude(), pi()], "claude", "claude-older-3");
+    let stack = StackState::new(&folded).stack(&folded, true);
+    let chosen = &keys(&stack)[stack.chosen.expect("it is there")];
+    assert_eq!(chosen, "claude:claude-older-3");
+}
+
+#[test]
+fn a_provider_that_is_alone_stays_open() {
+    let one = offer(vec![codex()], "codex", "gpt-5.4");
+    let mut state = StackState::new(&one);
+    let stack = state.stack(&one, true);
+    assert!(stack.is_alone());
+    assert_eq!(keys(&stack), ["codex:gpt-5.4", "codex:gpt-5.4-mini"]);
+    state.toggle("codex");
+    assert_eq!(state.stack(&one, true), stack);
+}
+
+#[test]
+fn a_stack_searches_everywhere() {
+    let mut state = StackState::new(&all());
+    state.search("older-12");
+    let stack = stacked(&state);
+    let Some(Pane::Found(found)) = &stack.pane else {
+        panic!("{stack:?}");
+    };
+    let fold = Some(Fold::Older);
+    assert!(matches!(&found[..], [Item::Model { fold: is, .. }] if *is == fold));
+    state.search(" zzz ");
+    let nothing = Pane::NothingFound("zzz".into());
+    assert_eq!(stacked(&state).pane, Some(nothing));
+}
+
+#[test]
+fn the_keys_go_through_a_stack() {
+    let (all, mut state) = (all(), StackState::new(&all()));
+    // Nothing is taken before the user went somewhere.
+    assert_eq!(state.press(&all, true, Move::Return), Outcome::NotHeard);
+    let goes = |state: &mut StackState, key| {
+        assert_eq!(state.press(&all, true, key), Outcome::Moved);
+        let stack = stacked(state);
+        keys(&stack)[stack.active.expect("something is active")].clone()
+    };
+    assert_eq!(goes(&mut state, Move::Down), "claude:fable-5.2");
+    assert_eq!(goes(&mut state, Move::Up), "claude:opus-5.5");
+    assert_eq!(goes(&mut state, Move::Up), "fold:claude");
+    assert_eq!(goes(&mut state, Move::Return), "fold:claude");
+    assert_eq!(keys(&stacked(&state)).len(), 20);
+    state.toggle("codex");
+    assert_eq!(stacked(&state).active, None);
+    assert_eq!(goes(&mut state, Move::Up), "codex:gpt-5.4-mini");
+    state.search("5.5");
+    assert_eq!(stacked(&state).active, Some(0));
+    // A phone shows nothing as active, but its Return takes the first too.
+    assert_eq!(state.stack(&all, false).active, None);
+    let first = Outcome::Chosen {
+        provider: "claude".into(),
+        model: models_of(&stacked(&state))[0].clone(),
+    };
+    assert_eq!(state.press(&all, false, Move::Return), first);
 }

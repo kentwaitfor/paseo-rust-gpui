@@ -363,6 +363,7 @@ fn model(id: &str, is_older: bool) -> Model {
 
 fn offer(models: Models) -> Offer {
     Offer {
+        can_switch: false,
         providers: vec![Provider {
             id: "somebody".into(),
             label: "Somebody".into(),
@@ -384,6 +385,7 @@ fn controls() -> Controls {
         label: id.into(),
         description: None,
         sign: ModeSign::Check,
+        is_unattended: false,
     };
     Controls {
         model: "somebody/Fast".into(),

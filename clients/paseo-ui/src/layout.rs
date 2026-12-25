@@ -14,8 +14,8 @@ const MIN_EXPLORER_WIDTH: f32 = 240.;
 const MIN_BESIDE_SIDEBAR: f32 = 400.;
 /// What the explorer leaves for the workspace.
 const MIN_WORKSPACE_WIDTH: f32 = 360.;
-/// A narrower main area gets the header of a phone.
-const COMPACT_CONTENT_WIDTH: f32 = 500.;
+/// A narrower main area gets the header of a phone, and its message box the controls of one.
+pub const COMPACT_CONTENT_WIDTH: f32 = 500.;
 const HEADER_TOP_PADDING: f32 = 8.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -79,6 +79,16 @@ impl Viewport {
     /// Without the parts at the sides that the system covers.
     pub fn usable_width(&self) -> f32 {
         (self.width - self.safe_area.left - self.safe_area.right).max(0.)
+    }
+
+    /// Where a header of its usual height ends.
+    pub(crate) fn below_header(&self) -> f32 {
+        let header = if self.is_compact() {
+            HEADER_TOP_PADDING + compact_header(self.font_scale)
+        } else {
+            Sizing::Pointer.bar()
+        };
+        self.safe_area.top + header
     }
 
     /// How much of the top is covered at its two ends.

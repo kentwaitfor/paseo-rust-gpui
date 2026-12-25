@@ -43,7 +43,7 @@ that Paseo runs with both versions count with OpenCode 2.
 
 | From | To Phase 2 | To Phase 3 | To Phase 7 |
 | --- | --- | --- | --- |
-| Phase 1 | 12 | 39 | 15 |
+| Phase 1 | 5 | 28 | 15 |
 | Phase 2 | | 10 | 12 |
 
 Browser tests that need nothing special from the daemon are in Phase 3, because that is when it first
