@@ -170,6 +170,11 @@ impl Catalog {
         }
     }
 
+    /// In the order of the daemon, also while it is away.
+    pub fn all(&self) -> &[Label] {
+        &self.all
+    }
+
     pub(crate) fn has(&self, label: &LabelKey) -> bool {
         self.all.iter().any(|own| own.name.key() == *label)
     }

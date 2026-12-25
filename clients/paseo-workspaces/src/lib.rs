@@ -16,6 +16,7 @@ pub mod importing;
 mod key;
 mod labels;
 mod list;
+mod managing;
 mod project;
 mod removing;
 mod renaming;
@@ -42,6 +43,7 @@ pub use labels::{
 pub use list::{
     Body, Choices, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list,
 };
+pub use managing::{Draft, End, LabelChange, Managing, question_before_deleting};
 pub use project::{Host, Told};
 pub use removing::{Impact, Loss, REMOVE_TITLE, active_workspaces, question_before_removing};
 pub use renaming::{Renaming, Written};
