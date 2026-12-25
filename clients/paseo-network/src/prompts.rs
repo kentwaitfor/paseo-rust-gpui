@@ -8,7 +8,8 @@ use paseo_client::synced::{AgentQueue, Shown, Status};
 use paseo_client::upload::File;
 use paseo_client::{Ask, Failure};
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentProviderSwitchRequest,
+    ActiveTurnBehavior, AgentPermissionResponse, AgentPermissionResponseMessage,
+    AgentPermissionResponseMessageType, AgentProviderSwitchRequest,
     AgentProviderSwitchResponseMessagePayloadDeliveryStatus, AgentQueueMissReason,
     AgentQueuePromoteRequestMessage, AgentQueuePromoteRequestMessageType,
     AgentQueueWithdrawRequestMessage, AgentQueueWithdrawRequestMessageType, AgentSnapshotPayload,
@@ -185,24 +186,46 @@ impl Client {
         }
     }
 
+    /// Answers what an agent asked the user. The agent's next update no longer has the question.
+    pub async fn answer_request(
+        &self,
+        agent: &str,
+        request: &str,
+        response: AgentPermissionResponse,
+    ) -> Result<(), Failure> {
+        self.ask(AgentPermissionResponseMessage {
+            r#type: AgentPermissionResponseMessageType::AgentPermissionResponse,
+            agent_id: agent.into(),
+            request_id: request.into(),
+            response,
+        })
+        .await
+        .map(drop)
+    }
+
     /// The prompts that wait for an agent, for as long as somebody has this.
     pub fn queue(&self, agent: &str) -> Queue {
         let (busy, _) = watch::channel(BTreeSet::new());
+        let list = self.sync(AgentQueue {
+            agent: agent.into(),
+        });
         Queue {
             agent: agent.into(),
-            list: self.sync(AgentQueue {
-                agent: agent.into(),
-            }),
+            changes: list.changes(),
+            list: Arc::new(list),
             client: self.clone(),
             busy: Arc::new(busy),
         }
     }
 }
 
-/// The prompts that wait for an agent.
+/// The prompts that wait for an agent. A clone is the same queue, so that one can wait for changes
+/// while something is done with the other.
+#[derive(Clone)]
 pub struct Queue {
     agent: String,
-    list: Synced<AgentQueue>,
+    list: Arc<Synced<AgentQueue>>,
+    changes: watch::Receiver<Shown<AgentQueue>>,
     client: Client,
     /// The prompts that something is done with right now.
     busy: Arc<watch::Sender<BTreeSet<String>>>,
@@ -237,7 +260,7 @@ impl Queue {
     pub async fn changed(&mut self) -> Option<Shown<AgentQueue>> {
         let mut busy = self.busy.subscribe();
         tokio::select! {
-            changed = self.list.changed() => { changed?; }
+            changed = self.changes.changed() => { changed.ok()?; }
             // It has a sender for as long as this lives.
             _ = busy.changed() => {}
         }

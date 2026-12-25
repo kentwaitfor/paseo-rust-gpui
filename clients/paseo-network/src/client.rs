@@ -529,6 +529,11 @@ impl<R: Resource> Synced<R> {
         self.shown.borrow().clone()
     }
 
+    /// Has what is to see, for those who can't wait with [`Synced::changed`].
+    pub(crate) fn changes(&self) -> watch::Receiver<Shown<R>> {
+        self.shown.clone()
+    }
+
     /// Waits until there is something else to see. `None` if the client is closed.
     pub async fn changed(&mut self) -> Option<Shown<R>> {
         self.shown.changed().await.ok()?;
