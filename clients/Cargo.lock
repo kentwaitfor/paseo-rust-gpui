@@ -4235,6 +4235,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-notifications"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-client",
+ "paseo-protocol",
+ "paseo-settings",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-profiles-view"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4354,6 +4365,24 @@ name = "paseo-shortcuts"
 version = "0.22.4-alpha.1"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "paseo-system-notifications"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "block2 0.6.2",
+ "js-sys",
+ "notify-rust",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications",
+ "paseo-notifications",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "zbus 6.8.0",
 ]
 
 [[package]]
