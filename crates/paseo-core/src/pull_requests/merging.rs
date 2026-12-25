@@ -261,6 +261,7 @@ mod tests {
             is_draft: false,
             base: "main".into(),
             head: "work".into(),
+            commit: None,
             repository: None,
             mergeable: Mergeable::Yes,
             checks: vec![],
