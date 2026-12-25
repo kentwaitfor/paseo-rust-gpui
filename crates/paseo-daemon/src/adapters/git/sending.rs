@@ -63,12 +63,16 @@ pub struct Sent {
 }
 
 /// Sends the current branch to `origin`, whatever else is set up for it. Without `base`, the branch that Paseo wrote
-/// down for this worktree shall get its commits, or else the main branch.
-pub async fn send_for_request(folder: &str, base: Option<&str>) -> Result<Sent, NotDone> {
+/// down for this worktree shall get its commits, or else the main branch. `all` has the worktrees that Paseo made.
+pub async fn send_for_request(
+    folder: &str,
+    base: Option<&str>,
+    all: &Path,
+) -> Result<Sent, NotDone> {
     need_repository(folder).await?;
     let own = git(folder, &["rev-parse", "--absolute-git-dir"]).await;
     let branch = branch(folder, &own.unwrap_or_default()).await;
-    let refs = refs_of_checkout(folder).await?;
+    let refs = refs_of_checkout(folder, all).await?;
     let main = || refs.base(None).map(|base| base.branch);
     let base = refs.asked(base).map_err(Unread::from)?;
     let base = base.map(str::to_owned).or_else(main);
