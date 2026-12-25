@@ -12,4 +12,5 @@ mod screens;
 mod waiting;
 
 pub use daemon::{Answer, Daemon, Told, Withdrawn};
+pub use last::last_host;
 pub use screens::Screens;
