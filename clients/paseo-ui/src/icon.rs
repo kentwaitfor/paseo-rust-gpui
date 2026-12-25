@@ -9,9 +9,11 @@ use crate::layout::Sizing;
 pub enum Icon {
     Archive,
     ArchiveRestore,
+    ArrowDown,
     ArrowLeftToLine,
     ArrowRightLeft,
     ArrowRightToLine,
+    ArrowUp,
     Bot,
     Brain,
     CalendarClock,
@@ -81,9 +83,11 @@ impl Icon {
         match self {
             Self::Archive => include_str!("../assets/icons/archive.svg"),
             Self::ArchiveRestore => include_str!("../assets/icons/archive-restore.svg"),
+            Self::ArrowDown => include_str!("../assets/icons/arrow-down.svg"),
             Self::ArrowRightLeft => include_str!("../assets/icons/arrow-right-left.svg"),
             Self::ArrowLeftToLine => include_str!("../assets/icons/arrow-left-to-line.svg"),
             Self::ArrowRightToLine => include_str!("../assets/icons/arrow-right-to-line.svg"),
+            Self::ArrowUp => include_str!("../assets/icons/arrow-up.svg"),
             Self::Bot => include_str!("../assets/icons/bot.svg"),
             Self::Brain => include_str!("../assets/icons/brain.svg"),
             Self::CalendarClock => include_str!("../assets/icons/calendar-clock.svg"),

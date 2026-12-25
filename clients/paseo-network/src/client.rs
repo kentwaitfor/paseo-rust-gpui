@@ -426,7 +426,7 @@ pub struct Reply<A> {
 }
 
 impl<A: Ask> Reply<A> {
-    fn new(message: Arc<SessionOutboundMessage>) -> Self {
+    pub(crate) fn new(message: Arc<SessionOutboundMessage>) -> Self {
         debug_assert!(A::answer(&message).is_some());
         Self {
             message,
