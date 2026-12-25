@@ -286,6 +286,14 @@ impl Handle for Holding {
         self.handle.stop_work(id)
     }
 
+    fn can_stop(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        self.handle.can_stop()
+    }
+
+    fn stays_after_end(&self) -> bool {
+        self.handle.stays_after_end()
+    }
+
     fn is_over(&self) -> bool {
         self.handle.is_over()
     }

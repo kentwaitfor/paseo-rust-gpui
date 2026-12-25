@@ -161,6 +161,31 @@ async fn an_agent_answers_and_keeps_its_conversation() {
 }
 
 #[tokio::test]
+async fn a_program_stays_while_a_turn_asks_or_a_command_runs() {
+    let script = r#"
+case $method in
+  session/prompt)
+    say "\"id\":\"t\",\"method\":\"terminal/create\",\"params\":{$session,\"command\":\"sleep\",\"args\":[\"60\"]}"
+    ask r c; prompt=$id; method=reply ;;
+  reply) case $line in *'"optionId"'*) id=$prompt; answer '{"stopReason":"end_turn"}' ;; esac ;;
+esac"#;
+    let mut opened = open(script, Config::default()).await;
+    let handle = opened.handle;
+    assert_eq!(handle.can_stop().await, Ok(true));
+    handle.prompt("1", &"go".into()).await.unwrap();
+    let request = loop {
+        if let What::Asked(request) = next(&mut opened.events).await.what {
+            break request.id;
+        }
+    };
+    assert_eq!(handle.can_stop().await, Ok(false));
+    handle.answer(&request, &yes()).await.unwrap();
+    assert_eq!(turn(&mut opened.events).await.1, completed());
+    // The command goes on after the turn.
+    assert_eq!(handle.can_stop().await, Ok(false));
+}
+
+#[tokio::test]
 async fn a_program_that_cannot_start_says_why() {
     let script = "echo 'launcher failed: no key' >&2; exit 1";
     let want = "ACP agent process exited before initialization completed (exit code 1)\n\

@@ -205,6 +205,12 @@ impl Runner {
         Ok(json!({}))
     }
 
+    /// Whether a command runs.
+    pub fn is_busy(&self) -> bool {
+        let all = lock(&self.all);
+        all.values().any(|running| running.end.borrow().is_none())
+    }
+
     pub async fn stop_all(&self) {
         let all: Vec<_> = lock(&self.all)
             .drain()

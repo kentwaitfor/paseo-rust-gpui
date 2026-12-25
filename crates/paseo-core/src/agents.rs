@@ -8,6 +8,7 @@ pub mod creating;
 mod family;
 pub mod following;
 mod helpers;
+pub mod idling;
 pub mod letters;
 pub mod mailbox;
 mod names;
