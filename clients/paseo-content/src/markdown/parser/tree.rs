@@ -199,6 +199,20 @@ impl Node {
         )
     }
 
+    /// One of the leaves in and below this node.
+    pub fn leaf(&self, number: usize) -> Option<&Self> {
+        fn find<'n>(node: &'n Node, left: &mut usize) -> Option<&'n Node> {
+            if node.is_leaf() {
+                if *left == 0 {
+                    return Some(node);
+                }
+                *left -= 1;
+            }
+            node.children.iter().find_map(|child| find(child, left))
+        }
+        find(self, &mut { number })
+    }
+
     fn is_separator(&self) -> bool {
         match &self.kind {
             Kind::HardBreak | Kind::SoftBreak => true,
