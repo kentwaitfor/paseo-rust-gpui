@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Bounds, Entity, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point,
-    ScrollDelta, ScrollEvent, Size, point, px, size,
+    Bounds, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, Size, point, px, size,
 };
 use paseo_attachments_view::names as attachments;
 use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, TurnEnd, names};
@@ -421,6 +421,81 @@ fn copying_puts_the_text_on_the_clipboard() {
         copied.and_then(|item| item.text()).as_deref(),
         Some("Question 1")
     );
+}
+
+/// Selects with the mouse, and copies that.
+fn select(chat: &mut Chat, from: Point<Pixels>, to: Point<Pixels>, click_count: usize) -> String {
+    let button = MouseButton::Left;
+    let events = [
+        PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position: from,
+            click_count,
+            ..MouseDownEvent::default()
+        }),
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: to,
+            pressed_button: Some(button),
+            ..MouseMoveEvent::default()
+        }),
+        PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position: to,
+            click_count,
+            ..MouseUpEvent::default()
+        }),
+    ];
+    for event in events {
+        chat.driver.update(|window, cx| {
+            window.dispatch_event(event, cx);
+        });
+    }
+    chat.driver.press(if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    });
+    let copied = chat.driver.update(|_, cx| cx.read_from_clipboard());
+    copied.and_then(|item| item.text()).unwrap_or_default()
+}
+
+#[test]
+fn a_selection_goes_from_a_prompt_into_a_reply() {
+    let rows = [
+        prompt(2, 1, "One  two\n\n  three"),
+        reply(3, 1, "Some *slanted* text"),
+        prompt(4, 2, "More"),
+    ];
+    let mut chat = Chat::open(DESKTOP, feed(rows.into()));
+    // The bubble has 16 around its text, and a line takes 21.
+    let first = chat.place(&question(1));
+    let line = |row: Bounds<Pixels>, at: f32| point(row.left(), row.top() + px(16. + 21. * at));
+    let (start, last) = (line(first, 0.5), line(first, 2.5));
+    assert_eq!(select(&mut chat, start, start, 3), "One  two\n");
+    assert_eq!(select(&mut chat, last, last, 3), "  three");
+    let answer = chat.place(&answer(1));
+    let end = point(answer.right(), answer.center().y);
+    assert_eq!(
+        select(&mut chat, start, end, 1),
+        "One  two\n\n  three\nSome slanted text"
+    );
+    assert_eq!(select(&mut chat, end, end, 3), "Some _slanted_ text");
+    let more = line(chat.place(&question(2)), 0.5);
+    let after = point(answer.right(), more.y);
+    assert_eq!(
+        select(&mut chat, end, after, 3),
+        "Some slanted text\n\nMore"
+    );
+}
+
+#[test]
+fn what_an_agent_thought_can_be_copied() {
+    let mut chat = Chat::open(DESKTOP, running([thought(19, 9, "Let me think.")]));
+    let own = row_name(names::call, 19);
+    chat.driver.click(&names::toggle(&own));
+    chat.settle();
+    let place = chat.place(&names::details(&own)).center();
+    assert_eq!(select(&mut chat, place, place, 3), "Let me think.");
 }
 
 #[test]
