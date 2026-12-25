@@ -19,7 +19,7 @@ macro_rules! words {
 }
 pub(crate) use words;
 
-use crate::{Style, Styles};
+use crate::Style;
 
 /// What these languages call the parts of code. The original also has names for errors and a few other parts, but
 /// gives them no color.
@@ -50,7 +50,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn style(self) -> Style {
+    pub fn style(self) -> Style {
         match self {
             Kind::Atom | Kind::Keyword => Style::Keyword,
             Kind::Attribute => Style::Attribute,
@@ -80,8 +80,8 @@ pub trait Mode: Default {
     fn blank_line(&mut self) {}
 }
 
-/// Parts of the code with their styles, in order.
-pub type Tokens = Vec<(std::ops::Range<usize>, Styles)>;
+/// Parts of the code and what they are, in order.
+pub type Tokens = Vec<(std::ops::Range<usize>, Kind)>;
 
 /// How much is read at once.
 const CHUNK: usize = 512;
@@ -144,9 +144,9 @@ impl<M: Mode> Reader<M> {
                 kind = self.mode.token(&mut line);
                 tries += 1;
             }
-            if let Some(style) = kind.map(Kind::style) {
+            if let Some(kind) = kind {
                 let range = self.pos + line.start..self.pos + line.pos;
-                self.tokens.push((range, style.into()));
+                self.tokens.push((range, kind));
             }
             if line.start > MAX_LINE {
                 break;

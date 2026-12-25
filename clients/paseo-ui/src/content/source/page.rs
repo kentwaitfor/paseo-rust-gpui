@@ -7,11 +7,12 @@ use gpui::{
     AnyElement, App, Bounds, ContentMask, CursorStyle, Element, ElementId, ElementInputHandler,
     Entity, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent,
-    Style as LayoutStyle, Window, div, fill, point, px, relative,
+    Style as LayoutStyle, Window, div, fill, point, px, relative, rgba,
 };
 use paseo_content::diff::Stretch;
 use paseo_content::source::Spot;
 use paseo_content::source::search::Query;
+use paseo_highlight::Brackets;
 
 use super::super::code::Pieces;
 use super::super::face::Fonts;
@@ -26,6 +27,10 @@ const AFTER_NUMBER: f32 = 3.;
 const AFTER_NUMBER_ON_PHONE: f32 = 12.;
 /// How wide the caret is.
 const CARET: f32 = 1.2;
+
+/// Behind brackets that belong together, and behind others.
+const PAIR: u32 = 0x328c_8252;
+const NO_PAIR: u32 = 0xbb55_5544;
 
 /// The rows that are selected. The editor of the original draws the first one from the top of its
 /// letters on, and the last one to the bottom of them.
@@ -138,9 +143,10 @@ impl Element for Page {
     ) -> Self::PrepaintState {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         self.with_fonts(window, |fonts, _| {
-            self.source.update(cx, |source, _| {
+            self.source.update(cx, |source, cx| {
                 source.origin = bounds.origin;
                 source.settle(bounds.size, &self.style, fonts);
+                source.mark_brackets(cx);
             });
         });
         let mut bar = self.scrollbar(cx);
@@ -243,6 +249,7 @@ struct Painter<'a> {
     selected: Option<Range<usize>>,
     /// What is marked, because the person looks for it.
     marked: Option<&'a Query>,
+    brackets: Option<&'a Brackets>,
     composing: Option<Range<usize>>,
     /// Where the caret is, while it can be seen.
     caret: Option<Spot>,
@@ -275,6 +282,7 @@ impl<'a> Painter<'a> {
             colors: &source.colors,
             selected: Some(source.buffer.selection().range()).filter(|range| !range.is_empty()),
             marked: source.finding.marked(),
+            brackets: source.coding.marked(),
             composing: source.buffer.composing(),
             caret: (source.blink.is_some() && source.is_caret_lit).then(|| source.spot()),
             cursor,
@@ -299,6 +307,7 @@ impl<'a> Painter<'a> {
             window.paint_layer(|window| {
                 self.marks(lines.clone(), window);
                 self.matches(lines.clone(), window);
+                self.brackets(lines.clone(), window);
             });
             window.paint_layer(|window| {
                 for line in lines.clone() {
@@ -412,19 +421,43 @@ impl<'a> Painter<'a> {
         let document = &self.laid.document;
         let text = document.text();
         let shown = text.range(lines.start).start..text.range(lines.end - 1).end;
-        let (above, high) = self.letters();
         for found in query.matches(text, shown) {
             let is_chosen = self.selected.as_ref() == Some(&found.range);
-            let line = text.line_at(found.range.start);
-            for mark in document.marks(&found.range, line..line + 1) {
-                let from = self.left() + mark.from as f32;
-                let to = mark.to.map_or(from, |to| self.left() + to as f32);
-                let top = self.y(mark.y) + above;
-                let area = [from, top, to - from];
-                self.fill(area, top + high, self.style.selected.ground, window);
-                if is_chosen {
-                    self.frame(area, top + high, window);
-                }
+            self.mark(&found.range, self.style.selected.ground, is_chosen, window);
+        }
+    }
+
+    fn brackets(&self, lines: Range<usize>, window: &mut Window) {
+        let Some(Brackets {
+            near,
+            other,
+            is_pair,
+        }) = self.brackets
+        else {
+            return;
+        };
+        let color = rgba(if *is_pair { PAIR } else { NO_PAIR });
+        for range in std::iter::once(near).chain(other) {
+            if lines.contains(&self.laid.document.text().line_at(range.start)) {
+                self.mark(range, color.into(), false, window);
+            }
+        }
+    }
+
+    /// Fills what is behind the letters of a part.
+    fn mark(&self, range: &Range<usize>, color: Hsla, is_framed: bool, window: &mut Window) {
+        let document = &self.laid.document;
+        let text = document.text();
+        let (above, high) = self.letters();
+        let lines = text.line_at(range.start)..text.line_at(range.end) + 1;
+        for mark in document.marks(range, lines) {
+            let from = self.left() + mark.from as f32;
+            let to = mark.to.map_or(from, |to| self.left() + to as f32);
+            let top = self.y(mark.y) + above;
+            let area = [from, top, to - from];
+            self.fill(area, top + high, color, window);
+            if is_framed {
+                self.frame(area, top + high, window);
             }
         }
     }

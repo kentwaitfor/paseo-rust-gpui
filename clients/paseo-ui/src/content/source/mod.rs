@@ -1,5 +1,6 @@
 //! The view of the text of a whole file, which can also be the editor.
 
+mod coding;
 mod colors;
 mod editing;
 mod finding;
@@ -20,6 +21,7 @@ use gpui::{
 use paseo_content::source::buffer::{Buffer, Selection};
 use paseo_content::source::commands::Direction;
 use paseo_content::source::{Document, Hit, Setting, Spaces, Spot, Text, Wrap};
+use paseo_highlight::Syntax;
 
 use super::code::{self, Pieces};
 use super::face::{Face, Fonts};
@@ -29,6 +31,7 @@ use crate::names::{Name, Named};
 use crate::scrollbar::Bar;
 use crate::shell::{FocusNext, FocusPrevious};
 use crate::theme::ActiveTheme;
+use coding::Coding;
 use editing::MARGIN;
 use finding::Finding;
 pub use finding::{Chosen, Covered};
@@ -139,6 +142,7 @@ pub struct Source {
     /// The name of the file, if it is to be colored.
     colored_as: Option<String>,
     coloring: Option<Task<()>>,
+    coding: Coding,
     focus: FocusHandle,
     scroll: f64,
     sideways: f64,
@@ -186,6 +190,7 @@ impl Source {
             colors: Arc::new([]),
             colored_as: None,
             coloring: None,
+            coding: Coding::default(),
             focus: cx.focus_handle(),
             scroll: 0.,
             sideways: 0.,
@@ -232,12 +237,15 @@ impl Source {
         };
         let text = self.buffer.text().clone();
         let own = text.clone();
+        let language = self.coding.is_slow().then(|| self.language());
         let work = cx.background_executor().spawn(async move {
-            let text = text.copied(0..text.whole().len());
-            Arc::from(code::pieces(&text, &path))
+            let whole = text.copied(0..text.whole().len());
+            let syntax =
+                language.and_then(|language| Syntax::read_unless(&whole, language, || false));
+            (Arc::from(code::pieces(&whole, &path)), syntax)
         });
         self.coloring = Some(cx.spawn(async move |source, cx| {
-            let colors = work.await;
+            let (colors, syntax) = work.await;
             // It may be gone by then.
             let _ = source.update(cx, |source, cx| {
                 source.coloring = None;
@@ -246,6 +254,9 @@ impl Source {
                     return;
                 }
                 source.colors = colors;
+                if let Some(syntax) = syntax {
+                    source.coding.keep(own, syntax);
+                }
                 cx.notify();
             });
         }));
@@ -262,6 +273,7 @@ impl Source {
             self.buffer.select(Selection::at(head.min(text.len())));
         }
         self.colors = Arc::new([]);
+        self.coding = Coding::default();
         self.laid = None;
         self.drag = None;
         self.ends_row = false;

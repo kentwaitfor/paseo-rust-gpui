@@ -463,13 +463,14 @@ fn the_keys_move_the_caret_and_change_the_text() {
     person.presses("end down up");
     assert_eq!(person.cursor(), "3:8");
     person.types("();");
+    // Its language indents by two, whatever the lines around do. So does the original.
     person.presses("enter");
     person.types("x");
     person.presses("tab shift-tab backspace");
     person.types("three();");
     assert_eq!(
         person.text(),
-        "fn main() {\n    one();\n    two();\n    three();\n}\n"
+        "fn main() {\n    one();\n    two();\n  three();\n}\n"
     );
     person.presses("ctrl-end up up alt-up");
     person.driver.wait(PAUSE);
@@ -479,8 +480,34 @@ fn the_keys_move_the_caret_and_change_the_text() {
     person.presses("ctrl-shift-z");
     assert_eq!(
         person.text(),
-        "fn main() {\n    one();\n    three();\n    two();\n}\n"
+        "fn main() {\n    one();\n  three();\n    two();\n}\n"
     );
+}
+
+#[test]
+fn new_lines_are_indented_by_the_language() {
+    let mut person = Person::opens("a.ts", "if (a) {}\n");
+    person.click(&names::EDITOR);
+    person.presses("ctrl-home end left enter");
+    person.types("f(b,");
+    person.presses("enter");
+    person.types("c);");
+    let after = "if (a) {\n  f(b,\n    c);\n}\n";
+    assert_eq!(person.text(), after);
+    person.presses("ctrl-z ctrl-z");
+    assert_eq!(person.text(), "if (a) {\n  \n}\n");
+}
+
+#[test]
+fn a_closing_bracket_moves_its_line_back() {
+    let mut person = Person::opens("a.nix", "{\n  a = {\n    ");
+    person.click(&names::EDITOR);
+    person.presses("ctrl-end");
+    person.types("}");
+    assert_eq!(person.text(), "{\n  a = {\n  }");
+    person.presses("ctrl-z");
+    assert_eq!(person.text(), "{\n  a = {\n    ");
+    person.click(&names::EDITOR);
 }
 
 #[test]

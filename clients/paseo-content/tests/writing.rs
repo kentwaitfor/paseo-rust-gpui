@@ -6,8 +6,22 @@ use std::time::Duration;
 use paseo_content::source::Text;
 use paseo_content::source::buffer::{Buffer, Change, Edit, Kind, Selection, Side, moved};
 use paseo_content::source::commands::{self, Direction};
+use paseo_highlight::Break;
 
 use Direction::{Ahead, Back};
+
+mod coding;
+
+/// Without a language.
+fn break_line(text: &Text, selection: Selection) -> Edit {
+    coding::break_line(text, selection, &coding::syntax(text, None))
+}
+
+fn add_line(text: &Text, selection: Selection) -> Edit {
+    let place = commands::below(text, selection);
+    let indent = coding::indent(&coding::syntax(text, None), place, Break::One);
+    commands::add_line(text, selection, indent)
+}
 
 /// `|` is the caret, and `[` where selecting began.
 fn parsed(shown: &str) -> (Arc<Text>, Selection) {
@@ -106,12 +120,12 @@ fn deleting_takes_an_indent_at_once() {
 
 #[test]
 fn a_new_line_is_indented_as_the_one_before() {
-    let press = |from| after(from, |text, at| Some(commands::break_line(text, at))).unwrap();
+    let press = |from| after(from, |text, at| Some(break_line(text, at))).unwrap();
     assert_eq!(press("  one|"), "  one\n  |");
     assert_eq!(press("  one|  two"), "  one\n  |two");
     assert_eq!(press("\tone[ and\nmore| two"), "\tone\n    | two");
     assert_eq!(press("one\n  |"), "one\n\n  |");
-    let below = |from| after(from, |text, at| Some(commands::add_line(text, at))).unwrap();
+    let below = |from| after(from, |text, at| Some(add_line(text, at))).unwrap();
     assert_eq!(below("  o|ne\ntwo"), "  one\n  |\ntwo");
 }
 
@@ -272,8 +286,8 @@ fn the_keys_do_what_they_do_in_the_original() {
             "deleteCharForward" => deletes(commands::beside_letter(&text, head, Ahead)),
             "deleteGroupBackward" => deletes(commands::word_to_delete(&text, head, Back)),
             "deleteGroupForward" => deletes(commands::word_to_delete(&text, head, Ahead)),
-            "insertNewlineAndIndent" => Some(commands::break_line(&text, selection)),
-            "insertBlankLine" => Some(commands::add_line(&text, selection)),
+            "insertNewlineAndIndent" => Some(break_line(&text, selection)),
+            "insertBlankLine" => Some(add_line(&text, selection)),
             "indentMore" => commands::indent_more(&text, selection),
             "indentLess" => commands::indent_less(&text, selection),
             "moveLineUp" => commands::move_lines(&text, selection, Back),

@@ -56,8 +56,6 @@ for (const name of Object.keys(cases)) {
   for (let count = 0; count < 120; count += 1) {
     let text = "";
     for (let left = random(14); left > 0; left -= 1) text += pick(PIECES);
-    // Brackets around the caret have a rule of their own, which is not here yet.
-    if (name === "insertNewlineAndIndent") text = text.replace(/[(){}]/g, "");
     const letters = [...new Intl.Segmenter().segment(text)].map((letter) => letter.index);
     letters.push(text.length);
     const head = pick(letters);

@@ -142,27 +142,88 @@ pub fn rest_to_delete(text: &Text, at: usize) -> usize {
     }
 }
 
-/// Starts a line that is indented as this one is.
-pub fn break_line(text: &Text, selection: Selection) -> Edit {
-    broken(text, selection.range(), selection.range())
+/// How far a line is indented: as wide as a part of the text, and so many steps more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Indent {
+    pub like: Range<usize>,
+    pub steps: usize,
+}
+
+impl Indent {
+    fn spaces(&self, text: &Text) -> String {
+        spaces(column(&text.whole()[self.like.clone()]) + self.steps * UNIT)
+    }
+}
+
+/// What the language says about a new line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Broken {
+    /// Without it, the line is as the one before.
+    pub indent: Option<Indent>,
+    /// The caret is in a pair of brackets with nothing else in it. The closing one goes in a line of its own.
+    pub between: Option<Range<usize>>,
+}
+
+pub fn break_line(text: &Text, selection: Selection, broken: Broken) -> Edit {
+    write_break(text, selection.range(), selection.range(), broken)
+}
+
+/// Where a line starts that is added below the selected ones.
+pub fn below(text: &Text, selection: Selection) -> usize {
+    text.range(text.line_at(selection.range().end)).end
 }
 
 /// Starts a line below this one.
-pub fn add_line(text: &Text, selection: Selection) -> Edit {
-    let end = text.range(text.line_at(selection.range().end)).end;
-    broken(text, selection.range(), end..end)
+pub fn add_line(text: &Text, selection: Selection, indent: Option<Indent>) -> Edit {
+    let end = below(text, selection);
+    let broken = Broken {
+        indent,
+        between: None,
+    };
+    write_break(text, selection.range(), end..end, broken)
 }
 
-fn broken(text: &Text, selected: Range<usize>, mut range: Range<usize>) -> Edit {
+/// Indents the line of the caret anew.
+pub fn indent_anew(text: &Text, selection: Selection, indent: Indent) -> Option<Edit> {
+    let line = text.range(text.line_at(selection.head));
+    let (now, wanted) = (
+        self::indent(&text.whole()[line.clone()]),
+        indent.spaces(text),
+    );
+    let changes = vec![Change::new(line.start..line.start + now.len(), &*wanted)];
+    (now != wanted).then(|| Edit {
+        selection: selection.moved(&changes, Side::Before),
+        changes,
+        kind: Kind::Along,
+    })
+}
+
+fn write_break(
+    text: &Text,
+    selected: Range<usize>,
+    mut range: Range<usize>,
+    Broken { indent, between }: Broken,
+) -> Edit {
     let whole = text.whole();
     let line = text.range(text.line_at(selected.start));
-    // Without a language, CodeMirror takes the start of the text for one that is not indented.
-    let above = indent(text.line(text.line_at(range.start)));
-    let columns = if range.start == 0 { 0 } else { column(above) };
-    let added = format!("\n{}", spaces(columns));
+    let above = |place| self::indent(text.line(text.line_at(place)));
+    let indent = indent.map(|indent| indent.spaces(text));
+    let indent = indent.unwrap_or_else(|| spaces(column(above(range.start))));
+    let mut added = format!("\n{indent}");
+    if let Some(between) = between {
+        let caret = between.start + added.len();
+        let before = above(line.start).len().min(selected.start - line.start);
+        added += "\n";
+        added += &spaces(column(&whole[line.start..line.start + before]));
+        return Edit {
+            selection: Selection::at(caret),
+            changes: vec![Change::new(between, added)],
+            kind: Kind::Other,
+        };
+    }
     // Spaces around the break go.
     if range.end < line.end {
-        range.end += indent(&whole[range.end..line.end]).len();
+        range.end += self::indent(&whole[range.end..line.end]).len();
     }
     // It looks at so much of the line, not only at what is before the caret.
     let mut units = whole[..range.start].encode_utf16().count();

@@ -95,6 +95,7 @@ impl EntityInputHandler for Source {
             Kind::Typing
         };
         self.buffer.write(range, &text, kind, now);
+        self.indent_anew(cx);
         self.changed(cx);
         window.invalidate_character_coordinates();
     }

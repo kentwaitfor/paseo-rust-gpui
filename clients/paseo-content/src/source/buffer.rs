@@ -105,6 +105,8 @@ pub enum Kind {
     Typing,
     /// An input method changed its mind.
     Composing,
+    /// It belongs to what was done just before.
+    Along,
     Other,
 }
 
@@ -233,7 +235,7 @@ impl Buffer {
             Kind::Typing => {
                 self.last.is_some_and(|last| now - last < PAUSE) && self.is_next_to(&changes)
             }
-            Kind::Composing => self.last.is_some(),
+            Kind::Composing | Kind::Along => self.last.is_some(),
             Kind::Other => false,
         };
         let back = self.change(changes.clone());
