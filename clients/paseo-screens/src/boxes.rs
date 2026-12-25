@@ -71,6 +71,10 @@ pub(crate) struct Boxes {
     covered: Option<WeakEntity<MessageBox>>,
 }
 
+fn since_1970() -> Duration {
+    Timestamp::now().as_duration().unsigned_abs()
+}
+
 impl Boxes {
     pub(crate) fn new(storage: &dyn Storage) -> Self {
         let drafts = storage.read(Drafts::NAME);
@@ -93,8 +97,19 @@ impl Boxes {
         }
     }
 
+    /// Together with what other windows of the app have kept since then.
+    fn joined(&self, storage: &dyn Storage) -> Drafts {
+        let there = storage.read(Drafts::NAME);
+        let there = Drafts::read(there.as_deref(), |id| match self.drafts.picture(id) {
+            Some(bytes) => Some(bytes.to_vec()),
+            None => storage.read_bytes(id),
+        });
+        self.drafts.join(there, since_1970())
+    }
+
     /// A picture is there before a message names it, and goes after the last one.
     fn save(&mut self, storage: &dyn Storage) {
+        self.drafts = self.joined(storage);
         let now: BTreeMap<_, _> = self.drafts.pictures().collect();
         for (id, bytes) in &now {
             if !self.pictures.contains(*id) {
@@ -354,7 +369,8 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<MessageBox> {
-        let draft = self.boxes.drafts.of(host, whom);
+        let drafts = self.boxes.joined(&*storage(cx));
+        let draft = drafts.of(host, whom);
         let album = self.album.clone();
         let own = cx.new(|cx| MessageBox::new(whom.id(), feed, draft, album, window, cx));
         cx.subscribe_in(&own, window, |screens, _, Enlarge(picture), window, cx| {
@@ -744,9 +760,9 @@ impl Screens {
         own: &Entity<MessageBox>,
         cx: &mut Context<Self>,
     ) {
-        let now = Timestamp::now().as_duration().unsigned_abs();
         let own = own.read(cx);
         let (text, items) = (own.text(cx), own.items());
+        let now = since_1970();
         self.boxes.drafts.edit(host, whom, text, items, now);
         self.write_drafts(cx);
     }
@@ -765,14 +781,13 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         let (host, whom) = (&workspace.host.0, For::New(draft));
-        // Without anything in it, there is no time to keep either.
-        self.boxes.drafts.edit(host, whom, "", &[], Duration::ZERO);
+        self.boxes.drafts.edit(host, whom, "", &[], since_1970());
         self.write_drafts(cx);
     }
 
     /// The new workspace has it now.
     pub(crate) fn forget_workspace_draft(&mut self, whom: For<'_>, cx: &mut Context<Self>) {
-        self.boxes.drafts.edit("", whom, "", &[], Duration::ZERO);
+        self.boxes.drafts.edit("", whom, "", &[], since_1970());
         self.write_drafts(cx);
     }
 
