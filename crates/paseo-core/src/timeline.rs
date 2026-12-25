@@ -9,6 +9,7 @@ pub mod plain_text;
 mod reload;
 mod retelling;
 mod rewind;
+mod shelf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -22,6 +23,7 @@ pub use history::{
 pub use reload::Difference;
 pub use retelling::{End, activity, items_until, retell};
 pub use rewind::{Cut, Intent, Verdict};
+pub use shelf::{Outline, Shelf, Unsaved};
 
 /// One thing in a conversation, in the form that Paseo saves and sends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

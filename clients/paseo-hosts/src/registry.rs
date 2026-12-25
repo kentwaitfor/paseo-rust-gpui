@@ -1,0 +1,492 @@
+//! The daemons that the app knows, as Paseo's app keeps them.
+//!
+//! Only direct connections can be read so far. Whatever else is there, such as a connection of
+//! another kind, is written back as it was.
+
+use std::fmt;
+
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Value, json};
+
+use crate::javascript::trim;
+use crate::{Endpoint, Password};
+
+/// Where Paseo keeps the list.
+pub const REGISTRY: &str = "@paseo:daemon-registry";
+/// Where a text goes that is no list, before a new one takes its place.
+pub const UNREADABLE_REGISTRY: &str = "@paseo:daemon-registry:unreadable";
+
+/// What a daemon calls itself. It stays the same at each of its addresses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerId(String);
+
+impl ServerId {
+    pub fn new(text: &str) -> Option<Self> {
+        let text = trim(text);
+        (!text.is_empty()).then(|| Self(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// An address where a daemon listens itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Direct {
+    pub endpoint: Endpoint,
+    pub use_tls: bool,
+}
+
+impl Direct {
+    fn id(&self) -> String {
+        format!("direct:{}", self.endpoint)
+    }
+
+    fn to_value(&self) -> Value {
+        json!({
+            "id": self.id(),
+            "type": "directTcp",
+            "endpoint": self.endpoint.to_string(),
+            "useTls": self.use_tls,
+        })
+    }
+}
+
+/// How a host looks in lists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Appearance {
+    color: Color,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    icon: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    badge_display: Option<BadgeDisplay>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Color {
+    None,
+    Violet,
+    Sky,
+    Emerald,
+    Orange,
+    Pink,
+    Indigo,
+    Teal,
+    Red,
+    Amber,
+    Blue,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum BadgeDisplay {
+    Name,
+    Icon,
+    Hidden,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            color: Color::None,
+            icon: None,
+            badge_display: None,
+        }
+    }
+}
+
+/// A daemon that the app knows, with every way to reach it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Host {
+    server_id: ServerId,
+    password: Option<Password>,
+    label: String,
+    appearance: Appearance,
+    connections: Vec<Direct>,
+    preferred: String,
+    created_at: String,
+    updated_at: String,
+}
+
+impl Host {
+    pub fn server_id(&self) -> &ServerId {
+        &self.server_id
+    }
+
+    pub fn password(&self) -> Option<&Password> {
+        self.password.as_ref()
+    }
+
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// The one to try first.
+    pub fn preferred(&self) -> &Direct {
+        self.connections
+            .iter()
+            .find(|connection| connection.id() == self.preferred)
+            .unwrap_or(&self.connections[0])
+    }
+
+    fn to_value(&self, unread: &[Unread]) -> Value {
+        let known = self.connections.iter().map(Direct::to_value);
+        let unread = unread.iter().map(|unread| unread.0.clone());
+        let mut value = json!({
+            "serverId": self.server_id.0,
+            "label": self.label,
+            "appearance": self.appearance,
+            "lifecycle": {},
+            "connections": known.chain(unread).collect::<Vec<_>>(),
+            "preferredConnectionId": self.preferred,
+            "createdAt": self.created_at,
+            "updatedAt": self.updated_at,
+        });
+        if let Some(password) = &self.password {
+            value["password"] = password.reveal().into();
+        }
+        value
+    }
+}
+
+/// Something that another version wrote. It can hold a password, so it never shows.
+#[derive(Clone, PartialEq, Eq)]
+struct Unread(Value);
+
+impl fmt::Debug for Unread {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Unread(hidden)")
+    }
+}
+
+/// The text is no list of hosts. It says no more, because the text can hold passwords.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("The kept hosts can't be read")]
+pub struct NotARegistry;
+
+/// Every daemon that the app knows, in the order in which they were added.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Registry {
+    hosts: Vec<Host>,
+    unread: Vec<Unread>,
+    /// Connections that were with a host. They wait for that host if it goes.
+    unread_connections: Vec<(ServerId, Vec<Unread>)>,
+}
+
+impl Registry {
+    /// A host without a time gets `now`, in the form of [`Host`]'s other times.
+    pub fn read(text: &str, now: &str) -> Result<Self, NotARegistry> {
+        let entries: Vec<Value> = serde_json::from_str(text).map_err(|_| NotARegistry)?;
+        let mut registry = Self::default();
+        for entry in entries {
+            match read_host(&entry, now) {
+                Some((host, unread)) => {
+                    let id = host.server_id.clone();
+                    registry.unread_connections.push((id, unread));
+                    registry.hosts.push(host);
+                }
+                None => registry.unread.push(Unread(entry)),
+            }
+        }
+        Ok(registry)
+    }
+
+    /// With the passwords, as Paseo keeps them. This text is only for the app's own storage.
+    pub fn to_text(&self) -> String {
+        let is_replaced = |unread: &&Unread| {
+            let id = unread.0["serverId"].as_str().map(trim);
+            id.is_some_and(|id| self.hosts.iter().any(|host| host.server_id.0 == id))
+        };
+        let hosts = self.hosts.iter().map(|host| {
+            let mut unread = self.unread_connections.iter();
+            let unread = unread.find(|(id, _)| *id == host.server_id);
+            host.to_value(unread.map_or(&[], |(_, unread)| unread))
+        });
+        let unread = self.unread.iter().filter(|unread| !is_replaced(unread));
+        let unread = unread.map(|unread| unread.0.clone());
+        Value::Array(hosts.chain(unread).collect()).to_string()
+    }
+
+    pub fn hosts(&self) -> &[Host] {
+        &self.hosts
+    }
+
+    /// Whether a daemon was reached at this address before.
+    pub fn knows(&self, connection: &Direct) -> bool {
+        let named = |it: &Direct| (it.endpoint.clone().with_loopback_named(), it.use_tls);
+        let mut connections = self.hosts.iter().flat_map(|host| &host.connections);
+        connections.any(|known| named(known) == named(connection))
+    }
+
+    /// Keeps a daemon that was reached. If the app knows it already, or knows another one at that
+    /// very address, the new connection joins what is known.
+    pub fn keep(&mut self, reached: Reached, now: &str) {
+        let Reached {
+            server_id,
+            label,
+            connection,
+            password,
+        } = reached;
+        let label = label
+            .map(|label| trim(&label).to_owned())
+            .filter(|label| !label.is_empty())
+            .unwrap_or_else(|| server_id.0.clone());
+        let is_same =
+            |host: &Host| host.server_id == server_id || host.connections.contains(&connection);
+        let Some(place) = self.hosts.iter().position(is_same) else {
+            self.hosts.push(Host {
+                password,
+                label,
+                appearance: Appearance::default(),
+                preferred: connection.id(),
+                connections: vec![connection],
+                created_at: now.into(),
+                updated_at: now.into(),
+                server_id,
+            });
+            return;
+        };
+        let known: Vec<Host> = self.hosts.extract_if(.., |host| is_same(host)).collect();
+        let named = known.iter().find(|host| host.server_id == server_id);
+        let before = named.unwrap_or(&known[0]).clone();
+
+        let mut connections: Vec<Direct> = vec![];
+        let mut is_there = false;
+        for old in known.iter().flat_map(|host| &host.connections) {
+            if old.endpoint != connection.endpoint {
+                connections.push(old.clone());
+            } else if !is_there {
+                connections.push(connection.clone());
+                is_there = true;
+            }
+        }
+        if !is_there {
+            connections.push(connection);
+        }
+        let is_named_by_id = before.label == before.server_id.0;
+        let created_at = known.iter().map(|host| &host.created_at).min();
+        let mut after = Host {
+            password: password.or_else(|| before.password.clone()),
+            label: if is_named_by_id {
+                label
+            } else {
+                before.label.clone()
+            },
+            connections,
+            created_at: created_at.unwrap_or(&before.created_at).clone(),
+            server_id,
+            ..before.clone()
+        };
+        if after != before || known.len() > 1 {
+            after.updated_at = now.into();
+        }
+        self.hosts.insert(place, after);
+    }
+}
+
+/// A daemon that answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reached {
+    pub server_id: ServerId,
+    /// The name of its machine.
+    pub label: Option<String>,
+    pub connection: Direct,
+    pub password: Option<Password>,
+}
+
+/// `null` is not the same as nothing here.
+fn there<'de, D: Deserializer<'de>, T: Deserialize<'de>>(from: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(from).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct KeptHost {
+    server_id: String,
+    #[serde(default, deserialize_with = "there")]
+    password: Option<String>,
+    #[serde(default, deserialize_with = "there")]
+    label: Option<String>,
+    #[serde(default, deserialize_with = "there")]
+    appearance: Option<Appearance>,
+    #[serde(default, rename = "lifecycle", deserialize_with = "there")]
+    _lifecycle: Option<Nothing>,
+    connections: Vec<Value>,
+    #[serde(default)]
+    preferred_connection_id: Option<String>,
+    #[serde(default, deserialize_with = "there")]
+    created_at: Option<String>,
+    #[serde(default, deserialize_with = "there")]
+    updated_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Nothing {}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct KeptDirect {
+    #[serde(default, rename = "id", deserialize_with = "there")]
+    _id: Option<String>,
+    #[serde(rename = "type")]
+    _kind: DirectTcp,
+    endpoint: String,
+    #[serde(default, deserialize_with = "there")]
+    use_tls: Option<bool>,
+    #[serde(default, deserialize_with = "there")]
+    password: Option<String>,
+}
+
+#[derive(Deserialize)]
+enum DirectTcp {
+    #[serde(rename = "directTcp")]
+    DirectTcp,
+}
+
+fn read_host(entry: &Value, now: &str) -> Option<(Host, Vec<Unread>)> {
+    // Serde also takes a list for a struct.
+    entry.as_object()?;
+    let kept = KeptHost::deserialize(entry).ok()?;
+    let server_id = ServerId::new(&kept.server_id)?;
+    let is_time = |time: &Option<String>| time.as_deref().is_none_or(is_time);
+    if !is_time(&kept.created_at) || !is_time(&kept.updated_at) {
+        return None;
+    }
+    let mut connections = vec![];
+    let mut unread = vec![];
+    let mut older_password = None;
+    for connection in kept.connections {
+        let read = connection
+            .is_object()
+            .then(|| KeptDirect::deserialize(&connection).ok())
+            .flatten();
+        let Some(direct) = read else {
+            unread.push(Unread(connection));
+            continue;
+        };
+        // Older versions kept the password with the address.
+        older_password = older_password.or(direct.password.and_then(Password::new));
+        if let Some(endpoint) = Endpoint::read(&direct.endpoint) {
+            connections.push(Direct {
+                endpoint: endpoint.with_loopback_named(),
+                use_tls: direct.use_tls.unwrap_or(false),
+            });
+        }
+    }
+    let preferred = kept
+        .preferred_connection_id
+        .filter(|id| connections.iter().any(|it: &Direct| it.id() == *id))
+        .or_else(|| Some(connections.first()?.id()))?;
+    let label = kept.label.as_deref().map(trim).filter(|it| !it.is_empty());
+    let mut appearance = kept.appearance.unwrap_or_default();
+    appearance.icon = appearance
+        .icon
+        .map(|icon| trim(&icon).to_owned())
+        .filter(|icon| !icon.is_empty());
+    let host = Host {
+        password: match kept.password {
+            Some(password) => Password::new(password),
+            None => older_password,
+        },
+        label: label.unwrap_or(&server_id.0).to_owned(),
+        appearance,
+        connections,
+        preferred,
+        created_at: kept.created_at.unwrap_or_else(|| now.into()),
+        updated_at: kept.updated_at.unwrap_or_else(|| now.into()),
+        server_id,
+    };
+    Some((host, unread))
+}
+
+/// Whether it is a date with a time and an offset, as Paseo checks it: `2026-12-25T09:00:00.000Z`.
+fn is_time(text: &str) -> bool {
+    fn number(text: &str, digits: usize) -> Option<u32> {
+        let is_plain = text.len() == digits && text.bytes().all(|byte| byte.is_ascii_digit());
+        is_plain.then(|| text.parse().ok())?
+    }
+    fn clock(text: &str) -> Option<()> {
+        let (hour, minute) = text.split_once(':')?;
+        (number(hour, 2)? < 24 && number(minute, 2)? < 60).then_some(())
+    }
+    fn read(text: &str) -> Option<()> {
+        let (date, time) = text.split_once('T')?;
+        let mut parts = date.splitn(3, '-');
+        let year = number(parts.next()?, 4)?;
+        let month = number(parts.next()?, 2)?;
+        let day = number(parts.next()?, 2)?;
+        let is_leap =
+            year.is_multiple_of(4) && !year.is_multiple_of(100) || year.is_multiple_of(400);
+        let days = match month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 if is_leap => 29,
+            2 => 28,
+            _ => return None,
+        };
+        if !(1..=days).contains(&day) {
+            return None;
+        }
+        let time = match time.strip_suffix('Z') {
+            Some(time) => time,
+            None => {
+                let sign = time.rfind(['+', '-'])?;
+                clock(&time[sign + 1..])?;
+                &time[..sign]
+            }
+        };
+        clock(time.get(..5)?)?;
+        let seconds = time[5..].strip_prefix(':')?;
+        let (seconds, part) = match seconds.split_once('.') {
+            Some((seconds, part)) => (seconds, Some(part)),
+            None => (seconds, None),
+        };
+        let part = part.is_none_or(|part| number(part, part.len().max(1)).is_some());
+        (number(seconds, 2)? < 60 && part).then_some(())
+    }
+    read(text).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: &str = "2026-12-25T09:00:00.000Z";
+
+    #[test]
+    fn no_debug_text_shows_a_password() {
+        let text = r#"[
+            {"serverId":"one","password":"my-secret","connections":[
+                {"type":"directTcp","endpoint":"box:6767"},{"type":"newer","password":"my-secret"}]},
+            {"serverId":"two","password":"my-secret","connections":[],"newer":true}]"#;
+        let registry = Registry::read(text, NOW).unwrap();
+        assert_eq!(registry.hosts().len(), 1);
+        assert!(!format!("{registry:?}").contains("my-secret"));
+        assert_eq!(registry.to_text().matches("my-secret").count(), 3);
+        let error = Registry::read(r#""my-secret""#, NOW).unwrap_err();
+        assert!(!format!("{error} {error:?}").contains("my-secret"));
+    }
+
+    #[test]
+    fn a_time_has_a_date_and_an_offset() {
+        for time in [NOW, "2024-02-29T23:59:59Z", "2026-01-01T00:00:00+09:00"] {
+            assert!(is_time(time), "{time}");
+        }
+        for time in [
+            "",
+            "2026-12-25",
+            "2026-12-25T09:00Z",
+            "2025-02-29T00:00:00Z",
+            "2026-12-25T09:00:00",
+            "2026-12-25T24:00:00Z",
+            "2026-12-25T09:00:00.Z",
+            "2026-12-25T09:00é",
+        ] {
+            assert!(!is_time(time), "{time}");
+        }
+    }
+}

@@ -1,0 +1,858 @@
+//! Menus that open from a button or from a right click, with menus in them.
+//!
+//! ```ignore
+//! let menu = cx.new(|cx| Menu::new(names::OPTIONS, Opens::BelowAtEnd, cx).width(px(240.)));
+//! let split = Item::new(names::SPLIT, "Split diff", Action::Split).icon(Icon::…).chosen(true);
+//! menu.update(cx, |menu, cx| menu.show(vec![split.into(), Entry::Separator, …], cx));
+//! cx.subscribe(&menu, |own, _, event, cx| match event { MenuEvent::Chosen(action) => …, _ => … });
+//! // To draw it. The button stays highlighted while `menu.read(cx).is_open()`.
+//! button.relative().on_click(…menu.toggle(window, cx)…).child(menu.clone())
+//! // For a right click, it can be anywhere in the window.
+//! .on_mouse_down(MouseButton::Right, …menu.open_at(event.position, window, cx)…)
+//! ```
+
+mod entries;
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::prelude::*;
+use gpui::{
+    Animation, AnimationExt, AnyElement, App, Context, Div, Empty, Entity, EventEmitter,
+    FontWeight, KeyDownEvent, Keystroke, MouseButton, Pixels, Point, Role, ScrollHandle,
+    SharedString, Stateful, Subscription, Task, Toggled, Window, div, px,
+};
+
+use self::entries::{Does, Mark, Path, Status};
+pub use self::entries::{Entry, Item};
+use crate::color::Color;
+use crate::floating::{Align, Side, Spot, beside_at, over};
+use crate::font::lines;
+use crate::icon::Icon;
+use crate::layout::Sizing;
+use crate::loader::spinner_of;
+use crate::names::{Name, Named};
+use crate::pointer::{Pointer, sizing};
+pub use crate::popup::Opens;
+use crate::popup::{IS_NATIVE, Opening, backdrop, frame, is_compact};
+use crate::sheet::{Gone, Leave, Panel, Stops, panel};
+use crate::shortcut::Keyboard;
+use crate::theme::{ActiveTheme, icon, radius};
+use crate::tight::tight;
+
+pub const BACK: Name = Name::new("menu-sheet-back");
+
+const LEAST_WIDTH: Pixels = px(180.);
+/// Between a menu and the edges of the window.
+const MARGIN: Pixels = px(8.);
+const LINE_AROUND: Pixels = px(1.);
+/// The height of a label, whatever the font.
+const LINE: Pixels = px(18.);
+/// A submenu covers this much of the menu that it belongs to.
+const OVERLAP: Pixels = px(-5.);
+const COMING: Duration = Duration::from_millis(150);
+/// How long the mouse is on an item before its menu opens.
+const OPEN_AFTER: Duration = Duration::from_millis(90);
+/// How long it may be away from both before that closes.
+const CLOSE_AFTER: Duration = Duration::from_millis(260);
+/// iOS may still take the sheet away, and something else could not come up before that is over.
+const ACT_AFTER: Duration = Duration::from_millis(250);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuEvent<A> {
+    Opened,
+    Closed,
+    /// It has closed right before this, unless the item keeps it open.
+    Chosen(A),
+}
+
+/// The item that the keyboard is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Active {
+    /// How many menus are before the one with the item.
+    depth: usize,
+    index: usize,
+}
+
+/// Make it a child of its button, whose place it needs. The button has to be `relative`.
+pub struct Menu<A> {
+    name: Name,
+    opens: Opens,
+    distance: Pixels,
+    least_width: Pixels,
+    width: Option<Pixels>,
+    /// In a narrow window it is a sheet, with this title.
+    title: Option<Option<SharedString>>,
+    entries: Vec<Entry<A>>,
+    path: Path,
+    active: Option<Active>,
+    /// Where it was opened, if not by its button.
+    at: Option<Point<Pixels>>,
+    opening: Opening,
+    sheet: Entity<Panel>,
+    opens_soon: Option<Task<()>>,
+    closes_soon: Option<Task<()>>,
+    _sheet: [Subscription; 2],
+}
+
+impl<A: 'static> EventEmitter<MenuEvent<A>> for Menu<A> {}
+
+impl<A: Clone + PartialEq + 'static> Menu<A> {
+    pub fn new(name: Name, opens: Opens, cx: &mut Context<Self>) -> Self {
+        let sheet = cx.new(|cx| Panel::new(Stops::Content(0.8), cx));
+        Self {
+            _sheet: [
+                cx.observe(&sheet, |_, _, cx| cx.notify()),
+                cx.subscribe(&sheet, |_, _, _: &Gone, cx| cx.notify()),
+            ],
+            sheet,
+            name,
+            opens,
+            distance: px(4.),
+            least_width: LEAST_WIDTH,
+            width: None,
+            title: None,
+            entries: Vec::new(),
+            path: Path::default(),
+            active: None,
+            at: None,
+            opening: Opening::new(cx),
+            opens_soon: None,
+            closes_soon: None,
+        }
+    }
+
+    /// From its button.
+    #[must_use]
+    pub const fn distance(mut self, distance: Pixels) -> Self {
+        self.distance = distance;
+        self
+    }
+
+    #[must_use]
+    pub const fn least_width(mut self, width: Pixels) -> Self {
+        self.least_width = width;
+        self
+    }
+
+    /// It is as wide as this, whatever is in it. Its submenus are not.
+    #[must_use]
+    pub const fn width(mut self, width: Pixels) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// In a narrow window it comes from the end of the window.
+    #[must_use]
+    pub fn sheet_on_phones(mut self, title: Option<SharedString>) -> Self {
+        self.title = Some(title);
+        self
+    }
+
+    /// For a menu that is about another row each time it opens.
+    pub fn rename(&mut self, name: Name) {
+        self.name = name;
+    }
+
+    /// What is in it. It can be called while it is open.
+    pub fn show(&mut self, entries: Vec<Entry<A>>, cx: &mut Context<Self>) {
+        if self.entries != entries {
+            self.entries = entries;
+            self.path.prune(&self.entries);
+            if let Some(Active { depth, index }) = self.active
+                && !self.can_be_active(depth, index)
+            {
+                self.active = None;
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.opening.is_open()
+    }
+
+    pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_from(None, window, cx);
+    }
+
+    /// Opens it at a point of the window, as after a right click. As in the original, nothing has the
+    /// keyboard once it has closed.
+    pub fn open_at(&mut self, place: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_from(Some(place), window, cx);
+    }
+
+    fn open_from(
+        &mut self,
+        place: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.opening.open(window, cx) {
+            return;
+        }
+        if place.is_some() {
+            self.opening.give_back_to_nobody();
+        }
+        self.at = place;
+        self.path = Path::default();
+        self.active = None;
+        if self.is_sheet(window) {
+            self.sheet
+                .update(cx, |sheet, cx| sheet.open(ScrollHandle::new(), cx));
+        } else {
+            self.go_to_first(0);
+        }
+        cx.emit(MenuEvent::Opened);
+        cx.notify();
+    }
+
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.opening.close(window, cx) {
+            return;
+        }
+        self.opens_soon = None;
+        self.closes_soon = None;
+        if self.is_sheet(window) {
+            self.sheet.update(cx, Panel::close);
+        } else {
+            self.sheet.update(cx, Panel::hide);
+        }
+        cx.emit(MenuEvent::Closed);
+        cx.notify();
+    }
+
+    pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_open() {
+            self.close(window, cx);
+        } else {
+            self.open(window, cx);
+        }
+    }
+
+    fn is_sheet(&self, window: &Window) -> bool {
+        self.title.is_some() && is_compact(window)
+    }
+
+    fn item(&self, depth: usize, index: usize) -> Option<&Item<A>> {
+        match self.path.menu(depth, &self.entries)?.1.get(index)? {
+            Entry::Item(item) => Some(item),
+            Entry::Label(_) | Entry::Separator | Entry::Hint(..) => None,
+        }
+    }
+
+    fn can_be_active(&self, depth: usize, index: usize) -> bool {
+        self.item(depth, index).is_some_and(Item::can_be_pressed)
+    }
+
+    /// The places of the items that the keyboard can reach.
+    fn reachable(&self, depth: usize) -> Vec<usize> {
+        let menu = self.path.menu(depth, &self.entries);
+        let count = menu.map_or(0, |(_, entries)| entries.len());
+        (0..count)
+            .filter(|index| self.can_be_active(depth, *index))
+            .collect()
+    }
+
+    fn go_to_first(&mut self, depth: usize) {
+        if let Some(index) = self.reachable(depth).first() {
+            self.active = Some(Active {
+                depth,
+                index: *index,
+            });
+        }
+    }
+
+    fn open_submenu(&mut self, depth: usize, name: Name, window: &Window, cx: &mut Context<Self>) {
+        if self.path.open(depth, name) {
+            if self.is_sheet(window) {
+                self.active = None;
+            } else {
+                self.go_to_first(depth + 1);
+            }
+            cx.notify();
+        }
+    }
+
+    fn close_submenu(&mut self, depth: usize, cx: &mut Context<Self>) {
+        self.path.close(depth);
+        // As in Paseo, the keyboard is nowhere after that.
+        self.active = self.active.filter(|active| active.depth <= depth);
+        cx.notify();
+    }
+
+    fn press(&mut self, depth: usize, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = self.item(depth, index).filter(|item| item.can_be_pressed()) else {
+            return;
+        };
+        match &item.does {
+            Does::Open { .. } => {
+                let name = item.name.clone();
+                self.active = Some(Active { depth, index });
+                self.open_submenu(depth, name, window, cx);
+            }
+            Does::Act { action, stays_open } => {
+                let action = action.clone();
+                if *stays_open {
+                    self.active = Some(Active { depth, index });
+                    cx.emit(MenuEvent::Chosen(action));
+                    cx.notify();
+                    return;
+                }
+                self.close(window, cx);
+                if !IS_NATIVE {
+                    cx.emit(MenuEvent::Chosen(action));
+                    return;
+                }
+                let wait = cx.background_executor().timer(ACT_AFTER);
+                cx.spawn(async move |menu, cx| {
+                    wait.await;
+                    let _ = menu.update(cx, |_, cx| cx.emit(MenuEvent::Chosen(action)));
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// The mouse came to an item with a menu, or left it.
+    fn hover_item(&mut self, depth: usize, name: &Name, is_on: bool, cx: &mut Context<Self>) {
+        if !is_on {
+            self.leave_soon(depth, cx);
+            return;
+        }
+        self.closes_soon = None;
+        let opens_on_hover = self
+            .path
+            .menu(depth, &self.entries)
+            .is_some_and(|(_, entries)| {
+                entries.iter().any(|entry| {
+                    matches!(entry, Entry::Item(item) if item.name == *name && matches!(item.does, Does::Open { on_hover: true, .. }))
+                })
+            });
+        if !opens_on_hover {
+            return;
+        }
+        let (name, wait) = (name.clone(), cx.background_executor().timer(OPEN_AFTER));
+        self.opens_soon = Some(cx.spawn(async move |menu, cx| {
+            wait.await;
+            let _ = menu.update(cx, |menu, cx| {
+                if menu.is_open() && menu.path.open(depth, name) {
+                    menu.go_to_first(depth + 1);
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn leave_soon(&mut self, depth: usize, cx: &mut Context<Self>) {
+        self.opens_soon = None;
+        // One that opened with a press does not close with the mouse.
+        let is_held = (1..=self.path.len()).any(|depth| {
+            let opener = self.path.menu(depth, &self.entries);
+            let does = opener.and_then(|(item, _)| Some(&item?.does));
+            matches!(
+                does,
+                Some(Does::Open {
+                    on_hover: false,
+                    ..
+                })
+            )
+        });
+        if is_held {
+            return;
+        }
+        let wait = cx.background_executor().timer(CLOSE_AFTER);
+        self.closes_soon = Some(cx.spawn(async move |menu, cx| {
+            wait.await;
+            let _ = menu.update(cx, |menu, cx| menu.close_submenu(depth, cx));
+        }));
+    }
+
+    /// True if the key was for the menu.
+    fn hear_key(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let is_sheet = self.is_sheet(window);
+        let back = key.modifiers.shift;
+        let step = match key.key.as_str() {
+            "escape" => {
+                self.close(window, cx);
+                return true;
+            }
+            "enter" | "space" => {
+                let Some(Active { depth, index }) = self.active else {
+                    return false;
+                };
+                self.press(depth, index, window, cx);
+                return true;
+            }
+            "tab" if back => Step::Back,
+            "tab" => Step::On,
+            // Only Tab goes through a sheet.
+            _ if is_sheet => return false,
+            "down" => Step::On,
+            "up" => Step::Back,
+            "home" => Step::First,
+            "end" => Step::Last,
+            _ => return false,
+        };
+        let depth = match self.active {
+            Some(active) => active.depth,
+            None if is_sheet => self.path.len(),
+            None => return key.key == "tab",
+        };
+        let reachable = self.reachable(depth);
+        let now = self
+            .active
+            .and_then(|active| reachable.iter().position(|index| *index == active.index));
+        if let Some(place) = step.from(now, reachable.len()) {
+            self.active = Some(Active {
+                depth,
+                index: reachable[place],
+            });
+            cx.notify();
+        }
+        true
+    }
+
+    fn hear_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hear_key(&event.keystroke, window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    fn draw_item(
+        &self,
+        item: &Item<A>,
+        (depth, index): (usize, usize),
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = cx.theme();
+        let colors = &theme.colors;
+        let sizing = sizing(window, cx);
+        let can_be_pressed = item.can_be_pressed();
+        let is_open = self.path.is_open(depth, &item.name) && !self.is_sheet(window);
+        let is_active = self.active == Some(Active { depth, index });
+        let slot = || div().flex_none().w(icon::MD).flex().justify_center();
+        let check = |color| Icon::Check.draw(icon::MD, sizing).text_color(color);
+        let in_front = match &item.status {
+            Status::Pending(_) => {
+                let name = Name::of(item.name.as_str(), "spinner");
+                Some(spinner_of(name, icon::MD, colors.foreground_muted).into_any_element())
+            }
+            Status::Done(_) => Some(
+                Icon::CircleCheckBig
+                    .draw(icon::MD, sizing)
+                    .text_color(DONE)
+                    .into_any_element(),
+            ),
+            Status::Idle => item.icon.map(|(drawing, size)| {
+                let drawing = drawing.draw(size, sizing);
+                drawing
+                    .text_color(item.icon_color.unwrap_or(colors.foreground_muted))
+                    .into_any_element()
+            }),
+        };
+        let (label, is_idle) = match &item.status {
+            Status::Pending(label) | Status::Done(label) => (label, false),
+            Status::Idle => (&item.label, true),
+        };
+        let color = match &item.status {
+            _ if item.is_muted && can_be_pressed => colors.foreground_muted,
+            Status::Done(_) => DONE,
+            _ if item.is_destructive => colors.destructive,
+            _ => colors.foreground,
+        };
+        let description = item.description.clone().filter(|_| is_idle);
+        let text = div()
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .text_size(theme.font_sizes.base)
+                    .line_height(LINE)
+                    .text_color(color)
+                    .child(tight(label.clone()).shortens()),
+            )
+            .children(description.map(|description| {
+                div()
+                    .mt(px(2.))
+                    .line_clamp(2)
+                    .text_size(theme.font_sizes.sm)
+                    .line_height(lines(window).1)
+                    .text_color(colors.foreground_muted)
+                    .child(description)
+            }));
+        let at_end = match (&item.does, item.mark) {
+            (Does::Open { value, has_dot, .. }, _) => Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .children(value.clone().map(|value| {
+                        div()
+                            .text_size(theme.font_sizes.base)
+                            .line_height(lines(window).0)
+                            .text_color(colors.foreground_muted)
+                            .child(value)
+                    }))
+                    .children(
+                        has_dot.then(|| div().size(px(6.)).rounded(radius::FULL).bg(colors.accent)),
+                    )
+                    .child(
+                        Icon::ChevronRight
+                            .draw(icon::SM, sizing)
+                            .text_color(colors.foreground_muted),
+                    ),
+            ),
+            (Does::Act { .. }, _) if item.shortcut.is_some() => {
+                let shortcut = item.shortcut.filter(|_| !IS_NATIVE);
+                let small = lines(window).1;
+                shortcut.map(|keys| div().child(keys.badge(Keyboard::of(cx), small, theme)))
+            }
+            (Does::Act { .. }, _) if item.hint.is_some() => item.hint.clone().map(|hint| {
+                div()
+                    .text_size(theme.font_sizes.sm)
+                    .line_height(lines(window).1)
+                    .text_color(colors.foreground_muted)
+                    .child(hint)
+            }),
+            (Does::Act { .. }, Mark::AtEnd(true)) => {
+                Some(div().child(check(colors.foreground_muted)))
+            }
+            _ => None,
+        };
+        let stays_open = matches!(
+            item.does,
+            Does::Act {
+                stays_open: true,
+                ..
+            }
+        );
+        let filled = colors.surface2;
+        div()
+            .named(item.name.clone())
+            .role(if stays_open {
+                Role::CheckBox
+            } else {
+                Role::MenuItem
+            })
+            .aria_label(label.clone())
+            .when_some(item.mark.is_set(), |row, is_set| {
+                row.aria_toggled(if is_set {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
+            })
+            .when(matches!(item.does, Does::Open { .. }), |row| {
+                row.aria_expanded(self.path.is_open(depth, &item.name))
+            })
+            .flex()
+            .items_center()
+            .min_h(match sizing {
+                Sizing::Pointer => px(28.),
+                Sizing::Touch => px(44.),
+            })
+            .gap_2()
+            .mx_1()
+            .px(px(9.))
+            .py(px(5.))
+            .rounded(radius::MD)
+            .when(is_open || (is_active && can_be_pressed), |row| {
+                row.bg(filled)
+            })
+            .when(
+                is_active,
+                StatefulInteractiveElement::aria_active_descendant,
+            )
+            .map(|row| {
+                if can_be_pressed {
+                    row.cursor_pointer()
+                        .hover(move |row| row.bg(filled))
+                        .when(item.is_muted, |row| row.opacity(0.72))
+                        .on_click(cx.listener(move |menu, _, window, cx| {
+                            menu.press(depth, index, window, cx);
+                        }))
+                } else {
+                    row.opacity(0.5)
+                }
+            })
+            .children(match item.mark {
+                Mark::InFront(is_set) => {
+                    Some(slot().children(is_set.then(|| check(colors.foreground))))
+                }
+                Mark::None | Mark::AtEnd(_) => None,
+            })
+            .children(in_front.map(|drawing| slot().child(drawing)))
+            .child(text)
+            .children(at_end.map(|end| end.flex_none().ml_auto()))
+    }
+
+    /// The entries of the menu at `depth`, each with the menu that it opened.
+    fn draw_entries(&self, depth: usize, window: &Window, cx: &Context<Self>) -> Div {
+        let theme = cx.theme();
+        let small = || {
+            div()
+                .text_size(theme.font_sizes.sm)
+                .line_height(lines(window).1)
+                .text_color(theme.colors.foreground_muted)
+        };
+        let menu = self.path.menu(depth, &self.entries);
+        let entries = menu.map(|(_, entries)| entries).unwrap_or_default();
+        let is_sheet = self.is_sheet(window);
+        let rows = entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| match entry {
+                Entry::Label(text) => small().px_3().pt_2().pb_1().child(text.clone()).into_any(),
+                Entry::Separator => div()
+                    .h(px(1.))
+                    .my_1()
+                    .bg(theme.colors.border_accent)
+                    .into_any(),
+                Entry::Hint(text, value) => small()
+                    .px_3()
+                    .py_2()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().min_w_0().truncate().child(text.clone()))
+                    .children(
+                        value
+                            .clone()
+                            .map(|value| div().min_w_0().truncate().child(value)),
+                    )
+                    .into_any(),
+                Entry::Item(item) => {
+                    let row = self.draw_item(item, (depth, index), window, cx);
+                    if is_sheet || matches!(item.does, Does::Act { .. }) {
+                        return row.into_any();
+                    }
+                    let is_open = self.path.is_open(depth, &item.name);
+                    let name = item.name.clone();
+                    let tracks_mouse = item.can_be_pressed() && !Pointer::of(cx).is_finger();
+                    div()
+                        .named(Name::of(item.name.as_str(), "opener"))
+                        .relative()
+                        .when(tracks_mouse, |opener| {
+                            opener.on_hover(cx.listener(move |menu, is_on: &bool, _, cx| {
+                                menu.hover_item(depth, &name, *is_on, cx);
+                            }))
+                        })
+                        .child(row)
+                        .children(is_open.then(|| {
+                            let name = Name::of(self.name.as_str(), item.name.as_str());
+                            beside_at(SUBMENU, self.draw_submenu(name, depth, window, cx))
+                        }))
+                        .into_any()
+                }
+            });
+        div().flex().flex_col().children(rows)
+    }
+
+    fn draw_submenu(
+        &self,
+        name: Name,
+        depth: usize,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<A> {
+        let content = self.draw_entries(depth + 1, window, cx);
+        let tracks_mouse = !Pointer::of(cx).is_finger();
+        self.surface(name, None, content, window, cx)
+            .when(tracks_mouse, |menu| {
+                menu.on_hover(cx.listener(move |menu, is_on: &bool, _, cx| {
+                    if *is_on {
+                        menu.closes_soon = None;
+                    } else {
+                        menu.leave_soon(depth, cx);
+                    }
+                }))
+            })
+            .with_animation("coming", Animation::new(COMING), Styled::opacity)
+    }
+
+    fn surface(
+        &self,
+        name: Name,
+        width: Option<Pixels>,
+        content: Div,
+        window: &Window,
+        cx: &App,
+    ) -> Stateful<Div> {
+        let theme = cx.theme();
+        let window = window.viewport_size();
+        let most = (window.width - MARGIN * 2.).max(px(0.));
+        let scrolling = div()
+            .named(Name::of(name.as_str(), "content"))
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(content.flex_none().py_1());
+        frame(name, theme.colors.surface1, theme)
+            .role(Role::Menu)
+            .map(|menu| match width {
+                Some(width) => menu.w(width.min(most)),
+                None => menu.min_w(self.least_width.min(most)).max_w(most),
+            })
+            .max_h((window.height - MARGIN * 2.).max(px(0.)))
+            .child(scrolling)
+    }
+
+    fn draw_in_sheet(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let depth = self.path.len();
+        let opener = self.path.menu(depth, &self.entries);
+        let opener = opener.and_then(|(item, _)| item);
+        let title = match opener {
+            Some(item) => Some(item.label.clone()),
+            None => self.title.clone().flatten(),
+        };
+        let back = opener.map(|_| {
+            div()
+                .named(BACK)
+                .role(Role::Button)
+                .aria_label("Back")
+                .size(px(24.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .on_click(cx.listener(move |menu, _, _, cx| {
+                    menu.active = None;
+                    menu.close_submenu(depth - 1, cx);
+                }))
+                .child(
+                    Icon::ChevronLeft
+                        .draw(px(18.), Sizing::Touch)
+                        .text_color(theme.colors.foreground_muted),
+                )
+        });
+        let title = title.map(|title| {
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .pt_1()
+                .pb_3()
+                .children(back)
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(theme.font_sizes.base)
+                        .line_height(lines(window).0)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.colors.foreground)
+                        .child(title),
+                )
+        });
+        let below = window.insets().safe_area.bottom + px(4.);
+        div()
+            .named(self.name.clone())
+            .role(Role::Menu)
+            .track_focus(self.opening.focus())
+            .on_key_down(cx.listener(Self::hear_key_down))
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(self.sheet.read(cx).scroll())
+            .child(
+                div()
+                    .flex_none()
+                    .pb(below)
+                    .children(title)
+                    .child(self.draw_entries(depth, window, cx).py_1()),
+            )
+            .into_any_element()
+    }
+
+    fn draw(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let content = self.draw_entries(0, window, cx);
+        self.surface(self.name.clone(), self.width, content, window, cx)
+            .track_focus(self.opening.focus())
+            .on_key_down(cx.listener(Self::hear_key_down))
+            .with_animation("coming", Animation::new(COMING), Styled::opacity)
+            .into_any_element()
+    }
+}
+
+/// In every theme.
+const DONE: Color = Color::hex(0x22_c5_5e);
+
+/// Where a submenu goes, from the item that opens it.
+const SUBMENU: Spot = Spot {
+    side: Side::Right,
+    align: Align::Start,
+    distance: OVERLAP,
+    margin: MARGIN,
+    turns: true,
+    uncounted: LINE_AROUND,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    On,
+    Back,
+    First,
+    Last,
+}
+
+impl Step {
+    /// The place after it, of `count` that go round in a ring.
+    const fn from(self, now: Option<usize>, count: usize) -> Option<usize> {
+        if count == 0 {
+            return None;
+        }
+        Some(match (self, now) {
+            (Self::First, _) | (Self::On, None) => 0,
+            (Self::Last, _) | (Self::Back, None) => count - 1,
+            (Self::On, Some(place)) => (place + 1) % count,
+            (Self::Back, Some(place)) => (place + count - 1) % count,
+        })
+    }
+}
+
+impl<A: Clone + PartialEq + 'static> Render for Menu<A> {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_sheet = self.is_sheet(window);
+        if !self.is_open() && !(is_sheet && self.sheet.read(cx).is_shown()) {
+            return Empty.into_any_element();
+        }
+        let own = cx.entity();
+        let closing = own.clone();
+        let close: Leave = Rc::new(move |window, cx| {
+            closing.update(cx, |menu, cx| menu.close(window, cx));
+            true
+        });
+        if is_sheet {
+            let name = Name::of(self.name.as_str(), "sheet");
+            return panel(self.sheet.clone(), name, close, move |window, cx| {
+                own.update(cx, |menu, cx| menu.draw_in_sheet(window, cx))
+            })
+            .into_any_element();
+        }
+        let by_right = close.clone();
+        let name = Name::of(self.name.as_str(), "backdrop");
+        let behind = backdrop(name, move |window, cx| {
+            close(window, cx);
+        });
+        let behind = behind.on_mouse_down(MouseButton::Right, move |_, window, cx| {
+            by_right(window, cx);
+        });
+        let spot = Spot {
+            distance: self.distance,
+            margin: MARGIN,
+            turns: true,
+            uncounted: LINE_AROUND,
+            ..self.opens.spot_everywhere()
+        };
+        over(spot, behind, move |_, window, cx| {
+            own.update(cx, |menu, cx| menu.draw(window, cx))
+        })
+        .opened_at(self.at)
+        .into_any_element()
+    }
+}

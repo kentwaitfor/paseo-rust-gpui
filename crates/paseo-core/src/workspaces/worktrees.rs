@@ -1,6 +1,7 @@
 //! Workspaces in worktrees that Paseo made for them.
 
-use super::{Checkout, CreateError, Folder, Managed, Surroundings, Wishes, Workspaces};
+use super::{Checkout, CreateError, Folder, Managed, Ours, Surroundings, Wishes, Workspaces};
+use crate::git::Source;
 
 /// A worktree that was made for a new workspace.
 pub struct NewWorktree<'a> {
@@ -16,6 +17,8 @@ pub struct NewWorktree<'a> {
     pub branch: &'a str,
     /// The full name of what the branch is compared with.
     pub base: &'a str,
+    /// Whose code is in it, if the user does not trust it.
+    pub untrusted: Option<Source>,
 }
 
 impl Workspaces {
@@ -43,6 +46,10 @@ impl Workspaces {
             branch: Some(new.branch.into()),
             remote: None,
             main_root: Some(new.repository.path.into()),
+            ours: Some(Ours {
+                base: Some(new.base.into()),
+                untrusted: new.untrusted.clone(),
+            }),
         };
         let folder = Folder {
             path: new.cwd,
@@ -50,12 +57,7 @@ impl Workspaces {
             checkout: &checkout,
             managed: Managed::Outside,
         };
-        let id = self.add(&folder, Some(project), around, wishes);
-        if let Some(workspace) = self.workspaces.last_mut() {
-            workspace.is_paseo_owned_worktree = true;
-            workspace.base_branch = Some(new.base.into());
-        }
-        Ok(id)
+        Ok(self.add(&folder, Some(project), around, wishes))
     }
 
     fn source_project(
@@ -89,6 +91,7 @@ mod tests {
         branch: None,
         remote: None,
         main_root: None,
+        ours: None,
     };
 
     fn create(known: &mut Workspaces, source: &str, wishes: Wishes) -> Result<String, CreateError> {
@@ -106,6 +109,7 @@ mod tests {
             cwd: "/trees/fix/app",
             branch: "fix",
             base: "refs/heads/main",
+            untrusted: None,
         };
         let around = Surroundings {
             server_id: "srv",
@@ -138,6 +142,49 @@ mod tests {
         create(&mut known, "/trees/fix/app", Wishes::default()).unwrap();
         assert_eq!(known.workspaces[1].project_id, made.project_id);
         assert_eq!(known.projects.len(), 1);
+    }
+
+    #[test]
+    fn a_workspace_owns_a_worktree_as_long_as_git_and_its_place_say_so() {
+        let mut known = Workspaces::default();
+        let around = Surroundings {
+            server_id: "srv",
+            now: "2026-01-01T00:00:00.000Z",
+            random_id: &|| "0".repeat(16),
+        };
+        let mut open = |checkout: &Checkout| {
+            let folder = Folder {
+                path: "/trees/fix/app",
+                real_path: "/trees/fix/app",
+                checkout,
+                managed: Managed::Outside,
+            };
+            known.open(&folder, &around);
+            let found = &known.workspaces[0];
+            let main = found.main_repo_root.clone().unwrap_or_default();
+            (found.is_paseo_owned_worktree, found.kind, main)
+        };
+        let git = |main: Option<&str>, ours: bool| Checkout::Git {
+            root: "/trees/fix".into(),
+            branch: None,
+            remote: None,
+            main_root: main.map(str::to_owned),
+            ours: ours.then(Ours::default),
+        };
+        let worktree = WorkspaceKind::Worktree;
+        let repo = Some("/code/repo");
+        // Nobody has to have made it with Paseo.
+        let owned = (true, worktree, "/code/repo".to_owned());
+        assert_eq!(open(&git(repo, true)), owned);
+        let other = (false, worktree, "/code/repo".to_owned());
+        assert_eq!(open(&git(repo, false)), other);
+        assert_eq!(open(&git(repo, true)), owned);
+        // A repository without worktrees at such a place.
+        let itself = (true, worktree, "/trees/fix".to_owned());
+        assert_eq!(open(&git(None, true)), itself);
+        let local = (false, WorkspaceKind::LocalCheckout, String::new());
+        assert_eq!(open(&git(None, false)), local);
+        assert!(!open(&Checkout::None).0);
     }
 
     #[test]

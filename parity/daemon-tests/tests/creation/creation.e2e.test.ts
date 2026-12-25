@@ -535,7 +535,7 @@ test.each([
 
 test.each([
   ["workspace.create", "directory", ""],
-  ["workspace.create", "worktree", " (phase 3)"],
+  ["workspace.create", "worktree", ""],
   ["agent.create", "worktree", " (phase 3)"],
 ] as const)(
   "automatic workspace naming uses the draft model before any agent has focus (%s, %s)%s",
@@ -664,14 +664,9 @@ test("creation clamps image attachments before provider dispatch and later turns
   }
 }, 60000);
 
-test.each([
-  ["create_agent_request", " (phase 3)"],
-  ["agent.create.request", " (phase 3)"],
-  ["directory", " (phase 3)"],
-  ["worktree", " (phase 3)"],
-] as const)(
-  "%s creation rejects oversized image attachments before provisioning resources%s",
-  async (kind, _later) => {
+test.each(["create_agent_request", "agent.create.request", "directory", "worktree"] as const)(
+  "%s creation rejects oversized image attachments before provisioning resources",
+  async (kind) => {
     const directory = await mkdtemp(join(tmpdir(), "creation-image-limit-"));
     const daemon = await createCreationDaemon();
     const client = new DaemonClient({ url: daemon.url });

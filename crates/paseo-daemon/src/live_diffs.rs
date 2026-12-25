@@ -1,6 +1,7 @@
 //! Changed lines that somebody follows. They are read once for everybody who wants the same.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -37,8 +38,12 @@ pub struct Wanted {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Start {
     At(From),
-    /// Where the branch left the one that is named, or else the main one.
-    Base(Option<String>),
+    /// Where the branch left the one that is named, or else its base.
+    Base {
+        named: Option<String>,
+        /// The worktrees that Paseo made.
+        worktrees: PathBuf,
+    },
 }
 
 /// The changes come in steps: what changed, the lines of each file that are not as before, and the end.
@@ -259,7 +264,7 @@ impl News {
             let is_hash = name.bytes().all(|byte| byte.is_ascii_hexdigit());
             !(is_hash && matches!(name.len(), 40 | 64))
         };
-        let has_names = matches!(wanted.from, Start::Base(_))
+        let has_names = matches!(wanted.from, Start::Base { .. })
             || from.into_iter().chain(to).any(|name| is_name(&name));
         let mut news = Self {
             root: wanted.root.clone(),
@@ -512,8 +517,8 @@ impl Wanted {
         Ok(Sides {
             from: match &self.from {
                 Start::At(from) => from.clone(),
-                Start::Base(named) => {
-                    let base = base(&self.root, named.as_deref()).await?;
+                Start::Base { named, worktrees } => {
+                    let base = base(&self.root, named.as_deref(), worktrees).await?;
                     From::Split(base.ok_or(Unread::NothingToCompareWith)?)
                 }
             },

@@ -1,11 +1,13 @@
 //! Conversations in the database. A streamed message keeps its pieces apart, so that a new piece
-//! never rewrites the message.
+//! never rewrites the message. Of a conversation that is open, only the outline is in memory.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
-use paseo_core::timeline::{Appended, Entry, History, Intent, Item, Retired, Retirement};
+use paseo_core::timeline::{
+    Appended, Entry, History, Intent, Item, Outline, Retired, Retirement, Shelf,
+};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Deserialize;
 use serde::de::{Deserializer, Visitor};
@@ -14,6 +16,59 @@ use serde_json::{Map, Value, json};
 use super::{Database, Moving};
 
 const SCOPE: &str = "SELECT id FROM timeline_scopes WHERE agent_id = ? AND subagent_id IS NULL";
+
+/// The conversation of an agent or a helper, whose entries are read from the database.
+pub type Conversation = History<Saved>;
+
+/// The entries of one conversation in the database.
+pub struct Saved {
+    database: Arc<Database>,
+    /// `None` until the first row of a new conversation is saved.
+    pub(super) scope: Option<i64>,
+    /// For old rows that do not name theirs.
+    provider: String,
+    /// The entries that this daemon's own form would change, by their first row. They were found
+    /// when the conversation was opened, so the others are read without looking again.
+    odd: HashSet<u64>,
+}
+
+impl Saved {
+    pub(super) fn new(database: &Arc<Database>, scope: Option<i64>, provider: &str) -> Self {
+        Self {
+            database: Arc::clone(database),
+            scope,
+            provider: provider.into(),
+            odd: HashSet::new(),
+        }
+    }
+
+    /// Reads the saved form of an entry.
+    fn entry(&self, seq: u64, row: &str, text: Option<String>) -> serde_json::Result<Entry> {
+        if self.odd.contains(&seq) {
+            return entry(row, text, &self.provider).map(|(entry, _)| entry);
+        }
+        let mut entry: Entry = serde_json::from_str(row)?;
+        if let Some(text) = text
+            && let Item::AssistantMessage { text: empty, .. } | Item::Reasoning { text: empty } =
+                &mut entry.item
+        {
+            *empty = text;
+        }
+        Ok(entry)
+    }
+}
+
+impl Shelf for Saved {
+    type Error = rusqlite::Error;
+
+    fn read(&self, first: u64, last: u64) -> rusqlite::Result<Vec<Entry>> {
+        let Some(scope) = self.scope else {
+            return Ok(vec![]);
+        };
+        self.database
+            .read(|sql| entries(sql, scope, (first, last), self))
+    }
+}
 
 pub struct Conversations {
     database: Arc<Database>,
@@ -25,13 +80,19 @@ impl Conversations {
     }
 
     /// Starts the conversation of a new agent.
-    pub fn create(&self, agent: &str, epoch: &str) -> rusqlite::Result<()> {
-        self.database
-            .write(|sql| create(sql, agent, None, epoch).map(drop))
+    pub fn create(
+        &self,
+        agent: &str,
+        provider: &str,
+        epoch: &str,
+    ) -> rusqlite::Result<Conversation> {
+        let scope = self.database.write(|sql| create(sql, agent, None, epoch))?;
+        let shelf = Saved::new(&self.database, Some(scope), provider);
+        Ok(History::on(shelf, epoch.into()))
     }
 
     /// `provider` is for old rows that do not name theirs.
-    pub fn load(&self, agent: &str, provider: &str) -> rusqlite::Result<Option<History>> {
+    pub fn load(&self, agent: &str, provider: &str) -> rusqlite::Result<Option<Conversation>> {
         self.database.read(|sql| {
             let scope = sql
                 .query_row(
@@ -41,7 +102,8 @@ impl Conversations {
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()?;
-            scope.map(|scope| history(sql, scope, provider)).transpose()
+            let shelf = |id| Saved::new(&self.database, Some(id), provider);
+            scope.map(|scope| history(sql, scope, shelf)).transpose()
         })
     }
 
@@ -57,19 +119,17 @@ impl Conversations {
     pub fn add_all(
         &self,
         agent: &str,
-        history: &mut History,
+        history: &mut Conversation,
         provider: &str,
         rows: Vec<(Item, String)>,
     ) -> rusqlite::Result<()> {
+        let rows = Rows::added_to(history, provider, rows)?;
         self.database.write(|sql| {
             let scope = sql.query_row(SCOPE, [agent], |row| row.get(0))?;
-            for (item, at) in rows {
-                let item = item.limited();
-                let added = history.append(provider, item.clone(), None, &at);
-                add(sql, scope, &added, &item)?;
-            }
-            Ok(())
-        })
+            rows.save(sql, scope)
+        })?;
+        rows.are_saved(history);
+        Ok(())
     }
 
     /// Deletes all that an agent said, and what its helpers said.
@@ -249,6 +309,58 @@ impl Conversations {
     }
 }
 
+/// Rows that were added to a conversation and are not saved yet. They are kept apart because the
+/// conversation may read from the database while they are added, and not while they are saved.
+pub(super) struct Rows(Vec<Row>);
+
+struct Row {
+    seq: u64,
+    entry: Entry,
+    joined: bool,
+    piece: Item,
+}
+
+impl Rows {
+    pub(super) fn added_to(
+        history: &mut Conversation,
+        provider: &str,
+        rows: Vec<(Item, String)>,
+    ) -> rusqlite::Result<Self> {
+        let add = |(item, at): (Item, String)| {
+            let piece = item.limited();
+            let added = history.append(provider, piece.clone(), None, &at)?;
+            Ok(Row {
+                seq: added.seq,
+                entry: added.entry.clone(),
+                joined: added.joined,
+                piece,
+            })
+        };
+        rows.into_iter()
+            .map(add)
+            .collect::<Result<_, _>>()
+            .map(Self)
+    }
+
+    pub(super) fn save(&self, sql: &Transaction, scope: i64) -> rusqlite::Result<()> {
+        for row in &self.0 {
+            let added = Appended {
+                seq: row.seq,
+                entry: &row.entry,
+                joined: row.joined,
+            };
+            add(sql, scope, &added, &row.piece)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn are_saved(&self, history: &mut Conversation) {
+        for row in &self.0 {
+            history.shelved(row.entry.seq_start, true);
+        }
+    }
+}
+
 fn set_moving(sql: &Transaction, scope: i64, moving: Option<&Moving>) -> rusqlite::Result<()> {
     sql.execute(
         "UPDATE timeline_scopes SET provider_switch = ? WHERE id = ?",
@@ -299,13 +411,13 @@ pub(super) fn create(
     Ok(sql.last_insert_rowid())
 }
 
-/// Reads a conversation by its id, its epoch and the number of its next row.
+/// Reads the outline of a conversation by its id, its epoch and the number of its next row.
 pub(super) fn history(
     sql: &Connection,
     (id, epoch, next_seq): (i64, String, u64),
-    provider: &str,
-) -> rusqlite::Result<History> {
-    let mut texts = texts(sql, id)?;
+    shelf: impl FnOnce(i64) -> Saved,
+) -> rusqlite::Result<Conversation> {
+    let mut shelf = shelf(id);
     let mut rows = sql.prepare(
         "SELECT seq_start, row FROM timeline_rows \
          WHERE scope_id = ? AND retired_by IS NULL ORDER BY seq_start",
@@ -313,21 +425,46 @@ pub(super) fn history(
     let rows = rows.query_map([id], |row| {
         Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))
     })?;
-    let mut entries = vec![];
+    let mut outlines = vec![];
     for row in rows {
         let (seq, row) = row?;
-        match entry(&row, texts.remove(&seq), provider) {
-            Ok(entry) => entries.push(entry),
+        match entry(&row, None, &shelf.provider) {
+            Ok((entry, is_odd)) => {
+                outlines.push(Outline::of(&entry));
+                if is_odd {
+                    shelf.odd.insert(seq);
+                }
+            }
             // The rest of the conversation is worth more than none of it.
             Err(error) => tracing::error!(%error, scope = id, seq, "a row cannot be read"),
         }
     }
-    Ok(History::restore(
-        epoch,
-        entries,
-        next_seq,
-        retired(sql, id)?,
-    ))
+    let retired = retired(sql, id)?;
+    Ok(History::restore(shelf, epoch, outlines, next_seq, retired))
+}
+
+/// The entries that begin in these rows.
+fn entries(
+    sql: &Connection,
+    scope: i64,
+    (first, last): (u64, u64),
+    shelf: &Saved,
+) -> rusqlite::Result<Vec<Entry>> {
+    let mut texts = texts(sql, scope, (first, last))?;
+    let mut rows = sql.prepare_cached(
+        "SELECT seq_start, row FROM timeline_rows WHERE scope_id = ? AND retired_by IS NULL \
+         AND seq_start BETWEEN ? AND ? ORDER BY seq_start",
+    )?;
+    let rows = rows.query_map(params![scope, first, last], |row| {
+        Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut entries = vec![];
+    for row in rows {
+        let (seq, row) = row?;
+        // One that cannot be read was reported when the conversation was opened.
+        entries.extend(shelf.entry(seq, &row, texts.remove(&seq)));
+    }
+    Ok(entries)
 }
 
 pub(super) fn add(
@@ -480,31 +617,39 @@ fn fields(entry: &Entry) -> Map<String, Value> {
     row
 }
 
-fn entry(row: &str, text: Option<String>, provider: &str) -> serde_json::Result<Entry> {
+/// Reads the saved form of an entry, and tells whether its own fields do not say it all.
+fn entry(row: &str, text: Option<String>, provider: &str) -> serde_json::Result<(Entry, bool)> {
     let mut row: Value = serde_json::from_str(row)?;
     if let Some(text) = text {
         row["item"]["text"] = text.into();
     }
-    if row["provider"].is_null() {
+    let mut is_odd = row["provider"].is_null();
+    if is_odd {
         row["provider"] = provider.into();
     }
-    let item = row["item"].clone();
-    let mut entry: Entry = serde_json::from_value(row)?;
-    if let Value::Object(fields) = item
-        && json!(entry.item) != Value::Object(fields.clone())
+    let mut entry = Entry::deserialize(&row)?;
+    if row["item"].is_object()
+        && json!(entry.item) != row["item"]
+        && let Value::Object(fields) = row["item"].take()
     {
         // The daemon's own form would lose something, such as pictures in a message.
         entry.item = Item::Other(fields);
+        is_odd = true;
     }
-    Ok(entry)
+    Ok((entry, is_odd))
 }
 
 /// Streamed text by the first row of its message.
-fn texts(sql: &Connection, scope: i64) -> rusqlite::Result<HashMap<u64, String>> {
-    let mut rows = sql.prepare(
-        "SELECT seq_start, text_json FROM timeline_text WHERE scope_id = ? ORDER BY seq_start, seq",
+fn texts(
+    sql: &Connection,
+    scope: i64,
+    (first, last): (u64, u64),
+) -> rusqlite::Result<HashMap<u64, String>> {
+    let mut rows = sql.prepare_cached(
+        "SELECT seq_start, text_json FROM timeline_text WHERE scope_id = ? \
+         AND seq_start BETWEEN ? AND ? ORDER BY seq_start, seq",
     )?;
-    let rows = rows.query_map([scope], |row| {
+    let rows = rows.query_map(params![scope, first, last], |row| {
         Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))
     })?;
     let mut joined: HashMap<u64, String> = HashMap::new();
@@ -550,7 +695,7 @@ impl<'de> Deserialize<'de> for Lossy {
 
 #[cfg(test)]
 mod tests {
-    use paseo_core::timeline::{Metric, ToolStatus};
+    use paseo_core::timeline::{Metric, Part, ToolStatus};
 
     use super::*;
     use crate::adapters::files::TestFolder;
@@ -560,6 +705,18 @@ mod tests {
         let folder = TestFolder::new();
         let database = Database::open(&folder.0.join("paseo.db")).unwrap();
         (folder, Conversations::new(Arc::new(database)))
+    }
+
+    fn assert_same(one: &Conversation, other: &Conversation) {
+        assert_eq!(one.epoch, other.epoch);
+        assert_eq!(one.entries().unwrap(), other.entries().unwrap());
+        assert_eq!(one.next_seq(), other.next_seq());
+        assert_eq!(one.segment_start(), other.segment_start());
+        assert_eq!(one.retired(), other.retired());
+        for part in [Part::Latest, Part::Before(3), Part::After(1)] {
+            let read = |from: &Conversation| from.page(part, 2, true).unwrap();
+            assert_eq!(read(one), read(other));
+        }
     }
 
     fn tool(status: ToolStatus) -> Item {
@@ -582,8 +739,7 @@ mod tests {
             text: text.into(),
             message_id: Some("m".into()),
         };
-        let mut history = History::new("e".into());
-        store.create("a", "e").unwrap();
+        let mut history = store.create("a", "p", "e").unwrap();
         let rows = [
             Item::UserMessage {
                 text: "hi".into(),
@@ -598,29 +754,32 @@ mod tests {
             tool(ToolStatus::Completed),
         ];
         for item in rows {
-            let added = history.append("p", item.clone(), Some("t"), "now");
+            let added = history.append("p", item.clone(), Some("t"), "now").unwrap();
+            let start = added.entry.seq_start;
             store.add("a", &added, &item).unwrap();
+            history.shelved(start, true);
         }
         let facts = vec![Metric::new("Model", "x")];
-        let entry = history.set_metrics("t", facts).unwrap();
+        let entry = history.set_metrics("t", facts).unwrap().unwrap();
         store.update("a", entry).unwrap();
-        assert_eq!(store.load("a", "p").unwrap(), Some(history));
-        assert_eq!(store.load("b", "p").unwrap(), None);
+        assert_same(&store.load("a", "p").unwrap().unwrap(), &history);
+        assert!(store.load("b", "p").unwrap().is_none());
     }
 
     /// The values follow from the code that writes these tables in Paseo.
     #[test]
     fn keeps_the_counts_and_ranges_that_paseo_reads() {
         let (_folder, store) = store();
-        let mut history = History::new("e".into());
-        store.create("a", "e").unwrap();
+        let mut history = store.create("a", "p", "e").unwrap();
         for item in [
             tool(ToolStatus::Running),
             Item::Reasoning { text: "x".into() },
             tool(ToolStatus::Completed),
         ] {
-            let added = history.append("p", item.clone(), None, "now");
+            let added = history.append("p", item.clone(), None, "now").unwrap();
+            let start = added.entry.seq_start;
             store.add("a", &added, &item).unwrap();
+            history.shelved(start, true);
         }
         let list = |query: &str| {
             store.database.read(|sql| {
@@ -641,16 +800,19 @@ mod tests {
     #[test]
     fn a_rewind_leaves_what_paseo_reads() {
         let (_folder, store) = store();
-        let mut history = History::new("e".into());
-        store.create("a", "e").unwrap();
+        let mut history = store.create("a", "p", "e").unwrap();
         let rows = [
             (Item::Reasoning { text: "x".into() }, "one"),
             (tool(ToolStatus::Running), "two"),
             (Item::Reasoning { text: "y".into() }, "two"),
         ];
         for (item, turn) in rows {
-            let added = history.append("p", item.clone(), Some(turn), "now");
+            let added = history
+                .append("p", item.clone(), Some(turn), "now")
+                .unwrap();
+            let start = added.entry.seq_start;
             store.add("a", &added, &item).unwrap();
+            history.shelved(start, true);
         }
         let intent = Intent {
             id: "i".into(),
@@ -660,10 +822,10 @@ mod tests {
         };
         store.set_rewind("a", Some(&intent)).unwrap();
         assert_eq!(store.rewind("a").unwrap(), Some(intent));
-        let (retirement, left) = history.retire(2);
+        let (retirement, left) = history.retire(2).unwrap();
         store.retire("a", retirement, &left, &[]).unwrap();
         assert_eq!(store.rewind("a").unwrap(), None);
-        assert_eq!(store.load("a", "p").unwrap(), Some(history));
+        assert_same(&store.load("a", "p").unwrap().unwrap(), &history);
 
         let list = |query: &str| {
             store.database.read(|sql| {
@@ -688,7 +850,7 @@ mod tests {
     #[test]
     fn keeps_what_it_does_not_know_and_mends_text_that_was_cut_in_an_emoji() {
         let (_folder, store) = store();
-        store.create("a", "e").unwrap();
+        store.create("a", "p", "e").unwrap();
         let picture = json!({ "type": "user_message", "text": "look", "images": [1] });
         let row = |item: &Value, seq: u64| {
             let ranges = json!([{ "startSeq": seq, "endSeq": seq }]);
@@ -716,11 +878,12 @@ mod tests {
             })
             .unwrap();
         let history = store.load("a", "p").unwrap().unwrap();
-        let items: Vec<_> = history.entries().iter().map(|entry| &entry.item).collect();
+        let entries = history.entries().unwrap();
+        let items: Vec<_> = entries.iter().map(|entry| &entry.item).collect();
         assert_eq!(json!(items[0]), picture);
         let text = items[1].streamed_text().unwrap();
         assert!(text.starts_with("a🙂b") && text.contains('\u{fffd}'));
-        store.update("a", &history.entries()[1]).unwrap();
+        store.update("a", &entries[1]).unwrap();
         let saved: String = store
             .database
             .read(|sql| {
