@@ -21,6 +21,7 @@ pub const DETAIL_TITLE: Name = Name::new("settings-detail-header-title");
 pub const DETAIL_BODY: Name = Name::new("settings-detail-scroll-body");
 
 pub const HOSTS: Name = Name::new("client-hosts-section");
+pub const HOSTS_INFO: Name = Name::new("client-hosts-section-info");
 pub const HOSTS_CARD: Name = Name::new("client-hosts-card");
 pub const HOSTS_ADD: Name = Name::new("client-hosts-add-row");
 pub const HOST_PAGE: Name = Name::new("client-host-detail-page");
@@ -48,6 +49,11 @@ pub const HOST_LOOK_PREVIEW: Name = Name::new("host-appearance-preview");
 /// The row of a host in the list of all.
 pub fn known_host(server_id: &str) -> Name {
     Name::of("client-host-row", server_id)
+}
+
+/// How the sidebar shows a host.
+pub fn host_badge(server_id: &str) -> Name {
+    Name::of("host-badge", server_id)
 }
 
 /// What removes a way to reach a host. Not in Paseo.
@@ -134,9 +140,12 @@ pub fn preview(line: usize) -> Name {
     Name::of("settings-preview", line)
 }
 
-/// Tells more about a section. Not in Paseo.
+/// Tells more about a section. Only [`HOSTS_INFO`] is in Paseo.
 pub(crate) fn info(section: &str) -> Name {
-    Name::of("settings-info", section)
+    match section {
+        "Saved hosts" => HOSTS_INFO,
+        _ => Name::of("settings-info", section),
+    }
 }
 
 /// The text of something. Not in Paseo.

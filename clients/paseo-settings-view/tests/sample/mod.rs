@@ -118,5 +118,8 @@ pub fn measured() -> Known {
     let mut host = known().remove(0);
     host.id = ServerId::new("srv_parity").expect("an id");
     host.ways.truncate(1);
+    // Short, because text is wider here than it is there.
+    host.ways[0].connection.endpoint = Endpoint::read("box:7000").expect("an address");
+    host.ways[0].speed = Speed::Unknown;
     host
 }

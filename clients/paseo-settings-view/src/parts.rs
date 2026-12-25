@@ -179,6 +179,8 @@ pub(crate) fn row(
         .flex()
         .flex_wrap()
         .items_center()
+        // What is lower than a switch stays at the top.
+        .content_start()
         .justify_between()
         .gap_3()
         .p_4()

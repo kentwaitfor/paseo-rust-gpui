@@ -55,7 +55,8 @@ const UNNAMED: [&str; 11] = [
 ];
 
 /// These are as wide as their text, and some of them stand at the end of a line.
-const WIDE_AS_TEXT: [&str; 7] = [
+const WIDE_AS_TEXT: [&str; 8] = [
+    "client-hosts-section-info",
     "client-host-detail-back",
     "client-host-detail-title",
     "client-host-add-route",
@@ -116,6 +117,7 @@ fn beside(text: &str) -> Vec<Name> {
             .into(),
         "Default" | "Wide" | "Full" => vec![names::content_width(&text.to_lowercase())],
         "One" => vec![names::select("syntax")],
+        "Name" => vec![names::HOST_LOOK_BADGE],
         "Enter" => vec![names::select("send-shortcut")],
         "Steer" => vec![names::select("send-behavior")],
         "Collapse turns" => vec![names::select("chat-display")],
@@ -132,6 +134,7 @@ fn is_level(ours: Place, theirs: Place) -> bool {
 /// Where the first text ends that needs a second line in a narrow window with made-up widths.
 fn too_long(look: &Look) -> Option<f32> {
     let long = [
+        "Removes this host",
         "Used across",
         "When the agent",
         "When a terminal command is waiting",
@@ -170,7 +173,8 @@ fn wrong(look: &Look) -> Vec<String> {
         let theirs: Place = serde_json::from_value(theirs.clone()).expect("four numbers");
         let (kind, rest) = id.split_once('-').expect("a longer name");
         let is_below = too_long(look).is_some_and(|end| theirs[1] + theirs[3] > end);
-        if kind == "notifications" && is_below {
+        let is_long = kind == "notifications" || look.page.as_deref() == Some("hosts");
+        if is_long && is_below {
             continue;
         }
         let ours = place(&mut driver, &Name::of(kind, rest));

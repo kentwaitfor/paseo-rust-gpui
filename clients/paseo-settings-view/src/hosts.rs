@@ -392,7 +392,8 @@ impl Hosts {
     fn page(&self, host: Option<&Known>, window: &Window, cx: &mut Context<Self>) -> Div {
         let title = self.title(host, window, cx);
         let theme = cx.theme();
-        let page = div().child(title);
+        // The space below the last part counts.
+        let page = div().flex().flex_col().child(title);
         let Some(host) = host else {
             let size = theme.font_sizes.base;
             let nothing = div()
@@ -517,7 +518,10 @@ impl Hosts {
             Badge::Icon => Some(None),
             Badge::Hidden => None,
         };
-        let shown = label.map(|label| badge((host.machine(), looks.color()), label, theme));
+        let shown = label.map(|label| {
+            badge((host.machine(), looks.color()), label, theme)
+                .named(names::host_badge(host.id.as_str()))
+        });
         let preview = div()
             .flex()
             .flex_col()
