@@ -5,6 +5,7 @@ mod agent_making;
 mod agent_requests;
 mod archives;
 mod change_requests;
+mod clearing;
 mod config_requests;
 mod creations;
 mod describe;
@@ -16,15 +17,19 @@ mod file_requests;
 mod frames;
 mod guard;
 mod handshake;
+pub mod host_looks;
 mod import_requests;
 mod keeping_requests;
 mod label_requests;
 mod lanes;
 mod lists;
 mod naming;
+mod new_worktrees;
 mod order;
 mod outbox;
+mod pairing;
 mod password_requests;
+mod pieces;
 mod project_requests;
 mod projectless;
 mod provider_requests;
@@ -32,6 +37,7 @@ mod provider_tools;
 mod queue_requests;
 mod receiving;
 mod recoveries;
+mod relay;
 mod requests;
 mod rights;
 mod rows;
@@ -40,16 +46,22 @@ mod script_requests;
 mod server_info;
 mod sessions;
 pub mod settings;
+mod setup_requests;
 mod subagent_requests;
 mod subscription_id;
 pub mod terminal_reports;
 mod terminal_streams;
+mod terminal_tools;
+mod timeline_requests;
 mod tool_requests;
 mod voice;
 pub mod watching;
 pub mod web_app;
 mod wire;
+mod wording;
 mod workspace_requests;
+mod worktree_archives;
+mod written;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -63,9 +75,8 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::{Extension, Router};
-use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
-use futures_util::stream::SplitSink;
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use paseo_core::access::Refusal;
 use paseo_protocol::{
     ClientFrame, DaemonFrame, DaemonPermission as Permission, DecodeError, SessionInboundMessage,
@@ -78,9 +89,11 @@ use self::provider_requests::{Form, Old, Rows, SubagentForm};
 use self::receiving::Receiving;
 use self::rights::Rights;
 use self::wire::{Incoming, Malformed, Wire};
+use crate::adapters::agent_hooks::AgentHooks;
 use crate::agent_keys::AgentKeys;
 use crate::agents::Agents;
 use crate::catalogs::Known;
+use crate::code_hosts::CodeHosts;
 use crate::config::Settings;
 use crate::followers::Followers;
 use crate::icons::Icons;
@@ -102,6 +115,8 @@ pub type Lanes = lanes::Lanes<workspace_requests::Put>;
 
 pub use guard::Peer;
 pub use lists::Lists;
+pub use pairing::Pairing;
+pub use relay::Relay;
 pub use screens::Screens;
 pub use server_info::ServerIdentity;
 pub use sessions::Sessions;
@@ -139,10 +154,12 @@ pub struct Daemon {
     pub followers: Followers,
     pub icons: Icons,
     pub installations: Installations,
+    pub code_hosts: CodeHosts,
     pub creations: Creations,
     pub diffs: Arc<LiveDiffs>,
     pub lists: Lists,
     pub terminals: Terminals,
+    pub agent_hooks: AgentHooks,
     pub scripts: Scripts,
     pub updates: Arc<Updates>,
     pub screens: Screens,
@@ -152,6 +169,8 @@ pub struct Daemon {
     /// The address that clients reach.
     pub listen: String,
     pub stopping: Stopping,
+    pub pairing: Pairing,
+    pub relay: Relay,
     pub web_app: WebApp,
 }
 
@@ -161,6 +180,7 @@ impl Daemon {
             agents: &self.agents,
             workspaces: &self.workspaces,
             scripts: &self.scripts,
+            hosts: &self.code_hosts,
         }
     }
 }
@@ -206,6 +226,7 @@ async fn open(
     let origin = Origin {
         peer,
         address: address.map(|address| address.0.0.ip()),
+        over_relay: false,
         user_agent: agent.and_then(|agent| Some(agent.to_str().ok()?.to_owned())),
     };
     upgrade
@@ -223,8 +244,9 @@ async fn open(
 /// Where a connection comes from.
 struct Origin {
     peer: Peer,
-    /// `None` if it did not come over a network.
+    /// `None` if it did not come over a network, or over a relay that does not tell.
     address: Option<IpAddr>,
+    over_relay: bool,
     user_agent: Option<String>,
 }
 
@@ -324,9 +346,16 @@ impl Default for Silence {
     }
 }
 
+/// A connection to a client, however it came.
+trait Socket: Stream<Item = Result<Message, axum::Error>> + SendTo + Send + 'static {}
+impl<S: Stream<Item = Result<Message, axum::Error>> + SendTo + Send + 'static> Socket for S {}
+
+trait SendTo: Sink<Message, Error = axum::Error> + Unpin {}
+impl<S: Sink<Message, Error = axum::Error> + Unpin> SendTo for S {}
+
 async fn serve(
     daemon: &Arc<Daemon>,
-    mut socket: WebSocket,
+    mut socket: impl Socket,
     origin: Origin,
     proof: Option<Proof>,
     mut cut: CutOff,
@@ -366,6 +395,7 @@ async fn serve(
         }),
         user_agent: origin.user_agent,
         address: origin.address,
+        over_relay: origin.over_relay,
     };
     let session = daemon
         .sessions
@@ -396,6 +426,8 @@ async fn serve(
         background: says(|able| able.background_agents),
         projectless: says(|able| able.projectless_workspaces),
         replays: names_it("terminal_chunked_replay"),
+        setups: names_it("workspace_setup_observation"),
+        blocked_setups: names_it("workspace_setup_blocked"),
         rewinds: says(|able| able.timeline_rewind_operations),
         replacements: says(|able| able.timeline_replacement_invalidation),
         steers: names_it("agent_active_turn_behaviors"),
@@ -414,7 +446,10 @@ async fn serve(
     let mut receiving = Receiving::default();
     // Has a receiver for each request that is being answered.
     let works = watch::Sender::new(());
-    let wire = Wire::new(able);
+    let mut wire = Wire::new(able);
+    if origin.over_relay {
+        wire = wire.over_relay();
+    }
     let mut incoming = Incoming::new(wire);
     let (mut out, mut from) = socket.split();
     let goodbye = {
@@ -495,7 +530,7 @@ async fn write(
     daemon: &Daemon,
     outbox: &Outbox,
     queue: &mut mpsc::Receiver<Outgoing>,
-    out: &mut SplitSink<WebSocket, Message>,
+    out: &mut impl SendTo,
     wire: Wire,
     stop: impl Future<Output = ()>,
 ) -> Result<(), axum::Error> {
@@ -520,7 +555,7 @@ async fn write(
 async fn deliver(
     daemon: &Daemon,
     outbox: &Outbox,
-    out: &mut SplitSink<WebSocket, Message>,
+    out: &mut impl SendTo,
     wire: Wire,
     outgoing: Outgoing,
 ) -> Result<(), axum::Error> {
@@ -529,6 +564,7 @@ async fn deliver(
             wire.send(out, Message::Binary(frame.take().into())).await?;
         }
         Outgoing::Text(mut text) => wire.send(out, Message::Text(text.take().into())).await?,
+        Outgoing::Page(mut page) => wire.send_page(out, page.take()).await?,
         Outgoing::List(list, text) => {
             if let Some(answer) = requests::list(daemon, *list, &text, outbox).await {
                 tell(out, wire, outbox, answer).await?;
@@ -613,9 +649,9 @@ async fn read(
 
 /// Waits for the client's first message. `None` means it left without one.
 async fn first_message(
-    socket: &mut WebSocket,
+    socket: &mut impl Socket,
 ) -> Result<Option<Box<paseo_protocol::WSHelloMessage>>, Goodbye> {
-    while let Some(Ok(message)) = socket.recv().await {
+    while let Some(Ok(message)) = socket.next().await {
         let Ok(Some(message)) = Incoming::default().take(message).await else {
             return Err(Goodbye::MALFORMED);
         };
@@ -647,7 +683,7 @@ fn text_of(message: Message) -> Option<String> {
 
 /// Sends a message, unless the client has no right to hear it.
 async fn tell(
-    out: &mut SplitSink<WebSocket, Message>,
+    out: &mut impl SendTo,
     wire: Wire,
     outbox: &Outbox,
     frame: DaemonFrame,
@@ -659,24 +695,24 @@ async fn tell(
     wire.send(out, Message::Text(text.into())).await
 }
 
-async fn send(socket: &mut WebSocket, message: &DaemonFrame) -> Result<(), axum::Error> {
+async fn send(socket: &mut impl SendTo, message: &DaemonFrame) -> Result<(), axum::Error> {
     let text = encode(message).map_err(axum::Error::new)?;
     socket.send(Message::Text(text.into())).await
 }
 
-async fn close(socket: WebSocket, goodbye: Goodbye) -> Result<(), axum::Error> {
+async fn close(socket: impl Socket, goodbye: Goodbye) -> Result<(), axum::Error> {
     let Goodbye { code, reason } = goodbye;
     let reason = reason.into();
     end(socket, Some(CloseFrame { code, reason })).await
 }
 
 /// Ends the connection. An ordinary end has no frame.
-async fn end(mut socket: WebSocket, frame: Option<CloseFrame>) -> Result<(), axum::Error> {
+async fn end(mut socket: impl Socket, frame: Option<CloseFrame>) -> Result<(), axum::Error> {
     // The client answers with a close of its own. Without this the last message can be cut off.
     // A client that does not read is not waited for.
     let farewell = tokio::time::timeout(Duration::from_secs(1), async {
         socket.send(Message::Close(frame)).await?;
-        while let Some(Ok(_)) = socket.recv().await {}
+        while let Some(Ok(_)) = socket.next().await {}
         Ok(())
     });
     farewell.await.unwrap_or(Ok(()))

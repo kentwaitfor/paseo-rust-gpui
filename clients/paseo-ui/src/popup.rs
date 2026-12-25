@@ -2,21 +2,21 @@
 //! keyboard, and give it back.
 
 use gpui::prelude::*;
-use gpui::{
-    App, BoxShadow, Div, FocusHandle, MouseButton, Pixels, Stateful, Window, div, point, px,
-};
+use gpui::{App, Div, FocusHandle, MouseButton, Pixels, Stateful, Window, div, px};
 
 use crate::color::Color;
 use crate::floating::{Align, Side, Spot};
 use crate::layout::Viewport;
 use crate::names::{Name, Named};
+use crate::overlay::Overlay;
 use crate::theme::{Theme, radius};
 
 /// Whether it is open, and who had the keyboard before.
 pub(crate) struct Opening {
     focus: FocusHandle,
     before: Option<FocusHandle>,
-    is_open: bool,
+    /// Only while it is open.
+    overlay: Option<Overlay>,
 }
 
 impl Opening {
@@ -24,12 +24,12 @@ impl Opening {
         Self {
             focus: cx.focus_handle(),
             before: None,
-            is_open: false,
+            overlay: None,
         }
     }
 
     pub(crate) fn is_open(&self) -> bool {
-        self.is_open
+        self.overlay.is_some()
     }
 
     /// What has the keyboard while nothing inside has it.
@@ -39,10 +39,10 @@ impl Opening {
 
     /// False if it was open already.
     pub(crate) fn open(&mut self, window: &mut Window, cx: &mut App) -> bool {
-        if self.is_open {
+        if self.is_open() {
             return false;
         }
-        self.is_open = true;
+        self.overlay = Some(Overlay::new(cx));
         self.before = window.focused(cx);
         self.focus.focus(window, cx);
         true
@@ -50,18 +50,23 @@ impl Opening {
 
     /// False if it was closed already.
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut App) -> bool {
-        if !self.is_open {
+        if self.overlay.take().is_none() {
             return false;
         }
-        self.is_open = false;
         let before = self.before.take();
         // Something else may have taken it by now.
-        if self.focus.contains_focused(window, cx)
-            && let Some(before) = before
-        {
-            before.focus(window, cx);
+        if self.focus.contains_focused(window, cx) {
+            match before {
+                Some(before) => before.focus(window, cx),
+                None => window.blur(cx),
+            }
         }
         true
+    }
+
+    /// Nobody has the keyboard after it.
+    pub(crate) fn give_back_to_nobody(&mut self) {
+        self.before = None;
     }
 }
 
@@ -116,6 +121,36 @@ pub(crate) fn is_compact(window: &Window) -> bool {
     Viewport::new(area.width.into(), area.height.into()).is_compact()
 }
 
+/// Goes to what is next inside, and never leaves it.
+pub(crate) fn focus_beside(
+    inside: &FocusHandle,
+    backwards: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let start = window.focused(cx);
+    let mut first = None;
+    loop {
+        if backwards {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        let here = window.focused(cx);
+        if here != start && inside.contains_focused(window, cx) {
+            return;
+        }
+        // Nothing else is there.
+        if here == start || here == first {
+            break;
+        }
+        first = first.or(here);
+    }
+    if let Some(start) = start {
+        window.focus(&start, cx);
+    }
+}
+
 /// Covers the rest of the window. A press on it does nothing else than what `close` does.
 pub(crate) fn backdrop(
     name: Name,
@@ -142,13 +177,7 @@ pub(crate) fn frame(name: Name, background: Color, theme: &Theme) -> Stateful<Di
         .border_1()
         .border_color(theme.colors.border_accent)
         .bg(background)
-        .shadow(vec![BoxShadow {
-            color: shadow.color.into(),
-            offset: point(px(0.), shadow.drop),
-            blur_radius: shadow.blur,
-            spread_radius: px(0.),
-            inset: false,
-        }])
+        .shadow(vec![shadow.cast()])
 }
 
 /// The radius of what lies in a corner of the frame, inside its border.

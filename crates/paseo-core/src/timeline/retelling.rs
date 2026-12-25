@@ -4,7 +4,8 @@ use std::fmt::Write;
 
 use serde_json::Value;
 
-use super::{DELIVERED, History, Item, ToolCall, ToolStatus};
+use super::shelf::Kind;
+use super::{DELIVERED, Entry, History, Item, Shelf, ToolCall, ToolStatus};
 
 /// All lengths count as JavaScript does, in units of UTF-16.
 pub(super) const LIMIT: usize = 100_000;
@@ -28,26 +29,47 @@ pub enum End<'a> {
 ///
 /// A tool call that began before the end and changed after it counts as still running,
 /// because only its latest state is kept.
-pub fn items_until(history: &History, end: End) -> Option<Vec<Item>> {
-    let entries = history.entries();
+pub fn items_until<S: Shelf>(
+    history: &History<S>,
+    end: End,
+) -> Result<Option<Vec<Item>>, S::Error> {
     let last = match end {
-        End::Now => return Some(entries.iter().map(|entry| entry.item.clone()).collect()),
-        End::Row(seq) => entries.iter().find(|entry| entry.seq_end == seq),
-        End::Message(id) => entries.iter().rev().find(|entry| {
-            matches!(&entry.item, Item::AssistantMessage { message_id: Some(known), .. } if known == id)
-        }),
-    }?;
-    let items = entries.iter().filter_map(|entry| match &entry.item {
-        item if entry.seq_end <= last.seq_end => Some(item.clone()),
-        Item::ToolCall(call) if entry.seq_start <= last.seq_end => {
-            let mut call = call.clone();
+        End::Now => Some(u64::MAX),
+        End::Row(seq) => {
+            let mut entries = history.outlines().iter();
+            entries.any(|entry| entry.seq_end == seq).then_some(seq)
+        }
+        End::Message(id) => end_of(history, id)?,
+    };
+    let Some(last) = last else {
+        return Ok(None);
+    };
+    let entries = history.select(|entry| {
+        let is_call = matches!(entry.kind, Kind::Call { .. });
+        entry.seq_end <= last || (is_call && entry.seq_start <= last)
+    })?;
+    let items = entries.into_iter().map(|entry| match entry.item {
+        Item::ToolCall(mut call) if entry.seq_end > last => {
             call.status = ToolStatus::Running;
             call.error = None;
-            Some(Item::ToolCall(call))
+            Item::ToolCall(call)
         }
-        _ => None,
+        item => item,
     });
-    Some(items.collect())
+    Ok(Some(items.collect()))
+}
+
+/// The last row of the last message from the agent with this id.
+fn end_of<S: Shelf>(history: &History<S>, id: &str) -> Result<Option<u64>, S::Error> {
+    for (index, outline) in history.outlines().iter().enumerate().rev() {
+        if outline.kind == Kind::Assistant
+            && let Some(Entry { item, seq_end, .. }) = history.read_one(index)?
+            && matches!(&item, Item::AssistantMessage { message_id: Some(known), .. } if known == id)
+        {
+            return Ok(Some(seq_end));
+        }
+    }
+    Ok(None)
 }
 
 /// The messages and tool calls as text. The oldest are left out if there are too many.
@@ -73,9 +95,8 @@ pub fn retell(items: &[Item], title: Option<&str>, folder: &str) -> String {
 }
 
 /// What the agent did lately, as text: the last `limit` entries, or all of them with 0.
-pub fn activity(history: &History, limit: usize) -> String {
-    let entries = history.entries();
-    let total = entries.len();
+pub fn activity<S: Shelf>(history: &History<S>, limit: usize) -> Result<String, S::Error> {
+    let total = history.len();
     let shown = if limit == 0 { total } else { limit.min(total) };
     let noun = if total == 1 { "activity" } else { "activities" };
     let head = if shown < total {
@@ -83,12 +104,15 @@ pub fn activity(history: &History, limit: usize) -> String {
     } else {
         format!("Showing all {total} {noun}")
     };
-    let recent = entries[total - shown..].iter();
-    let parts: Vec<_> = recent.flat_map(|entry| all_parts(&entry.item)).collect();
+    let recent = history.latest(shown)?;
+    let parts: Vec<_> = recent
+        .iter()
+        .flat_map(|entry| all_parts(&entry.item))
+        .collect();
     if parts.is_empty() {
-        return format!("{head}\n\nNo activity to display.");
+        return Ok(format!("{head}\n\nNo activity to display."));
     }
-    format!("{head}\n\n{}", parts.join("\n"))
+    Ok(format!("{head}\n\n{}", parts.join("\n")))
 }
 
 /// What an item says to somebody who looks at the agent's work.
@@ -364,7 +388,7 @@ mod tests {
     fn history(items: Vec<Item>) -> History {
         let mut history = History::new("epoch".into());
         for item in items {
-            history.append("mock", item, Some("turn"), "now");
+            history.append("mock", item, Some("turn"), "now").unwrap();
         }
         history
     }
@@ -448,17 +472,17 @@ mod tests {
             said("Done.", "a"),
         ]);
         assert_eq!(
-            activity(&history, 0),
+            activity(&history, 0).unwrap(),
             "Showing all 8 activities\n\n[User] Build\n[Thought] Hm\n[mcp__box__open] \
              {\"a\":1}\n[Odd]\n[Tasks]\n- [x] one\n- [ ] two\n[Error] broken\nDone."
         );
         assert_eq!(
-            activity(&history, 2),
+            activity(&history, 2).unwrap(),
             "Showing 2 of 8 activities (limited to 2)\n\n[Error] broken\nDone."
         );
         let empty = History::new("e".into());
         assert_eq!(
-            activity(&empty, 3),
+            activity(&empty, 3).unwrap(),
             "Showing all 0 activities\n\nNo activity to display."
         );
     }
@@ -473,7 +497,7 @@ mod tests {
             call("Bash", ToolStatus::Completed, shell),
             said("Built.", "b"),
         ]);
-        let until = |end| items_until(&history, end);
+        let until = |end| items_until(&history, end).unwrap();
         assert_eq!(until(End::Now).unwrap().len(), 4);
         let first = until(End::Message("a")).unwrap();
         assert_eq!(first, until(End::Row(3)).unwrap());
