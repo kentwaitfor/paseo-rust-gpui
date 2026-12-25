@@ -10,10 +10,22 @@ use crate::font::lines;
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names;
-use crate::theme::ActiveTheme;
+use crate::theme::{ActiveTheme, icon};
 
 /// The title, with the button that closes the sheet. There can be more below it.
 pub(crate) fn header(
+    title: SharedString,
+    close: Press,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    header_with(None, title, close, sizing, window, cx)
+}
+
+/// It begins with an icon.
+pub(super) fn header_with(
+    icon: Option<Icon>,
     title: SharedString,
     close: Press,
     sizing: Sizing,
@@ -43,6 +55,7 @@ pub(crate) fn header(
         .flex()
         .items_center()
         .gap_2()
+        .children(icon.map(|icon| icon.draw(icon::MD, sizing).text_color(muted)))
         .child(title)
         .child(div().flex_none().my(hang).mr(hang).child(close));
     div()

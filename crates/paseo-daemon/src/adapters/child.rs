@@ -78,6 +78,18 @@ impl ProcessGroup {
         }
     }
 
+    /// Asks everything to end by itself.
+    pub fn ask_to_end(&self) {
+        self.note_descendants();
+        if !self.is_gone() {
+            self.alive(kill_process_group(self.leader, Signal::TERM));
+        }
+        for process in &*lock(&self.descendants) {
+            // Many of them are in the group, and have heard it already.
+            let _ = kill_process(process.id, Signal::TERM);
+        }
+    }
+
     /// Ends everything at once.
     pub fn kill(&self) {
         self.note_descendants();
