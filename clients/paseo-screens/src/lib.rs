@@ -9,7 +9,9 @@ mod last;
 pub mod names;
 mod screens;
 mod terminal;
+mod terminals;
 mod waiting;
 
 pub use daemon::{Daemon, FromTerminal, Hear, Told};
 pub use screens::Screens;
+pub use terminals::{CloseTab, NewTerminal, init};

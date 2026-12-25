@@ -56,12 +56,18 @@ impl Opening {
         self.is_open = false;
         let before = self.before.take();
         // Something else may have taken it by now.
-        if self.focus.contains_focused(window, cx)
-            && let Some(before) = before
-        {
-            before.focus(window, cx);
+        if self.focus.contains_focused(window, cx) {
+            match before {
+                Some(before) => before.focus(window, cx),
+                None => window.blur(cx),
+            }
         }
         true
+    }
+
+    /// Nobody has the keyboard after it.
+    pub(crate) fn give_back_to_nobody(&mut self) {
+        self.before = None;
     }
 }
 
@@ -175,7 +181,8 @@ pub(crate) fn frame(name: Name, background: Color, theme: &Theme) -> Stateful<Di
         .shadow(vec![BoxShadow {
             color: shadow.color.into(),
             offset: point(px(0.), shadow.drop),
-            blur_radius: shadow.blur,
+            // GPUI's is how far half of it reaches, and that of a browser is twice as much.
+            blur_radius: shadow.blur / 2.,
             spread_radius: px(0.),
             inset: false,
         }])

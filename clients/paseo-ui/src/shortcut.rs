@@ -26,24 +26,44 @@ impl Keyboard {
     }
 }
 
-/// A key that is pressed with Command, or with Control where there is no such key.
+/// A key that is pressed with others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shortcut {
     pub mac: &'static str,
     pub other: &'static str,
+    with: With,
+}
+
+/// What is held on a Mac. Other keyboards have Control for both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum With {
+    Command,
+    Control,
 }
 
 impl Shortcut {
     pub const fn same(key: &'static str) -> Self {
-        Self {
-            mac: key,
-            other: key,
-        }
+        Self::new(key, key)
+    }
+
+    /// With Command, or with Control where there is no such key.
+    pub const fn new(mac: &'static str, other: &'static str) -> Self {
+        let with = With::Command;
+        Self { mac, other, with }
+    }
+
+    /// With Control everywhere.
+    pub const fn control(mac: &'static str, other: &'static str) -> Self {
+        let with = With::Control;
+        Self { mac, other, with }
     }
 
     fn written(self, keyboard: Keyboard) -> SharedString {
         match keyboard {
-            Keyboard::Mac => format!("⌘{}", self.mac),
+            Keyboard::Mac => match self.with {
+                With::Command => format!("⌘{}", self.mac),
+                With::Control => format!("⌃{}", self.mac),
+            },
             Keyboard::Other => format!("Ctrl+{}", self.other),
         }
         .into()
@@ -71,5 +91,8 @@ mod tests {
         let search = Shortcut::same("K");
         assert_eq!(search.written(Keyboard::Mac), "⌘K");
         assert_eq!(search.written(Keyboard::Other), "Ctrl+K");
+        let terminal = Shortcut::control("⇧`", "Shift+`");
+        assert_eq!(terminal.written(Keyboard::Mac), "⌃⇧`");
+        assert_eq!(terminal.written(Keyboard::Other), "Ctrl+Shift+`");
     }
 }

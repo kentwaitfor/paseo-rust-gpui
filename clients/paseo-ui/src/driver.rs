@@ -78,6 +78,19 @@ impl Driver {
             .simulate_click(place.center(), Modifiers::default());
     }
 
+    /// Clicks with another button than the left one.
+    pub fn click_with(&mut self, button: MouseButton, name: &Name) {
+        self.hover(name);
+        let place = self.find(name).expect("the mouse is on it").center();
+        let none = Modifiers::default();
+        self.window.simulate_mouse_down(place, button, none);
+        self.window.simulate_mouse_up(place, button, none);
+    }
+
+    pub fn right_click(&mut self, name: &Name) {
+        self.click_with(MouseButton::Right, name);
+    }
+
     pub fn click_at(&mut self, place: Point<Pixels>) {
         self.window.simulate_click(place, Modifiers::default());
     }

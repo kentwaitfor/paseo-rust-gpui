@@ -13,3 +13,7 @@ pub const TERMINAL_DISCONNECTED: Name = Name::new("terminal-disconnected");
 pub const TERMINAL_LOADING: Name = Name::new("terminal-attach-loading");
 /// Not in Paseo either.
 pub const TERMINAL_PROBLEM: Name = Name::new("terminal-stream-error");
+
+pub fn rename_terminal(id: &str) -> Name {
+    Name::of("workspace-tab-rename-modal-terminal", id)
+}

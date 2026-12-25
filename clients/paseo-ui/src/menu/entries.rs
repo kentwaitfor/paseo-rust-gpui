@@ -33,6 +33,7 @@ pub struct Item<A> {
     pub(super) icon: Option<(Icon, Pixels)>,
     pub(super) mark: Mark,
     pub(super) shortcut: Option<Shortcut>,
+    pub(super) hint: Option<SharedString>,
     pub(super) status: Status,
     pub(super) is_disabled: bool,
     pub(super) is_muted: bool,
@@ -107,6 +108,7 @@ impl<A> Item<A> {
             icon: None,
             mark: Mark::None,
             shortcut: None,
+            hint: None,
             status: Status::Idle,
             is_disabled: false,
             is_muted: false,
@@ -150,6 +152,13 @@ impl<A> Item<A> {
     #[must_use]
     pub const fn shortcut(mut self, shortcut: Shortcut) -> Self {
         self.shortcut = Some(shortcut);
+        self
+    }
+
+    /// A few small letters at the end, such as the start of an ID.
+    #[must_use]
+    pub fn hint(mut self, text: impl Into<SharedString>) -> Self {
+        self.hint = Some(text.into());
         self
     }
 
