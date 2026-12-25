@@ -38,6 +38,12 @@ pub use terminals::{NoSlot, TerminalFilter, WantedTerminals};
 /// again when it comes back, so that it cannot fill the daemon's memory.
 const LIMIT: usize = 4096;
 
+/// What tells the user to look at something.
+const NOTICES: [Event; 2] = [
+    Event::AgentAttentionRequired,
+    Event::TerminalAttentionRequired,
+];
+
 pub enum Outgoing {
     Text(Waiting<String>),
     /// What a terminal shows.
@@ -105,8 +111,8 @@ struct Wanted {
     workspaces: Vec<workspaces::WantedWorkspaces>,
     queues: Vec<conversations::WantedQueue>,
     events: Vec<(String, Vec<Event>)>,
-    /// The subscriptions to notices about agents that may also notify the user.
-    notifying: Vec<String>,
+    /// The subscriptions to notices that may also notify the user, and what the notices are about.
+    notifying: Vec<(String, Event)>,
     /// Where the user is, once the client has said it.
     presence: Option<Presence>,
     /// Creations, by kind and by the key that the client gave them.
@@ -233,8 +239,10 @@ impl Outbox {
     pub fn follow_events(&self, subscription: String, events: Vec<Event>, notifies: bool) {
         let mut wanted = self.wanted();
         self.make_room(&mut wanted.events);
-        if notifies && events.contains(&Event::AgentAttentionRequired) {
-            wanted.notifying.push(subscription.clone());
+        for event in NOTICES {
+            if notifies && events.contains(&event) {
+                wanted.notifying.push((subscription.clone(), event));
+            }
         }
         wanted.events.push((subscription, events));
     }
@@ -273,7 +281,7 @@ impl Outbox {
         wanted.agents.retain(|one| one.subscription != subscription);
         wanted.queues.retain(|one| one.subscription != subscription);
         wanted.events.retain(|(id, _)| id != subscription);
-        wanted.notifying.retain(|id| id != subscription);
+        wanted.notifying.retain(|(id, _)| id != subscription);
         wanted.creations.retain(|(id, ..)| id != subscription);
         wanted.clients.retain(|(id, _)| id != subscription);
         wanted.timelines.retain(|(id, _)| id != subscription);
@@ -320,6 +328,7 @@ impl Outbox {
             Update::Providers(offer) => self.providers(offer),
             Update::Mark(_) => Vec::new(),
             Update::Terminals { cwd } => self.terminals(cwd, daemon).await,
+            Update::TerminalNotice(notice) => self.terminal_notice(notice, daemon).await,
             Update::Password => self.password(daemon),
             Update::Retired(retired) => self.retired(retired, daemon).await,
             Update::Clients => self.client_list(daemon),

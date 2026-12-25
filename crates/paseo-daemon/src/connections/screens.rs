@@ -2,11 +2,12 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use paseo_core::agents::notices;
+use paseo_core::agents::notices::{self, Presence, Subject};
 use uuid::Uuid;
 
 use super::outbox::Outbox;
-use crate::updates::Notice;
+use crate::terminals::Places;
+use crate::updates::{Notice, TerminalNotice};
 
 /// Every open connection, the oldest first.
 #[derive(Default)]
@@ -29,14 +30,29 @@ impl Screens {
 
     /// The connection that notifies the user, which is decided once.
     pub fn notifies(&self, notice: &Notice) -> Option<Uuid> {
-        *notice.notifies.get_or_init(|| {
-            let open = lock(&self.0);
-            let presences: Vec<_> = open.iter().map(Outbox::presence).collect();
-            let presences = presences.iter().map(Option::as_ref);
-            let now = jiff::Timestamp::now().as_millisecond();
-            let index = notices::recipient(presences, &notice.agent, now)?;
-            open.get(index).map(|outbox| outbox.id)
-        })
+        let subject = Subject::Agent(&notice.agent);
+        let pick = || self.pick(subject, Outbox::presence);
+        *notice.notifies.get_or_init(pick)
+    }
+
+    /// The same for a terminal.
+    pub fn notifies_of_terminal(&self, notice: &TerminalNotice, places: &Places) -> Option<Uuid> {
+        let subject = Subject::Terminal(notice.terminal.id.as_str());
+        let presence = |outbox: &Outbox| outbox.presence_for(&notice.terminal, places);
+        *notice.notifies.get_or_init(|| self.pick(subject, presence))
+    }
+
+    fn pick(
+        &self,
+        subject: Subject,
+        presence: impl Fn(&Outbox) -> Option<Presence>,
+    ) -> Option<Uuid> {
+        let open = lock(&self.0);
+        let presences: Vec<_> = open.iter().map(presence).collect();
+        let presences = presences.iter().map(Option::as_ref);
+        let now = jiff::Timestamp::now().as_millisecond();
+        let index = notices::recipient(presences, subject, now)?;
+        open.get(index).map(|outbox| outbox.id)
     }
 }
 

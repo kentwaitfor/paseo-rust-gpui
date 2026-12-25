@@ -2,21 +2,24 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
+use base64::Engine;
+use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use futures_util::future::join_all;
 use indexmap::IndexMap;
+use paseo_core::agents::Standing;
 use paseo_core::suggestions::holds;
 use paseo_screen::{Palette, Size};
 use paseo_terminals::{
-    Activity, CannotStart, Cut, Environment, Host, Id, Lines, News, Opened, Request, Revision,
-    Start, Starter,
+    Activity, Attention, CannotStart, Cut, Environment, Host, Id, Lines, News, Opened, Reported,
+    Request, Revision, Start, Starter, Working,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::updates::{Update, Updates};
+use crate::updates::{TerminalNotice, Update, Updates};
 
 mod places;
 
@@ -25,6 +28,8 @@ pub use places::{Place, Places, is_within};
 /// How long a program has to end by itself, and then by force.
 const PATIENCE: Duration = Duration::from_secs(2);
 const PATIENCE_WITH_FORCE: Duration = Duration::from_secs(1);
+/// The same for a workspace that is put away.
+const PATIENCE_FOR_WORKSPACE: Duration = Duration::from_millis(1500);
 
 const DEFAULT_SIZE: Size = Size::new(80, 24);
 
@@ -46,6 +51,25 @@ pub struct Shown {
     pub opened: Opened,
     pub title: Option<String>,
     pub activity: Option<Activity>,
+}
+
+impl Shown {
+    /// What the terminal adds to its workspace, and since when.
+    pub fn standing(&self) -> Option<(Standing, String)> {
+        let activity = self.activity?;
+        let since = jiff::Timestamp::try_from(activity.since).unwrap_or_default();
+        Some((standing(activity)?, format!("{since:.3}")))
+    }
+}
+
+fn standing(activity: Activity) -> Option<Standing> {
+    match activity.working {
+        Working::Yes => Some(Standing::Running),
+        Working::No(attention) => attention.map(|attention| match attention {
+            Attention::Finished => Standing::Attention,
+            Attention::NeedsInput => Standing::NeedsInput,
+        }),
+    }
 }
 
 /// What a client that watches a terminal gets.
@@ -90,16 +114,31 @@ pub struct Terminals {
     known: Arc<Mutex<Known>>,
     /// Held while a terminal changes, so that it ends up as its last owner wants it.
     owners: Mutex<HashMap<Id, Owners>>,
+    /// What the programs in each terminal show to report what they do.
+    tokens: Arc<Mutex<HashMap<Id, String>>>,
+    /// Where they report it.
+    reports: Option<String>,
 }
 
 impl Terminals {
-    pub fn new(starter: Starter, start: Start, updates: Arc<Updates>) -> Self {
+    /// `reports` is the address where programs report what they do.
+    pub fn new(
+        starter: Starter,
+        start: Start,
+        reports: Option<String>,
+        updates: Arc<Updates>,
+    ) -> Self {
         let known = Arc::<Mutex<Known>>::default();
-        let hearing = Arc::clone(&known);
+        let tokens = Arc::<Mutex<HashMap<Id, String>>>::default();
+        let (hearing, forgetting) = (Arc::clone(&known), Arc::clone(&tokens));
         let host = Host::new(starter, move |news| {
+            if let News::Exited(id, _) = &news {
+                lock(&forgetting).remove(id);
+            }
             // The terminal waits for this, so clients hear everything in the right order.
-            if let Some(cwd) = hear(&mut lock(&hearing), news) {
-                updates.publish(Update::Terminals { cwd });
+            let mut known = lock(&hearing);
+            for update in hear(&mut known, news) {
+                updates.publish(update);
             }
         });
         Self {
@@ -107,18 +146,27 @@ impl Terminals {
             start,
             known,
             owners: Mutex::default(),
+            tokens,
+            reports,
         }
     }
 
     /// Opens a terminal for a client on the connection `by`.
     pub async fn open(&self, wish: Wish, by: Uuid) -> Result<Shown, CannotStart> {
         let id = Uuid::new_v4().to_string();
-        let environment = Environment::from([
+        let token = BASE64_URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
+        let mut environment = Environment::from([
             ("PASEO_TERMINAL_ID".into(), id.clone()),
             ("PASEO_WORKSPACE_ID".into(), wish.workspace.clone()),
+            ("PASEO_ACTIVITY_TOKEN".into(), token.clone()),
         ]);
+        if let Some(reports) = &self.reports {
+            environment.insert("PASEO_TERMINAL_ACTIVITY_URL".into(), reports.clone());
+        }
+        let id = Id::new(&id);
+        lock(&self.tokens).insert(id.clone(), token);
         let request = Request {
-            id: Id::new(&id),
+            id: id.clone(),
             cwd: wish.cwd,
             workspace: wish.workspace,
             name: wish.name,
@@ -129,7 +177,10 @@ impl Terminals {
             size: wish.size.unwrap_or(DEFAULT_SIZE),
             palette: wish.palette.unwrap_or_default(),
         };
-        let (opened, title) = self.host.open(request).await?;
+        let opened = self.host.open(request).await;
+        let (opened, title) = opened.inspect_err(|_| {
+            lock(&self.tokens).remove(&id);
+        })?;
         if wish.palette.is_some() {
             self.owners().entry(opened.id.clone()).or_default().palette = Some(by);
         }
@@ -217,6 +268,28 @@ impl Terminals {
         self.host.choose_title(id, title)
     }
 
+    /// A program in the terminal says what it does. `false` without the right token.
+    pub fn report(&self, id: &Id, token: &str, reported: Reported) -> bool {
+        let is_right = lock(&self.tokens).get(id).is_some_and(|own| own == token);
+        is_right && self.host.report(id, reported)
+    }
+
+    /// The user looks at the terminal.
+    pub fn seen(&self, id: &Id) {
+        self.host.clear_attention(id);
+    }
+
+    /// The user has seen what finished in this workspace. Open questions stay.
+    pub fn seen_in(&self, workspace: &str) {
+        let of_workspace = |one: &Shown| one.opened.workspace == workspace;
+        let finished = Working::No(Some(Attention::Finished));
+        for one in self.all().iter().filter(|one| of_workspace(one)) {
+            if one.activity.is_some_and(|now| now.working == finished) {
+                self.seen(&one.opened.id);
+            }
+        }
+    }
+
     /// The lines from `start` to `end`, with both of them. Negative numbers count from the end.
     pub fn lines(&self, id: &Id, start: Option<i64>, end: Option<i64>) -> Lines {
         self.host.lines(id, start, end).unwrap_or_default()
@@ -248,12 +321,26 @@ impl Terminals {
 
     /// Returns when the terminal's program has ended. The session that asks sees it end at once.
     pub async fn end(&self, id: &Id, session: &str) {
+        self.end_within(id, session, PATIENCE_WITH_FORCE).await;
+    }
+
+    /// Ends the terminals of a workspace.
+    pub async fn end_all_of(&self, workspace: &str, session: &str) {
+        let all = self.all().into_iter().map(|one| one.opened);
+        let own: Vec<_> = all.filter(|one| one.workspace == workspace).collect();
+        let ends = own
+            .iter()
+            .map(|one| self.end_within(&one.id, session, PATIENCE_FOR_WORKSPACE));
+        join_all(ends).await;
+    }
+
+    async fn end_within(&self, id: &Id, session: &str, with_force: Duration) {
         if let Some(entry) = find(&mut self.known(), id) {
             for (_, watcher) in entry.watchers.extract_if(.., |(of, _)| of == session) {
                 let _ = watcher.send(Event::Ended);
             }
         }
-        self.host.end(id, PATIENCE, PATIENCE_WITH_FORCE).await;
+        self.host.end(id, PATIENCE, with_force).await;
         self.owners().remove(id);
     }
 
@@ -297,8 +384,8 @@ fn find<'a>(known: &'a mut Known, id: &Id) -> Option<&'a mut Entry> {
     all.find(|one| one.shown.opened.id == *id)
 }
 
-/// Returns the folder of the terminal if lists of terminals are not as before.
-fn hear(known: &mut Known, news: News) -> Option<String> {
+/// Returns what clients hear about it.
+fn hear(known: &mut Known, news: News) -> Vec<Update> {
     match news {
         News::Opened {
             terminal: opened,
@@ -316,7 +403,7 @@ fn hear(known: &mut Known, news: News) -> Option<String> {
                 preamble,
                 watchers: vec![],
             });
-            Some(cwd)
+            vec![Update::Terminals { cwd }]
         }
         News::Output {
             terminal,
@@ -324,29 +411,60 @@ fn hear(known: &mut Known, news: News) -> Option<String> {
             revision,
             preamble,
         } => {
-            let entry = find(known, &terminal)?;
+            let Some(entry) = find(known, &terminal) else {
+                return vec![];
+            };
             entry.preamble = preamble;
             let text: Arc<str> = text.into();
             entry.watchers.retain(|(_, watcher)| {
                 let output = Event::Output(Arc::clone(&text), revision);
                 watcher.send(output).is_ok()
             });
-            None
+            vec![]
         }
         News::Title(id, title) => {
-            let shown = &mut find(known, &id)?.shown;
-            shown.title = title;
-            Some(shown.opened.cwd.clone())
+            let Some(entry) = find(known, &id) else {
+                return vec![];
+            };
+            entry.shown.title = title;
+            let cwd = entry.shown.opened.cwd.clone();
+            vec![Update::Terminals { cwd }]
         }
-        News::Activity { terminal, now, .. } => {
-            let shown = &mut find(known, &terminal)?.shown;
-            shown.activity = now;
-            Some(shown.opened.cwd.clone())
+        News::Activity {
+            terminal,
+            before,
+            now,
+        } => {
+            let Some(entry) = find(known, &terminal) else {
+                return vec![];
+            };
+            entry.shown.activity = now;
+            let opened = entry.shown.opened.clone();
+            let mut updates = vec![];
+            if let Some(Working::No(Some(reason))) = now.map(|now| now.working) {
+                updates.push(Update::TerminalNotice(Box::new(TerminalNotice {
+                    terminal: opened.clone(),
+                    reason,
+                    notifies: OnceLock::new(),
+                })));
+            }
+            updates.push(Update::Terminals { cwd: opened.cwd });
+            if before.and_then(standing) != now.and_then(standing) {
+                updates.push(Update::Workspace(opened.workspace));
+            }
+            updates
         }
-        News::CommandFinished(..) => None,
+        News::CommandFinished(..) => vec![],
         News::Exited(id, _) => {
-            let cwd = find(known, &id)?.shown.opened.cwd.clone();
-            let entries = known.get_mut(&cwd)?;
+            let Some(shown) = find(known, &id).map(|entry| entry.shown.clone()) else {
+                return vec![];
+            };
+            let mut updates = vec![];
+            if shown.activity.and_then(standing).is_some() {
+                updates.push(Update::Workspace(shown.opened.workspace));
+            }
+            let cwd = shown.opened.cwd;
+            let entries = known.entry(cwd.clone()).or_default();
             for entry in entries.extract_if(.., |one| one.shown.opened.id == id) {
                 for (_, watcher) in entry.watchers {
                     let _ = watcher.send(Event::Ended);
@@ -355,7 +473,8 @@ fn hear(known: &mut Known, news: News) -> Option<String> {
             if entries.is_empty() {
                 known.shift_remove(&cwd);
             }
-            Some(cwd)
+            updates.push(Update::Terminals { cwd });
+            updates
         }
     }
 }

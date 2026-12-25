@@ -12,6 +12,7 @@ use paseo_protocol::{
 };
 
 use crate::adapters::git;
+use crate::terminals::Shown;
 use crate::workspaces::Entry;
 
 mod standings;
@@ -106,9 +107,15 @@ fn place(workspace: &Workspace, project: &Project) -> ProjectPlacementPayload {
     }
 }
 
-/// A workspace in a list, which also says what its agents are doing. `agents` has the archived
-/// ones too, because the user wrote to them as well. `standings` are those that this client saw.
-pub fn listed(entry: Entry, agents: &[Agent], standings: &Standings) -> CreationSnapshotWorkspace {
+/// A workspace in a list, which also says what its agents and terminals are doing. `agents` has the
+/// archived ones too, because the user wrote to them as well. `standings` are those that this
+/// client saw.
+pub fn listed(
+    entry: Entry,
+    agents: &[Agent],
+    terminals: &[Shown],
+    standings: &Standings,
+) -> CreationSnapshotWorkspace {
     let mut described = workspace(entry);
     let own = agents
         .iter()
@@ -126,10 +133,18 @@ pub fn listed(entry: Entry, agents: &[Agent], standings: &Standings) -> Creation
     });
     let working = helped.filter_map(|agent| agent.subagents_work_since.as_deref());
     let own = own.filter(|agent| agent.archived_at.is_none());
+    let terminals = terminals.iter();
+    let terminals = terminals.filter(|one| one.opened.workspace == described.id);
+    let terminals: Vec<_> = terminals.filter_map(Shown::standing).collect();
     let each = own
         .clone()
         .map(|agent| (agent.standing(), agent.standing_since()))
-        .chain(working.map(|since| (Standing::Running, since)));
+        .chain(working.map(|since| (Standing::Running, since)))
+        .chain(
+            terminals
+                .iter()
+                .map(|(standing, since)| (*standing, since.as_str())),
+        );
     let standing = each.clone().map(|(standing, _)| standing).min();
     let since = each
         .filter(|(one, _)| Some(*one) == standing)
