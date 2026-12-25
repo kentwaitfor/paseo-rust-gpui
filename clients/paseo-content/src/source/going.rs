@@ -1,6 +1,43 @@
 //! Where to go for what somebody wrote as a line.
 
+use std::sync::Arc;
+
 use super::Text;
+
+/// The text and the place in it when somebody was asked for a line. As in the original, that is what the answer is about,
+/// also if there is another text by then.
+#[derive(Debug, Clone)]
+pub struct Origin {
+    text: Arc<Text>,
+    head: usize,
+}
+
+impl Origin {
+    pub fn new(text: Arc<Text>, head: usize) -> Self {
+        Self { text, head }
+    }
+
+    pub fn line(&self) -> usize {
+        self.text.line_at(self.head) + 1
+    }
+
+    /// The place in the text of `now` that is as many letters from its start as the one in the text of then.
+    pub fn place(&self, now: &Text, written: &str) -> Option<usize> {
+        let place = place(&self.text, self.head, written)?;
+        let (then, now) = (self.text.whole(), now.whole());
+        if now.get(..place) == Some(&then[..place]) {
+            return Some(place);
+        }
+        let letters = then[..place].encode_utf16().count();
+        let mut passed = 0;
+        let ends = now.char_indices().map(|(at, letter)| {
+            passed += letter.len_utf16();
+            (at + letter.len_utf8(), passed)
+        });
+        let mut places = std::iter::once((0, 0)).chain(ends);
+        Some(places.find(|(_, passed)| *passed >= letters)?.0)
+    }
+}
 
 /// `None` if nobody can tell what was meant. A line can be a number, one with a sign for so many lines on from `head`, or
 /// a percentage of the text, and after a colon there can be how many letters come before the place in it.
@@ -94,5 +131,23 @@ mod tests {
         }
         let wide = Text::new("😀a".into());
         assert_eq!(place(&wide, 0, "1:2"), Some(4));
+    }
+
+    #[test]
+    fn a_line_is_one_of_the_text_from_when_it_was_asked_for() {
+        let origin = Origin::new(Arc::new(Text::new("é\nb\nc".into())), 3);
+        assert_eq!(origin.line(), 2);
+        for (now, expected) in [
+            ("é\nb\nc", Some(5)),
+            ("new\né\nb\nc", Some(4)),
+            ("😀😀", Some(8)),
+            ("a", None),
+        ] {
+            assert_eq!(
+                origin.place(&Text::new(now.into()), "+1"),
+                expected,
+                "{now}"
+            );
+        }
     }
 }

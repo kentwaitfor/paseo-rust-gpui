@@ -677,14 +677,14 @@ fn matches_are_found_and_replaced() {
 fn a_line_is_gone_to_by_its_number() {
     let mut person = Person::writes(&"some words\n".repeat(200));
     person.presses("ctrl-home down down ctrl-alt-g");
-    let field = names::FILE_LINE_FIELD;
+    let field = names::file_line_field(0);
     assert!(person.driver.has_focus(&field));
     let line = person.driver.heard(&field).unwrap().value;
     assert_eq!(line.as_deref(), Some("3"));
     // It replaces what is there.
     person.types("150:4");
     person.presses("enter");
-    assert!(!person.sees(&names::FILE_LINE));
+    assert!(!person.sees(&names::file_line(0)));
     assert!(person.driver.has_focus(&names::EDITOR));
     assert_eq!(person.cursor(), "150:5");
     person.types("!");
@@ -693,20 +693,53 @@ fn a_line_is_gone_to_by_its_number() {
 
     person.presses("ctrl-alt-g");
     person.types("-49");
-    person.click(&names::FILE_LINE_GO);
+    person.click(&names::file_line_go(0));
     assert_eq!(person.cursor(), "101:1");
     // Nothing happens to what nobody understands, and with Escape.
     for (written, key) in [("here", "enter"), ("7", "escape")] {
         person.presses("ctrl-alt-g");
         person.types(written);
         person.presses(key);
-        assert!(!person.sees(&names::FILE_LINE));
+        assert!(!person.sees(&names::file_line(0)));
         assert_eq!(person.cursor(), "101:1");
         assert!(person.driver.has_focus(&names::EDITOR));
     }
     person.presses("ctrl-alt-g");
-    person.click(&names::FILE_LINE_CLOSE);
-    assert!(!person.sees(&names::FILE_LINE));
+    person.click(&names::file_line_close(0));
+    assert!(!person.sees(&names::file_line(0)));
+}
+
+/// A second row is above the first, and each is about the text from when it was opened.
+#[test]
+fn a_line_can_be_asked_for_twice() {
+    let mut person = Person::writes(&"some words\n".repeat(200));
+    let [first, second] = [0, 1].map(names::file_line_field);
+    person.presses("ctrl-home down down ctrl-alt-g");
+    person.click(&names::EDITOR);
+    person.presses("ctrl-home ctrl-alt-g");
+    assert!(person.driver.has_focus(&second));
+    assert_eq!(
+        person.driver.heard(&first).unwrap().value.as_deref(),
+        Some("3")
+    );
+    assert_eq!(
+        person.driver.heard(&second).unwrap().value.as_deref(),
+        Some("1")
+    );
+    let top = |person: &mut Person, id| person.driver.find(&names::file_line(id)).unwrap().top();
+    assert!(top(&mut person, 1) < top(&mut person, 0));
+
+    person.types("50");
+    person.presses("enter");
+    assert_eq!(person.cursor(), "50:1");
+    assert!(!person.sees(&names::file_line(1)));
+    assert!(person.sees(&names::file_line(0)));
+    person.click(&first);
+    person.presses("ctrl-a");
+    person.types("+10");
+    person.presses("enter");
+    assert_eq!(person.cursor(), "13:1");
+    assert!(!person.sees(&names::file_line(0)));
 }
 
 #[test]

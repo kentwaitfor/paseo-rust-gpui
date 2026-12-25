@@ -20,7 +20,8 @@ use gpui::{
 };
 use paseo_content::source::buffer::{Buffer, Selection};
 use paseo_content::source::commands::Direction;
-use paseo_content::source::{Document, Hit, Setting, Spaces, Spot, Text, Wrap, going};
+use paseo_content::source::going::Origin;
+use paseo_content::source::{Document, Hit, Setting, Spaces, Spot, Text, Wrap};
 use paseo_highlight::Syntax;
 
 use super::code::{self, Pieces};
@@ -306,11 +307,15 @@ impl Source {
         cx.notify();
     }
 
-    /// Goes to the line that somebody wrote, as [`going::place`] understands it.
-    pub fn go_to(&mut self, written: &str, cx: &mut Context<Self>) {
+    /// What a line that somebody is asked for now is about.
+    pub fn origin(&self) -> Origin {
+        Origin::new(self.buffer.text().clone(), self.buffer.selection().head)
+    }
+
+    /// Goes to the line that somebody wrote, as [`Origin::place`] understands it.
+    pub fn go_to(&mut self, origin: &Origin, written: &str, cx: &mut Context<Self>) {
         let text = self.buffer.text().clone();
-        let head = self.buffer.selection().head;
-        let Some(place) = going::place(&text, head, written) else {
+        let Some(place) = origin.place(&text, written) else {
             return;
         };
         self.wanted = Some(text.line_at(place));

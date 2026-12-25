@@ -65,7 +65,21 @@ pub const FILE_OVERWRITE: Name = Name::new("file-overwrite");
 pub const FILE_RELOAD: Name = Name::new("file-reload");
 /// Not in Paseo, where it has only a label.
 pub const FILE_FIND: Name = Name::new("file-find");
-pub const FILE_LINE: Name = Name::new("file-go-to-line");
-pub const FILE_LINE_FIELD: Name = Name::new("file-go-to-line-field");
-pub const FILE_LINE_GO: Name = Name::new("file-go-to-line-go");
-pub const FILE_LINE_CLOSE: Name = Name::new("file-go-to-line-close");
+
+/// A row that asks for a line. There can be several, and the first one is 0. Its parts have names that begin with this
+/// one.
+pub fn file_line(id: usize) -> Name {
+    Name::of("file-go-to-line", id)
+}
+
+pub fn file_line_field(id: usize) -> Name {
+    Name::of(file_line(id).as_str(), "field")
+}
+
+pub fn file_line_go(id: usize) -> Name {
+    Name::of(file_line(id).as_str(), "go")
+}
+
+pub fn file_line_close(id: usize) -> Name {
+    Name::of(file_line(id).as_str(), "close")
+}
