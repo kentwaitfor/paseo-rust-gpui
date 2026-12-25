@@ -20,6 +20,7 @@ use paseo_protocol::{
 
 mod actions;
 mod branches;
+mod committing;
 mod diffs;
 mod live;
 mod merges;
@@ -85,6 +86,10 @@ pub async fn answer(
                 answered => return answered,
             };
             let other = match merges::answer(daemon, other).await {
+                Err(other) => other,
+                answered => return answered,
+            };
+            let other = match committing::answer(daemon, other, outbox).await {
                 Err(other) => other,
                 answered => return answered,
             };
