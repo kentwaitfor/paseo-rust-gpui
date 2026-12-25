@@ -296,3 +296,17 @@ test("a path outside of Paseo's worktrees is refused, also through a link", asyn
     expect(existsSync(kept), kept).toBe(true);
   }
 });
+
+test("a setup that still runs is stopped before its worktree is deleted by its path", async () => {
+  const [begun, ended] = [path.join(root, "begun"), path.join(root, "ended")];
+  const setup = [`touch '${begun}'; sleep 3; touch '${ended}'`];
+  writeFileSync(path.join(repository, "paseo.json"), JSON.stringify({ worktree: { setup } }));
+  git(repository, "add", ".");
+  commit("setup");
+  const { folder } = await worktree();
+  await expect.poll(() => existsSync(begun), { timeout: 10_000 }).toBe(true);
+  expect(await archiveAt(folder)).toMatchObject({ error: null, removedDirectory: true });
+  expect(existsSync(folder)).toBe(false);
+  await new Promise((resolve) => setTimeout(resolve, 4_000));
+  expect(existsSync(ended)).toBe(false);
+}, 30_000);
