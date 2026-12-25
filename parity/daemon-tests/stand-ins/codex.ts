@@ -539,7 +539,9 @@ function say(about: Fields, text: string): void {
 
 async function receive(line: string): Promise<void> {
   const message = JSON.parse(line) as { id?: number; method?: string; params?: Fields; result?: Fields };
-  appendFileSync(LOG, `${JSON.stringify({ pid: process.pid, workspaceId: process.env.PASEO_WORKSPACE_ID, ...message })}\n`);
+  const variables = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("TEST_")));
+  const about = { pid: process.pid, workspaceId: process.env.PASEO_WORKSPACE_ID, variables };
+  appendFileSync(LOG, `${JSON.stringify({ ...about, ...message })}\n`);
   const { id, method, params } = message;
   if (id === undefined) return;
   if (method === undefined) {

@@ -415,20 +415,11 @@ fn wanted(daemon: &Daemon, filter: &FetchAgentsRequestMessageFilter, agent: &Age
             .is_none_or(|asks| asks == agent.attention().is_some())
 }
 
-/// Names what a new agent needs and the daemon does not have yet.
-fn check_agent(request: &AgentCreateRequest) -> Result<(), Missing> {
-    first_missing(&[(
-        request.env.as_ref().is_some_and(|env| !env.is_empty()),
-        "set variables for an agent",
-    )])
-}
-
 pub async fn create(
     daemon: &Arc<Daemon>,
     request: AgentCreateRequest,
     outbox: &Outbox,
-) -> Result<SessionOutboundMessage, Missing> {
-    check_agent(&request)?;
+) -> SessionOutboundMessage {
     let request_id = request.request_id.clone();
     let follow = request.subscribe == Some(true);
     let key = request.idempotency_key.clone();
@@ -463,17 +454,15 @@ pub async fn create(
         // The request was turned down before anything was tried.
         Err(error) => (None, Some(error.to_string()), None),
     };
-    Ok(SessionOutboundMessage::AgentCreateResponse(Box::new(
-        AgentCreateResponse {
-            r#type: Default::default(),
-            payload: AgentCreateResponsePayload {
-                request_id,
-                agent,
-                error,
-                creation,
-            },
+    SessionOutboundMessage::AgentCreateResponse(Box::new(AgentCreateResponse {
+        r#type: Default::default(),
+        payload: AgentCreateResponsePayload {
+            request_id,
+            agent,
+            error,
+            creation,
         },
-    )))
+    }))
 }
 
 /// Makes an agent for an older client, which gets the answer as a status. Only a request with a key can be repeated without making a
@@ -482,23 +471,14 @@ pub async fn create_as_before(
     daemon: &Arc<Daemon>,
     request: CreateAgentRequestMessage,
     outbox: &Outbox,
-) -> Result<(), Missing> {
+) {
     let request_id = Value::from(&*request.request_id);
-    let made = match create_and_describe(daemon, request, outbox).await {
-        Ok(agent) => Ok((agent.id.clone(), serde_json::to_value(agent))),
-        Err(NotMade::Missing(missing)) => return Err(missing),
-        Err(NotMade::Failed { error, code }) => Err((error, code)),
-    };
-    match made {
-        Ok((id, agent)) => {
-            let fields = json!({
-                "agentId": id,
-                "requestId": request_id,
-                "agent": agent.unwrap_or_default(),
-            });
+    match create_and_describe(daemon, request, outbox).await {
+        Ok(agent) => {
+            let fields = json!({ "agentId": agent.id, "requestId": request_id, "agent": agent });
             outbox.frame(status("agent_created", object(fields))).await;
         }
-        Err((error, code)) => {
+        Err(NotMade { error, code }) => {
             tracing::error!(error, "an agent was not created");
             let fields = json!({ "requestId": request_id, "error": error, "errorCode": code });
             let failed = status("agent_create_failed", object(fields));
@@ -508,7 +488,6 @@ pub async fn create_as_before(
                 .await;
         }
     }
-    Ok(())
 }
 
 fn object(fields: Value) -> Map<String, Value> {
@@ -519,14 +498,14 @@ fn object(fields: Value) -> Map<String, Value> {
 }
 
 /// Why an older client did not get an agent.
-enum NotMade {
-    Missing(Missing),
-    Failed { error: String, code: String },
+struct NotMade {
+    error: String,
+    code: String,
 }
 
 impl NotMade {
     fn because(error: impl ToString) -> Self {
-        Self::Failed {
+        Self {
             error: error.to_string(),
             code: "unknown".into(),
         }
@@ -548,7 +527,6 @@ async fn create_and_describe(
     let mut fields = serde_json::to_value(request).unwrap_or_default();
     fields["type"] = "agent.create.request".into();
     let request: AgentCreateRequest = serde_json::from_value(fields).map_err(NotMade::because)?;
-    check_agent(&request).map_err(NotMade::Missing)?;
     let mut asked = serde_json::to_value(&request).unwrap_or_default();
     forget_the_try(&mut asked);
     let again = key.is_some();
@@ -568,7 +546,7 @@ async fn create_and_describe(
     let nobody = |_: CreationSnapshot| -> BoxFuture<'_, ()> { Box::pin(async {}) };
     let made = daemon.creations.create(daemon.makers(), order, &nobody);
     let made = made.await.map_err(NotMade::because)?;
-    let failed = |error: Option<String>, code: Option<String>| NotMade::Failed {
+    let failed = |error: Option<String>, code: Option<String>| NotMade {
         error: error.unwrap_or_else(|| "Agent creation failed".into()),
         code: code.unwrap_or_else(|| "unknown".into()),
     };
@@ -650,6 +628,7 @@ fn new_agent(daemon: &Arc<Daemon>, request: AgentCreateRequest, outbox: &Outbox)
                 tool_servers: tool_servers(config.mcp_servers),
                 tool_policy: config.tool_policy.and_then(tool_policy),
             },
+            variables: request.env.into_iter().flatten().collect(),
             visibility: Visibility::Shown,
         },
         background: request.background,
@@ -810,9 +789,6 @@ pub async fn create_workspace(
         tracing::error!(%error, "an agent for a workspace cannot be read");
         "read this agent"
     })?;
-    if let Some(agent) = &agent {
-        check_agent(agent)?;
-    }
     let mut asked = serde_json::to_value(&request).unwrap_or_default();
     forget_the_try(&mut asked);
     let mut made_from = None;
