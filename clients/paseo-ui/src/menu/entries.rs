@@ -20,6 +20,16 @@ pub enum Entry<A> {
     Separator,
     /// Something to read, with a value at the end of its line if there is one.
     Hint(SharedString, Option<SharedString>),
+    /// Lines like hints, close to each other.
+    Facts(Vec<Fact>),
+}
+
+/// What something is called, and what is known of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fact {
+    pub name: Name,
+    pub label: SharedString,
+    pub value: SharedString,
 }
 
 impl<A> From<Item<A>> for Entry<A> {
