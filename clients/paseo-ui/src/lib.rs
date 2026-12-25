@@ -14,6 +14,7 @@ pub mod icon;
 pub mod layout;
 pub mod names;
 pub mod pointer;
+pub mod scroller;
 pub mod shell;
 pub mod shortcut;
 mod sidebar;
