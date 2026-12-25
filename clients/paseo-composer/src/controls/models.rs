@@ -75,14 +75,17 @@ fn usual<'a>(models: &[&'a Model]) -> Option<&'a Model> {
 impl Chosen {
     /// `provider` is `None` while it is not known.
     pub fn of(provider: Option<&ProviderSnapshotEntry>, runs: Runs<'_>) -> Self {
-        let models = provider.map(selectable).unwrap_or_default();
+        Self::among(&provider.map(selectable).unwrap_or_default(), runs)
+    }
+
+    pub(super) fn among(models: &[&Model], runs: Runs<'_>) -> Self {
         let running = text(runs.model);
         // What runs may have a name that the provider does not list. Then the user's choice says more.
-        let listed = find(&models, running).map(|model| &*model.id);
+        let listed = find(models, running).map(|model| &*model.id);
         let wanted = listed.or(text(runs.chosen_model)).or(running);
         let model = match wanted {
-            Some(wanted) => find(&models, Some(wanted)),
-            None => usual(&models),
+            Some(wanted) => find(models, Some(wanted)),
+            None => usual(models),
         };
         let id = model.map(|model| &*model.id).or(wanted);
         let levels = levels(model, runs);
@@ -133,9 +136,13 @@ fn levels(model: Option<&Model>, runs: Runs<'_>) -> (Option<String>, Vec<Level>)
     (level.map(Into::into), all)
 }
 
-/// The ID if the provider does not list the model.
-pub(super) fn label_of(provider: Option<&ProviderSnapshotEntry>, id: &str) -> String {
-    let models = provider.map(selectable).unwrap_or_default();
+/// Also those that the user can't choose.
+pub(super) fn all(provider: &ProviderSnapshotEntry) -> Vec<&Model> {
+    provider.models.iter().flatten().collect()
+}
+
+/// The ID if the model is not among them.
+pub(super) fn label_of(models: &[&Model], id: &str) -> String {
     let listed = models.iter().find(|model| model.id == id);
     listed.map_or(id, |model| &model.label).into()
 }

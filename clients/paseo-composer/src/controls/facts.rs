@@ -2,7 +2,7 @@
 
 use paseo_protocol::{AgentSnapshotPayload, ProviderSnapshotEntry};
 
-use super::models::{Chosen, Runs, label_of};
+use super::models::{Chosen, Runs, all, label_of};
 use super::{mode_label, thinking_label};
 use crate::context::Context;
 
@@ -22,8 +22,9 @@ pub fn facts(agent: &AgentSnapshotPayload, providers: &[ProviderSnapshotEntry]) 
     let provider = providers
         .iter()
         .find(|entry| entry.provider == agent.provider);
-    let chosen = Chosen::of(provider, runs);
-    let model = chosen.model.as_deref().map(|id| label_of(provider, id));
+    let models = provider.map(all).unwrap_or_default();
+    let chosen = Chosen::among(&models, runs);
+    let model = chosen.model.as_deref().map(|id| label_of(&models, id));
     let level = chosen.level_name().map(Into::into);
     let level = level.or_else(|| Some(thinking_label(chosen.level.as_deref()?, None)));
     let modes = &agent.available_modes;
@@ -34,8 +35,8 @@ pub fn facts(agent: &AgentSnapshotPayload, providers: &[ProviderSnapshotEntry]) 
     let context = Context::of(agent.last_usage.as_ref());
     let context = context.tokens().zip(context.percentage());
     let context = context.map(|(tokens, part)| format!("{tokens} ({}%)", part.min(100.).round()));
-    let all = [model, level, mode, context];
-    Some(all.into_iter().flatten().collect::<Vec<_>>().join(" · "))
+    let facts = [model, level, mode, context];
+    Some(facts.into_iter().flatten().collect::<Vec<_>>().join(" · "))
 }
 
 #[cfg(test)]
@@ -66,7 +67,7 @@ mod tests {
         let provider = json!({
             "provider": "own", "status": "ready", "enabled": true,
             "models": [{
-                "provider": "own", "id": "fast", "label": "Fast One",
+                "provider": "own", "id": "fast", "label": "Fast One", "isSelectable": false,
                 "thinkingOptions": [{ "id": "xhigh", "label": "XHigh" }],
             }],
         });
