@@ -2,10 +2,12 @@
 //!
 //! All lengths are in points. A page can be so long that they need the precision of `f64`.
 
+pub mod buffer;
+pub mod commands;
 mod document;
 mod text;
 mod wrapping;
 
-pub use document::{Anchor, Document, Hit, Mark, Placed, Setting, Wrap};
+pub use document::{Anchor, Document, Hit, Mark, Placed, Setting, Spot, Wrap};
 pub use text::Text;
 pub use wrapping::Spaces;

@@ -4,24 +4,64 @@ use std::ops::Range;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, CursorStyle, Element, ElementId, Entity, GlobalElementId,
-    Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, Style as LayoutStyle, Window, div, fill,
-    point, px, relative,
+    AnyElement, App, Bounds, ContentMask, CursorStyle, Element, ElementId, ElementInputHandler,
+    Entity, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent,
+    Style as LayoutStyle, Window, div, fill, point, px, relative,
 };
 use paseo_content::diff::Stretch;
+use paseo_content::source::Spot;
 
 use super::super::code::Pieces;
 use super::super::face::Fonts;
 use super::super::glyphs;
 use super::super::style::Style;
-use super::{Form, Held, Laid, Source};
+use super::{Form, Laid, Source};
 use crate::scrollbar::track;
 use crate::theme::ActiveTheme;
 
 /// Between a number and the edge of its column.
 const AFTER_NUMBER: f32 = 3.;
 const AFTER_NUMBER_ON_PHONE: f32 = 12.;
+/// How wide the caret is.
+const CARET: f32 = 1.2;
+
+/// The rows that are selected. The editor of the original draws the first one from the top of its
+/// letters on, and the last one to the bottom of them.
+struct Rows {
+    height: f64,
+    /// Where the letters are in a row, and how high they are.
+    letters: (f32, f32),
+    first: f64,
+    last: f64,
+}
+
+impl Rows {
+    /// From where to where a row is marked.
+    fn marked(&self, row: f64) -> (f64, f64) {
+        let above = f64::from(self.letters.0);
+        let below = above + f64::from(self.letters.1);
+        let same = |a: f64, b: f64| (a - b).abs() < 0.5;
+        // Then the rows between them go from letters to letters, and not from row to row.
+        let has_between = self.last - self.first > self.height * 1.5;
+        let next = row + self.height;
+        let top = if same(row, self.first) || has_between && same(row, self.last) {
+            row + above
+        } else if has_between && same(row, self.first + self.height) {
+            self.first + below
+        } else {
+            row
+        };
+        let bottom = if same(row, self.last) || has_between && same(row, self.first) {
+            row + below
+        } else if has_between && same(next, self.last) {
+            next + above
+        } else {
+            next
+        };
+        (top, bottom)
+    }
+}
 
 pub(super) struct Page {
     source: Entity<Source>,
@@ -98,6 +138,7 @@ impl Element for Page {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         self.with_fonts(window, |fonts, _| {
             self.source.update(cx, |source, _| {
+                source.origin = bounds.origin;
                 source.settle(bounds.size, &self.style, fonts);
             });
         });
@@ -121,9 +162,10 @@ impl Element for Page {
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             let source = self.source.read(cx);
             if let Some(laid) = &source.laid {
-                let border = cx.theme().colors.border.into();
+                let colors = &cx.theme().colors;
+                let lines = [colors.border.into(), colors.terminal.cursor.into()];
                 self.with_fonts(window, |fonts, window| {
-                    let painter = Painter::new(bounds, source, laid, &self.style, border, fonts);
+                    let painter = Painter::new(bounds, source, laid, &self.style, lines, fonts);
                     painter.paint(window);
                 });
             }
@@ -132,6 +174,12 @@ impl Element for Page {
             bar.paint(window, cx);
         }
         window.set_cursor_style(CursorStyle::IBeam, hitbox);
+        let source = self.source.read(cx);
+        if source.is_editable {
+            let focus = source.focus.clone();
+            let handler = ElementInputHandler::new(bounds, self.source.clone());
+            window.handle_input(&focus, handler, cx);
+        }
         self.listen(bounds, hitbox, window);
     }
 }
@@ -152,13 +200,13 @@ impl Page {
             }
             source.update(cx, |source, cx| {
                 if event.pressed_button != Some(MouseButton::Left) {
-                    source.is_dragging = false;
+                    source.drag = None;
                 }
                 if let (Some((from, scroll)), Some(bar)) = (source.bar_held, source.bar()) {
                     let to = bar.offset_after(scroll, event.position.y - from);
                     source.scroll_to(to.into(), source.sideways, cx);
-                } else if source.is_dragging {
-                    source.drag(event.position - bounds.origin, cx);
+                } else if source.drag.is_some() {
+                    source.drag_mouse(event.position - bounds.origin, cx);
                 }
             });
         });
@@ -166,7 +214,7 @@ impl Page {
         window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
             if phase.capture() && event.button == MouseButton::Left {
                 source.update(cx, |source, cx| {
-                    source.is_dragging = false;
+                    source.drag = None;
                     if source.bar_held.take().is_some() {
                         cx.notify();
                     }
@@ -192,6 +240,10 @@ struct Painter<'a> {
     indent: f32,
     colors: &'a [Pieces],
     selected: Option<Range<usize>>,
+    composing: Option<Range<usize>>,
+    /// Where the caret is, while it can be seen.
+    caret: Option<Spot>,
+    cursor: Hsla,
     /// How far the page is scrolled, in whole pixels.
     scroll: f64,
     sideways: f64,
@@ -206,7 +258,7 @@ impl<'a> Painter<'a> {
         source: &'a Source,
         laid: &'a Laid,
         style: &'a Style,
-        border: Hsla,
+        [border, cursor]: [Hsla; 2],
         fonts: &'a Fonts<'a>,
     ) -> Self {
         // Otherwise lines would be between pixels.
@@ -218,7 +270,10 @@ impl<'a> Painter<'a> {
             form: source.form,
             indent: source.indent(),
             colors: &source.colors,
-            selected: source.held.as_ref().map(Held::range),
+            selected: Some(source.buffer.selection().range()).filter(|range| !range.is_empty()),
+            composing: source.buffer.composing(),
+            caret: (source.blink.is_some() && source.is_caret_lit).then(|| source.spot()),
+            cursor,
             scroll: whole(source.scroll),
             sideways: whole(source.sideways),
             style,
@@ -242,6 +297,10 @@ impl<'a> Painter<'a> {
                 for line in lines.clone() {
                     self.line(line, seen, window);
                 }
+            });
+            window.paint_layer(|window| {
+                self.unfinished(lines.clone(), window);
+                self.caret(window);
             });
         });
         window.paint_layer(|window| {
@@ -279,17 +338,62 @@ impl<'a> Painter<'a> {
         window.paint_quad(fill(Bounds::from_corners(from, to), color));
     }
 
+    /// A line below says that an input method is not done with it.
+    fn unfinished(&self, lines: Range<usize>, window: &mut Window) {
+        let Some(composing) = &self.composing else {
+            return;
+        };
+        let (top, height) = self.letters();
+        for mark in self.laid.document.marks(composing, lines) {
+            let from = self.left() + mark.from as f32;
+            let end = f32::from(self.bounds.size.width) - super::AFTER;
+            let to = mark.to.map_or(end, |to| self.left() + to as f32);
+            let bottom = self.y(mark.y) + top + height;
+            let area = [from, bottom - 1., (to - from).max(0.)];
+            self.fill(area, bottom, self.style.foreground, window);
+        }
+    }
+
+    fn caret(&self, window: &mut Window) {
+        let Some(spot) = self.caret else { return };
+        let (x, y) = self.laid.document.position(spot);
+        let (top, height) = self.letters();
+        let top = self.y(y) + top;
+        let left = self.left() + x as f32 - CARET / 2.;
+        // A browser draws a border as wide as whole pixels that fit into it.
+        let scale = window.scale_factor();
+        let width = (CARET * scale).floor().max(1.) / scale;
+        self.fill([left, top, width], top + height, self.cursor, window);
+    }
+
+    /// Where the letters of a row are, from its top, and how high they are.
+    fn letters(&self) -> (f32, f32) {
+        let row = self.laid.document.setting().line_height as f32;
+        self.fonts.letters(self.style.code_face(), row)
+    }
+
     fn marks(&self, lines: Range<usize>, window: &mut Window) {
         let Some(selected) = &self.selected else {
             return;
         };
-        let height = self.laid.document.setting().line_height;
-        for mark in self.laid.document.marks(selected, lines) {
+        let document = &self.laid.document;
+        let spot = |place, ends_row| document.position(Spot { place, ends_row }).1;
+        let rows = Rows {
+            height: document.setting().line_height,
+            letters: match self.form {
+                Form::Editor { .. } => self.letters(),
+                Form::Plain | Form::Phone => (0., document.setting().line_height as f32),
+            },
+            first: spot(selected.start, false),
+            last: spot(selected.end, true),
+        };
+        for mark in document.marks(selected, lines) {
             let from = self.left() + mark.from as f32;
             let end = f32::from(self.bounds.size.width) - super::AFTER;
             let to = mark.to.map_or(end, |to| self.left() + to as f32);
-            let area = [from, self.y(mark.y), (to - from).max(0.)];
-            let bottom = self.y(mark.y + height);
+            let (top, bottom) = rows.marked(mark.y);
+            let area = [from, self.y(top), (to - from).max(0.)];
+            let bottom = self.y(bottom);
             self.fill(area, bottom, self.style.selected.ground, window);
         }
     }
@@ -360,5 +464,30 @@ impl<'a> Painter<'a> {
             px(self.y(document.top(line)) + above),
         );
         glyphs::paint(&number, start, |_| self.style.muted, window);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Rows;
+
+    #[test]
+    fn selected_rows_are_marked_without_gaps() {
+        let marked = |count: usize| {
+            let rows = Rows {
+                height: 20.,
+                letters: (3., 14.),
+                first: 100.,
+                last: 80. + 20. * count as f64,
+            };
+            (0..count)
+                .map(|row| rows.marked(100. + 20. * row as f64))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(marked(1), [(103., 117.)]);
+        assert_eq!(marked(2), [(103., 120.), (120., 137.)]);
+        assert_eq!(marked(3), [(103., 117.), (117., 143.), (143., 157.)]);
+        let four = marked(4);
+        assert_eq!(four[1..], [(117., 140.), (140., 163.), (163., 177.)]);
     }
 }

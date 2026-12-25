@@ -280,6 +280,8 @@ pub enum Step {
     Scroll(Point<Pixels>, Point<Pixels>),
     /// Written into what has the focus.
     Write(&'static str),
+    /// Keys with spaces between them, such as `ctrl-end up`.
+    Press(&'static str),
     Wait(Duration),
 }
 
@@ -294,7 +296,7 @@ impl Step {
             })
         };
         match self {
-            Self::Wait(_) | Self::Write(_) => Vec::new(),
+            Self::Wait(_) | Self::Write(_) | Self::Press(_) => Vec::new(),
             Self::MoveTo(position) => vec![moved(position, None)],
             Self::Click(position, count) => {
                 let clicks = (1..=count).flat_map(|click_count| {
@@ -390,6 +392,9 @@ pub fn picture_after<V: Render + 'static>(
             gpui::AppContext::new(cx, |cx| view(window, cx))
         })
         .expect("a window that is never shown");
+    // Only a window in front is told about its focus.
+    app.update_window(window.into(), |_, window, _| window.activate_window())
+        .expect("the window is still there");
     app.run_until_parked();
     for step in steps {
         for event in step.events() {
@@ -412,6 +417,17 @@ pub fn picture_after<V: Render + 'static>(
                         window.dispatch_keystroke(key, cx);
                     };
                     app.update_window(window.into(), write)
+                        .expect("the window is still there");
+                    app.run_until_parked();
+                }
+            }
+            Step::Press(keys) => {
+                for key in keys.split(' ') {
+                    let key = Keystroke::parse(key).expect("a key");
+                    let press = |_, window: &mut Window, cx: &mut App| {
+                        window.dispatch_keystroke(key, cx);
+                    };
+                    app.update_window(window.into(), press)
                         .expect("the window is still there");
                     app.run_until_parked();
                 }

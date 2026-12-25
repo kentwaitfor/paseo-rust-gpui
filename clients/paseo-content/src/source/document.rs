@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
+use super::buffer::{Lines, Step};
 use super::text::Text;
 use super::wrapping::{Spaces, wrapped};
 use crate::diff::document::guessed_letters;
@@ -41,11 +42,28 @@ pub struct Placed {
     pub y: f64,
 }
 
+/// Where a caret can be.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Spot {
+    pub place: usize,
+    /// It is at the end of a row, and not at the start of the next one, where the line goes on.
+    pub ends_row: bool,
+}
+
+impl Spot {
+    pub const fn at(place: usize) -> Self {
+        Self {
+            place,
+            ends_row: false,
+        }
+    }
+}
+
 /// What is at a place of the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hit {
     /// The place between letters that is closest.
-    pub place: usize,
+    pub spot: Spot,
     /// Where the letter starts that is there.
     pub letter: usize,
 }
@@ -96,10 +114,8 @@ impl Document {
         let letters = (0..text.line_count()).map(|at| guessed_letters(text.line(at)));
         let (mut rows, mut width) = (Vec::new(), 0.);
         if let Some(wrap) = setting.wrap {
-            let in_row = (wrap.room / letter).floor().max(1.) as usize;
-            rows = letters
-                .map(|count| (count.div_ceil(in_row).max(1) as u32, true))
-                .collect();
+            let in_row = letters_in(&wrap, letter);
+            rows = letters.map(|count| guessed_rows(count, in_row)).collect();
         } else {
             width = letters.max().unwrap_or(0) as f64 * letter;
         }
@@ -119,6 +135,45 @@ impl Document {
 
     pub fn text(&self) -> &Arc<Text> {
         &self.text
+    }
+
+    /// Goes on with the text after a change. Only the lines that changed are guessed anew.
+    pub fn follow(&mut self, step: &Step) {
+        let Lines {
+            first,
+            before,
+            after,
+        } = step.lines();
+        self.text = step.after.clone();
+        let removed = (first..before).map(|line| guessed_letters(step.before.line(line)));
+        let added = (first..after).map(|line| guessed_letters(step.after.line(line)));
+        if let Some(wrap) = self.setting.wrap {
+            let in_row = letters_in(&wrap, self.letter);
+            let rows = added.map(|count| guessed_rows(count, in_row));
+            self.rows.splice(first..before, rows);
+            self.stack();
+        } else {
+            let width = |letters: Option<usize>| letters.unwrap_or(0) as f64 * self.letter;
+            if width(removed.max()) >= self.width {
+                let all = (0..self.text.line_count()).map(|at| guessed_letters(self.text.line(at)));
+                self.width = width(all.max());
+            } else {
+                self.width = self.width.max(width(added.max()));
+            }
+        }
+        let line = |line: usize| match line {
+            _ if line < first => Some(line),
+            _ if line < before => None,
+            _ => Some(line - before + after),
+        };
+        let measured = std::mem::take(&mut self.measured).into_iter();
+        self.measured = measured
+            .filter_map(|(at, own)| Some((line(at)?, own)))
+            .collect();
+        let strips = std::mem::take(&mut self.strips).into_iter();
+        self.strips = strips
+            .filter_map(|(at, own)| Some((line(at)?, own)))
+            .collect();
     }
 
     pub fn setting(&self) -> &Setting {
@@ -203,6 +258,47 @@ impl Document {
             // Its row is known better now.
             *scroll = self.scroll_to(&anchor);
             anchor = self.anchor(*scroll);
+        }
+    }
+
+    /// Measures the line of a place, so that its position is exact.
+    pub fn measure_at(&mut self, place: usize, ruler: &impl Ruler) {
+        let text = self.text.clone();
+        let line = text.line_at(place);
+        let at = place - text.range(line).start;
+        let mut sideways = 0. ..0.;
+        if self.setting.wrap.is_none() {
+            let starts = self.strip_starts(line, text.line(line));
+            let x = starts[(at / STRIP).min(starts.len() - 1)];
+            // The place can be at the very start of what is after it.
+            sideways = x..x + self.letter * 8.;
+            if at % STRIP < 4 && at >= STRIP {
+                sideways.start -= self.letter;
+            }
+        }
+        if self.measure(line, &sideways, ruler) {
+            self.stack();
+        }
+    }
+
+    /// The spot at a place of the page that may be out of sight. Everything between it and `from` is measured.
+    pub fn reach(&mut self, x: f64, y: f64, from: f64, ruler: &impl Ruler) -> Spot {
+        let sideways = x..x + self.letter;
+        loop {
+            let between = Stretch {
+                top: y.min(from),
+                height: (y - from).abs(),
+            };
+            let mut has_moved = false;
+            let lines = self.lines_in(between);
+            let last = self.text.line_count() - 1;
+            for line in lines.start.min(last)..=lines.end.min(last) {
+                has_moved |= self.measure(line, &sideways, ruler);
+            }
+            if !has_moved {
+                return self.hit(x, y).spot;
+            }
+            self.stack();
         }
     }
 
@@ -292,20 +388,38 @@ impl Document {
         starts.clone()
     }
 
-    /// The row of a line that a place in the line is in. At a break it is the later one.
-    fn row_of(&self, line: usize, at: usize) -> Option<&Placed> {
+    /// The row of a line that a place in the line is in.
+    fn row_of(&self, line: usize, at: usize, ends_row: bool) -> Option<&Placed> {
         let placed = self.placed(line);
-        let after = placed.partition_point(|part| part.fragment.range.start <= at);
+        let after = placed.partition_point(|part| {
+            let start = part.fragment.range.start;
+            start < at || start == at && !ends_row
+        });
         placed.get(after.max(1) - 1)
     }
 
+    /// The part of the text that is in the same row.
+    pub fn row(&self, spot: Spot) -> Range<usize> {
+        let line = self.text.line_at(spot.place);
+        let range = self.text.range(line);
+        let row = self.row_of(line, spot.place - range.start, spot.ends_row);
+        match row.filter(|_| self.setting.wrap.is_some()) {
+            Some(row) => {
+                let row = &row.fragment.range;
+                range.start + row.start..range.start + row.end
+            }
+            None => range,
+        }
+    }
+
     /// How far a place is from the start of its line, and from the top of the page.
-    pub fn position(&self, place: usize) -> (f64, f64) {
+    pub fn position(&self, spot: Spot) -> (f64, f64) {
+        let Spot { place, ends_row } = spot;
         let line = self.text.line_at(place);
         let range = self.text.range(line);
         let at = place.min(range.end) - range.start;
         let top = self.top(line);
-        match self.row_of(line, at) {
+        match self.row_of(line, at, ends_row) {
             Some(row) if row.fragment.range.start <= at && at <= row.fragment.range.end => {
                 let before = row.fragment.width_of(row.fragment.range.start..at);
                 (row.x + before, top + row.y)
@@ -337,7 +451,7 @@ impl Document {
 
     /// Where the page has to be scrolled to for that. The anchor may be of another page of the same text.
     pub fn scroll_to(&self, anchor: &Anchor) -> f64 {
-        self.position(anchor.place).1 + anchor.beyond
+        self.position(Spot::at(anchor.place)).1 + anchor.beyond
     }
 
     pub fn hit(&self, x: f64, y: f64) -> Hit {
@@ -354,13 +468,17 @@ impl Document {
         let placed = self.placed(line);
         let Some(part) = placed.iter().rev().find(is_before).or(placed.first()) else {
             return Hit {
-                place: start,
+                spot: Spot::at(start),
                 letter: start,
             };
         };
         let (place, letter) = part.fragment.closest(x - part.x);
+        let goes_on = placed.last().is_some_and(|last| last.y > part.y);
         Hit {
-            place: start + place,
+            spot: Spot {
+                place: start + place,
+                ends_row: goes_on && place == part.fragment.range.end,
+            },
             letter: start + letter,
         }
     }
@@ -416,6 +534,14 @@ impl Document {
     }
 }
 
+fn letters_in(wrap: &Wrap, letter: f64) -> usize {
+    (wrap.room / letter).floor().max(1.) as usize
+}
+
+fn guessed_rows(letters: usize, in_row: usize) -> (u32, bool) {
+    (letters.div_ceil(in_row).max(1) as u32, true)
+}
+
 /// Where a strip of a line starts, or the line ends.
 fn strip_start(line: &str, strip: usize) -> usize {
     line.floor_char_boundary(strip * STRIP)
@@ -423,6 +549,7 @@ fn strip_start(line: &str, strip: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use super::super::buffer::{Buffer, Change, Edit, Kind, Selection};
     use super::*;
 
     struct Even;
@@ -456,17 +583,17 @@ mod tests {
         let page = settled("one\ntwo\n\nfour", None);
         assert_eq!(page.height(), 112.);
         assert_eq!(page.width(), 40.);
-        assert_eq!(page.position(9), (0., 76.));
-        assert_eq!(page.position(11), (20., 76.));
+        assert_eq!(page.position(Spot::at(9)), (0., 76.));
+        assert_eq!(page.position(Spot::at(11)), (20., 76.));
         assert_eq!(
             page.hit(16., 40.),
             Hit {
-                place: 6,
+                spot: Spot::at(6),
                 letter: 5
             }
         );
-        assert_eq!(page.hit(900., 0.).place, 3);
-        assert_eq!(page.hit(900., 900.).place, 13);
+        assert_eq!(page.hit(900., 0.).spot.place, 3);
+        assert_eq!(page.hit(900., 900.).spot.place, 13);
         assert_eq!(page.word(5), 4..7);
         assert_eq!(page.line(5), 4..8);
     }
@@ -501,9 +628,9 @@ mod tests {
             .map(|part| part.fragment.letters.len())
             .sum();
         assert_eq!(letters, STRIP);
-        assert_eq!(page.hit(5e6 + 34., 20.).place, 500_003);
-        assert_eq!(page.position(500_003).0, 5e6 + 30.);
-        assert_eq!(page.position(3).0, 30.);
+        assert_eq!(page.hit(5e6 + 34., 20.).spot.place, 500_003);
+        assert_eq!(page.position(Spot::at(500_003)).0, 5e6 + 30.);
+        assert_eq!(page.position(Spot::at(3)).0, 30.);
     }
 
     #[test]
@@ -527,5 +654,67 @@ mod tests {
             wrapped.marks(&(2..7), 0..1),
             [mark(16., 20., None), mark(36., 0., Some(20.))]
         );
+    }
+
+    #[test]
+    fn a_change_leaves_what_was_measured() {
+        for room in [None, Some(60.)] {
+            let text = Arc::new(Text::new("one\ntwo three\nfour\nfive six\n".into()));
+            let mut page = settled(text.whole(), room);
+            let mut buffer = Buffer::new(text);
+            for change in [
+                Change::new(5..9, "x\ny\nzzzz zzz"),
+                Change::new(0..3, ""),
+                Change::new(1..10, ""),
+            ] {
+                let edit = Edit {
+                    changes: vec![change],
+                    selection: Selection::default(),
+                    kind: Kind::Other,
+                };
+                buffer.edit(edit, std::time::Duration::ZERO);
+                for step in buffer.take_steps() {
+                    page.follow(&step);
+                }
+                page.settle(&mut 0., 1000., 0. ..500., &Even);
+                let fresh = settled(buffer.text().whole(), room);
+                assert_eq!(
+                    (page.height(), page.width()),
+                    (fresh.height(), fresh.width())
+                );
+                for line in 0..buffer.text().line_count() {
+                    assert_eq!(page.placed(line), fresh.placed(line));
+                    assert_eq!(page.top(line), fresh.top(line));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_caret_can_end_a_row() {
+        let mut page = document("aaaa bbbb\ncc", Some(50.));
+        page.measure_at(0, &Even);
+        let end = Spot {
+            place: 5,
+            ends_row: true,
+        };
+        assert_eq!(page.position(end), (50., 16.));
+        assert_eq!(page.position(Spot::at(5)), (0., 36.));
+        assert_eq!((page.row(end), page.row(Spot::at(5))), (0..5, 5..9));
+        assert_eq!(page.reach(900., 20., 20., &Even), end);
+        assert_eq!(page.reach(10., 60., 20., &Even), Spot::at(11));
+    }
+
+    #[test]
+    fn a_caret_far_out_in_a_long_line_is_found() {
+        let mut page = document(&"0123456789".repeat(10_000), None);
+        for place in [0, STRIP, STRIP + 1, 50_000, 100_000] {
+            page.measure_at(place, &Even);
+            assert_eq!(page.position(Spot::at(place)).0, place as f64 * 10.);
+            assert_eq!(
+                page.reach(place as f64 * 10., 20., 20., &Even),
+                Spot::at(place)
+            );
+        }
     }
 }

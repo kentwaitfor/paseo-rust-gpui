@@ -40,10 +40,21 @@ const LONG = Array.from({ length: 180 }, (_, at) =>
       : `${" ".repeat(at % 6 === 1 ? 0 : 4)}let value_${at} = "text ${at}".len() + ${at}; // it is ${"long ".repeat(at % 25)}`,
 ).join("\n");
 
+const SHORT = 'fn main() {\n    let one = [1, 2];\n    println!("{one:?}");\n}\n';
+
+let folderOfPaseo = "";
+
+/** The files that a case changes. */
+function fillChanged() {
+  for (const name of ["edit.rs", "conflict.rs"]) writeFileSync(path.join(folderOfPaseo, name), SHORT);
+}
+
 function fill(repo: string) {
+  folderOfPaseo = repo;
   const write = (name: string, content: string | Uint8Array) => writeFileSync(path.join(repo, name), content);
   write("notes.md", NOTES);
   write("long.rs", LONG);
+  fillChanged();
   write("page.html", "<!doctype html>\n<title>Page</title>\n<h1>Heading</h1>\n");
   write("empty.txt", "");
   write("data.bin", new Uint8Array(3000).map((_, at) => at % 251));
@@ -54,6 +65,9 @@ function fill(repo: string) {
 
 const seen = (page: any, id: string) => page.getByTestId(id).filter({ visible: true }).first();
 const source = (page: any) => seen(page, "file-mode-source").click();
+
+/** The caret is not seen when the picture would be taken, but it is this much later. */
+const blink = (page: any) => page.waitForTimeout(500);
 
 /** The file, and what is done with it. */
 const cases: Record<string, [string, ((page: any) => Promise<void>)?]> = {
@@ -82,6 +96,30 @@ const cases: Record<string, [string, ((page: any) => Promise<void>)?]> = {
     async (page) => {
       await seen(page, "file-source-editor").locator(".cm-content").click();
       await page.keyboard.press("Control+End");
+      await blink(page);
+    },
+  ],
+  // What was typed is saved by then, and part of it is selected.
+  edit: [
+    "edit.rs",
+    async (page) => {
+      await seen(page, "file-source-editor").locator(".cm-content").click();
+      await page.keyboard.press("Control+Home");
+      await page.keyboard.type("// Typed.\nuse a::b;\n");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Shift+ArrowDown");
+      await page.keyboard.press("Shift+ArrowRight");
+      await blink(page);
+    },
+  ],
+  conflict: [
+    "conflict.rs",
+    async (page) => {
+      await seen(page, "file-source-editor").locator(".cm-content").click();
+      await page.keyboard.press("Control+Home");
+      await page.keyboard.type("// Typed.");
+      writeFileSync(path.join(folderOfPaseo, "conflict.rs"), "// Other.\n");
+      await blink(page);
     },
   ],
   find: [
@@ -104,6 +142,7 @@ async function take(openChat: any) {
   for (const theme of ["light", "dark"]) {
     for (const [name, [file, act]] of Object.entries({ ...cases, ...onPhone })) {
       if (!new RegExp(only).test(name)) continue;
+      fillChanged();
       const isPhone = name in onPhone;
       const size = isPhone ? { width: 390, height: 844 } : { width: 1200, height: 800 };
       const page = await openChat("one", { theme, size });

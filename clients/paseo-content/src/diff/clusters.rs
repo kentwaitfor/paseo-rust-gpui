@@ -8,6 +8,10 @@ const JOINER: char = '\u{200d}';
 
 /// Where the letter that starts at `at` ends.
 pub fn next(text: &str, at: usize) -> usize {
+    next_with(text, at, extends)
+}
+
+fn next_with(text: &str, at: usize, extends: impl Fn(char) -> bool) -> usize {
     let mut rest = text[at..].char_indices().peekable();
     let Some((_, mut before)) = rest.next() else {
         return at;
@@ -23,6 +27,40 @@ pub fn next(text: &str, at: usize) -> usize {
         rest.next();
     }
     text.len()
+}
+
+/// Where the letter that ends at `at` starts.
+pub fn before(text: &str, at: usize) -> usize {
+    before_with(text, at, extends)
+}
+
+/// The same, but an accent or a color of skin is on its own. `None` at the start of the text.
+pub fn before_mark(text: &str, at: usize) -> Option<usize> {
+    if at == 0 {
+        return None;
+    }
+    let start = before_with(text, at, |_| false);
+    // It only says how the letter before it is drawn.
+    let is_variation = |c| matches!(c, '\u{fe00}'..='\u{fe0f}');
+    Some(if text[start..at].contains(is_variation) {
+        before_with(text, start, |_| false)
+    } else {
+        start
+    })
+}
+
+fn before_with(text: &str, at: usize, extends: impl Fn(char) -> bool + Copy) -> usize {
+    // Between two plain letters there is always a boundary, so the search starts there.
+    let bytes = &text.as_bytes()[..at];
+    let plain = bytes.windows(2).rposition(<[u8]>::is_ascii);
+    let mut start = plain.map_or(0, |place| place + 1);
+    loop {
+        let end = next_with(text, start, extends);
+        if end >= at {
+            return start;
+        }
+        start = end;
+    }
 }
 
 /// All places between letters, with both ends of the text.
@@ -56,13 +94,13 @@ fn extends(c: char) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Category {
+pub enum Category {
     Word,
     Space,
     Other,
 }
 
-fn category(letter: &str) -> Category {
+pub fn category(letter: &str) -> Category {
     if letter.chars().all(crate::characters::is_space) {
         Category::Space
     } else if letter

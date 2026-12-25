@@ -1,0 +1,418 @@
+//! What happens in an editor: the caret goes somewhere, or the text changes.
+
+use std::time::Duration;
+
+use gpui::{App, ClipboardItem, Context, KeyDownEvent, Pixels, Window, px};
+use paseo_content::source::Spot;
+use paseo_content::source::buffer::{Edit, Selection};
+use paseo_content::source::commands::{self, Direction};
+
+use super::super::face::Fonts;
+use super::keys::{Command, Erased, Goal, command};
+use super::ruler::Measure;
+use super::{Laid, Source, SourceEvent, colors};
+use crate::shortcut::Keyboard;
+
+use Direction::{Ahead, Back};
+
+/// How long the caret can be seen, and then can't.
+const BLINK: Duration = Duration::from_millis(600);
+/// After Escape, Tab leaves the editor for so long.
+const LEAVING: Duration = Duration::from_secs(2);
+/// How close the caret may get to the edge of the page.
+pub(super) const MARGIN: f64 = 5.;
+
+/// What was copied without being selected.
+#[derive(Default)]
+struct CopiedLine(Option<String>);
+
+impl gpui::Global for CopiedLine {}
+
+impl Source {
+    pub(super) fn spot(&self) -> Spot {
+        Spot {
+            place: self.buffer.selection().head,
+            ends_row: self.ends_row,
+        }
+    }
+
+    /// Lends out what measures the text, once it was laid out.
+    fn measuring<T>(
+        &mut self,
+        window: &Window,
+        cx: &App,
+        work: impl FnOnce(&mut Self, &mut Laid, &Measure) -> T,
+    ) -> Option<T> {
+        let style = self.style(cx);
+        let mut laid = self.laid.take()?;
+        let fonts = Fonts {
+            system: window.text_system(),
+            ui: &style.choices.ui,
+            mono: &style.choices.mono,
+            scale: window.scale_factor(),
+        };
+        let ruler = Measure {
+            fonts: &fonts,
+            face: laid.font.0,
+            fixed: laid.fixed,
+        };
+        let result = work(self, &mut laid, &ruler);
+        self.laid = Some(laid);
+        Some(result)
+    }
+
+    pub(super) fn hear_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(command) = command(&event.keystroke, Keyboard::of(cx)) else {
+            return;
+        };
+        // A page may only look at the clipboard when the browser says that something is pasted.
+        if command == Command::Paste && cfg!(target_family = "wasm") {
+            return;
+        }
+        if command == Command::Collapse {
+            self.leaves_until = (self.clock)(cx) + LEAVING;
+            if self.buffer.selection().is_empty() {
+                return;
+            }
+        }
+        cx.stop_propagation();
+        self.buffer.finish_composing();
+        self.act(command, window, cx);
+        window.notify_text_input_changed(&self.focus);
+    }
+
+    /// Tab indents, except after Escape. Tells whether it did.
+    pub(super) fn tab(
+        &mut self,
+        direction: Direction,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.is_editable || (self.clock)(cx) < self.leaves_until {
+            return false;
+        }
+        self.act(Command::Indent(direction), window, cx);
+        true
+    }
+
+    fn act(&mut self, command: Command, window: &Window, cx: &mut Context<Self>) {
+        let (text, selection) = (self.buffer.text().clone(), self.buffer.selection());
+        let edit = match command {
+            Command::Go(goal) => return self.go(goal, false, window, cx),
+            Command::Extend(goal) => return self.go(goal, true, window, cx),
+            Command::Delete(erased) => {
+                let to = self.erased(erased, window, cx);
+                commands::delete(selection, to)
+            }
+            Command::BreakLine => Some(commands::break_line(&text, selection)),
+            Command::AddLine => Some(commands::add_line(&text, selection)),
+            Command::SplitLine => Some(commands::split_line(selection)),
+            Command::SwapLetters => commands::swap_letters(&text, selection),
+            Command::Indent(Ahead) => commands::indent_more(&text, selection),
+            Command::Indent(Back) => commands::indent_less(&text, selection),
+            Command::MoveLines(to) => commands::move_lines(&text, selection, to),
+            Command::CopyLines(stays) => Some(commands::copy_lines(&text, selection, stays)),
+            Command::DeleteLines => {
+                let below = self.beside_row(Ahead, window, cx).0.place;
+                commands::delete_lines(&text, selection, below)
+            }
+            Command::SelectLine => {
+                return self.select(commands::select_line(&text, selection), false, cx);
+            }
+            Command::SelectAll => {
+                // It stays where it is, as in the original.
+                let all = Selection {
+                    anchor: 0,
+                    head: text.whole().len(),
+                };
+                self.buffer.select(all);
+                return self.light(cx);
+            }
+            Command::Collapse => {
+                return self.select(Selection::at(selection.head), self.ends_row, cx);
+            }
+            Command::Copy => return self.copy(cx),
+            Command::Cut => {
+                let copied = commands::copied(&text, selection);
+                self.copy(cx);
+                Some(commands::cut(selection, &copied))
+            }
+            Command::Paste => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    self.paste_text(&text, cx);
+                }
+                return;
+            }
+            Command::Undo => {
+                self.buffer.undo();
+                return self.changed(cx);
+            }
+            Command::Redo => {
+                self.buffer.redo();
+                return self.changed(cx);
+            }
+            Command::Save => return cx.emit(SourceEvent::Saves),
+        };
+        if let Some(edit) = edit {
+            self.edit(edit, cx);
+        }
+    }
+
+    pub(super) fn copy(&self, cx: &mut App) {
+        let copied = commands::copied(self.buffer.text(), self.buffer.selection());
+        if copied.text.is_empty() && !copied.is_line {
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(copied.text.clone()));
+        cx.set_global(CopiedLine(copied.is_line.then_some(copied.text)));
+    }
+
+    pub(super) fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        let text = plain(text);
+        let line = cx.try_global::<CopiedLine>();
+        let is_line = line.is_some_and(|line| line.0.as_ref() == Some(&text));
+        let edit = commands::paste(self.buffer.text(), self.buffer.selection(), &text, is_line);
+        self.edit(edit, cx);
+    }
+
+    fn edit(&mut self, edit: Edit, cx: &mut Context<Self>) {
+        let now = (self.clock)(cx);
+        self.buffer.edit(edit, now);
+        self.changed(cx);
+    }
+
+    /// The person changed the text.
+    pub(super) fn changed(&mut self, cx: &mut Context<Self>) {
+        let steps = self.buffer.take_steps();
+        if !steps.is_empty() {
+            let mut own = self.colors.to_vec();
+            for step in &steps {
+                colors::follow(&mut own, step);
+                if let Some(laid) = &mut self.laid {
+                    laid.document.follow(step);
+                }
+            }
+            self.colors = own.into();
+            self.color(cx);
+            cx.emit(SourceEvent::Edited);
+        }
+        self.moved(false, cx);
+    }
+
+    /// The caret is somewhere else now.
+    pub(super) fn moved(&mut self, ends_row: bool, cx: &mut Context<Self>) {
+        self.ends_row = ends_row;
+        self.wanted_x = None;
+        self.follows_caret = true;
+        self.light(cx);
+    }
+
+    fn select(&mut self, selection: Selection, ends_row: bool, cx: &mut Context<Self>) {
+        self.buffer.select(selection);
+        self.moved(ends_row, cx);
+    }
+
+    /// Shows the caret, and lets it blink from now on.
+    pub(super) fn light(&mut self, cx: &mut Context<Self>) {
+        self.is_caret_lit = true;
+        self.blink = (self.is_editable && self.has_focus).then(|| {
+            cx.spawn(async move |source, cx| {
+                loop {
+                    cx.background_executor().timer(BLINK).await;
+                    let blinks = source.update(cx, |source, cx| {
+                        source.is_caret_lit = !source.is_caret_lit;
+                        cx.notify();
+                    });
+                    if blinks.is_err() {
+                        break;
+                    }
+                }
+            })
+        });
+        cx.notify();
+    }
+
+    fn go(&mut self, goal: Goal, extends: bool, window: &Window, cx: &mut Context<Self>) {
+        let selection = self.buffer.selection();
+        // Without Shift, keys that go only a little stop at the edge of what is selected.
+        let edge = match goal {
+            Goal::Letter(to) | Goal::Word(to) | Goal::Row(to) | Goal::Page(to) => Some(to),
+            Goal::RowEdge(_) | Goal::LineEdge(_) | Goal::All(_) => None,
+        };
+        if let Some(direction) = edge.filter(|_| !extends && !selection.is_empty()) {
+            let range = selection.range();
+            let to = match direction {
+                Back => range.start,
+                Ahead => range.end,
+            };
+            return self.select(Selection::at(to), false, cx);
+        }
+        let (spot, x) = match goal {
+            Goal::Row(direction) => self.beside_row(direction, window, cx),
+            Goal::Page(direction) => self.beside_page(direction, window, cx),
+            _ => (self.beside(goal, window, cx), None),
+        };
+        let anchor = if extends {
+            selection.anchor
+        } else {
+            spot.place
+        };
+        let head = spot.place;
+        self.select(Selection { anchor, head }, spot.ends_row, cx);
+        self.wanted_x = x;
+    }
+
+    fn beside(&mut self, goal: Goal, window: &Window, cx: &App) -> Spot {
+        let (text, spot) = (self.buffer.text().clone(), self.spot());
+        let at = spot.place;
+        let line = text.line_at(at);
+        Spot::at(match goal {
+            Goal::Letter(direction) => commands::beside_letter(&text, at, direction),
+            Goal::Word(direction) => commands::beside_word(&text, at, direction),
+            Goal::LineEdge(Back) => text.range(line).start,
+            Goal::LineEdge(Ahead) => text.range(line).end,
+            Goal::All(Back) => 0,
+            Goal::All(Ahead) => text.whole().len(),
+            Goal::RowEdge(direction) => {
+                let row = self.row(window, cx);
+                let line_range = text.range(line);
+                return match direction {
+                    Ahead if at == row.end => Spot::at(line_range.end),
+                    Ahead => Spot {
+                        place: row.end,
+                        ends_row: row.end < line_range.end,
+                    },
+                    // A second press goes on to the start of the line.
+                    Back if row.start == line_range.start || at == row.start => {
+                        Spot::at(commands::line_start(&text, line, at))
+                    }
+                    Back => Spot::at(row.start),
+                };
+            }
+            Goal::Row(_) | Goal::Page(_) => at,
+        })
+    }
+
+    /// What is in the row of the caret.
+    fn row(&mut self, window: &Window, cx: &App) -> std::ops::Range<usize> {
+        let spot = self.spot();
+        let row = self.measuring(window, cx, |_, laid, ruler| {
+            laid.document.measure_at(spot.place, ruler);
+            laid.document.row(spot)
+        });
+        row.unwrap_or(spot.place..spot.place)
+    }
+
+    /// The spot in the row above or below, and how far from the left the caret wants to be.
+    fn beside_row(
+        &mut self,
+        direction: Direction,
+        window: &Window,
+        cx: &App,
+    ) -> (Spot, Option<f64>) {
+        let spot = self.spot();
+        let moved = self.measuring(window, cx, |source, laid, ruler| {
+            let document = &mut laid.document;
+            document.measure_at(spot.place, ruler);
+            let (x, top) = document.position(spot);
+            let (x, height) = (source.wanted_x.unwrap_or(x), document.setting().line_height);
+            let middle = top + height / 2.;
+            let y = match direction {
+                Back => middle - height,
+                Ahead => middle + height,
+            };
+            let row = document.row(spot);
+            let around = document.setting().around;
+            // There is no other row, so it goes to the end of this one.
+            let to = if y < around {
+                Spot::at(row.start)
+            } else if y > document.height() - around {
+                Spot::at(row.end)
+            } else {
+                document.reach(x, y, middle, ruler)
+            };
+            (to, Some(x))
+        });
+        moved.unwrap_or((spot, None))
+    }
+
+    fn beside_page(
+        &mut self,
+        direction: Direction,
+        window: &Window,
+        cx: &App,
+    ) -> (Spot, Option<f64>) {
+        let (spot, view) = (self.spot(), self.view());
+        let moved = self.measuring(window, cx, |source, laid, ruler| {
+            let document = &mut laid.document;
+            document.measure_at(spot.place, ruler);
+            let (x, top) = document.position(spot);
+            let (x, height) = (source.wanted_x.unwrap_or(x), document.setting().line_height);
+            let page = (view - MARGIN).max(height);
+            let from = match direction {
+                Back => top,
+                Ahead => top + height,
+            };
+            let around = document.setting().around;
+            let y = match direction {
+                Back => (from - page).max(around),
+                Ahead => (from + page).min(document.height() - around - 1.),
+            };
+            let to = document.reach(x, y, from, ruler);
+            document.measure_at(to.place, ruler);
+            // The caret stays where it is in the window, if it was in there.
+            if top > source.scroll && top + height < source.scroll + view {
+                source.scroll += document.position(to).1 - document.position(spot).1;
+            }
+            (to, Some(x))
+        });
+        moved.unwrap_or((spot, None))
+    }
+
+    fn erased(&mut self, erased: Erased, window: &Window, cx: &App) -> usize {
+        let text = self.buffer.text().clone();
+        let at = self.buffer.selection().head;
+        // At an edge it takes the break of the line.
+        let or_break = |edge: usize, direction| match direction {
+            Back if at > edge => edge,
+            Back => at.saturating_sub(1),
+            Ahead if at < edge => edge,
+            Ahead => text.whole().len().min(at + 1),
+        };
+        match erased {
+            Erased::Letter(Back) => commands::backspace(&text, at),
+            Erased::Letter(Ahead) => commands::beside_letter(&text, at, Ahead),
+            Erased::Word(direction) => commands::word_to_delete(&text, at, direction),
+            Erased::RestOfLine => commands::rest_to_delete(&text, at),
+            Erased::RowEdge(direction) => {
+                let row = self.row(window, cx);
+                or_break(
+                    if direction == Back {
+                        row.start
+                    } else {
+                        row.end
+                    },
+                    direction,
+                )
+            }
+        }
+    }
+
+    /// Where a caret is drawn in the view, if it is on the page.
+    pub(super) fn caret_at(&self, spot: Spot) -> Option<(Pixels, Pixels)> {
+        let laid = self.laid.as_ref()?;
+        let (x, y) = laid.document.position(spot);
+        let left = laid.gutter + self.indent() + (x - self.sideways) as f32;
+        Some((px(left), px((y - self.scroll) as f32)))
+    }
+}
+
+/// All lines of an editor end in the same way.
+pub(super) fn plain(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}

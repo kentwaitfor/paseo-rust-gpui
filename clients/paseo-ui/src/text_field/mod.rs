@@ -13,6 +13,8 @@ mod mouse;
 mod rows;
 mod surface;
 
+pub(crate) use edited::utf16;
+
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
