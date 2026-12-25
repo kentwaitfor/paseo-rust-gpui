@@ -293,6 +293,9 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// Puts what new agents begin with into today's terms, if it is in those of an older version.
+    fn modernize(&self, _mode: &mut Option<String>, _options: &mut Map<String, Value>) {}
+
     /// Whether an agent can have tool servers of its own.
     fn takes_tool_servers(&self) -> bool {
         false

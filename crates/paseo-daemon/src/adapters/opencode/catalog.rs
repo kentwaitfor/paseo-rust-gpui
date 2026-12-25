@@ -121,7 +121,7 @@ fn choosable(agents: Vec<wire::Agent>) -> Vec<Mode> {
     modes.collect()
 }
 
-/// Paseo has looks for OpenCode's own two modes.
+/// Paseo has looks for OpenCode's own two modes, and knows how much they may do.
 fn with_looks(mode: Mode) -> Mode {
     let looks = match mode.id.as_str() {
         "build" => ("Shield", "moderate"),
@@ -131,6 +131,7 @@ fn with_looks(mode: Mode) -> Mode {
     Mode {
         icon: Some(looks.0.into()),
         color_tier: Some(looks.1.into()),
+        permission_tier: Some(looks.1.into()),
         ..mode
     }
 }

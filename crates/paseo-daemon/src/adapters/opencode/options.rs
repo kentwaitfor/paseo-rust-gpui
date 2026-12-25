@@ -50,6 +50,14 @@ pub fn check(options: &Map<String, Value>) -> Result<(), ProviderError> {
     OPTIONS.check_all(ID, options)
 }
 
+/// Older versions of Paseo had a mode for accepting everything.
+pub fn modernize(mode: &mut Option<String>, options: &mut Map<String, Value>) {
+    if mode.as_deref() == Some("full-access") {
+        *mode = Some("build".into());
+        options.insert(AUTO_ACCEPT.into(), true.into());
+    }
+}
+
 pub fn accepts_all(options: &Map<String, Value>) -> bool {
     options.get(AUTO_ACCEPT) == Some(&Value::Bool(true))
 }
@@ -145,6 +153,18 @@ mod tests {
         let expected = "Invalid providerOptions for 'opencode': providerOptions.auto_accept: \
                         Invalid input: expected boolean, received number";
         assert_eq!(error.to_string(), expected);
+    }
+
+    #[test]
+    fn the_mode_that_accepted_everything_is_an_option_now() {
+        let begin = |mode: &str| {
+            let mut mode = Some(mode.to_owned());
+            let mut options = map(json!({ "auto_accept": false }));
+            modernize(&mut mode, &mut options);
+            (mode.unwrap(), accepts_all(&options))
+        };
+        assert_eq!(begin("full-access"), ("build".into(), true));
+        assert_eq!(begin("plan"), ("plan".into(), false));
     }
 
     #[test]

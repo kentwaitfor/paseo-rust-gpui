@@ -35,7 +35,7 @@ use futures_util::future::BoxFuture;
 use hyper::Method;
 use paseo_core::agents::{
     About, Answer, Capabilities, Catalog, Change, Command, Config, Earlier, Mode, Prompt, Saved,
-    Session,
+    Session, Setting,
 };
 use paseo_core::timeline::Item;
 use serde_json::{Map, Value, json};
@@ -717,6 +717,21 @@ impl Provider for OpenCode {
 
     fn asks_nobody(&self, options: &Map<String, Value>) -> bool {
         options::accepts_all(options)
+    }
+
+    fn silencer(&self) -> Option<&'static str> {
+        Some(options::AUTO_ACCEPT)
+    }
+
+    fn modernize(&self, mode: &mut Option<String>, options: &mut Map<String, Value>) {
+        options::modernize(mode, options);
+    }
+
+    fn settings_before<'a>(
+        &'a self,
+        _config: &'a Config,
+    ) -> BoxFuture<'a, Result<Option<Vec<Setting>>, ProviderError>> {
+        Box::pin(async { Ok(Some(options::settings())) })
     }
 
     fn takes_tool_servers(&self) -> bool {
