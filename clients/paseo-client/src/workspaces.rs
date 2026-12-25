@@ -4,13 +4,13 @@
 use std::collections::BTreeMap;
 
 use paseo_protocol::{
-    ArchiveWorkspaceRequest, ArchiveWorkspaceResponseMessagePayload,
-    WorkspaceArchiveInspectRequest, WorkspaceArchiveInspectResponsePayload,
-    WorkspaceArchiveUndoRequest, WorkspaceArchiveUndoResponsePayload, WorkspaceArchiveWarning,
-    WorkspaceClearAttentionRequest, WorkspaceClearAttentionRequestWorkspaceId,
-    WorkspaceClearAttentionResponsePayload, WorkspaceMarkUnreadRequest,
-    WorkspaceMarkUnreadResponsePayload, WorkspacePinSetRequest, WorkspacePinSetResponsePayload,
-    WorkspaceTitleSetRequest, WorkspaceTitleSetResponsePayload,
+    ArchiveWorkspaceRequest, ArchiveWorkspaceResponseMessagePayload, ProjectRemoveRequest,
+    ProjectRemoveResponsePayload, WorkspaceArchiveInspectRequest,
+    WorkspaceArchiveInspectResponsePayload, WorkspaceArchiveUndoRequest,
+    WorkspaceArchiveUndoResponsePayload, WorkspaceArchiveWarning, WorkspaceClearAttentionRequest,
+    WorkspaceClearAttentionRequestWorkspaceId, WorkspaceClearAttentionResponsePayload,
+    WorkspaceMarkUnreadRequest, WorkspaceMarkUnreadResponsePayload, WorkspacePinSetRequest,
+    WorkspacePinSetResponsePayload, WorkspaceTitleSetRequest, WorkspaceTitleSetResponsePayload,
 };
 
 use crate::questions::Failure;
@@ -163,6 +163,35 @@ pub fn undone(answer: &WorkspaceArchiveUndoResponsePayload) -> Result<(), Failur
     agreed(answer.accepted, &answer.error, otherwise)
 }
 
+/// What came of removing a project, if the daemon did not fail.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Removed {
+    Done,
+    /// Something would be lost that nobody agreed to, by the workspaces.
+    Blocked(Vec<(String, Vec<WorkspaceArchiveWarning>)>),
+}
+
+/// With all its workspaces. If `force`, whatever is lost with them.
+pub fn remove_project(project: &str, force: bool) -> ProjectRemoveRequest {
+    ProjectRemoveRequest {
+        r#type: Default::default(),
+        project_id: project.into(),
+        force: force.then_some(true),
+        request_id: String::new(),
+    }
+}
+
+pub fn removed(answer: &ProjectRemoveResponsePayload) -> Result<Removed, Failure> {
+    let blocked = answer.blocked.iter().flatten();
+    let blocked = blocked.map(|own| (own.workspace_id.clone(), own.warnings.clone()));
+    let blocked: Vec<_> = blocked.collect();
+    if !answer.accepted && !blocked.is_empty() {
+        return Ok(Removed::Blocked(blocked));
+    }
+    agreed(answer.accepted, &answer.error, "removeProject rejected")?;
+    Ok(Removed::Done)
+}
+
 /// The user reads the reason of the daemon, if it gives one.
 fn agreed(is_agreed: bool, why: &Option<String>, otherwise: &str) -> Result<(), Failure> {
     if is_agreed {
@@ -236,6 +265,24 @@ mod tests {
         assert_eq!(
             answer(json!({ "canceled": true, "error": "no" })),
             Ok(Archived::Canceled)
+        );
+    }
+
+    #[test]
+    fn a_project_that_is_blocked_tells_by_what() {
+        let answer = |accepted: bool, blocked: serde_json::Value| {
+            let answer = json!({
+                "requestId": "r", "projectId": "p", "accepted": accepted, "error": null,
+                "blocked": blocked,
+            });
+            removed(&serde_json::from_value(answer).unwrap()).map_err(|why| why.to_string())
+        };
+        let blocked = json!([{ "workspaceId": "w", "warnings": [{ "message": "one" }] }]);
+        assert_eq!(answer(true, json!([])), Ok(Removed::Done));
+        assert!(matches!(answer(false, blocked), Ok(Removed::Blocked(all)) if all[0].0 == "w"));
+        assert_eq!(
+            answer(false, json!([])),
+            Err("removeProject rejected".into())
         );
     }
 

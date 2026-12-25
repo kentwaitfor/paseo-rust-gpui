@@ -266,6 +266,7 @@ fn play_all(stories: &str) {
                 has_times: host.has_times || !host.has_told,
                 adds_workspaces: host.adds_workspaces,
                 archiving: &nothing,
+                removing: &nothing,
                 adds_loose_workspaces: host.adds_loose,
                 can: Abilities::default(),
             });

@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use paseo_client::workspaces::Archived;
+use paseo_client::workspaces::{Archived, Removed};
 use paseo_protocol::{CreationSnapshotWorkspace, WorkspaceArchiveWarning};
-use paseo_screens::{Answer, ArchivesWorkspaces, ChangesWorkspaces};
+use paseo_screens::{Answer, ArchivesWorkspaces, ChangesWorkspaces, RemovesProjects};
 
 use crate::daemon::Shared;
 
@@ -47,5 +47,12 @@ impl ArchivesWorkspaces for Shared {
     fn undo_archive(&self, workspace: &str, before: Box<CreationSnapshotWorkspace>) -> Answer<()> {
         let (client, workspace) = (self.client.clone(), workspace.to_owned());
         Box::pin(async move { client.undo_archive(&workspace, before).await })
+    }
+}
+
+impl RemovesProjects for Shared {
+    fn remove_project(&self, project: &str, force: bool) -> Answer<Removed> {
+        let (client, project) = (self.client.clone(), project.to_owned());
+        Box::pin(async move { client.remove_project(&project, force).await })
     }
 }

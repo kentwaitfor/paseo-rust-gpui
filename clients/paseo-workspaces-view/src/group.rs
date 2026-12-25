@@ -1,16 +1,20 @@
 //! The header of a group, and the small links in it.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, FontWeight, MouseButton, Role, SharedString, div, px};
+use gpui::{
+    AnyElement, App, Div, FontWeight, MouseButton, MouseDownEvent, Role, SharedString, div, px,
+};
 use paseo_ui::control::{Control, Press, Ring, Tooltip};
 use paseo_ui::floating::Side;
 use paseo_ui::icon::Icon;
+use paseo_ui::loader::spinner_of;
 use paseo_ui::names::{Name, Named};
 use paseo_ui::theme::{ActiveTheme, Theme, radius};
 use paseo_workspaces::{Group, GroupKey};
 
 use crate::mark::{self, Backdrop};
 use crate::names;
+use crate::row::Heard;
 use crate::sizes::{END, GAP, Item, LINE, PADDING, Sizes};
 
 /// `None` for a group without a name. `add` starts a new workspace in it.
@@ -18,6 +22,7 @@ pub(crate) fn header(
     group: &Group,
     fold: Press,
     add: Press,
+    menu: Option<Heard<MouseDownEvent>>,
     sizes: Sizes,
     cx: &App,
 ) -> Option<Control> {
@@ -63,6 +68,9 @@ pub(crate) fn header(
         .hover(move |header| header.bg(hovered))
         .active(move |header| header.bg(pressed))
         .on_click(fold)
+        .when_some(menu, |header, menu| {
+            header.on_mouse_down(MouseButton::Right, menu)
+        })
         .children(leading(group, title, &backdrop, sizes, theme))
         .child(
             div()
@@ -114,6 +122,18 @@ fn leading(
                 .draw(sizes.icon(), sizes.sizing)
                 .text_color(theme.colors.foreground_muted),
         )),
+        GroupKey::Project(_) if group.is_removing => {
+            let color = theme.colors.foreground_muted;
+            let spinner = spinner_of(names::REMOVING_SPINNER, px(8.), color);
+            let place = div()
+                .named(names::REMOVING)
+                .size(sizes.icon())
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center();
+            Some(place.child(spinner).into_any_element())
+        }
         GroupKey::Project(key) => {
             let mark = mark::project((key, title), group.state, backdrop, sizes, theme);
             // It is lighter in the text around it.

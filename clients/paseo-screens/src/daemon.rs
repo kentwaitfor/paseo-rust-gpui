@@ -16,6 +16,7 @@ use paseo_workspaces::{Abilities as WorkspaceAbilities, adding};
 
 use crate::adding::AddsProjects;
 use crate::archiving::ArchivesWorkspaces;
+use crate::removing::RemovesProjects;
 use crate::workspaces::ChangesWorkspaces;
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
@@ -32,7 +33,7 @@ pub enum Withdrawn {
     Busy,
 }
 
-pub trait Daemon: AddsProjects + ArchivesWorkspaces + ChangesWorkspaces {
+pub trait Daemon: AddsProjects + ArchivesWorkspaces + ChangesWorkspaces + RemovesProjects {
     /// The user looks at the chat with this agent, and at no other.
     fn view(&self, agent: Option<&str>);
     /// These have a tab. The chats of all others can go.

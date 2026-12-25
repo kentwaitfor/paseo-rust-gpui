@@ -23,6 +23,10 @@ pub const TIMESTAMP: Name = Name::new("sidebar-workspace-timestamp");
 pub const GROUP_CHEVRON: Name = Name::new("sidebar-group-chevron");
 pub const PROJECT_BADGE: Name = Name::new("project-status-badge");
 pub const WAITING_RING: Name = Name::new("status-waiting-ring");
+/// In place of the picture of a project that is being removed.
+pub const REMOVING: Name = Name::new("project-status-indicator-archiving");
+/// Not in Paseo, where it has none.
+pub const REMOVING_SPINNER: Name = Name::new("project-removing-spinner");
 pub const ARCHIVING: Name = Name::new("workspace-archive-pending-indicator");
 pub const ARCHIVING_SPINNER: Name = Name::new("workspace-archive-pending-spinner");
 /// Not in Paseo, where it has only a label.
@@ -53,6 +57,15 @@ pub fn row(key: &WorkspaceKey) -> Name {
 /// What opens the menu of a row.
 pub fn kebab(key: &WorkspaceKey) -> Name {
     Name::of("sidebar-workspace-kebab", key)
+}
+
+/// After a right click on the header of a project.
+pub fn project_menu(project: &ProjectKey) -> Name {
+    Name::of("sidebar-project-context-menu", project)
+}
+
+pub fn remove_project(project: &ProjectKey) -> Name {
+    Name::of("sidebar-project-menu-remove", project)
 }
 
 /// Archives with one press.

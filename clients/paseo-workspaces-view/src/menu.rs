@@ -9,13 +9,14 @@ use paseo_ui::menu::{Entry, Item, Menu};
 use paseo_ui::names::Named;
 use paseo_ui::shortcut::Shortcut;
 use paseo_ui::theme::{Theme, icon, radius};
-use paseo_workspaces::{Action, Workspace, WorkspaceKey};
+use paseo_workspaces::{Action, Group, ProjectKey, Workspace, WorkspaceKey};
 
 use crate::mark::Backdrop;
 use crate::names;
 use crate::sizes::{Sizes, TITLE_LINE};
 
 const ARCHIVE_KEYS: Shortcut = Shortcut::same("⌫").shifted();
+pub(crate) const PROJECT_WIDTH: Pixels = px(220.);
 pub(crate) const TITLE: &str = "Workspace actions";
 pub(crate) const WIDTH: Pixels = px(260.);
 /// What is below the dots fades towards them.
@@ -178,5 +179,28 @@ pub(crate) fn new(cx: &mut App) -> Entity<Menu<Action>> {
         Menu::new(names::ACTIONS, paseo_ui::menu::Opens::BelowAtEnd, cx)
             .width(WIDTH)
             .sheet_on_phones(Some(TITLE.into()))
+    })
+}
+
+/// What the user can do with a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProjectAction {
+    Remove,
+}
+
+pub(crate) fn project_entries(key: &ProjectKey, group: &Group) -> Vec<Entry<ProjectAction>> {
+    let name = names::remove_project(key);
+    let item = Item::new(name, "Remove project", ProjectAction::Remove);
+    let item = item.icon_of(Icon::Trash, icon::SM);
+    vec![match group.is_removing {
+        true => item.pending("Removing...").into(),
+        false => item.into(),
+    }]
+}
+
+/// Only at the mouse.
+pub(crate) fn new_of_project(cx: &mut App) -> Entity<Menu<ProjectAction>> {
+    cx.new(|cx| {
+        Menu::new(names::ACTIONS, paseo_ui::menu::Opens::BelowAtEnd, cx).width(PROJECT_WIDTH)
     })
 }

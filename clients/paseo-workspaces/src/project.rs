@@ -15,7 +15,7 @@ use crate::actions::Abilities;
 use crate::activity::Activities;
 use crate::arrangement::Sort;
 use crate::collation::{by_name, by_text};
-use crate::key::{HostId, ProjectKey};
+use crate::key::{HostId, ProjectHome, ProjectKey};
 use crate::workspace::Workspace;
 
 /// The projects and workspaces of a daemon.
@@ -51,12 +51,16 @@ pub struct Host<'a> {
     pub can: Abilities,
     /// The user wants to archive these, and the daemon takes its time to look at them.
     pub archiving: &'a BTreeSet<String>,
+    /// By the ids of the projects that it is about to remove.
+    pub removing: &'a BTreeSet<String>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct Project {
     pub(crate) key: ProjectKey,
     pub(crate) name: String,
+    pub(crate) homes: Vec<ProjectHome>,
+    pub(crate) is_removing: bool,
     pub(crate) adds_workspaces: bool,
     pub(crate) workspaces: Vec<Arc<Workspace>>,
     has_own_name: bool,
@@ -146,10 +150,17 @@ fn add(
     let adds = host.adds_workspaces || said.project_kind == Kind::Git;
     let own_name = said.project_custom_name.clone().flatten();
     let has_own_name = own_name.as_ref().is_some_and(|name| !name.is_empty());
+    let home = ProjectHome {
+        host: host.id.clone(),
+        id: said.project_id.clone(),
+    };
+    let is_removing = host.removing.contains(&said.project_id);
     let Some(known) = projects.get_mut(key) else {
         let project = Project {
             key: key.clone(),
             name: own_name.unwrap_or_else(|| said.project_display_name.clone()),
+            homes: vec![home],
+            is_removing,
             adds_workspaces: adds,
             workspaces: vec![],
             has_own_name,
@@ -157,6 +168,8 @@ fn add(
         projects.insert(key.clone(), project);
         return;
     };
+    known.homes.push(home);
+    known.is_removing |= is_removing;
     known.adds_workspaces |= adds;
     if let Some(name) = own_name
         && has_own_name

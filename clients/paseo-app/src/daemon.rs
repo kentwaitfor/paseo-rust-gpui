@@ -383,6 +383,8 @@ fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
             pins: can("workspacePinning"),
             marks_unread: can("workspaceMarkUnread"),
             archives: can("workspaceArchiveWarnings") && can("workspaceArchiveUndo"),
+            tells_losses: can("workspaceArchiveWarnings"),
+            removes_projects: can("projectRemove"),
         },
         directory,
     }

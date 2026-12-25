@@ -22,17 +22,17 @@ use paseo_ui::shell::covered_end_of_list;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast;
 use paseo_workspaces::{
-    Action, Body, Empty, Fold, Group, GroupKey, List, More, Pinned, ProjectKey, Row, Rows,
-    Workspace, WorkspaceKey,
+    Action, Body, Empty, Fold, Group, GroupKey, List, More, Pinned, ProjectHome, ProjectKey, Row,
+    Rows, Workspace, WorkspaceKey,
 };
 
 use crate::ago::{ago, until};
 use crate::empty::{ADD_PROJECT, CLEAR_FILTERS, IMPORT_SESSION, Offer, loading};
 use crate::group;
-use crate::menu::{self, Kebab};
+use crate::menu::{self, Kebab, ProjectAction};
 use crate::names;
 use crate::renaming::{Settled, TitleField};
-use crate::row::{self, Extras, Presses};
+use crate::row::{self, Extras, Heard, Presses};
 use crate::section::{self, Header};
 use crate::sizes::{GROUP_END, Item, Sizes};
 
@@ -55,6 +55,8 @@ pub enum ListEvent {
     /// `None` for one without a project.
     NewWorkspace(Option<ProjectKey>),
     AddProject,
+    /// The user has not agreed to it yet. With its name.
+    RemoveProject(ProjectHome, String),
     ImportSession,
     ClearFilters,
     /// In the browser.
@@ -82,6 +84,10 @@ pub struct ListView {
     /// The rows with a field in place of their title.
     fields: BTreeMap<WorkspaceKey, (Entity<TitleField>, Subscription)>,
     _menu: Subscription,
+    project_menu: Entity<Menu<ProjectAction>>,
+    /// Whose menu that is, or was last.
+    project: Option<ProjectKey>,
+    _project_menu: Subscription,
 }
 
 struct About {
@@ -120,7 +126,11 @@ impl ListView {
         cx: &mut Context<Self>,
     ) -> Self {
         let menu = menu::new(cx);
+        let project_menu = menu::new_of_project(cx);
         Self {
+            _project_menu: cx.subscribe(&project_menu, Self::hear_project_menu),
+            project_menu,
+            project: None,
             _menu: cx.subscribe_in(&menu, window, Self::hear_menu),
             menu,
             room: toast::room_in_sidebar(cx),
@@ -143,6 +153,7 @@ impl ListView {
             self.selected = selected;
             self.follow_fields(cx);
             self.fill_menu(cx);
+            self.fill_project_menu(cx);
             cx.notify();
         }
     }
@@ -261,6 +272,60 @@ impl ListView {
             }
         });
         cx.notify();
+    }
+
+    fn project_group(&self) -> Option<(&ProjectKey, &Group)> {
+        let key = self.project.as_ref()?;
+        let Body::Groups(groups) = &self.list.workspaces.body else {
+            return None;
+        };
+        let mut groups = groups.iter();
+        let own = groups.find(|own| matches!(&own.key, GroupKey::Project(own) if own == key))?;
+        Some((key, own))
+    }
+
+    fn fill_project_menu(&self, cx: &mut Context<Self>) {
+        let entries = self.project_group();
+        let entries = entries.map(|(key, own)| menu::project_entries(key, own));
+        if let Some(entries) = entries {
+            self.project_menu
+                .update(cx, |menu, cx| menu.show(entries, cx));
+        }
+    }
+
+    fn open_project_menu(
+        &mut self,
+        key: &ProjectKey,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.project = Some(key.clone());
+        self.fill_project_menu(cx);
+        self.project_menu.update(cx, |menu, cx| {
+            menu.rename(names::project_menu(key));
+            menu.open_at(at, window, cx);
+        });
+        cx.notify();
+    }
+
+    fn hear_project_menu(
+        &mut self,
+        _: Entity<Menu<ProjectAction>>,
+        event: &MenuEvent<ProjectAction>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.notify();
+        let (MenuEvent::Chosen(ProjectAction::Remove), Some((_, own))) =
+            (event, self.project_group())
+        else {
+            return;
+        };
+        let name = own.title.clone().unwrap_or_default();
+        // The app has one daemon at a time.
+        if let Some(home) = own.homes.first().cloned() {
+            cx.emit(ListEvent::RemoveProject(home, name));
+        }
     }
 
     /// Whether the open menu is that of this row, and at the mouse.
@@ -437,6 +502,18 @@ impl ListView {
         };
         let new = || Self::on_press(ListEvent::NewWorkspace(project.clone()), cx);
         let press = Self::on_press(ListEvent::Fold(fold.clone()), cx);
+        let menu = project.clone().map(|key| -> Heard<MouseDownEvent> {
+            Box::new(
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                    // Paseo has this only where there is a mouse.
+                    if !Pointer::of(cx).is_finger() {
+                        // The header would take the keyboard from the menu.
+                        window.prevent_default();
+                        view.open_project_menu(&key, event.position, window, cx);
+                    }
+                }),
+            )
+        });
         let first = project.as_ref().filter(|_| group.offers_first());
         let first = first.map(|key| {
             let title = group.title.as_deref().unwrap_or_default();
@@ -454,7 +531,7 @@ impl ListView {
         column()
             .named(names::group(&group.key))
             .pb(GROUP_END)
-            .children(group::header(group, press, new(), look.sizes, cx))
+            .children(group::header(group, press, new(), menu, look.sizes, cx))
             .children(
                 (!rows.is_empty())
                     .then(|| column().named(names::group_rows(&group.key)).children(rows)),
@@ -611,6 +688,12 @@ impl Render for ListView {
                 menu.update(cx, |menu, cx| menu.close(window, cx));
             });
         }
+        if self.project_menu.read(cx).is_open() && self.project_group().is_none() {
+            let menu = self.project_menu.clone();
+            window.defer(cx, move |window, cx| {
+                menu.update(cx, |menu, cx| menu.close(window, cx));
+            });
+        }
         let mut parts = self.parts(&look, cx);
         if let Some(at) = parts.opened {
             self.opened = None;
@@ -651,5 +734,6 @@ impl Render for ListView {
             )
             .when(!look.sizes.is_touch(), |list| list.child(scrim))
             .children(is_at_mouse.then(|| self.menu.clone()))
+            .child(self.project_menu.clone())
     }
 }

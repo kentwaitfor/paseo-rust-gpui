@@ -33,6 +33,7 @@ use crate::archiving::Archives;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
+use crate::removing::Removals;
 use crate::terminal::TerminalPane;
 use crate::{last, names, waiting};
 
@@ -67,6 +68,7 @@ pub struct Screens {
     /// The daemon was asked to pin these, or not to.
     pub(crate) pinning: BTreeSet<WorkspaceKey>,
     pub(crate) archives: Archives,
+    pub(crate) removals: Removals,
     window: AnyWindowHandle,
     pub(crate) list: Entity<ListView>,
     header: Entity<HeaderView>,
@@ -126,6 +128,7 @@ impl Screens {
                 projects: Projects::default(),
                 pinning: BTreeSet::new(),
                 archives: Archives::default(),
+                removals: Removals::new(),
                 list,
                 header: cx.new(|_| HeaderView::default()),
                 row,
@@ -210,9 +213,13 @@ impl Screens {
         let has_told = directory.workspaces_progress == Progress::Ready
             || directory.workspaces.iter().next().is_some();
         let archiving = self.archives.slow();
+        let removing = self.removals.iter();
+        let removing = removing.filter(|(home, is_working)| **is_working && home.host == id);
+        let removing = removing.map(|(home, _)| home.id.clone()).collect();
         let host = Host {
             id: &id,
             archiving: &archiving,
+            removing: &removing,
             told: has_told.then(|| (&directory.workspaces).into()),
             activities: &self.activities,
             is_connected: self.told.is_connected,
@@ -508,6 +515,9 @@ impl Screens {
             ListEvent::OpenPage(page) => cx.open_url(page),
             ListEvent::AddProject => self.ask_for_project(window, cx),
             ListEvent::Act(key, action) => self.act_on(key, *action, window, cx),
+            ListEvent::RemoveProject(project, name) => {
+                self.remove_project(project, name, |_, _, _| {}, window, cx);
+            }
             ListEvent::Rename(key, title) => self.rename(key, title.clone(), cx),
             // These have no screens yet.
             ListEvent::NewWorkspace(_) | ListEvent::ImportSession | ListEvent::ClearFilters => {

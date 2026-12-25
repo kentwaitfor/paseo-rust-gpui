@@ -10,6 +10,9 @@ pub struct Abilities {
     pub marks_unread: bool,
     /// It tells before what would be lost, and can take it back.
     pub archives: bool,
+    /// It tells before what would be lost with a workspace.
+    pub tells_losses: bool,
+    pub removes_projects: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
