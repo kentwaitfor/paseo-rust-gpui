@@ -53,7 +53,9 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-chat/tests/original-older.jsonl` | When Paseo's app loaded older messages in 30 random stories, recorded from its source |
 | `clients/paseo-chat-view/src` | Written in Rust after the chat screen of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the list of workspaces shows |
+| `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
+| `clients/paseo-workspaces-view/tests/original-places.json` | Where Paseo's app draws made-up workspaces in 12 looks of its list, measured in its web app |
 | `clients/paseo-content/src` | Written in Rust after the way Paseo's app prepares, reads and copies markdown and finds links in it |
 | `clients/paseo-content/tests/original-markdown.json` | What Paseo's reader of markdown made of the samples there and of random texts, recorded for tests |
 | `clients/paseo-content/tests/original-preparation.jsonl` | How Paseo's app prepared the same samples and random texts, recorded for tests |
