@@ -399,12 +399,12 @@ impl Client {
         }
     }
 
-    pub(crate) fn accept_agent(&self, said: AgentSnapshotPayload) {
-        self.with_directory(move |directory| directory.accept_agent(said));
-    }
-
     pub(crate) fn accept_project(&self, said: WorkspaceProjectDescriptorPayload) {
         self.with_directory(move |directory| directory.accept_project(said));
+    }
+
+    pub(crate) fn accept_agent(&self, said: AgentSnapshotPayload) {
+        self.with_directory(move |directory| directory.accept_agent(said));
     }
 
     /// Sends a file, which the daemon keeps for a prompt. Fails if it is too large.
