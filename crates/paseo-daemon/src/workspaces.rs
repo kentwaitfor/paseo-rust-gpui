@@ -33,8 +33,8 @@ pub use filter::{Filter, Query};
 use labels::Labels;
 pub use labels::{LabelNews, LabelsError};
 pub use managed::Cleared;
-pub use repositories::Reading;
 use repositories::Repositories;
+pub use repositories::{Looker, Reading};
 pub use worktrees::{Own, Source, folder_name, own};
 
 pub struct Directory {

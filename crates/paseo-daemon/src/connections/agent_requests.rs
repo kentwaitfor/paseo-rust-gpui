@@ -815,6 +815,7 @@ pub async fn create_workspace(
     }
     let mut asked = serde_json::to_value(&request).unwrap_or_default();
     forget_the_try(&mut asked);
+    let mut made_from = None;
     let (place, project) = match request.source {
         WorkspaceCreateRequestSource::Directory(source) => {
             (Location::There(source.path), source.project_id)
@@ -822,6 +823,7 @@ pub async fn create_workspace(
         WorkspaceCreateRequestSource::ManagedDirectory(_) => (Location::NewFolder, None),
         WorkspaceCreateRequestSource::Worktree(source) => {
             let project = source.project_id.clone();
+            made_from = Some((source.cwd.clone(), project.clone()));
             (
                 Location::NewWorktree(Box::new(super::requests::worktree(*source)?)),
                 project,
@@ -885,6 +887,20 @@ pub async fn create_workspace(
         Err(error) => (None, Some(error.to_string()), Some(error.code().into())),
     };
     let made = creation.as_ref();
+    if let Some(id) = made.and_then(|at| at.workspace_id.as_ref())
+        && let Some(entry) = daemon.workspaces.find(id).await
+        && (is_new || !entry.workspace.background)
+    {
+        // Making a worktree also changes the repository that it comes from.
+        if let Some((folder, project)) = made_from
+            && let Ok(folder) = (daemon.workspaces)
+                .source_folder(folder, project.as_deref())
+                .await
+        {
+            daemon.workspaces.look(&folder, outbox.looker());
+        }
+        (daemon.workspaces).look(&entry.workspace.cwd, outbox.looker());
+    }
     let setup_skipped_reason = made.and_then(|at| at.setup_skipped_reason.clone());
     let payload = WorkspaceCreateResponsePayload {
         agent: made.and_then(|at| at.agent.clone()),
