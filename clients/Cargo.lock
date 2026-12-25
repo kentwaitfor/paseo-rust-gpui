@@ -3996,6 +3996,7 @@ dependencies = [
  "paseo-hosts",
  "paseo-hosts-view",
  "paseo-network",
+ "paseo-profiles-view",
  "paseo-protocol",
  "paseo-screens",
  "paseo-settings",
@@ -4260,6 +4261,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-profiles-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "paseo-client",
+ "paseo-composer",
+ "paseo-composer-view",
+ "paseo-protocol",
+ "paseo-ui",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-protocol"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4325,8 +4339,11 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
  "jiff",
+ "paseo-composer",
  "paseo-highlight",
  "paseo-hosts",
+ "paseo-profiles-view",
+ "paseo-protocol",
  "paseo-settings",
  "paseo-shortcuts",
  "paseo-text-match",

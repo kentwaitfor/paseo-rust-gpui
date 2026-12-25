@@ -67,7 +67,7 @@ pub fn options(agent: &AgentSnapshotPayload) -> Vec<Shape> {
 }
 
 /// `value` finds what is chosen, by the key of the option.
-pub(super) fn shapes<'a>(
+pub(crate) fn shapes<'a>(
     controls: &[AgentOptionControl],
     value: impl Fn(&str) -> Option<&'a Value>,
 ) -> Vec<Shape> {

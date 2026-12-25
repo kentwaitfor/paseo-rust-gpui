@@ -10,11 +10,11 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Empty, Entity, EventEmitter, FocusHandle, Keystroke,
-    Pixels, ScrollHandle, SharedString, Stateful, Subscription, WeakEntity, Window, div,
+    Pixels, ScrollHandle, SharedString, Stateful, Subscription, Window, div,
 };
 use paseo_client::directory::Choice;
 use paseo_composer::controls::{Controls, Escape, Page, Selection, Subject};
-use paseo_composer::models::{Move, Outcome, Pane, Stack, StackState};
+use paseo_composer::models::{Move, Offer, Outcome, Pane, Stack, StackState};
 use paseo_ui::form;
 use paseo_ui::layout::Sizing;
 use paseo_ui::names::{Name, Named};
@@ -25,7 +25,7 @@ use paseo_ui::text_field::{Kind, TextField, TextFieldEvent};
 use super::models::is_toggle;
 use super::profiles::{Act, ProfileAct};
 use super::rows::Rows;
-use super::{Row, RowEvent};
+use super::{Asked, Hear};
 use crate::names;
 use crate::sizes::is_compact;
 
@@ -34,7 +34,9 @@ pub(super) struct Sheet {
     is_connected: bool,
     /// The daemon looks at a provider again.
     is_retrying: bool,
-    row: WeakEntity<Row>,
+    hear: Hear,
+    /// There is nothing but the page with the models.
+    has_only_models: bool,
     page: Page,
     models: StackState,
     /// What `models` makes of the models that there are.
@@ -53,7 +55,7 @@ pub(super) struct Sheet {
     place: Rc<Cell<Bounds<Pixels>>>,
     /// Of the whole page, so that keys are heard while nothing in it has the focus.
     focus: FocusHandle,
-    _row: Subscription,
+    _owner: Subscription,
 }
 
 struct Search {
@@ -64,10 +66,12 @@ struct Search {
 impl EventEmitter<Done> for Sheet {}
 
 impl Sheet {
-    pub(super) fn new(
+    /// It leaves together with its owner.
+    pub(super) fn new<O: 'static>(
         controls: Controls,
         is_retrying: bool,
-        row: &Entity<Row>,
+        owner: &Entity<O>,
+        hear: Hear,
         cx: &mut Context<Self>,
     ) -> Self {
         let models = StackState::new(&controls.models);
@@ -76,7 +80,8 @@ impl Sheet {
             controls,
             is_connected: true,
             is_retrying,
-            row: row.downgrade(),
+            hear,
+            has_only_models: false,
             page: Page::default(),
             models,
             stack,
@@ -88,8 +93,29 @@ impl Sheet {
             shows_profiles: false,
             place: Rc::default(),
             focus: cx.focus_handle(),
-            _row: cx.observe_release(row, |_, _, cx| cx.emit(Done)),
+            _owner: cx.observe_release(owner, |_, _, cx| cx.emit(Done)),
         }
+    }
+
+    /// One in which nothing but a model can be chosen.
+    pub(super) fn of_models<O: 'static>(
+        offer: Offer,
+        is_retrying: bool,
+        owner: &Entity<O>,
+        hear: Hear,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let controls = Controls {
+            models: offer,
+            ..Controls::default()
+        };
+        let mut sheet = Self::new(controls, is_retrying, owner, hear, cx);
+        sheet.has_only_models = true;
+        sheet.open_page(Page::Models, window, cx);
+        // Until then the sheet itself takes the keyboard.
+        cx.defer_in(window, |sheet, window, cx| sheet.take_keyboard(window, cx));
+        sheet
     }
 
     pub(super) fn show(
@@ -101,6 +127,13 @@ impl Sheet {
     ) {
         self.controls = controls;
         self.is_connected = is_connected;
+        self.is_retrying = is_retrying;
+        self.changed(cx);
+    }
+
+    /// Only for one with nothing but models.
+    pub(super) fn show_models(&mut self, offer: Offer, is_retrying: bool, cx: &mut Context<Self>) {
+        self.controls.models = offer;
         self.is_retrying = is_retrying;
         self.changed(cx);
     }
@@ -133,6 +166,11 @@ impl Sheet {
     }
 
     fn go_to(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_page(page, window, cx);
+        self.take_keyboard(window, cx);
+    }
+
+    fn open_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.scroll = ScrollHandle::new();
         self.models = StackState::new(&self.controls.models);
         self.search = self.search_of(&page).map(|(name, hint)| {
@@ -165,6 +203,9 @@ impl Sheet {
         self.page = page;
         self.changed(cx);
         self.start_rows();
+    }
+
+    fn take_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.search {
             // The keyboard of a phone comes only when the user asks for it.
             Some(search) if types(cx) => {
@@ -184,7 +225,10 @@ impl Sheet {
             Page::Models if self.controls.models.has_profiles() => {
                 Some((names::STACK_SEARCH, "Search models and profiles..."))
             }
-            Page::Models if self.controls.models.can_switch => {
+            Page::Models if self.controls.models.can_switch && !self.has_only_models => {
+                Some((names::STACK_SEARCH, "Search all models..."))
+            }
+            Page::Models if self.has_only_models && self.controls.models.has_rail() => {
                 Some((names::STACK_SEARCH, "Search all models..."))
             }
             Page::Models => Some((names::STACK_SEARCH, "Search models...")),
@@ -235,8 +279,8 @@ impl Sheet {
             Outcome::NotHeard => return false,
             Outcome::Moved => self.changed(cx),
             Outcome::Chosen { provider, model } => self.pick(&provider, &model, window, cx),
-            Outcome::Applied(id) => self.act(ProfileAct::Apply(id), cx),
-            Outcome::CreateProfile => self.act(ProfileAct::EditAll, cx),
+            Outcome::Applied(id) => self.act(ProfileAct::Apply(id), window, cx),
+            Outcome::CreateProfile => self.act(ProfileAct::EditAll, window, cx),
         }
         true
     }
@@ -252,32 +296,33 @@ impl Sheet {
     }
 
     fn pick(&mut self, provider: &str, model: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // It closes together with the row.
-        let _ = self
-            .row
-            .update(cx, |_, cx| Row::choose_model(provider, model, cx));
-        self.go_home(window, cx);
+        let (provider, model) = (provider.to_owned(), model.to_owned());
+        (self.hear)(Asked::Pick { provider, model }, window, cx);
+        if self.has_only_models {
+            cx.emit(Done);
+        } else {
+            self.go_home(window, cx);
+        }
     }
 
     /// Every one of them closes the sheet. Whoever makes a profile of a model wants the model too.
-    fn act(&self, act: ProfileAct, cx: &mut Context<Self>) {
+    fn act(&self, act: ProfileAct, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_connected {
             return;
         }
-        let _ = self.row.update(cx, |_, cx| {
-            if let ProfileAct::Create(seed) = &act {
-                Row::choose_model(&seed.provider, &seed.model, cx);
-            }
-            cx.emit(RowEvent::Profile(act));
-        });
+        if let ProfileAct::Create(seed) = &act {
+            let (provider, model) = (seed.provider.clone(), seed.model.clone());
+            (self.hear)(Asked::Pick { provider, model }, window, cx);
+        }
+        (self.hear)(Asked::Profile(act), window, cx);
         cx.emit(Done);
     }
 
     fn acts(cx: &Context<Self>) -> Act {
         let own = cx.weak_entity();
-        Rc::new(move |act, _, cx| {
+        Rc::new(move |act, window, cx| {
             // It is there for as long as somebody can press something in it.
-            let _ = own.update(cx, |own, cx| own.act(act, cx));
+            let _ = own.update(cx, |own, cx| own.act(act, window, cx));
         })
     }
 
@@ -286,9 +331,7 @@ impl Sheet {
         if !self.is_connected {
             return;
         }
-        let _ = self
-            .row
-            .update(cx, |_, cx| cx.emit(RowEvent::Choose(choice)));
+        (self.hear)(Asked::Choose(choice), window, cx);
         if self.page != Page::Home {
             self.go_home(window, cx);
         }
@@ -330,6 +373,7 @@ impl Filling for Sheet {
     fn title(&self) -> SharedString {
         match &self.page {
             Page::Home => "Agent settings".into(),
+            Page::Models if self.has_only_models => "Select model".into(),
             Page::Models => "Model".into(),
             Page::Modes => "Mode".into(),
             Page::Picks(subject) => {
@@ -410,7 +454,7 @@ impl Filling for Sheet {
     }
 
     fn has_back(&self) -> bool {
-        self.page != Page::Home
+        self.page != Page::Home && !self.has_only_models
     }
 
     fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -421,6 +465,7 @@ impl Filling for Sheet {
         let is_searching = !self.searched(cx).trim().is_empty();
         match self.page.escape(is_searching) {
             Escape::Close => return false,
+            Escape::GoHome if self.has_only_models => return false,
             Escape::GoHome => self.go_home(window, cx),
             Escape::ClearSearch => self.clear_search(window, cx),
         }
@@ -432,11 +477,13 @@ impl Filling for Sheet {
     }
 
     /// It shows its first page while it leaves, as in the original.
-    fn left(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.page = Page::Home;
-        self.search = None;
-        self.scroll = ScrollHandle::new();
-        let _ = self.row.update(cx, |row, cx| row.sheet_left(cx));
+    fn left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_only_models {
+            self.page = Page::Home;
+            self.search = None;
+            self.scroll = ScrollHandle::new();
+        }
+        (self.hear)(Asked::SheetLeft, window, cx);
         cx.notify();
     }
 }

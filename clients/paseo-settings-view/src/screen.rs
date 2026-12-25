@@ -4,10 +4,11 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FontWeight, KeystrokeEvent, ScrollHandle, Task,
-    WeakEntity, Window, div, px,
+    App, Context, Div, Entity, EventEmitter, FontWeight, KeystrokeEvent, MouseButton, ScrollHandle,
+    Task, WeakEntity, Window, div, px,
 };
 use paseo_hosts::{Direct, Look, Route, ServerId, address};
+use paseo_profiles_view::{ProfilesPage, Reach as ProfilesReach};
 use paseo_settings::host::HostSettings;
 use paseo_settings::providers::Provider;
 use paseo_ui::button::header_button;
@@ -87,6 +88,7 @@ pub struct SettingsScreen {
     tools: Entity<ToolsPage>,
     terminals: Entity<TerminalsPage>,
     providers: Entity<ProvidersPage>,
+    profiles: Entity<ProfilesPage>,
     daemon: Entity<DaemonPage>,
     host: Option<Host>,
     /// None for the list alone, which only a narrow window shows.
@@ -119,6 +121,8 @@ impl SettingsScreen {
         cx.observe(&projects, |_, _, cx| cx.notify()).detach();
         let providers = cx.new(|_| ProvidersPage::new(shell));
         cx.observe(&providers, |_, _, cx| cx.notify()).detach();
+        let profiles = cx.new(|cx| ProfilesPage::new(shell, window, cx));
+        cx.observe(&profiles, |_, _, cx| cx.notify()).detach();
         cx.observe(shell, |_, _, cx| cx.notify()).detach();
         cx.observe_keystrokes(Self::hear_key).detach();
         Self {
@@ -135,6 +139,7 @@ impl SettingsScreen {
             tools: cx.new(|cx| ToolsPage::new(shell, cx)),
             terminals: cx.new(|_| TerminalsPage::new(shell)),
             providers,
+            profiles,
             daemon: cx.new(|_| DaemonPage::new(shell)),
             host: None,
             page: None,
@@ -158,6 +163,13 @@ impl SettingsScreen {
                 .update(cx, |page, cx| page.set_online(is_online, cx));
             self.providers
                 .update(cx, |page, cx| page.set_online(is_online, cx));
+            let reach = match &host {
+                Some(host) if is_online && host.keeps_profiles => ProfilesReach::Ready,
+                Some(_) if is_online => ProfilesReach::Unsupported,
+                _ => ProfilesReach::Offline,
+            };
+            self.profiles
+                .update(cx, |page, cx| page.set_reach(reach, cx));
             self.host = host;
             self.tell_daemon(cx);
             cx.notify();
@@ -204,6 +216,11 @@ impl SettingsScreen {
     pub fn set_providers(&mut self, told: Result<Vec<Provider>, String>, cx: &mut Context<Self>) {
         self.providers
             .update(cx, |page, cx| page.set_providers(told, cx));
+    }
+
+    /// The page with the agent profiles, which is told by itself what the host keeps.
+    pub fn profiles(&self) -> Entity<ProfilesPage> {
+        self.profiles.clone()
     }
 
     /// Whose projects the settings show.
@@ -351,12 +368,40 @@ impl SettingsScreen {
         self.page == Some(Page::Host(HostPage::Providers)) && self.providers.read(cx).is_open()
     }
 
+    fn shows_profiles(&self) -> bool {
+        self.page == Some(Page::Host(HostPage::AgentProfiles))
+    }
+
+    /// Goes on with `then`, but asks first if a profile would lose what was written.
+    fn leaving(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if !self.shows_profiles() || !self.profiles.read(cx).is_changed(cx) {
+            then(self, window, cx);
+            return;
+        }
+        let may_leave = self
+            .profiles
+            .update(cx, |page, cx| page.may_leave(window, cx));
+        cx.spawn_in(window, async move |screen, cx| {
+            if may_leave.await {
+                // There may be no window any more.
+                let _ = screen.update_in(cx, |screen, window, cx| then(screen, window, cx));
+            }
+        })
+        .detach();
+    }
+
     pub fn open(&mut self, page: Page, cx: &mut Context<Self>) {
         self.hosts.update(cx, |hosts, cx| hosts.open(None, cx));
         self.projects
             .update(cx, |projects, cx| projects.open(None, cx));
         self.providers.update(cx, |page, cx| page.open(None, cx));
         if self.page != Some(page) {
+            self.profiles.update(cx, ProfilesPage::start_over);
             self.show_tools(page == Page::Host(HostPage::Tools), cx);
             self.shortcuts.update(cx, |page, cx| page.stop(cx));
             self.page = Some(page);
@@ -374,6 +419,7 @@ impl SettingsScreen {
     /// As the settings open: with the list, or in a wide window with the first page.
     pub fn start_over(&mut self, cx: &mut Context<Self>) {
         self.show_tools(false, cx);
+        self.profiles.update(cx, ProfilesPage::start_over);
         self.shortcuts.update(cx, |page, cx| page.stop(cx));
         self.page = None;
         self.list_at = ScrollHandle::new();
@@ -382,7 +428,13 @@ impl SettingsScreen {
     }
 
     /// Back from a page to the list, or from the list to the workspace.
-    pub fn go_back(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leaving(window, cx, |screen, window, cx| {
+            screen.step_back(window, cx)
+        });
+    }
+
+    fn step_back(&mut self, window: &Window, cx: &mut Context<Self>) {
         let is_compact = self
             .shell
             .upgrade()
@@ -395,6 +447,7 @@ impl SettingsScreen {
         } else if is_compact && self.shows_provider(cx) {
             self.providers.update(cx, |page, cx| page.open(None, cx));
         } else if is_compact && self.page.take().is_some() {
+            self.profiles.update(cx, ProfilesPage::start_over);
             self.show_tools(false, cx);
             self.shortcuts.update(cx, |page, cx| page.stop(cx));
             cx.notify();
@@ -422,8 +475,11 @@ impl SettingsScreen {
     }
 
     fn list(&self, page: Option<Page>, room: &Room, window: &Window, cx: &Context<Self>) -> Div {
-        let open =
-            |page| -> Press { Box::new(cx.listener(move |this, _, _, cx| this.open(page, cx))) };
+        let open = |page| -> Press {
+            Box::new(cx.listener(move |this, _, window, cx| {
+                this.leaving(window, cx, move |this, _, cx| this.open(page, cx));
+            }))
+        };
         let host = self.host.as_ref();
         let groups = groups(page, host, open, has_keyboard(cx), room, cx.theme(), window);
         div().children(groups)
@@ -457,6 +513,10 @@ impl SettingsScreen {
         let back = Control::new(names::BACK, back, Ring::Inside(radius::FULL))
             .on_click(Self::press_back(cx))
             .tooltip(Tooltip::new("Back", Side::Right));
+        let add = self.shows_profiles().then(|| {
+            let page = &self.profiles;
+            ProfilesPage::add_button(page, room.sizing, window, cx)
+        });
         let (left, right) = room.buttons_beside;
         let insets = room.insets;
         let header = moves_window(div())
@@ -481,7 +541,12 @@ impl SettingsScreen {
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(title),
                         ),
-                    ),
+                    )
+                    .children(add.flatten().map(|add| {
+                        // The header moves the window.
+                        let stop = |_: &_, _: &mut _, cx: &mut App| cx.stop_propagation();
+                        div().on_mouse_down(MouseButton::Left, stop).child(add)
+                    })),
             );
         let body = div()
             .id("settings-compact-body")
@@ -527,6 +592,16 @@ impl SettingsScreen {
                     .track_scroll(&self.list_at)
                     .child(self.list(Some(page), room, window, cx)),
             );
+        if self.shows_profiles() {
+            // It has a title and a drawer of its own.
+            let detail = div()
+                .named(names::DETAIL)
+                .flex_1()
+                .min_w(px(LEAST_BESIDE_LIST))
+                .h_full()
+                .child(self.profiles.clone());
+            return div().size_full().flex().child(list).child(detail);
+        }
         let size = theme.font_sizes.xl4;
         // The pages of one host, one project and one provider have titles of their own.
         let has_own = self.shows_host(cx) || self.shows_project(cx) || self.shows_provider(cx);
@@ -576,6 +651,7 @@ impl SettingsScreen {
             Page::Host(HostPage::Projects) => Some(div().child(self.projects.clone())),
             Page::Host(HostPage::Tools) => Some(div().child(self.tools.clone())),
             Page::Host(HostPage::Providers) => Some(div().child(self.providers.clone())),
+            Page::Host(HostPage::AgentProfiles) => Some(div().child(self.profiles.clone())),
             Page::Host(HostPage::Terminals) => Some(div().child(self.terminals.clone())),
             Page::Host(HostPage::Daemon) => Some(div().child(self.daemon.clone())),
             Page::Host(_) => None,
@@ -623,6 +699,7 @@ impl Render for SettingsScreen {
         self.terminals.update(cx, |page, _| page.fit(room.sizing));
         self.providers
             .update(cx, |page, _| page.fit(room.is_compact, room.sizing));
+        self.profiles.update(cx, |page, _| page.fit(room));
         self.daemon.update(cx, |page, _| page.fit(room.sizing));
         let content = if room.is_compact {
             self.compact(&room, window, cx)
