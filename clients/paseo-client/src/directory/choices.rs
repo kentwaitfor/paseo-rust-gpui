@@ -191,9 +191,9 @@ fn running_model(agent: &AgentSnapshotPayload) -> Option<&str> {
 
 /// What the user chose for the agents that do not say it themselves yet. Copies cost little.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Wanted(Arc<BTreeMap<String, Vec<Choice>>>);
+pub struct Chosen(Arc<BTreeMap<String, Vec<Choice>>>);
 
-impl Wanted {
+impl Chosen {
     /// The agent as the user wants it.
     pub fn of<'a>(&self, agent: &'a AgentSnapshotPayload) -> Cow<'a, AgentSnapshotPayload> {
         let Some(choices) = self.0.get(&agent.id) else {
@@ -282,13 +282,13 @@ fn living<'a>(agents: &'a Agents, id: &str) -> Option<&'a AgentSnapshotPayload> 
 }
 
 impl Choices {
-    pub(super) fn wanted(&self) -> Wanted {
+    pub(super) fn wanted(&self) -> Chosen {
         let lines = self.lines.iter().filter(|(_, line)| !line.shows.is_empty());
         let all = lines.map(|(agent, line)| {
             let choices = line.shows.iter().map(|shows| shows.choice.clone());
             (agent.clone(), choices.collect())
         });
-        Wanted(Arc::new(all.collect()))
+        Chosen(Arc::new(all.collect()))
     }
 
     pub(super) fn choose(

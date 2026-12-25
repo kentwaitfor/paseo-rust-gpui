@@ -1,7 +1,9 @@
-//! A finger that pulls the sidebar over the main area, or pushes it away again.
+//! A finger that pulls the sidebar or the explorer over the main area, or pushes it away again.
 
-use std::collections::VecDeque;
 use std::time::Duration;
+
+use crate::layout::Overlay;
+use crate::speed::Movements;
 
 /// How far a finger goes before the sidebar follows it.
 const FOLLOW_AFTER: f32 = 15.;
@@ -12,21 +14,16 @@ const FLING: f32 = 500.;
 /// Where a finger must start in the app for phones on the web.
 pub(crate) const EDGE: f32 = 32.;
 
-/// How long the finger's speed looks back.
-const SPEED_WINDOW: Duration = Duration::from_millis(100);
-/// A finger that rests this long before it lifts has no speed.
-const RESTED: Duration = Duration::from_millis(40);
-
 /// Goes from the first movement of a finger to its last. It looks only at sideways movement.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Swipe {
+    over: Overlay,
     opening: bool,
     first: Option<(f32, Duration)>,
     /// Since the finger came down, and then since the sidebar began to follow.
     moved: f32,
     follow: Option<Follow>,
-    /// How far the finger moved, and when.
-    recent: VecDeque<(Duration, f32)>,
+    recent: Movements,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,13 +42,36 @@ pub(crate) enum Step {
 }
 
 impl Swipe {
-    pub(crate) const fn new(opening: bool) -> Self {
+    /// Pulls `over` into the window.
+    pub(crate) const fn opening(over: Overlay) -> Self {
+        Self::new(over, true)
+    }
+
+    /// Pushes `over` out of it.
+    pub(crate) const fn closing(over: Overlay) -> Self {
+        Self::new(over, false)
+    }
+
+    const fn new(over: Overlay, opening: bool) -> Self {
         Self {
+            over,
             opening,
             first: None,
             moved: 0.,
             follow: None,
-            recent: VecDeque::new(),
+            recent: Movements::new(),
+        }
+    }
+
+    pub(crate) const fn over(&self) -> Overlay {
+        self.over
+    }
+
+    /// The explorer comes from the other side, and all the rest is the same.
+    const fn inwards(&self, by: f32) -> f32 {
+        match self.over {
+            Overlay::Explorer => -by,
+            Overlay::Sidebar | Overlay::None => by,
         }
     }
 
@@ -73,15 +93,9 @@ impl Swipe {
 
     /// The finger moved. `place` is where the sidebar is, and `width` how wide it is.
     pub(crate) fn step(&mut self, by: f32, now: Duration, place: f32, width: f32) -> Step {
+        let by = self.inwards(by);
         self.moved += by;
-        self.recent.push_back((now, by));
-        while self
-            .recent
-            .front()
-            .is_some_and(|(at, _)| now.saturating_sub(*at) > SPEED_WINDOW)
-        {
-            self.recent.pop_front();
-        }
+        self.recent.add(by, now);
         if self.follow.is_some() {
             return Step::Follow(self.place(place));
         }
@@ -107,26 +121,12 @@ impl Swipe {
         })
     }
 
-    /// In points per second, and to the right.
-    fn speed(&self, now: Duration) -> f32 {
-        let (Some((first, by)), Some((last, _))) = (self.recent.front(), self.recent.back()) else {
-            return 0.;
-        };
-        let time = last.saturating_sub(*first);
-        if time.is_zero() || now.saturating_sub(*last) > RESTED {
-            return 0.;
-        }
-        // The first movement was over when the time began.
-        let way: f32 = self.recent.iter().map(|(_, by)| by).sum::<f32>() - by;
-        way / time.as_secs_f32()
-    }
-
     /// The finger lifted. Whether the sidebar ends up over the main area.
     pub(crate) fn opens(&self, now: Duration) -> bool {
         let Some(Follow { width, .. }) = self.follow else {
             return !self.opening;
         };
-        let speed = self.speed(now);
+        let speed = self.recent.speed(now);
         if speed.abs() > FLING {
             return speed > 0.;
         }
@@ -145,7 +145,7 @@ mod tests {
 
     /// How the original's web app moved its sidebar of 390 points for the same fingers.
     fn swipe(opening: bool, steps: &[f32], every: u64) -> (Vec<Option<f32>>, bool) {
-        let mut swipe = Swipe::new(opening);
+        let mut swipe = Swipe::new(Overlay::Sidebar, opening);
         let start = if opening { 0. } else { 1. };
         let mut now = Duration::ZERO;
         let mut places = Vec::new();
@@ -191,7 +191,7 @@ mod tests {
 
     #[test]
     fn a_finger_that_rests_has_no_speed() {
-        let mut swipe = Swipe::new(true);
+        let mut swipe = Swipe::opening(Overlay::Sidebar);
         for step in 1..=4 {
             swipe.step(15., Duration::from_millis(step * 16), 0., 390.);
         }
@@ -202,11 +202,24 @@ mod tests {
     #[test]
     fn the_wrong_way_is_no_swipe() {
         assert_eq!(
-            Swipe::new(true).step(-10., Duration::ZERO, 0., 390.),
+            Swipe::opening(Overlay::Sidebar).step(-10., Duration::ZERO, 0., 390.),
             Step::GiveUp
         );
         assert_eq!(
-            Swipe::new(false).step(10., Duration::ZERO, 1., 390.),
+            Swipe::closing(Overlay::Sidebar).step(10., Duration::ZERO, 1., 390.),
+            Step::GiveUp
+        );
+    }
+
+    #[test]
+    fn the_explorer_comes_from_the_other_side() {
+        let mut swipe = Swipe::opening(Overlay::Explorer);
+        assert_eq!(swipe.step(-20., Duration::ZERO, 0., 390.), Step::Follow(0.));
+        let half = swipe.step(-195., Duration::from_millis(200), 0., 390.);
+        assert_eq!(half, Step::Follow(0.5));
+        assert!(swipe.opens(Duration::from_secs(1)));
+        assert_eq!(
+            Swipe::opening(Overlay::Explorer).step(10., Duration::ZERO, 0., 390.),
             Step::GiveUp
         );
     }

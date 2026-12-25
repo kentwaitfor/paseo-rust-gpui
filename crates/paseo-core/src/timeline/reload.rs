@@ -1,7 +1,7 @@
 //! What a provider's own copy of a conversation adds to ours. The user may have gone on with the
 //! conversation outside Paseo.
 
-use super::{History, Item};
+use super::{Entry, History, Item, Outline, Shelf};
 
 /// What to do with the provider's copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,66 +27,73 @@ struct Theirs<'a> {
     start: usize,
 }
 
-impl History {
+impl<S: Shelf> History<S> {
     /// Compares the user's messages, because the provider may tell the rest of a turn in another
     /// way than when it ran.
-    pub fn compare<'a>(&self, items: impl IntoIterator<Item = &'a Item>) -> Difference {
-        let (ours, last_is_undelivered) = self.delivered();
-        let theirs = prompts(items);
-        let nameless = |prompt: &Prompt| prompt.name.is_none();
-        if ours.iter().any(nameless) || theirs.iter().any(|one| nameless(&one.prompt)) {
-            return Difference::Diverged("a message has no name from the provider");
-        }
-        if ours.len() > theirs.len() {
-            return Difference::Diverged("the provider lacks messages");
-        }
-        // Messages that went together share a name.
-        let twice = |pair: &[Theirs]| {
-            pair[0].prompt.name == pair[1].prompt.name && pair[0].sent_as == pair[1].sent_as
-        };
-        if theirs.windows(2).any(twice) {
-            return Difference::Diverged("the provider has two messages with one name");
-        }
-        if ours
-            .iter()
-            .zip(&theirs)
-            .any(|(own, one)| *own != one.prompt)
-        {
-            return Difference::Diverged("the provider has other messages");
-        }
-        match theirs.get(ours.len()) {
-            None => Difference::None,
-            Some(_) if last_is_undelivered => {
-                Difference::Diverged("the provider never got the last message")
-            }
-            Some(next) => Difference::More(next.start),
-        }
+    pub fn compare<'a>(
+        &self,
+        items: impl IntoIterator<Item = &'a Item>,
+    ) -> Result<Difference, S::Error> {
+        Ok(compare(&self.select(Outline::is_message)?, items))
     }
+}
 
-    /// The messages that the provider has, and whether it lacks the last one.
-    fn delivered(&self) -> (Vec<Prompt<'_>>, bool) {
-        let (mut prompts, mut last_is_undelivered) = (vec![], false);
-        for entry in self.entries() {
-            let Item::UserMessage {
-                text,
-                message_id,
-                client_message_id,
-                ..
-            } = &entry.item
-            else {
-                continue;
-            };
-            let name = entry.provider_message_id.as_deref();
-            last_is_undelivered = client_message_id.is_some() && name.is_none();
-            if !last_is_undelivered {
-                prompts.push(Prompt {
-                    name: name.or(message_id.as_deref()),
-                    text: entry.provider_prompt_text.as_deref().unwrap_or(text),
-                });
-            }
-        }
-        (prompts, last_is_undelivered)
+fn compare<'a>(messages: &[Entry], items: impl IntoIterator<Item = &'a Item>) -> Difference {
+    let (ours, last_is_undelivered) = delivered(messages);
+    let theirs = prompts(items);
+    let nameless = |prompt: &Prompt| prompt.name.is_none();
+    if ours.iter().any(nameless) || theirs.iter().any(|one| nameless(&one.prompt)) {
+        return Difference::Diverged("a message has no name from the provider");
     }
+    if ours.len() > theirs.len() {
+        return Difference::Diverged("the provider lacks messages");
+    }
+    // Messages that went together share a name.
+    let twice = |pair: &[Theirs]| {
+        pair[0].prompt.name == pair[1].prompt.name && pair[0].sent_as == pair[1].sent_as
+    };
+    if theirs.windows(2).any(twice) {
+        return Difference::Diverged("the provider has two messages with one name");
+    }
+    if ours
+        .iter()
+        .zip(&theirs)
+        .any(|(own, one)| *own != one.prompt)
+    {
+        return Difference::Diverged("the provider has other messages");
+    }
+    match theirs.get(ours.len()) {
+        None => Difference::None,
+        Some(_) if last_is_undelivered => {
+            Difference::Diverged("the provider never got the last message")
+        }
+        Some(next) => Difference::More(next.start),
+    }
+}
+
+/// The messages that the provider has, and whether it lacks the last one.
+fn delivered(messages: &[Entry]) -> (Vec<Prompt<'_>>, bool) {
+    let (mut prompts, mut last_is_undelivered) = (vec![], false);
+    for entry in messages {
+        let Item::UserMessage {
+            text,
+            message_id,
+            client_message_id,
+            ..
+        } = &entry.item
+        else {
+            continue;
+        };
+        let name = entry.provider_message_id.as_deref();
+        last_is_undelivered = client_message_id.is_some() && name.is_none();
+        if !last_is_undelivered {
+            prompts.push(Prompt {
+                name: name.or(message_id.as_deref()),
+                text: entry.provider_prompt_text.as_deref().unwrap_or(text),
+            });
+        }
+    }
+    (prompts, last_is_undelivered)
 }
 
 fn prompts<'a>(items: impl IntoIterator<Item = &'a Item>) -> Vec<Theirs<'a>> {
@@ -143,9 +150,14 @@ mod tests {
         let mut history = History::new("e".into());
         for (id, name, text) in [("a", "A", "first"), ("b", "B", "second, with a file")] {
             let item = message(Some(id), text.split(',').next().unwrap(), Some(id));
-            history.append("p", item, Some(id), "now");
-            assert!(history.name_message(id, None, name, text).is_some());
-            history.append("p", answer(), Some(id), "now");
+            history.append("p", item, Some(id), "now").unwrap();
+            assert!(
+                history
+                    .name_message(id, None, name, text)
+                    .unwrap()
+                    .is_some()
+            );
+            history.append("p", answer(), Some(id), "now").unwrap();
         }
         history
     }
@@ -162,16 +174,19 @@ mod tests {
     #[test]
     fn messages_from_elsewhere_come_after_ours() {
         let (ours, mut theirs) = (ours(), theirs());
-        assert_eq!(ours.compare(&theirs), Difference::None);
+        assert_eq!(ours.compare(&theirs).unwrap(), Difference::None);
         theirs.extend([message(Some("C"), "third", None), answer()]);
-        assert_eq!(ours.compare(&theirs), Difference::More(4));
-        assert_eq!(History::new("e".into()).compare(&[]), Difference::None);
+        assert_eq!(ours.compare(&theirs).unwrap(), Difference::More(4));
+        assert_eq!(
+            History::new("e".into()).compare(&[]).unwrap(),
+            Difference::None
+        );
     }
 
     #[test]
     fn another_conversation_changes_nothing() {
         let diverged = |ours: &History, theirs: &[Item]| {
-            let difference = ours.compare(theirs);
+            let difference = ours.compare(theirs).unwrap();
             assert!(
                 matches!(difference, Difference::Diverged(_)),
                 "{difference:?}"
@@ -196,19 +211,28 @@ mod tests {
     #[test]
     fn a_message_that_never_arrived_only_matters_at_the_end() {
         let (mut ours, mut theirs) = (ours(), theirs());
-        ours.append("p", message(Some("c"), "lost", Some("c")), Some("c"), "now");
-        assert_eq!(ours.compare(&theirs), Difference::None);
+        ours.append("p", message(Some("c"), "lost", Some("c")), Some("c"), "now")
+            .unwrap();
+        assert_eq!(ours.compare(&theirs).unwrap(), Difference::None);
         theirs.push(message(Some("D"), "elsewhere", None));
-        assert!(matches!(ours.compare(&theirs), Difference::Diverged(_)));
+        assert!(matches!(
+            ours.compare(&theirs).unwrap(),
+            Difference::Diverged(_)
+        ));
 
         ours.append(
             "p",
             message(Some("d"), "elsewhere", Some("d")),
             Some("d"),
             "now",
+        )
+        .unwrap();
+        assert!(
+            ours.name_message("d", None, "D", "elsewhere")
+                .unwrap()
+                .is_some()
         );
-        assert!(ours.name_message("d", None, "D", "elsewhere").is_some());
-        assert_eq!(ours.compare(&theirs), Difference::None);
+        assert_eq!(ours.compare(&theirs).unwrap(), Difference::None);
     }
 
     #[test]
@@ -219,12 +243,13 @@ mod tests {
         ];
         let mut ours = History::new("e".into());
         for (id, text) in [("a", "one"), ("b", "two")] {
-            ours.append("p", message(Some(id), text, Some(id)), Some("t"), "now");
-            assert!(ours.name_message(id, None, "A", text).is_some());
+            ours.append("p", message(Some(id), text, Some(id)), Some("t"), "now")
+                .unwrap();
+            assert!(ours.name_message(id, None, "A", text).unwrap().is_some());
         }
-        assert_eq!(ours.compare(&together), Difference::None);
+        assert_eq!(ours.compare(&together).unwrap(), Difference::None);
         assert_eq!(
-            History::new("e".into()).compare(&together),
+            History::new("e".into()).compare(&together).unwrap(),
             Difference::More(0)
         );
     }
