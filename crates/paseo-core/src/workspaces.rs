@@ -32,12 +32,12 @@ pub enum Checkout {
         remote: Option<String>,
         /// The repository's first folder, if this one is an extra worktree of it.
         main_root: Option<String>,
-        /// Paseo made this worktree.
+        /// Paseo treats it as a worktree of its own, and deletes it with its last workspace.
         ours: Option<Ours>,
     },
 }
 
-/// What is known about a worktree that Paseo made.
+/// What is known about a worktree that is one of Paseo's.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ours {
     /// The full name of what it is compared with. Without one, it is the repository's main branch.
@@ -157,15 +157,14 @@ impl Workspace {
             branch: self.branch.take(),
             worktree_root: self.worktree_root.take(),
             main_repo_root: self.main_repo_root.take(),
+            is_ours: self.is_paseo_owned_worktree,
         };
         let changed = seen != known;
-        // Paseo made only that worktree, and nothing else that can be found from here now.
-        self.is_paseo_owned_worktree &= seen.worktree_root == known.worktree_root
-            && seen.main_repo_root == known.main_repo_root;
         self.kind = seen.kind;
         self.branch = seen.branch;
         self.worktree_root = seen.worktree_root;
         self.main_repo_root = seen.main_repo_root;
+        self.is_paseo_owned_worktree = seen.is_ours;
         if changed {
             self.updated_at = now.into();
         }
@@ -179,6 +178,7 @@ struct Placement {
     branch: Option<String>,
     worktree_root: Option<String>,
     main_repo_root: Option<String>,
+    is_ours: bool,
 }
 
 impl Placement {
@@ -189,25 +189,30 @@ impl Placement {
                 branch: None,
                 worktree_root: None,
                 main_repo_root: None,
+                is_ours: false,
             },
             Checkout::Git {
                 root,
                 branch,
                 main_root,
+                ours,
                 ..
-            } => Self {
-                kind: match main_root {
-                    Some(_) => WorkspaceKind::Worktree,
-                    None => WorkspaceKind::LocalCheckout,
-                },
-                branch: branch.clone(),
-                worktree_root: Some(if root.is_empty() {
-                    cwd.into()
-                } else {
-                    root.clone()
-                }),
-                main_repo_root: main_root.clone(),
-            },
+            } => {
+                let root = if root.is_empty() { cwd } else { root };
+                // A whole repository in the folder of Paseo's worktrees counts as one of them, as in Paseo.
+                let itself = || ours.is_some().then(|| root.to_owned());
+                let main_repo_root = main_root.clone().or_else(itself);
+                Self {
+                    kind: match main_repo_root {
+                        Some(_) => WorkspaceKind::Worktree,
+                        None => WorkspaceKind::LocalCheckout,
+                    },
+                    branch: branch.clone(),
+                    worktree_root: Some(root.to_owned()),
+                    main_repo_root,
+                    is_ours: ours.is_some(),
+                }
+            }
         }
     }
 }
@@ -518,13 +523,6 @@ impl Workspaces {
         let placement = Placement::of(folder.path, folder.checkout);
         let new_id = || format!("wks_{}", (around.random_id)());
         let is_made = project_id.is_none() && folder.managed == Managed::Made;
-        // Another workspace in a worktree that Paseo made keeps it, and the last one takes it along.
-        let ours = self.workspaces.iter().find(|one| {
-            one.is_paseo_owned_worktree
-                && one.worktree_root == placement.worktree_root
-                && one.main_repo_root == placement.main_repo_root
-        });
-        let is_ours = ours.is_some();
         let base_branch = match folder.checkout {
             Checkout::Git { ours, .. } => ours.as_ref().and_then(|ours| ours.base.clone()),
             Checkout::None => None,
@@ -545,7 +543,7 @@ impl Workspaces {
             branch: placement.branch,
             worktree_root: placement.worktree_root,
             base_branch,
-            is_paseo_owned_worktree: is_ours,
+            is_paseo_owned_worktree: placement.is_ours,
             is_paseo_owned_directory: is_made,
             main_repo_root: placement.main_repo_root,
             created_at: around.now.into(),
