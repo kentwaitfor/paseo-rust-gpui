@@ -152,6 +152,12 @@ const RUBY_FILES: &[&str] = &[
 ];
 
 impl Language {
+    /// Whether an editor indents a line anew when this was just typed in it. `before` goes from the start of the line
+    /// to the caret.
+    pub fn indents_anew(self, before: &str) -> bool {
+        crate::languages::indenting::is_indented_anew(self, before)
+    }
+
     /// The language of a file, by its name or path. A bare extension such as `ts` works too, but only without a
     /// folder, so that `src/ts` stays a file without one.
     pub fn of_file(path: &str) -> Option<Self> {

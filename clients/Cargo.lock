@@ -4017,6 +4017,7 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "icu_normalizer",
  "icu_segmenter",
+ "paseo-highlight",
  "serde_json",
  "url",
 ]

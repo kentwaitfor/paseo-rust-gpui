@@ -42,6 +42,7 @@ const GRAMMARS = [
 const TOPS = { javascript: ["SingleExpression"] };
 
 const { LRParser } = await load(module("@lezer/lr"));
+const { NodeProp } = await load(module("@lezer/common"));
 const { staticSyntaxHighlighter } = await load(path.join(path.dirname(highlight), "syntax-roles.js"));
 const deserialize = LRParser.deserialize;
 let lastSpec;
@@ -92,6 +93,13 @@ function rules(type) {
   return found.every((rule) => rule.endsWith("Normal, &[])")) ? [] : found;
 }
 
+/** A kind of node. */
+function node(type) {
+  const names = (prop, call) => (type.prop(prop) ? `.${call}(${list(type.prop(prop).map(text))})` : "");
+  const pair = names(NodeProp.closedBy, "closed_by") + names(NodeProp.openedBy, "opened_by");
+  return `node(${text(type.name)}, ${list(rules(type))})${pair}${type.isSkipped ? ".skipped()" : ""}`;
+}
+
 for (const [folder, file, origin] of GRAMMARS) {
   const { parser } = await load(file);
   const spec = lastSpec;
@@ -119,7 +127,7 @@ for (const [folder, file, origin] of GRAMMARS) {
     return `(${term}, Words(${list(sorted.map((word) => `(${text(word)}, ${words[word]})`))}))`;
   });
   const { minRepeatTerm: count, nodeSet } = parser;
-  const nodes = nodeSet.types.slice(0, count).map((type) => `node(${text(type.name)}, ${list(rules(type))})`);
+  const nodes = nodeSet.types.slice(0, count).map(node);
   const [, tracker] = /^ {2,4}context: (\w+),$/m.exec(source) ?? [];
   const tops = (TOPS[folder] ?? []).map((name) =>
     `\npub const ${snake(name).toUpperCase()}: (u16, u16) = (${spec.topRules[name].join(", ")});\n`);
@@ -165,5 +173,5 @@ pub enum Kind {
 ${kinds.map((name, index) => `    ${name}${index ? "" : " = 1"},\n`).join("")}}
 
 pub static NODES: [Node; ${kinds.length + 1}] = [
-${markdown.nodeSet.types.map((type) => `    node(${text(type.name)}, ${list(rules(type))}),\n`).join("")}];
+${markdown.nodeSet.types.map((type) => `    ${node(type)},\n`).join("")}];
 `);

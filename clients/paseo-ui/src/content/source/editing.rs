@@ -6,6 +6,7 @@ use gpui::{App, ClipboardItem, Context, KeyDownEvent, Pixels, Window, px};
 use paseo_content::source::Spot;
 use paseo_content::source::buffer::{Edit, Selection};
 use paseo_content::source::commands::{self, Direction};
+use paseo_highlight::Break;
 
 use super::super::face::Fonts;
 use super::keys::{Command, Erased, Goal, command};
@@ -113,8 +114,15 @@ impl Source {
                 let to = self.erased(erased, window, cx);
                 commands::delete(selection, to)
             }
-            Command::BreakLine => Some(commands::break_line(&text, selection)),
-            Command::AddLine => Some(commands::add_line(&text, selection)),
+            Command::BreakLine => {
+                let broken = self.break_line(selection, cx);
+                Some(commands::break_line(&text, selection, broken))
+            }
+            Command::AddLine => {
+                let place = commands::below(&text, selection);
+                let indent = self.line_indent(place, Break::One, cx);
+                Some(commands::add_line(&text, selection, indent))
+            }
             Command::SplitLine => Some(commands::split_line(selection)),
             Command::SwapLetters => commands::swap_letters(&text, selection),
             Command::Indent(Ahead) => commands::indent_more(&text, selection),

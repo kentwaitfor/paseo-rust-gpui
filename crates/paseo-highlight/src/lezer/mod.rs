@@ -6,6 +6,7 @@
 mod grammar;
 mod input;
 mod mixed;
+mod nodes;
 mod paint;
 mod parse;
 mod stack;
@@ -14,6 +15,7 @@ mod tree;
 pub use grammar::{Grammar, Tracker};
 pub use input::Input;
 pub use mixed::{At, Mixed, Nested, ReadTree, Start};
+pub use nodes::{Index, Nodes, Side};
 pub use paint::paint;
 pub use parse::Parse;
 pub use stack::{Record, View};

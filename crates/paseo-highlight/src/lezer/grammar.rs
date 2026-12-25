@@ -74,6 +74,34 @@ pub struct Spec<C: 'static> {
 pub struct Node {
     pub name: &'static str,
     pub rules: &'static [Rule],
+    /// The kinds that end what this one starts, such as `}` for `{`.
+    pub closed_by: &'static [&'static str],
+    /// The kinds that start what this one ends.
+    pub opened_by: &'static [&'static str],
+    /// It can stand anywhere, such as a comment.
+    pub is_skipped: bool,
+}
+
+impl Node {
+    pub const fn closed_by(mut self, names: &'static [&'static str]) -> Self {
+        self.closed_by = names;
+        self
+    }
+
+    pub const fn opened_by(mut self, names: &'static [&'static str]) -> Self {
+        self.opened_by = names;
+        self
+    }
+
+    pub const fn skipped(mut self) -> Self {
+        self.is_skipped = true;
+        self
+    }
+
+    /// Whether the parser made it because of a mistake in the code.
+    pub fn is_error(&self) -> bool {
+        self.name == "⚠"
+    }
 }
 
 /// What a node looks like if its parents have these names, the closest last. An empty name stands for any.
@@ -94,7 +122,13 @@ pub enum Mode {
 }
 
 pub const fn node(name: &'static str, rules: &'static [Rule]) -> Node {
-    Node { name, rules }
+    Node {
+        name,
+        rules,
+        closed_by: &[],
+        opened_by: &[],
+        is_skipped: false,
+    }
 }
 
 pub const fn rule(parents: &'static [&'static str], mode: Mode, styles: &'static [Style]) -> Rule {
