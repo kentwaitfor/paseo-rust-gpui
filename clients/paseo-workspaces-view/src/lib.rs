@@ -12,10 +12,12 @@ mod meta;
 pub mod names;
 mod row;
 mod section;
+mod setup_card;
 mod sizes;
 mod tabs;
 mod view;
 
 pub use header::HeaderView;
+pub use setup_card::{SetupCard, SetupCardEvent};
 pub use tabs::{TabsEvent, TabsView};
 pub use view::{ListEvent, ListView};

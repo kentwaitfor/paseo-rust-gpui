@@ -146,3 +146,17 @@ pub fn group_more(key: &GroupKey) -> Name {
 pub fn first_workspace(project: &ProjectKey) -> Name {
     Name::of("sidebar-project-new-workspace-row", project)
 }
+
+/// Tells that new worktrees of a project don't prepare themselves.
+pub fn setup_card(project: &str) -> Name {
+    Name::of("worktree-setup-callout", project)
+}
+
+pub fn close_setup_card(project: &str) -> Name {
+    Name::of("worktree-setup-callout", format_args!("{project}-dismiss"))
+}
+
+/// Goes from the card to the project's settings.
+pub fn open_setup(project: &str) -> Name {
+    Name::of("worktree-setup-callout", format_args!("{project}-action-0"))
+}
