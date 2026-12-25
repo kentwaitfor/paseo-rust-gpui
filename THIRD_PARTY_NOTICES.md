@@ -70,6 +70,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-ui/tests/original-layouts.jsonl` | How Paseo's app divides 300 windows, recorded from its source |
 | `clients/paseo-terminal/src` | Written in Rust after the terminals of Paseo's app and the part of its protocol package about their input, with their texts |
 | `crates/paseo-daemon/src/adapters/github/finding.rs` | The question about merging, and the order of the others, from Paseo's daemon |
+| `crates/paseo-daemon/src/adapters/github/batch.rs` | The questions about many pull requests at once, from Paseo's daemon |
+| `crates/paseo-core/src/pull_requests/looks.rs` | Written in Rust after the times at which Paseo's daemon asks GitHub again |
 | `docs/process-contract.md` | A description of the behavior of Paseo's daemon |
 | `crates/paseo-daemon/src/adapters/git/removing.rs`, `crates/paseo-daemon/src/adapters/git/making/again.rs`, `crates/paseo-daemon/src/connections/clearing.rs`, `crates/paseo-daemon/src/connections/worktree_archives.rs` | Written in Rust after the way Paseo deletes worktrees and makes them again, with its texts |
 | `crates/paseo-core/src/asking.rs`, `crates/paseo-core/src/git/wording.rs`, `crates/paseo-daemon/src/connections/wording.rs` | Written in Rust after the way Paseo lets a small model write commit messages and pull requests, with its texts |

@@ -6,9 +6,11 @@ use crate::remotes::Repository;
 
 mod checks;
 mod github;
+mod looks;
 
 pub use checks::{Check, CheckResult, Checks, Run, lasted, newest};
 pub use github::{AutoMerge, GitHubFacts, MergeRules};
+pub use looks::{Budget, Looks, Outcome};
 
 /// What a code host lets the user do here, as far as it is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +83,11 @@ impl PullRequest {
     pub fn is_open(&self) -> bool {
         self.state == "open"
     }
+
+    pub fn has_running_checks(&self) -> bool {
+        let runs = |check: &Check| check.result == CheckResult::Pending;
+        self.checks.iter().any(runs)
+    }
 }
 
 /// A pull request that may be the one for a branch.
@@ -101,7 +108,7 @@ pub fn pick(
     branch: &str,
     owner: Option<&str>,
     commit: Option<&str>,
-) -> Option<PullRequest> {
+) -> Option<Candidate> {
     let fits = |one: &Candidate| {
         let request = &one.pull_request;
         request.head == branch
@@ -118,7 +125,7 @@ pub fn pick(
             one.pull_request.number,
         ))
     });
-    fitting.into_iter().next().map(|one| one.pull_request)
+    fitting.into_iter().next()
 }
 
 #[cfg(test)]
@@ -162,7 +169,9 @@ mod tests {
                 candidate(4, "closed", "kim", 9),
             ]
         };
-        let picked = |all, owner, commit| pick(all, "work", owner, commit).and_then(|it| it.number);
+        let picked = |all, owner, commit| {
+            pick(all, "work", owner, commit).and_then(|it| it.pull_request.number)
+        };
         assert_eq!(picked(all(), None, None), Some(3));
         assert_eq!(picked(all(), Some("kim"), None), Some(4));
         assert_eq!(picked(all(), Some("kim"), Some("c1")), Some(1));
