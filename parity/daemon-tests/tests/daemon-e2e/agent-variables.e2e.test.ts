@@ -1,4 +1,4 @@
-// The variables of `paseo run --env`: which program gets them, how long, and where they are kept.
+// The variables of `paseo run --env`: which program gets them, and how long.
 // This is our own test. It compares the port with Paseo 0.22.4.
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -88,7 +88,7 @@ test("the program of one agent gets its variables, also after a restart of the d
   expect(programs().slice(2)).toEqual([chosen]);
 }, 60_000);
 
-test("the variables are kept in the agent's own file and told to nobody", async () => {
+test("the variables are told to no client and are not in the log", async () => {
   const id = await run("--env", `TEST_SECRET=${SECRET}`);
   const file = saved(id);
   expect(JSON.parse(readFileSync(file, "utf8")).launchEnv).toEqual({ TEST_SECRET: SECRET });
