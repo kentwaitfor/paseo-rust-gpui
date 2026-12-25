@@ -235,8 +235,7 @@ fn on_a_phone_the_header_opens_a_list_of_the_tabs() {
     let button = place(&mut driver, &names::SWITCHER_BUTTON);
     // The original has the buttons for a menu and for the side panel behind it.
     assert_eq!(button.right(), px(378.));
-    // The shell keeps the place of a line below the header, so its middle is half a point higher.
-    assert!((button.top() - px(14.)).abs() <= px(0.5), "{button:?}");
+    assert_eq!(button.top(), px(14.));
     assert_eq!(button.size, size(px(44.), px(44.)));
 
     let option = |at: usize| Name::of("workspace-tab-switcher", format!("option-{at}"));
