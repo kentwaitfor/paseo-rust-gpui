@@ -19,7 +19,8 @@ newer main, which has moved to Ghostty, and not with 0.22.4.
 ## The decision
 
 The daemon and the GPUI clients both use [rio-vt](https://crates.io/crates/rio-vt) 0.5.32, the terminal core of the Rio
-terminal. This replaces the reuse of `paseo-ghostty-vt` in the plan.
+terminal. This replaces the reuse of `paseo-ghostty-vt` in the plan. The main reason is that rio-vt is made to be
+embedded in other programs, as xterm.js is, and that it needs no build tools beyond a C++ compiler.
 
 - **Each side has a port.** The daemon's logic and the client's terminal view name what they need from a terminal, in
   their own words. rio-vt sits behind that in an adapter, and none of its types appear outside of it.
@@ -35,13 +36,16 @@ terminal. This replaces the reuse of `paseo-ghostty-vt` in the plan.
 
 This record can only be accepted once the table is filled in.
 
+**Ghostty is the fallback.** The port changes to it if differences remain that people would notice daily and that cannot
+be fixed without changing rio-vt itself.
+
 ## Other options
 
-- **Ghostty (libghostty-vt 1.1.0)**, through Paseo's crate for the client and our own piece for the daemon. It is the
+- **Ghostty (libghostty-vt 1.1.0)**, the fallback, through Paseo's crate for the client and our own piece for the daemon. It is the
   best tested option: 52 of the 71 scenarios are the same as in 0.22.4, 6 differ only in blanks, and 13 really differ,
   most of them in answers to queries that the port could adjust. Paseo itself is moving to it, and its crate already has
   input, selection and search. But the library is written in Zig. Paseo ships a ready-made build for Macs only, so Linux
-  would need the Zig compiler or a build that we publish and keep up to date, and the Rust side needs bindgen.
+  would need the Zig compiler or a build that we publish and keep up to date, and the Rust side needs bindgen. It was not tried in a browser.
 - **Alacritty (alacritty_terminal 0.26.0)**, Apache-2.0. It is the engine of a widely used terminal. It was not run
   through the scenarios, so nothing is known about how close it comes.
 - **xterm.js in a Node helper for the daemon.** That would match 0.22.4 exactly on that side, and the daemon already has
