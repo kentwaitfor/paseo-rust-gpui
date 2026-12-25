@@ -1,6 +1,7 @@
 //! The app for macOS, Linux, iOS and browsers.
 
 mod daemon;
+mod hosts;
 mod storage;
 
 use gpui::prelude::*;
@@ -34,12 +35,13 @@ fn main() {
             storage: storage.clone(),
         };
         shell::init(Preference::default(), device, cx);
+        paseo_screens::init(cx);
         let options = window_options(cx);
         cx.open_window(options, move |window, cx| {
             #[cfg(target_os = "ios")]
             status_bar(window);
             let shell = cx.new(|cx| Shell::new(window, cx));
-            daemon::connect(&shell, &*storage, window, cx);
+            daemon::connect(&shell, &storage, window, cx);
             shell
         })
         .detach_and_log_err(cx);

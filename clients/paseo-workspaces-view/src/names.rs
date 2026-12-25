@@ -1,7 +1,7 @@
 //! The names of what is drawn here. They are Paseo's test IDs.
 
 use paseo_ui::names::Name;
-use paseo_workspaces::{GroupKey, ProjectKey, State, WorkspaceKey};
+use paseo_workspaces::{GroupKey, ProjectKey, State, Subject, WorkspaceKey};
 
 /// Not Paseo's. There, the grouping decides what it is called.
 pub const LIST: Name = Name::new("sidebar-workspace-list-scroll");
@@ -35,12 +35,42 @@ pub const HEADER_PROJECT: Name = Name::new("workspace-header-subtitle");
 /// Not in Paseo, where it has no name.
 pub const HEADER_LOADING: Name = Name::new("workspace-header-skeleton");
 pub const TABS: Name = Name::new("workspace-tabs-row");
+pub const SWITCHER: Name = Name::new("workspace-tab-switcher");
+pub const SWITCHER_BUTTON: Name = Name::new("workspace-tab-switcher-trigger");
 pub const TABS_SCROLL: Name = Name::new("workspace-tabs-scroll");
-/// How its agent is. Not in Paseo either.
+/// How its agent or terminal is. Not in Paseo either.
 pub const TAB_BADGE: Name = Name::new("workspace-tab-badge");
 
-pub fn tab(agent: &str) -> Name {
-    Name::of("workspace-tab", format_args!("agent_{agent}"))
+pub fn tab(subject: &Subject) -> Name {
+    match subject {
+        Subject::Agent(id) => Name::of("workspace-tab", format_args!("agent_{id}")),
+        Subject::Terminal(id) => Name::of("workspace-tab", format_args!("terminal_{id}")),
+    }
+}
+
+pub const NEW_TAB: Name = Name::new("workspace-new-tab-button");
+pub const NEW_TAB_MENU: Name = Name::new("workspace-new-tab-menu");
+pub const NEW_TERMINAL: Name = Name::new("workspace-new-tab-menu-terminal");
+
+/// The cross on it.
+pub fn close_tab(subject: &Subject) -> Name {
+    match subject {
+        Subject::Agent(id) => Name::of("workspace-agent-close", id),
+        Subject::Terminal(id) => Name::of("workspace-terminal-close", id),
+    }
+}
+
+/// What a right click on it opens.
+pub fn tab_menu(subject: &Subject) -> Name {
+    match subject {
+        Subject::Agent(id) => Name::of("workspace-tab-context", format_args!("agent_{id}")),
+        Subject::Terminal(id) => Name::of("workspace-tab-context", format_args!("terminal_{id}")),
+    }
+}
+
+/// One of the items of [`tab_menu`], such as `close-left`.
+pub fn tab_menu_item(subject: &Subject, item: &str) -> Name {
+    Name::of(tab_menu(subject).as_str(), item)
 }
 
 pub fn row(key: &WorkspaceKey) -> Name {

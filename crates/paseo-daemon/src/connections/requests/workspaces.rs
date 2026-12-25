@@ -15,7 +15,7 @@ use crate::connections::order::{self, Basis, By, CursorError, Rank, Sorting};
 use crate::connections::outbox::Outbox;
 use crate::connections::{
     Daemon, agent_requests, archives, config_requests, describe, label_requests, lists,
-    project_requests, recoveries, script_requests, workspace_requests,
+    project_requests, recoveries, script_requests, setup_requests, workspace_requests,
 };
 use crate::workspaces::{Filter, LabelsError, OpenError, Query};
 
@@ -48,6 +48,10 @@ pub async fn answer(
         Request::WriteProjectConfigRequest(request) => {
             config_requests::write(daemon, *request).await
         }
+        Request::WorkspaceSetupStatusRequest(request) => {
+            setup_requests::status(daemon, *request, outbox).await
+        }
+        Request::WorkspaceSetupRunRequest(request) => setup_requests::run(daemon, *request).await,
         Request::WorkspaceScriptListRequest(request) => {
             script_requests::list(daemon, *request).await
         }
@@ -81,6 +85,12 @@ pub async fn answer(
         }
         Request::ProjectCreateDirectoryRequest(request) => {
             project_requests::make(daemon, *request, outbox).await
+        }
+        Request::ProjectGithubCloneRequest(request) => {
+            project_requests::clone(daemon, *request, outbox).await
+        }
+        Request::WorkspaceGithubSearchRepositoriesRequest(request) => {
+            project_requests::search(daemon, *request).await
         }
         Request::ProjectRenameRequest(request) => {
             project_requests::rename(daemon, *request, outbox).await
@@ -163,7 +173,11 @@ async fn open_project(
         Ok(entry) => {
             let entry = recoveries::with_agents(daemon, entry).await;
             let scripts = daemon.scripts.of(&entry.workspace).await;
-            (Some(describe::workspace(entry, scripts)), None, None)
+            (
+                Some(describe::workspace(entry, scripts, &daemon.code_hosts)),
+                None,
+                None,
+            )
         }
         Err(error) => {
             let code = matches!(error, OpenError::NotFound(_)).then_some(Some(
@@ -226,7 +240,8 @@ pub async fn fetch_workspaces(
             continue;
         };
         let scripts = daemon.scripts.shown(&configured, &entry.workspace);
-        let row = describe::listed(entry, scripts, &agents, &terminals, standings);
+        let hosts = &daemon.code_hosts;
+        let row = describe::listed(entry, scripts, &agents, &terminals, standings, hosts);
         rows.push((Rank::of_workspace(&row, closeness), row));
     }
     let sort = request.sort.unwrap_or_default();

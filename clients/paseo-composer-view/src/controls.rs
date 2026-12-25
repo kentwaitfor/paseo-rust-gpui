@@ -37,6 +37,10 @@ const FEW_LEVELS: usize = 6;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum RowEvent {
+    Pick {
+        provider: String,
+        model: String,
+    },
     Choose(Choice),
     /// Look again whether this provider works.
     Retry(String),
@@ -149,14 +153,11 @@ impl Row {
         is_there.then(|| self.models.clone())
     }
 
-    fn choose_model(&self, provider: &str, model: &str, cx: &mut Context<Self>) {
-        let Some(controls) = &self.controls else {
-            return;
-        };
-        let is_new = !model.is_empty() && controls.runs.as_deref() != Some(model);
-        if controls.models.provider == provider && is_new {
-            cx.emit(RowEvent::Choose(Choice::Model(model.into())));
-        }
+    fn choose_model(provider: &str, model: &str, cx: &mut Context<Self>) {
+        cx.emit(RowEvent::Pick {
+            provider: provider.into(),
+            model: model.into(),
+        });
     }
 
     fn retry_provider(&mut self, provider: &str, cx: &mut Context<Self>) {

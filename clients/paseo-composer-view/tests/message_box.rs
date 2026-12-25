@@ -380,7 +380,6 @@ fn controls() -> Controls {
     };
     Controls {
         model: "somebody/Fast".into(),
-        runs: Some("fast".into()),
         models: offer(Models::Ready(vec![
             model("fast", false),
             model("slow", false),
@@ -497,7 +496,10 @@ const MODELS_KEY: &str = match Keyboard::NATIVE {
 };
 
 fn chose(model: &str) -> [BoxEvent; 1] {
-    [BoxEvent::Choose(Choice::Model(model.into()))]
+    [BoxEvent::Pick {
+        provider: "somebody".into(),
+        model: model.into(),
+    }]
 }
 
 #[test]
@@ -524,11 +526,52 @@ fn the_models_are_in_a_list_above_their_button() {
     assert!(!writer.is_there(&names::MODEL_LIST));
     assert!(writer.driver.has_focus(&names::TEXT));
 
-    // The agent has this one already.
+    // Whoever hears it knows whether the agent has this one already.
     writer.driver.click(&names::MODEL);
     writer.driver.click(&fast);
-    assert!(writer.heard().is_empty());
+    assert_eq!(writer.heard(), chose("fast"));
     assert!(!writer.is_there(&names::MODEL_LIST));
+}
+
+#[test]
+fn another_provider_can_be_chosen_and_cancelled() {
+    let own = controls();
+    let mut models = own.models.clone();
+    let other = Model {
+        provider: "other".into(),
+        ..model("else", false)
+    };
+    models.providers.push(Provider {
+        id: "other".into(),
+        label: "Other".into(),
+        models: Models::Ready(vec![other]),
+        picked: Vec::new(),
+    });
+    let mut writer = Writer::at_desk(Feed {
+        controls: Some(Controls { models, ..own }),
+        ..feed()
+    });
+    writer.driver.click(&names::MODEL);
+    writer.driver.click(&names::provider("other"));
+    writer.driver.click(&names::model("other", "else"));
+    let picked = BoxEvent::Pick {
+        provider: "other".into(),
+        model: "else".into(),
+    };
+    assert_eq!(writer.heard(), [picked]);
+    assert!(!writer.is_there(&names::SWITCH));
+
+    let feed = Feed {
+        switch: Some("Switching to Other on next message".into()),
+        ..choosing()
+    };
+    let own = writer.own.clone();
+    let update = |_: &mut Window, cx: &mut gpui::App| own.update(cx, |own, cx| own.show(feed, cx));
+    writer.driver.update(update);
+    // It ends 12 above the box: a button of 28, with 4 and a line around it.
+    assert_eq!(writer.at(&names::SWITCH), [470., 718., 820., 38.]);
+    writer.driver.click(&names::SWITCH_CANCEL);
+    assert_eq!(writer.heard(), [BoxEvent::CancelSwitch]);
 }
 
 #[test]
