@@ -126,8 +126,8 @@ pub enum Icon {
     Minimize2,
     Monitor,
     MousePointer,
-    /// Paseo's own: a folder with gaps in its line.
     Network,
+    /// Paseo's own: a folder with gaps in its line.
     NoProject,
     Package,
     Palette,
@@ -257,9 +257,9 @@ impl Icon {
             Self::Container => include_str!("../assets/icons/container.svg"),
             Self::Copy => include_str!("../assets/icons/copy.svg"),
             Self::CopyPlus => include_str!("../assets/icons/copy-plus.svg"),
-            Self::CopyX => include_str!("../assets/icons/copy-x.svg"),
             Self::CornerDownLeft => include_str!("../assets/icons/corner-down-left.svg"),
             Self::CornerUpLeft => include_str!("../assets/icons/corner-up-left.svg"),
+            Self::CopyX => include_str!("../assets/icons/copy-x.svg"),
             Self::Cpu => include_str!("../assets/icons/cpu.svg"),
             Self::Diff => include_str!("../assets/icons/diff.svg"),
             Self::Discord => include_str!("../assets/brands/discord.svg"),

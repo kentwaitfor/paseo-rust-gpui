@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{App, Div, FontWeight, Role, Stateful, Window, div, px};
 use paseo_ui::control::{Control, Press, Ring};
 use paseo_ui::font::line_height;
-use paseo_ui::layout::{Sizing, Viewport};
+use paseo_ui::layout::Viewport;
 use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::{Name, Named};
 use paseo_ui::theme::{ActiveTheme, radius};
@@ -32,32 +32,8 @@ pub(crate) fn loading(name: Name, label: &'static str, cx: &App) -> Stateful<Div
 
 pub(crate) fn failed(why: String, retry: Press, window: &Window, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
-    let size = window.viewport_size();
-    let sizing = match Viewport::new(size.width.into(), size.height.into()).is_compact() {
-        true => Sizing::Touch,
-        false => Sizing::Pointer,
-    };
-    let (height, padding) = match sizing {
-        Sizing::Touch => (px(44.), px(24.)),
-        Sizing::Pointer => (px(32.), px(16.)),
-    };
-    let button = div()
-        .named(names::CHAT_RETRY)
-        .role(Role::Button)
-        .aria_label("Retry")
-        .mt_4()
-        .h(height)
-        .px(padding + px(1.))
-        .flex()
-        .items_center()
-        .rounded(radius::FULL)
-        .bg(theme.colors.surface3)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.colors.foreground)
-        .active(|button| button.opacity(0.85))
-        .child("Retry");
-    let button = Control::new(names::CHAT_RETRY, button, Ring::Around(radius::FULL));
     let base = theme.font_sizes.base;
+    let button = button(names::CHAT_RETRY, "Retry", window, cx);
     middle()
         .named(names::CHAT_FAILED)
         .text_center()
@@ -66,5 +42,32 @@ pub(crate) fn failed(why: String, retry: Press, window: &Window, cx: &App) -> im
         .text_color(theme.colors.foreground_muted)
         .child("Failed to load agent")
         .child(div().mt_2().max_w_full().child(why))
-        .child(button.on_click(retry))
+        .child(div().mt_4().child(button.on_click(retry)))
+}
+
+/// The usual one, in the size of the text around it.
+pub(crate) fn button(name: Name, label: &'static str, window: &Window, cx: &App) -> Control {
+    let theme = cx.theme();
+    let size = window.viewport_size();
+    let (height, padding) = match Viewport::new(size.width.into(), size.height.into()).is_compact()
+    {
+        true => (px(44.), px(24.)),
+        false => (px(32.), px(16.)),
+    };
+    let button = div()
+        .named(name.clone())
+        .role(Role::Button)
+        .aria_label(label)
+        .h(height)
+        .px(padding + px(1.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .rounded(radius::FULL)
+        .bg(theme.colors.surface3)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.colors.foreground)
+        .active(|button| button.opacity(0.85))
+        .child(label);
+    Control::new(name, button, Ring::Around(radius::FULL))
 }
