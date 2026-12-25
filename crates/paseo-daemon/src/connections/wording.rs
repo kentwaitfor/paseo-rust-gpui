@@ -38,11 +38,13 @@ pub async fn pull_request(
         ask: wording::ask_for_pull_request,
         read: wording::read_pull_request,
     };
-    let since_base = diffs::base(cwd, base).await?.map(|base| Sides {
-        from: From::Split(base),
-        to: To::Commit("HEAD".into()),
-        are_spaces_ignored: false,
-    });
+    let since_base = diffs::base(cwd, base, daemon.workspaces.all_worktrees())
+        .await?
+        .map(|base| Sides {
+            from: From::Split(base),
+            to: To::Commit("HEAD".into()),
+            are_spaces_ignored: false,
+        });
     let written = kind.write(daemon, cwd, looks_at, since_base.as_ref());
     Ok(written.await?.unwrap_or_else(PullRequestText::usual))
 }

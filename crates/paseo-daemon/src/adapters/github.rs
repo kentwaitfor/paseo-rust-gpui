@@ -13,6 +13,7 @@ mod batch;
 mod checks;
 mod command;
 mod finding;
+mod offered;
 mod pictures;
 mod reading;
 mod writing;

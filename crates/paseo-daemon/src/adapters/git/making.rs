@@ -4,8 +4,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use paseo_core::git::provenance::{BadSource, branch_key, remote_key, untrusted};
 use paseo_core::git::{
-    BadName, BadStart, NOTE, NewName, Note, Refs, Start, Wanted, folder_name, free_name,
+    BadName, BadStart, Config, NOTE, NewName, Note, Offered, Refs, Source, Start, Wanted,
+    folder_name, free_name,
 };
 use sha2::{Digest, Sha256};
 
@@ -18,8 +20,10 @@ use super::{Places, git, read_refs};
 use crate::adapters::files;
 
 mod again;
+mod offered;
 
 pub use again::{Again, Tip, make_again};
+pub use offered::remotes;
 
 /// The newest commits of a base are nice to have, and nobody should wait long for them.
 const SHORT_LIMIT: Duration = Duration::from_secs(15);
@@ -57,6 +61,20 @@ pub enum NotMade {
     Outside(String),
     #[error("Selected project directory is missing from the worktree: {0}")]
     FolderMissing(String),
+    #[error("Unable to fetch change request refs into {to}: {tried}{said}")]
+    NotFetched {
+        to: String,
+        tried: String,
+        said: String,
+    },
+    #[error("Checkout from change request is not supported for {0} yet")]
+    UnknownHost(String),
+    #[error("Checkout source is for {asked}, but this workspace resolved to {found}")]
+    OtherHost { asked: String, found: &'static str },
+    #[error(transparent)]
+    Host(#[from] crate::adapters::github::Failure),
+    #[error(transparent)]
+    BadSource(#[from] BadSource),
     #[error("Cannot change base: missing worktree metadata")]
     NoNote,
     #[error(transparent)]
@@ -85,8 +103,10 @@ pub struct Made {
     /// The folder in it that stands for the one that was asked about.
     pub cwd: String,
     pub branch: String,
-    /// The full name of what the branch is compared with.
+    /// The full name of what the branch is compared with. For a pull request, it can be only the name of a branch.
     pub base: String,
+    /// Whose code is in it, if the user does not trust it.
+    pub untrusted: Option<Source>,
 }
 
 /// A branch for a new worktree, and what Git needs to hear for it.
@@ -96,6 +116,9 @@ struct Plan {
     args: Vec<String>,
     /// The branch was not here before, and pointed to this commit when it came.
     fetched: Option<String>,
+    /// The pull request that the branch is from, the full name of its base if that is here, and its remotes.
+    offer: Option<(Offered, Option<String>, offered::Links)>,
+    untrusted: Option<Source>,
 }
 
 /// Makes a worktree in a folder below `all`. `source` is a folder in the repository, and `name` is for the new
@@ -111,25 +134,11 @@ pub async fn make(
     let below = below_root(source).await?;
     let name = name.filter(|name| !name.is_empty());
     let name = name.map(NewName::simplified).transpose()?;
-    let is_unnamed = matches!(wanted, Wanted::New { name: None, .. });
-    let (name, plan) = match wanted {
-        Wanted::New { name: branch, base } => {
-            // A folder without a name of its own gets that of its branch.
-            let name = match (name, &branch) {
-                (Some(name), _) => name,
-                (None, Some(branch)) => NewName::simplified(branch)?,
-                (None, None) => NewName::random(|count| rand::random_range(..count)),
-            };
-            let branch = branch.unwrap_or_else(|| name.as_str().to_owned());
-            let plan = new_branch(&repository, &branch, base.as_deref(), &name).await?;
-            (name, plan)
-        }
-        Wanted::Known(branch) if branch.is_empty() => return Err(NotMade::NoTarget),
-        Wanted::Known(branch) => {
-            let name = name.map_or_else(|| NewName::simplified(&branch), Ok)?;
-            (name, known_branch(&repository, &branch).await?)
-        }
-    };
+    let is_unnamed = matches!(
+        wanted,
+        Wanted::New { name: None, .. } | Wanted::After { name: None, .. }
+    );
+    let (name, plan) = plan(&repository, name, wanted).await?;
     let root = match add(&repository, &name, &plan, all).await {
         Ok(root) => root,
         Err(error) => {
@@ -146,14 +155,59 @@ pub async fn make(
         root,
         branch: plan.branch,
         base: plan.base,
+        untrusted: plan.untrusted,
     };
-    match finish(&made, source, is_unnamed).await {
+    match finish(&made, source, is_unnamed, plan.offer.as_ref()).await {
         Ok(()) => Ok(made),
         Err(error) => Err(match undo(&made).await {
             Ok(()) => error,
             Err(also) => io::Error::other(format!("{error}; rollback also failed: {also}")).into(),
         }),
     }
+}
+
+async fn plan(
+    repository: &str,
+    name: Option<NewName>,
+    wanted: Wanted,
+) -> Result<(NewName, Plan), NotMade> {
+    // A folder without a name of its own gets that of its branch.
+    let named = |name: Option<NewName>, branch: &Option<String>| match (name, branch) {
+        (Some(name), _) => Ok(name),
+        (None, Some(branch)) => NewName::simplified(branch),
+        (None, None) => Ok(NewName::random(|count| rand::random_range(..count))),
+    };
+    Ok(match wanted {
+        Wanted::New { name: branch, base } => {
+            let name = named(name, &branch)?;
+            let branch = branch.unwrap_or_else(|| name.as_str().to_owned());
+            let plan = new_branch(repository, &branch, base.as_deref(), None, &name).await?;
+            (name, plan)
+        }
+        Wanted::After {
+            name: branch,
+            offered,
+        } => {
+            let name = named(name, &branch)?;
+            let branch = branch.unwrap_or_else(|| name.as_str().to_owned());
+            let (start, base) = offered::aside(repository, &offered).await?;
+            let mut plan =
+                new_branch(repository, &branch, Some(&base), Some(&start), &name).await?;
+            if let Some(fork) = offered.fork {
+                plan.untrusted = Some(fork.source);
+            }
+            (name, plan)
+        }
+        Wanted::Known(branch) if branch.is_empty() => return Err(NotMade::NoTarget),
+        Wanted::Known(branch) => {
+            let name = name.map_or_else(|| NewName::simplified(&branch), Ok)?;
+            (name, known_branch(repository, &branch).await?)
+        }
+        Wanted::Offered(offered) => {
+            let name = name.map_or_else(|| NewName::simplified(&offered.local_name()), Ok)?;
+            (name, offered::plan(repository, &offered).await?)
+        }
+    })
 }
 
 /// Deletes a worktree that was just made, because nobody will know of it. Its branch stays.
@@ -228,10 +282,12 @@ fn folder_of(first: &str, all: &Path) -> PathBuf {
     all.join(folder_name(&Sha256::digest(first).into()))
 }
 
+/// Plans a branch that starts at `from`, or else at its base.
 async fn new_branch(
     repository: &str,
     branch: &str,
     base: Option<&str>,
+    from: Option<&str>,
     name: &NewName,
 ) -> Result<Plan, NotMade> {
     let refs = read_refs(repository).await?;
@@ -243,12 +299,17 @@ async fn new_branch(
             base.reference
         }
     };
+    let config = config(repository).await;
+    let untrusted = match untrusted(&config, &refs, &format!("refs/heads/{branch}"))? {
+        Some(source) => Some(source),
+        None => untrusted(&config, &refs, &base)?,
+    };
     check(repository, branch).await?;
     refresh(repository, &refs, &base).await;
     // A branch that is there already stays as it is, and the new one starts from it.
     let (wanted, from) = match refs.has_local(branch) {
         true => (name.as_str(), branch),
-        false => (branch, &*base),
+        false => (branch, from.unwrap_or(&base)),
     };
     let new = free_name(wanted, &refs.locals());
     Ok(Plan {
@@ -256,7 +317,14 @@ async fn new_branch(
         branch: new,
         base,
         fetched: None,
+        offer: None,
+        untrusted,
     })
+}
+
+async fn config(repository: &str) -> Config {
+    let printed = git(repository, &["config", "--list", "-z"]).await;
+    Config::read(&printed.unwrap_or_default())
 }
 
 /// Gets the newest commits of a base. Without a connection, those that are here have to do.
@@ -269,8 +337,9 @@ async fn refresh(repository: &str, refs: &Refs, base: &str) {
 }
 
 async fn known_branch(repository: &str, branch: &str) -> Result<Plan, NotMade> {
-    check(repository, branch).await?;
     let mut refs = read_refs(repository).await?;
+    let untrusted = untrusted(&config(repository).await, &refs, branch)?;
+    check(repository, branch).await?;
     let is_new = !refs.has_local(branch);
     if is_new {
         get(repository, &refs, branch).await?;
@@ -303,6 +372,8 @@ async fn known_branch(repository: &str, branch: &str) -> Result<Plan, NotMade> {
         base,
         args,
         fetched,
+        offer: None,
+        untrusted,
     })
 }
 
@@ -405,14 +476,37 @@ async fn add(repository: &str, name: &NewName, plan: &Plan, all: &Path) -> Resul
 }
 
 /// Writes down what Paseo knows about a new worktree, and brings the settings of the project along.
-async fn finish(made: &Made, source: &str, can_be_named: bool) -> Result<(), NotMade> {
-    let note = Note::new(&made.branch, &made.base, can_be_named);
-    write_note(&made.root, &note).await?;
+async fn finish(
+    made: &Made,
+    source: &str,
+    can_be_named: bool,
+    offer: Option<&(Offered, Option<String>, offered::Links)>,
+) -> Result<(), NotMade> {
+    let note = match offer {
+        Some((offered, known, links)) => {
+            offered::link(&made.repository, &made.branch, links).await?;
+            Note::offered(offered, &made.branch, &made.base, known.as_deref())
+        }
+        None => Note::new(&made.branch, &made.base, can_be_named),
+    };
+    write_note(&made.root, &note.untrusted(made.untrusted.clone())).await?;
+    if let Some(source) = &made.untrusted {
+        // Whoever makes another worktree from this branch hears of it too.
+        distrust(&made.repository, &branch_key(&made.branch), source).await?;
+    }
     copy_settings(&made.repository, &made.root).await?;
     if !Path::new(&made.cwd).is_dir() {
         return Err(NotMade::FolderMissing(made.cwd.clone()));
     }
     copy_settings(source, &made.cwd).await
+}
+
+/// Writes into the settings of a repository whose commits a branch or a remote has.
+async fn distrust(repository: &str, key: &str, source: &Source) -> Result<(), NotMade> {
+    let source = serde_json::to_string(source).map_err(io::Error::from)?;
+    let set = ["config", "--", key, &source];
+    Call::new(repository, &set).changes().run().await?;
+    Ok(())
 }
 
 async fn write_note(root: &str, note: &Note) -> Result<(), NotMade> {

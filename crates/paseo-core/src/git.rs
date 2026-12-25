@@ -9,7 +9,9 @@ mod heads;
 mod making;
 mod metadata;
 mod note;
+mod offered;
 mod patch;
+pub mod provenance;
 mod push;
 mod refs;
 mod stashes;
@@ -25,6 +27,7 @@ pub use heads::{Head, head};
 pub use making::{Wanted, folder_name, free_name};
 pub use metadata::{Followed, SILENT};
 pub use note::{BadNote, LONGEST_NOTE, NOTE, Note, Source};
+pub use offered::{Fork, Offered};
 pub use patch::{Hunk, Line, LineKind, Side, Span, path_of, sections};
 pub use push::{Place, Push, Refusal, pull_remote, push};
 pub use refs::{

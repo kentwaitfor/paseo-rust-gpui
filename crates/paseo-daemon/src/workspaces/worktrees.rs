@@ -346,6 +346,7 @@ impl Directory {
                 cwd: &made.cwd,
                 branch: &made.branch,
                 base: &made.base,
+                untrusted: made.untrusted.clone(),
             };
             Ok(known.create_in_worktree(&new, around, wishes)?)
         })
