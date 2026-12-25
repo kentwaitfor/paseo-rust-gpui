@@ -84,8 +84,18 @@ impl Slide {
     }
 }
 
-/// The curve that browsers call `ease`: a Bézier curve through (0.25, 0.1) and (0.25, 1).
-fn ease(time: f32) -> f32 {
+/// The curve that browsers call `ease`.
+pub(crate) fn ease(time: f32) -> f32 {
+    bezier([0.25, 0.1], [0.25, 1.], time)
+}
+
+/// The curve that browsers call `ease-out`.
+pub(crate) fn ease_out(time: f32) -> f32 {
+    bezier([0., 0.], [0.58, 1.], time)
+}
+
+/// A curve from (0, 0) to (1, 1) that is drawn towards two points.
+fn bezier([x1, y1]: [f32; 2], [x2, y2]: [f32; 2], time: f32) -> f32 {
     let curve = |one: f32, two: f32, at: f32| {
         let rest = 1. - at;
         3. * rest * rest * at * one + 3. * rest * at * at * two + at * at * at
@@ -93,13 +103,13 @@ fn ease(time: f32) -> f32 {
     let (mut low, mut high) = (0_f32, 1_f32);
     for _ in 0..20 {
         let middle = (low + high) / 2.;
-        if curve(0.25, 0.25, middle) < time {
+        if curve(x1, x2, middle) < time {
             low = middle;
         } else {
             high = middle;
         }
     }
-    curve(0.1, 1., low)
+    curve(y1, y2, low)
 }
 
 #[cfg(test)]
