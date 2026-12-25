@@ -124,16 +124,6 @@ pub struct Question {
     pub yes: &'static str,
 }
 
-/// Whether they can close together. False if there are none, or if one of them can't be closed
-/// here yet.
-pub fn can_close(tabs: &[&Subject]) -> bool {
-    let can_close = |tab: &&Subject| match tab {
-        Subject::Terminal(_) | Subject::Draft(_) => true,
-        Subject::Agent(_) => false,
-    };
-    !tabs.is_empty() && tabs.iter().all(can_close)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,7 +133,6 @@ mod tests {
         let row = ["a", "b", "c", "d"].map(|id| Subject::Terminal(id.into()));
         let meant = |closing: Closing| {
             let tabs = closing.of(&row, &row[1]);
-            assert!(can_close(&tabs));
             let id = |tab: &&Subject| match tab {
                 Subject::Terminal(id) | Subject::Agent(id) | Subject::Draft(id) => id.clone(),
             };
@@ -156,13 +145,6 @@ mod tests {
         assert!(Closing::Left.of(&row, &row[0]).is_empty());
         let gone = Subject::Terminal("gone".into());
         assert!(Closing::Others.of(&row, &gone).is_empty());
-    }
-
-    #[test]
-    fn an_agent_does_not_close_yet() {
-        let row = [Subject::Agent("a".into()), Subject::Terminal("t".into())];
-        assert!(!can_close(&Closing::Left.of(&row, &row[1])));
-        assert!(!can_close(&[]));
     }
 
     /// The texts are those of the original.

@@ -53,6 +53,7 @@ pub const NEW_TAB: Name = Name::new("workspace-new-tab-button");
 pub const NEW_TAB_MENU: Name = Name::new("workspace-new-tab-menu");
 pub const NEW_AGENT: Name = Name::new("workspace-new-tab-menu-agent");
 pub const NEW_TERMINAL: Name = Name::new("workspace-new-tab-menu-terminal");
+pub const REOPEN_CLOSED: Name = Name::new("workspace-new-tab-menu-reopen-closed");
 
 /// The cross on it.
 pub fn close_tab(subject: &Subject) -> Name {

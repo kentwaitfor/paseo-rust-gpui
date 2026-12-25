@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::{App, Task};
 use paseo_client::creation::{Boundary, NewAgent};
-use paseo_client::directory::{Choice, Notice};
+use paseo_client::directory::{ArchiveWish, Choice, Notice};
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::upload::File;
@@ -58,6 +58,14 @@ pub enum Withdrawn {
     Busy,
 }
 
+/// Whether the provider still has the chat of an agent as the daemon knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum History {
+    Same,
+    /// The daemon loaded the agent again, and left its chat as it was.
+    Diverged,
+}
+
 pub trait Daemon {
     /// The user looks at the chat with this agent, and at no other.
     fn view(&self, agent: Option<&str>);
@@ -84,6 +92,11 @@ pub trait Daemon {
     fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()>;
     /// Lets the agent go back to before a message. The chat follows when the daemon tells it.
     fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()>;
+    /// Archives an agent, or makes it active again. It shows in the directory at once, and is as
+    /// before if the daemon says no. It goes on if the answer is dropped.
+    fn archive(&self, wish: ArchiveWish) -> Answer<History>;
+    /// The same for several agents, with as few requests as possible.
+    fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<History>>;
     /// Takes back a message that waits. If `at_once`, it is gone from the list before the daemon
     /// agrees.
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn>;

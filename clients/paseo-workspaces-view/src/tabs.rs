@@ -26,7 +26,7 @@ use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shortcut::Shortcut;
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
-use paseo_workspaces::{Closing, Subject, Tab, can_close, row_scrolls, tab_widths};
+use paseo_workspaces::{Closing, Subject, Tab, row_scrolls, tab_widths};
 
 use crate::ago::ago;
 use crate::mark::{self, Backdrop};
@@ -50,12 +50,19 @@ const DELAY: Duration = Duration::from_millis(400);
 const DETAILS: Pixels = px(720.);
 const NEW_AGENT: Shortcut = Shortcut::same("A").shifted();
 const NEW_TERMINAL: Shortcut = Shortcut::control("⇧`", "Shift+`");
+/// Brings the tab back that closed last. A browser keeps the usual keys for its own tabs.
+pub const REOPEN_CLOSED: Shortcut = match cfg!(target_family = "wasm") {
+    true => Shortcut::alt("T").shifted(),
+    false => Shortcut::same("T").shifted(),
+};
 
 /// What the user wants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabsEvent {
     Select(Subject),
     New(NewTab),
+    /// The one that closed last comes back.
+    Reopen,
     /// The user has not confirmed it yet.
     Close(Closing, Subject),
     CopyId(Subject),
@@ -76,6 +83,7 @@ pub struct TabsView {
     scroll: ScrollHandle,
     clock: Rc<dyn Fn(&App) -> Zoned>,
     new_tab: Entity<Menu<TabsEvent>>,
+    can_reopen: bool,
     /// Of the tab that had the last right click.
     of_tab: Option<(Entity<Menu<TabsEvent>>, Subscription)>,
     /// It looks as if the mouse were on it since its menu opened, until the mouse leaves it.
@@ -85,24 +93,42 @@ pub struct TabsView {
 
 impl EventEmitter<TabsEvent> for TabsView {}
 
+/// What the button for a new tab offers.
+fn new_tabs(can_reopen: bool) -> Vec<Entry<TabsEvent>> {
+    let item = |name: Name, label: &'static str, icon: Icon, event: TabsEvent| {
+        Item::new(name, label, event).icon_of(icon, icon::SM)
+    };
+    let agent = TabsEvent::New(NewTab::Agent);
+    let agent = item(names::NEW_AGENT, "Agent", Icon::SquarePen, agent).shortcut(NEW_AGENT);
+    let terminal = TabsEvent::New(NewTab::Terminal);
+    let terminal = item(
+        names::NEW_TERMINAL,
+        "Terminal",
+        Icon::SquareTerminal,
+        terminal,
+    );
+    let (label, event) = ("Reopen closed tab", TabsEvent::Reopen);
+    let reopen = item(names::REOPEN_CLOSED, label, Icon::RotateCcw, event);
+    vec![
+        agent.into(),
+        terminal.shortcut(NEW_TERMINAL).into(),
+        Entry::Separator,
+        reopen.shortcut(REOPEN_CLOSED).disabled(!can_reopen).into(),
+    ]
+}
+
 impl TabsView {
     /// `clock` tells the time where the user is.
     pub fn new(clock: impl Fn(&App) -> Zoned + 'static, cx: &mut Context<Self>) -> Self {
         let new_tab = cx.new(|cx| {
             let mut menu = Menu::new(names::NEW_TAB_MENU, Opens::Below, cx).least_width(px(200.));
-            let agent = Item::new(names::NEW_AGENT, "Agent", TabsEvent::New(NewTab::Agent))
-                .icon_of(Icon::SquarePen, icon::SM)
-                .shortcut(NEW_AGENT);
-            let terminal = TabsEvent::New(NewTab::Terminal);
-            let terminal = Item::new(names::NEW_TERMINAL, "Terminal", terminal)
-                .icon_of(Icon::SquareTerminal, icon::SM)
-                .shortcut(NEW_TERMINAL);
-            menu.show(vec![agent.into(), terminal.into()], cx);
+            menu.show(new_tabs(false), cx);
             menu
         });
         Self {
             _new_tab: cx.subscribe(&new_tab, Self::hear_menu),
             new_tab,
+            can_reopen: false,
             of_tab: None,
             lit: None,
             tabs: vec![],
@@ -125,6 +151,15 @@ impl TabsView {
         }
         self.tabs = tabs;
         cx.notify();
+    }
+
+    /// Whether there is a tab to bring back.
+    pub fn can_reopen(&mut self, can_reopen: bool, cx: &mut Context<Self>) {
+        if self.can_reopen != can_reopen {
+            self.can_reopen = can_reopen;
+            self.new_tab
+                .update(cx, |menu, cx| menu.show(new_tabs(can_reopen), cx));
+        }
     }
 
     /// These have a spinner in place of their cross.
@@ -190,9 +225,9 @@ impl TabsView {
         };
         let row = self.tabs.iter().map(|tab| &tab.subject);
         let close = |name: &str, label: &'static str, icon: Icon, closing: Closing| {
-            let can_be_done = can_close(&closing.of(row.clone(), subject));
+            let has_any = !closing.of(row.clone(), subject).is_empty();
             let event = TabsEvent::Close(closing, subject.clone());
-            Entry::from(item(name, label, icon, event).disabled(!can_be_done))
+            Entry::from(item(name, label, icon, event).disabled(!has_any))
         };
         let copy = |name: &str, label: &'static str, id: &str| {
             let start: String = id.chars().take(7).collect();
@@ -359,8 +394,7 @@ impl TabsView {
             let (menu, close) = (tab.subject.clone(), tab.subject.clone());
             let left = tab.subject.clone();
             let button = button.on_click(Self::on_press(TabsEvent::Select(menu.clone()), cx));
-            let can_close = can_close(&[&tab.subject]);
-            let cross = can_close.then(|| self.draw_cross(tab, group.clone(), cx));
+            let cross = self.draw_cross(tab, group.clone(), cx);
             div()
                 .named(Name::of(group.as_ref(), "frame"))
                 .group(group)
@@ -379,15 +413,13 @@ impl TabsView {
                         view.open_menu(&menu, event, window, cx);
                     }),
                 )
-                .when(can_close, |frame| {
-                    frame.on_aux_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
-                        if event.is_middle_click() {
-                            cx.emit(TabsEvent::Close(Closing::Itself, close.clone()));
-                        }
-                    }))
-                })
+                .on_aux_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
+                    if event.is_middle_click() {
+                        cx.emit(TabsEvent::Close(Closing::Itself, close.clone()));
+                    }
+                }))
                 .child(button)
-                .children(cross)
+                .child(cross)
         });
         let inline = (!is_scrolling).then(|| {
             div()

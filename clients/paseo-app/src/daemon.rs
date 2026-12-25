@@ -3,6 +3,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::pin::Pin;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{App, AsyncWindowContext, Entity, Task, WeakEntity, Window};
 use jiff::Zoned;
@@ -10,13 +11,13 @@ use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::connection::State;
 use paseo_client::creation::{Boundary, NewAgent};
-use paseo_client::directory::{self, Choice, Notice};
+use paseo_client::directory::{self, ArchiveWish, Choice, Notice, WishNews};
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::hello::{ClientId, Introduction};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::terminals;
 use paseo_client::upload::File;
-use paseo_network::{Client, Delivered, Event, NewTerminal, News, Queue, Shows, Viewer};
+use paseo_network::{Archiving, Client, Delivered, Event, NewTerminal, News, Queue, Shows, Viewer};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachmentText, AgentPermissionResponse, AgentRewindMode,
     ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId, SessionInboundMessage,
@@ -24,8 +25,8 @@ use paseo_protocol::{
     UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, Screens, Setup, Switched,
-    Told, Waited, Web, Withdrawn,
+    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Screens, Setup,
+    Switched, Told, Waited, Web, Withdrawn,
 };
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::Shell;
@@ -148,6 +149,24 @@ impl Connected {
         let own = waiting.as_ref().filter(|own| own.agent == agent)?;
         Some(own.queue.clone())
     }
+}
+
+/// What becomes of an agent that is archived or made active again.
+fn archived(mut wish: Archiving) -> Answer<History> {
+    Box::pin(async move {
+        let mut history = History::Same;
+        while let Some(news) = wish.next().await {
+            match news {
+                WishNews::Diverged => history = History::Diverged,
+                WishNews::Refused(why) => {
+                    say(&format!("An agent was not archived, or is so still: {why}"));
+                    return Err(why);
+                }
+                WishNews::Done | WishNews::Over => {}
+            }
+        }
+        Ok(history)
+    })
 }
 
 /// The screens and the task that follows the queue both need the same one.
@@ -377,6 +396,15 @@ impl Daemon for Shared {
         cx.spawn(async move |_| client.rename_terminal(&id, &title).await.map_err(why))
     }
 
+    fn archive(&self, wish: ArchiveWish) -> Answer<History> {
+        archived(self.client.archive(wish))
+    }
+
+    fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<History>> {
+        let all = self.client.archive_all(wishes).into_iter();
+        all.map(archived).collect()
+    }
+
     fn close_terminal(&self, id: &str) {
         let (client, id) = (self.client.clone(), id.to_owned());
         self.do_and_say("A terminal was not closed", async move {
@@ -556,6 +584,13 @@ pub(crate) fn connect(
     show_screens(shell, &client, window, cx);
     let mut news = client.follow();
     client.came_to_front();
+    let leaving = client.clone();
+    cx.on_app_quit(move |cx| {
+        leaving.hurry_archiving();
+        // The connection needs a moment to send it. GPUI waits no longer than a little more.
+        cx.background_executor().timer(Duration::from_millis(50))
+    })
+    .detach();
     // A connection may have died unnoticed while nobody looked.
     let returning = client.clone();
     shell.update(cx, |_, cx| {

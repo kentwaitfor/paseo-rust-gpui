@@ -14,7 +14,7 @@ use crate::names;
 use crate::screens::Screens;
 use crate::terminal::default_colors;
 
-actions!(workspace, [NewAgent, NewTerminal, CloseTab]);
+actions!(workspace, [NewAgent, NewTerminal, CloseTab, ReopenTab]);
 
 /// Of the title of a terminal.
 const MOST_LETTERS: usize = 200;
@@ -31,17 +31,19 @@ pub fn init(cx: &mut App) {
         "ctrl-shift-a"
     };
     // A browser keeps the usual keys for its own tabs.
-    let close = match (cfg!(target_family = "wasm"), is_mac) {
-        (true, _) => "alt-shift-w",
-        (false, true) => "cmd-w",
-        (false, false) => "ctrl-w",
+    let (close, reopen) = match (cfg!(target_family = "wasm"), is_mac) {
+        (true, _) => ("alt-shift-w", "alt-shift-t"),
+        (false, true) => ("cmd-w", "cmd-shift-t"),
+        (false, false) => ("ctrl-w", "ctrl-shift-t"),
     };
     cx.bind_keys([
         KeyBinding::new(close, CloseTab, None),
+        KeyBinding::new(reopen, ReopenTab, None),
         KeyBinding::new(agent, NewAgent, None),
         // The program in a terminal needs these.
         KeyBinding::new("ctrl-w", NoAction, Some("Terminal")),
         KeyBinding::new("ctrl-shift-a", NoAction, Some("Terminal")),
+        KeyBinding::new("ctrl-shift-t", NoAction, Some("Terminal")),
     ]);
 }
 
@@ -74,6 +76,7 @@ impl Screens {
         hear::<NewAgent>(Self::new_agent, window, cx);
         hear::<NewTerminal>(Self::new_terminal, window, cx);
         hear::<CloseTab>(Self::close_shown, window, cx);
+        hear::<ReopenTab>(Self::reopen_last, window, cx);
     }
 
     /// Where terminals of the open workspace start, if the daemon said so.
