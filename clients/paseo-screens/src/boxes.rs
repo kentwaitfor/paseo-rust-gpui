@@ -110,6 +110,7 @@ impl Screens {
         if let (Some(agent), Some(chat)) = (&shown, chat.and_then(|chat| chat.open.clone())) {
             self.show_box(agent, &chat, window, cx);
         }
+        self.show_track(window, cx);
     }
 
     /// The agent as the user wants it, also while the daemon does not know that yet.

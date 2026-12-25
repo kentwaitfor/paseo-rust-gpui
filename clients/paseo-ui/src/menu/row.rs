@@ -68,7 +68,10 @@ impl<A> Row<A> {
             .hover(move |row| row.bg(filled))
             .active(move |row| row.bg(filled))
             // As in Paseo, nothing else shows where the keyboard is.
-            .when(is_active, StatefulInteractiveElement::aria_active_descendant)
+            .when(
+                is_active,
+                StatefulInteractiveElement::aria_active_descendant,
+            )
             .children(content)
     }
 }

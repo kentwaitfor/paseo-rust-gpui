@@ -12,7 +12,8 @@ use jiff::tz::TimeZone;
 use paseo_chat_view::names as chat;
 use paseo_client::chats::{self, OpenChat, ShownChat, Status};
 use paseo_client::directory::{
-    Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
+    Agent, Agents, ArchiveWish, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Wanted,
+    Workspaces,
 };
 use paseo_client::prompts::When;
 use paseo_client::questions::Failure;
@@ -23,7 +24,7 @@ use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, SessionInboundMessage, SubscribeTerminalRequest,
     TerminalInputMessage,
 };
-use paseo_screens::{Answer, Daemon, FromTerminal, Hear, Screens, Told, Withdrawn, names};
+use paseo_screens::{Answer, Daemon, FromTerminal, Hear, History, Screens, Told, Withdrawn, names};
 use paseo_terminal::session::Abilities;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
@@ -35,6 +36,9 @@ use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::{HostId, Subject, WorkspaceKey};
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
+
+#[path = "screens/subagents.rs"]
+mod subagents;
 
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -157,6 +161,29 @@ impl Daemon for Asked {
         self.answer(())
     }
 
+    fn archive(&self, wish: ArchiveWish) -> Answer<History> {
+        assert_eq!(wish.wanted, Wanted::Archived);
+        self.note(format!("archive {}", wish.agent));
+        self.answer(History::Same)
+    }
+
+    fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<History>> {
+        assert!(wishes.iter().all(|wish| wish.at_once));
+        let agents: Vec<_> = wishes.iter().map(|wish| &*wish.agent).collect();
+        self.note(format!("archive all {}", agents.join(" ")));
+        wishes.iter().map(|_| self.answer(History::Same)).collect()
+    }
+
+    fn archive_subagents(&self, agent: &str, ids: Vec<String>) -> Answer<()> {
+        self.note(format!("archive of {agent}: {}", ids.join(" ")));
+        self.answer(())
+    }
+
+    fn detach(&self, agent: &str) -> Answer<()> {
+        self.note(format!("detach {agent}"));
+        self.answer(())
+    }
+
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
         let how = if at_once { "cancel" } else { "edit" };
         self.note(format!("{how} {agent} {message}"));
@@ -228,6 +255,7 @@ impl App {
                 owns_colors: true,
             },
             has_queue: true,
+            detaches: true,
             directory: directory(agents),
             ..Told::default()
         });

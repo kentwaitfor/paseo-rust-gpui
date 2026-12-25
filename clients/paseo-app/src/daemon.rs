@@ -14,7 +14,7 @@ use jiff::Zoned;
 use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::connection::State;
-use paseo_client::directory::{self, Choice, Notice};
+use paseo_client::directory::{self, ArchiveWish, Choice, Notice, WishNews};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::terminals;
@@ -23,13 +23,13 @@ use paseo_hosts::{
 };
 use paseo_hosts_view::names::ADD_HOST;
 use paseo_hosts_view::{AddHost, Connect};
-use paseo_network::{Client, Event, News, Queue, Shows, Viewer};
+use paseo_network::{Archiving, Client, Event, News, Queue, Shows, Viewer};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
     ClearAgentAttentionMessageAgentId, SessionInboundMessage, SessionOutboundMessage,
     SubscribeTerminalRequest, WSClientType,
 };
-use paseo_screens::{Answer, Daemon, FromTerminal, Hear, Screens, Told, Withdrawn};
+use paseo_screens::{Answer, Daemon, FromTerminal, Hear, History, Screens, Told, Withdrawn};
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
@@ -88,6 +88,7 @@ fn introduction(storage: &dyn Storage, password: Option<&Password>) -> Introduct
     let mut introduction = Introduction::new(id, kind);
     introduction.password =
         password.and_then(|password| hello::Password::new(password.reveal().into()));
+    introduction.abilities.archived_subagents = true;
     introduction.app_version = Some(env!("CARGO_PKG_VERSION").into());
     introduction
 }
@@ -166,6 +167,24 @@ impl Connected {
     }
 }
 
+/// What becomes of an agent that is archived or made active again.
+fn archived(mut wish: Archiving) -> Answer<History> {
+    Box::pin(async move {
+        let mut history = History::Same;
+        while let Some(news) = wish.next().await {
+            match news {
+                WishNews::Diverged => history = History::Diverged,
+                WishNews::Refused(why) => {
+                    say(&format!("An agent was not archived, or is so still: {why}"));
+                    return Err(why);
+                }
+                WishNews::Done | WishNews::Over => {}
+            }
+        }
+        Ok(history)
+    })
+}
+
 /// The screens and the task that follows the queue both need the same one.
 struct Shared(Rc<Connected>);
 
@@ -181,7 +200,10 @@ impl Daemon for Shared {
     fn view(&self, agent: Option<&str>) {
         self.viewer.show(agent.map(Into::into));
         match agent {
-            Some(agent) => self.0.follow_queue(agent),
+            Some(agent) => {
+                self.0.follow_queue(agent);
+                self.client.follow_subagents(agent);
+            }
             None => drop(self.waiting.take()),
         }
     }
@@ -278,6 +300,25 @@ impl Daemon for Shared {
         Box::pin(async move { client.answer_request(&agent, &request, response).await })
     }
 
+    fn archive(&self, wish: ArchiveWish) -> Answer<History> {
+        archived(self.client.archive(wish))
+    }
+
+    fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<History>> {
+        let all = self.client.archive_all(wishes).into_iter();
+        all.map(archived).collect()
+    }
+
+    fn archive_subagents(&self, agent: &str, ids: Vec<String>) -> Answer<()> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move { client.archive_subagents(&agent, ids, None).await })
+    }
+
+    fn detach(&self, agent: &str) -> Answer<()> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move { client.detach_agent(&agent).await })
+    }
+
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
         let (queue, message) = (self.queue(agent), message.to_owned());
         let shows = if at_once {
@@ -358,6 +399,7 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
         has_queue: can("agentMessageQueue"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
+        detaches: can("agentDetach"),
         terminals: Abilities {
             restores: can("terminal-restore-modes"),
             owns_sizes: can("terminal-size-ownership"),
@@ -374,7 +416,7 @@ fn show_screens(
     client: &Client,
     window: &mut Window,
     cx: &mut App,
-) -> [Task<()>; 3] {
+) -> [Task<()>; 4] {
     let connected = Rc::new(Connected {
         client: client.clone(),
         viewer: client.viewer(),
@@ -417,13 +459,22 @@ fn show_screens(
         }
     });
 
+    let (mut subagents, view) = (client.subagents(), screens.clone());
+    let subagents = window.spawn(cx, async move |cx| {
+        while let Some(shown) = subagents.changed().await {
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.follow_subagents(shown, window, cx);
+            });
+        }
+    });
+
     let mut chats = client.chats();
     let chats = window.spawn(cx, async move |cx| {
         while let Some(shown) = chats.changed().await {
             let _ = screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
         }
     });
-    [directories, states, chats]
+    [directories, states, subagents, chats]
 }
 
 /// A daemon that the app is connected to, or tries to reach.
@@ -455,7 +506,7 @@ pub(crate) struct Daemons {
     hosts: Hosts,
     links: BTreeMap<LinkId, Link>,
     next: LinkId,
-    shown: Option<(LinkId, [Task<()>; 3])>,
+    shown: Option<(LinkId, [Task<()>; 4])>,
 }
 
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.

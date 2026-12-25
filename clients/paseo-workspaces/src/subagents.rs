@@ -136,6 +136,11 @@ impl Row {
     }
 }
 
+/// The agent of the same daemon that started this one.
+pub fn starter_of<'a>(agent: &'a Agent, host: &HostId) -> Option<&'a str> {
+    parent_of(agent, host)
+}
+
 /// An agent that failed goes on to show it here, also after somebody saw it.
 fn state_of(agent: &Agent) -> State {
     if !matches!(agent.turn, Turn::Idle { .. }) {
@@ -246,7 +251,8 @@ pub fn before_detaching(agent: Option<&Agent>) -> Doubt {
     }
 }
 
-fn name_of(agent: Option<&Agent>) -> Option<String> {
+/// `None` until it has a name of its own.
+pub fn name_of(agent: Option<&Agent>) -> Option<String> {
     own_title(agent?.said.title.as_deref()?)
 }
 

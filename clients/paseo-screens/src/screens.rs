@@ -31,6 +31,7 @@ use paseo_workspaces_view::{HeaderView, ListEvent, ListView, TabsEvent, TabsView
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
+use crate::subagents::Subagents;
 use crate::terminal::TerminalPane;
 use crate::{last, names, waiting};
 
@@ -46,7 +47,7 @@ pub struct Screens {
     activities: Activities,
     arrangement: Arrangement,
     /// The open workspace.
-    selected: Option<WorkspaceKey>,
+    pub(crate) selected: Option<WorkspaceKey>,
     /// Of every workspace that was open since the app started.
     tabs: BTreeMap<WorkspaceKey, Tabs>,
     /// By the agents. Each one stays where the user scrolled it, as long as it has a tab.
@@ -60,6 +61,7 @@ pub struct Screens {
     pub(crate) boxes: Boxes,
     /// By the folders. They stay for when the user comes back to one.
     pub(crate) providers: BTreeMap<String, Catalog>,
+    pub(crate) subagents: Subagents,
     attention: Attention,
     window: AnyWindowHandle,
     list: Entity<ListView>,
@@ -69,7 +71,7 @@ pub struct Screens {
     viewed: Option<String>,
     folder: Option<String>,
     kept_open: BTreeSet<String>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl Screens {
@@ -92,10 +94,12 @@ impl Screens {
             let list = cx.new(|_| ListView::new(top, nothing, move |cx| time(cx)));
             let time = clock.clone();
             let row = cx.new(|_| TabsView::new(move |cx| time(cx)));
+            let subagents = Subagents::new(cx);
             let mut screens = Self {
                 _subscriptions: [
                     cx.subscribe_in(&list, window, Self::hear_list),
                     cx.subscribe_in(&row, window, Self::hear_tabs),
+                    cx.subscribe_in(&subagents.view, window, Self::hear_track),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
                 ],
@@ -115,6 +119,7 @@ impl Screens {
                 window: window.window_handle(),
                 boxes: Boxes::new(&*storage(cx)),
                 providers: BTreeMap::new(),
+                subagents,
                 attention: Attention::default(),
                 list,
                 header: cx.new(|_| HeaderView::default()),
@@ -180,12 +185,12 @@ impl Screens {
         self.told.host.is_some() && (!self.is_here() || is_missing)
     }
 
-    fn host(&self) -> Option<HostId> {
+    pub(crate) fn host(&self) -> Option<HostId> {
         self.told.host.clone().map(HostId)
     }
 
     /// Whether the open workspace belongs to the daemon.
-    fn is_here(&self) -> bool {
+    pub(crate) fn is_here(&self) -> bool {
         let open = self.selected.as_ref().map(|key| &*key.host.0);
         open.is_some() && open == self.told.host.as_deref()
     }
@@ -220,7 +225,7 @@ impl Screens {
         self.selected = Some(key);
     }
 
-    fn open_tabs(&mut self) -> Option<&mut Tabs> {
+    pub(crate) fn open_tabs(&mut self) -> Option<&mut Tabs> {
         self.tabs.get_mut(self.selected.as_ref()?)
     }
 
@@ -237,7 +242,7 @@ impl Screens {
     }
 
     /// Brings everything up to date that is to see.
-    fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.list_terminals(cx);
         self.follow_agents();
         self.follow_terminals();
@@ -261,6 +266,7 @@ impl Screens {
 
         self.show_chats(window, cx);
         self.show_terminals(window, cx);
+        self.show_track(window, cx);
         self.tell_daemon();
         self.clear_attention(window);
         cx.notify();
@@ -277,7 +283,7 @@ impl Screens {
     }
 
     /// What the daemon says of the open workspace.
-    fn workspace(&self) -> Option<&CreationSnapshotWorkspace> {
+    pub(crate) fn workspace(&self) -> Option<&CreationSnapshotWorkspace> {
         let key = self.selected.as_ref().filter(|_| self.is_here())?;
         self.told.directory.workspaces.get(&key.id)
     }
@@ -400,7 +406,7 @@ impl Screens {
             return;
         }
         let clock = self.clock.clone();
-        let view = cx.new(|cx| ChatView::new(feed, move |cx| clock(cx), cx));
+        let view = cx.new(|cx| ChatView::new(feed, move |cx| clock(cx), cx).below_a_bar());
         let own = agent.clone();
         cx.subscribe_in(&view, window, move |screens, view, event, window, cx| {
             screens.hear_chat(&own, view, event, window, cx);
@@ -513,7 +519,7 @@ impl Screens {
     }
 
     /// Opens a workspace, and on a phone goes from the list to it.
-    fn go_to(&mut self, key: WorkspaceKey, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn go_to(&mut self, key: WorkspaceKey, window: &Window, cx: &mut Context<Self>) {
         last::write(&*storage(cx), &key);
         self.select(key);
         self.show_in_shell(Some(self.header.clone().into()), cx);
@@ -563,7 +569,14 @@ impl Screens {
                 .size_full()
                 .flex()
                 .flex_col()
-                .child(div().flex_1().min_h_0().child(chat.clone()))
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .child(chat.clone())
+                        .child(self.subagents.view.clone()),
+                )
                 .children(self.draw_box(&agent, window))
                 .into_any_element();
         }

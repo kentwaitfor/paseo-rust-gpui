@@ -27,6 +27,7 @@ use paseo_ui::icon::Icon;
 use paseo_ui::layout::{Sizing, Viewport};
 use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::Named;
+use paseo_ui::pill;
 use paseo_ui::scrollbar::{Bar, track};
 use paseo_ui::theme::{ActiveTheme, radius};
 
@@ -107,6 +108,8 @@ pub struct ChatView {
     clock: Clock,
     steady: Box<dyn Fn(&App) -> Duration>,
     focus: FocusHandle,
+    /// Something floats over its end.
+    has_bar: bool,
 }
 
 /// Older rows that the client was asked for.
@@ -197,10 +200,17 @@ impl ChatView {
             clock: Rc::new(clock),
             steady: Box::new(move |cx| cx.background_executor().now() - opened),
             focus: cx.focus_handle(),
+            has_bar: false,
         };
         view.look_again();
         view.live = view.shown.live_turn.clone();
         view
+    }
+
+    /// Leaves room for what floats over the end of the chat, as high as one [pill].
+    pub fn below_a_bar(mut self) -> Self {
+        self.has_bar = true;
+        self
     }
 
     /// Shows what is new.
@@ -838,13 +848,18 @@ impl ChatView {
             let footer = self.shown.footer.as_ref();
             footer.map(|footer| footer::completed(footer, &(self.clock)(cx), cx))
         };
+        let has_footer = footer.is_some();
         let footer = footer.map(|footer| row::place_plain(footer.into_any_element(), is_compact));
         let approvals = self.draw_approvals(view, is_compact, window, cx);
         let approvals =
             approvals.map(|cards| row::place_plain(cards.into_any_element(), is_compact));
+        let above = if is_compact { px(24.) } else { px(20.) };
+        // The footer has as much room below it already.
+        let has_room = has_footer && approvals.is_none();
+        let bar = above + pill::below(is_compact) + if has_room { px(0.) } else { pill::HEIGHT };
         div()
             .w_full()
-            .pb(PADDING)
+            .pb(PADDING + if self.has_bar { bar } else { px(0.) })
             .flex()
             .flex_col()
             .children(footer)
@@ -902,7 +917,7 @@ impl ChatView {
                 .relative()
                 .size_full()
                 .children(bar)
-                .children(own.draw_to_end(&view, cx))
+                .children(own.draw_to_end(&view, is_compact, cx))
                 .when(is_held, |over| over.child(Self::follow_mouse(view.clone())))
         })
         .absolute()
@@ -930,7 +945,7 @@ impl ChatView {
         .size_0()
     }
 
-    fn draw_to_end(&self, view: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+    fn draw_to_end(&self, view: &Entity<Self>, is_compact: bool, cx: &App) -> Option<AnyElement> {
         let leaving = match self.to_end {
             ToEnd::Hidden => return None,
             ToEnd::Shown => false,
@@ -968,11 +983,12 @@ impl ChatView {
                 .with_animation(fade, Animation::new(FADE), move |button, part| {
                     button.opacity(if leaving { 1. - part } else { part })
                 });
+        let above_bar = pill::HEIGHT + pill::below(is_compact) * 2.;
         let place = div()
             .absolute()
             .left_0()
             .right_0()
-            .bottom(PADDING)
+            .bottom(if self.has_bar { above_bar } else { PADDING })
             .flex()
             .justify_center()
             .child(button);

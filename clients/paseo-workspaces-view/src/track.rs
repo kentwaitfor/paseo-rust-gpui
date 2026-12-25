@@ -103,6 +103,11 @@ impl TrackView {
         }
     }
 
+    /// Closes the list of subagents.
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu.update(cx, |menu, cx| menu.close(window, cx));
+    }
+
     pub fn show(&mut self, track: Track, window: &mut Window, cx: &mut Context<Self>) {
         if self.track == track {
             return;

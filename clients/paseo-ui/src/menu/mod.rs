@@ -19,9 +19,9 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, Empty, Entity, EventEmitter,
-    FontWeight, KeyDownEvent, Keystroke, MouseButton, Pixels, Point, Role, ScrollHandle,
-    SharedString, Size, Stateful, Subscription, Task, Toggled, Window, div, px,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, Empty, Entity,
+    EventEmitter, FontWeight, KeyDownEvent, Keystroke, MouseButton, Pixels, Point, Role,
+    ScrollHandle, SharedString, Size, Stateful, Subscription, Task, Toggled, Window, div, px,
 };
 
 use self::entries::{Does, Mark, Path, Status};
@@ -806,11 +806,17 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
 
     fn draw(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let content = self.draw_entries(0, window, cx);
-        self.surface(self.name.clone(), (self.width, self.most), content, window, cx)
-            .track_focus(self.opening.focus())
-            .on_key_down(cx.listener(Self::hear_key_down))
-            .with_animation("coming", Animation::new(COMING), Styled::opacity)
-            .into_any_element()
+        self.surface(
+            self.name.clone(),
+            (self.width, self.most),
+            content,
+            window,
+            cx,
+        )
+        .track_focus(self.opening.focus())
+        .on_key_down(cx.listener(Self::hear_key_down))
+        .with_animation("coming", Animation::new(COMING), Styled::opacity)
+        .into_any_element()
     }
 }
 
