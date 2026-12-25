@@ -1,7 +1,7 @@
 //! Buttons with a text, as at the end of a form.
 
 use gpui::prelude::*;
-use gpui::{App, FontWeight, Role, SharedString, Window, div, px};
+use gpui::{App, FontWeight, Pixels, Role, SharedString, Window, div, px};
 
 use crate::control::{Control, PALE, Ring};
 use crate::font::lines;
@@ -23,7 +23,7 @@ pub enum Look {
 pub struct TextButton {
     name: Name,
     label: SharedString,
-    icon: Option<Icon>,
+    icon: Option<(Icon, Pixels)>,
     look: Look,
     is_disabled: bool,
 }
@@ -40,8 +40,13 @@ impl TextButton {
     }
 
     #[must_use]
-    pub const fn icon(mut self, icon: Icon) -> Self {
-        self.icon = Some(icon);
+    pub const fn icon(self, icon: Icon) -> Self {
+        self.icon_of(icon, icon::MD)
+    }
+
+    #[must_use]
+    pub const fn icon_of(mut self, icon: Icon, size: Pixels) -> Self {
+        self.icon = Some((icon, size));
         self
     }
 
@@ -76,9 +81,10 @@ impl TextButton {
             .role(Role::Button)
             .aria_label(label.clone())
             .h(form::height(sizing))
+            // With the border that the original has around all of its buttons, seen or not.
             .px(match sizing {
-                Sizing::Pointer => px(16.),
-                Sizing::Touch => px(24.),
+                Sizing::Pointer => px(17.),
+                Sizing::Touch => px(25.),
             })
             .flex()
             .items_center()
@@ -93,7 +99,7 @@ impl TextButton {
             .when(!is_disabled, |button| {
                 button.active(|style| style.opacity(0.85))
             })
-            .children(icon.map(|icon| icon.draw(icon::MD, sizing).text_color(front)))
+            .children(icon.map(|(icon, size)| icon.draw(size, sizing).text_color(front)))
             .child(label);
         Control::new(name, button, Ring::Around(radius::FULL)).inert(is_disabled)
     }

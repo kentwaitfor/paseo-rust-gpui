@@ -12,16 +12,20 @@ mod last;
 pub mod names;
 mod offers;
 mod profiles;
+mod provider_subagent;
 mod references;
 mod rewind;
 mod screens;
 mod sending;
+mod subagents;
 mod terminal;
 mod terminals;
 mod waiting;
 mod web;
 
-pub use daemon::{Answer, Daemon, Delivery, FromTerminal, Hear, Switched, Told, Waited, Withdrawn};
+pub use daemon::{
+    Answer, Daemon, Delivery, FromTerminal, Hear, History, Switched, Told, Waited, Withdrawn,
+};
 pub use last::last_host;
 pub use paseo_attachments::There;
 pub use paseo_attachments_view::Fetched;

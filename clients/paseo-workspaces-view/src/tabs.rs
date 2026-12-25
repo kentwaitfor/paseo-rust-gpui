@@ -203,9 +203,12 @@ impl TabsView {
                     item("rename", "Rename", Icon::Pencil, rename).into(),
                 ]
             }
+            Subject::Subagent(_) => vec![],
         };
+        if !entries.is_empty() {
+            entries.push(Entry::Separator);
+        }
         entries.extend([
-            Entry::Separator,
             close(
                 "close-left",
                 "Close to the left",
@@ -445,7 +448,7 @@ impl Render for TabsView {
 /// While it has none, its tab is as wide as this needs.
 fn title(tab: &Tab) -> &str {
     let unnamed = match tab.subject {
-        Subject::Agent(_) => "Agent",
+        Subject::Agent(_) | Subject::Subagent(_) => "Agent",
         Subject::Terminal(_) => "Terminal",
     };
     tab.title.as_deref().unwrap_or(unnamed)
@@ -458,10 +461,12 @@ fn text_width(text: &str, size: Pixels, window: &Window) -> Pixels {
     texts.shape_line(text.into(), size, &[run], None).width()
 }
 
-pub(crate) const fn icon_of(subject: &Subject) -> Icon {
-    match subject {
-        Subject::Agent(_) => Icon::Bot,
+pub(crate) fn icon_of(tab: &Tab) -> Icon {
+    match tab.subject {
         Subject::Terminal(_) => Icon::Terminal,
+        Subject::Agent(_) | Subject::Subagent(_) => {
+            Icon::of_provider(tab.provider.as_deref().unwrap_or_default())
+        }
     }
 }
 
@@ -509,7 +514,7 @@ fn draw_tab(
     };
     let whole = one_line(tab.title.as_deref().unwrap_or("Loading..."));
     let backdrop = Backdrop::of_tab(group.clone(), tab.is_selected, is_lit);
-    let icon = icon_of(&tab.subject);
+    let icon = icon_of(tab);
     let button = div()
         .named(name.clone())
         .role(Role::Button)
@@ -527,11 +532,17 @@ fn draw_tab(
             false if is_lit => button.bg(hovered),
             false => button.group_hover(group, move |button| button.bg(hovered)),
         })
-        .child(mark::tab(icon, tab.state, color, &backdrop, theme))
+        .child(mark::tab(
+            (icon, icon::SM),
+            tab.state,
+            color,
+            &backdrop,
+            theme,
+        ))
         .child(label);
     let details = match &tab.subject {
         Subject::Agent(id) => details_of_agent(id, tab, whole, now, window, theme),
-        Subject::Terminal(_) => div()
+        Subject::Terminal(_) | Subject::Subagent(_) => div()
             .text_size(base)
             .line_height(line_height(base, window))
             .text_color(foreground)

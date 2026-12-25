@@ -4,6 +4,7 @@
 //! [`ListEvent`] what the user wants. It does not know the connection to the daemons.
 
 mod ago;
+mod callout;
 mod empty;
 mod group;
 mod header;
@@ -15,9 +16,12 @@ mod section;
 mod sizes;
 mod switcher;
 mod tabs;
+mod track;
 mod view;
 
+pub use callout::{Callout, callout, subtitle};
 pub use header::HeaderView;
 pub use switcher::SwitcherView;
 pub use tabs::{NewTab, TabsEvent, TabsView};
+pub use track::{Starter, Track, TrackEvent, TrackRow, TrackView};
 pub use view::{ListEvent, ListView};

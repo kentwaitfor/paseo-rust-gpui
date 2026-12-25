@@ -202,6 +202,8 @@ pub(crate) fn copy_id(subject: &Subject, cx: &mut App) {
     let (id, what) = match subject {
         Subject::Agent(id) => (id, "Agent ID"),
         Subject::Terminal(id) => (id, "Terminal ID"),
+        // Its menu does not offer that.
+        Subject::Subagent(_) => return,
     };
     cx.write_to_clipboard(ClipboardItem::new_string(id.clone()));
     toast::show(Toast::copied(Some(what)), cx);

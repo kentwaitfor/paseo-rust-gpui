@@ -17,7 +17,8 @@ use paseo_chat_view::names as chat;
 use paseo_client::chat::{Content, Coverage, Image, Position, Prompt, Reply, Row, Time};
 use paseo_client::chats::{self, Load, OpenChat, ShownChat, Status};
 use paseo_client::directory::{
-    Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Tone, Turn, Workspaces,
+    Agent, Agents, ArchiveWish, Choice, Notice, OpenTurn, Placement, Progress, Shown, Tone, Turn,
+    Wanted, Workspaces,
 };
 use paseo_client::files::folders::Found;
 use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
@@ -25,6 +26,7 @@ use paseo_client::prompts::{Draft, When};
 use paseo_client::providers::Catalog;
 use paseo_client::questions::Failure;
 use paseo_client::references::Found as Reference;
+use paseo_client::subagents::SubagentKey;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::terminals::{List, Place, Terminal};
 use paseo_client::upload::File;
@@ -35,8 +37,8 @@ use paseo_protocol::{
     TerminalDefaultColors, TerminalInputMessage, UploadedFileAttachment,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, Page, Prompts, Screens,
-    SendBehavior, SendKey, Sending, Setup, Switched, Told, Waited, Web, Withdrawn, names,
+    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Page, Prompts,
+    Screens, SendBehavior, SendKey, Sending, Setup, Switched, Told, Waited, Web, Withdrawn, names,
 };
 use paseo_terminal::session::Abilities;
 use paseo_ui::driver::Driver;
@@ -53,6 +55,11 @@ use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::{HostId, Subject, WorkspaceKey};
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
+
+#[path = "screens/subagents.rs"]
+mod subagents;
+#[path = "screens/tasks.rs"]
+mod tasks;
 
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -181,6 +188,15 @@ impl Daemon for Asked {
 
     fn load_older(&self, agent: &str) {
         self.note(format!("older {agent}"));
+    }
+
+    fn view_subagent(&self, subagent: Option<&SubagentKey>) {
+        let id = subagent.map_or("nothing", |subagent| &subagent.id);
+        self.note(format!("view inside {id}"));
+    }
+
+    fn load_older_of_subagent(&self, subagent: &SubagentKey) {
+        self.note(format!("older inside {}", subagent.id));
     }
 
     fn retry(&self, agent: &str) {
@@ -377,6 +393,36 @@ impl Daemon for Asked {
         self.answer(())
     }
 
+    fn archive(&self, wish: ArchiveWish) -> Answer<History> {
+        assert_eq!(wish.wanted, Wanted::Archived);
+        self.note(format!("archive {}", wish.agent));
+        self.answer(History::Same)
+    }
+
+    fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<History>> {
+        assert!(wishes.iter().all(|wish| wish.at_once));
+        let agents: Vec<_> = wishes.iter().map(|wish| &*wish.agent).collect();
+        self.note(format!("archive all {}", agents.join(" ")));
+        wishes.iter().map(|_| self.answer(History::Same)).collect()
+    }
+
+    fn archive_subagents(
+        &self,
+        agent: &str,
+        ids: Vec<String>,
+        starter: Option<&str>,
+    ) -> Answer<()> {
+        let starter = starter.map(|starter| format!(" in {starter}"));
+        let starter = starter.unwrap_or_default();
+        self.note(format!("archive of {agent}{starter}: {}", ids.join(" ")));
+        self.answer(())
+    }
+
+    fn detach(&self, agent: &str) -> Answer<()> {
+        self.note(format!("detach {agent}"));
+        self.answer(())
+    }
+
     fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<Page> {
         self.note(format!("search {agent} from {cursor:?}: {query}"));
         let hit = |seq| Hit {
@@ -528,6 +574,8 @@ impl App {
             has_queue: true,
             switches_providers: true,
             keeps_profiles: true,
+            detaches: true,
+            shows_subagents: true,
             directory: directory(agents),
             ..Told::default()
         });
