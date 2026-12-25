@@ -4,6 +4,7 @@ mod chats;
 mod checkouts;
 mod choices;
 mod connecting;
+mod daemon_config;
 mod directory;
 mod liveness;
 mod original;
