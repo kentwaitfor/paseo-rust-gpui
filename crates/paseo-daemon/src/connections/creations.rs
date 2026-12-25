@@ -23,6 +23,7 @@ use crate::adapters::files;
 use crate::adapters::storage::digest;
 use crate::adapters::uploads::{Content, Words};
 use crate::agents::{AgentError, Agents, When, modernize};
+use crate::scripts::Scripts;
 use crate::updates::{Update, Updates};
 use crate::workspaces::{Directory, OpenError, resolved};
 
@@ -360,6 +361,7 @@ impl Creations {
 pub struct Makers<'a> {
     pub agents: &'a Agents,
     pub workspaces: &'a Directory,
+    pub scripts: &'a Scripts,
 }
 
 impl Makers<'_> {
@@ -417,10 +419,13 @@ impl Run<'_, '_> {
             if let Some(namer) = order.namer.take() {
                 namer(&entry.workspace);
             }
+            let scripts = self.makers.scripts.of(&entry.workspace).await;
+            let id = entry.workspace.workspace_id.clone();
+            let described = describe::workspace(entry, scripts);
             self.record.in_flight = None;
             self.reach(CreationSnapshotPhase::WorkspaceReady, |at| {
-                at.workspace_id = Some(entry.workspace.workspace_id.clone());
-                at.workspace = Some(describe::workspace(entry));
+                at.workspace_id = Some(id);
+                at.workspace = Some(described);
             })
             .await?;
         }
@@ -798,6 +803,7 @@ mod tests {
     struct Test {
         agents: Agents,
         workspaces: Directory,
+        scripts: Scripts,
         creations: Creations,
         folder: TestFolder,
     }
@@ -818,6 +824,7 @@ mod tests {
             agents: agents.await.unwrap(),
             workspaces: Directory::load(&folder.0, "s".into(), folder.0.clone(), Arc::default())
                 .unwrap(),
+            scripts: Scripts::new(Arc::default()),
             creations: Creations::new(folder.0.join("creations"), Arc::default()),
             folder,
         }
@@ -851,6 +858,7 @@ mod tests {
             let makers = Makers {
                 agents: &self.agents,
                 workspaces: &self.workspaces,
+                scripts: &self.scripts,
             };
             let phases = std::sync::Mutex::new(vec![]);
             let tell = |at: CreationSnapshot| -> futures_util::future::BoxFuture<'_, ()> {
@@ -909,6 +917,7 @@ mod tests {
             let makers = Makers {
                 agents: &test.agents,
                 workspaces: &test.workspaces,
+                scripts: &test.scripts,
             };
             test.creations
                 .find(makers, CreationSnapshotKind::Agent, key)

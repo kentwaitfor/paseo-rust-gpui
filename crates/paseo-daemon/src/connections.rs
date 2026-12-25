@@ -4,6 +4,7 @@ pub mod agent_door;
 mod agent_making;
 mod agent_requests;
 mod change_requests;
+mod config_requests;
 mod creations;
 mod describe;
 mod describe_agent;
@@ -32,6 +33,7 @@ mod requests;
 mod rights;
 mod rows;
 mod screens;
+mod script_requests;
 mod server_info;
 mod sessions;
 pub mod settings;
@@ -82,9 +84,11 @@ use crate::icons::Icons;
 use crate::installations::Installations;
 use crate::lifecycle::{Stopping, TerminalFate, begun};
 use crate::passwords::{Cut, Passwords};
+use crate::scripts::Scripts;
 use crate::terminals::Terminals;
 use crate::updates::Updates;
 use crate::workspaces::Directory;
+pub use config_requests::follow_projects;
 pub use creations::Creations;
 use creations::Makers;
 pub use downloads::Downloads;
@@ -130,6 +134,7 @@ pub struct Daemon {
     pub creations: Creations,
     pub lists: Lists,
     pub terminals: Terminals,
+    pub scripts: Scripts,
     pub updates: Arc<Updates>,
     pub screens: Screens,
     pub downloads: Downloads,
@@ -145,6 +150,7 @@ impl Daemon {
         Makers {
             agents: &self.agents,
             workspaces: &self.workspaces,
+            scripts: &self.scripts,
         }
     }
 }

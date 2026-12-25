@@ -337,6 +337,16 @@ impl Outbox {
             Update::Providers(offer) => self.providers(offer),
             Update::Mark(_) => Vec::new(),
             Update::Terminals { cwd } => self.terminals(cwd, daemon).await,
+            Update::ScriptTerminals => self.all_terminals(daemon).await,
+            Update::Scripts(workspace) => self.scripts(workspace, daemon).await,
+            Update::ProjectConfig(folder) => {
+                let places = daemon.workspaces.places().await;
+                let mut messages = vec![];
+                for workspace in places.in_folder(folder) {
+                    messages.extend(self.workspace(workspace, daemon).await);
+                }
+                messages
+            }
             Update::TerminalNotice(notice) => self.terminal_notice(notice, daemon).await,
             Update::Password => self.password(daemon),
             Update::Retired(retired) => self.retired(retired, daemon).await,
@@ -379,7 +389,10 @@ impl Old {
             | Event::AgentPermissionResolved
             | Event::ProvidersSnapshotUpdate => !self.asks_for_events,
             Event::AgentProviderSubagentsUpdate => self.knows_subagents,
-            Event::ActivityLog | Event::StatusDaemonConfigChanged | Event::StatusServerInfo => true,
+            Event::ScriptStatusUpdate
+            | Event::ActivityLog
+            | Event::StatusDaemonConfigChanged
+            | Event::StatusServerInfo => true,
             // The daemon has no other events yet that such clients get unasked.
             _ => false,
         }

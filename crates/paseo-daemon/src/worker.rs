@@ -28,6 +28,7 @@ use crate::installations::Installations;
 use crate::lifecycle::{Notice, Stopping, TerminalFate, begun};
 use crate::older_agents;
 use crate::passwords::Passwords;
+use crate::scripts::Scripts;
 use crate::terminal_worker;
 use crate::terminals::{self, Terminals};
 use crate::updates::Updates;
@@ -119,6 +120,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     );
     let daemon = Arc::new(Daemon {
         terminals: terminals.await,
+        scripts: Scripts::new(Arc::clone(&updates)),
         agents,
         followers,
         icons: Icons::new(&config.home),
@@ -145,6 +147,9 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         },
     });
     tokio::spawn(connections::watching::keep(Arc::clone(&daemon)));
+    let own = Arc::clone(&daemon);
+    tokio::spawn(async move { own.scripts.look_after().await });
+    tokio::spawn(connections::follow_projects(Arc::clone(&daemon)));
     let routes = connections::routes(Arc::clone(&daemon));
     let strangers = axum::serve(
         without_delay(network),

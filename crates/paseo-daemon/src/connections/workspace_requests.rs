@@ -142,6 +142,7 @@ async fn put_away(
     let saved = daemon.workspaces.archive(id, &at).await;
     daemon.workspaces.show_archiving(&ids, None);
     saved?;
+    daemon.scripts.put_away(id);
     let workspace = &entry.workspace;
     let cleared = daemon.workspaces.clear_away(workspace, force).await;
     Ok(Away {

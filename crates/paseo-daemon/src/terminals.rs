@@ -43,6 +43,9 @@ pub struct Wish {
     pub cwd: String,
     pub workspace: String,
     pub name: Option<String>,
+    pub title: Option<String>,
+    /// Variables for the program, besides those that every terminal has.
+    pub environment: Environment,
     /// A program with its arguments, instead of the shell.
     pub command: Option<(String, Vec<String>)>,
     pub palette: Option<Palette>,
@@ -96,6 +99,18 @@ pub enum Intent {
     Update,
 }
 
+/// What a follower of a terminal hears. The code is `None` if nobody knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Happened {
+    /// A command in the shell ended.
+    CommandEnded(Option<i64>),
+    /// The terminal is gone, and nothing follows.
+    Ended(Option<i64>),
+}
+
+/// Says whether it wants to hear more. It must not ask about terminals itself.
+type Follower = Box<dyn FnMut(Happened) -> bool + Send>;
+
 /// Why a terminal could not be opened, or did not do what it was asked.
 #[derive(Debug, thiserror::Error)]
 pub enum Failed {
@@ -111,6 +126,9 @@ struct Entry {
     preamble: String,
     /// By the session of the client.
     watchers: Vec<(String, mpsc::UnboundedSender<Event>)>,
+    followers: Vec<Follower>,
+    /// Its program has written something.
+    has_written: bool,
     /// The worker that has it.
     member: Arc<Member>,
 }
@@ -181,7 +199,8 @@ impl Terminals {
         let member = self.workers.current().await?;
         let id = Uuid::new_v4().to_string();
         let token = BASE64_URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
-        let mut environment = Environment::from([
+        let mut environment = wish.environment;
+        environment.extend([
             ("PASEO_TERMINAL_ID".into(), id.clone()),
             ("PASEO_WORKSPACE_ID".into(), wish.workspace.clone()),
             ("PASEO_ACTIVITY_TOKEN".into(), token.clone()),
@@ -196,7 +215,7 @@ impl Terminals {
             cwd: wish.cwd,
             workspace: wish.workspace,
             name: wish.name,
-            title: None,
+            title: wish.title,
             command: wish.command,
             environment,
             start: self.start.clone(),
@@ -375,6 +394,35 @@ impl Terminals {
         Some((events, entry.preamble.clone()))
     }
 
+    /// Calls `follower` for what happens in the terminal. `false` if there is no such terminal.
+    pub fn follow_up(
+        &self,
+        id: &Id,
+        follower: impl FnMut(Happened) -> bool + Send + 'static,
+    ) -> bool {
+        let mut known = self.known();
+        let entry = find(&mut known, id);
+        entry.is_some_and(|entry| {
+            entry.followers.push(Box::new(follower));
+            true
+        })
+    }
+
+    /// Waits until the program in the terminal has written something, but not longer than `limit`.
+    pub async fn first_output(&self, id: &Id, limit: Duration) {
+        let mut events = {
+            let mut known = self.known();
+            let Some(entry) = find(&mut known, id).filter(|entry| !entry.has_written) else {
+                return;
+            };
+            let (sender, events) = mpsc::unbounded_channel();
+            entry.watchers.push((String::new(), sender));
+            events
+        };
+        // Any event means that there is nothing more to wait for.
+        let _ = tokio::time::timeout(limit, events.recv()).await;
+    }
+
     /// Asks a terminal's program to end and takes the terminal away at once.
     pub fn kill(&self, id: &Id) {
         self.tell(id, Request::Kill);
@@ -508,11 +556,15 @@ impl Hub {
                     shown,
                     preamble,
                     watchers: vec![],
+                    followers: vec![],
+                    has_written: false,
                     member: Arc::clone(member),
                 });
                 vec![Update::Terminals { cwd }]
             }
-            Heard::News(News::Exited(id, _)) => self.forget(known, &id),
+            Heard::News(News::Exited(id, exit)) => {
+                self.forget(known, &id, exit.code.map(i64::from))
+            }
             Heard::News(news) => change(known, news),
             Heard::All(now) => {
                 let ids: HashSet<_> = now.iter().map(|one| &one.listed.terminal.id).collect();
@@ -558,6 +610,8 @@ impl Hub {
                 shown,
                 preamble,
                 watchers: vec![],
+                followers: vec![],
+                has_written: true,
                 member: Arc::clone(member),
             });
             None
@@ -579,10 +633,11 @@ impl Hub {
         let own = own.filter(|one| Arc::ptr_eq(&one.member, member));
         let own = own.map(|one| one.shown.opened.id.clone());
         let gone: Vec<_> = own.filter(|id| !stay.contains(id)).collect();
-        gone.iter().flat_map(|id| self.forget(known, id)).collect()
+        let gone = gone.iter().flat_map(|id| self.forget(known, id, None));
+        gone.collect()
     }
 
-    fn forget(&self, known: &mut Known, id: &Id) -> Vec<Update> {
+    fn forget(&self, known: &mut Known, id: &Id, code: Option<i64>) -> Vec<Update> {
         lock(&self.tokens).remove(id);
         let Some(shown) = find(known, id).map(|entry| entry.shown.clone()) else {
             return vec![];
@@ -596,6 +651,9 @@ impl Hub {
         for entry in entries.extract_if(.., |one| one.shown.opened.id == *id) {
             for (_, watcher) in entry.watchers {
                 let _ = watcher.send(Event::Ended);
+            }
+            for mut follower in entry.followers {
+                follower(Happened::Ended(code));
             }
         }
         if entries.is_empty() {
@@ -619,6 +677,7 @@ fn change(known: &mut Known, news: News) -> Vec<Update> {
                 return vec![];
             };
             entry.preamble = preamble;
+            entry.has_written = true;
             let text: Arc<str> = text.into();
             entry.watchers.retain(|(_, watcher)| {
                 let output = Event::Output(Arc::clone(&text), revision);
@@ -658,6 +717,13 @@ fn change(known: &mut Known, news: News) -> Vec<Update> {
             }
             updates
         }
-        News::CommandFinished(..) | News::Opened { .. } | News::Exited(..) => vec![],
+        News::CommandFinished(id, code) => {
+            if let Some(entry) = find(known, &id) {
+                let ended = Happened::CommandEnded(code);
+                entry.followers.retain_mut(|follower| follower(ended));
+            }
+            vec![]
+        }
+        News::Opened { .. } | News::Exited(..) => vec![],
     }
 }

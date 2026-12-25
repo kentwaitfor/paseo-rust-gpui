@@ -2,6 +2,7 @@
 
 use paseo_core::agents::{Agent, Standing, Visibility};
 use paseo_core::git::Upstream;
+use paseo_core::scripts::Shown as Script;
 use paseo_core::workspaces::{Project, ProjectKind, Workspace, WorkspaceKind};
 use paseo_protocol::{
     CreationSnapshotWorkspace, CreationSnapshotWorkspaceGitRuntime,
@@ -15,12 +16,14 @@ use crate::adapters::git;
 use crate::terminals::Shown;
 use crate::workspaces::Entry;
 
+mod scripts;
 mod standings;
 
+pub use scripts::scripts;
 pub use standings::Standings;
 
 /// A workspace on its own, as in the answer to opening one.
-pub fn workspace(entry: Entry) -> CreationSnapshotWorkspace {
+pub fn workspace(entry: Entry, own: Vec<Script>) -> CreationSnapshotWorkspace {
     let Entry {
         workspace,
         project,
@@ -82,7 +85,7 @@ pub fn workspace(entry: Entry) -> CreationSnapshotWorkspace {
         updated_at: Some(workspace.updated_at),
         last_user_message_at: None,
         diff_stat: Some(None),
-        scripts: Some(vec![]),
+        scripts: Some(scripts(own)),
         github_runtime: git.as_ref().map(|_| Some(no_github())),
         git_runtime: git.map(|git| Some(git_runtime(git))),
         forge: None,
@@ -112,11 +115,12 @@ fn place(workspace: &Workspace, project: &Project) -> ProjectPlacementPayload {
 /// client saw.
 pub fn listed(
     entry: Entry,
+    scripts: Vec<Script>,
     agents: &[Agent],
     terminals: &[Shown],
     standings: &Standings,
 ) -> CreationSnapshotWorkspace {
-    let mut described = workspace(entry);
+    let mut described = workspace(entry, scripts);
     let own = agents
         .iter()
         .filter(|agent| agent.workspace_id.as_ref() == Some(&described.id))

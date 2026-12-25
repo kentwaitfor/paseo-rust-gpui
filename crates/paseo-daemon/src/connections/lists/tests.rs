@@ -24,6 +24,7 @@ use crate::installations::Installations;
 use crate::lifecycle::Stopping;
 use crate::passwords::Passwords;
 use crate::providers::Provider;
+use crate::scripts::Scripts;
 use crate::terminal_worker::launch_inside;
 use crate::terminals::{self, Terminals};
 use crate::updates::{Notice, Updates};
@@ -75,6 +76,7 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         creations: Creations::new(folder.0.join("creations"), Arc::default()),
         lists: Lists::default(),
         terminals,
+        scripts: Scripts::new(Arc::clone(&updates)),
         updates,
         screens: Screens::default(),
         downloads: crate::connections::Downloads::default(),
