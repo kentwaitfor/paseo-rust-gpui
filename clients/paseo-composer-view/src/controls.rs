@@ -3,7 +3,10 @@
 
 mod button;
 mod gathered;
+mod look;
 mod models;
+mod profiles;
+mod rows;
 mod sheet;
 
 use std::collections::BTreeMap;
@@ -34,6 +37,7 @@ use self::button::{Button, mode_icon, option_icon};
 use self::gathered::Gathered;
 pub(crate) use self::models::is_toggle;
 use self::models::{ModelList, size_for};
+pub use self::profiles::ProfileAct;
 use self::sheet::Sheet;
 use crate::names;
 use crate::sizes::Sizes;
@@ -51,6 +55,7 @@ pub(crate) enum RowEvent {
         model: String,
     },
     Choose(Choice),
+    Profile(ProfileAct),
     /// Look again whether this provider works.
     Retry(String),
     /// The user is done here, and goes on writing.
@@ -548,7 +553,9 @@ fn model(controls: &Controls, shown: Presentation, has_level: bool) -> Button {
         name: names::MODEL,
         label: format!("Select model ({})", controls.model).into(),
         tooltip: Some(tooltip("Change model").shortcut(MODELS)),
-        icon: Icon::of_provider(&controls.models.provider),
+        icon: controls
+            .has_provider
+            .then(|| Icon::of_provider(&controls.models.provider)),
         highlight: None,
         text: text.map(|text| text.to_owned().into()),
         more: level.map(|level| level.to_owned().into()),
@@ -568,7 +575,7 @@ fn thinking(controls: &Controls, shown: Presentation) -> Option<Button> {
             Some(_) => hint.shortcut(LEVEL),
             None => hint,
         }),
-        icon: Icon::Brain,
+        icon: Some(Icon::Brain),
         highlight: None,
         text: shown.thinking.then_some(level),
         more: None,
@@ -589,7 +596,7 @@ fn mode(controls: &Controls, shown: Presentation) -> Option<Button> {
             Some(_) => hint.shortcut(MODE),
             None => hint,
         }),
-        icon: mode_icon(mode.sign),
+        icon: Some(mode_icon(mode.sign)),
         highlight: None,
         text: shown.mode.then_some(label),
         more: None,
@@ -611,7 +618,7 @@ fn option(option: &Shape) -> Button {
         name: names::option(option.key()),
         label: hint.clone().into(),
         tooltip: Some(tooltip(hint.clone())),
-        icon: option_icon(icon.as_deref()),
+        icon: Some(option_icon(icon.as_deref())),
         highlight: option.highlight(),
         text,
         more: None,
@@ -627,7 +634,7 @@ fn options() -> Button {
         name: names::OPTIONS,
         label: "Open agent features".into(),
         tooltip: None,
-        icon: Icon::Sliders,
+        icon: Some(Icon::Sliders),
         highlight: None,
         text: None,
         more: None,

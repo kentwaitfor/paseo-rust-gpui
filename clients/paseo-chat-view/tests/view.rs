@@ -12,10 +12,11 @@ use gpui::{
     PlatformInput, Point, ScrollDelta, ScrollEvent, Size, point, px, size,
 };
 use paseo_attachments_view::names as attachments;
-use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, names};
+use paseo_chat_view::{ChatEvent, ChatView, Feed, ForkWish, Known, TurnEnd, names};
 use paseo_client::Failure;
 use paseo_client::chat::{Row, ToolStatus};
 use paseo_client::chats::Load;
+use paseo_client::creation::Boundary;
 use paseo_protocol::AgentRewindMode;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
@@ -65,6 +66,19 @@ impl Chat {
                 | ChatEvent::Jump(_) => {}
                 ChatEvent::Rewind { message, mode, .. } => {
                     wanted.borrow_mut().push(format!("{mode:?} {message}"));
+                }
+                ChatEvent::Fork(ForkWish {
+                    turn,
+                    boundary,
+                    target,
+                }) => {
+                    let place = match boundary {
+                        Boundary::Now => "now".into(),
+                        Boundary::Row(at) => format!("row {}", at.seq),
+                        Boundary::Message(id) => id.clone(),
+                    };
+                    let wish = format!("{turn:?} at {place} in a {target:?}");
+                    wanted.borrow_mut().push(wish);
                 }
             })
             .detach();
@@ -169,20 +183,6 @@ fn it_opens_at_the_end_and_stays_there() {
 }
 
 #[test]
-fn what_floats_over_the_end_hides_nothing() {
-    let mut plain = Chat::open(DESKTOP, feed(turns(1..9)));
-    let mut below = Chat::open_as(DESKTOP, feed(turns(1..9)), ChatView::below_a_bar);
-    let end = |chat: &mut Chat| chat.place(&answer(8)).bottom();
-    // The footer of the turn has room for the rest below it, as in Paseo.
-    assert_eq!(end(&mut plain) - end(&mut below), px(30.));
-    let button = |chat: &mut Chat| {
-        chat.scroll(400.);
-        chat.place(&names::TO_END).top()
-    };
-    assert_eq!(button(&mut plain) - button(&mut below), px(36.));
-}
-
-#[test]
 fn the_newest_messages_are_loaded_before_it_goes_to_the_end() {
     let behind = change(&feed(turns(1..9)), |open| open.has_newer = true);
     let mut chat = Chat::open(DESKTOP, behind.clone());
@@ -203,6 +203,20 @@ fn the_newest_messages_are_loaded_before_it_goes_to_the_end() {
     let whole = feed(turns(1..12));
     chat.show(change(&whole, |open| open.ended_returns = 2));
     assert!(chat.place(&answer(11)).bottom() < px(700.));
+}
+
+#[test]
+fn what_floats_over_the_end_hides_nothing() {
+    let mut plain = Chat::open(DESKTOP, feed(turns(1..9)));
+    let mut below = Chat::open_as(DESKTOP, feed(turns(1..9)), ChatView::below_a_bar);
+    let end = |chat: &mut Chat| chat.place(&answer(8)).bottom();
+    // The footer of the turn has room for the rest below it, as in Paseo.
+    assert_eq!(end(&mut plain) - end(&mut below), px(30.));
+    let button = |chat: &mut Chat| {
+        chat.scroll(400.);
+        chat.place(&names::TO_END).top()
+    };
+    assert_eq!(button(&mut plain) - button(&mut below), px(36.));
 }
 
 #[test]
@@ -342,9 +356,9 @@ fn a_turn_tells_what_the_provider_counted() {
     assert!(!chat.has(&stats("row-5")));
 
     let button = chat.place(&stats("row-3"));
-    let copy = chat.place(&names::copy_turn("row-3"));
-    assert_eq!(button.size, copy.size);
-    assert_eq!(button.left() - copy.right(), px(8.));
+    let fork = chat.place(&names::fork("row-3"));
+    assert_eq!(button.size, fork.size);
+    assert_eq!(button.left() - fork.right(), px(8.));
     chat.driver.hover(&stats("row-3"));
     let details = chat.place(&names::TURN_STATS);
     assert_eq!(details.left(), button.left());
@@ -393,6 +407,65 @@ fn the_agent_goes_back_to_an_earlier_message() {
     assert!(!chat.has(&names::REWIND_MENU));
     chat.driver.click(&button);
     assert!(chat.has(&names::REWIND_MENU));
+}
+
+#[test]
+fn a_chat_can_be_forked_after_each_turn() {
+    let button = names::fork("row-3");
+    let mut chat = Chat::open(DESKTOP, feed(turns(1..3)));
+    // Between the button that copies and the time.
+    let place = chat.place(&button);
+    assert_eq!(place.size, size(px(22.), px(22.)));
+    let copy = chat.place(&names::copy_turn("row-3"));
+    assert_eq!(place.left() - copy.right(), px(8.));
+    assert_eq!(
+        chat.place(&names::turn_time("row-3")).left() - place.right(),
+        px(8.)
+    );
+
+    chat.driver.click(&button);
+    let menu = chat.place(&names::FORK_MENU);
+    assert_eq!(
+        (menu.left(), menu.top() - place.bottom()),
+        (place.left(), px(4.))
+    );
+    chat.driver.click(&names::FORK_IN_TAB);
+    assert_eq!(chat.files.take(), [r#"Row("row-3") at row 3 in a Tab"#]);
+
+    // It stays until the new chat is there.
+    chat.driver.press("escape");
+    chat.driver.click(&names::FORK_IN_TAB);
+    chat.driver.click(&names::FORK_IN_WORKSPACE);
+    assert!(chat.files.take().is_empty());
+    assert!(chat.has(&names::FORK_MENU));
+    let view = chat.view.clone();
+    chat.driver.update(|window, cx| {
+        let turn = TurnEnd::Row("row-3".into());
+        view.update(cx, |view, cx| view.forked(&turn, window, cx));
+    });
+    chat.settle();
+    assert!(!chat.has(&names::FORK_MENU));
+    chat.driver.click(&names::fork("row-5"));
+    chat.driver.click(&names::FORK_IN_WORKSPACE);
+    assert_eq!(
+        chat.files.take(),
+        [r#"Row("row-5") at row 5 in a Workspace"#]
+    );
+    assert!(chat.has(&names::FORK_MENU));
+}
+
+#[test]
+fn the_menu_goes_with_the_turn_that_ran() {
+    let own = feed(turns(1..3));
+    let runs = working(own.clone(), 2, Duration::ZERO);
+    let mut chat = Chat::open(DESKTOP, runs.clone());
+    chat.driver.click(&names::FORK_RUNNING);
+    chat.driver.click(&names::FORK_IN_TAB);
+    assert_eq!(chat.files.take(), ["Running at now in a Tab"]);
+    chat.show(own);
+    assert!(!chat.has(&names::FORK_RUNNING) && !chat.has(&names::FORK_MENU));
+    chat.show(runs);
+    assert!(chat.has(&names::FORK_RUNNING) && !chat.has(&names::FORK_MENU));
 }
 
 #[test]
@@ -578,6 +651,99 @@ fn an_open_call_stays_open_when_it_becomes_a_group() {
     chat.show(running([first, shell(20, 9, "pwd", "b")]));
     assert!(chat.has(&row_name(names::group, 19)));
     assert!(chat.has(&names::details(&call)));
+}
+
+/// Pictures come one after another, so what moves has time for it.
+fn arrive(chat: &mut Chat) {
+    for _ in 0..60 {
+        chat.driver.wait(FRAME);
+    }
+}
+
+#[test]
+fn a_phone_shows_calls_in_sheets() {
+    let first = shell(19, 9, "ls", "a");
+    let calls = [first.clone(), shell(20, 9, "pwd", "b")];
+    let mut chat = Chat::open(PHONE, running(calls.clone()));
+    let group = row_name(names::group, 19);
+    let line = chat.place(&names::toggle(&group));
+    chat.driver.click(&names::toggle(&group));
+    arrive(&mut chat);
+    assert_eq!(chat.place(&names::toggle(&group)), line, "it stays closed");
+    // Paseo's sheet covers 60 % of the window at first.
+    assert_eq!(chat.place(&names::GROUP_SHEET).top(), px(280.));
+    let inner = row_name(names::call, 20);
+    let place = chat.place(&inner);
+    assert_eq!((place.left(), place.size.width), (px(0.), px(390.)));
+    let between = place.top() - chat.place(&row_name(names::call, 19)).top();
+    assert_eq!(between, px(36.));
+
+    chat.driver.click(&names::toggle(&inner));
+    arrive(&mut chat);
+    assert_eq!(chat.place(&names::CALL_SHEET).top(), px(280.));
+    assert!(chat.has(&names::details(&names::CALL_SHEET)));
+    assert!(!chat.has(&names::details(&inner)), "nothing opens in it");
+    chat.driver.click(&names::CALL_SHEET_CLOSE);
+    arrive(&mut chat);
+    assert!(!chat.has(&names::CALL_SHEET));
+    assert!(chat.has(&names::GROUP_SHEET), "the group is still there");
+    chat.driver.press("escape");
+    arrive(&mut chat);
+    assert!(!chat.has(&names::GROUP_SHEET));
+    chat.driver.click(&names::toggle(&group));
+    arrive(&mut chat);
+    assert!(chat.has(&names::GROUP_SHEET), "it opens again");
+}
+
+#[test]
+fn a_call_in_a_sheet_stays_as_it_was() {
+    let mut chat = Chat::open(PHONE, running([shell(19, 9, "ls", "a")]));
+    let own = row_name(names::call, 19);
+    chat.driver.click(&names::toggle(&own));
+    arrive(&mut chat);
+    let details = names::details(&names::CALL_SHEET);
+    let before = chat.place(&details);
+    // More comes, and then the turn folds.
+    let output = "A line of the output.\n".repeat(30);
+    chat.show(running([shell(19, 9, "ls", &output)]));
+    assert_eq!(chat.place(&details), before);
+    chat.show(feed(turns(1..9)));
+    assert_eq!(chat.place(&details), before);
+}
+
+#[test]
+fn the_sheet_of_a_group_goes_to_its_last_call() {
+    let calls = |count: i64| (0..count).map(|at| shell(19 + at, 9, "ls", "a"));
+    let mut chat = Chat::open(PHONE, running(calls(20)));
+    let group = row_name(names::group, 19);
+    chat.driver.click(&names::toggle(&group));
+    arrive(&mut chat);
+    let end = chat.place(&names::GROUP_SHEET).bottom();
+    assert_eq!(end, px(700.));
+    let below = |chat: &mut Chat, at| end - chat.place(&row_name(names::call, at)).bottom();
+    assert_eq!(below(&mut chat, 38), px(24.));
+    chat.show(running(calls(21)));
+    arrive(&mut chat);
+    assert_eq!(below(&mut chat, 39), px(24.));
+}
+
+#[test]
+fn a_group_is_a_sheet_only_while_the_window_is_narrow() {
+    let calls = [shell(19, 9, "ls", "a"), shell(20, 9, "pwd", "b")];
+    let mut chat = Chat::open(PHONE, running(calls));
+    chat.driver
+        .click(&names::toggle(&row_name(names::group, 19)));
+    arrive(&mut chat);
+    chat.driver.resize(DESKTOP);
+    arrive(&mut chat);
+    assert!(!chat.has(&names::GROUP_SHEET));
+    assert!(
+        chat.has(&row_name(names::call, 20)),
+        "it is open in the chat"
+    );
+    chat.driver.resize(PHONE);
+    arrive(&mut chat);
+    assert!(chat.has(&names::GROUP_SHEET));
 }
 
 fn done(calls: [Row; 2]) -> Feed {

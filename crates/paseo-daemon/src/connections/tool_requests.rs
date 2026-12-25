@@ -14,12 +14,16 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::{Daemon, agent_requests, describe_agent};
-use crate::agent_tools::{Outcome, Rules, Toolbox};
+use crate::agent_tools::{Failure, Outcome, Rules, Toolbox};
 use crate::agents::{AgentError, When, ambiguous};
 use crate::followers::Follow;
 
 /// The tools that work so far.
-const READY: [&str; 26] = [
+const READY: [&str; 33] = [
+    "create_workspace",
+    "list_workspaces",
+    "inspect_workspace",
+    "archive_workspace",
     "create_agent",
     "send_agent_prompt",
     "subscribe_agent",
@@ -31,6 +35,8 @@ const READY: [&str; 26] = [
     "archive_agent",
     "kill_agent",
     "update_agent",
+    "rename_workspace",
+    "update_workspace",
     "list_workspace_scripts",
     "start_workspace_script",
     "stop_workspace_script",
@@ -43,6 +49,7 @@ const READY: [&str; 26] = [
     "set_agent_mode",
     "list_providers",
     "list_models",
+    "list_profiles",
     "inspect_provider",
     "list_pending_permissions",
     "respond_to_permission",
@@ -133,7 +140,10 @@ struct NewSettings {
     features: Option<Map<String, Value>>,
 }
 
-fn given<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Option<String>>, D::Error> {
+/// Tells `null` apart from a field that is missing.
+pub fn given<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Option<Option<String>>, D::Error> {
     Option::deserialize(from).map(Some)
 }
 
@@ -151,9 +161,19 @@ impl Toolbox for Tools {
         has && (self.caller.is_some() || !FOR_AGENTS.contains(&tool))
     }
 
-    fn call<'a>(&'a self, tool: &'a str, arguments: Map<String, Value>) -> BoxFuture<'a, Outcome> {
+    fn call<'a>(
+        &'a self,
+        tool: &'a str,
+        arguments: Map<String, Value>,
+    ) -> BoxFuture<'a, Result<Value, Failure>> {
         Box::pin(async move {
-            match tool {
+            let outcome = match tool {
+                "create_workspace" => return self.new_workspace(read(arguments)?).await,
+                "list_workspaces" => self.workspaces(read(arguments)?).await,
+                "inspect_workspace" => self.workspace(read(arguments)?).await,
+                "archive_workspace" => return self.put_workspace_away(read(arguments)?).await,
+                "rename_workspace" => self.rename_workspace(read(arguments)?).await,
+                "update_workspace" => self.update_workspace(read(arguments)?).await,
                 "create_agent" => self.create(arguments).await,
                 "send_agent_prompt" => self.send(read(arguments)?).await,
                 "subscribe_agent" => self.follow(read(arguments)?).await,
@@ -196,11 +216,17 @@ impl Toolbox for Tools {
                 "set_agent_mode" => self.set_mode(read(arguments)?).await,
                 "list_providers" => self.providers().await,
                 "list_models" => self.models(arguments).await,
+                "list_profiles" => {
+                    let mut chosen = self.daemon.settings.chosen();
+                    let profiles = chosen.remove("agentProfiles");
+                    Ok(json!({ "profiles": profiles.unwrap_or(json!([])) }))
+                }
                 "inspect_provider" => self.inspect(arguments).await,
                 "list_pending_permissions" => Ok(self.permissions().await),
                 "respond_to_permission" => self.respond(read(arguments)?).await,
                 _ => Err(format!("This daemon does not have the tool {tool} yet")),
-            }
+            };
+            outcome.map_err(Failure::from)
         })
     }
 }

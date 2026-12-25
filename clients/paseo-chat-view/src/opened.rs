@@ -62,6 +62,14 @@ impl Opened {
         }
     }
 
+    pub(crate) fn has_group(&self, id: &str) -> bool {
+        self.groups.contains(id)
+    }
+
+    pub(crate) fn close_group(&mut self, id: &str) {
+        self.groups.remove(id);
+    }
+
     pub(crate) fn has_call(&self, id: &str) -> bool {
         self.calls.contains(id)
     }

@@ -4,12 +4,12 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use paseo_client::connection::State;
-use paseo_client::creation::NewAgent;
+use paseo_client::creation::{NewAgent, NewWorkspace};
 use paseo_client::hello::{ClientId, Introduction};
 use paseo_client::prompts::Draft;
 use paseo_client::{Failure, Settings};
 use paseo_network::{Client, FollowedSubagents, News};
-use paseo_protocol::WSClientType;
+use paseo_protocol::{CreationSnapshotWorkspace, WSClientType};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
@@ -284,6 +284,96 @@ async fn an_agent_is_asked_for_again_only_if_the_daemon_does_not_know_of_it() {
         panic!("{started:?}");
     };
     assert_eq!(error, "No such model");
+}
+
+fn made(folder: &str) -> Value {
+    json!({
+        "id": "w", "projectId": "p", "projectDisplayName": "One", "projectRootPath": "/repos/one",
+        "workspaceDirectory": folder, "projectKind": "git", "workspaceKind": "worktree",
+        "name": "two", "status": "done", "activityAt": null,
+    })
+}
+
+fn new_workspace() -> NewWorkspace {
+    let source = json!({ "kind": "directory", "path": "/tmp", "projectId": "p" });
+    NewWorkspace {
+        draft: "draft_1".into(),
+        source: serde_json::from_value(source).unwrap(),
+        agent: Some(new_agent()),
+    }
+}
+
+#[tokio::test]
+async fn a_workspace_shows_before_its_agent_is_there() {
+    let (listener, port) = listener().await;
+    let client = client(port);
+    let features = json!({ "creationLifecycle": true });
+    let (connected, mut socket) = tokio::join!(client.connect(), welcome_with(&listener, features));
+    connected.unwrap();
+    let (tell, told) = tokio::sync::oneshot::channel();
+    let daemon = async {
+        let asked = hears(&mut socket, "workspace.create.request").await;
+        assert_eq!(asked["agent"]["initialPrompt"], "Hello");
+        assert_eq!(asked["firstAgentContext"]["prompt"], "Hello");
+        let mut other = creation(&json!("other"), "workspace_ready", None);
+        other["kind"] = json!("workspace");
+        other["workspace"] = made("/other");
+        let mut own = other.clone();
+        own["idempotencyKey"] = asked["idempotencyKey"].clone();
+        own["workspace"] = made("/tmp");
+        says(&mut socket, "workspace.create.update", other).await;
+        says(&mut socket, "workspace.create.update", own).await;
+        assert_eq!(told.await.unwrap(), "/tmp");
+        let failed = json!({
+            "requestId": asked["requestId"], "workspace": made("/tmp"), "setupTerminalId": null,
+            "error": "No such model",
+        });
+        says(&mut socket, "workspace.create.response", failed).await;
+    };
+    let ready = |workspace: &CreationSnapshotWorkspace| {
+        tell.send(workspace.workspace_directory.clone().unwrap())
+            .unwrap();
+    };
+    let both = async { tokio::join!(client.create_workspace(new_workspace(), ready), daemon) };
+    let (failed, ()) = tokio::time::timeout(PATIENCE, both).await.unwrap();
+    assert!(
+        matches!(&failed, Err(Failure::Refused { error, .. }) if error == "No such model"),
+        "{failed:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_older_daemon_makes_the_workspace_and_then_its_agent() {
+    let (listener, port) = listener().await;
+    let client = client(port);
+    let (connected, mut socket) = tokio::join!(client.connect(), welcome(&listener));
+    connected.unwrap();
+    let daemon = async {
+        let asked = hears(&mut socket, "workspace.create.request").await;
+        assert_eq!(asked["agent"], Value::Null);
+        assert_eq!(asked["idempotencyKey"], Value::Null);
+        let answer = json!({
+            "requestId": asked["requestId"], "workspace": made("/trees/two"),
+            "setupTerminalId": null, "error": null,
+        });
+        says(&mut socket, "workspace.create.response", answer).await;
+        let asked = hears(&mut socket, "create_agent_request").await;
+        assert_eq!(asked["workspaceId"], "w");
+        assert_eq!(asked["config"]["cwd"], "/trees/two");
+        let refused = json!({
+            "status": "agent_create_failed", "requestId": asked["requestId"], "error": "No",
+        });
+        says(&mut socket, "status", refused).await;
+    };
+    let mut early = None;
+    let ready = |workspace: &CreationSnapshotWorkspace| early = Some(workspace.id.clone());
+    let both = async { tokio::join!(client.create_workspace(new_workspace(), ready), daemon) };
+    let (refused, ()) = tokio::time::timeout(PATIENCE, both).await.unwrap();
+    assert!(
+        matches!(&refused, Err(Failure::Refused { error, .. }) if error == "No"),
+        "{refused:?}"
+    );
+    assert_eq!(early.as_deref(), Some("w"));
 }
 
 #[tokio::test]

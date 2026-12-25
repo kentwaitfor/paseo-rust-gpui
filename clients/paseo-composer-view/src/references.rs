@@ -35,8 +35,10 @@ pub enum ReferenceEvent {
     Search(String),
     /// These go with the message now, because the text has links to them.
     Attach(Vec<Found>),
+    /// The text has a link to one more change request.
+    Linked,
     /// The user picked it, so it goes with the message now.
-    Add(Found),
+    Add(Box<Found>),
     /// The user picked what went with the message already, so it does not any more.
     Remove(Reference),
 }
@@ -147,7 +149,7 @@ impl References {
             });
         }
         self.repository = repository;
-        self.linked = references(text, self.repository.remote.as_deref());
+        self.read(text, cx);
         self.look(cx);
         self.seek(cx);
     }
@@ -159,10 +161,20 @@ impl References {
         attached: impl IntoIterator<Item = Reference>,
         cx: &mut Context<Self>,
     ) {
-        self.linked = references(text, self.repository.remote.as_deref());
+        self.read(text, cx);
         self.attached = attached.into_iter().collect();
         self.look(cx);
         self.fill(cx);
+    }
+
+    fn read(&mut self, text: &str, cx: &mut Context<Self>) {
+        let linked = references(text, self.repository.remote.as_deref());
+        let is_new =
+            |one: &Reference| one.kind == Kind::ChangeRequest && !self.linked.contains(one);
+        if linked.iter().any(is_new) {
+            cx.emit(ReferenceEvent::Linked);
+        }
+        self.linked = linked;
     }
 
     /// The user took this away, so a link does not bring it back.
@@ -175,6 +187,7 @@ impl References {
         self.searches.answered(text, found, (self.clock)());
         self.settle(cx);
         self.fill(cx);
+        cx.notify();
     }
 
     fn look(&mut self, cx: &mut Context<Self>) {
@@ -223,6 +236,7 @@ impl References {
         // Some may be known already.
         self.settle(cx);
         self.fill(cx);
+        cx.notify();
     }
 
     fn search(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -286,7 +300,7 @@ impl References {
             PickerEvent::Picked(reference) => {
                 let found = self.searches.look(&self.sought).found.iter();
                 if let Some(found) = found.clone().find(|one| one.reference() == *reference) {
-                    cx.emit(ReferenceEvent::Add(found.clone()));
+                    cx.emit(ReferenceEvent::Add(Box::new(found.clone())));
                 }
             }
             PickerEvent::Closed => {}

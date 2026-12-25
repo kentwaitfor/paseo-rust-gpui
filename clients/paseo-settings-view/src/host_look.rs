@@ -10,7 +10,7 @@ use paseo_ui::theme::{Scheme, Theme, icon, radius};
 
 use crate::host::Reach;
 
-pub(crate) const fn icon_of(machine: Machine) -> Icon {
+pub const fn icon_of(machine: Machine) -> Icon {
     match machine {
         Machine::Server => Icon::Server,
         Machine::Laptop => Icon::Laptop,

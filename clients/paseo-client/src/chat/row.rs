@@ -386,6 +386,13 @@ pub(crate) mod shared_text {
 }
 
 impl Time {
+    /// How long it is ago at another time, in milliseconds since 1970. Nothing if that is before.
+    #[must_use]
+    pub fn until(self, now: i64) -> Duration {
+        let millis = now.saturating_sub(self.0);
+        Duration::from_millis(millis.try_into().unwrap_or_default())
+    }
+
     /// Reads a time as the daemon writes it, such as `2026-12-25T01:02:03.456Z`.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {

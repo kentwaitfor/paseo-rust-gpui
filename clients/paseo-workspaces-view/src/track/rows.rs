@@ -76,7 +76,7 @@ fn archive_finished(track: &Track, finished: usize) -> Entry<TrackEvent> {
     Entry::Row(row.stays_open(finished != track.rows.len()))
 }
 
-fn title(text: SharedString, window: &Window, theme: &Theme) -> Div {
+pub(super) fn title(text: SharedString, window: &Window, theme: &Theme) -> Div {
     div()
         .flex()
         .min_w_0()
@@ -192,7 +192,7 @@ fn buttons(
     Some(buttons)
 }
 
-fn say(view: &WeakEntity<TrackView>, what: TrackEvent, cx: &mut App) {
+pub(super) fn say(view: &WeakEntity<TrackView>, what: TrackEvent, cx: &mut App) {
     // It is there, because somebody pressed something in it.
     let _ = view.update(cx, |_, cx| cx.emit(what));
 }
