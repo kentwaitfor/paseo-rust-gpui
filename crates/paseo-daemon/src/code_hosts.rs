@@ -368,6 +368,8 @@ mod tests {
 
     fn report(remote: Option<&str>, commit: &str) -> Report {
         Report {
+            is_ours: false,
+            main: None,
             root: "/repo".into(),
             main_root: None,
             below_root: None,

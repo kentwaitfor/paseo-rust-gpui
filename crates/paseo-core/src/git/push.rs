@@ -71,13 +71,14 @@ impl Push {
     }
 }
 
-/// Where a push sends `branch`.
-pub fn push(config: &Config, branch: &str) -> Push {
-    if config.of_remote(PUBLISH_REMOTE, "url").is_none() {
-        return without_origin(config, branch);
-    }
-    if let Some(place) = configured(config, branch) {
+/// Where a push sends `branch`. `is_ours` if Paseo made the worktree for it, and so set up its remote.
+pub fn push(config: &Config, branch: &str, is_ours: bool) -> Push {
+    let has_origin = config.of_remote(PUBLISH_REMOTE, "url").is_some();
+    if let Some(place) = configured(config, branch).filter(|_| has_origin || is_ours) {
         return Push::Configured(place);
+    }
+    if !has_origin {
+        return without_origin(config, branch);
     }
     if let Some(place) = upstream(config, branch) {
         return Push::Upstream(place);
@@ -92,7 +93,7 @@ pub fn push(config: &Config, branch: &str) -> Push {
         .or(config.get("remote.pushDefault"))
         .or(remote);
     match remote {
-        Some(remote) if remote != PUBLISH_REMOTE => {
+        Some(remote) if remote != PUBLISH_REMOTE && !is_ours => {
             Push::Refused(Refusal::OtherRemote(remote.to_owned()))
         }
         _ => Push::Publish,
@@ -158,7 +159,7 @@ mod tests {
     }
 
     fn target(parts: &[&str]) -> Push {
-        push(&Config::read(&parts.concat()), "a")
+        push(&Config::read(&parts.concat()), "a", false)
     }
 
     fn follows(remote: &str, branch: &str) -> String {

@@ -109,7 +109,8 @@ async fn switch(
     request: CheckoutSwitchBranchRequest,
 ) -> CheckoutSwitchBranchResponse {
     let (folder, branch) = (request.cwd.clone(), request.branch.clone());
-    let switch = async move { git::switch(&folder, &branch).await };
+    let all = daemon.workspaces.all_worktrees().to_owned();
+    let switch = async move { git::switch(&folder, &branch, &all).await };
     let done = act(daemon, &request.cwd, switch).await;
     CheckoutSwitchBranchResponse {
         r#type: Default::default(),
