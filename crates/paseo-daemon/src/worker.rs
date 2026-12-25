@@ -159,6 +159,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let own = Arc::clone(&daemon);
     tokio::spawn(async move { own.scripts.look_after().await });
     tokio::spawn(connections::follow_projects(Arc::clone(&daemon)));
+    let followed = Arc::clone(&daemon);
+    tokio::spawn(async move { followed.workspaces.follow_repositories().await });
     let routes = connections::routes(Arc::clone(&daemon));
     let strangers = axum::serve(
         without_delay(network),
