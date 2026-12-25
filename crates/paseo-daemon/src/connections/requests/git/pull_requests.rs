@@ -119,8 +119,8 @@ fn describe_one(found: PullRequest, host: Option<String>) -> CheckoutPrStatus {
         checks: Some(found.checks.into_iter().map(describe_check).collect()),
         checks_status: Some(checks_status.into()),
         review_decision: Some(review.map(str::to_owned)),
-        repo_owner: found.repository.as_ref().map(|it| it.owner.clone()),
-        repo_name: found.repository.map(|it| it.name),
+        repo_owner: found.repository.as_ref().map(|it| it.owner().to_owned()),
+        repo_name: found.repository.map(|it| it.name().to_owned()),
         github,
         forge_specific: facts,
     }

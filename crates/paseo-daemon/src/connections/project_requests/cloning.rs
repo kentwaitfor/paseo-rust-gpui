@@ -13,7 +13,8 @@ use paseo_protocol::{
     WorkspaceGithubSearchRepositoriesResponsePayloadUnavailable as Unavailable,
 };
 
-use crate::adapters::github::{Failure, Hosted};
+use crate::adapters::github::Hosted;
+use crate::code_hosts::Failure;
 use crate::connections::Daemon;
 use crate::connections::outbox::Outbox;
 
@@ -84,7 +85,7 @@ pub async fn search(daemon: &Daemon, request: WorkspaceGithubSearchRepositoriesR
 
 fn not_found(failure: Failure, request_id: String) -> Payload {
     match failure {
-        Failure::NotInstalled => Payload::Unavailable(Box::new(Unavailable {
+        Failure::NotInstalled(_) => Payload::Unavailable(Box::new(Unavailable {
             status: Default::default(),
             request_id,
             repositories: vec![],
