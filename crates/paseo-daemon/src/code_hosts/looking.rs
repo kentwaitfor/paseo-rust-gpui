@@ -4,12 +4,11 @@ use std::collections::HashSet;
 
 use jiff::Timestamp;
 use paseo_core::pull_requests::{Access, Outcome, PullRequest};
-use paseo_core::remotes::Address;
+use paseo_core::remotes::{Address, HostKind};
 use tokio::time::Instant;
 
-use super::{CodeHosts, GITHUB, Question, Said, locked, no_access, place};
+use super::{CodeHosts, Failure, Question, Said, Server, Wanted, locked};
 use crate::adapters::git::Report;
-use crate::adapters::github::{Failure, Wanted};
 
 impl CodeHosts {
     /// From now on, only these folders get regular looks.
@@ -50,7 +49,7 @@ impl CodeHosts {
         let Some(address) = Address::read(&question.remote) else {
             return;
         };
-        if self.github_at(&address).await.is_none() && self.last(folder, &question).is_none() {
+        if self.server_at(&address).await.is_none() && self.last(folder, &question).is_none() {
             let said = Said::only(Some(&address.host), Access::SignedOut);
             self.remember(folder, question, said, None);
         }
@@ -59,28 +58,30 @@ impl CodeHosts {
     /// Looks at the pull requests of folders on the same host. Also returns until when there should be no more looks.
     pub async fn look(
         &self,
-        host: &str,
+        server: &Server,
         folders: Vec<(String, Question)>,
     ) -> (Vec<Outcome>, Option<Timestamp>) {
         let began = Instant::now();
         let wanted = folders.iter().filter_map(|(folder, question)| {
             let address = Address::read(&question.remote)?;
             Some(Wanted {
-                place: place(folder, &address, host.to_owned()),
+                place: server.place(folder, address),
                 search: question.search.clone()?,
             })
         });
         let wanted: Vec<_> = wanted.collect();
         debug_assert_eq!(wanted.len(), folders.len(), "each can be asked about");
-        let answers = self.github.pull_requests(&wanted).await;
+        let answers = self.kind(server.kind).pull_requests(&wanted).await;
         let each = folders.into_iter().zip(answers.each);
-        let outcomes =
-            each.map(|((folder, question), answer)| self.hear(&folder, question, answer, began));
+        let outcomes = each.map(|((folder, question), answer)| {
+            self.hear(server.kind, &folder, question, answer, began)
+        });
         (outcomes.collect(), answers.pause)
     }
 
     fn hear(
         &self,
+        kind: HostKind,
         folder: &str,
         question: Question,
         answer: Result<Option<PullRequest>, Failure>,
@@ -103,15 +104,15 @@ impl CodeHosts {
                 let outcome = seen(request.as_ref());
                 let said = Said {
                     pull_request: request,
-                    ..Said::only(Some(GITHUB), Access::SignedIn)
+                    ..Said::only(Some(kind.id()), Access::SignedIn)
                 };
                 self.remember(folder, question, said, None);
                 outcome
             }
             Err(failure) => {
                 tracing::warn!(folder, %failure, "could not look at a pull request");
-                if let Some(access) = no_access(&failure) {
-                    self.remember(folder, question, Said::only(Some(GITHUB), access), None);
+                if let Some(access) = failure.no_access() {
+                    self.remember(folder, question, Said::only(Some(kind.id()), access), None);
                 }
                 Outcome::Failed
             }

@@ -61,6 +61,20 @@ pub fn teardown_limit(config: &Value) -> Duration {
     Duration::from_millis(chosen.unwrap_or(60_000))
 }
 
+/// The terminals that open in a new worktree, each with its name and the command in it.
+pub fn terminals(config: &Value) -> Vec<(Option<String>, String)> {
+    let text = |value: &Value| {
+        let text = value.as_str()?.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    };
+    let all = config["worktree"]
+        .get("terminals")
+        .and_then(Value::as_array);
+    let all = all.into_iter().flatten();
+    all.filter_map(|one| Some((text(&one["name"]), text(&one["command"])?)))
+        .collect()
+}
+
 /// JavaScript writes 1.0 as 1.
 pub fn whole_numbers(value: &mut Value) {
     match value {
@@ -200,6 +214,20 @@ fn metadata(value: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminals_need_a_command_but_no_name() {
+        let config = json!({ "worktree": { "terminals": [
+            { "name": " logs ", "command": " tail -f log " }, { "command": "ls" },
+            { "name": "none" }, { "command": " " }, 4, null,
+        ] } });
+        let expected = [
+            (Some("logs".into()), "tail -f log".into()),
+            (None, "ls".into()),
+        ];
+        assert_eq!(terminals(&config), expected);
+        assert_eq!(terminals(&Value::Null), []);
+    }
 
     #[test]
     fn a_right_file_stays_as_it_is_but_for_the_order() {

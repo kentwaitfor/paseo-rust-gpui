@@ -1,4 +1,5 @@
 use paseo_core::pull_requests::{Facts, Search};
+use paseo_core::remotes::Address;
 use serde_json::{Value, json};
 
 use super::*;
@@ -63,7 +64,7 @@ fn wanted(folder: &TestFolder, branch: &str) -> Wanted {
         place: Place {
             folder: folder.0.to_str().unwrap().into(),
             host: None,
-            origin: Repository::read("team/app"),
+            origin: Address::read("https://github.com/team/app.git"),
         },
         search: Search {
             branch: branch.into(),

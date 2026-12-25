@@ -12,26 +12,31 @@ use gpui::{
     Window,
 };
 use jiff::Zoned;
+use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::connection::State;
 use paseo_client::directory::{self, Choice, Notice};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, Switch, When};
-use paseo_client::questions::Failure;
+use paseo_client::terminals;
+use paseo_client::upload::File;
 use paseo_hosts::{
     Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
 };
 use paseo_hosts_view::names::ADD_HOST;
 use paseo_hosts_view::{AddHost, Connect};
-use paseo_network::{Client, Delivered, News, Queue, Shows, Status, Viewer};
+use paseo_network::{Client, Delivered, Event, NewTerminal, News, Queue, Shows, Status, Viewer};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
-    ClearAgentAttentionMessageAgentId, SessionInboundMessage, WSClientType,
+    ClearAgentAttentionMessageAgentId, SessionInboundMessage, SessionOutboundMessage,
+    SubscribeTerminalRequest, TerminalDefaultColors, WSClientType,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Screens, Setup, Switched, Told, Withdrawn,
+    Answer, Available, Daemon, Delivery, FromTerminal, Hear, Screens, Setup, Switched, Told,
+    Withdrawn,
 };
 use paseo_settings_view::{Host, HostChange, Known, Problem, Reach, SettingsScreen, Speed, Way};
+use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 
@@ -216,6 +221,40 @@ impl Daemon for Shared {
             .detach();
     }
 
+    fn list_terminals(
+        &self,
+        place: terminals::Place,
+        mut hear: Hear<terminals::List>,
+        cx: &mut App,
+    ) -> Task<()> {
+        let mut terminals = self.client.terminals(place);
+        cx.spawn(async move |cx| {
+            while let Some(list) = terminals.changed().await {
+                cx.update(|cx| hear(list, cx));
+            }
+        })
+    }
+
+    fn attach(
+        &self,
+        terminal: SubscribeTerminalRequest,
+        mut hear: Hear<FromTerminal>,
+        cx: &mut App,
+    ) -> Task<()> {
+        let mut subscription = self.client.subscribe(terminal);
+        cx.spawn(async move |cx| {
+            while let Some(event) = subscription.next().await {
+                if let Some(told) = from_terminal(event) {
+                    cx.update(|cx| hear(told, cx));
+                }
+            }
+        })
+    }
+
+    fn tell_terminal(&self, message: SessionInboundMessage) {
+        self.client.tell_now(message);
+    }
+
     fn send(
         &self,
         agent: &str,
@@ -336,6 +375,85 @@ impl Daemon for Shared {
             queue.retry();
         }
     }
+
+    fn create_terminal(
+        &self,
+        place: terminals::Place,
+        colors: TerminalDefaultColors,
+        cx: &mut App,
+    ) -> Task<Result<Option<terminals::Terminal>, String>> {
+        let client = self.client.clone();
+        let new = NewTerminal {
+            colors: Some(colors),
+            ..NewTerminal::default()
+        };
+        cx.spawn(async move |_| client.create_terminal(&place, new).await.map_err(why))
+    }
+
+    fn rename_terminal(&self, id: &str, title: &str, cx: &mut App) -> Task<Result<(), String>> {
+        let (client, id, title) = (self.client.clone(), id.to_owned(), title.to_owned());
+        cx.spawn(async move |_| client.rename_terminal(&id, &title).await.map_err(why))
+    }
+
+    fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>> {
+        let client = self.client.clone();
+        cx.spawn(async move |_| {
+            let file = client.send_file(file).await.map_err(why)?;
+            Ok(file.path)
+        })
+    }
+
+    fn close_terminal(&self, id: &str) {
+        let (client, id) = (self.client.clone(), id.to_owned());
+        self.do_and_say("A terminal was not closed", async move {
+            client.close_terminal(&id).await
+        });
+    }
+
+    fn close_terminals(&self, ids: Vec<String>) {
+        let client = self.client.clone();
+        self.do_and_say("Terminals were not closed", async move {
+            client.close_terminals(ids).await
+        });
+    }
+}
+
+impl Connected {
+    /// The user learns of it in another way, or not at all, as in Paseo.
+    fn do_and_say(
+        &self,
+        problem: &'static str,
+        work: impl Future<Output = Result<(), Failure>> + 'static,
+    ) {
+        let work = async move {
+            if let Err(why) = work.await {
+                say(&format!("{problem}: {why}"));
+            }
+        };
+        self.cx.spawn(async move |_| work.await).detach();
+    }
+}
+
+/// What the user reads. The daemon's own words are enough.
+fn why(failure: Failure) -> String {
+    match failure {
+        Failure::Refused { error, .. } => error,
+        failure => failure.to_string(),
+    }
+}
+
+fn from_terminal(event: Result<Event<SubscribeTerminalRequest>, Failure>) -> Option<FromTerminal> {
+    Some(match event {
+        Ok(Event::Snapshot(answer)) => FromTerminal::Answer(answer.payload.clone()),
+        Ok(Event::Update(message)) => match &*message {
+            SessionOutboundMessage::TerminalStreamExit(exit) => {
+                FromTerminal::Ended(exit.payload.clone())
+            }
+            _ => return None,
+        },
+        Ok(Event::Bytes(frame)) => FromTerminal::Frame(frame),
+        Err(failure) => FromTerminal::Refused(why(failure)),
+    })
 }
 
 /// The time zone is asked for each time, because people travel.
@@ -355,6 +473,11 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
         switches_providers: can("providerSwitching"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
+        terminals: Abilities {
+            restores: can("terminal-restore-modes"),
+            owns_sizes: can("terminal-size-ownership"),
+            owns_colors: can("terminal-palette-ownership"),
+        },
         directory,
     }
 }

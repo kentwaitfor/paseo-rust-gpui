@@ -17,9 +17,10 @@ use gpui::{
     Role, SharedString, Task, Window, div, px,
 };
 
-use crate::font::lines;
+use crate::font::{self, lines};
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
+use crate::overlay::Overlay;
 use crate::pointer::Pointer;
 use crate::popup::{focus_beside, is_compact};
 use crate::shell::{FocusNext, FocusPrevious, ToggleSidebar};
@@ -61,7 +62,12 @@ pub fn ask(question: Question, window: &mut Window, cx: &mut App) -> Task<bool> 
     // Return is for the first one.
     let buttons = [PromptButton::ok(yes), PromptButton::cancel("Cancel")];
     let answer = window.prompt(PromptLevel::Warning, &title, Some(&text), &buttons, cx);
-    cx.spawn(async move |_| answer.await == Ok(0))
+    let overlay = Overlay::new(cx);
+    cx.spawn(async move |_| {
+        let is_yes = answer.await == Ok(0);
+        drop(overlay);
+        is_yes
+    })
 }
 
 pub(crate) fn init(cx: &mut App) {
@@ -181,6 +187,8 @@ impl Render for Dialog {
             .child(div().mt_4().flex().gap_3().children(buttons));
         div()
             .size_full()
+            // It is drawn beside the shell, not in it, and a browser has no font for the system.
+            .font_family(font::interface(cx))
             .occlude()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::hear_key))
