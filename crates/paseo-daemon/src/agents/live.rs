@@ -99,6 +99,9 @@ pub struct State {
     answering: HashMap<String, Request>,
     /// Requests that the agent's tool policy answers. Clients never hear of them.
     settled: HashSet<String>,
+    /// The turn that the provider has not taken yet, and since when it runs. Clients do not hear
+    /// of one that cannot start, only of its failure, as in Paseo.
+    starting: Option<Starting>,
     /// The agent is about to move to another provider.
     moving: bool,
     pub(super) subagents: Subagents,
@@ -106,6 +109,15 @@ pub struct State {
     /// The agent as it has to be saved. `None` after the daemon closed it.
     saves: Option<watch::Sender<Save>>,
     pub(super) updates: Arc<Updates>,
+}
+
+/// A turn that the provider has not taken yet.
+struct Starting {
+    turn: String,
+    at: String,
+    /// Whether the agent asked for attention, if the turn before failed. One more failure does not
+    /// call the user again.
+    failed_before: Option<Option<paseo_core::agents::Attention>>,
 }
 
 /// A form of the agent on its way to the disk.
@@ -169,6 +181,7 @@ impl Live {
                 stops: 0,
                 answering: HashMap::new(),
                 settled: HashSet::new(),
+                starting: None,
                 moving: false,
                 subagents: Subagents::default(),
                 storage: Arc::clone(&storage),
@@ -235,13 +248,36 @@ impl Live {
             }
             self.forgotten().await;
         }
-        let handle = self.connect_again().await?;
+        let handle = self.connect_again(false).await?;
         self.judge_open_rewind(&*handle).await;
         Ok(handle)
     }
 
+    /// Whether the program ended and the next turn has to start it again.
+    async fn reopens_in_turn(&self) -> bool {
+        match self.handle() {
+            Some(handle) if !handle.is_over() => return false,
+            Some(_) => self.forgotten().await,
+            None => {}
+        }
+        let agent = self.state.lock().await.agent.clone();
+        let provider = self.catalogs.provider(&agent.provider);
+        agent.archived_at.is_none()
+            && agent.status() != Status::Closed
+            && !agent.session.id.is_empty()
+            && provider.is_some_and(|provider| provider.reopens_in_turn())
+    }
+
+    /// Opens the conversation for a turn that has begun.
+    async fn open_in_turn(self: &Arc<Self>) -> Result<Arc<dyn Handle>, AgentError> {
+        let handle = self.connect_again(true).await?;
+        self.judge_open_rewind(&*handle).await;
+        self.settle_rewind(None).await?;
+        Ok(handle)
+    }
+
     /// Opens the provider's conversation again. Only called with the lane held.
-    async fn connect_again(self: &Arc<Self>) -> Result<Arc<dyn Handle>, AgentError> {
+    async fn connect_again(self: &Arc<Self>, in_turn: bool) -> Result<Arc<dyn Handle>, AgentError> {
         let mut agent = self.state.lock().await.agent.clone();
         let provider = self
             .catalogs
@@ -274,19 +310,29 @@ impl Live {
             resume: Some(agent.session).filter(|session| !session.id.is_empty()),
             passing: false,
         };
-        let Opened {
-            session,
-            events,
-            handle,
-        } = provider.open(opening).await?;
+        let opened = provider.open(opening).await;
         let mut state = self.state.lock().await;
         if state.saves.is_none() {
             return Err(AgentError::Storage("it is closed for good".into()));
         }
-        state.agent.reopen(session, &now());
-        state.publish_agent();
-        state.agent.ready(&now());
-        state.publish_agent();
+        let Opened {
+            session,
+            events,
+            handle,
+        } = opened.inspect_err(|_| {
+            if !in_turn && state.agent.lose() {
+                state.publish_agent();
+            }
+        })?;
+        if in_turn {
+            state.agent.reconnect(session);
+        } else {
+            state.agent.reopen(session, &now());
+            state.publish_agent();
+            state.agent.ready(&now());
+            state.publish_agent();
+        }
+        state.tell_of_opening(&*provider);
         self.connect(Arc::clone(&handle), events);
         Ok(handle)
     }
@@ -1282,24 +1328,37 @@ impl Live {
         messages: &[Message],
         goes_on: Option<u64>,
     ) -> Result<(), AgentError> {
-        let handle = self.open_for_message().await?;
-        let settled = self.settle_rewind(None).await;
+        let (open, settled) = match self.reopens_in_turn().await {
+            true => (None, Ok(())),
+            false => {
+                let handle = self.open_for_message().await?;
+                (Some(handle), self.settle_rewind(None).await)
+            }
+        };
         let turn = Uuid::new_v4().to_string();
         let (mut prompt, rows) = together(messages);
         {
             let mut state = self.state.lock().await;
             state.introduce(&mut prompt)?;
             let at = now();
+            let has_failed = state.agent.status() == Status::Error;
+            let failed_before = has_failed.then(|| state.agent.attention().cloned());
             state.agent.start(turn.clone(), &at)?;
             for row in rows {
                 state.record(row, Some(&turn));
             }
-            state.publish_agent();
-            state.publish_news(Some(&turn), at, News::Started);
-            state.publish_agent();
+            state.starting = Some(Starting {
+                turn: turn.clone(),
+                at,
+                failed_before,
+            });
         }
         let given = async {
             settled?;
+            let handle = match open {
+                Some(handle) => handle,
+                None => self.open_in_turn().await?,
+            };
             for message in messages {
                 self.note(message, ReceiptState::Pending).await?;
             }
@@ -1311,6 +1370,7 @@ impl Live {
                 false => None,
             };
             handle.prompt(&turn, &prompt).await?;
+            self.state.lock().await.started();
             if let Some(stops) = goes_on {
                 self.let_go(stops).await;
             }
@@ -1455,6 +1515,7 @@ impl Live {
                 self.closed().await;
                 return;
             };
+            self.state.lock().await.started();
             // Rows that wait for more of the same are older than this event.
             let quiet = matches!(
                 what,
@@ -1974,6 +2035,12 @@ impl State {
         if !self.agent.end(turn, &outcome, &at) {
             return;
         }
+        let starting = self.starting.take();
+        let failed_before = starting.and_then(|starting| starting.failed_before);
+        let is_new = failed_before.is_none();
+        if let Some(attention) = failed_before {
+            self.agent.attend_as_before(attention);
+        }
         let too_late = match &outcome {
             // What still waits is from a helper that works on.
             Outcome::Completed { .. } => None,
@@ -2024,7 +2091,7 @@ impl State {
         };
         self.publish_news(Some(turn), at, news);
         let reason = self.agent.attention().map(|attention| attention.reason);
-        if let Some(reason) = reason.filter(|_| !next_turn) {
+        if let Some(reason) = reason.filter(|_| !next_turn && is_new) {
             self.publish_notice(reason, turn);
         }
     }
@@ -2079,10 +2146,32 @@ impl State {
         self.publish_queue();
     }
 
-    /// Tells clients about the agent and saves it. Changes that come fast are saved together.
+    /// Tells clients where the provider keeps the conversation that it opened, if they get to know
+    /// it so early.
+    pub fn tell_of_opening(&self, provider: &dyn Provider) {
+        if provider.tells_of_opening() {
+            let id = self.agent.session.id.clone();
+            self.publish_news(None, now(), News::Saved(id));
+        }
+    }
+
+    /// The provider has taken the turn.
+    fn started(&mut self) {
+        if let Some(Starting { turn, at, .. }) = self.starting.take() {
+            self.publish_agent();
+            self.publish_news(Some(&turn), at, News::Started);
+            self.publish_agent();
+        }
+    }
+
+    /// Tells clients about the agent and saves it. Changes that come fast are saved together. While
+    /// a turn starts, they wait for what becomes of it.
     pub fn publish_agent(&self) {
         // Nothing that an agent does after its end counts.
         let Some(saves) = &self.saves else { return };
+        if self.starting.is_some() {
+            return;
+        }
         saves.send_modify(|save| {
             save.number += 1;
             save.agent.clone_from(&self.agent);

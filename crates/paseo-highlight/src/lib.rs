@@ -10,6 +10,8 @@ mod highlighting;
 mod language;
 mod languages;
 mod lezer;
+mod parsed;
+mod stream;
 mod style;
 mod theme;
 

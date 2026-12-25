@@ -1,8 +1,8 @@
 use std::path::Path;
 
-use paseo_core::git::{Base, Config, Distance, Push, Refs, Status, Upstream, pull_remote, push};
+use paseo_core::git::{Base, Config, Distance, Push, Status, Upstream, pull_remote, push};
 
-use super::{Places, git};
+use super::{Places, git, read_refs};
 
 /// The state of a checkout, read once.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,22 +41,16 @@ pub async fn report(folder: &str) -> Result<Option<Report>, Unreadable> {
         "--ahead-behind",
         "--untracked-files=normal",
     ];
-    let format = format!("--format={}", Refs::FORMAT);
-    let refs = ["for-each-ref", &format, "refs/heads/", "refs/remotes/"];
-    let (status, config, refs, remotes, main_root) = tokio::join!(
+    let (status, config, refs, main_root) = tokio::join!(
         git(folder, &status),
         git(folder, &["config", "--list", "-z"]),
-        git(folder, &refs),
-        git(folder, &["remote"]),
+        read_refs(folder),
         places.main_root(folder),
     );
     let status = status.as_deref().and_then(Status::read);
     let status = status.ok_or_else(unreadable)?;
     let config = Config::read(&config.unwrap_or_default());
-    let refs = Refs::read(
-        &refs.ok_or_else(unreadable)?,
-        &remotes.ok_or_else(unreadable)?,
-    );
+    let refs = refs.map_err(|_| unreadable())?;
 
     let branch = match &status.commit {
         Some(_) => status.branch.clone().or_else(|| moving(&places.own)),
@@ -104,7 +98,7 @@ pub async fn report(folder: &str) -> Result<Option<Report>, Unreadable> {
 }
 
 /// The branch whose commits Git is moving in a rebase.
-fn moving(own: &str) -> Option<String> {
+pub(super) fn moving(own: &str) -> Option<String> {
     ["rebase-merge", "rebase-apply"].iter().find_map(|step| {
         let name = std::fs::read_to_string(Path::new(own).join(step).join("head-name")).ok()?;
         let name = name.trim();
@@ -114,7 +108,7 @@ fn moving(own: &str) -> Option<String> {
 }
 
 /// Two counts with a tab in between: commits that only the base has, and those that only the branch has.
-fn distance(counts: &str) -> Option<Distance> {
+pub(super) fn distance(counts: &str) -> Option<Distance> {
     let (behind, ahead) = counts.trim().split_once('\t')?;
     Some(Distance {
         ahead: ahead.parse().ok()?,
@@ -144,14 +138,7 @@ fn below(root: &str, folder: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::adapters::files::TestFolder;
-
-    async fn run(folder: &str, commands: &[&str]) {
-        for command in commands {
-            let person = ["-c", "user.name=T", "-c", "user.email=t@example.com"];
-            let args: Vec<&str> = person.into_iter().chain(command.split(' ')).collect();
-            assert!(git(folder, &args).await.is_some(), "git {command}");
-        }
-    }
+    use crate::adapters::git::tests::commands as run;
 
     /// A repository with a branch `side`, one commit after `main`, on a remote.
     async fn repository(base: &TestFolder) -> String {

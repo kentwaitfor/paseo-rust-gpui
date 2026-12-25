@@ -82,6 +82,11 @@ impl Directory {
         }
     }
 
+    /// Whether Paseo made a folder and it has no repository of its own.
+    pub fn is_apart(&self, path: &str) -> bool {
+        !self.has_repository(path)
+    }
+
     /// Whether Git may look for a repository around a folder.
     fn has_repository(&self, path: &str) -> bool {
         let mut within = Path::new(path)

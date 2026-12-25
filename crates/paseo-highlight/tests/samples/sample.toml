@@ -1,0 +1,33 @@
+# A comment
+title = "TOML \"example\" \\"   # after
+"quoted key" = 1
+'single' = 'raw \ text'
+a.b."c d" = -1.5
+[table]
+[table."sub table"]
+[[array.of.tables]]
+date = 1979-05-27T07:32:00Z
+local = 1979-05-27
+time = 07:32:00
+on = true
+off = false # comment
+hex = 0xDEAD_BEEF
+exp = 5e+22
+inf = -inf
+list = [ 1, 2, [ "a", 'b' ], # inside
+  3,
+  { x = 1, y = "z" },
+]
+point = { x = 1, "y" = [2] }
+text = """
+Three "quotes" \
+  # not a comment
+  end""" 
+raw = '''
+C:\path 'x'
+'''
+open = "no end
+[broken
+key without value
+spaced key = [1
+]

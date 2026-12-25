@@ -52,8 +52,10 @@ Copyright (c) 2017-2019, The xterm.js authors\
 Copyright (c) 2014-2016, SourceLair Private Company\
 Copyright (c) 2012-2013, Christopher Jeffrey
 
-Parts of `clients/paseo-terminal/src/keyboard.rs`, `mouse.rs`, `paste.rs` and `size.rs` were written in Rust after it.
-So were `crates/paseo-screen/src/save.rs` and parts of `crates/paseo-screen/src/rio`.
+Parts of these files in `clients/paseo-terminal/src` were written in Rust after it: `colors.rs`, `drawing.rs`, `drawn.rs`,
+`keyboard.rs`, `mouse.rs`, `paste.rs` and `size.rs`. The shapes in `drawn-characters.txt` there are those of its package
+`@xterm/addon-webgl`, version 0.20.0-beta.329, Copyright (c) 2018, The xterm.js authors.
+Parts of `crates/paseo-screen/src/save.rs` and of `crates/paseo-screen/src/rio` were written in Rust after it too.
 It is available under the MIT License:
 
 > Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -86,6 +88,15 @@ Rust after it. The `grammar.rs` files there have the tables of its packages, wri
 `@lezer/cpp` 1.1.5, `@lezer/css` 1.3.1, `@lezer/go` 1.0.1, `@lezer/java` 1.1.3, `@lezer/javascript` 1.5.4,
 `@lezer/json` 1.0.3, `@lezer/php` 1.0.5, `@lezer/python` 1.1.18, `@lezer/rust` 1.0.2, `@lezer/xml` 1.0.6 and
 `@lezer/yaml` 1.0.4. All are available under the MIT License, with the same text as above.
+
+## CodeMirror
+
+<https://codemirror.net>\
+Copyright (C) 2018-2021 by Marijn Haverbeke and others
+
+`crates/paseo-highlight/src/stream` was written in Rust after `@codemirror/language` 6.12.4, and the languages that use it
+in `crates/paseo-highlight/src/languages` after `@codemirror/legacy-modes` 6.5.3. Both are available under the MIT
+License, with the same text as above.
 
 ## Packages in the plugin for OpenCode
 

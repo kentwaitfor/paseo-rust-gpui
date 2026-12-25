@@ -1,33 +1,33 @@
 //! Reads repositories with the `git` command.
 
 use std::path::Path;
-use std::time::Duration;
 
+use paseo_core::git::Refs;
 use paseo_core::workspaces::Checkout;
-use tokio::process::Command;
 
+mod command;
+mod commits;
 mod report;
+mod worktrees;
 
+pub use command::Failure;
+use command::run;
+pub use commits::commits;
 pub use report::{Report, Unreadable, report};
-
-const LIMIT: Duration = Duration::from_secs(30);
+pub use worktrees::worktrees;
 
 /// Runs a command that only reads. `None` if it fails.
 async fn git(folder: &str, args: &[&str]) -> Option<String> {
-    let run = Command::new("git")
-        .args(["-C", folder])
-        .args(args)
-        // Without this, reading can take a lock that the user's own Git command needs.
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .kill_on_drop(true)
-        .output();
-    let output = tokio::time::timeout(LIMIT, run).await.ok()?.ok()?;
-    output.status.success().then(|| {
-        String::from_utf8_lossy(&output.stdout)
-            .trim_end()
-            .to_owned()
-    })
+    let printed = run(folder, args).await.ok()?;
+    Some(printed.text.trim_end().to_owned())
+}
+
+/// The branches that a repository knows.
+async fn read_refs(folder: &str) -> Result<Refs, Failure> {
+    let format = format!("--format={}", Refs::FORMAT);
+    let refs = ["for-each-ref", &format, "refs/heads/", "refs/remotes/"];
+    let (refs, remotes) = tokio::try_join!(run(folder, &refs), run(folder, &["remote"]))?;
+    Ok(Refs::read(&refs.text, &remotes.text))
 }
 
 pub async fn checkout(folder: &str) -> Checkout {
@@ -131,6 +131,15 @@ pub async fn ignored(folder: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs commands that change a repository. Their words are divided by single spaces.
+    pub async fn commands(folder: &str, commands: &[&str]) {
+        for command in commands {
+            let person = ["-c", "user.name=T", "-c", "user.email=t@example.com"];
+            let args: Vec<&str> = person.into_iter().chain(command.split(' ')).collect();
+            assert!(git(folder, &args).await.is_some(), "git {command}");
+        }
+    }
 
     #[test]
     fn a_worktree_stands_for_a_repository_without_files() {
