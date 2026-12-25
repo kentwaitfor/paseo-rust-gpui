@@ -423,6 +423,7 @@ impl State {
         self.publish_agent();
         self.agent.ready(&now());
         self.publish_agent();
+        self.tell_of_opening(provider);
         Ok(())
     }
 }

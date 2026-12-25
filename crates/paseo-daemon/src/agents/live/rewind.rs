@@ -101,7 +101,7 @@ impl Live {
         }
         // Only the conversation itself can tell now, when it is opened again.
         self.shut().await;
-        let handle = self.connect_again().await?;
+        let handle = self.connect_again(false).await?;
         match self.judge_rewind(&*handle, by).await? {
             Settled::Done => Ok(()),
             Settled::Dropped => Err(RewindError::NothingHappened.into()),
