@@ -3985,9 +3985,12 @@ dependencies = [
  "gpui_platform_ios",
  "gpui_platform_web",
  "jiff",
+ "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "objc2-ui-kit",
  "paseo-client",
+ "paseo-composer",
  "paseo-diagnostics",
  "paseo-help-view",
  "paseo-hosts",
@@ -4122,6 +4125,7 @@ dependencies = [
  "paseo-text-match",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -4132,12 +4136,14 @@ dependencies = [
  "paseo-attachments",
  "paseo-attachments-view",
  "paseo-client",
+ "paseo-completion",
  "paseo-composer",
  "paseo-git-actions",
  "paseo-protocol",
  "paseo-references",
  "paseo-ui",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]
@@ -4243,6 +4249,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-notifications"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-client",
+ "paseo-protocol",
+ "paseo-settings",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-protocol"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4280,6 +4297,7 @@ dependencies = [
  "paseo-chat",
  "paseo-chat-view",
  "paseo-client",
+ "paseo-completion",
  "paseo-composer",
  "paseo-composer-view",
  "paseo-protocol",
@@ -4290,6 +4308,7 @@ dependencies = [
  "paseo-workspaces-view",
  "serde",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]

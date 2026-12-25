@@ -356,6 +356,26 @@ fn a_row_can_have_buttons_of_its_own() {
 }
 
 #[test]
+fn a_row_can_be_there_only_to_read() {
+    let mut own = Person::at_menu();
+    let menu = own.menu.clone();
+    let draw: Draw = Rc::new(|_, _, _| vec![div().size(px(20.)).into_any_element()]);
+    own.driver.update(|_, cx| {
+        menu.update(cx, |menu, cx| {
+            let first = Row::to_read(COPY, "Copy", draw.clone());
+            let second = Row::new(WRAP, "Wrap", Action::Wrap, draw);
+            menu.show(vec![Entry::Row(first), Entry::Row(second)], cx);
+        });
+    });
+    own.driver.click(&COPY);
+    assert!(own.is_open() && own.chosen().is_empty());
+    own.driver.press("escape");
+    own.driver.click(&BUTTON);
+    own.driver.press("enter");
+    assert_eq!(own.chosen(), [Action::Wrap], "the keyboard goes past it");
+}
+
+#[test]
 fn on_a_phone_a_submenu_takes_the_place_of_the_menu() {
     let mut own = Person::at_sheet();
     let sheet = own.driver.find(&SHEET).expect("the sheet");

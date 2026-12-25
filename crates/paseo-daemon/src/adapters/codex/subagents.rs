@@ -126,6 +126,7 @@ impl Subagents {
             "item/completed",
             "item/agentMessage/delta",
             "item/reasoning/summaryTextDelta",
+            "thread/compacted",
         ];
         if !known.contains(&method) {
             return vec![];
@@ -146,6 +147,7 @@ impl Subagents {
                 news.extend(self.has_status(&card, status));
                 news
             }
+            "thread/compacted" => self.compacted(thread),
             "item/started" => self.helper_item(thread, card, &params["item"], true),
             "item/completed" => self.helper_item(thread, card, &params["item"], false),
             _ => {
@@ -684,6 +686,18 @@ mod tests {
         // Paseo repeats it.
         let news = hears(&mut helpers, "one", "item/completed", whole);
         assert_eq!(news, ["one: says b", "one is Running"]);
+    }
+
+    #[test]
+    fn an_older_message_ends_what_makes_a_helpers_conversation_shorter() {
+        let mut helpers = helpers();
+        helpers.item(&started("a", "started", "one"));
+        let item = json!({ "item": { "type": "contextCompaction", "id": "c" } });
+        hears(&mut helpers, "one", "item/started", item);
+        let news = helpers.notice("one", "thread/compacted", &json!({}));
+        let ended = |what: &What| matches!(what, What::Subagent(Change::Item { item, .. }) if *item == compaction(false));
+        assert!(matches!(&news[..], [what] if ended(what)));
+        assert!(hears(&mut helpers, "one", "thread/compacted", json!({})).is_empty());
     }
 
     #[test]

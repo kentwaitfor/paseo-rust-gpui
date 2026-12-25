@@ -711,7 +711,13 @@ pub fn choice_button<T>(
     let row = around(row, sizing)
         .hover(move |row| row.bg(hovered))
         .active(move |row| row.bg(pressed))
-        .children(content(choice, is_chosen, sizing, window, cx));
+        .children(content(
+            choice,
+            is_chosen || choice.is_checked,
+            sizing,
+            window,
+            cx,
+        ));
     Control::new(name, row, Ring::Inside(px(0.)))
 }
 

@@ -183,6 +183,10 @@ impl Provider for Claude {
         true
     }
 
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async { Ok(installed::is_there(&self.launch).await) })
+    }
+
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(self.converse(opening))
     }
@@ -195,7 +199,9 @@ impl Provider for Claude {
         &self,
         search: Search,
     ) -> BoxFuture<'_, Result<Option<Vec<Earlier>>, ProviderError>> {
-        Box::pin(self.in_files(move |config| transcripts::list(config, &search).map(Some)))
+        Box::pin(in_files(&self.launch, move |config| {
+            transcripts::list(config, &search).map(Some)
+        }))
     }
 
     fn past<'a>(
@@ -204,7 +210,7 @@ impl Provider for Claude {
         cwd: &'a str,
     ) -> BoxFuture<'a, Result<Option<Past>, ProviderError>> {
         let (session, cwd) = (session.to_owned(), cwd.to_owned());
-        Box::pin(self.in_files(move |config| {
+        Box::pin(in_files(&self.launch, move |config| {
             let read = || {
                 let metadata = json!({ "provider": ID, "cwd": cwd });
                 let metadata = metadata.as_object().cloned().unwrap_or_default();
@@ -274,18 +280,6 @@ impl Claude {
         Ok(Installation::Present { version })
     }
 
-    /// Looks at what Claude Code saved, which can take a while.
-    async fn in_files<T: Send + 'static>(
-        &self,
-        look: impl FnOnce(&Path) -> Result<Option<T>, ProviderError> + Send + 'static,
-    ) -> Result<Option<T>, ProviderError> {
-        let Some(config) = setup::folder(&self.launch) else {
-            return Ok(None);
-        };
-        let looked = tokio::task::spawn_blocking(move || look(&config)).await;
-        looked.unwrap_or_else(|error| Err(ProviderError(error.to_string())))
-    }
-
     async fn converse(&self, opening: Opening) -> Result<Opened, ProviderError> {
         let launch = self.launch.for_agent(&opening);
         let Opening {
@@ -343,7 +337,7 @@ impl Claude {
         let replayed = match earlier.clone() {
             Some(session) => {
                 let cwd = cwd.clone();
-                self.in_files(move |config| {
+                in_files(&launch, move |config| {
                     let file = transcripts::find(config, &cwd, &session);
                     let found = file.and_then(|file| match file {
                         Some(file) => replay::read(&file, &cwd).map(Some),
@@ -366,7 +360,7 @@ impl Claude {
             mode,
             model: model_name.clone(),
             version,
-            folder: setup::folder(&self.launch).unwrap_or_default(),
+            folder: setup::folder(&launch).unwrap_or_default(),
             instructions,
             session: earlier,
         });
@@ -397,6 +391,18 @@ impl Claude {
             handle: talk,
         })
     }
+}
+
+/// Looks at what Claude Code saved, which can take a while.
+async fn in_files<T: Send + 'static>(
+    launch: &Launch,
+    look: impl FnOnce(&Path) -> Result<Option<T>, ProviderError> + Send + 'static,
+) -> Result<Option<T>, ProviderError> {
+    let Some(config) = setup::folder(launch) else {
+        return Ok(None);
+    };
+    let looked = tokio::task::spawn_blocking(move || look(&config)).await;
+    looked.unwrap_or_else(|error| Err(ProviderError(error.to_string())))
 }
 
 /// An open conversation. Claude Code starts with the first message, and again with the next one
@@ -952,8 +958,8 @@ impl Handle for Talk {
         &'a self,
         request: &'a str,
         answer: &'a Answer,
-    ) -> BoxFuture<'a, Result<(), ProviderError>> {
-        Box::pin(self.pass_on(request, answer))
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
+        Box::pin(async { self.pass_on(request, answer).await.map(|()| None) })
     }
 
     fn change<'a>(&'a self, change: &'a Change) -> BoxFuture<'a, Result<Changed, ProviderError>> {

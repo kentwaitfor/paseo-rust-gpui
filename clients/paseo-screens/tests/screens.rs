@@ -2,10 +2,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::future::poll_fn;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use gpui::{ClipboardItem, Entity, Image, ImageFormat, Pixels, Point, Size, Task, point, px, size};
@@ -13,25 +15,30 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use paseo_chat_view::names as chat;
 use paseo_client::chats::{self, OpenChat, ShownChat, Status};
+use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{
     Agent, Agents, ArchiveWish, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Wanted,
     Workspaces,
 };
+use paseo_client::files::folders::Found;
 use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
+use paseo_client::providers::Catalog;
 use paseo_client::questions::Failure;
+use paseo_client::references::Found as Reference;
 use paseo_client::subagents::SubagentKey;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::terminals::{List, Place, Terminal};
 use paseo_client::upload::{File, LARGEST_FILE};
 use paseo_composer_view::names as composer;
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, SessionInboundMessage,
+    ActiveTurnBehavior, AgentAttachment, AgentAttachmentText, AgentPermissionResponse,
+    AgentProfile, ListCommandsResponsePayloadCommandsItem, SessionInboundMessage,
     SubscribeTerminalRequest, TerminalDefaultColors, TerminalInputMessage, UploadedFileAttachment,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, FromTerminal, Hear, Screens, Setup, Switched, Told,
-    Waited, Withdrawn, names,
+    Answer, Available, Daemon, Delivery, FromTerminal, Hear, History, Screens, SendBehavior,
+    SendKey, Sending, Setup, Switched, Told, Waited, Withdrawn, names,
 };
 use paseo_terminal::session::Abilities;
 use paseo_ui::device::Device;
@@ -44,20 +51,40 @@ use paseo_ui::storage::{Memory, storage};
 use paseo_ui::theme::Preference;
 use paseo_ui::toast::TOAST;
 use paseo_ui::window_buttons::WindowButtons;
-use paseo_workspaces::{HostId, Subject, WorkspaceKey};
+use paseo_workspaces::{HostId, Layouts, Subject, WorkspaceKey};
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
 
 #[path = "screens/adding.rs"]
 mod adding;
+#[path = "screens/archiving.rs"]
+mod archiving;
+#[path = "screens/commands.rs"]
+mod commands;
+#[path = "screens/find.rs"]
+mod find;
+#[path = "screens/forks.rs"]
+mod forks;
+#[path = "screens/issues.rs"]
+mod issues;
+#[path = "screens/new_agents.rs"]
+mod new_agents;
+#[path = "screens/outline.rs"]
+mod outline;
 #[path = "screens/pictures.rs"]
 mod pictures;
+#[path = "screens/profiles.rs"]
+mod profiles;
 #[path = "screens/rewind.rs"]
 mod rewind;
+#[path = "screens/sending.rs"]
+mod sending;
 #[path = "screens/settings.rs"]
 mod settings;
 #[path = "screens/subagents.rs"]
 mod subagents;
+#[path = "screens/tasks.rs"]
+mod tasks;
 #[path = "screens/web.rs"]
 mod web;
 
@@ -67,19 +94,60 @@ const PICTURE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" hei
 const TIME: &str = "2026-01-01T00:00:00.000Z";
 
 /// Writes down what is asked of it, and says yes to everything unless it is `broken`.
-#[derive(Default)]
 struct Asked {
     notes: RefCell<Vec<String>>,
     folders: RefCell<Vec<Option<String>>>,
     lists: Heard<List>,
     terminals: Heard<FromTerminal>,
+    /// By the folders, who wants to know about their repositories.
+    remotes: Heard<Option<String>>,
+    forges: Heard<Option<String>>,
     is_broken: Cell<bool>,
     /// What a provider says about the next choice.
     notice: Cell<Option<Notice>>,
+    /// What the last new profile is made of.
+    profile: RefCell<Option<AgentProfile>>,
+    /// The commands of all agents, or why there are none.
+    commands: RefCell<Result<Vec<String>, String>>,
+    /// Who asked for them.
+    asked_commands: RefCell<Vec<String>>,
     /// Its answers do not come.
     is_slow: Cell<bool>,
+    /// It refuses to archive agents or to make them active again, for this reason.
+    keeps_agents: RefCell<Option<&'static str>>,
+    has_diverged: Cell<bool>,
+    started: Rc<RefCell<Option<Started>>>,
     /// It makes no terminals and gives none a name, for this reason.
     refuses: RefCell<Option<String>>,
+}
+
+impl Default for Asked {
+    fn default() -> Self {
+        Self {
+            notes: RefCell::default(),
+            folders: RefCell::default(),
+            lists: Heard::default(),
+            terminals: Heard::default(),
+            remotes: Heard::default(),
+            forges: Heard::default(),
+            is_broken: Cell::default(),
+            notice: Cell::default(),
+            profile: RefCell::default(),
+            commands: RefCell::new(Ok(vec![])),
+            asked_commands: RefCell::default(),
+            is_slow: Cell::default(),
+            refuses: RefCell::default(),
+            started: Rc::default(),
+            keeps_agents: RefCell::default(),
+            has_diverged: Cell::default(),
+        }
+    }
+}
+
+/// What becomes of a new agent.
+enum Started {
+    Waits(Waker),
+    Done(Result<String, Failure>),
 }
 
 /// How long the daemon takes to answer.
@@ -134,6 +202,20 @@ impl Asked {
             }
             answer
         })
+    }
+
+    fn archived(&self) -> Answer<History> {
+        let history = match self.has_diverged.get() {
+            true => History::Diverged,
+            false => History::Same,
+        };
+        let refusal = self.keeps_agents.borrow().map(|why| Failure::Refused {
+            error: why.into(),
+            code: None,
+            request: None,
+            in_answer: true,
+        });
+        Box::pin(async move { refusal.map_or(Ok(history), Err) })
     }
 
     fn answer_later<T: 'static>(&self, answer: T, cx: &gpui::App) -> Task<Result<T, String>> {
@@ -241,6 +323,28 @@ impl Daemon for Asked {
         });
     }
 
+    fn start_agent(&self, new: NewAgent) -> Answer<String> {
+        let text = |text: Option<String>| text.unwrap_or_else(|| "none".into());
+        let (provider, prompt, folder) = (&new.provider, &new.prompt.text, &new.folder);
+        let (workspace, model, mode) = (&new.workspace, text(new.model), text(new.mode));
+        self.note(format!(
+            "start {provider} {model} {mode} in {workspace} {folder}: {prompt}"
+        ));
+        for attachment in &new.prompt.attachments {
+            if let AgentAttachment::Text(own) = attachment {
+                self.note(format!("with {}", own.text));
+            }
+        }
+        let started = self.started.clone();
+        Box::pin(poll_fn(move |cx| {
+            let waits = Started::Waits(cx.waker().clone());
+            match started.replace(Some(waits)) {
+                Some(Started::Done(result)) => Poll::Ready(result),
+                _ => Poll::Pending,
+            }
+        }))
+    }
+
     fn send(
         &self,
         agent: &str,
@@ -288,6 +392,53 @@ impl Daemon for Asked {
         })
     }
 
+    fn list_commands(&self, agent: &str) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>> {
+        self.asked_commands.borrow_mut().push(agent.into());
+        let answer = match &*self.commands.borrow() {
+            Ok(names) => Ok(names
+                .iter()
+                .map(|name| json!({ "name": name, "description": "", "argumentHint": "" }))
+                .map(from)
+                .collect()),
+            Err(why) => Err(Failure::TimedOut(why.clone())),
+        };
+        Box::pin(async { answer })
+    }
+
+    fn search_files(&self, folder: &str, text: &str) -> Answer<Vec<Found>> {
+        self.note(format!("search {folder} for {text}"));
+        self.answer(from(json!([
+            { "path": "docs/best.md", "kind": "file" },
+            { "path": "docs", "kind": "directory" },
+        ])))
+    }
+
+    fn follow_remote(
+        &self,
+        folder: &str,
+        hear: Hear<Option<String>>,
+        cx: &mut gpui::App,
+    ) -> Task<()> {
+        listen(&self.remotes, folder.into(), hear, cx)
+    }
+
+    fn follow_forge(
+        &self,
+        folder: &str,
+        hear: Hear<Option<String>>,
+        cx: &mut gpui::App,
+    ) -> Task<()> {
+        listen(&self.forges, folder.into(), hear, cx)
+    }
+
+    fn search_references(&self, folder: &str, text: &str) -> Answer<Vec<Reference>> {
+        self.note(format!("references in {folder} for {text:?}"));
+        self.answer(from(json!([{
+            "kind": "issue", "number": 7, "title": "Fix it", "body": null,
+            "url": "https://example.com/a/b/issues/7",
+        }])))
+    }
+
     fn read_file(&self, file: ReadFile) -> Answer<Read> {
         let path = file.path;
         self.note(format!("read {path}"));
@@ -323,22 +474,6 @@ impl Daemon for Asked {
         self.answer(())
     }
 
-    fn archive(&self, wish: ArchiveWish) -> Answer<paseo_screens::History> {
-        assert_eq!(wish.wanted, Wanted::Archived);
-        self.note(format!("archive {}", wish.agent));
-        self.answer(paseo_screens::History::Same)
-    }
-
-    fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<paseo_screens::History>> {
-        assert!(wishes.iter().all(|wish| wish.at_once));
-        let agents: Vec<_> = wishes.iter().map(|wish| &*wish.agent).collect();
-        self.note(format!("archive all {}", agents.join(" ")));
-        wishes
-            .iter()
-            .map(|_| self.answer(paseo_screens::History::Same))
-            .collect()
-    }
-
     fn archive_subagents(
         &self,
         agent: &str,
@@ -356,6 +491,40 @@ impl Daemon for Asked {
         self.answer(())
     }
 
+    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<paseo_screens::Page> {
+        self.note(format!("search {agent} from {cursor:?}: {query}"));
+        let hit = |seq| paseo_chat::find::Hit {
+            seq,
+            role: paseo_chat::find::Role::Assistant,
+            count: 1,
+        };
+        self.answer(paseo_screens::Page {
+            epoch: "epoch".into(),
+            hits: vec![hit(1), hit(9)],
+            next: None,
+        })
+    }
+
+    fn list_prompts(&self, agent: &str) -> Answer<paseo_screens::Prompts> {
+        self.note(format!("prompts of {agent}"));
+        let prompt = |seq| paseo_chat::outline::Prompt {
+            seq,
+            preview: format!("Prompt {seq}").into(),
+        };
+        self.answer(paseo_screens::Prompts {
+            epoch: "epoch".into(),
+            prompts: [prompt(1), prompt(9)].into(),
+        })
+    }
+
+    fn return_to_end(&self, agent: &str) {
+        self.note(format!("end of {agent}"));
+    }
+
+    fn jump(&self, agent: &str, to: paseo_client::chat::Place) {
+        self.note(format!("jump {agent} to {}", to.seq));
+    }
+
     fn rewind(
         &self,
         agent: &str,
@@ -364,6 +533,31 @@ impl Daemon for Asked {
     ) -> Answer<()> {
         self.note(format!("rewind {agent} to {message} with {mode:?}"));
         self.answer(())
+    }
+
+    fn fork_context(&self, agent: &str, boundary: Boundary) -> Answer<AgentAttachmentText> {
+        self.note(format!("fork {agent} at {boundary:?}"));
+        self.answer(from(json!({
+            "type": "text", "mimeType": "text/plain", "text": "We talked", "title": "Our talk",
+            "contextKind": "chat_history",
+        })))
+    }
+
+    fn archive(&self, wish: ArchiveWish) -> Answer<History> {
+        // Only what the directory has can come without it.
+        let was = if wish.was.is_some() { "" } else { " known" };
+        self.note(match wish.wanted {
+            Wanted::Archived => format!("archive{was} {}", wish.agent),
+            Wanted::Active => format!("bring back{was} {}", wish.agent),
+        });
+        self.archived()
+    }
+
+    fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<History>> {
+        assert!(wishes.iter().all(|wish| wish.at_once));
+        let agents: Vec<_> = wishes.iter().map(|wish| &*wish.agent).collect();
+        self.note(format!("archive all {}", agents.join(" ")));
+        wishes.iter().map(|_| self.archived()).collect()
     }
 
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
@@ -382,8 +576,12 @@ impl Daemon for Asked {
         })
     }
 
-    fn send_now(&self, agent: &str, message: &str, _: ActiveTurnBehavior) -> Answer<bool> {
-        self.note(format!("now {agent} {message}"));
+    fn send_now(&self, agent: &str, message: &str, behavior: ActiveTurnBehavior) -> Answer<bool> {
+        let how = match behavior {
+            ActiveTurnBehavior::Interrupt => "interrupt",
+            ActiveTurnBehavior::Steer => "now",
+        };
+        self.note(format!("{how} {agent} {message}"));
         self.answer(true)
     }
 
@@ -403,6 +601,21 @@ impl Daemon for Asked {
 
     fn retry_queue(&self, agent: &str) {
         self.note(format!("retry the queue of {agent}"));
+    }
+
+    fn new_profile_id(&self) -> String {
+        "new".into()
+    }
+
+    fn add_profile(&self, profile: AgentProfile) -> Answer<bool> {
+        self.note(format!("add profile {}", profile.id));
+        self.profile.replace(Some(profile));
+        self.answer(true)
+    }
+
+    fn remove_profile(&self, id: &str) -> Answer<bool> {
+        self.note(format!("remove profile {id}"));
+        self.answer(true)
     }
 }
 
@@ -469,6 +682,7 @@ impl App {
                 creates_folders: true,
             },
             switches_providers: true,
+            keeps_profiles: true,
             directory: directory(agents),
             ..Told::default()
         });
@@ -998,28 +1212,6 @@ fn several_terminals_close_together() {
     assert_eq!(wanted(&app), ["close all t v"]);
     assert!(!app.is_there(&terminal("t")));
     assert!(app.is_there(&terminal("u")));
-}
-
-#[test]
-fn an_agent_can_t_be_closed_yet() {
-    let mut app = App::open(WIDE);
-    app.tell(agents());
-    app.driver.click(&row("one"));
-    app.list("one", &["t", "u"]);
-    app.asked.take();
-    let own = Subject::Terminal("t".into());
-    for item in ["close-left", "close-others"] {
-        app.driver.right_click(&terminal("t"));
-        app.driver.click(&list::tab_menu_item(&own, item));
-        assert!(!app.is_there(&YES), "{item}");
-        app.driver.press("escape");
-    }
-    assert!(!app.is_there(&list::close_tab(&Subject::Agent("a".into()))));
-    app.driver.right_click(&agent_tab("b"));
-    let own = Subject::Agent("b".into());
-    app.driver.click(&list::tab_menu_item(&own, "close-right"));
-    app.driver.click(&YES);
-    assert_eq!(wanted(&app), ["close all t u"]);
 }
 
 #[test]

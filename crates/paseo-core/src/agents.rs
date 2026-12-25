@@ -25,6 +25,9 @@ mod tool_policy;
 mod tool_servers;
 mod visibility;
 
+use std::collections::BTreeMap;
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -251,6 +254,8 @@ pub struct Agent {
     pub labels: Map<String, Value>,
     pub metadata: Map<String, Value>,
     pub config: Config,
+    /// They stay with the agent, also when it moves to another provider.
+    pub variables: Variables,
     /// What the provider runs with: the user's usual options with the agent's own over them.
     pub options: Map<String, Value>,
     pub session: Session,
@@ -284,6 +289,34 @@ pub struct Agent {
     pub former: Vec<Former>,
 }
 
+/// Environment variables that somebody chose for the program of one agent. They can be secret, so `Debug` shows
+/// only their names.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Variables(BTreeMap<String, String>);
+
+impl Variables {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|(name, value)| (&**name, &**value))
+    }
+}
+
+impl FromIterator<(String, String)> for Variables {
+    fn from_iter<T: IntoIterator<Item = (String, String)>>(all: T) -> Self {
+        Self(all.into_iter().collect())
+    }
+}
+
+impl fmt::Debug for Variables {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_set().entries(self.0.keys()).finish()
+    }
+}
+
 /// The parts of a new agent that are decided before its provider starts.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Plan {
@@ -298,6 +331,7 @@ pub struct Plan {
     pub labels: Map<String, Value>,
     pub metadata: Map<String, Value>,
     pub config: Config,
+    pub variables: Variables,
     pub visibility: Visibility,
 }
 
@@ -336,6 +370,7 @@ impl Agent {
             metadata: plan.metadata,
             options: plan.config.provider_options.clone().unwrap_or_default(),
             config: plan.config,
+            variables: plan.variables,
             session,
             created_at: now.into(),
             updated_at: now.into(),

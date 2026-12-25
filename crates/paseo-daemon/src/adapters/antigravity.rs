@@ -494,6 +494,15 @@ impl Provider for Antigravity {
         self.launch.find()
     }
 
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async {
+            Ok(match self.installed() {
+                Some(launch) => setup::check_version(&launch).await.is_ok(),
+                None => false,
+            })
+        })
+    }
+
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(self.converse(opening))
     }

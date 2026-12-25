@@ -709,6 +709,10 @@ impl Provider for OpenCode {
         Box::pin(self.list(cwd))
     }
 
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async { Ok(program_text::is_there(&self.launch).await) })
+    }
+
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(self.converse(opening))
     }
@@ -801,8 +805,8 @@ impl Handle for Conversation {
         &'a self,
         request: &'a str,
         answer: &'a Answer,
-    ) -> BoxFuture<'a, Result<(), ProviderError>> {
-        Box::pin(self.talk.answer(request, answer))
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
+        Box::pin(async { self.talk.answer(request, answer).await.map(|()| None) })
     }
 
     fn change<'a>(&'a self, change: &'a Change) -> BoxFuture<'a, Result<Changed, ProviderError>> {

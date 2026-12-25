@@ -9,6 +9,7 @@ use gpui::{
 use crate::button::{Place, header_button, icon_button};
 use crate::control::{Control, Press, Ring, Tooltip};
 use crate::floating::Side;
+use crate::footer::{self, Footer, FooterAction, Rest};
 use crate::grab::moves_window;
 use crate::icon::Icon;
 use crate::layout::{Layout, Sizing, ToggleOwner};
@@ -22,6 +23,8 @@ use crate::theme::{Theme, icon, radius};
 pub struct Menus {
     /// The help, in the footer of a wide sidebar.
     pub help: Option<AnyView>,
+    /// What finds no room in that footer.
+    pub rest: Option<Rest>,
     /// The rest of the footer, in the bar over a phone's list.
     pub more: Option<AnyView>,
 }
@@ -295,80 +298,60 @@ fn usage(sizing: Sizing, theme: &Theme) -> Div {
     div().overflow_hidden().child(row)
 }
 
-/// The buttons of the footer, in their order.
-const FOOTER: [(Name, &str, Icon, Option<&str>); 7] = [
-    (
-        names::SIDEBAR_ADD_PROJECT,
-        "Add project",
-        Icon::FolderPlus,
-        Some("O"),
-    ),
-    (names::SIDEBAR_USAGE_ICON, "Usage", Icon::CircleGauge, None),
-    (names::SIDEBAR_HOSTS, "Hosts", Icon::Server, None),
-    (
-        names::SIDEBAR_SCHEDULES,
-        "Schedules",
-        Icon::CalendarClock,
-        None,
-    ),
-    (names::SIDEBAR_ARCHIVED, "Archived", Icon::Archive, None),
-    (
-        names::SIDEBAR_HELP,
-        "Help and support",
-        Icon::CircleQuestionMark,
-        None,
-    ),
-    (
-        names::SIDEBAR_SETTINGS,
-        "Settings",
-        Icon::Settings,
-        Some(","),
-    ),
-];
-
-/// The usage has a button there only if it has no row above.
-///
-/// They need 184 points, or 212 with that button, and the sidebar is at least 200 wide. If they don't
-/// fit, also with a finger's larger ones or with those of plugins, Paseo puts some in a menu.
 fn footer(layout: &Layout, menus: &Menus, has_usage: bool, settings: Press, theme: &Theme) -> Div {
     let sizing = layout.sizing;
+    let Footer { shown, rest } = layout.footer(has_usage);
     let mut settings = Some(settings);
-    let shown = FOOTER
-        .into_iter()
-        .filter(|(name, ..)| !has_usage || *name != names::SIDEBAR_USAGE_ICON);
-    let mut buttons = shown.map(|(name, label, icon, key)| {
-        if let Some(help) = menus.help.as_ref().filter(|_| name == names::SIDEBAR_HELP) {
+    let muted = theme.colors.foreground_muted;
+    let icon_button = |(name, label), icon, tooltip| {
+        let button = icon_button((name, label), icon, muted, Place::Footer, sizing, theme);
+        button.tooltip(tooltip)
+    };
+    let mut button = |action: FooterAction| {
+        if let Some(help) = menus.help.as_ref().filter(|_| action == FooterAction::Help) {
             return help.clone().into_any_element();
         }
-        let color = theme.colors.foreground_muted;
+        let label = action.label();
         let tooltip = Tooltip {
-            shortcut: key.map(Shortcut::same),
+            shortcut: action.shortcut(),
             ..Tooltip::new(label, Side::Top)
         };
-        let press: Option<Press> = if name == names::SIDEBAR_ADD_PROJECT {
-            Some(Box::new(|_, window, cx| {
+        let press: Option<Press> = match action {
+            FooterAction::AddProject => Some(Box::new(|_, window, cx| {
                 window.dispatch_action(Box::new(AddProject), cx);
-            }))
-        } else if name == names::SIDEBAR_SETTINGS {
-            settings.take()
-        } else {
-            None
+            })),
+            FooterAction::Settings => settings.take(),
+            _ => None,
         };
-        let button = icon_button((name, label), icon, color, Place::Footer, sizing, theme);
-        let button = button.tooltip(tooltip);
+        let button = icon_button((action.name(), label), action.icon(), tooltip);
         match press {
             Some(press) => button.on_click(press).into_any_element(),
             None => button.into_any_element(),
         }
+    };
+    let mut more = (!rest.is_empty()).then(|| match &menus.rest {
+        Some(rest) => rest.button.clone().into_any_element(),
+        None => {
+            let named = (names::SIDEBAR_FOOTER_OVERFLOW, footer::MORE);
+            let tooltip = Tooltip::new(footer::MORE, Side::Top);
+            icon_button(named, Icon::ChevronUp, tooltip).into_any_element()
+        }
     });
-    let line = div()
+    let (end, start): (Vec<_>, Vec<_>) = shown.into_iter().partition(|own| own.is_at_end());
+    let mut line = div()
         .flex()
         .items_center()
-        .px_2()
+        .px(px(footer::PADDING))
         .py(px(6.))
-        .children(buttons.by_ref().take(if has_usage { 4 } else { 5 }))
-        .child(div().flex_1())
-        .children(buttons);
+        .children(start.into_iter().map(&mut button).collect::<Vec<_>>())
+        .child(div().flex_1());
+    for action in end {
+        if action == FooterAction::Settings {
+            line = line.children(more.take());
+        }
+        line = line.child(button(action));
+    }
+    let line = line.children(more);
     div().child(
         div()
             .named(names::SIDEBAR_FOOTER)

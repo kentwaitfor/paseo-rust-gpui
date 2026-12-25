@@ -14,13 +14,13 @@ use gpui::{
 use super::header::{Heading, close_button, heading};
 use super::{Gone, Leave, Panel, Stops, panel};
 use crate::control::{Control, Press};
+use crate::curve::{ease, ease_out};
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
 use crate::overlay::Overlay;
 use crate::pointer::sizing;
 use crate::popup::{focus_beside, is_compact};
 use crate::shell::{AddProject, FocusNext, FocusPrevious, ToggleSidebar};
-use crate::slide::{ease, ease_out};
 use crate::theme::{ActiveTheme, radius};
 
 actions!(sheet, [CloseSheet]);

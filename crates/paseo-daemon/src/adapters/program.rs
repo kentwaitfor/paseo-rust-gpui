@@ -47,6 +47,10 @@ impl Launch {
     /// The same for one agent. What the program starts can find out where it belongs.
     pub fn for_agent(&self, opening: &Opening) -> Self {
         let mut launch = self.clone();
+        let chosen = opening.variables.iter();
+        let chosen = chosen.filter(|(name, _)| !FOREIGN.contains(name));
+        let chosen = chosen.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        launch.environment.extend(chosen);
         let mut tell = |name: &str, value: &str| {
             launch.environment.insert(name.into(), value.into());
         };
