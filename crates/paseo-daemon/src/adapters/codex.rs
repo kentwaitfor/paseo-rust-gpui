@@ -81,6 +81,11 @@ pub struct Codex {
 }
 
 impl Provider for Codex {
+    fn answered_in_vain(&self, request: &str) -> Result<(), ProviderError> {
+        let error = format!("No pending Codex app-server permission request with id '{request}'");
+        Err(ProviderError(error))
+    }
+
     fn reopens_in_turn(&self) -> bool {
         true
     }

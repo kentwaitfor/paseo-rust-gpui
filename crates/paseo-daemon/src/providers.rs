@@ -277,6 +277,18 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Takes an answer to a request that nobody waits for. The error is for whoever answered.
+    fn answered_in_vain(&self, request: &str) -> Result<(), ProviderError> {
+        let error = format!("No pending permission request with id '{request}'");
+        Err(ProviderError(error))
+    }
+
+    /// Whether tool calls without a result count as canceled once the conversation closes. This
+    /// holds also for those that somebody outside Paseo may still wait for.
+    fn gives_up_calls(&self) -> bool {
+        false
+    }
+
     /// The settings that a conversation would have. `None` if one has to be opened to know this.
     fn settings_before<'a>(
         &'a self,

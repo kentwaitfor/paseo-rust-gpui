@@ -236,6 +236,8 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
             .filter_map(|setting| serde_json::from_value(setting).ok())
             .collect(),
         mode: record.last_mode_id,
+        // Its provider says so again once it opens the conversation.
+        metadata_fixed: false,
         mode_left_out,
         modes: vec![],
         capabilities: Capabilities::CLOSED,

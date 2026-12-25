@@ -50,7 +50,7 @@ pub fn patch(options: &mut Map<String, Value>, new: &Map<String, Value>) {
 impl Agent {
     /// Takes over a change that the provider accepted.
     pub fn change(&mut self, change: &Change) {
-        if !self.session.metadata.is_empty() {
+        if !self.session.metadata.is_empty() && !self.session.metadata_fixed {
             change.note(&mut self.session.metadata);
         }
         match change {
@@ -106,6 +106,30 @@ mod tests {
         agent.change(&Change::Model(None));
         assert_eq!((agent.model(), &agent.config.model), (None, &None));
         assert_eq!(agent.session.metadata.get("model"), None);
+    }
+
+    #[test]
+    fn fixed_details_take_over_only_the_providers_name_for_the_conversation() {
+        let saved = |title: &str| map(json!({ "model": "a", "modeId": "ask", "title": title }));
+        let session = Session {
+            metadata: saved("Mine"),
+            metadata_fixed: true,
+            ..Session::default()
+        };
+        let mut agent = Agent::new(Plan::default(), session, "0");
+        agent.change(&Change::Model(Some("b".into())));
+        agent.changed_mode("code".into());
+        assert_eq!(agent.session.metadata, saved("Mine"));
+        assert_eq!(
+            (agent.model(), agent.config.mode.as_deref()),
+            (Some("b"), Some("code"))
+        );
+
+        agent.learned("title".into(), "Theirs".into());
+        agent.learned("updatedAt".into(), "1".into());
+        assert_eq!(agent.session.metadata, saved("Theirs"));
+        assert_eq!(agent.title_to_open(), Some("Mine"));
+        assert_eq!(agent.session.facts.len(), 2);
     }
 
     #[test]

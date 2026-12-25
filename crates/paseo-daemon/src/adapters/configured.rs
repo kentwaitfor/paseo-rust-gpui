@@ -218,6 +218,14 @@ impl Provider for Configured {
         self.provider.reopens_in_turn()
     }
 
+    fn answered_in_vain(&self, request: &str) -> Result<(), ProviderError> {
+        self.provider.answered_in_vain(request)
+    }
+
+    fn gives_up_calls(&self) -> bool {
+        self.provider.gives_up_calls()
+    }
+
     fn tells_of_opening(&self) -> bool {
         self.provider.tells_of_opening()
     }

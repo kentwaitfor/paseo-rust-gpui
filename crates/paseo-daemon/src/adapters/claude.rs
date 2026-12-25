@@ -89,6 +89,10 @@ pub struct Claude {
 }
 
 impl Provider for Claude {
+    fn gives_up_calls(&self) -> bool {
+        true
+    }
+
     fn about(&self) -> About {
         // These cloud services do not have the model that watches over the usual mode.
         let on = |name: &str| {

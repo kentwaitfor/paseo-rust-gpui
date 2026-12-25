@@ -18,7 +18,7 @@ use paseo_core::agents::{
     Agent, Answer, Change, Command, Outcome, Reason, Request, Session, Status, Visibility, notices,
     patch,
 };
-use paseo_core::timeline::{Difference, Grouping, History, Item, Metric};
+use paseo_core::timeline::{Difference, Grouping, History, Item, Metric, ToolStatus};
 use serde_json::{Map, Value};
 use tokio::sync::{Mutex, MutexGuard, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -300,11 +300,11 @@ impl Live {
                 .clone_from(&model);
             agent.config.model = model;
         }
-        let title = agent.session.metadata.get("title").and_then(Value::as_str);
+        let title = agent.title_to_open().map(str::to_owned);
         let opening = Opening {
             agent: agent.id,
             workspace: agent.workspace_id,
-            title: title.map(str::to_owned),
+            title,
             cwd: agent.cwd,
             config: agent.config,
             resume: Some(agent.session).filter(|session| !session.id.is_empty()),
@@ -690,9 +690,11 @@ impl Live {
         }
         let mut state = self.state.lock().await;
         state.flush();
+        let provider = self.catalogs.provider(&state.agent.provider);
+        state.give_up_calls(provider.as_deref());
         state.stop_subagents();
         state.forget_background();
-        state.agent.provider_missing = self.catalogs.provider(&state.agent.provider).is_none();
+        state.agent.provider_missing = provider.is_none();
         state.agent.close();
         self.changed.send_replace(());
         true
@@ -709,6 +711,10 @@ impl Live {
         {
             let mut state = self.state.lock().await;
             state.flush();
+            if self.handle().is_some() {
+                let provider = self.catalogs.provider(&state.agent.provider);
+                state.give_up_calls(provider.as_deref());
+            }
             state.stop_subagents();
             if state.agent.status() != Status::Closed {
                 state.agent.close();
@@ -1465,7 +1471,11 @@ impl Live {
                 return Err(AgentError::AlreadyAnswered);
             }
             let asked = state.agent.answered(request, &now());
-            let asked = asked.ok_or_else(|| AgentError::NoRequest(request.into()))?;
+            let Some(asked) = asked else {
+                let provider = self.catalogs.provider(&state.agent.provider);
+                let gone = || AgentError::NoRequest(request.into());
+                return Ok(provider.ok_or_else(gone)?.answered_in_vain(request)?);
+            };
             state.answering.insert(request.into(), asked);
         }
         // Clients hear about the answer with the provider's own event.
@@ -1576,7 +1586,7 @@ impl Live {
                 }
                 What::Fact { name, value } => {
                     let mut state = self.state.lock().await;
-                    state.agent.session.facts.insert(name, value);
+                    state.agent.learned(name, value);
                 }
                 What::Measured(metrics) => {
                     let mut state = self.state.lock().await;
@@ -2144,6 +2154,26 @@ impl State {
             tracing::error!(%error, "messages for an archived agent are still in the queue");
         }
         self.publish_queue();
+    }
+
+    /// Notes that no result of a tool call is expected any more, if the provider sees it like that.
+    fn give_up_calls(&mut self, provider: Option<&dyn Provider>) {
+        if !provider.is_some_and(Provider::gives_up_calls) {
+            return;
+        }
+        let Ok(history) = self.history() else { return };
+        let open = history.segment().iter().filter_map(|entry| {
+            let Item::ToolCall(call) = &entry.item else {
+                return None;
+            };
+            let mut call = call.clone();
+            let runs = call.status == ToolStatus::Running;
+            call.status = ToolStatus::Canceled;
+            runs.then(|| (Item::ToolCall(call), entry.turn_id.clone()))
+        });
+        for (call, turn) in open.collect::<Vec<_>>() {
+            self.record(call, turn.as_deref());
+        }
     }
 
     /// Tells clients where the provider keeps the conversation that it opened, if they get to know

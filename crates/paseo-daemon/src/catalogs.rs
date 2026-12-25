@@ -432,6 +432,8 @@ impl Catalogs {
         retry: bool,
     ) -> Vec<watch::Receiver<()>> {
         let mut waits = vec![];
+        // Clients also hear of a new folder.
+        state.place(folder);
         for id in ids {
             let Some(provider) = state.known.providers.get(id).cloned() else {
                 continue;
@@ -597,14 +599,6 @@ impl State {
     }
 
     fn place(&mut self, folder: &Folder) -> &mut Place {
-        if !self.places.contains_key(folder) {
-            let told = self.entries(folder);
-            let place = Place {
-                told,
-                ..Place::default()
-            };
-            self.places.insert(folder.clone(), place);
-        }
         self.places.entry(folder.clone()).or_default()
     }
 
@@ -843,6 +837,7 @@ mod tests {
         let (none, root) = (None, Some("/".to_owned()));
         let first = test.catalogs.now(&none);
         assert_eq!(first[0].offered, Offered::Loading);
+        assert_eq!(test.news(), vec![None], "clients hear that it is asked");
         assert_eq!(test.news.recv().await, Some(None));
         assert_eq!(model(&test.catalogs.now(&none)[0].offered), "1");
         assert_eq!(test.model(&root).await, "2");
