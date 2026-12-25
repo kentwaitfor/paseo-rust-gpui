@@ -68,9 +68,13 @@ export function refuseWithoutAddress(env: Readonly<Record<string, string | undef
   refuseRealOnes({ ...env, PASEO_LISTEN: String(listen) });
 }
 
-/** Without links, if it is there. */
+/** Without links, if it is there and the sandbox lets the tests look at it. */
 function resolved(file: string): string {
-  return existsSync(file) ? realpathSync(file) : path.resolve(file);
+  try {
+    return realpathSync(file);
+  } catch {
+    return path.resolve(file);
+  }
 }
 
 /** Folders that stand in for others, by the folder that they stand for. */
