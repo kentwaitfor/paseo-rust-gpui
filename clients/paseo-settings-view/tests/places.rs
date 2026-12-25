@@ -482,7 +482,7 @@ fn a_wide_window_leaves_from_any_page() {
     driver.click(&names::app_page(AppPage::Appearance));
     assert!(driver.find(&names::theme("dark")).is_some());
     driver.click(&names::BACK_TO_WORKSPACE);
-    assert!(app.has_left.get());
+    assert!(app.left.get().is_some());
 }
 
 fn type_text(driver: &mut Driver, field: &Name, text: &str) {
@@ -617,9 +617,9 @@ fn a_phone_goes_back_to_the_list_first() {
     assert!(driver.find(&names::LIST).is_none());
     driver.click(&names::BACK);
     assert!(driver.find(&names::LIST).is_some());
-    assert!(!app.has_left.get());
+    assert_eq!(app.left.get(), None);
     driver.click(&names::BACK);
-    assert!(app.has_left.get());
+    assert!(app.left.get().is_some());
 }
 
 #[test]

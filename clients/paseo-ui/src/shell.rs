@@ -129,6 +129,8 @@ pub struct Shell {
     screen: Option<Screen>,
     /// In place of the sidebar and the main area.
     front: Option<AnyView>,
+    /// A finger can pull the sidebar over it.
+    is_front_at_start: bool,
     workspaces: Option<AnyView>,
     explorer: Option<Explorer>,
     /// From the one behind all others to the one in front.
@@ -238,6 +240,7 @@ impl Shell {
             stage: Stage::Starting,
             screen: None,
             front: None,
+            is_front_at_start: false,
             workspaces: None,
             explorer: None,
             sheets: vec![],
@@ -340,15 +343,36 @@ impl Shell {
         }
     }
 
-    /// Fills the window, in place of the sidebar and the main area, until [`Self::leave_front`].
+    /// Fills the window, in place of the sidebar and the main area, until [`Self::leave_front`]. On
+    /// a phone the sidebar can still come over it, and goes away as it opens.
     /// It has to keep clear of what [`Self::room`] says.
     pub fn show_in_front(&mut self, view: AnyView, window: &mut Window, cx: &mut Context<Self>) {
         self.front = Some(view);
         overlay::cover(cx);
         // Whatever had it can't be seen any more.
         window.focus(&self.focus, cx);
+        self.is_front_at_start = false;
         self.swipes.clear();
+        self.uncover(cx);
         cx.notify();
+    }
+
+    /// Whether a finger can pull the sidebar over what is in front, as on the first page there.
+    pub fn set_front_at_start(&mut self, is_at_start: bool, cx: &mut Context<Self>) {
+        if self.is_front_at_start != is_at_start {
+            self.is_front_at_start = is_at_start;
+            cx.notify();
+        }
+    }
+
+    /// On a phone, slides the list of workspaces over what is in front. Before there is a list, what
+    /// is in front goes.
+    pub fn go_to_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stage == Stage::Started {
+            self.cover(Overlay::Sidebar, cx);
+        } else {
+            self.leave_front(window, cx);
+        }
     }
 
     /// Shows the sidebar and the main area again, as they were.
@@ -526,8 +550,9 @@ impl Shell {
         if layout.sidebar.region.placement == Placement::Over && (!from_edge || x <= swipe::EDGE) {
             swipes.push(Swipe::opening(Overlay::Sidebar));
         }
-        let can_explore =
-            self.explorer.is_some() && layout.explorer.region.placement == Placement::Over;
+        let can_explore = self.front.is_none()
+            && self.explorer.is_some()
+            && layout.explorer.region.placement == Placement::Over;
         if can_explore && (!from_edge || x >= viewport.width - swipe::EDGE) {
             swipes.push(Swipe::opening(Overlay::Explorer));
         }
@@ -1220,14 +1245,27 @@ impl Render for Shell {
             }
             Stage::Started => None,
         };
+        // A finger on a sheet moves that.
+        let can_swipe =
+            self.sheets.is_empty() && layout.sidebar.region.placement == Placement::Over;
+        let covering = layout.sidebar.region.placement != Placement::Docked
+            && self.slide.how_far(Overlay::Sidebar) > 0.;
         if let Some(front) = front {
+            let is_over = layout.compact && self.stage == Stage::Started;
+            let is_reached = self.is_front_at_start || self.intent.overlay == Overlay::Sidebar;
             return root
+                .when(is_over && can_swipe && is_reached, |root| {
+                    root.child(Self::follow_finger(cx))
+                })
                 .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
                 .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
                 .on_action(cx.listener(|_, _: &ToggleSettings, _, cx| {
                     cx.emit(Asked::ToggleSettings);
                 }))
                 .child(front)
+                .when(is_over && covering, |root| {
+                    root.child(self.covering_sidebar(&layout, buttons, cx))
+                })
                 .children(sheets)
                 .child(toasts)
                 .children(window_buttons)
@@ -1235,10 +1273,6 @@ impl Render for Shell {
                 .into_any_element();
         }
         let docked = layout.sidebar.region.placement == Placement::Docked;
-        // A finger on a sheet moves that.
-        let can_swipe =
-            self.sheets.is_empty() && layout.sidebar.region.placement == Placement::Over;
-        let covering = !docked && self.slide.how_far(Overlay::Sidebar) > 0.;
         let explorer = self.covering_explorer(&layout, buttons, cx);
         let corner_toggle = Self::keeps_toggle_at_corner(&layout, buttons)
             .then(|| self.corner_toggle(&layout, cx))
