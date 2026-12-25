@@ -148,16 +148,16 @@ impl Directory {
         }
     }
 
-    /// Gives a project a name of its own, or takes that away. `false` if there is no such project.
-    pub async fn rename_project(
+    /// Changes what the user chose for a project. `false` if there is no such project.
+    pub async fn change_project(
         &self,
         id: &str,
-        name: Option<String>,
         at: &str,
+        change: impl FnOnce(&mut Project),
     ) -> io::Result<bool> {
         let mut known = self.known.lock().await;
         let mut next = known.clone();
-        if !next.rename_project(id, name, at) {
+        if !next.change_project(id, at, change) {
             return Ok(false);
         }
         self.save(&mut known, next)?;

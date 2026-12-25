@@ -5,7 +5,9 @@ use std::path::Path;
 use std::sync::PoisonError;
 
 use indexmap::IndexMap;
-use paseo_core::workspaces::{Folder, Managed, Resident, Surroundings, Wishes, Workspaces};
+use paseo_core::workspaces::{
+    Folder, Managed, Resident, Surroundings, Wishes, Workspace, Workspaces,
+};
 
 use super::{Directory, Entry, OpenError, real_path};
 use crate::adapters::git;
@@ -139,18 +141,30 @@ impl Directory {
     /// Gives a workspace a title of its own, or takes that away. `false` if there is no such
     /// workspace.
     pub async fn rename(&self, id: &str, title: Option<String>, at: &str) -> io::Result<bool> {
+        let renamed = self.edit(id, at, |workspace| workspace.title = title);
+        Ok(renamed.await?.is_some())
+    }
+
+    /// Changes what users chose for a workspace. Returns what came out, or `None` if there is no
+    /// such workspace.
+    pub async fn edit<T>(
+        &self,
+        id: &str,
+        at: &str,
+        change: impl FnOnce(&mut Workspace) -> T,
+    ) -> io::Result<Option<T>> {
         let mut known = self.known.lock().await;
         let mut next = known.clone();
         let mut workspaces = next.workspaces.iter_mut();
         let Some(workspace) = workspaces.find(|one| one.workspace_id == id) else {
-            return Ok(false);
+            return Ok(None);
         };
-        workspace.title = title;
+        let result = change(workspace);
         workspace.updated_at = at.into();
         self.save(&mut known, next)?;
         drop(known);
         self.publish(Update::Workspace(id.into()));
-        Ok(true)
+        Ok(Some(result))
     }
 
     /// Gives a workspace a better title than the start of its first message, which is `first`. Does

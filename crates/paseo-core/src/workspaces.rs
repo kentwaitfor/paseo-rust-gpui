@@ -2,6 +2,7 @@
 //!
 //! Times are text such as `2026-12-24T04:12:40.123Z`, as Paseo saves them, so they sort as text.
 
+pub mod labels;
 pub mod naming;
 mod older;
 mod remote;
@@ -110,6 +111,8 @@ pub struct Workspace {
     pub pinned_at: Option<String>,
     #[serde(default)]
     pub metadata: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
     /// Hidden from lists unless a client asks for it.
     #[serde(default)]
     pub background: bool,
@@ -299,13 +302,18 @@ impl Workspaces {
         true
     }
 
-    /// Gives a project a name of its own, or takes that away. `false` if there is no such project.
-    pub fn rename_project(&mut self, id: &str, name: Option<String>, now: &str) -> bool {
+    /// Changes what the user chose for a project. `false` if there is no such project.
+    pub fn change_project(
+        &mut self,
+        id: &str,
+        now: &str,
+        change: impl FnOnce(&mut Project),
+    ) -> bool {
         let mut projects = self.projects.iter_mut();
         let Some(project) = projects.find(|project| project.project_id == id) else {
             return false;
         };
-        project.custom_name = name;
+        change(project);
         project.updated_at = now.into();
         true
     }
@@ -477,6 +485,7 @@ impl Workspaces {
             auto_archived_change_request_url: None,
             pinned_at: None,
             metadata: wishes.metadata,
+            labels: vec![],
             background: wishes.background == Some(true),
             extra: Map::new(),
         };

@@ -10,19 +10,20 @@ use paseo_ui::names::{self, Name, Named, STARTUP_SPLASH};
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::{Screen, Shell, covered_end_of_list};
 use paseo_ui::theme::{ActiveTheme, Preference, Scheme, ThemeName, prefer};
+use paseo_ui::window_buttons::WindowButtons;
 
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
 const DESKTOP: Size<Pixels> = size(px(1200.), px(800.));
 
 /// As in a browser, where the original was measured.
 fn started(size: Size<Pixels>) -> Driver {
-    started_in(size, false)
+    started_in(size, WindowButtons::Outside)
 }
 
-fn started_in(size: Size<Pixels>, has_window_buttons: bool) -> Driver {
+fn started_in(size: Size<Pixels>, buttons: WindowButtons) -> Driver {
     Driver::open(size, Preference::Auto, move |window, cx| {
         let mut shell = Shell::new(window, cx);
-        shell.leave_room_for_window_buttons(has_window_buttons, cx);
+        shell.set_window_buttons(buttons, cx);
         shell.start(cx);
         shell
     })
@@ -131,7 +132,7 @@ fn a_button_and_a_key_close_and_open_the_sidebar() {
 /// These places are computed from the original's source, because its web app can't show them.
 #[test]
 fn everything_keeps_clear_of_the_window_buttons_of_macos() {
-    let mut driver = started_in(DESKTOP, true);
+    let mut driver = started_in(DESKTOP, WindowButtons::System);
     let button = [(names::MENU_BUTTON, [82., 5.5, 26., 26.])];
     assert_places(&mut driver, &button);
     driver.click(&names::MENU_BUTTON);
@@ -264,7 +265,7 @@ fn a_tooltip_names_a_button_after_the_mouse_rested_on_it() {
 
 #[test]
 fn a_press_takes_the_tooltip_away() {
-    let mut driver = started_in(DESKTOP, true);
+    let mut driver = started_in(DESKTOP, WindowButtons::System);
     let tooltip = Name::of(names::MENU_BUTTON.as_str(), "tooltip");
     driver.hover(&names::MENU_BUTTON);
     // This one comes at once, and at the right.
@@ -426,7 +427,7 @@ fn a_touch_screen_needs_no_button_to_close_the_sidebar() {
     };
     let mut driver = Driver::open_on(device, PHONE, Preference::Auto, |window, cx| {
         let mut shell = Shell::new(window, cx);
-        shell.leave_room_for_window_buttons(false, cx);
+        shell.set_window_buttons(WindowButtons::Outside, cx);
         shell.start(cx);
         shell
     });
@@ -457,7 +458,7 @@ const LIST: Name = Name::new("list");
 fn filled(size: Size<Pixels>) -> Driver {
     Driver::open(size, Preference::Auto, |window, cx| {
         let mut shell = Shell::new(window, cx);
-        shell.leave_room_for_window_buttons(false, cx);
+        shell.set_window_buttons(WindowButtons::Outside, cx);
         let screen = Screen {
             header: Some(cx.new(|_| Filling(TITLE)).into()),
             body: cx.new(|_| Filling(BODY)).into(),
@@ -521,4 +522,29 @@ fn the_next_start_has_the_sidebar_as_it_was() {
     });
     let mut third = start();
     assert_eq!(third.find(&names::SIDEBAR), None);
+}
+
+#[test]
+fn on_linux_the_app_draws_the_buttons_of_the_window() {
+    let mut driver = started_in(DESKTOP, WindowButtons::Drawn);
+    assert_places(
+        &mut driver,
+        &[
+            (names::WINDOW_BUTTONS, [1092., 0., 108., 35.]),
+            (names::WINDOW_MINIMIZE, [1092., 0., 36., 35.]),
+            (names::WINDOW_MAXIMIZE, [1128., 0., 36., 35.]),
+            (names::WINDOW_CLOSE, [1164., 0., 36., 35.]),
+        ],
+    );
+    let heard = driver.heard(&names::WINDOW_CLOSE).unwrap();
+    assert_eq!(heard.label.as_deref(), Some("Close window"));
+
+    // On a narrow window the sidebar starts below them.
+    let mut narrow = started_in(PHONE, WindowButtons::Drawn);
+    narrow.click(&names::MENU_BUTTON);
+    narrow.wait(ARRIVED);
+    assert_places(
+        &mut narrow,
+        &[(names::SIDEBAR_TOP_CAPSULE, [246., 44., 128., 48.])],
+    );
 }

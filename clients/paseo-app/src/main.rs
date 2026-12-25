@@ -4,7 +4,9 @@ mod daemon;
 mod storage;
 
 use gpui::prelude::*;
-use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px, size};
+use gpui::{
+    App, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, point, px, size,
+};
 use paseo_ui::device::Device;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::{self, Shell};
@@ -25,18 +27,19 @@ fn main() {
     let _guard = runtime.enter();
 
     application().run(|cx| {
+        let storage = storage::storage();
         let device = Device {
             keyboard: keyboard(),
             pointer: pointer(),
-            storage: storage::storage(),
+            storage: storage.clone(),
         };
         shell::init(Preference::default(), device, cx);
         let options = window_options(cx);
-        cx.open_window(options, |window, cx| {
+        cx.open_window(options, move |window, cx| {
             #[cfg(target_os = "ios")]
             status_bar(window);
             let shell = cx.new(|cx| Shell::new(window, cx));
-            daemon::connect(shell.downgrade(), cx);
+            daemon::connect(&shell, &*storage, window, cx);
             shell
         })
         .detach_and_log_err(cx);
@@ -116,6 +119,8 @@ fn window_options(cx: &App) -> WindowOptions {
             traffic_light_position: Some(point(px(16.), px(14.))),
         }),
         app_id: Some("paseo".into()),
+        // On Linux, where the app draws its own buttons.
+        window_decorations: Some(WindowDecorations::Client),
         ..Default::default()
     }
 }

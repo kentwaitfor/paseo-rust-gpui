@@ -19,11 +19,14 @@ export interface Usage {
 export interface Meter {
   /** The program to start in place of the given one, so that it can be measured. */
   readonly program: DaemonProgram;
-  usage(root: number): Promise<Usage>;
+  /** What the daemon with this process ID uses. It is null before the start, when there is nothing to count. */
+  usage(root: number | null): Promise<Usage>;
   /** Starts watching for the highest memory. The result ends it, or is null where it can't be measured. */
   watchPeak(): () => number | null;
   /** The names of all processes that still run, or null where the ones without a parent can't be found. */
   running(): string[] | null;
+  /** How many processes the system ended because the machine had no memory left, or null where that can't be told. */
+  outOfMemory(): number | null;
   /** Ends whatever still runs, where that can be found. */
   endAll(): Promise<void>;
   close(): Promise<void>;
@@ -43,7 +46,8 @@ class ProcessListMeter implements Meter {
     this.program = program;
   }
 
-  async usage(root: number): Promise<Usage> {
+  async usage(root: number | null): Promise<Usage> {
+    if (root === null) return { memoryMb: 0, cpuMs: 0, processes: 0 };
     const { stdout } = await promisify(execFile)("ps", ["-axo", "pid=,ppid=,rss=,time="]);
     const rows = stdout
       .trim()
@@ -67,6 +71,10 @@ class ProcessListMeter implements Meter {
   }
 
   running(): null {
+    return null;
+  }
+
+  outOfMemory(): null {
     return null;
   }
 
@@ -133,6 +141,10 @@ class GroupMeter implements Meter {
       const words = unlessGone(() => readFileSync(`/proc/${pid}/cmdline`, "utf8"));
       return words === null ? [] : [words.replaceAll("\0", " ").trim()];
     });
+  }
+
+  outOfMemory(): number {
+    return field(this.#read("memory.events"), "oom_kill");
   }
 
   async endAll(): Promise<void> {

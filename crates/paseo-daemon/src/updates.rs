@@ -8,6 +8,7 @@ use paseo_protocol::CreationSnapshot;
 use tokio::sync::mpsc;
 
 use crate::catalogs::Offer;
+use crate::workspaces::LabelNews;
 
 mod agents;
 mod conversations;
@@ -40,6 +41,8 @@ pub enum Update {
         project: String,
         workspaces: Vec<String>,
     },
+    /// A label is new, not as before, or gone.
+    Label(Box<LabelNews>),
     /// The messages that wait for the agent are not as before.
     Queue {
         agent: String,

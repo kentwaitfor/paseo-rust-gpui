@@ -7,6 +7,7 @@ pub mod agents;
 pub mod copies;
 pub mod files;
 pub mod git;
+pub mod icons;
 pub mod names;
 pub mod pictures;
 pub mod search;
