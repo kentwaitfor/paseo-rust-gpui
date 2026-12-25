@@ -22,6 +22,9 @@ use crate::names;
 /// The parts are not wider than this.
 const READABLE: gpui::Pixels = px(820.);
 
+/// Within the border of the table.
+const INNER: gpui::Pixels = px(7.);
+
 pub struct Preview {
     text: String,
     scroll: ScrollHandle,
@@ -223,6 +226,9 @@ fn table(entries: &[FrontMatter], family: &SharedString, cx: &App) -> impl IntoE
             .w(gpui::relative(0.3))
             .max_w(px(180.))
             .bg(colors.surface2)
+            // It would cover the corners, which don't cut off anything in GPUI.
+            .when(at == 0, |key| key.rounded_tl(INNER))
+            .when(at + 1 == entries.len(), |key| key.rounded_bl(INNER))
             .text_color(colors.foreground_muted)
             .font_family(family.clone())
             .child(entry.key.clone());
