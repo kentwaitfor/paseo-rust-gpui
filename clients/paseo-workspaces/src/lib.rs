@@ -5,6 +5,7 @@
 //! chose for it.
 
 mod activity;
+pub mod adding;
 mod arrangement;
 mod change;
 mod collation;
