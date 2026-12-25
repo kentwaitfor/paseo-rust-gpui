@@ -1,15 +1,22 @@
-//! What floats above the message box of an agent: the way back to the agent that started it, and the
-//! subagents that it started itself.
+//! What floats above the message box of an agent: what it runs in the background, the way back to
+//! the agent that started it, and the tasks and the subagents that it has itself.
 //!
-//! The original has more there, such as the tasks of the agent and what runs in the background.
+//! The original has more there, such as heartbeats.
 
+mod background;
 mod rows;
+mod tasks;
+
+use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Div, Entity, EventEmitter, Pixels, ScrollHandle, SharedString,
-    Subscription, Window, div, linear_color_stop, linear_gradient, px, size,
+    Stateful, Subscription, Window, div, linear_color_stop, linear_gradient, px, size,
 };
+use jiff::Zoned;
+use paseo_client::background_work::Wish;
+use paseo_client::chat::Task;
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
@@ -24,16 +31,25 @@ use paseo_workspaces::{Elsewhere, State};
 use crate::sizes::Sizes;
 use crate::{mark, names};
 
+pub use background::Background;
+
 /// As the chat and the message box.
 const WIDEST: Pixels = px(820.);
 const BESIDE: Pixels = px(16.);
 const SHADE: Pixels = px(24.);
 
+/// Tells the time where the user is.
+type Clock = Rc<dyn Fn(&App) -> Zoned>;
+
 /// What there is to see.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Track {
+    /// `None` if nothing runs there.
+    pub background: Option<Background>,
     /// The agent that started this one.
     pub starter: Option<Starter>,
+    /// What it has set itself to do.
+    pub tasks: Vec<Task>,
     pub rows: Vec<TrackRow>,
     /// Whether the daemon can let a subagent stand for itself.
     pub detaches: bool,
@@ -61,6 +77,7 @@ pub struct TrackRow {
 /// What the user wants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrackEvent {
+    Background(Wish),
     OpenStarter,
     Open(Child),
     Detach(Child),
@@ -72,40 +89,46 @@ pub enum TrackEvent {
 
 pub struct TrackView {
     track: Track,
-    menu: Entity<Menu<TrackEvent>>,
+    clock: Clock,
+    background: Entity<Menu<TrackEvent>>,
+    tasks: Entity<Menu<TrackEvent>>,
+    subagents: Entity<Menu<TrackEvent>>,
     scroll: ScrollHandle,
-    _menu: [Subscription; 2],
+    _menus: [[Subscription; 2]; 3],
 }
 
 impl EventEmitter<TrackEvent> for TrackView {}
 
 impl TrackView {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let menu = cx.new(|cx| {
-            Menu::new(names::SUBAGENTS_PANEL, Opens::Above, cx)
-                .distance(px(12.))
-                .least_width(px(280.))
-                .most(size(px(620.), px(440.)))
-                .sheet_on_phones(Some("Subagents".into()))
-        });
+    pub fn new(clock: impl Fn(&App) -> Zoned + 'static, cx: &mut Context<Self>) -> Self {
+        let background = panel(names::BACKGROUND_PANEL, background::TITLE, cx);
+        let tasks = panel(names::TASKS_PANEL, "Tasks", cx);
+        let subagents = panel(names::SUBAGENTS_PANEL, "Subagents", cx);
         Self {
-            _menu: [
-                cx.subscribe(&menu, |_, _, event: &MenuEvent<TrackEvent>, cx| {
-                    if let MenuEvent::Chosen(what) = event {
-                        cx.emit(what.clone());
-                    }
-                }),
-                cx.observe(&menu, |_, _, cx| cx.notify()),
-            ],
+            _menus: [&background, &tasks, &subagents].map(|menu| {
+                [
+                    cx.subscribe(menu, |_, _, event: &MenuEvent<TrackEvent>, cx| {
+                        if let MenuEvent::Chosen(what) = event {
+                            cx.emit(what.clone());
+                        }
+                    }),
+                    cx.observe(menu, |_, _, cx| cx.notify()),
+                ]
+            }),
             track: Track::default(),
-            menu,
+            clock: Rc::new(clock),
+            background,
+            tasks,
+            subagents,
             scroll: ScrollHandle::new(),
         }
     }
 
-    /// Closes the list of subagents.
+    /// Closes the list that is open.
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu.update(cx, |menu, cx| menu.close(window, cx));
+        for menu in [&self.background, &self.tasks, &self.subagents] {
+            menu.update(cx, |menu, cx| menu.close(window, cx));
+        }
     }
 
     pub fn show(&mut self, track: Track, window: &mut Window, cx: &mut Context<Self>) {
@@ -113,14 +136,23 @@ impl TrackView {
             return;
         }
         self.track = track;
-        let entries = rows::entries(&self.track, cx);
-        let is_empty = self.track.rows.is_empty();
-        self.menu.update(cx, |menu, cx| {
-            menu.show(entries, cx);
-            if is_empty {
-                menu.close(window, cx);
-            }
-        });
+        let background = self.track.background.as_ref();
+        let background = background.map_or(vec![], |own| background::entries(own, &self.clock, cx));
+        let tasks = tasks::entries(&self.track.tasks);
+        let subagents = rows::entries(&self.track, cx);
+        for (menu, entries) in [
+            (&self.background, background),
+            (&self.tasks, tasks),
+            (&self.subagents, subagents),
+        ] {
+            menu.update(cx, |menu, cx| {
+                let is_empty = entries.is_empty();
+                menu.show(entries, cx);
+                if is_empty {
+                    menu.close(window, cx);
+                }
+            });
+        }
         cx.notify();
     }
 
@@ -171,7 +203,6 @@ impl TrackView {
         let rows: Vec<_> = self.track.rows.iter().map(|row| row.row.clone()).collect();
         let parts = summary(&rows);
         let says: Vec<_> = parts.iter().map(|part| &*part.text).collect();
-        let is_open = self.menu.read(cx).is_open();
         let draw = |(at, part): (usize, &Part)| {
             div()
                 .named(names::subagents_part(at))
@@ -181,22 +212,47 @@ impl TrackView {
                 .children(part.state.map(|state| mark::plain(state, theme)))
                 .child(tight(part.text.clone()))
         };
-        let button = pill((names::SUBAGENTS, says.join(", ")), is_open, window, cx)
-            .aria_expanded(is_open)
-            .gap_4()
-            .children(parts.iter().enumerate().map(draw));
-        let menu = self.menu.clone();
-        let button = Control::new(names::SUBAGENTS, button, Ring::Around(pill::RADIUS)).on_click(
-            Box::new(move |_, window, cx| menu.update(cx, |menu, cx| menu.toggle(window, cx))),
-        );
-        // The menu is beside the button, so that a press in it is none on the button.
-        Some(
-            div()
-                .relative()
-                .flex_none()
-                .child(button)
-                .child(self.menu.clone()),
-        )
+        let label = says.join(", ");
+        let parts = parts.iter().enumerate().map(draw).collect();
+        Some(opener(
+            (names::SUBAGENTS, label),
+            parts,
+            &self.subagents,
+            window,
+            cx,
+        ))
+    }
+
+    fn draw_tasks(&self, window: &Window, cx: &Context<Self>) -> Option<Div> {
+        let label = tasks::summary(&self.track.tasks)?;
+        let part = div().named(names::TASKS_PART).child(tight(label.clone()));
+        Some(opener(
+            (names::TASKS, label),
+            vec![part],
+            &self.tasks,
+            window,
+            cx,
+        ))
+    }
+
+    fn draw_background(&self, window: &Window, cx: &Context<Self>) -> Option<Div> {
+        let background = self.track.background.as_ref()?;
+        let label = background.summary();
+        let mark = background.state.map(|state| mark::plain(state, cx.theme()));
+        let part = div()
+            .named(names::BACKGROUND_PART)
+            .flex()
+            .items_center()
+            .gap_2()
+            .children(mark)
+            .child(tight(label.clone()));
+        Some(opener(
+            (names::BACKGROUND, label),
+            vec![part],
+            &self.background,
+            window,
+            cx,
+        ))
     }
 
     /// It shows that there is more on this side.
@@ -228,10 +284,13 @@ impl TrackView {
 impl Render for TrackView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_touch = Sizes::new(window, cx).is_touch();
+        let background = self.draw_background(window, cx);
         let starter = self.track.starter.as_ref();
         let starter = starter.map(|starter| self.draw_starter(starter, window, cx));
         let subagents = self.draw_subagents(window, cx);
-        if starter.is_none() && subagents.is_none() {
+        let tasks = self.draw_tasks(window, cx);
+        let is_empty = self.track.background.is_none() && starter.is_none();
+        if is_empty && tasks.is_none() && subagents.is_none() {
             return div().into_any_element();
         }
         // It is only as wide as what is in it, so that the chat can be reached beside it.
@@ -243,7 +302,9 @@ impl Render for TrackView {
             .flex()
             .items_center()
             .gap_1()
+            .children(background)
             .children(starter)
+            .children(tasks)
             .children(subagents);
         div()
             .absolute()
@@ -266,6 +327,42 @@ impl Render for TrackView {
             )
             .into_any_element()
     }
+}
+
+/// A list that opens from its button, or as a sheet on a phone.
+fn panel(name: Name, title: &'static str, cx: &mut App) -> Entity<Menu<TrackEvent>> {
+    cx.new(|cx| {
+        Menu::new(name, Opens::Above, cx)
+            .distance(px(12.))
+            .least_width(px(280.))
+            .most(size(px(620.), px(440.)))
+            .sheet_on_phones(Some(title.into()))
+    })
+}
+
+/// The button of such a list, with the list.
+fn opener(
+    (name, label): (Name, String),
+    parts: Vec<Stateful<Div>>,
+    menu: &Entity<Menu<TrackEvent>>,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let is_open = menu.read(cx).is_open();
+    let button = pill((name.clone(), label), is_open, window, cx)
+        .aria_expanded(is_open)
+        .gap_4()
+        .children(parts);
+    let opened = menu.clone();
+    let button = Control::new(name, button, Ring::Around(pill::RADIUS)).on_click(Box::new(
+        move |_, window, cx| opened.update(cx, |menu, cx| menu.toggle(window, cx)),
+    ));
+    // The menu is beside the button, so that a press in it is none on the button.
+    div()
+        .relative()
+        .flex_none()
+        .child(button)
+        .child(menu.clone())
 }
 
 /// What a row is called until it has a name.

@@ -35,7 +35,7 @@ pub struct CheckoutStatus {
     pub error: Option<CheckoutError>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Git {
     pub root: String,
     /// The repository that a worktree belongs to.

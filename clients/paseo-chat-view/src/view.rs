@@ -7,19 +7,19 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, Context, Entity,
+    Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, Context, Div, Entity,
     EventEmitter, FocusHandle, Focusable, FollowMode, KeyDownEvent, ListAlignment, ListOffset,
     ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role,
-    ScrollEvent, SharedString, Subscription, Task, Window, canvas, container_query, div, list,
-    point, px,
+    ScrollEvent, SharedString, Stateful, Subscription, Task, Window, canvas, container_query, div,
+    list, point, px,
 };
 use jiff::Zoned;
 use paseo_attachments::Entry;
 use paseo_attachments_view::Album;
 use paseo_chat::find::Run;
 use paseo_chat::{
-    Approval, Around, Asks, Display, Item, LiveTurn, Older, Placed, Reach, Seen, Shown, Status,
-    show,
+    Approval, Around, Asks, Display, Footer, Item, LiveTurn, Older, Placed, Reach, Seen, Shown,
+    Status, show,
 };
 use paseo_client::chat::{Content, Place, Prompt as Written, Time};
 use paseo_client::chats::{Activity, Load, OpenChat};
@@ -41,9 +41,11 @@ use paseo_ui::toast::{self, Toast};
 
 use crate::approval::{Card, Move, Progress};
 use crate::attached::{self, Attached};
+use crate::call_sheet::CallSheets;
 use crate::edits::edits;
 use crate::find::Search;
 use crate::footer::{self, Clock};
+use crate::fork::{Fork, ForkWish, Forks, TurnEnd};
 use crate::known::Known;
 use crate::message::{self, Prompt};
 use crate::opened::{Fold, Opened};
@@ -81,6 +83,7 @@ pub struct Feed {
     pub rewinds: Rc<[AgentRewindMode]>,
     /// Whether there is an outline beside the chat. The daemon has to know all prompts for it.
     pub has_outline: bool,
+    pub forks: Forks,
 }
 
 /// What the user wants.
@@ -119,6 +122,8 @@ pub enum ChatEvent {
     ListPrompts(u64),
     /// The rows around this place are needed.
     Jump(Place),
+    /// Another agent goes on from here. Tell that it is over with [`ChatView::forked`].
+    Fork(ForkWish),
 }
 
 pub struct ChatView {
@@ -127,7 +132,9 @@ pub struct ChatView {
     pub(crate) search: Search,
     pub(crate) reveal: Option<Reveal>,
     pub(crate) outline: Outline,
+    pub(crate) fork: Fork,
     display: Display,
+    pub(crate) sheets: CallSheets,
     pub(crate) opened: Opened,
     /// Long prompts that show all of their text.
     long: HashSet<String>,
@@ -149,6 +156,8 @@ pub struct ChatView {
     to_end: ToEnd,
     /// How many returns to the end were over when the user wanted this one.
     returns: Option<u64>,
+    /// Whether the window was as narrow as a phone when it was last drawn.
+    is_compact: bool,
     /// How wide the rows were when they were last drawn.
     width: Pixels,
     /// What was beside them.
@@ -157,7 +166,7 @@ pub struct ChatView {
     progress: HashMap<String, Progress>,
     forms: HashMap<String, (Entity<QuestionForm>, [Subscription; 2])>,
     pub(crate) texts: Entity<Texts>,
-    album: Entity<Album>,
+    pub(crate) album: Entity<Album>,
     clock: Clock,
     steady: Box<dyn Fn(&App) -> Duration>,
     pub(crate) focus: FocusHandle,
@@ -240,7 +249,9 @@ impl ChatView {
             search: Search::new(),
             reveal: None,
             outline: Outline::new(cx),
+            fork: Fork::new(cx),
             display: Display::default(),
+            sheets: CallSheets::new(cx),
             opened: Opened::default(),
             long: HashSet::new(),
             shown: Shown::default(),
@@ -255,6 +266,7 @@ impl ChatView {
             kept_down: None,
             to_end: ToEnd::Hidden,
             returns: None,
+            is_compact: false,
             width: px(0.),
             sides: Sides::of(px(0.), false, false),
             progress: HashMap::new(),
@@ -833,13 +845,20 @@ impl ChatView {
     fn grant(&mut self, wish: Wish, cx: &mut Context<Self>) {
         match wish {
             Wish::Toggle(fold) => self.toggle(fold, cx),
+            Wish::Look { id, told } => {
+                self.sheets.press(id, *told);
+                cx.notify();
+            }
             Wish::OpenFile(path) => cx.emit(ChatEvent::OpenFile(path)),
         }
     }
 
     /// Opens or closes something. Its own line stays where it is.
     fn toggle(&mut self, fold: Fold, cx: &mut Context<Self>) {
-        self.list.pause_following_tail();
+        // Nothing in the chat gets higher then.
+        if !(self.is_compact && matches!(fold, Fold::Group(_))) {
+            self.list.pause_following_tail();
+        }
         let is_turn = matches!(fold, Fold::Turn(_));
         let rows = self.rows().iter();
         let at = rows
@@ -878,8 +897,7 @@ impl ChatView {
         };
         let content = self.draw_item(placed, growth, view, window, cx);
         let footer = placed.footer.as_ref();
-        let footer = footer
-            .map(|footer| footer::completed(footer, &(self.clock)(cx), cx).into_any_element());
+        let footer = footer.map(|footer| self.draw_footer(footer, view, cx).into_any_element());
         row::place(content, placed, footer, self.sides, cx)
     }
 
@@ -920,13 +938,7 @@ impl ChatView {
             };
             return prompt.draw(width, window, cx).into_any_element();
         }
-        let view = view.clone();
-        let work = Work {
-            opened: &self.opened,
-            known: &self.feed.known,
-            wish: Rc::new(move |wish, cx| view.update(cx, |view, cx| view.grant(wish, cx))),
-            texts: self.texts.clone(),
-        };
+        let work = self.work(view, row::is_compact(window));
         let row = match &placed.item {
             Item::Row(row) => row,
             Item::Group(group) => return work.group(group, window, cx),
@@ -955,6 +967,23 @@ impl ChatView {
             // Plugins draw their own rows.
             Content::Prompt(_) | Content::Plugin(_) => div().into_any_element(),
         }
+    }
+
+    /// Draws what the agent did.
+    pub(crate) fn work(&self, view: &Entity<Self>, is_compact: bool) -> Work<'_> {
+        let view = view.clone();
+        Work {
+            opened: &self.opened,
+            known: &self.feed.known,
+            wish: Rc::new(move |wish, cx| view.update(cx, |view, cx| view.grant(wish, cx))),
+            texts: self.texts.clone(),
+            is_compact,
+        }
+    }
+
+    fn draw_footer(&self, footer: &Footer, view: &Entity<Self>, cx: &App) -> Stateful<Div> {
+        let fork = self.fork_button(TurnEnd::Row(footer.id.clone()), view, cx);
+        footer::completed(footer, fork, &(self.clock)(cx), cx)
     }
 
     fn draw_start(&self, view: &Entity<Self>, cx: &App) -> AnyElement {
@@ -1042,13 +1071,14 @@ impl ChatView {
     ) -> AnyElement {
         let footer = if self.feed.activity.is_working {
             Some(footer::working(
+                self.fork_button(TurnEnd::Running, view, cx),
                 self.shown.running_since,
                 self.clock.clone(),
                 cx,
             ))
         } else {
             let footer = self.shown.footer.as_ref();
-            footer.map(|footer| footer::completed(footer, &(self.clock)(cx), cx))
+            footer.map(|footer| self.draw_footer(footer, view, cx))
         };
         let footer = footer.map(|footer| row::place_plain(footer.into_any_element(), self.sides));
         // The footer has some of the space below it already.
@@ -1276,8 +1306,11 @@ impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.make_forms(window, cx);
         self.arrange_texts(cx);
+        self.follow_fork(window, cx);
         let size = window.viewport_size();
         let is_compact = Viewport::new(size.width.into(), size.height.into()).is_compact();
+        self.is_compact = is_compact;
+        self.follow_sheets(is_compact, window, cx);
         let theme = cx.theme();
         let is_visible = self.older.is_visible();
         let waiting = (!is_visible).then(|| {
@@ -1315,6 +1348,7 @@ impl Render for ChatView {
             .child(chat)
             .children(is_visible.then(|| self.outline.rail.clone()))
             .children(self.draw_find_bar(window, cx))
+            .children(self.sheets.draw())
     }
 }
 

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Entity, Window, div};
-use paseo_chat_view::{ChatEvent, ChatView, Feed};
+use paseo_chat_view::{ChatEvent, ChatView, Feed, Forks};
 use paseo_client::chats::{Activity, OpenChat};
 use paseo_client::subagents::SubagentKey;
 use paseo_protocol::{
@@ -28,14 +28,14 @@ impl Screens {
         let open = self.tabs.values().flat_map(|tabs| tabs.open());
         open.filter_map(|open| match open {
             Subject::Subagent(key) => Some(key),
-            Subject::Agent(_) | Subject::Terminal(_) => None,
+            Subject::Agent(_) | Subject::Terminal(_) | Subject::Draft(_) => None,
         })
     }
 
     fn shown_subagent(&self) -> Option<SubagentKey> {
         match self.shown_tab()? {
             Subject::Subagent(key) => Some(key.clone()),
-            Subject::Agent(_) | Subject::Terminal(_) => None,
+            Subject::Agent(_) | Subject::Terminal(_) | Subject::Draft(_) => None,
         }
     }
 
@@ -90,7 +90,10 @@ impl Screens {
                 }
                 ChatEvent::ListPrompts(_) => {}
                 // It cannot go back, and always has its newest rows.
-                ChatEvent::LoadEnd | ChatEvent::Jump(_) | ChatEvent::Rewind { .. } => {}
+                ChatEvent::LoadEnd
+                | ChatEvent::Jump(_)
+                | ChatEvent::Rewind { .. }
+                | ChatEvent::Fork { .. } => {}
                 ChatEvent::Enlarge(picture) => screens.enlarge(picture.clone(), window, cx),
                 ChatEvent::OpenPage(url) => cx.open_url(url),
             },
@@ -119,6 +122,7 @@ impl Screens {
             approvals: Vec::new(),
             known: self.known(folder.or_else(starter)),
             has_outline: self.has_outline(),
+            forks: Forks::Nowhere,
             rewinds: Rc::default(),
         }
     }
