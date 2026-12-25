@@ -105,21 +105,18 @@ enum Heard {
 }
 
 impl Client {
-    /// Starts a client on the Tokio runtime around the call. It does nothing before
+    /// Starts a client on the Tokio runtime around the call, or on the page. It does nothing before
     /// [`Client::connect`] or [`Client::came_to_front`].
-    #[cfg(not(target_family = "wasm"))]
     pub fn start(address: Address, introduction: Introduction) -> Self {
         Self::start_with(Settings::new(address, introduction, new_id))
     }
 
-    #[cfg(not(target_family = "wasm"))]
     pub fn start_with(settings: Settings) -> Self {
         Self::spawn(settings, None)
     }
 
     /// Starts a client that first shows what is kept of its daemon, and keeps what is new. It takes
     /// no other daemon at that address.
-    #[cfg(not(target_family = "wasm"))]
     pub fn start_kept(mut settings: Settings, kept: Kept) -> Self {
         settings.server_id = Some(kept.host.to_string());
         Self::spawn(settings, Some(kept))
@@ -132,16 +129,9 @@ impl Client {
         client
     }
 
-    /// Starts a client on the page. It does nothing before [`Client::connect`] or
-    /// [`Client::came_to_front`].
     #[cfg(target_family = "wasm")]
-    pub fn start(address: Address, introduction: Introduction) -> Self {
-        Self::start_with(Settings::new(address, introduction, new_id))
-    }
-
-    #[cfg(target_family = "wasm")]
-    pub fn start_with(settings: Settings) -> Self {
-        let (client, driver) = Driver::new(settings, crate::browser::Browser, None);
+    fn spawn(settings: Settings, kept: Option<Kept>) -> Self {
+        let (client, driver) = Driver::new(settings, crate::browser::Browser, kept);
         wasm_bindgen_futures::spawn_local(driver.run());
         client
     }

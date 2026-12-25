@@ -1,0 +1,841 @@
+//! A chat that a person can read.
+
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::prelude::*;
+use gpui::{
+    Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, BoxShadow, Context, Entity,
+    EventEmitter, FocusHandle, Focusable, FollowMode, KeyDownEvent, ListAlignment, ListOffset,
+    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role,
+    ScrollEvent, Task, Window, canvas, container_query, div, list, point, px,
+};
+use jiff::Zoned;
+use paseo_chat::{Around, Display, Item, Older, Placed, Reach, Seen, Shown, Status, show};
+use paseo_client::chat::{Content, Place, Time};
+use paseo_client::chats::{Activity, Load, OpenChat};
+use paseo_client::directory::OpenTurn;
+use paseo_client::time::Moment;
+use paseo_ui::control::{Control, Ring};
+use paseo_ui::icon::Icon;
+use paseo_ui::layout::{Sizing, Viewport};
+use paseo_ui::loader::{SpinnerSize, spinner};
+use paseo_ui::names::Named;
+use paseo_ui::theme::{ActiveTheme, radius};
+
+use crate::edits::edits;
+use crate::footer::{self, Clock};
+use crate::message::{self, Prompt};
+use crate::scrollbar::{Bar, track};
+use crate::when::when;
+use crate::{names, row, text};
+
+/// So close to the end, the button that goes there is not needed.
+const NEAR_END: Pixels = px(64.);
+/// The space above the first row, where older ones are announced.
+const START_SLOT: Pixels = px(32.);
+const PADDING: Pixels = px(16.);
+/// How far beyond the view rows are measured.
+const OVERDRAW: Pixels = px(400.);
+const FADE: Duration = Duration::from_millis(200);
+const TO_END_SIZE: Pixels = px(48.);
+
+/// What the client knows about a chat.
+#[derive(Debug, Clone)]
+pub struct Feed {
+    pub open: Arc<OpenChat>,
+    /// Of the rows, see [`Activity::in_chat`].
+    pub activity: Activity,
+    pub waits_for_permission: bool,
+}
+
+/// What the user wants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatEvent {
+    /// The rows before the first one are needed.
+    LoadOlder,
+}
+
+pub struct ChatView {
+    feed: Feed,
+    display: Display,
+    opened: HashSet<String>,
+    kept: HashSet<String>,
+    /// Long prompts that show all of their text.
+    long: HashSet<String>,
+    shown: Shown,
+    window: paseo_chat::Window,
+    /// The first of the shown items that is in the list.
+    first: usize,
+    list: ListState,
+    older: Older,
+    asked: Asked,
+    _patience: Option<Task<()>>,
+    /// Somebody scrolled up since the last look.
+    scrolled_up: bool,
+    held: Option<Held>,
+    /// Rows came in above the first one, which has to stay where it is.
+    kept_down: Option<KeptDown>,
+    to_end: ToEnd,
+    /// How wide the rows were when they were last drawn.
+    width: Pixels,
+    clock: Clock,
+    steady: Box<dyn Fn(&App) -> Duration>,
+    focus: FocusHandle,
+}
+
+/// Older rows that the client was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    Nothing,
+    /// The client did not say that it loads them yet.
+    Just,
+    Loading,
+}
+
+/// Somebody holds the scrollbar.
+#[derive(Debug, Clone, Copy)]
+struct Held {
+    from: Pixels,
+    offset: Pixels,
+}
+
+/// An item of the list, and how far below the top of the view it starts.
+#[derive(Debug, Clone, Copy)]
+struct KeptDown {
+    item: usize,
+    by: Pixels,
+}
+
+/// The button that goes to the end of the chat.
+enum ToEnd {
+    Hidden,
+    Shown,
+    Leaving { _hide: Task<()> },
+}
+
+impl KeptDown {
+    /// What is at the top of the view then.
+    fn top(self, mut height: impl FnMut(usize) -> Pixels) -> ListOffset {
+        let Self { mut item, mut by } = self;
+        while by > px(0.) && item > 0 {
+            item -= 1;
+            by -= height(item);
+        }
+        ListOffset {
+            item_ix: item,
+            offset_in_item: (-by).max(px(0.)),
+        }
+    }
+}
+
+impl EventEmitter<ChatEvent> for ChatView {}
+
+impl Focusable for ChatView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl ChatView {
+    /// `clock` tells the time where the user is.
+    pub fn new(
+        feed: Feed,
+        clock: impl Fn(&App) -> Zoned + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let list = ListState::new(2, ListAlignment::Top, OVERDRAW).measure_all();
+        list.set_follow_mode(FollowMode::Tail);
+        let opened = cx.background_executor().now();
+        let rows = &feed.open.chat.rows;
+        let has_rows = !rows.settled.is_empty() || !rows.live.is_empty();
+        let mut view = Self {
+            older: Older::new(feed.open.is_synced || has_rows),
+            feed,
+            display: Display::default(),
+            opened: HashSet::new(),
+            kept: HashSet::new(),
+            long: HashSet::new(),
+            shown: Shown::default(),
+            window: paseo_chat::Window::default(),
+            first: 0,
+            list,
+            asked: Asked::Nothing,
+            _patience: None,
+            scrolled_up: false,
+            held: None,
+            kept_down: None,
+            to_end: ToEnd::Hidden,
+            width: px(0.),
+            clock: Rc::new(clock),
+            steady: Box::new(move |cx| cx.background_executor().now() - opened),
+            focus: cx.focus_handle(),
+        };
+        view.look_again();
+        view
+    }
+
+    /// Shows what is new.
+    pub fn show(&mut self, feed: Feed, cx: &mut Context<Self>) {
+        let had = self.reach().first;
+        self.feed = feed;
+        self.look_again();
+        let came = match (&self.feed.open.older, self.asked) {
+            (_, Asked::Nothing) => None,
+            (Load::Loading, _) => {
+                self.asked = Asked::Loading;
+                None
+            }
+            (Load::Failed(_), Asked::Loading) => Some(false),
+            (Load::Idle, Asked::Loading) => Some(true),
+            (_, Asked::Just) => (self.reach().first != had).then_some(true),
+        };
+        if let Some(came) = came {
+            self.asked = Asked::Nothing;
+            let asks = self.older.loaded(came, self.seen().as_ref(), self.now(cx));
+            self.follow_older(asks, cx);
+        }
+        cx.notify();
+    }
+
+    /// Goes to the end and stays there while more comes in.
+    pub fn go_to_end(&mut self, cx: &mut Context<Self>) {
+        self.list.set_follow_mode(FollowMode::Tail);
+        cx.notify();
+    }
+
+    fn rows(&self) -> &[Placed] {
+        &self.shown.placed[self.first..]
+    }
+
+    /// Decides anew what there is to see. What stays keeps its place on the screen.
+    fn look_again(&mut self) {
+        let activity = &self.feed.activity;
+        let turn = activity
+            .is_working
+            .then(|| activity.turn.clone().unwrap_or_default());
+        let shown = show(&self.feed.open.chat.rows, &self.around(turn.as_ref()));
+        let start = self.window.start(&shown.placed[..shown.settled]);
+        let new = &shown.placed[start..];
+
+        let old = self.rows();
+        let ids = |rows: &[Placed]| -> Vec<String> {
+            rows.iter().map(|row| row.item.id().to_owned()).collect()
+        };
+        let (old_ids, new_ids) = (ids(old), ids(new));
+        let changes = edits(&strs(&old_ids), &strs(&new_ids));
+        // The row at the top can be one that another one stands for now.
+        let at_top = self.list.logical_scroll_top();
+        let top = at_top.item_ix.checked_sub(1);
+        let top = top.and_then(|top| old_ids.get(top));
+        let gone = top.filter(|top| !new_ids.contains(top));
+        let host = gone.and_then(|gone| shown.stand_in(gone));
+        let host = host.and_then(|host| new_ids.iter().position(|id| *id == host));
+
+        let changed: Vec<_> = {
+            let old: std::collections::HashMap<_, _> =
+                old.iter().map(|row| (row.item.id(), row)).collect();
+            let is_same = |row: &Placed| old.get(row.item.id()).is_some_and(|old| *old == row);
+            let changed = new.iter().enumerate().filter(|(_, row)| !is_same(row));
+            changed.map(|(at, _)| at + 1).collect()
+        };
+        for edit in changes {
+            self.list
+                .splice(edit.old.start + 1..edit.old.end + 1, edit.new.len());
+        }
+        for at in changed {
+            self.list.remeasure_items(at..at + 1);
+        }
+        let end = new_ids.len() + 1;
+        self.list.remeasure_items(end..end + 1);
+        if let Some(host) = host.filter(|_| !self.list.is_following_tail()) {
+            self.list.scroll_to(ListOffset {
+                item_ix: host + 1,
+                offset_in_item: px(0.),
+            });
+        }
+        // The list itself would keep the space above the rows in view, and not the rows.
+        let first = |id: &String| new_ids.iter().position(|new| new == id);
+        let pushed = old_ids.iter().find_map(first).filter(|at| *at > 0);
+        if let Some(at) = pushed.filter(|_| at_top.item_ix == 0 && !self.list.is_following_tail()) {
+            self.kept_down = Some(KeptDown {
+                item: at + 1,
+                by: PADDING + START_SLOT - at_top.offset_in_item,
+            });
+        }
+        (self.shown, self.first) = (shown, start);
+    }
+
+    fn around<'a>(&'a self, turn: Option<&'a OpenTurn>) -> Around<'a> {
+        Around {
+            display: self.display,
+            shows_thoughts: false,
+            turn,
+            waits_for_permission: self.feed.waits_for_permission,
+            opened: &self.opened,
+            kept: &self.kept,
+        }
+    }
+
+    fn reach(&self) -> Reach {
+        let coverage = self.feed.open.chat.coverage.as_ref();
+        Reach {
+            first: coverage.map(|coverage| Place {
+                epoch: coverage.epoch.clone(),
+                seq: coverage.start,
+            }),
+            hidden: self.first,
+        }
+    }
+
+    fn now(&self, cx: &App) -> Moment {
+        let steady = (self.steady)(cx);
+        Moment {
+            steady,
+            wall: steady,
+        }
+    }
+
+    /// How far the list is from its start, and how far it can go.
+    fn offset(&self) -> (Pixels, Pixels) {
+        let most = self.list.max_offset_for_scrollbar().y;
+        let offset = -self.list.scroll_px_offset_for_scrollbar().y;
+        (offset.clamp(px(0.), most), most)
+    }
+
+    fn is_near_end(&self) -> bool {
+        let (offset, most) = self.offset();
+        most - offset <= NEAR_END
+    }
+
+    fn seen(&self) -> Option<Seen> {
+        if self.list.viewport_bounds().size.height <= px(0.) {
+            return None;
+        }
+        let (offset, most) = self.offset();
+        let open = &self.feed.open;
+        Some(Seen {
+            from_start: offset.into(),
+            // The space around the rows does not count.
+            is_underfilled: most < START_SLOT + PADDING * 2.,
+            has_older: self.first > 0 || open.has_older,
+            is_loading: open.older == Load::Loading,
+            is_ready: open.is_synced && (!self.list.is_following_tail() || self.is_near_end()),
+            reach: self.reach(),
+        })
+    }
+
+    /// Runs after each drawing, when all sizes are known.
+    fn drawn(&mut self, cx: &mut Context<Self>) {
+        let (seen, now) = (self.seen(), self.now(cx));
+        let before = (self.older.status(), self.older.is_visible());
+        let asks = if std::mem::take(&mut self.scrolled_up) {
+            self.older.scrolled_up(seen.as_ref(), now)
+        } else if self.older.status() == Status::Settling {
+            self.older.drawn(seen.as_ref(), now)
+        } else {
+            self.older.update(seen.as_ref(), now)
+        };
+        self.follow_older(asks, cx);
+        if before != (self.older.status(), self.older.is_visible()) {
+            cx.notify();
+        }
+        self.look_for_end(cx);
+    }
+
+    fn look_for_end(&mut self, cx: &mut Context<Self>) {
+        let is_wanted = !self.is_near_end() || self.feed.open.has_newer;
+        self.to_end = match (&self.to_end, is_wanted) {
+            (ToEnd::Shown, false) => {
+                let wait = cx.background_executor().timer(FADE);
+                ToEnd::Leaving {
+                    _hide: cx.spawn(async move |view, cx| {
+                        wait.await;
+                        let _ = view.update(cx, |view, cx| {
+                            view.to_end = ToEnd::Hidden;
+                            cx.notify();
+                        });
+                    }),
+                }
+            }
+            (ToEnd::Hidden | ToEnd::Leaving { .. }, true) => ToEnd::Shown,
+            _ => return,
+        };
+        cx.notify();
+    }
+
+    /// Gets older rows, from what is there already or from the daemon.
+    fn follow_older(&mut self, asks: bool, cx: &mut Context<Self>) {
+        if asks {
+            let settled = &self.shown.placed[..self.shown.settled];
+            if self.window.widen(settled) {
+                self.look_again();
+                let more = self.older.loaded(true, self.seen().as_ref(), self.now(cx));
+                debug_assert!(!more, "the rows have to be drawn first");
+            } else {
+                self.asked = Asked::Just;
+                cx.emit(ChatEvent::LoadOlder);
+            }
+            cx.notify();
+        }
+        self._patience = self.older.wake_at().map(|at| {
+            let rest = at.saturating_sub(self.now(cx).steady);
+            let wait = cx.background_executor().timer(rest);
+            cx.spawn(async move |view, cx| {
+                wait.await;
+                let _ = view.update(cx, |view, cx| {
+                    let (seen, now) = (view.seen(), view.now(cx));
+                    view.older.tick(seen.as_ref(), now);
+                    cx.notify();
+                });
+            })
+        });
+    }
+
+    fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.delta.pixel_delta(px(20.)).y > px(0.) {
+            self.scrolled_up = true;
+            cx.notify();
+        }
+    }
+
+    /// As far as a browser goes with these keys.
+    fn press_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        const LINE: Pixels = px(40.);
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.platform {
+            return;
+        }
+        let page = self.list.viewport_bounds().size.height * 0.875;
+        let (offset, most) = self.offset();
+        let by = match &*event.keystroke.key {
+            "up" => -LINE,
+            "down" => LINE,
+            "pageup" => -page,
+            "pagedown" => page,
+            "space" if modifiers.shift => -page,
+            "space" => page,
+            "home" => -offset,
+            "end" => most - offset,
+            _ => return,
+        };
+        self.scrolled_up |= by < px(0.) || &*event.keystroke.key == "up";
+        self.list
+            .scroll_by(by.clamp(-offset, (most - offset).max(px(0.))));
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn hold(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let (offset, _) = self.offset();
+        self.held = Some(Held {
+            from: event.position.y,
+            offset,
+        });
+        self.list.scrollbar_drag_started();
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn drag(&mut self, y: Pixels, cx: &mut Context<Self>) {
+        let Some(held) = self.held else { return };
+        let (offset, most) = self.offset();
+        let view = self.list.viewport_bounds().size.height;
+        let Some(bar) = Bar::new(view, most, offset) else {
+            return;
+        };
+        let wanted = bar.offset_after(held.offset, y - held.from);
+        self.scrolled_up |= wanted < offset;
+        self.list.set_offset_from_scrollbar(point(px(0.), -wanted));
+        cx.notify();
+    }
+
+    fn release(&mut self, cx: &mut Context<Self>) {
+        self.held = None;
+        self.list.scrollbar_drag_ended();
+        cx.notify();
+    }
+
+    /// Shows all of a long prompt, or less of it again. The button below it stays where it is.
+    fn toggle_prompt(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
+        let Some(at) = self.rows().iter().position(|row| row.item.id() == id) else {
+            return;
+        };
+        let Some(text) = prompt_text(&self.rows()[at].item) else {
+            return;
+        };
+        let grows = message::hidden_height(text, self.width, window, cx);
+        let grows = if self.long.remove(id) {
+            -grows
+        } else {
+            self.long.insert(id.to_owned());
+            grows
+        };
+        self.list.pause_following_tail();
+        let at = at + 1;
+        let top = self.list.logical_scroll_top();
+        let view = self.list.viewport_bounds();
+        if top.item_ix < at {
+            let below = self
+                .list
+                .bounds_for_item(at)
+                .map_or(px(0.), |row| row.top() - view.top());
+            if below < grows {
+                self.list.scroll_to(ListOffset {
+                    item_ix: at,
+                    offset_in_item: grows - below,
+                });
+            } else {
+                self.list.scroll_by(grows);
+            }
+        } else if top.item_ix == at {
+            let offset = top.offset_in_item + grows;
+            self.list.scroll_to(ListOffset {
+                item_ix: at,
+                offset_in_item: offset.max(px(0.)),
+            });
+            if offset < px(0.) {
+                self.list.scroll_by(offset);
+            }
+        }
+        self.list.remeasure_items(at..at + 1);
+        cx.notify();
+    }
+
+    /// The item of the list: the space at its start, a row, or what is at its end.
+    fn draw(
+        &self,
+        at: usize,
+        view: &Entity<Self>,
+        is_compact: bool,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let Some(at) = at.checked_sub(1) else {
+            return self.draw_start(view, cx);
+        };
+        let Some(placed) = self.rows().get(at) else {
+            return self.draw_end(is_compact, cx);
+        };
+        let content = self.draw_item(placed, view, window, cx);
+        let footer = placed.footer.as_ref();
+        let footer = footer
+            .map(|footer| footer::completed(footer, &(self.clock)(cx), cx).into_any_element());
+        row::place(content, placed, footer, is_compact, cx)
+    }
+
+    fn draw_item(
+        &self,
+        placed: &Placed,
+        view: &Entity<Self>,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let id = placed.item.id();
+        if let Some(text) = prompt_text(&placed.item) {
+            let (view, own) = (view.clone(), id.to_owned());
+            let prompt = Prompt {
+                id,
+                text,
+                when: when(time_of(&placed.item), &(self.clock)(cx)),
+                is_sending: self.feed.open.sending.iter().any(|sent| sent == id),
+                is_open: self.long.contains(id),
+                toggle: Box::new(move |_, window, cx| {
+                    view.update(cx, |view, cx| view.toggle_prompt(&own, window, cx));
+                }),
+            };
+            let width = row::width_in(self.width, placed.indent);
+            return prompt.draw(width, window, cx).into_any_element();
+        }
+        match &placed.item {
+            Item::Row(row) => match &row.content {
+                Content::Reply(reply) => {
+                    message::reply(id, &reply.text, placed, cx).into_any_element()
+                }
+                Content::Notice(notice) => text::plain(&notice.message, cx),
+                Content::ToolCall(call) => text::plain(&call.name, cx),
+                _ => div().into_any_element(),
+            },
+            Item::Group(group) => text::plain(&group.work.sentence(), cx),
+            Item::Folded(folded) => text::plain(&folded.work.sentence(), cx),
+            Item::Message(_) => div().into_any_element(),
+        }
+    }
+
+    fn draw_start(&self, view: &Entity<Self>, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let has_older = self.first > 0 || self.feed.open.has_older;
+        let content = if self.older.is_loading() {
+            let color = theme.colors.foreground_muted;
+            Some(spinner(names::OLDER_SPINNER, SpinnerSize::Small, color).into_any_element())
+        } else if self.older.status() == Status::Failed && has_older {
+            let view = view.clone();
+            let button = div()
+                .named(names::OLDER_RETRY)
+                .role(Role::Button)
+                .aria_label("Retry")
+                .cursor_pointer()
+                .text_size(theme.font_sizes.base)
+                .text_color(theme.colors.foreground)
+                .child("Retry");
+            let button = Control::new(names::OLDER_RETRY, button, Ring::Around(radius::SM));
+            let button = button.on_click(Box::new(move |_, _, cx| {
+                view.update(cx, |view, cx| {
+                    view.scrolled_up = true;
+                    cx.notify();
+                });
+            }));
+            Some(button.into_any_element())
+        } else {
+            None
+        };
+        div()
+            .pt(PADDING)
+            .child(
+                div()
+                    .h(START_SLOT)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .children(content)
+                    .named(names::OLDER),
+            )
+            .into_any_element()
+    }
+
+    fn draw_end(&self, is_compact: bool, cx: &App) -> AnyElement {
+        let footer = if self.feed.activity.is_working {
+            Some(footer::working(
+                self.shown.running_since,
+                self.clock.clone(),
+                cx,
+            ))
+        } else {
+            let footer = self.shown.footer.as_ref();
+            footer.map(|footer| footer::completed(footer, &(self.clock)(cx), cx))
+        };
+        match footer {
+            Some(footer) => row::place_plain(footer.into_any_element(), is_compact)
+                .pb(PADDING)
+                .into_any_element(),
+            None => div().h(PADDING).into_any_element(),
+        }
+    }
+
+    fn draw_list(view: Entity<Self>, is_compact: bool, state: ListState) -> impl IntoElement {
+        container_query(move |size, window, cx| {
+            let width = row::content_width(size.width, is_compact);
+            let kept_down = view.update(cx, |view, _| {
+                view.width = width;
+                view.kept_down.take()
+            });
+            if let Some(kept_down) = kept_down {
+                let height = |at, window: &mut Window, cx: &mut App| {
+                    let space = gpui::size(
+                        AvailableSpace::Definite(size.width),
+                        AvailableSpace::MinContent,
+                    );
+                    let mut item = view.read(cx).draw(at, &view, is_compact, window, cx);
+                    item.layout_as_root(space, window, cx).height
+                };
+                state.scroll_to(kept_down.top(|at| height(at, window, cx)));
+            }
+            list(state, move |at, window, cx| {
+                view.read(cx).draw(at, &view, is_compact, window, cx)
+            })
+            .size_full()
+        })
+    }
+
+    /// What lies over the list. It is drawn after it, when the places of the rows are known.
+    fn draw_over(view: Entity<Self>, is_compact: bool) -> impl IntoElement {
+        container_query(move |size, window, cx| {
+            let after = view.downgrade();
+            window.defer(cx, move |_, cx| {
+                let _ = after.update(cx, Self::drawn);
+            });
+            let own = view.read(cx);
+            let (offset, most) = own.offset();
+            let bar = Bar::new(size.height, most, offset).filter(|_| !is_compact);
+            let is_held = own.held.is_some();
+            let bar = bar.map(|bar| {
+                let hold = view.clone();
+                let thumb = bar.draw(is_held, cx.theme()).on_mouse_down(
+                    MouseButton::Left,
+                    move |event, window, cx| {
+                        hold.update(cx, |view, cx| view.hold(event, window, cx));
+                    },
+                );
+                track().child(thumb)
+            });
+            div()
+                .relative()
+                .size_full()
+                .children(bar)
+                .children(own.draw_to_end(&view, cx))
+                .when(is_held, |over| over.child(Self::follow_mouse(view.clone())))
+        })
+        .absolute()
+        .inset_0()
+    }
+
+    fn follow_mouse(view: Entity<Self>) -> impl IntoElement {
+        canvas(
+            |_, _, _| (),
+            move |_: Bounds<Pixels>, (), window, _| {
+                let moving = view.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase.capture() {
+                        moving.update(cx, |view, cx| view.drag(event.position.y, cx));
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    if phase.capture() {
+                        view.update(cx, |view, cx| view.release(cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    fn draw_to_end(&self, view: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        let leaving = match self.to_end {
+            ToEnd::Hidden => return None,
+            ToEnd::Shown => false,
+            ToEnd::Leaving { .. } => true,
+        };
+        let theme = cx.theme();
+        let shadow = theme.shadows.sm;
+        let button = div()
+            .named(names::TO_END)
+            .role(Role::Button)
+            .aria_label("Scroll to bottom")
+            .cursor_pointer()
+            .size(TO_END_SIZE)
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme.colors.surface2)
+            .shadow(vec![BoxShadow {
+                color: shadow.color.into(),
+                offset: point(px(0.), shadow.drop),
+                blur_radius: shadow.blur,
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .child(
+                Icon::ChevronDown
+                    .draw(px(24.), Sizing::Pointer)
+                    .text_color(theme.colors.foreground),
+            );
+        let view = view.clone();
+        let button = Control::new(names::TO_END, button, Ring::Around(TO_END_SIZE / 2.)).on_click(
+            Box::new(move |_, _, cx| {
+                view.update(cx, Self::go_to_end);
+            }),
+        );
+        let fade = if leaving { "leaving" } else { "coming" };
+        let button =
+            div()
+                .child(button)
+                .with_animation(fade, Animation::new(FADE), move |button, part| {
+                    button.opacity(if leaving { 1. - part } else { part })
+                });
+        let place = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(PADDING)
+            .flex()
+            .justify_center()
+            .child(button);
+        Some(place.into_any_element())
+    }
+
+    fn draw_empty(&self, cx: &App) -> Option<AnyElement> {
+        let is_empty =
+            self.rows().is_empty() && !self.feed.activity.is_working && self.shown.footer.is_none();
+        let theme = cx.theme();
+        is_empty.then(|| {
+            div()
+                .absolute()
+                .top(PADDING + START_SLOT)
+                .bottom(PADDING)
+                .left_0()
+                .right_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(theme.font_sizes.base)
+                .text_color(theme.colors.foreground_muted)
+                .child("Start chatting with this agent...")
+                .named(names::EMPTY)
+                .into_any_element()
+        })
+    }
+}
+
+/// The text of a prompt, or of what looks like one.
+fn prompt_text(item: &Item) -> Option<&str> {
+    match item {
+        Item::Message(message) => Some(&message.text),
+        Item::Row(row) => match &row.content {
+            Content::Prompt(prompt) => Some(&prompt.text),
+            _ => None,
+        },
+        Item::Group(_) | Item::Folded(_) => None,
+    }
+}
+
+fn time_of(item: &Item) -> Time {
+    match item {
+        Item::Message(message) => message.time,
+        Item::Row(row) => row.time,
+        Item::Group(_) | Item::Folded(_) => Time::default(),
+    }
+}
+
+fn strs(ids: &[String]) -> Vec<&str> {
+    ids.iter().map(String::as_str).collect()
+}
+
+impl Render for ChatView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let size = window.viewport_size();
+        let is_compact = Viewport::new(size.width.into(), size.height.into()).is_compact();
+        let theme = cx.theme();
+        let is_visible = self.older.is_visible();
+        let waiting = (!is_visible).then(|| {
+            let color = theme.colors.foreground_muted;
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(spinner(names::FIRST_FILL, SpinnerSize::Small, color))
+        });
+        let list = div()
+            .size_full()
+            .when(!is_visible, |list| list.opacity(0.))
+            .child(Self::draw_list(cx.entity(), is_compact, self.list.clone()));
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(theme.colors.surface0)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::press_key))
+            .on_scroll(cx.listener(Self::scroll))
+            .child(list)
+            .children(self.draw_empty(cx).filter(|_| is_visible))
+            .child(Self::draw_over(cx.entity(), is_compact))
+            .children(waiting)
+            .named(names::CHAT)
+    }
+}

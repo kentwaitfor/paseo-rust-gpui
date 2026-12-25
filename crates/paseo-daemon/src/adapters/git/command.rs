@@ -79,6 +79,8 @@ pub struct Call<'a> {
     longest: usize,
     limit: Duration,
     changes: bool,
+    /// Nobody may be asked for a password.
+    alone: bool,
 }
 
 /// Runs a command as it is.
@@ -97,6 +99,7 @@ impl<'a> Call<'a> {
             longest: LONGEST,
             limit: LIMIT,
             changes: false,
+            alone: false,
         }
     }
 
@@ -137,6 +140,14 @@ impl<'a> Call<'a> {
         self
     }
 
+    /// Like [`Self::changes`], but without asking the user for anything, and for this long at most.
+    pub fn alone(mut self, limit: Duration) -> Self {
+        self.changes = true;
+        self.alone = true;
+        self.limit = limit;
+        self
+    }
+
     /// Stops the command after so many bytes.
     pub fn at_most(mut self, bytes: usize) -> Self {
         self.longest = bytes;
@@ -172,6 +183,13 @@ impl<'a> Call<'a> {
         if !self.changes {
             // Without this, reading can take a lock that the user's own Git command needs.
             command.env("GIT_OPTIONAL_LOCKS", "0");
+        }
+        if self.alone {
+            command
+                .env("GIT_ASKPASS", "")
+                .env("SSH_ASKPASS", "")
+                .env("SSH_ASKPASS_REQUIRE", "never")
+                .env("GCM_INTERACTIVE", "0");
         }
         if let Some(index) = self.index {
             command.env("GIT_INDEX_FILE", index);
