@@ -18,7 +18,7 @@ pub enum NotActed {
 }
 
 /// A repository on a host that we know.
-pub struct There(Place);
+pub struct There(pub(super) Place);
 
 impl CodeHosts {
     /// Where the repository of a folder is. `named` is what the client calls the folder.
@@ -51,16 +51,14 @@ impl CodeHosts {
     /// Something was done in a folder, so its address can be another one.
     pub fn forget(&self, folder: &str) {
         locked(&self.addresses).remove(folder);
+        self.forget_details(folder);
     }
 
     /// The repository was read again, because something happened there.
     pub fn notice(&self, folder: &str, report: &Report) {
-        let mut addresses = locked(&self.addresses);
-        if addresses
-            .get(folder)
-            .is_some_and(|(address, _)| *address != report.remote)
-        {
-            addresses.remove(folder);
+        let is_other = |(address, _): &(Option<String>, Instant)| *address != report.remote;
+        if locked(&self.addresses).get(folder).is_some_and(is_other) {
+            self.forget(folder);
         }
     }
 
