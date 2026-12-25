@@ -5,6 +5,7 @@
 //! until then, also without a connection.
 
 mod agents;
+mod archiving;
 mod choices;
 mod kept;
 mod place;
@@ -13,7 +14,8 @@ mod turn;
 mod workspaces;
 
 pub use agents::{Agent, Agents, Placement};
-pub use choices::{Choice, Done, Notice, Tone, Wanted};
+pub use archiving::{ArchiveWish, Wanted, WishId, WishNews};
+pub use choices::{Choice, Chosen, Done, Notice, Tone};
 pub use kept::KeptAgent;
 pub(crate) use turn::TurnNews;
 pub use turn::{OpenTurn, StopId, Turn};
@@ -41,6 +43,7 @@ use crate::cache::{Content, DirectoryNews, KeptDirectory, Kind};
 use crate::connection::{Connection, Effect, QuestionId, State, SubscriptionId};
 use crate::questions::{Failure, Question};
 use crate::time::Moment;
+use archiving::Archiving;
 use choices::Choices;
 use place::{Place, advance};
 use refresh::{AgentsRefresh, WorkspacesRefresh};
@@ -64,10 +67,12 @@ pub enum Progress {
 pub struct Shown {
     pub agents: Agents,
     pub workspaces: Workspaces,
+    /// What the user wants of agents that are not so yet, by their IDs.
+    pub archiving: Arc<BTreeMap<String, Wanted>>,
     pub agents_progress: Progress,
     pub workspaces_progress: Progress,
     /// What the user chose for the agents, before they say so themselves.
-    pub wanted: Wanted,
+    pub chosen: Chosen,
 }
 
 /// Keeps the directory of one daemon up to date over its connection, for as long as it is wanted.
@@ -76,6 +81,9 @@ pub struct Shown {
 #[derive(Default)]
 pub struct Directory {
     shown: Shown,
+    /// The agents as the daemon has them, without what the user wants of them.
+    known: Agents,
+    archiving: Archiving,
     has_changed: bool,
     places: Places,
     wanted: bool,
@@ -127,6 +135,11 @@ struct Session {
     can: Can,
     subscriptions: Subscriptions,
     agents: Option<Running<AgentsRefresh>>,
+    /// Looks at all agents once more, without a new subscription. Only the last refresh of agents
+    /// counts, so this and the one above do not run together.
+    look: Option<Look>,
+    /// That took the place of a refresh whose subscription the daemon has yet to grant.
+    awaits_agents: bool,
     workspaces: Option<Running<WorkspacesRefresh>>,
     projects: Option<QuestionId>,
     /// Pages of agents for refreshes that are given up. If they fail, the original says so, even
@@ -161,6 +174,11 @@ struct Subscriptions {
     events: [SubscriptionId; 2],
 }
 
+struct Look {
+    refresh: AgentsRefresh,
+    page: QuestionId,
+}
+
 struct Running<T> {
     refresh: T,
     /// The next page. The first comes with the subscription.
@@ -176,7 +194,7 @@ impl Directory {
     pub fn take_changed(&mut self) -> bool {
         let has_changed = std::mem::take(&mut self.has_changed);
         if has_changed && self.choices.follow(&self.shown.agents) {
-            self.shown.wanted = self.choices.wanted();
+            self.shown.chosen = self.choices.chosen();
         }
         has_changed
     }
@@ -197,19 +215,21 @@ impl Directory {
     }
 
     fn show_choices(&mut self) {
-        self.shown.wanted = self.choices.wanted();
+        self.shown.chosen = self.choices.chosen();
         self.has_changed = true;
     }
 
-    /// When [`Self::tick`] has something to do.
+    /// When [`Self::tick`] is due, on the steady clock.
     pub fn wake_at(&self) -> Option<Duration> {
-        self.choices.wake_at()
+        let all = [self.choices.wake_at(), self.archiving.wake_at()];
+        all.into_iter().flatten().min()
     }
 
-    pub fn tick(&mut self, now: Moment) {
+    pub fn tick(&mut self, now: Moment, connection: &mut Connection) {
         if self.choices.tick(now) {
             self.show_choices();
         }
+        self.tick_archiving(now, connection);
     }
 
     /// Whether an agent or its workspace is archived, as far as that is known.
@@ -236,7 +256,10 @@ impl Directory {
     }
 
     pub(crate) fn hear_turn(&mut self, agent: &str, news: TurnNews) {
-        self.has_changed |= self.shown.agents.hear_turn(agent, news);
+        if self.known.hear_turn(agent, news) {
+            self.has_changed = true;
+            self.show();
+        }
     }
 
     /// The agents that went since the last call.
@@ -252,7 +275,7 @@ impl Directory {
     /// Somebody looks for this agent on the disk. If it is not among those that the daemon has, what
     /// was asked for before is not about it any more.
     pub(crate) fn seek(&mut self, agent: &str) {
-        if self.shown.agents.get(agent).is_none() {
+        if self.known.get(agent).is_none() {
             self.sought.insert(agent.into());
         }
     }
@@ -260,12 +283,24 @@ impl Directory {
     /// Takes what came with a chat, unless the agent came or went since it had this version.
     pub(crate) fn take_agent(&mut self, version: u64, said: &AgentSnapshotPayload) {
         if self.version(&said.id) == version {
-            self.shown.agents.accept(said.clone(), None, false);
-            self.has_changed = true;
+            self.accept_agent(said.clone());
+        }
+    }
+
+    /// Puts what the user wants on top of what the daemon has.
+    fn show(&mut self) {
+        self.shown.agents = self.archiving.show(&self.known);
+        let wanted = self.archiving.wanted();
+        if *self.shown.archiving != wanted {
+            self.shown.archiving = Arc::new(wanted);
         }
     }
 
     fn apply_agent(&mut self, update: AgentUpdateMessagePayload) {
+        let id = match &update {
+            AgentUpdateMessagePayload::Remove(gone) => gone.agent_id.clone(),
+            AgentUpdateMessagePayload::Upsert(update) => update.agent.id.clone(),
+        };
         let moved = match &update {
             AgentUpdateMessagePayload::Remove(gone) => {
                 self.gone.insert(gone.agent_id.clone());
@@ -273,13 +308,14 @@ impl Directory {
             }
             AgentUpdateMessagePayload::Upsert(update) => {
                 let id = &update.agent.id;
-                self.shown.agents.get(id).is_none().then_some(id)
+                self.known.get(id).is_none().then_some(id)
             }
         };
         if let Some(id) = moved {
             *self.versions.entry(id.clone()).or_default() += 1;
         }
-        self.shown.agents.apply(update);
+        self.known.apply(update);
+        self.agent_changed(&id);
     }
 
     pub fn set_wanted(&mut self, now: Moment, connection: &mut Connection, wanted: bool) {
@@ -292,6 +328,7 @@ impl Directory {
         } else {
             self.stop(now, connection);
         }
+        self.show();
     }
 
     /// From now on nothing is asked for until [`Self::restore`], so that the daemon only has to tell
@@ -313,7 +350,7 @@ impl Directory {
         for project in kept.projects {
             workspaces.put_project(project);
         }
-        self.shown.agents.add_missing(&agents);
+        self.known.add_missing(&agents);
         self.shown.workspaces.restore(&workspaces);
         self.places = kept.places.clone();
         self.keeping = Keeping {
@@ -331,6 +368,7 @@ impl Directory {
             self.session = Some(session);
         }
         self.start(now, connection);
+        self.show();
     }
 
     /// What has to be kept on the disk since the last call.
@@ -339,7 +377,7 @@ impl Directory {
             return None;
         }
         let next = Keeping {
-            agents: self.shown.agents.clone(),
+            agents: self.known.clone(),
             workspaces: self.shown.workspaces.clone(),
             places: self.places.clone(),
             is_whole: false,
@@ -396,24 +434,57 @@ impl Directory {
         connection.unsubscribe(now, own.workspaces);
         session.is_complete = old.is_complete;
         session.old_pages = old.old_pages;
+        let mut is_released = old.awaits_agents;
         // What waited for the last attempt waits for this one.
         if let (Some(old), Some(new)) = (old.workspaces, &mut session.workspaces) {
             new.refresh.held = old.refresh.held;
         }
         if let (Some(old), Some(new)) = (old.agents, &mut session.agents) {
             new.refresh.held = old.refresh.held;
-            match old.page {
-                Some(page) => session.old_pages.push(page),
-                // The original takes the end of its own old subscription for a failure of the new.
-                None => {
-                    self.shown.agents_progress = Progress::Failed(Failure::Lost {
-                        reason: "Subscription released".into(),
-                        sent: true,
-                    });
-                }
-            }
+            is_released |= old.page.is_none();
+            session.old_pages.extend(old.page);
+        }
+        if is_released {
+            // The original takes the end of its own old subscription for a failure of the new.
+            self.shown.agents_progress = Progress::Failed(Failure::Lost {
+                reason: "Subscription released".into(),
+                sent: true,
+            });
+        }
+        if let (Some(look), Some(new)) = (old.look, &mut session.agents) {
+            new.refresh.held = look.refresh.held;
+            session.old_pages.push(look.page);
         }
         self.session = Some(session);
+    }
+
+    /// Whether a usual refresh runs that did not fail so far.
+    fn is_refreshing(&self) -> bool {
+        let runs = |one: &Session| one.agents.is_some() || one.workspaces.is_some();
+        let session = self.session.as_ref();
+        self.early.is_some() || session.is_some_and(|one| runs(one) && !one.has_failed)
+    }
+
+    /// Looks at all agents again, in place of a refresh of them that runs. `None` if nobody wants
+    /// the directory.
+    fn refresh_agents(&mut self, now: Moment, connection: &mut Connection) -> Option<QuestionId> {
+        let session = self.session.as_mut()?;
+        let mut refresh = AgentsRefresh::default();
+        if let Some(old) = session.agents.take() {
+            refresh.held = old.refresh.held;
+            session.awaits_agents = old.page.is_none();
+            session.old_pages.extend(old.page);
+        }
+        if let Some(old) = session.look.take() {
+            refresh.held = old.refresh.held;
+            session.old_pages.push(old.page);
+        }
+        let from = self.places.agents.as_ref();
+        let page = connection.ask(now, ask_agents(session.can, from, None, false));
+        session.look = Some(Look { refresh, page });
+        self.shown.agents_progress = Progress::Loading;
+        self.has_changed = true;
+        Some(page)
     }
 
     /// Shows what the user wants of a workspace, before the daemon follows.
@@ -436,20 +507,25 @@ impl Directory {
         self.has_changed = true;
         self.stops += 1;
         let stop = StopId(self.stops);
-        self.shown.agents.stop(agent, stop);
+        self.known.stop(agent, stop);
+        self.show();
         stop
     }
 
     /// The daemon answered that, whatever it said.
     pub fn agent_stopped(&mut self, agent: &str, stop: StopId) {
         self.has_changed = true;
-        self.shown.agents.stopped(agent, stop);
+        self.known.stopped(agent, stop);
+        self.show();
     }
 
     /// Takes what the daemon says of an agent in the answer to something else.
     pub fn accept_agent(&mut self, said: AgentSnapshotPayload) {
         self.has_changed = true;
-        self.shown.agents.accept(said, None, false);
+        let id = said.id.clone();
+        self.known.accept(said, None, false);
+        self.agent_changed(&id);
+        self.show();
     }
 
     /// Takes what is for the directory, and gives back everything else.
@@ -459,6 +535,23 @@ impl Directory {
         connection: &mut Connection,
         effect: Effect,
     ) -> Option<Effect> {
+        let rest = self.hear_own(now, connection, effect);
+        self.pursue(now, connection);
+        self.show();
+        rest
+    }
+
+    fn hear_own(
+        &mut self,
+        now: Moment,
+        connection: &mut Connection,
+        effect: Effect,
+    ) -> Option<Effect> {
+        if let Effect::Answer(id, answer) = &effect
+            && self.hear_archiving(now, connection, *id, answer)
+        {
+            return None;
+        }
         match &effect {
             Effect::Interrupted | Effect::State(State::Closed) => {
                 self.stop(now, connection);
@@ -466,6 +559,7 @@ impl Directory {
             }
             Effect::State(State::Connected) => {
                 self.start(now, connection);
+                self.archiving_came_back();
                 return Some(effect);
             }
             _ => {}
@@ -494,13 +588,17 @@ impl Directory {
         let own = &session.subscriptions;
         match effect {
             Effect::Snapshot(id, message) if id == own.agents => {
+                session.awaits_agents = false;
                 self.agents_page(now, connection, &message);
             }
             Effect::Snapshot(id, message) if id == own.workspaces => {
                 self.workspaces_page(now, connection, &message);
             }
             Effect::Snapshot(id, _) | Effect::Refused(id, _) if own.events.contains(&id) => {}
-            Effect::Refused(id, failure) if id == own.agents => self.agents_failed(failure),
+            Effect::Refused(id, failure) if id == own.agents => {
+                session.awaits_agents = false;
+                self.agents_failed(failure);
+            }
             Effect::Refused(id, failure) if id == own.workspaces => {
                 self.workspaces_failed(failure);
             }
@@ -515,6 +613,15 @@ impl Directory {
                     Ok(message) => self.projects(now, connection, &message),
                     Err(failure) => self.workspaces_failed(failure),
                 }
+            }
+            Effect::Answer(id, answer)
+                if session.look.as_ref().is_some_and(|one| one.page == id) =>
+            {
+                let next = match answer {
+                    Ok(message) => self.look_page(now, connection, &message),
+                    Err(failure) => self.look_failed(failure),
+                };
+                self.heard_agents(now, connection, id, next);
             }
             Effect::Answer(id, answer)
                 if session.agents.as_ref().and_then(|one| one.page) == Some(id) =>
@@ -538,6 +645,7 @@ impl Directory {
                     self.shown.agents_progress = Progress::Failed(failure);
                     self.has_changed = true;
                 }
+                self.heard_agents(now, connection, id, None);
             }
             other => return Some(other),
         }
@@ -580,7 +688,10 @@ impl Directory {
         can: Can,
         events: [SubscriptionId; 2],
     ) -> Session {
-        let agents = connection.subscribe(now, ask_agents(can, self.places.agents.as_ref(), None));
+        let agents = connection.subscribe(
+            now,
+            ask_agents(can, self.places.agents.as_ref(), None, true),
+        );
         let projects = can.list_projects.then(|| {
             let request = ProjectListRequestMessage {
                 r#type: Default::default(),
@@ -611,6 +722,8 @@ impl Directory {
                 refresh: WorkspacesRefresh::new(&self.shown.workspaces, !can.list_projects),
                 page: None,
             }),
+            look: None,
+            awaits_agents: false,
             projects,
             old_pages: vec![],
             has_failed: false,
@@ -629,6 +742,11 @@ impl Directory {
             }
             self.has_changed = true;
         }
+        self.end_session(now, connection);
+        self.archiving_stopped(now, connection);
+    }
+
+    fn end_session(&mut self, now: Moment, connection: &mut Connection) {
         let Some(session) = self.session.take() else {
             return;
         };
@@ -639,6 +757,7 @@ impl Directory {
         for question in [
             session.projects,
             session.agents.as_ref().and_then(|one| one.page),
+            session.look.as_ref().map(|one| one.page),
             session.workspaces.as_ref().and_then(|one| one.page),
         ]
         .into_iter()
@@ -647,7 +766,9 @@ impl Directory {
         {
             connection.forget(question);
         }
-        for update in session.agents.into_iter().flat_map(|one| one.refresh.held) {
+        let agents = session.agents.map(|one| one.refresh);
+        let looked = session.look.map(|one| one.refresh);
+        for update in agents.into_iter().chain(looked).flat_map(|one| one.held) {
             self.apply_agent(update);
         }
         for change in session
@@ -680,31 +801,73 @@ impl Directory {
         let info = &answer.payload.page_info;
         let next = info.next_cursor.as_deref().filter(|_| info.has_more);
         running.refresh.page(&answer.payload);
-        running.page =
-            next.map(|cursor| connection.ask(now, ask_agents(session.can, None, Some(cursor))));
+        running.page = next
+            .map(|cursor| connection.ask(now, ask_agents(session.can, None, Some(cursor), false)));
         if running.page.is_some() {
             return;
         }
         if let Some(running) = session.agents.take() {
-            let ids = |agents: &Agents| -> HashSet<String> {
-                agents.iter().map(|agent| agent.said.id.clone()).collect()
-            };
-            let before = ids(&self.shown.agents);
-            running
-                .refresh
-                .finish(&mut self.shown.agents, &mut self.places.agents);
-            let after = ids(&self.shown.agents);
-            let mut moved: HashSet<_> = before.symmetric_difference(&after).cloned().collect();
-            moved.extend(self.sought.drain().filter(|id| !after.contains(id)));
-            for id in moved {
-                *self.versions.entry(id).or_default() += 1;
+            self.take_agents(running.refresh);
+            if let Some(session) = &mut self.session {
+                self.keeping.is_whole |= session.finished_one();
             }
-            self.gone.extend(before.difference(&after).cloned());
-            self.had_agents = true;
-            self.keeping.is_whole |= session.finished_one();
-            self.shown.agents_progress = Progress::Ready;
-            self.has_changed = true;
         }
+    }
+
+    /// Takes all agents that a refresh found.
+    fn take_agents(&mut self, refresh: AgentsRefresh) {
+        let ids = |agents: &Agents| -> HashSet<String> {
+            agents.iter().map(|agent| agent.said.id.clone()).collect()
+        };
+        let before = ids(&self.known);
+        let named = refresh.named();
+        refresh.finish(&mut self.known, &mut self.places.agents);
+        let after = ids(&self.known);
+        let mut moved: HashSet<_> = before.symmetric_difference(&after).cloned().collect();
+        moved.extend(self.sought.drain().filter(|id| !after.contains(id)));
+        for id in moved {
+            *self.versions.entry(id).or_default() += 1;
+        }
+        self.gone.extend(before.difference(&after).cloned());
+        self.had_agents = true;
+        for id in before.union(&after).chain(&named) {
+            self.agent_changed(id);
+        }
+        self.shown.agents_progress = Progress::Ready;
+        self.has_changed = true;
+    }
+
+    /// Takes a page of a look at all agents, and asks for the next one.
+    fn look_page(
+        &mut self,
+        now: Moment,
+        connection: &mut Connection,
+        message: &SessionOutboundMessage,
+    ) -> Option<QuestionId> {
+        let session = self.session.as_mut()?;
+        let mut look = session.look.take()?;
+        if let SessionOutboundMessage::FetchAgentsResponse(answer) = message {
+            look.refresh.page(&answer.payload);
+            let info = &answer.payload.page_info;
+            if let Some(cursor) = info.next_cursor.as_deref().filter(|_| info.has_more) {
+                look.page = connection.ask(now, ask_agents(session.can, None, Some(cursor), false));
+                let page = look.page;
+                session.look = Some(look);
+                return Some(page);
+            }
+        }
+        self.take_agents(look.refresh);
+        None
+    }
+
+    fn look_failed(&mut self, failure: Failure) -> Option<QuestionId> {
+        let look = self.session.as_mut()?.look.take()?;
+        for update in look.refresh.held {
+            self.apply_agent(update);
+        }
+        self.shown.agents_progress = Progress::Failed(failure);
+        self.has_changed = true;
+        None
     }
 
     fn projects(
@@ -764,11 +927,10 @@ impl Directory {
     }
 
     fn agents_failed(&mut self, failure: Failure) {
-        if let Some(session) = &mut self.session
-            && let Some(running) = session.agents.take()
-        {
+        if let Some(session) = &mut self.session {
             session.has_failed = true;
-            for update in running.refresh.held {
+            let held = session.agents.take().map(|one| one.refresh.held);
+            for update in held.into_iter().flatten() {
                 self.apply_agent(update);
             }
             self.shown.agents_progress = Progress::Failed(failure);
@@ -803,6 +965,9 @@ impl Directory {
         };
         if let Some(running) = &mut session.agents {
             return running.refresh.held.push(update);
+        }
+        if let Some(look) = &mut session.look {
+            return look.refresh.held.push(update);
         }
         if session.is_complete {
             advance(&mut self.places.agents, Place::of_agent(&update));
@@ -908,7 +1073,7 @@ fn sync(place: Option<&Place>) -> FetchAgentsRequestMessageSync {
     }
 }
 
-fn ask_agents(can: Can, from: Option<&Place>, cursor: Option<&str>) -> Question {
+fn ask_agents(can: Can, from: Option<&Place>, cursor: Option<&str>, subscribes: bool) -> Question {
     FetchAgentsRequestMessage {
         r#type: Default::default(),
         request_id: String::new(),
@@ -924,11 +1089,9 @@ fn ask_agents(can: Can, from: Option<&Place>, cursor: Option<&str>) -> Question 
             limit: PAGE,
             cursor: cursor.map(Into::into),
         }),
-        subscribe: cursor
-            .is_none()
-            .then_some(FetchAgentsRequestMessageSubscribe {
-                subscription_id: None,
-            }),
+        subscribe: subscribes.then_some(FetchAgentsRequestMessageSubscribe {
+            subscription_id: None,
+        }),
         sync: (can.sync && cursor.is_none()).then(|| sync(from)),
     }
     .into()

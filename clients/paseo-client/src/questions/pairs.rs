@@ -72,6 +72,10 @@ pairs! {
         => ProjectSuggestionsResponse(ProjectSuggestionsResponse) = "project.suggestions.response" within 120,
     FetchAgentRequest(FetchAgentRequestMessage) = "fetch_agent_request"
         => FetchAgentResponse(FetchAgentResponseMessage) = "fetch_agent_response",
+    ArchiveAgentRequest(ArchiveAgentRequestMessage) = "archive_agent_request"
+        => AgentArchived(AgentArchivedMessage) = "agent_archived",
+    RefreshAgentRequest(RefreshAgentRequestMessage) = "refresh_agent_request"
+        => Status(StatusMessage) = "status",
     AgentUnarchiveRequest(AgentUnarchiveRequestMessage) = "agent.unarchive.request"
         => AgentUnarchiveResponse(AgentUnarchiveResponseMessage) = "agent.unarchive.response",
     CloseItemsRequest(CloseItemsRequestMessage) = "close_items_request"

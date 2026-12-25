@@ -204,7 +204,7 @@ impl Screens {
         if let Some(staged) = self.switching(id).and_then(|own| own.staged(agent)) {
             return Some(Controls::staged(staged, providers));
         }
-        let agent = self.told.directory.wanted.of(agent);
+        let agent = self.told.directory.chosen.of(agent);
         let can_switch = self.told.switches_providers;
         Some(Controls::of(&agent, providers, can_switch))
     }
@@ -496,7 +496,7 @@ impl Screens {
             return;
         };
         let providers = self.providers.get(&said.cwd).map(|all| &**all);
-        let wanted = self.told.directory.wanted.of(said);
+        let wanted = self.told.directory.chosen.of(said);
         let own = self.boxes.switching.entry(agent.to_owned()).or_default();
         if let Some(choice) = own.pick(&wanted, providers, provider, model) {
             self.choose(agent, choice, window, cx);
