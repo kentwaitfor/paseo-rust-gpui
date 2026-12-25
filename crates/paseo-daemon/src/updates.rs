@@ -8,6 +8,7 @@ use paseo_protocol::CreationSnapshot;
 use tokio::sync::{Notify, mpsc};
 
 use crate::catalogs::Offer;
+use crate::setups::SetupNews;
 use crate::workspaces::LabelNews;
 
 mod agents;
@@ -82,6 +83,8 @@ pub enum Update {
     Clients,
     /// The creation of a workspace or an agent came further.
     Creation(Box<CreationSnapshot>),
+    /// The setup of a new worktree came further.
+    Setup(Box<SetupNews>),
     /// The terminals in this folder are not as before.
     Terminals {
         cwd: String,

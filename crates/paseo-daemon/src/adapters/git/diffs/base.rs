@@ -1,12 +1,14 @@
+use std::path::Path;
+
 use paseo_core::git;
 
 use super::Unread;
 use crate::adapters::git::{command::run, git, refs_of_checkout};
 
 /// What the changes of a checkout are counted from: the branch, tag or commit that is `named`, or else its
-/// base. `None` if there is none.
-pub async fn base(folder: &str, named: Option<&str>) -> Result<Option<String>, Unread> {
-    let refs = refs_of_checkout(folder).await?;
+/// base. `None` if there is none. `all` has the worktrees that Paseo made.
+pub async fn base(folder: &str, named: Option<&str>, all: &Path) -> Result<Option<String>, Unread> {
+    let refs = refs_of_checkout(folder, all).await?;
     Ok(Some(match refs.compared_from(named)? {
         None => return Ok(None),
         Some(git::From::Branch(name)) => name,
