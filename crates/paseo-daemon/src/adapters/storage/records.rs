@@ -265,6 +265,7 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
         cwd: record.cwd,
         workspace_id: record.workspace_id,
         title: record.title,
+        passing_title: None,
         labels: record.labels,
         metadata: record.metadata,
         config: record.config.unwrap_or_default().into(),

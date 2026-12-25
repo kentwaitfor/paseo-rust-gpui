@@ -554,7 +554,10 @@ async fn go_on(api: &Api, id: &str, config: &Config) -> Result<wire::Session, Pr
 
 /// How to go back to the conversation.
 fn saved(id: &str, cwd: &str, title: Option<&str>, config: &Config, own: &str) -> Saved {
-    let mut metadata = json!({ "provider": ID, "cwd": cwd, "title": title });
+    let mut metadata = json!({ "provider": ID, "cwd": cwd });
+    if let Some(title) = title {
+        metadata["title"] = title.into();
+    }
     let chosen = [
         ("model", &config.model),
         ("thinkingOptionId", &config.thinking),

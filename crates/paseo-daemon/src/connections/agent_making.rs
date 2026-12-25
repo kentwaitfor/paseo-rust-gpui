@@ -233,6 +233,7 @@ impl Tools {
             cwd: seat.cwd,
             workspace_id: Some(seat.workspace),
             title: Some(asked.title),
+            passing_title: None,
             labels: asked.labels,
             metadata: Map::new(),
             config: Config {

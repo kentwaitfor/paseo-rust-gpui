@@ -260,7 +260,10 @@ pub struct Plan {
     pub provider: String,
     pub cwd: String,
     pub workspace_id: Option<String>,
+    /// The title that somebody chose. The provider gets to know it.
     pub title: Option<String>,
+    /// The title until somebody chooses one. The provider does not get to know it.
+    pub passing_title: Option<String>,
     pub labels: Map<String, Value>,
     pub metadata: Map<String, Value>,
     pub config: Config,
@@ -297,7 +300,7 @@ impl Agent {
             provider: plan.provider,
             cwd: plan.cwd,
             workspace_id: plan.workspace_id,
-            title: plan.title,
+            title: plan.title.or(plan.passing_title),
             labels: plan.labels,
             metadata: plan.metadata,
             options: plan.config.provider_options.clone().unwrap_or_default(),

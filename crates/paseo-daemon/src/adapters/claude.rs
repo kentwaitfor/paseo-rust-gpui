@@ -289,6 +289,7 @@ impl Claude {
             config,
             resume,
             passing,
+            title,
             ..
         } = opening;
         // A saved agent goes on in the mode that its user saw.
@@ -350,9 +351,13 @@ impl Claude {
             }
             None => None,
         };
+        let mut metadata = Conversation::metadata(&cwd, &model_name, config.thinking.as_deref());
+        if let Some(title) = title {
+            metadata.insert("title".into(), title.into());
+        }
         let conversation = Conversation::new(Start {
             earlier: replayed.unwrap_or_default(),
-            metadata: Conversation::metadata(&cwd, &model_name, config.thinking.as_deref()),
+            metadata,
             cwd: cwd.clone(),
             mode,
             model: model_name.clone(),
