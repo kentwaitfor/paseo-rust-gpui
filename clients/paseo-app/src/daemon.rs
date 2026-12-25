@@ -14,6 +14,7 @@ use gpui::{
 use jiff::Zoned;
 use paseo_client::Failure;
 use paseo_client::address::Address;
+use paseo_client::chat::Place;
 use paseo_client::connection::State;
 use paseo_client::directory::{self, ArchiveWish, Choice, Notice, WishNews};
 use paseo_client::files::{Read, ReadFile};
@@ -31,13 +32,13 @@ use paseo_network::{
     Archiving, Client, Delivered, Event, NewTerminal, News, Queue, Shows, Status, Viewer,
 };
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
+    ActiveTurnBehavior, AgentPermissionResponse, AgentRewindMode, ClearAgentAttentionMessage,
     ClearAgentAttentionMessageAgentId, SessionInboundMessage, SessionOutboundMessage,
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, FromTerminal, Hear, History, Screens, Setup, Switched,
-    Told, Waited, Withdrawn,
+    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Page, Prompts,
+    Screens, Setup, Switched, Told, Waited, Web, Withdrawn,
 };
 use paseo_settings_view::{
     Host, HostChange, Known, Problem, Reach, SettingsScreen, Speed, Updates, Way,
@@ -377,6 +378,34 @@ impl Daemon for Shared {
         Box::pin(async move { client.detach_agent(&agent).await })
     }
 
+    fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()> {
+        let client = self.client.clone();
+        let (agent, message) = (agent.to_owned(), message.to_owned());
+        Box::pin(async move { client.rewind(&agent, &message, mode).await })
+    }
+
+    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<Page> {
+        let client = self.client.clone();
+        let (agent, query) = (agent.to_owned(), query.to_owned());
+        Box::pin(async move {
+            let found = client.search_chat(&agent, &query, cursor).await?;
+            Ok(found.into())
+        })
+    }
+
+    fn list_prompts(&self, agent: &str) -> Answer<Prompts> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move { Ok(client.list_prompts(&agent).await?.into()) })
+    }
+
+    fn return_to_end(&self, agent: &str) {
+        self.client.return_to_end(agent);
+    }
+
+    fn jump(&self, agent: &str, to: Place) {
+        self.client.jump(agent, to);
+    }
+
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
         let (queue, message) = (self.queue(agent), message.to_owned());
         let shows = if at_once {
@@ -542,6 +571,16 @@ fn is_near(connection: &Direct) -> bool {
     is_desktop && connection.endpoint.is_loopback()
 }
 
+struct Internet;
+
+impl Web for Internet {
+    fn load(&self, address: &str) -> Fetched {
+        let loading = paseo_network::load(address);
+        // The text shows that there is no picture, and an address may be private, so nothing is said.
+        Box::pin(async move { loading.await.ok().map(Into::into) })
+    }
+}
+
 /// The time zone is asked for each time, because people travel.
 fn now(_: &App) -> Zoned {
     Zoned::now()
@@ -559,6 +598,7 @@ fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
         has_times: can("workspaceSortTimes"),
         has_queue: can("agentMessageQueue"),
         switches_providers: can("providerSwitching"),
+        lists_prompts: can("agentTimelinePromptIndex"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
         detaches: can("agentDetach"),
@@ -599,7 +639,7 @@ fn show_screens(
     });
     let daemon = Rc::new(Shared(connected.clone()));
     let screens = shell.update(cx, |shell, cx| {
-        Screens::open(shell, daemon, now, window, cx)
+        Screens::open(shell, daemon, Rc::new(Internet), now, window, cx)
     });
     let screens = screens.downgrade();
     let _ = connected.screens.set(screens.clone());

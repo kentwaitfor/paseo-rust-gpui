@@ -7,16 +7,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Window};
+use gpui::{App, Context, Entity, EventEmitter, Pixels, SharedString, Subscription, Window};
 use paseo_attachments::{Source, There, written_out};
 use paseo_attachments_view::Album;
 use paseo_client::chat::Picture as WrittenOut;
 use paseo_content::links::{PicturePlace, picture_place};
+use paseo_content::markdown::find::Query;
 use paseo_content::markdown::prepare::{Growth, Options};
 use paseo_content::markdown::reveal::Reveal;
 use paseo_ui::content::{
-    Bitmap, Choices, Density, Enlarged, Followed, Listing, Markdown, Picture, Place, Press, Rows,
-    Selection,
+    Bitmap, Choices, Density, Enlarged, Followed, Lettering, Listing, Markdown, Match, Picture,
+    Place, Plain, Press, Rows, Selection,
 };
 use paseo_ui::layout::Viewport;
 
@@ -43,6 +44,7 @@ pub(crate) struct Texts {
     folder: Option<String>,
     written: HashMap<Key, Written>,
     listed: HashMap<Key, Listed>,
+    plain: HashMap<Key, Entity<Plain>>,
     paced: HashMap<Key, Entity<Paced>>,
     album: Entity<Album>,
     /// The pictures that the texts wait for, as they are written there.
@@ -121,20 +123,29 @@ impl Lines {
 
 impl EventEmitter<TextsEvent> for Texts {}
 
-/// There is no way yet to load something from the web.
+fn is_of_web(address: &str) -> bool {
+    let scheme = address.split(':').next().unwrap_or_default();
+    ["http", "https"]
+        .iter()
+        .any(|web| scheme.eq_ignore_ascii_case(web))
+}
+
 fn source_of(place: PicturePlace) -> Option<Source> {
     match place {
         PicturePlace::File { folder, path } => Some(Source::Daemon(There {
             folder: Some(folder),
             path,
         })),
-        PicturePlace::Address(address) => Some(Source::Here(WrittenOut {
-            bytes: written_out(&address)?.into(),
-            id: address,
-            name: None,
-            // What it is shows in the bytes.
-            mime: String::new(),
-        })),
+        PicturePlace::Address(address) => match written_out(&address) {
+            Some(bytes) => Some(Source::Here(WrittenOut {
+                bytes: bytes.into(),
+                id: address,
+                name: None,
+                // What it is shows in the bytes.
+                mime: String::new(),
+            })),
+            None => is_of_web(&address).then_some(Source::Web(address)),
+        },
     }
 }
 
@@ -150,6 +161,7 @@ impl Texts {
             folder: None,
             written: HashMap::new(),
             listed: HashMap::new(),
+            plain: HashMap::new(),
             paced: HashMap::new(),
             album,
             waiting: Vec::new(),
@@ -158,6 +170,25 @@ impl Texts {
 
     pub(crate) fn selection(&self) -> &Entity<Selection> {
         &self.selection
+    }
+
+    /// Where a message has what somebody looks for. Only what people and agents wrote is searched.
+    pub(crate) fn matches(&self, row: &str, query: &Query, cx: &App) -> Vec<Match> {
+        let row = SharedString::from(row);
+        let place = self.place(&Key { row, part: 0 });
+        place.map_or_else(Vec::new, |place| {
+            self.selection.read(cx).matches(place, query)
+        })
+    }
+
+    pub(crate) fn mark(&self, found: Option<Match>, cx: &mut App) {
+        self.selection
+            .update(cx, |selection, cx| selection.mark(found, cx));
+    }
+
+    /// Where a match starts in the window, if it was drawn last.
+    pub(crate) fn top_of(&self, found: &Match, cx: &App) -> Option<Pixels> {
+        self.selection.read(cx).top_of(found)
     }
 
     pub(crate) fn set_folder(&mut self, folder: Option<&str>) {
@@ -175,6 +206,7 @@ impl Texts {
         let stays = |key: &Key| !gone.iter().any(|row| *row == key.row);
         self.written.retain(|key, _| stays(key));
         self.listed.retain(|key, _| stays(key));
+        self.plain.retain(|key, _| stays(key));
         self.paced.retain(|key, _| stays(key));
         self.waiting.retain(|(key, ..)| stays(key));
     }
@@ -341,24 +373,59 @@ impl Texts {
         view
     }
 
+    fn letter(
+        &mut self,
+        key: &Key,
+        text: &str,
+        lettering: Lettering,
+        cx: &mut Context<Self>,
+    ) -> Entity<Plain> {
+        let choices = Choices::of(cx);
+        if let Some(view) = self.plain.get(key) {
+            view.update(cx, |view, cx| {
+                view.set_look(lettering, choices, cx);
+                view.set_text(text, cx);
+            });
+            return view.clone();
+        }
+        let place = self.place(key);
+        let view = cx.new(|cx| {
+            let view = Plain::new(text, lettering, choices);
+            match place {
+                Some(place) => view.selected_in(&self.selection, place, cx),
+                None => view,
+            }
+        });
+        self.plain.insert(key.clone(), view.clone());
+        view
+    }
+
+    /// Text that comes at an even pace while it grows.
     fn pace(
         &mut self,
-        key: Key,
-        text: &str,
+        what: &Letters,
         growth: Growth,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<Paced> {
-        let view = self.paced.entry(key.clone()).or_insert_with(|| {
-            let view = cx.new(|cx| Paced::new(text, cx));
-            cx.observe(&view, move |_, _, cx| {
+    ) -> Entity<Plain> {
+        let key = what.key.clone();
+        let paced = self.paced.entry(key.clone()).or_insert_with(|| {
+            let paced = cx.new(|cx| Paced::new(&what.text, cx));
+            cx.observe(&paced, move |texts, paced, cx| {
+                if let Some(view) = texts.plain.get(&key) {
+                    let shown = paced.read(cx).shown().to_owned();
+                    view.update(cx, |view, cx| view.set_text(&shown, cx));
+                }
                 cx.emit(TextsEvent::Resized(key.row.clone()));
             })
             .detach();
-            view
+            paced
         });
-        view.update(cx, |view, cx| view.set_text(text, growth, window, cx));
-        view.clone()
+        let shown = paced.update(cx, |paced, cx| {
+            paced.set_text(&what.text, growth, window, cx);
+            paced.shown().to_owned()
+        });
+        self.letter(&what.key, &shown, what.lettering, cx)
     }
 }
 
@@ -395,12 +462,14 @@ impl Shelf {
         }
     }
 
-    pub(crate) fn thinking(&self, part: usize, text: &str, growth: Growth) -> Thinking {
-        Thinking {
+    /// Text without Markdown.
+    pub(crate) fn letters(&self, part: usize, text: &str, lettering: Lettering) -> Letters {
+        Letters {
             texts: self.texts.clone(),
             key: self.key(part),
             text: SharedString::from(text),
-            growth,
+            lettering,
+            growth: None,
         }
     }
 }
@@ -458,20 +527,38 @@ impl RenderOnce for Code {
     }
 }
 
-/// Text without Markdown that comes at an even pace while it grows.
+/// Text without Markdown.
 #[derive(IntoElement)]
-pub(crate) struct Thinking {
-    pub(crate) texts: Entity<Texts>,
-    pub(crate) key: Key,
-    pub(crate) text: SharedString,
-    pub(crate) growth: Growth,
+pub(crate) struct Letters {
+    texts: Entity<Texts>,
+    key: Key,
+    text: SharedString,
+    lettering: Lettering,
+    /// If it comes at an even pace.
+    growth: Option<Growth>,
 }
 
-impl RenderOnce for Thinking {
+impl Letters {
+    pub(crate) fn paced(mut self, growth: Growth) -> Self {
+        self.growth = Some(growth);
+        self
+    }
+
+    /// How high it gets in this width.
+    pub(crate) fn height(&self, width: Pixels, window: &Window, cx: &mut App) -> Pixels {
+        let view = self.texts.clone().update(cx, |texts, cx| {
+            texts.letter(&self.key, &self.text, self.lettering, cx)
+        });
+        view.update(cx, |view, cx| view.height(width, window, cx))
+    }
+}
+
+impl RenderOnce for Letters {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let texts = self.texts.clone();
-        texts.update(cx, |texts, cx| {
-            texts.pace(self.key, &self.text, self.growth, window, cx)
+        texts.update(cx, |texts, cx| match self.growth {
+            Some(growth) => texts.pace(&self, growth, window, cx),
+            None => texts.letter(&self.key, &self.text, self.lettering, cx),
         })
     }
 }
@@ -504,6 +591,10 @@ impl Paced {
         self.go_on(window, cx);
     }
 
+    fn shown(&self) -> &str {
+        self.reveal.shown().trim_end()
+    }
+
     fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.reveal.is_settled() || self.is_waiting {
             return;
@@ -517,11 +608,5 @@ impl Paced {
             }
             paced.go_on(window, cx);
         });
-    }
-}
-
-impl Render for Paced {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        gpui::div().child(SharedString::from(self.reveal.shown().trim_end()))
     }
 }
