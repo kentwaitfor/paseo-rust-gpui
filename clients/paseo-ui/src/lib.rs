@@ -25,6 +25,7 @@ pub mod icon;
 pub mod layout;
 pub mod lightbox;
 pub mod loader;
+pub mod logo;
 pub mod menu;
 pub mod metrics;
 pub mod names;

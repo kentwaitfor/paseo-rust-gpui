@@ -3,17 +3,16 @@
 use gpui::prelude::*;
 use gpui::{App, Context, Div, Entity, SharedString, Window, div, px};
 use paseo_settings::{ContentWidth, FontFamily, Width};
-use paseo_ui::control::Press;
 use paseo_ui::font;
 use paseo_ui::layout::Sizing;
 use paseo_ui::segments::{Segment, close_segments};
-use paseo_ui::theme::{ActiveTheme, prefer};
+use paseo_ui::theme::ActiveTheme;
 
-use crate::choices::{Choices, preference};
+use crate::choices::Choices;
 use crate::names;
 use crate::preview::{Look, preview};
 use crate::select::{Question, Select, colors};
-use crate::theme_tile::themes;
+use crate::theme_tile::theme_tiles;
 use crate::typed::{Typed, TypedField, digits};
 use paseo_ui::card::{Room, card, row, rows, section};
 
@@ -69,18 +68,8 @@ impl Appearance {
     }
 
     fn themes(&self, window: &Window, cx: &Context<Self>) -> Div {
-        let theme = cx.theme();
-        let chosen = self.choices.read(cx).settings().theme;
-        let choose = |choice| -> Press {
-            Box::new(cx.listener(move |this, _, window, cx| {
-                this.choices.update(cx, |choices, cx| {
-                    choices.change(|settings| settings.theme = choice, cx);
-                });
-                prefer(preference(choice), window, cx);
-            }))
-        };
-        let themes = themes(chosen, self.is_compact, choose, theme, window);
-        card(theme).p_3().child(themes)
+        let themes = theme_tiles(&self.choices, self.is_compact, window, cx);
+        card(cx.theme()).p_3().child(themes)
     }
 
     fn width(&self, window: &Window, cx: &Context<Self>) -> Div {
