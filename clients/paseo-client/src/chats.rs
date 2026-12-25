@@ -54,6 +54,8 @@ pub struct OpenChat {
     pub tasks: Vec<Task>,
     /// The prompts that are on their way to the daemon, by the ID that this client gave them.
     pub sending: Vec<String>,
+    /// The number of the last time that messages were taken away. It is `None` if that never happened.
+    pub rewound: Option<i64>,
     /// It took a page, which can be one without any use for it.
     had_page: bool,
     /// Which part of the chat came from the disk, until the first page. It goes on from there.
@@ -398,6 +400,20 @@ impl Chats {
             time: Time::default(),
         };
         self.live(around, &told.agent_id, &live);
+        self.show_rewind(&told.agent_id);
+    }
+
+    fn show_rewind(&mut self, agent: &str) {
+        let Some(open) = self.open.get(agent) else {
+            return;
+        };
+        let epoch = open.chat.coverage.as_ref().map(|own| &own.epoch);
+        let last = self.rewinds.get(agent);
+        let last = last.filter(|last| Some(&last.epoch) == epoch);
+        let last = last.map(|last| last.seq);
+        if open.rewound != last {
+            self.change(agent).rewound = last;
+        }
     }
 
     fn live(&mut self, around: &mut Around<'_>, agent: &str, live: &Live) {
@@ -583,6 +599,7 @@ impl Chats {
             ..page.clone()
         });
         let missing = self.apply(around.directory, forced.as_ref().unwrap_or(page));
+        self.show_rewind(agent);
         if let Some(place) = missing {
             self.recover(around, agent, place);
         }

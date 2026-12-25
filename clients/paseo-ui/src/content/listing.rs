@@ -238,6 +238,7 @@ impl Element for Lines {
             scrolls: &[],
             selected: self.listing.read(cx).selected(cx),
             marking: self.style.selected_plainly,
+            found: None,
             hovered: None,
             figures: &[],
             pictures: &Pictures::new(),
