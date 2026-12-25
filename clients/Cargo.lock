@@ -3995,6 +3995,8 @@ dependencies = [
  "paseo-settings-view",
  "paseo-terminal",
  "paseo-ui",
+ "paseo-workspaces",
+ "serde_json",
  "tokio",
  "uuid",
  "web-sys",
@@ -4272,6 +4274,8 @@ name = "paseo-settings-view"
 version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
+ "paseo-highlight",
+ "paseo-hosts",
  "paseo-settings",
  "paseo-ui",
  "serde",
@@ -4341,6 +4345,7 @@ dependencies = [
  "paseo-protocol",
  "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]

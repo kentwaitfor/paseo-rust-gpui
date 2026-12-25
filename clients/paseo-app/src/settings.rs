@@ -20,6 +20,12 @@ pub(crate) fn load(storage: &Rc<dyn Storage>, cx: &mut App) -> Entity<Choices> {
     cx.new(|_| Choices::load(DEVICE, storage.clone()))
 }
 
+/// Puts into the sidebar what was chosen for it.
+fn show_sidebar(shell: &Entity<Shell>, choices: &Entity<Choices>, cx: &mut App) {
+    let has_usage = choices.read(cx).settings().sidebar_footer.shows_usage();
+    shell.update(cx, |shell, cx| shell.show_usage(has_usage, cx));
+}
+
 fn sending(settings: &Settings) -> Sending {
     Sending {
         behavior: match settings.send_behavior {
@@ -50,7 +56,15 @@ pub(crate) fn follow(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<SettingsScreen> {
-    let screen = cx.new(|cx| SettingsScreen::new(shell, choices, cx));
+    show_sidebar(shell, &choices, cx);
+    let follower = shell.downgrade();
+    cx.observe(&choices, move |choices, cx| {
+        if let Some(shell) = follower.upgrade() {
+            show_sidebar(&shell, &choices, cx);
+        }
+    })
+    .detach();
+    let screen = cx.new(|cx| SettingsScreen::new(shell, choices, window, cx));
     let settings = screen.clone();
     window
         .subscribe(shell, cx, move |shell, asked, window, cx| {
@@ -64,7 +78,7 @@ pub(crate) fn follow(
                     let settings = settings.clone().into();
                     shell.update(cx, |shell, cx| shell.show_in_front(settings, window, cx));
                 }
-                Asked::DirectConnection => {}
+                Asked::DirectConnection | Asked::AddProject => {}
             }
         })
         .detach();

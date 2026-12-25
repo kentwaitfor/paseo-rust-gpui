@@ -21,6 +21,8 @@ pub struct Segment {
     pub is_selected: bool,
     /// It can't be taken now, and a mouse that rests on it learns why.
     pub why_not: Option<Tooltip>,
+    /// What a mouse that rests on one that can be taken learns.
+    pub tooltip: Option<Tooltip>,
     /// It can't be taken now, for a reason that all of them share.
     pub is_disabled: bool,
     /// Only for one that is not selected yet.
@@ -83,6 +85,7 @@ fn segment(choice: Segment, sizing: Sizing, window: &Window, cx: &App) -> Contro
         icon,
         is_selected,
         why_not,
+        tooltip,
         is_disabled,
         on_choose,
     } = choice;
@@ -136,8 +139,8 @@ fn segment(choice: Segment, sizing: Sizing, window: &Window, cx: &App) -> Contro
         .children(icon.map(|icon| icon.draw(icon::SM, sizing).text_color(color)))
         .child(div().min_w_0().truncate().child(label));
     let control = Control::new(name, button, Ring::Around(radius::FULL)).disabled(is_disabled);
-    let control = match why_not {
-        Some(why) => control.tooltip(why),
+    let control = match why_not.or(tooltip) {
+        Some(tooltip) => control.tooltip(tooltip),
         None => control,
     };
     if is_selected {
