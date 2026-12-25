@@ -3,7 +3,7 @@ use std::sync::Arc;
 use paseo_core::agents::{Plan, Reason, Visibility};
 use paseo_core::workspaces::{Wishes, Workspace};
 use paseo_protocol::SessionInboundMessage as Request;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::*;
 use crate::adapters::files::TestFolder;
@@ -176,6 +176,32 @@ async fn a_client_that_comes_back_gets_only_the_agents_that_changed() {
     let again = client.ask(&daemon, ask(old)).await;
     assert_eq!(again["sync"]["reason"], "generation_changed");
     assert_eq!(again["entries"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renamed_agent_is_no_news_about_its_workspace() {
+    let folder = TestFolder::new();
+    let daemon = daemon(&folder).await;
+    agent(&daemon, &folder, "a").await;
+    for sync in [json!({}), json!(null)] {
+        let mut client = Client::new(&daemon);
+        let mut ask = json!({ "type": "fetch_workspaces_request", "requestId": "r",
+            "subscribe": {}, "sync": sync });
+        if sync.is_null() {
+            ask.as_object_mut().unwrap().remove("sync");
+        }
+        let before = client.ask(&daemon, ask.clone()).await;
+        let name = format!("after {}", before["entries"][0]["id"]);
+        let labels = Map::new();
+        let described = daemon.agents.describe("a", Some(&name), &labels);
+        described.await.unwrap();
+        assert_eq!(client.hear(&daemon).await, Vec::<Value>::new());
+
+        let since = |list: &Value| list["entries"][0]["statusEnteredAt"].clone();
+        let after = client.ask(&daemon, ask).await;
+        assert!(since(&before).is_string());
+        assert_eq!(since(&after), since(&before));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

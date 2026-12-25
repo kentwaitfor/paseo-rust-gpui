@@ -14,6 +14,10 @@ use paseo_protocol::{
 use crate::adapters::git;
 use crate::workspaces::Entry;
 
+mod standings;
+
+pub use standings::Standings;
+
 /// A workspace on its own, as in the answer to opening one.
 pub fn workspace(entry: Entry) -> CreationSnapshotWorkspace {
     let Entry {
@@ -103,8 +107,8 @@ fn place(workspace: &Workspace, project: &Project) -> ProjectPlacementPayload {
 }
 
 /// A workspace in a list, which also says what its agents are doing. `agents` has the archived
-/// ones too, because the user wrote to them as well.
-pub fn listed(entry: Entry, agents: &[Agent]) -> CreationSnapshotWorkspace {
+/// ones too, because the user wrote to them as well. `standings` are those that this client saw.
+pub fn listed(entry: Entry, agents: &[Agent], standings: &Standings) -> CreationSnapshotWorkspace {
     let mut described = workspace(entry);
     let own = agents
         .iter()
@@ -122,26 +126,29 @@ pub fn listed(entry: Entry, agents: &[Agent]) -> CreationSnapshotWorkspace {
     });
     let working = helped.filter_map(|agent| agent.subagents_work_since.as_deref());
     let own = own.filter(|agent| agent.archived_at.is_none());
-    let standings = own
+    let each = own
         .clone()
         .map(|agent| (agent.standing(), agent.standing_since()))
         .chain(working.map(|since| (Standing::Running, since)));
-    let standing = standings.clone().map(|(standing, _)| standing).min();
-    let since = standings
+    let standing = each.clone().map(|(standing, _)| standing).min();
+    let since = each
         .filter(|(one, _)| Some(*one) == standing)
         .map(|(_, since)| since)
         .max();
-    described.status = match standing.unwrap_or(Standing::Done) {
+    let first = match since {
+        Some(since) => Some(since.to_owned()),
+        None => described.created_at.clone(),
+    };
+    let standing = standing.unwrap_or(Standing::Done);
+    let since = standings.since(&described.id, standing, first, crate::agents::now);
+    described.status_entered_at = Some(since);
+    described.status = match standing {
         Standing::NeedsInput => CreationSnapshotWorkspaceStatus::NeedsInput,
         Standing::Failed => CreationSnapshotWorkspaceStatus::Failed,
         Standing::Running => CreationSnapshotWorkspaceStatus::Running,
         Standing::Waiting => CreationSnapshotWorkspaceStatus::Waiting,
         Standing::Attention => CreationSnapshotWorkspaceStatus::Attention,
         Standing::Done => CreationSnapshotWorkspaceStatus::Done,
-    };
-    described.status_entered_at = match since {
-        Some(since) => Some(Some(since.to_owned())),
-        None => Some(described.created_at.clone()),
     };
     let waits_for: usize = own.map(Agent::waits_for).sum();
     described.last_user_message_at = Some(last_message);
