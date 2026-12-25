@@ -63,6 +63,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-content/tests/original-copies.jsonl` | What Paseo's app copied when parts of random texts were selected, recorded for tests |
 | `clients/paseo-hosts/src` | Written in Rust after the rules of Paseo's app and its protocol package for addresses, links for pairing, the form for a direct connection and the list of kept hosts, with their texts |
 | `clients/paseo-hosts/tests/original-forms.jsonl` | What Paseo's form for a direct connection made of 400 random stories, recorded from its source |
+| `clients/paseo-hosts-view/src` | Written in Rust after the form of Paseo's app for a direct connection |
 | `clients/paseo-hosts/tests/original-registry.jsonl` | How Paseo's app kept 300 random lists of hosts, recorded from its source |
 | `clients/paseo-settings/src` | Written in Rust after the rules by which Paseo's app keeps a person's choices |
 | `clients/paseo-settings/tests/original-settings*.jsonl` | How Paseo's app read, changed and kept 300 random sets of choices, recorded from its source |
