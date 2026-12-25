@@ -54,6 +54,8 @@ pub struct Screens {
     pub(crate) album: Entity<Album>,
     /// One of them, over everything.
     lightbox: Entity<Lightbox>,
+    /// The agent in whose chat the large picture is.
+    enlarged_in: Option<String>,
     pub(crate) boxes: Boxes,
     /// By the folders. They stay for when the user comes back to one.
     pub(crate) providers: BTreeMap<String, Catalog>,
@@ -123,6 +125,7 @@ impl Screens {
                 chats: BTreeMap::new(),
                 album: cx.new(|_| Album::new(Rc::new(fetch))),
                 lightbox: cx.new(|cx| Lightbox::new(cx)),
+                enlarged_in: None,
                 boxes: Boxes::new(&*storage(cx)),
                 providers: BTreeMap::new(),
                 labels: BTreeMap::new(),
@@ -291,20 +294,31 @@ impl Screens {
         }
     }
 
-    /// The open chat gets what is new, and those without a tab go. The others wait until the user
-    /// comes back to them.
-    /// Shows a picture as large as the window allows.
+    /// Shows a picture of the chat that is to see as large as the window allows.
     pub(crate) fn enlarge(
-        &self,
+        &mut self,
         picture: Arc<Bitmap>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.lightbox
             .update(cx, |lightbox, cx| lightbox.open(picture, window, cx));
+        self.enlarged_in = self.shown_agent();
     }
 
+    /// A large picture goes with its chat.
+    fn close_picture_of_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.enlarged_in.is_some() && self.enlarged_in != self.shown_agent() {
+            self.enlarged_in = None;
+            self.lightbox
+                .update(cx, |lightbox, cx| lightbox.close(window, cx));
+        }
+    }
+
+    /// The open chat gets what is new, and those without a tab go. The others wait until the user
+    /// comes back to them.
     pub(crate) fn show_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_picture_of_others(window, cx);
         let open = self.open_agents();
         self.chats.retain(|agent, _| open.contains(agent));
         self.boxes.keep(&open);
@@ -336,7 +350,7 @@ impl Screens {
     }
 
     fn hear_chat(
-        &self,
+        &mut self,
         agent: &str,
         view: &Entity<ChatView>,
         event: &ChatEvent,
