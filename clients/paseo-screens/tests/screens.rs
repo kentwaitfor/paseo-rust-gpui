@@ -19,6 +19,7 @@ use paseo_client::chats::{self, Load, OpenChat, ShownChat, Status};
 use paseo_client::directory::{
     Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Tone, Turn, Workspaces,
 };
+use paseo_client::files::folders::Found;
 use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::questions::Failure;
@@ -28,7 +29,7 @@ use paseo_client::upload::File;
 use paseo_composer_view::names as composer;
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentRewindMode,
-    SessionInboundMessage, SubscribeTerminalRequest, TerminalDefaultColors, TerminalInputMessage,
+    ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SubscribeTerminalRequest, TerminalDefaultColors, TerminalInputMessage,
     UploadedFileAttachment,
 };
 use paseo_screens::{
@@ -57,7 +58,6 @@ const PICTURE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" hei
 const TIME: &str = "2026-01-01T00:00:00.000Z";
 
 /// Writes down what is asked of it, and says yes to everything unless it is `broken`.
-#[derive(Default)]
 struct Asked {
     notes: RefCell<Vec<String>>,
     folders: RefCell<Vec<Option<String>>>,
@@ -66,10 +66,31 @@ struct Asked {
     is_broken: Cell<bool>,
     /// What a provider says about the next choice.
     notice: Cell<Option<Notice>>,
+    /// The commands of all agents, or why there are none.
+    commands: RefCell<Result<Vec<String>, String>>,
+    /// Who asked for them.
+    asked_commands: RefCell<Vec<String>>,
     /// Its answers do not come.
     is_slow: Cell<bool>,
     /// It makes no terminals and gives none a name, for this reason.
     refuses: RefCell<Option<String>>,
+}
+
+impl Default for Asked {
+    fn default() -> Self {
+        Self {
+            notes: RefCell::default(),
+            folders: RefCell::default(),
+            lists: Heard::default(),
+            terminals: Heard::default(),
+            is_broken: Cell::default(),
+            notice: Cell::default(),
+            commands: RefCell::new(Ok(vec![])),
+            asked_commands: RefCell::default(),
+            is_slow: Cell::default(),
+            refuses: RefCell::default(),
+        }
+    }
 }
 
 /// How long the daemon takes to answer.
@@ -262,6 +283,27 @@ impl Daemon for Asked {
             controls: from(fast),
             options: setup.provider_options.into_iter().flatten().collect(),
         })
+    }
+
+    fn list_commands(&self, agent: &str) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>> {
+        self.asked_commands.borrow_mut().push(agent.into());
+        let answer = match &*self.commands.borrow() {
+            Ok(names) => Ok(names
+                .iter()
+                .map(|name| json!({ "name": name, "description": "", "argumentHint": "" }))
+                .map(from)
+                .collect()),
+            Err(why) => Err(Failure::TimedOut(why.clone())),
+        };
+        Box::pin(async { answer })
+    }
+
+    fn search_files(&self, folder: &str, text: &str) -> Answer<Vec<Found>> {
+        self.note(format!("search {folder} for {text}"));
+        self.answer(from(json!([
+            { "path": "docs/best.md", "kind": "file" },
+            { "path": "docs", "kind": "directory" },
+        ])))
     }
 
     fn read_file(&self, file: ReadFile) -> Answer<Read> {
@@ -1626,4 +1668,50 @@ fn it_says_why_the_agent_could_not_go_back() {
     assert_eq!(app.said(), "It took too long");
     assert_eq!(app.written(), "");
     assert!(!app.is_there(&chat::REWIND_MENU));
+}
+
+#[test]
+fn a_command_is_offered_as_soon_as_the_chat_is_open() {
+    let mut app = App::open(WIDE);
+    app.asked.commands.replace(Ok(vec!["fast".into(), "fast".into()]));
+    app.tell(vec![agent("a", "one", &json!({}))]);
+    app.driver.click(&row("one"));
+    app.load("a", Status::Ready, true);
+    assert_eq!(app.asked.asked_commands.take(), ["a"]);
+    app.driver.type_text("/fa");
+    assert!(app.is_there(&composer::completion("/fast")));
+    app.driver.press("enter");
+    assert_eq!(app.written(), "/fast ");
+    // News of the chat are no reason to ask again.
+    app.load("a", Status::Ready, true);
+    assert!(app.asked.asked_commands.take().is_empty());
+}
+
+#[test]
+fn commands_that_do_not_come_are_asked_for_again() {
+    let mut app = App::open(WIDE);
+    app.asked.commands.replace(Err("It took too long".into()));
+    app.tell(vec![agent("a", "one", &json!({}))]);
+    app.driver.click(&row("one"));
+    app.load("a", Status::Ready, true);
+    app.driver.type_text("/");
+    app.driver.wait(Duration::from_millis(300));
+    assert!(app.is_there(&composer::COMPLETION_LOADING));
+    app.driver.wait(Duration::from_secs(7));
+    assert_eq!(app.asked.asked_commands.take().len(), 4);
+    assert!(app.is_there(&composer::COMPLETION_ERROR));
+    app.asked.commands.replace(Ok(vec!["fast".into()]));
+    app.driver.click(&composer::COMPLETION_RETRY);
+    assert!(app.is_there(&composer::completion("/fast")));
+    assert!(app.driver.has_focus(&composer::TEXT));
+}
+
+#[test]
+fn a_file_of_the_workspace_can_be_named() {
+    let mut app = App::open_chat(Turn::default());
+    app.driver.type_text("See @be");
+    app.driver.wait(Duration::from_millis(200));
+    assert_eq!(app.asked.take(), ["search / for be"]);
+    app.driver.press("up enter");
+    assert_eq!(app.written(), "See \"docs\"");
 }

@@ -54,6 +54,19 @@ pub const OPTION_CHOICES: Name = Name::new("agent-feature-list");
 pub const QUEUE: Name = Name::new("composer-queue");
 pub const QUEUE_RETRY: Name = Name::new("composer-queue-retry");
 
+/// The list of commands or files.
+pub const COMPLETION: Name = Name::new("composer-autocomplete-popover");
+pub const COMPLETION_LOADING: Name = Name::new("composer-autocomplete-loading");
+pub const COMPLETION_ERROR: Name = Name::new("composer-autocomplete-error");
+// Not in Paseo, where they have no names.
+pub const COMPLETION_SPINNER: Name = Name::new("composer-autocomplete-spinner");
+pub const COMPLETION_RETRY: Name = Name::new("composer-autocomplete-retry");
+
+/// An entry of that list, by what it says. It has no name in Paseo.
+pub fn completion(label: &str) -> Name {
+    Name::of("composer-autocomplete-row", label)
+}
+
 pub fn option(key: &str) -> Name {
     Name::of("agent-feature", key)
 }

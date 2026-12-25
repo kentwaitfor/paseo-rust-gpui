@@ -14,6 +14,7 @@ paseo-attachments-view = { path = "../paseo-attachments-view" }
 paseo-chat = { path = "../paseo-chat" }
 paseo-chat-view = { path = "../paseo-chat-view" }
 paseo-client = { path = "../paseo-client" }
+paseo-completion = { path = "../paseo-completion" }
 paseo-composer = { path = "../paseo-composer" }
 paseo-composer-view = { path = "../paseo-composer-view" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }

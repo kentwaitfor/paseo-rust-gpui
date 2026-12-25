@@ -15,6 +15,7 @@ use paseo_attachments::{Basket, Item, Upload, picture_type};
 use paseo_attachments_view::{Album, Line, LineEvent, Room};
 use paseo_client::directory::Choice;
 use paseo_client::prompts::When;
+use paseo_completion::{File, Key, Own, Pick, Typed};
 use paseo_composer::controls::Controls;
 use paseo_composer::{Arrow, Button, Context as Held, Queue, Recall, Situation};
 use paseo_ui::alert;
@@ -27,13 +28,14 @@ use paseo_ui::metrics::Metric;
 use paseo_ui::names::Named;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::popover::Opens;
-use paseo_ui::shell::FocusPrevious;
+use paseo_ui::shell::{FocusNext, FocusPrevious};
 use paseo_ui::shortcut::{Keyboard, Shortcut};
 use paseo_ui::text_field::{Help, Kind, TextField, TextFieldEvent};
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Toast};
 
 use crate::attach::{self, Wanted};
+use crate::completion::{Completion, CompletionEvent, Offers};
 use crate::controls::{Row, RowEvent, is_toggle};
 use crate::sizes::{Sizes, is_compact, is_narrow};
 use crate::waiting::{self, Tell};
@@ -71,6 +73,8 @@ pub struct Feed {
     pub switch: Option<String>,
     /// What the user has sent before, with the newest first.
     pub sent: Rc<[String]>,
+    /// The commands and files that it offers.
+    pub offers: Offers,
 }
 
 /// What the user wants.
@@ -105,6 +109,12 @@ pub enum BoxEvent {
     SendNow(String),
     Cancel(String),
     RetryQueue,
+    /// Look for files with this text. [`MessageBox::found_files`] tells what came of it.
+    SearchFiles(String),
+    /// Ask for the commands of the provider again.
+    RetryCommands,
+    /// Do this instead of sending something. [`MessageBox::sent`] ends it.
+    Run(Own),
 }
 
 /// Somebody wants to see a picture larger.
@@ -134,9 +144,10 @@ pub struct MessageBox {
     /// How often it got or lost the focus, so that only a change of it fades.
     fades: usize,
     row: Entity<Row>,
+    completion: Entity<Completion>,
     /// How wide it was drawn.
     width: Option<Pixels>,
-    _heard: [Subscription; 4],
+    _heard: [Subscription; 5],
 }
 
 impl EventEmitter<BoxEvent> for MessageBox {}
@@ -179,12 +190,19 @@ impl MessageBox {
         let line = format!("composer-{agent}");
         let line = cx.new(|cx| Line::new(line, Room::Whole, Opens::Above, album, cx));
         let attach = cx.new(attach::menu);
+        let offers = feed.offers.clone();
+        let completion = cx.new(|cx| {
+            let mut completion = Completion::new();
+            completion.offer(offers, cx);
+            completion
+        });
         Self {
             _heard: [
                 cx.subscribe(&field, Self::hear_field),
                 cx.subscribe_in(&row, window, Self::hear_row),
                 cx.subscribe(&line, Self::hear_line),
                 cx.subscribe(&attach, Self::hear_menu),
+                cx.subscribe_in(&completion, window, Self::hear_completion),
             ],
             basket: Basket::new(items),
             line,
@@ -198,6 +216,7 @@ impl MessageBox {
             is_focused: false,
             fades: 0,
             row,
+            completion,
             width: None,
         }
     }
@@ -207,6 +226,8 @@ impl MessageBox {
         self.row.update(cx, |row, cx| {
             row.show(feed.controls.clone(), feed.is_connected, cx);
         });
+        let offers = feed.offers.clone();
+        self.completion.update(cx, |own, cx| own.offer(offers, cx));
         self.feed = feed;
         cx.notify();
     }
@@ -386,6 +407,7 @@ impl MessageBox {
 
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.revision += 1;
+        self.follow_typed(cx);
         cx.emit(BoxEvent::Changed);
         cx.notify();
     }
@@ -401,7 +423,8 @@ impl MessageBox {
             TextFieldEvent::Pasted(entries) if self.feed.is_connected => {
                 self.take_in(entries.clone(), cx);
             }
-            TextFieldEvent::Moved | TextFieldEvent::Return | TextFieldEvent::Pasted(_) => {}
+            TextFieldEvent::Moved => self.follow_typed(cx),
+            TextFieldEvent::Return | TextFieldEvent::Pasted(_) => {}
         }
     }
 
@@ -474,6 +497,9 @@ impl MessageBox {
         if is_command && is_slash && !keys.alt {
             return self.choose_next(Controls::next_level, cx);
         }
+        if !Pointer::of(cx).is_finger() && self.press_completion(&key.key, window, cx) {
+            return true;
+        }
         let is_plain = !keys.modified();
         let arrow = match key.key.as_str() {
             "up" => Arrow::Up,
@@ -516,6 +542,11 @@ impl MessageBox {
     fn send(&mut self, otherwise: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.text(cx).trim().to_owned();
         if text.is_empty() && !self.basket.has_items() || self.is_busy() {
+            return;
+        }
+        let own = Own::sent(&text, self.basket.has_items());
+        if let Some(own) = own.filter(|_| self.feed.offers.has_own) {
+            self.run(own, window, cx);
             return;
         }
         let situation = self.feed.situation;
@@ -701,6 +732,12 @@ impl MessageBox {
             .border_color(Color::TRANSPARENT)
             .bg(theme.colors.surface1)
             .when(is_compact, |surface| surface.shadow(vec![shadow]))
+            .on_action(cx.listener(|own, _: &FocusNext, _, cx| {
+                let completion = own.completion.clone();
+                if !own.is_focused || !completion.update(cx, |own, cx| own.choose(cx)) {
+                    cx.propagate();
+                }
+            }))
             // The window would go to what is before the text.
             .on_action(cx.listener(|own, _: &FocusPrevious, _, cx| {
                 if !own.is_focused || !own.choose_next(Controls::next_mode, cx) {
@@ -735,6 +772,92 @@ fn kind(window: &Window) -> Kind {
         height.max(MOST)
     };
     Kind::Lines { least: LEAST, most }
+}
+
+/// The commands and files that it offers.
+impl MessageBox {
+    /// What came of a search for files with this text.
+    pub fn found_files(
+        &self,
+        query: &str,
+        files: Result<Vec<File>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.completion
+            .update(cx, |own, cx| own.found(query, files, cx));
+    }
+
+    fn typed(&self, cx: &App) -> Option<Typed> {
+        let field = self.field.read(cx);
+        Typed::at(field.text(), field.selection().start)
+    }
+
+    fn follow_typed(&self, cx: &mut Context<Self>) {
+        // A message that was recalled is sent as it is.
+        let is_recalled = self.recall.is_showing(self.text(cx));
+        let typed = self.typed(cx).filter(|_| !is_recalled);
+        self.completion.update(cx, |own, cx| own.follow(typed, cx));
+    }
+
+    /// Whether the key is for the list.
+    fn press_completion(&self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let clears = self.completion.read(cx).clears();
+        match key {
+            // While the agent works, Escape is there to stop it.
+            "escape" if clears && !self.feed.situation.is_working => {
+                self.replace("", window, cx);
+                true
+            }
+            "up" => self.completion.update(cx, |own, cx| own.go(Key::Up, cx)),
+            "down" => self.completion.update(cx, |own, cx| own.go(Key::Down, cx)),
+            "enter" => self.completion.update(cx, |own, cx| own.choose(cx)),
+            _ => false,
+        }
+    }
+
+    fn hear_completion(
+        &mut self,
+        _: &Entity<Completion>,
+        event: &CompletionEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            CompletionEvent::Chosen(pick) => {
+                self.take(pick, window, cx);
+                self.focus(window, cx);
+            }
+            CompletionEvent::Search(query) => cx.emit(BoxEvent::SearchFiles(query.clone())),
+            CompletionEvent::Retry => {
+                cx.emit(BoxEvent::RetryCommands);
+                self.focus(window, cx);
+            }
+        }
+    }
+
+    fn take(&mut self, pick: &Pick, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(typed) = self.typed(cx) else { return };
+        let text = self.text(cx);
+        let (text, caret) = match (pick, typed) {
+            (Pick::Own(own), Typed::Command(_)) if !self.basket.has_items() => {
+                self.run(*own, window, cx);
+                return;
+            }
+            (Pick::Own(own), Typed::Command(slash)) => slash.complete(text, own.name()),
+            (Pick::Command(name), Typed::Command(slash)) => slash.complete(text, name),
+            (Pick::File(path), Typed::File(mention)) => mention.complete(text, path),
+            _ => return,
+        };
+        self.replace(&text, window, cx);
+        self.field
+            .update(cx, |field, cx| field.select(caret..caret, window, cx));
+    }
+
+    fn run(&mut self, own: Own, window: &mut Window, cx: &mut Context<Self>) {
+        self.replace("", window, cx);
+        self.error = None;
+        cx.emit(BoxEvent::Run(own));
+    }
 }
 
 impl MessageBox {
@@ -797,6 +920,15 @@ impl Render for MessageBox {
             .children(queue)
             .children(switch)
             .children(error.map(|error| alert::error(names::ERROR, error, window, cx)))
-            .child(self.draw_box(is_compact, sizes, window, cx))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(self.completion.clone())
+                    .child(self.draw_box(is_compact, sizes, window, cx)),
+            )
     }
 }

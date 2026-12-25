@@ -10,6 +10,7 @@ mod closing;
 mod daemon;
 mod last;
 pub mod names;
+mod offers;
 mod rewind;
 mod screens;
 mod terminal;
