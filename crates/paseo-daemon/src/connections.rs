@@ -33,6 +33,7 @@ mod server_info;
 mod sessions;
 pub mod settings;
 mod subagent_requests;
+mod subscription_id;
 mod tool_requests;
 mod voice;
 mod wire;

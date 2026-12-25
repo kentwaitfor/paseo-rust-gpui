@@ -21,7 +21,7 @@ use super::server_info::{self, PASEO_VERSION, session, status};
 use super::{
     Daemon, agent_requests, change_requests, describe, diagnostics, file_requests, import_requests,
     keeping_requests, password_requests, provider_requests, queue_requests, settings,
-    subagent_requests, voice, workspace_requests,
+    subagent_requests, subscription_id, voice, workspace_requests,
 };
 use crate::agents::AgentError;
 use crate::lifecycle::Notice;
@@ -260,6 +260,10 @@ pub async fn answer(daemon: &Arc<Daemon>, request: Request, text: &str, outbox: 
             }
         }
         Request::FsFileSubscribeRequest(request) => {
+            let named = request.subscription_id.as_deref();
+            if let Err(refusal) = subscription_id::allow(outbox.form, named) {
+                return outbox.frame(not_done(text, &refusal.to_string())).await;
+            }
             return file_requests::follow(daemon, *request, outbox).await;
         }
         Request::FsFileUnsubscribeRequest(request) => {
@@ -339,6 +343,9 @@ pub async fn list(daemon: &Daemon, list: List, text: &str, outbox: &Outbox) -> D
     // Paseo says more only if the client chose the order.
     let sorted = matches!(&list, List::Agents(request)
         if request.sort.as_ref().is_some_and(|sort| !sort.is_empty()));
+    if let Err(refusal) = subscription_id::allow(outbox.form, list.named()) {
+        return not_done(text, &refusal.to_string());
+    }
     match lists::answer(daemon, list, outbox).await {
         Ok(answer) => session(answer),
         Err(ListError::Cursor(error)) if sorted => {
