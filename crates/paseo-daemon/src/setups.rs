@@ -13,7 +13,7 @@ use paseo_core::project_config;
 use paseo_core::workspaces::Workspace;
 use paseo_core::workspaces::setup::{Setup, Stage, Stream};
 use tokio::sync::watch;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep_until, timeout};
 use uuid::Uuid;
 
 use crate::adapters::git::{self, UnreadNote};
@@ -22,9 +22,12 @@ use crate::project_configs::ProjectConfigs;
 use crate::terminals::{FIRST_OUTPUT, Failed, Terminals, Wish};
 use crate::updates::{Update, Updates};
 
-/// How often clients hear about more output. A command can write thousands of lines in a moment, and
-/// clients get all of them again each time.
-const PAUSE: Duration = Duration::from_millis(50);
+/// How long clients wait for more output after some. Node.js reads what a busy command wrote about this often, so
+/// Paseo's clients get as many messages. Reading is much faster here, and each message has all of the output again:
+/// without a pause, a slow client gets so far behind that it is cut off.
+const PAUSE: Duration = Duration::from_millis(15);
+/// A client that takes longer to hear that the commands are done holds nothing up.
+const TELLING: Duration = Duration::from_secs(1);
 
 /// A setup as clients hear about it.
 #[derive(Debug, Clone, PartialEq)]
@@ -247,6 +250,8 @@ impl Work<'_> {
         }
         self.setup.complete();
         self.show();
+        // Clients hear this also if the terminals then fail.
+        let _ = timeout(TELLING, self.tools.setups.updates.told()).await;
         // The commands can have changed the file.
         let config = self.tools.configs.now(folder).await?;
         let wanted = project_config::terminals(&config).into_iter();
@@ -301,7 +306,10 @@ impl Work<'_> {
         let code = loop {
             tokio::select! {
                 heard = running.next() => match heard {
-                    Heard::Wrote(stream, text) => has_more |= self.setup.write(stream, &text),
+                    Heard::Wrote(stream, text) => {
+                        self.setup.write(stream, &text);
+                        has_more = true;
+                    }
                     Heard::Ended(code) => break code,
                 },
                 () = self.turn.stopped() => {
