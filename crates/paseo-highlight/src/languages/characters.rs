@@ -42,3 +42,8 @@ pub fn is_any_space(c: i32) -> bool {
         9..=13 | 32 | 133 | 160 | 5760 | 8192..=8202 | 8232 | 8233 | 8239 | 8287 | 12288
     )
 }
+
+/// What `\s` in a regular expression matches.
+pub fn is_space(c: i32) -> bool {
+    is_any_space(c) && c != 133 || c == 0xfeff
+}

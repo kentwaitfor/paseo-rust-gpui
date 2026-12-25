@@ -74,28 +74,6 @@ It is available under the MIT License:
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 > THE SOFTWARE.
 
-## Lezer
-
-<https://lezer.codemirror.net>\
-Copyright (C) 2018, 2020 and 2024 by Marijn Haverbeke and others\
-Copyright (C) 2020 by Marijn Haverbeke, Arun Srinivasan, and others (`@lezer/json`)
-
-`crates/paseo-highlight/src/lezer` and the `tokens.rs` files in `crates/paseo-highlight/src/languages` were written in
-Rust after it. The `grammar.rs` files there have the tables of its packages, written by
-`crates/paseo-highlight/compare/grammars.mjs`: `@lezer/lr` 1.4.8, `@lezer/common` 1.5.1, `@lezer/highlight` 1.2.3,
-`@lezer/cpp` 1.1.5, `@lezer/css` 1.3.1, `@lezer/go` 1.0.1, `@lezer/java` 1.1.3, `@lezer/javascript` 1.5.4,
-`@lezer/json` 1.0.3, `@lezer/php` 1.0.5, `@lezer/python` 1.1.18, `@lezer/rust` 1.0.2, `@lezer/xml` 1.0.6 and
-`@lezer/yaml` 1.0.4. All are available under the MIT License, with the same text as above.
-
-## CodeMirror
-
-<https://codemirror.net>\
-Copyright (C) 2018-2021 by Marijn Haverbeke and others
-
-`crates/paseo-highlight/src/stream` was written in Rust after `@codemirror/language` 6.12.4, and the languages that use it
-in `crates/paseo-highlight/src/languages` after `@codemirror/legacy-modes` 6.5.3. Both are available under the MIT
-License, with the same text as above.
-
 ## Lucide
 
 <https://lucide.dev>, version 1.50.0
@@ -245,6 +223,44 @@ the icons that come from Feather:
 > DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 > FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 > OTHER DEALINGS IN THE FONT SOFTWARE.
+
+## Lezer
+
+<https://lezer.codemirror.net>\
+Copyright (C) 2018, 2020 and 2024 by Marijn Haverbeke and others\
+Copyright (C) 2020 by Marijn Haverbeke, Arun Srinivasan, and others (`@lezer/json`)
+
+`crates/paseo-highlight/src/lezer` and the `tokens.rs` files in `crates/paseo-highlight/src/languages` were written in
+Rust after it. The `grammar.rs` files there have the tables of its packages, written by
+`crates/paseo-highlight/compare/grammars.mjs`: `@lezer/lr` 1.4.8, `@lezer/common` 1.5.1, `@lezer/highlight` 1.2.3,
+`@lezer/cpp` 1.1.5, `@lezer/css` 1.3.1, `@lezer/go` 1.0.1, `@lezer/java` 1.1.3, `@lezer/javascript` 1.5.4,
+`@lezer/json` 1.0.3, `@lezer/php` 1.0.5, `@lezer/python` 1.1.18, `@lezer/rust` 1.0.2, `@lezer/xml` 1.0.6 and
+`@lezer/yaml` 1.0.4. All are available under the MIT License, with the same text as above.
+
+## CodeMirror
+
+<https://codemirror.net>\
+Copyright (C) 2018-2021 by Marijn Haverbeke and others
+
+`crates/paseo-highlight/src/stream` was written in Rust after `@codemirror/language` 6.12.4, and the languages that use it
+in `crates/paseo-highlight/src/languages` after `@codemirror/legacy-modes` 6.5.3. Both are available under the MIT
+License, with the same text as above.
+
+## Grammars for C#, Nix, HCL and Elixir
+
+Paseo reads these languages with grammars for Lezer from others. The `grammar.rs` files in
+`crates/paseo-highlight/src/languages` have their tables, and the `tokens.rs` files next to them were written in Rust
+after them.
+
+| Folder | Package | Copyright and license |
+| --- | --- | --- |
+| `csharp` | [@replit/codemirror-lang-csharp](https://github.com/replit/codemirror-lang-csharp) 6.2.0 | By Replit, under the MIT License, with the same text as above |
+| `nix` | [@replit/codemirror-lang-nix](https://github.com/replit/codemirror-lang-nix) 6.0.1 | By Replit, under the MIT License, with the same text as above |
+| `hcl` | codemirror-lang-hcl 0.2.0 | Copyright (C) 2021 by Marijn Haverbeke and others, under the MIT License, with the same text as above |
+| `elixir` | [lezer-elixir](https://github.com/livebook-dev/lezer-elixir) 1.1.3 | By the Livebook developers, under the [Apache License, Version 2.0](LICENSE) |
+
+`crates/paseo-highlight/src/languages/letters/table.rs` has the kinds of letters that names in HCL and Elixir can have, written by
+`crates/paseo-highlight/compare/letters.mjs` from the version of Unicode that Node.js has.
 
 ## Packages in the plugin for OpenCode
 

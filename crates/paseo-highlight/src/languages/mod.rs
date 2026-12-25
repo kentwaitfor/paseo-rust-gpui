@@ -12,16 +12,21 @@ mod characters;
 mod clike;
 mod cmake;
 mod cpp;
+mod csharp;
 mod css;
 mod diff;
 mod dockerfile;
+mod elixir;
 mod go;
 mod groovy;
+mod hcl;
 mod java;
 mod javascript;
 mod json;
+mod letters;
 mod lua;
 mod nesting;
+mod nix;
 mod perl;
 mod php;
 mod powershell;
@@ -109,6 +114,10 @@ pub fn start(language: Language, code: Rc<[u16]>) -> Option<Box<dyn Reading>> {
         Language::Yaml => read!(yaml),
         Language::Xml => read!(xml),
         Language::Php => read!(php),
+        Language::CSharp => read!(csharp),
+        Language::Nix => read!(nix),
+        Language::Hcl => read!(hcl),
+        Language::Elixir => read!(elixir),
         Language::Shell => lines!(shell::Shell),
         Language::Dockerfile => lines!(dockerfile::Dockerfile),
         Language::Swift => lines!(swift::Swift),

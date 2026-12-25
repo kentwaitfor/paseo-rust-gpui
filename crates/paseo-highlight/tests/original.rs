@@ -178,6 +178,10 @@ fn deeply_nested_code_needs_little_memory_on_the_stack() {
             ("a.yaml", "[{a: "),
             ("a.yaml", "- "),
             ("a.rs", "{("),
+            ("a.cs", "$\"{"),
+            ("a.nix", "\"${"),
+            ("a.tf", "\"${"),
+            ("a.ex", "\"#{"),
         ] {
             highlight(&piece.repeat(5000), file);
         }

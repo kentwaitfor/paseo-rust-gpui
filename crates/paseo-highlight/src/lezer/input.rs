@@ -126,7 +126,7 @@ impl Input {
         } else {
             self.resolve(offset, true)
         };
-        // Lezer fails here if the end is outside the code. No grammar does that.
+        // Lezer fails here if the end is outside the code, as when Nix ends with an open text and a backslash.
         if let Some(end) = end.filter(|end| *end >= self.token.start) {
             self.accept_to(term, end);
         }
