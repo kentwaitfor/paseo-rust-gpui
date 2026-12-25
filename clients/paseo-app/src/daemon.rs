@@ -23,11 +23,11 @@ use paseo_hosts::{
 };
 use paseo_hosts_view::names::ADD_HOST;
 use paseo_hosts_view::{AddHost, Connect};
-use paseo_network::{Archiving, Client, Event, News, Queue, Shows, Viewer};
+use paseo_network::{Archiving, Client, Event, NewTerminal, News, Queue, Shows, Viewer};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
     ClearAgentAttentionMessageAgentId, SessionInboundMessage, SessionOutboundMessage,
-    SubscribeTerminalRequest, WSClientType,
+    SubscribeTerminalRequest, TerminalDefaultColors, WSClientType,
 };
 use paseo_screens::{Answer, Daemon, FromTerminal, Hear, History, Screens, Told, Withdrawn};
 use paseo_terminal::session::Abilities;
@@ -366,6 +366,63 @@ impl Daemon for Shared {
             queue.retry();
         }
     }
+
+    fn create_terminal(
+        &self,
+        place: terminals::Place,
+        colors: TerminalDefaultColors,
+        cx: &mut App,
+    ) -> Task<Result<Option<terminals::Terminal>, String>> {
+        let client = self.client.clone();
+        let new = NewTerminal {
+            colors: Some(colors),
+            ..NewTerminal::default()
+        };
+        cx.spawn(async move |_| client.create_terminal(&place, new).await.map_err(why))
+    }
+
+    fn rename_terminal(&self, id: &str, title: &str, cx: &mut App) -> Task<Result<(), String>> {
+        let (client, id, title) = (self.client.clone(), id.to_owned(), title.to_owned());
+        cx.spawn(async move |_| client.rename_terminal(&id, &title).await.map_err(why))
+    }
+
+    fn close_terminal(&self, id: &str) {
+        let (client, id) = (self.client.clone(), id.to_owned());
+        self.do_and_say("A terminal was not closed", async move {
+            client.close_terminal(&id).await
+        });
+    }
+
+    fn close_terminals(&self, ids: Vec<String>) {
+        let client = self.client.clone();
+        self.do_and_say("Terminals were not closed", async move {
+            client.close_terminals(ids).await
+        });
+    }
+}
+
+impl Connected {
+    /// The user learns of it in another way, or not at all, as in Paseo.
+    fn do_and_say(
+        &self,
+        problem: &'static str,
+        work: impl Future<Output = Result<(), Failure>> + 'static,
+    ) {
+        let work = async move {
+            if let Err(why) = work.await {
+                say(&format!("{problem}: {why}"));
+            }
+        };
+        self.cx.spawn(async move |_| work.await).detach();
+    }
+}
+
+/// What the user reads. The daemon's own words are enough.
+fn why(failure: Failure) -> String {
+    match failure {
+        Failure::Refused { error, .. } => error,
+        failure => failure.to_string(),
+    }
 }
 
 fn from_terminal(event: Result<Event<SubscribeTerminalRequest>, Failure>) -> Option<FromTerminal> {
@@ -378,8 +435,7 @@ fn from_terminal(event: Result<Event<SubscribeTerminalRequest>, Failure>) -> Opt
             _ => return None,
         },
         Ok(Event::Bytes(frame)) => FromTerminal::Frame(frame),
-        Err(Failure::Refused { error, .. }) => FromTerminal::Refused(error),
-        Err(failure) => FromTerminal::Refused(failure.to_string()),
+        Err(failure) => FromTerminal::Refused(why(failure)),
     })
 }
 

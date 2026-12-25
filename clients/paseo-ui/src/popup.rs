@@ -55,12 +55,18 @@ impl Opening {
         }
         let before = self.before.take();
         // Something else may have taken it by now.
-        if self.focus.contains_focused(window, cx)
-            && let Some(before) = before
-        {
-            before.focus(window, cx);
+        if self.focus.contains_focused(window, cx) {
+            match before {
+                Some(before) => before.focus(window, cx),
+                None => window.blur(cx),
+            }
         }
         true
+    }
+
+    /// Nobody has the keyboard after it.
+    pub(crate) fn give_back_to_nobody(&mut self) {
+        self.before = None;
     }
 }
 

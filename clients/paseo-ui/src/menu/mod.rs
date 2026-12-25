@@ -188,7 +188,8 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         self.open_from(None, window, cx);
     }
 
-    /// Opens it at a point of the window, as after a right click.
+    /// Opens it at a point of the window, as after a right click. As in the original, nothing has the
+    /// keyboard once it has closed.
     pub fn open_at(&mut self, place: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.open_from(Some(place), window, cx);
     }
@@ -201,6 +202,9 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     ) {
         if !self.opening.open(window, cx) {
             return;
+        }
+        if place.is_some() {
+            self.opening.give_back_to_nobody();
         }
         self.at = place;
         self.path = Path::default();
@@ -358,7 +362,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             .menu(depth, &self.entries)
             .is_some_and(|(_, entries)| {
                 entries.iter().any(|entry| {
-                    matches!(entry, Entry::Item(Item { name: other, does: Does::Open { on_hover: true, .. }, .. }) if other == name)
+                    matches!(entry, Entry::Item(item) if item.name == *name && matches!(item.does, Does::Open { on_hover: true, .. }))
                 })
             });
         if !opens_on_hover {
@@ -541,6 +545,13 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                 let small = lines(window).1;
                 shortcut.map(|keys| div().child(keys.badge(Keyboard::of(cx), small, theme)))
             }
+            (Does::Act { .. }, _) if item.hint.is_some() => item.hint.clone().map(|hint| {
+                div()
+                    .text_size(theme.font_sizes.sm)
+                    .line_height(lines(window).1)
+                    .text_color(colors.foreground_muted)
+                    .child(hint)
+            }),
             (Does::Act { .. }, Mark::AtEnd(true)) => {
                 Some(div().child(check(colors.foreground_muted)))
             }

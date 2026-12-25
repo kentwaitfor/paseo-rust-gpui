@@ -9,7 +9,7 @@ use paseo_client::prompts::When;
 use paseo_client::{Failure, directory, terminals};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, SessionInboundMessage, SubscribeTerminalRequest,
-    SubscribeTerminalResponsePayload, TerminalStreamExitPayload,
+    SubscribeTerminalResponsePayload, TerminalDefaultColors, TerminalStreamExitPayload,
 };
 use paseo_terminal::session::Abilities;
 
@@ -53,6 +53,19 @@ pub trait Daemon {
         hear: Hear<terminals::List>,
         cx: &mut App,
     ) -> Task<()>;
+    /// Starts the user's shell in a new terminal. `None` if the daemon made none and does not say
+    /// why. An error is for the user to read, here and below.
+    fn create_terminal(
+        &self,
+        place: terminals::Place,
+        colors: TerminalDefaultColors,
+        cx: &mut App,
+    ) -> Task<Result<Option<terminals::Terminal>, String>>;
+    fn rename_terminal(&self, id: &str, title: &str, cx: &mut App) -> Task<Result<(), String>>;
+    /// Ends the program in it. The terminal comes back if that fails.
+    fn close_terminal(&self, id: &str);
+    /// As above, but if it fails they come back only with the next change.
+    fn close_terminals(&self, ids: Vec<String>);
     /// Follows what a terminal shows, until the task is dropped.
     fn attach(
         &self,

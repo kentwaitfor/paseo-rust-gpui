@@ -9,27 +9,49 @@ pub struct Rules {
     without: Vec<String>,
 }
 
+/// The switches for all agents. They are on unless the user turned them off.
+#[derive(Debug, Clone, Copy)]
+pub struct Switches {
+    /// Whether agents get the tools.
+    pub are_on: bool,
+    /// The tools that work on other agents, which are all there are.
+    pub of_agents: bool,
+    /// Whether the tools can be reached.
+    pub are_served: bool,
+}
+
+impl Switches {
+    pub fn read(settings: &Map<String, Value>) -> Self {
+        let is = |path: &str| find(settings, path).and_then(Value::as_bool);
+        let are_served = is("mcp/enabled") != Some(false);
+        let older = are_served && is("mcp/injectIntoAgents") != Some(false);
+        Self {
+            are_on: is("tools/enabled").unwrap_or(older),
+            of_agents: is("tools/groups/orchestration") != Some(false),
+            are_served,
+        }
+    }
+}
+
 impl Rules {
     /// For an agent of this provider. `None` is the user, who has the tools in any case. All of
     /// them work on other agents, so one switch for that kind turns them off for everybody.
     pub fn read(settings: &Map<String, Value>, provider: Option<&str>) -> Self {
-        let is = |path: &str| find(settings, path).and_then(Value::as_bool);
-        let kind = is("tools/groups/orchestration") != Some(false);
+        let switches = Switches::read(settings);
         let Some(provider) = provider else {
             return Self {
-                on: kind,
+                on: switches.of_agents,
                 without: vec![],
             };
         };
-        let older = is("mcp/enabled") != Some(false) && is("mcp/injectIntoAgents") != Some(false);
         let providers = settings.get("providers");
         let own = providers.and_then(|all| all.get(provider)?.get("paseoTools"));
         let own = |name: &str| own.and_then(|own| own.get(name));
         let without = own("disabledTools").and_then(Value::as_array);
         let without = without.into_iter().flatten().filter_map(Value::as_str);
         Self {
-            on: kind
-                && is("tools/enabled").unwrap_or(older)
+            on: switches.of_agents
+                && switches.are_on
                 && own("enabled") != Some(&Value::Bool(false)),
             without: without.map(str::to_owned).collect(),
         }
@@ -43,11 +65,6 @@ impl Rules {
     pub fn allow(&self, tool: &str) -> bool {
         self.on && !self.without.iter().any(|name| name == tool)
     }
-}
-
-/// Whether the tools can be reached.
-pub fn are_served(settings: &Map<String, Value>) -> bool {
-    find(settings, "mcp/enabled") != Some(&Value::Bool(false))
 }
 
 fn find<'a>(settings: &'a Map<String, Value>, path: &str) -> Option<&'a Value> {

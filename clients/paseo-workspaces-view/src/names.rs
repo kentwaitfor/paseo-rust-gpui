@@ -66,6 +66,31 @@ pub fn tab(subject: &Subject) -> Name {
     }
 }
 
+pub const NEW_TAB: Name = Name::new("workspace-new-tab-button");
+pub const NEW_TAB_MENU: Name = Name::new("workspace-new-tab-menu");
+pub const NEW_TERMINAL: Name = Name::new("workspace-new-tab-menu-terminal");
+
+/// The cross on it.
+pub fn close_tab(subject: &Subject) -> Name {
+    match subject {
+        Subject::Agent(id) => Name::of("workspace-agent-close", id),
+        Subject::Terminal(id) => Name::of("workspace-terminal-close", id),
+    }
+}
+
+/// What a right click on it opens.
+pub fn tab_menu(subject: &Subject) -> Name {
+    match subject {
+        Subject::Agent(id) => Name::of("workspace-tab-context", format_args!("agent_{id}")),
+        Subject::Terminal(id) => Name::of("workspace-tab-context", format_args!("terminal_{id}")),
+    }
+}
+
+/// One of the items of [`tab_menu`], such as `close-left`.
+pub fn tab_menu_item(subject: &Subject, item: &str) -> Name {
+    Name::of(tab_menu(subject).as_str(), item)
+}
+
 pub fn row(key: &WorkspaceKey) -> Name {
     Name::of("sidebar-workspace-row", key)
 }
