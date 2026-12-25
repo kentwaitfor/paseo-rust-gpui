@@ -9,9 +9,11 @@ use gpui::{Context, Entity, KeystrokeEvent, Pixels, Task, Window, div, px};
 use jiff::Timestamp;
 use paseo_client::Failure;
 use paseo_client::chats::{Activity, OpenChat};
-use paseo_client::directory::Agents;
+use paseo_client::directory::{Agents, Tone};
 use paseo_client::prompts::When;
+use paseo_client::providers::Catalog;
 use paseo_client::synced::{AgentQueue, Shown};
+use paseo_composer::controls::Controls;
 use paseo_composer::{
     Context as Held, Drafts, Names, SendBehavior, Situation, describe, in_chat, present, sent,
 };
@@ -94,6 +96,30 @@ impl Screens {
         }
     }
 
+    /// Takes over which providers there are for agents in a folder.
+    pub fn follow_providers(
+        &mut self,
+        folder: &str,
+        providers: Catalog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.providers.insert(folder.to_owned(), providers);
+        let shown = self.shown_agent();
+        let chat = shown.as_ref().and_then(|agent| self.loaded.get(agent));
+        if let (Some(agent), Some(chat)) = (&shown, chat.and_then(|chat| chat.open.clone())) {
+            self.show_box(agent, &chat, window, cx);
+        }
+    }
+
+    /// The agent as the user wants it, also while the daemon does not know that yet.
+    fn controls(&self, agent: &str) -> Option<Controls> {
+        let agent = &self.agent(agent)?.said;
+        let providers = self.providers.get(&agent.cwd);
+        let agent = self.told.directory.wanted.of(agent);
+        Some(Controls::of(&agent, providers.map(|all| &**all)))
+    }
+
     fn box_feed(&self, id: &str, chat: &OpenChat) -> Feed {
         let agent = self.agent(id);
         let rows = &chat.chat.rows;
@@ -102,6 +128,7 @@ impl Screens {
             .map(|(_, queue)| present(queue, &in_chat(rows), &Titles(&self.told.directory.agents)));
         let usage = agent.and_then(|agent| agent.said.last_usage.as_ref());
         Feed {
+            controls: self.controls(id),
             is_connected: self.told.is_connected,
             is_stopping: agent.is_some_and(|agent| agent.stopping.is_some()),
             situation: Situation {
@@ -208,6 +235,17 @@ impl Screens {
                 self.answer(agent, answer, window, cx, |own, result, _, _, cx| {
                     if let Err(why) = result {
                         own.fail(why.to_string(), cx);
+                    }
+                });
+            }
+            BoxEvent::Choose(choice) => {
+                let answer = self.daemon.choose(agent, choice.clone());
+                self.answer(agent, answer, window, cx, |own, result, _, _, cx| {
+                    match result {
+                        // There is no place yet for what is only good to know.
+                        Ok(Some(notice)) if notice.tone != Tone::Info => own.fail(notice.text, cx),
+                        Ok(_) => {}
+                        Err(why) => own.fail(why.to_string(), cx),
                     }
                 });
             }
