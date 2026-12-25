@@ -9,9 +9,9 @@ use paseo_ui::question::{self, Question};
 use paseo_ui::toast::{self, Bar, BarEvent, Toast, Use};
 use paseo_workspaces::{Selection, ToArchive, WorkspaceKey, question_before_archiving_some};
 
-use crate::archiving::{Ended, Planned, Refused, is_archiving};
 use crate::names;
 use crate::screens::Screens;
+use crate::workspace_archives::{Ended, Planned, Refused, is_archiving};
 
 /// It is there while the user picks them out.
 pub(crate) struct Selecting {
