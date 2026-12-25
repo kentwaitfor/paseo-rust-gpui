@@ -55,16 +55,27 @@ const cases: Record<string, (page: any) => Promise<void>> = {
   },
 };
 
+/** The same in a narrow window. */
+const onPhone: typeof cases = {
+  phone: async () => {},
+  "phone-git": click("changes-actions-menu-trigger"),
+  "phone-jump": click("changes-jump-to-file"),
+  "phone-branches": click("changes-branch-switcher"),
+};
+
 async function take(open: any) {
   for (const theme of ["light", "dark"]) {
-    for (const [name, act] of Object.entries(cases)) {
+    for (const [name, act] of Object.entries({ ...cases, ...onPhone })) {
       if (!new RegExp(only).test(name)) continue;
-      const page = await open("one", { theme, size: { width: 1200, height: 800 } });
-      if (!(await seen(page, "workspace-explorer-sidebar").isVisible())) {
+      const isPhone = name in onPhone;
+      const size = isPhone ? { width: 390, height: 844 } : { width: 1200, height: 800 };
+      const page = await open("one", { theme, size });
+      if (!isPhone && !(await seen(page, "workspace-explorer-sidebar").isVisible())) {
         await click("workspace-explorer-toggle")(page);
       }
       await page.waitForTimeout(1500);
-      await click("workspace-tab-changes_tree")(page);
+      await click(isPhone ? "workspace-explorer-toggle" : "workspace-tab-changes_tree")(page);
+      if (isPhone) await page.waitForTimeout(1200);
       await act(page);
       await page.waitForTimeout(900);
       await page.screenshot({ path: path.join(folder!, `${name}-${theme}-original.png`) });

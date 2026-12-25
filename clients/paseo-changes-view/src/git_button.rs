@@ -1,7 +1,7 @@
 //! What a person can do with the repository: the likely next step, and a menu with the rest.
 
 use gpui::prelude::*;
-use gpui::{Context, Div, Entity, EventEmitter, MouseButton, Role, SharedString, Stateful};
+use gpui::{Context, Div, Entity, EventEmitter, MouseButton, Pixels, Role, SharedString, Stateful};
 use gpui::{Subscription, Window, div, px};
 use paseo_git_actions::{Action, Actions, Forge, Offer, Progress};
 use paseo_ui::button::Place;
@@ -203,7 +203,7 @@ impl GitButton {
             .border_l_1()
             .border_color(border)
             .child(arrow.text_color(theme.colors.foreground_extra_muted));
-        Some(split.child(self.opens(names::GIT_ARROW, arrow, cx)))
+        Some(split.child(self.opens(names::GIT_ARROW, arrow, px(0.), cx)))
     }
 
     fn menu_only(&self, window: &Window, cx: &Context<Self>) -> Option<Div> {
@@ -223,11 +223,17 @@ impl GitButton {
             .border_color(theme.colors.border_accent)
             .child(branch.text_color(theme.colors.foreground_muted))
             .child(arrow.text_color(theme.colors.foreground_extra_muted));
-        Some(div().child(self.opens(names::GIT_OPENS_MENU, button, cx)))
+        Some(div().child(self.opens(names::GIT_OPENS_MENU, button, px(1.), cx)))
     }
 
-    /// A button that opens the menu.
-    fn opens(&self, name: Name, button: Stateful<Div>, cx: &Context<Self>) -> Control {
+    /// A button that opens the menu. The menu counts from the outside of its `border`.
+    fn opens(
+        &self,
+        name: Name,
+        button: Stateful<Div>,
+        border: Pixels,
+        cx: &Context<Self>,
+    ) -> Control {
         let menu = self.menu.clone();
         let is_open = menu.read(cx).is_open();
         let toggled = menu.clone();
@@ -238,7 +244,7 @@ impl GitButton {
             .on_click(Box::new(move |_, window, cx| {
                 toggled.update(cx, |menu, cx| menu.toggle(window, cx));
             }))
-            .child(menu)
+            .child(div().absolute().inset(-border).child(menu))
     }
 }
 

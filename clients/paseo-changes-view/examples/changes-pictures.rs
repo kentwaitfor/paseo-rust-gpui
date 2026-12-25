@@ -31,10 +31,15 @@ const UI: &str = "Liberation Sans";
 struct Page(Entity<Panel>);
 
 impl Render for Page {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let panel = div().absolute().left(px(880.)).top(px(36.));
-        let panel = panel.w(px(320.)).h(px(764.)).child(self.0.clone());
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = div().absolute().right_0().bottom_0();
+        let panel = if window.viewport_size().width < px(400.) {
+            panel.left_0().top(px(44.))
+        } else {
+            panel.left(px(880.)).top(px(36.))
+        };
         let panel = panel.bg(cx.theme().colors.surface_sidebar);
+        let panel = panel.child(self.0.clone());
         div()
             .size_full()
             .bg(cx.theme().colors.surface0)
@@ -148,6 +153,10 @@ fn cases() -> Vec<Case> {
         case("git-hover", Shows::Tree, vec![Step::MoveTo(at(772., 17.5))]),
         case("git-open", Shows::Tree, click(at(828., 17.5))),
         both,
+        case("phone", Shows::Both, vec![]),
+        case("phone-git", Shows::Both, click(at(358., 65.5))),
+        case("phone-jump", Shows::Both, click(at(350., 775.))),
+        case("phone-branches", Shows::Both, click(at(38., 65.5))),
     ]
 }
 
@@ -217,7 +226,11 @@ fn main() {
             let mut steps = vec![Step::MoveTo(point(px(300.), px(300.)))];
             steps.extend(&case.steps);
             steps.push(Step::Wait(Duration::from_secs(1)));
-            let area = size(px(1200.), px(800.));
+            let is_phone = case.name.starts_with("phone");
+            let area = match is_phone {
+                true => size(px(390.), px(844.)),
+                false => size(px(1200.), px(800.)),
+            };
             if case.name.starts_with("git") {
                 picture_after(
                     &steps,
@@ -252,8 +265,18 @@ fn main() {
                             ..Preferences::default()
                         };
                         panel.set_preferences(preferences, cx);
+                        // It asks for them when somebody opens the list.
+                        let commits = match case.name.starts_with("commits") {
+                            true => commits.clone(),
+                            false => Commits::Loading,
+                        };
                         panel.tell(told(&changed, &commits), cx);
                         let branches = vec!["feature".into(), "main".into()];
+                        let git = panel.git_button(cx).clone();
+                        git.update(cx, |button, cx| {
+                            button.set_archives(Some(Shortcut::same("Shift+⌫")), cx);
+                            button.show(actions(), cx);
+                        });
                         panel.tell_branches(Ok(branches), cx);
                         panel
                     });

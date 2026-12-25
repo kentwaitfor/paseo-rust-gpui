@@ -25,6 +25,7 @@ use crate::branches::{BranchEvent, Branches, Repository};
 use crate::commit_list::{CommitList, CommitsEvent};
 use crate::files::{Files, FilesEvent, file_menu, kind, open_file_menu};
 use crate::git_button::GitButton;
+use crate::jump::{self, Jump, JumpEvent};
 use crate::names;
 use crate::toolbar::{Bar, Choice, Parts, comparison_menu, comparisons, option_menu};
 
@@ -151,6 +152,7 @@ pub struct Panel {
     rail: Entity<Rail>,
     branches: Entity<Branches>,
     commits: Entity<CommitList>,
+    jump: Entity<Jump>,
     bar: Parts<Self>,
     header_menu: Entity<Menu<FileAction>>,
     /// The file that the menu is about.
@@ -173,6 +175,7 @@ impl Panel {
         let layout = Layout::default();
         let branches = cx.new(|cx| Branches::new(shows == Shows::Tree, cx));
         let commits = cx.new(|_| CommitList::new(look.mono.clone()));
+        let jump = cx.new(|cx| Jump::new(offers.clone(), window, cx));
         let diffs = cx.new(|cx| Diffs::new(vec![], look, cx));
         let files = cx.new(|cx| Files::new(offers.clone(), cx));
         let body = cx.new(|_| Body::new(diffs.clone()));
@@ -187,6 +190,10 @@ impl Panel {
         let subscriptions = vec![
             cx.subscribe(&branches, |_, _, event, cx| {
                 cx.emit(PanelEvent::Branch(event.clone()));
+            }),
+            cx.subscribe(&jump, |panel, _, event, cx| match event {
+                JumpEvent::To(path) => panel.show_file(path, cx),
+                JumpEvent::Wanted(action, path) => panel.want(*action, path.clone(), cx),
             }),
             cx.subscribe(&commits, |panel, commits, event, cx| match event {
                 CommitsEvent::Chosen(sha) => cx.emit(PanelEvent::OpenCommit(sha.clone())),
@@ -237,6 +244,7 @@ impl Panel {
             rail,
             branches,
             commits,
+            jump,
             bar: Parts {
                 comparisons,
                 options,
@@ -260,6 +268,8 @@ impl Panel {
         };
         self.diffs
             .update(cx, |diffs, cx| diffs.set_files(files, cx));
+        self.jump
+            .update(cx, |jump, cx| jump.set_files(all.clone(), cx));
         self.files.update(cx, |tree, cx| tree.set_files(all, cx));
         self.commits.update(cx, |list, cx| {
             list.set_commits(told.commits.clone(), cx);
@@ -626,6 +636,13 @@ impl Render for Panel {
             Diff::Loading(files) | Diff::Files { files, .. } => !files.is_empty(),
             Diff::Failed(_) => false,
         };
+        let is_loaded = matches!(self.told.diff, Diff::Files { .. });
+        let jumps = is_compact && self.shows == Shows::Both && has_files && is_loaded;
+        let room = match jumps {
+            true => jump::ROOM + window.insets().safe_area.bottom,
+            false => px(0.),
+        };
+        self.diffs.update(cx, |diffs, cx| diffs.set_inset(room, cx));
         let content = match self.shows {
             Shows::Tree if has_files => AnyView::from(self.files.clone()),
             Shows::Both if has_files && self.layout.shows_tree && !is_compact => {
@@ -643,7 +660,15 @@ impl Render for Panel {
             .children(is_git.then(|| self.branches.clone()))
             .children(bar)
             .children(self.notices(window, cx))
-            .child(div().flex_1().min_h_0().w_full().child(content))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(content)
+                    .children(jumps.then(|| self.jump.clone())),
+            )
             .children((self.shows != Shows::Changes).then(|| {
                 // The files keep half of the room.
                 div()

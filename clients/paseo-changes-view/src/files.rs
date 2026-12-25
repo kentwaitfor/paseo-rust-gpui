@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, Pixels, Point,
-    Subscription, UniformListScrollHandle, Window, uniform_list,
+    ScrollHandle, Subscription, UniformListScrollHandle, Window, uniform_list,
 };
 use paseo_changes::{Row, Tree};
 use paseo_content::diff::{Change, File};
@@ -74,6 +74,10 @@ impl Files {
             self.closed = closed;
             self.arrange(cx);
         }
+    }
+
+    pub fn scroll(&self) -> ScrollHandle {
+        self.scroll.0.borrow().base_handle.clone()
     }
 
     pub fn closed(&self) -> &HashSet<String> {

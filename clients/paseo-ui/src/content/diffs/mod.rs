@@ -181,8 +181,11 @@ impl Diffs {
 
     /// Leaves room for what floats over the end of the page.
     pub fn set_inset(&mut self, inset: Pixels, cx: &mut Context<Self>) {
-        self.inset = inset.into();
-        cx.notify();
+        let inset = inset.into();
+        if self.inset.total_cmp(&inset).is_ne() {
+            self.inset = inset;
+            cx.notify();
+        }
     }
 
     pub fn collapsed(&self) -> &HashSet<String> {

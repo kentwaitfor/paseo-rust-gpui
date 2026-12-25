@@ -64,6 +64,9 @@ pub fn git_item(action: Action) -> Name {
     }
 }
 
+pub const JUMP: Name = Name::new("changes-jump-to-file");
+pub const JUMP_SHEET: Name = Name::new("changes-jump-to-file-sheet");
+
 pub const REPOSITORY: Name = Name::new("changes-repository-header");
 pub const BRANCH: Name = Name::new("changes-branch-switcher");
 /// Not in Paseo, where the lists have no names of their own.

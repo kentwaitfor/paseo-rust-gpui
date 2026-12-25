@@ -369,11 +369,15 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
     fn draw_search(&self, window: &Window, cx: &App) -> Option<Div> {
         let field = self.searching.as_ref()?.field.clone();
         let theme = cx.theme();
+        let glyph = match sizing(window, cx) {
+            Sizing::Pointer => icon::MD,
+            Sizing::Touch => icon::TOUCH_MD,
+        };
         // Paseo has two of them.
         let row = match self.search.as_ref()?.finds {
             Finds::BestFirst => div().px_3().bg(theme.colors.surface1).child(search_field(
                 field,
-                icon::MD,
+                glyph,
                 px(12.),
                 window,
                 cx,
@@ -520,7 +524,10 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             .flex()
             .flex_col()
             .map(|list| {
-                if in_sheet {
+                if in_sheet && !IS_NATIVE {
+                    // There, the original's page has no space around them.
+                    list.flex_1()
+                } else if in_sheet {
                     list.flex_1().pt_1().px_2().pb_8()
                 } else {
                     list.py_1()

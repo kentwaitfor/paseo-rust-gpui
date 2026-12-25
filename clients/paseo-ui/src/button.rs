@@ -83,6 +83,35 @@ pub fn icon_button(
     Control::new(name, button, ring)
 }
 
+/// The height of what floats over something that scrolls.
+pub const FLOATING: Pixels = px(48.);
+
+/// A round button that floats in the corner of something.
+pub fn floating_button(
+    (name, label): (Name, impl Into<SharedString>),
+    drawing: Icon,
+    theme: &Theme,
+) -> Control {
+    let pressed = theme.colors.surface3;
+    let drawing = drawing.draw(icon::TOUCH_LG, Sizing::Touch);
+    let button = div()
+        .named(name.clone())
+        .role(Role::Button)
+        .aria_label(label.into())
+        .occlude()
+        .size(FLOATING)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius::FULL)
+        .border_1()
+        .border_color(theme.colors.border_accent)
+        .bg(theme.colors.surface2)
+        .active(move |button| button.bg(pressed))
+        .child(drawing.text_color(theme.colors.foreground));
+    Control::new(name, button, Ring::Around(radius::FULL))
+}
+
 /// A small text that can be pressed, without a frame.
 pub fn text_button(
     (name, label): (Name, impl Into<SharedString>),

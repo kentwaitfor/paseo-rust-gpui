@@ -2,20 +2,23 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Context, Entity, px, size};
-use paseo_changes::{Checkout, Commit, Commits, Git};
+use gpui::{Context, Entity, Pixels, Size, px, size};
+use paseo_changes::{Checkout, Commit, Commits, Diff, Git};
 use paseo_changes_view::{
     BranchEvent, Layout, Panel, PanelEvent, Shows, Status, Told,
     names::{self, commit},
 };
+use paseo_content::diff::{Body, Change, File};
 use paseo_git_actions::{Forge, Hosting, Mergeable, Request, RequestState, SignIn};
 use paseo_ui::content::Choices;
 use paseo_ui::driver::Driver;
 use paseo_ui::file_menu::Offers;
 use paseo_ui::names::Name;
 use paseo_ui::theme::Preference;
+use paseo_ui::tree::pressed;
 
 struct Person {
     driver: Driver,
@@ -61,10 +64,13 @@ fn branch(name: &Name, index: usize) -> Name {
 
 impl Person {
     fn sees(told: Told) -> Self {
+        Self::sees_in(size(px(1000.), px(700.)), Shows::Tree, told)
+    }
+
+    fn sees_in(area: Size<Pixels>, shows: Shows, told: Told) -> Self {
         let made = Rc::new(RefCell::new(None));
         let heard = Rc::new(RefCell::new(vec![]));
         let (out, events) = (made.clone(), heard.clone());
-        let area = size(px(1000.), px(700.));
         let driver = Driver::open(area, Preference::Auto, move |window, cx| {
             let look = Choices {
                 ui: "Sans".into(),
@@ -77,7 +83,7 @@ impl Person {
             };
             cx.subscribe(&me, hear).detach();
             out.replace(Some(me));
-            let mut panel = Panel::new(Shows::Tree, look, Offers::default(), window, cx);
+            let mut panel = Panel::new(shows, look, Offers::default(), window, cx);
             panel.tell(told, cx);
             panel
         });
@@ -283,4 +289,44 @@ fn it_says_that_there_are_no_commits() {
     told.commits = Commits::Unsupported;
     person.does(|panel, cx| panel.tell(told, cx));
     assert!(!person.has(&names::COMMITS));
+}
+
+#[test]
+fn on_a_phone_a_tree_leads_to_a_file() {
+    let mut told = told();
+    let file = |path: &str| {
+        Arc::new(File {
+            path: path.into(),
+            old_path: None,
+            change: Change::Modified,
+            additions: 1,
+            deletions: 0,
+            body: Body::Binary,
+        })
+    };
+    told.diff = Diff::Files {
+        files: vec![file("src/a.rs"), file("b.rs")],
+        is_too_large: false,
+    };
+    let mut person = Person::sees_in(size(px(390.), px(844.)), Shows::Both, told);
+    let row = |index| pressed(&names::file(index));
+    assert!(!person.has(&row(1)));
+    person.driver.click(&names::JUMP);
+    person.settles();
+    // What was closed is open the next time.
+    person.driver.click(&pressed(&names::folder("src")));
+    assert!(!person.has(&row(0)));
+    person.driver.press("escape");
+    person.settles();
+    assert!(!person.has(&row(1)));
+    person.driver.click(&names::JUMP);
+    person.settles();
+    assert!(person.has(&row(0)));
+    person.driver.click(&row(1));
+    person.settles();
+    assert!(!person.has(&row(1)));
+    assert_eq!(person.heard.take(), []);
+
+    person.driver.resize(size(px(1000.), px(700.)));
+    assert!(!person.has(&names::JUMP));
 }
