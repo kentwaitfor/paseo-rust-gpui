@@ -63,7 +63,7 @@ piece was compared in 71 scenarios with the engine of Paseo's newer main (`ed8ff
 **Paseo 0.22.4, the version that the port matches, does not use Ghostty.** Its daemon runs xterm.js (`@xterm/headless`
 6.1.0-beta.334 with `@xterm/addon-serialize` 0.14.0), and its app draws with xterm.js.
 
-A record [proposes rio-vt](adr/2026-12-25-use-rio-vt-as-the-terminal-engine.md) in place of this library.
+The port [uses rio-vt](adr/2026-12-25-use-rio-vt-as-the-terminal-engine.md) in place of this library.
 
 Against Paseo's newer main:
 
