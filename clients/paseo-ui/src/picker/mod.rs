@@ -14,18 +14,19 @@
 //! ```
 
 mod choices;
-mod matching;
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
     AnyElement, AnyView, App, Bounds, Context, Div, Empty, Entity, EventEmitter, Focusable,
-    FontWeight, KeyDownEvent, Keystroke, Pixels, Role, ScrollHandle, SharedString, Stateful,
-    Subscription, Window, div, px,
+    FontFeatures, FontWeight, KeyDownEvent, Keystroke, Pixels, Role, ScrollHandle, SharedString,
+    Stateful, Subscription, Window, div, px,
 };
 
 pub use self::choices::{Choice, Finds};
+use crate::control::{Control, Ring};
 use crate::floating::over;
 use crate::font::{lines, reach};
 use crate::icon::Icon;
@@ -35,6 +36,7 @@ use crate::pointer::sizing;
 pub use crate::popup::Opens;
 use crate::popup::{INNER_RADIUS, IS_NATIVE, Opening, backdrop, frame, is_compact};
 use crate::sheet::{Gone, Leave, Panel, Stops, header, panel};
+use crate::shortcut::Keyboard;
 use crate::text_field::{Kind, TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, Theme, icon};
 
@@ -63,6 +65,18 @@ pub enum PickerEvent<T> {
     Closed,
 }
 
+/// What a choice drawn with [`Picker::draw_with`] has to show of itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Look {
+    pub is_chosen: bool,
+    /// Return picks it.
+    pub is_active: bool,
+}
+
+type Draw<T> = Rc<dyn Fn(&Choice<T>, Look, &Window, &App) -> AnyElement>;
+
+type DrawIcon<T> = Rc<dyn Fn(&Choice<T>, &Window, &App) -> Option<AnyElement>>;
+
 /// Somebody typed this into the search of a [`Picker`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Searched(pub String);
@@ -86,6 +100,12 @@ pub struct Picker<T> {
     least_width: Option<Pixels>,
     search: Option<Search>,
     nothing_found: SharedString,
+    draw_choice: Option<Draw<T>>,
+    draw_icon: Option<DrawIcon<T>>,
+    /// It is as high as this, whatever is in it.
+    height: Option<Pixels>,
+    /// Below the search.
+    toolbar: Option<AnyView>,
     choices: Vec<Choice<T>>,
     chosen: Option<T>,
     /// The numbers of the choices that are in the list now.
@@ -102,8 +122,8 @@ pub struct Picker<T> {
     stays_open: bool,
     /// Nothing can be picked meanwhile.
     is_busy: bool,
-    /// What it shows answers an earlier search.
-    is_waiting: bool,
+    /// The choices are still those of an earlier search.
+    is_searching: bool,
     /// Below the list.
     footer: Option<AnyView>,
     _sheet: [Subscription; 2],
@@ -134,7 +154,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             has_header: false,
             stays_open: false,
             is_busy: false,
-            is_waiting: false,
+            is_searching: false,
             footer: None,
             name,
             title: title.into(),
@@ -142,6 +162,10 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             least_width: None,
             search: None,
             nothing_found: "No options match your search.".into(),
+            draw_choice: None,
+            draw_icon: None,
+            height: None,
+            toolbar: None,
             choices: Vec::new(),
             chosen: None,
             shown: Vec::new(),
@@ -175,6 +199,40 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         self
     }
 
+    /// Draws the choices in another way, with all of their space. The picker only listens to them.
+    #[must_use]
+    pub fn draw_with(
+        mut self,
+        draw: impl Fn(&Choice<T>, Look, &Window, &App) -> AnyElement + 'static,
+    ) -> Self {
+        self.draw_choice = Some(Rc::new(draw));
+        self
+    }
+
+    /// Draws the icons of choices that need more than an [`Icon`].
+    #[must_use]
+    pub fn draw_icons_with(
+        mut self,
+        draw: impl Fn(&Choice<T>, &Window, &App) -> Option<AnyElement> + 'static,
+    ) -> Self {
+        self.draw_icon = Some(Rc::new(draw));
+        self
+    }
+
+    /// It keeps this height where the window has room for it, but not in a sheet.
+    #[must_use]
+    pub const fn height(mut self, height: Pixels) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    /// Something between the search and the list, such as a choice between two lists.
+    #[must_use]
+    pub fn toolbar(mut self, toolbar: impl Into<AnyView>) -> Self {
+        self.toolbar = Some(toolbar.into());
+        self
+    }
+
     /// In a narrow window, its title gets the header of a settings page: with a button that closes
     /// it, and without a search that is [`Finds::BestFirst`].
     #[must_use]
@@ -196,10 +254,10 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         cx.notify();
     }
 
-    /// While what is searched for has not been found yet, Return picks nothing by itself.
-    pub fn set_waiting(&mut self, is_waiting: bool, cx: &mut Context<Self>) {
-        if self.is_waiting != is_waiting {
-            self.is_waiting = is_waiting;
+    /// While somebody else searches, Return picks nothing by itself.
+    pub fn set_searching(&mut self, is_searching: bool, cx: &mut Context<Self>) {
+        if self.is_searching != is_searching {
+            self.is_searching = is_searching;
             self.find(cx);
         }
     }
@@ -215,9 +273,27 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         cx.notify();
     }
 
+    /// Calls it something else.
+    pub fn set_title(&mut self, title: impl Into<SharedString>) {
+        self.title = title.into();
+    }
+
     /// Adds or removes the search the next time it opens, for a list that can be short.
     pub fn set_search(&mut self, search: Option<(SharedString, Finds)>) {
         self.search = search.map(|(placeholder, finds)| Search { placeholder, finds });
+    }
+
+    /// Also while it is open.
+    pub fn set_placeholder(&mut self, placeholder: &'static str, cx: &mut Context<Self>) {
+        if let Some(search) = &mut self.search {
+            search.placeholder = placeholder.into();
+        }
+        if let Some(searching) = &self.searching {
+            let show = |field: &mut TextField, cx: &mut Context<TextField>| {
+                field.set_placeholder(placeholder, cx);
+            };
+            searching.field.update(cx, show);
+        }
     }
 
     /// What can be picked, and what is picked now. It can be called while the list is open.
@@ -317,8 +393,8 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         let is_ranked = finds != Finds::InOrder && !text.trim().is_empty();
         let chosen = self.shown.iter().position(|index| self.is_chosen(*index));
         let first = (!self.shown.is_empty()).then_some(0);
-        let to = chosen.filter(|_| !is_ranked).or(first);
-        self.go(to.filter(|_| !self.is_waiting));
+        let active = chosen.filter(|_| !is_ranked).or(first);
+        self.go(active.filter(|_| !self.is_searching));
         cx.notify();
     }
 
@@ -439,7 +515,15 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
                 leave(window, cx);
             },
         );
-        header(self.title.clone(), close, sizing(window, cx), window, cx).children(search)
+        header(
+            self.title.clone(),
+            None,
+            close,
+            sizing(window, cx),
+            window,
+            cx,
+        )
+        .children(search)
     }
 
     fn draw_choice(&self, place: usize, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
@@ -449,81 +533,38 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         let index = self.shown[place];
         let choice = &self.choices[index];
         let is_chosen = self.is_chosen(index);
+        let is_marked = is_chosen || choice.is_checked;
         let is_active = self.active == Some(place);
-        let (line, small_line) = lines(window);
-        let (least_height, glyph) = match sizing {
-            Sizing::Pointer => (px(36.), icon::MD),
-            Sizing::Touch => (px(44.), icon::TOUCH_MD),
-        };
-        let (hovered, pressed) = (colors.surface_hover, colors.surface_selected);
-        let slot = || div().flex_none().w(glyph).flex().justify_center();
-        let label = div()
-            .flex_none()
-            .max_w_full()
-            .truncate()
-            .text_size(theme.font_sizes.base)
-            .line_height(line)
-            .text_color(colors.foreground)
-            .child(choice.label.clone());
-        let description = choice.description.clone().map(|description| {
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(theme.font_sizes.sm)
-                .line_height(small_line)
-                .text_color(colors.foreground_muted)
-                .child(description)
-        });
-        let is_in_line = description.is_some();
-        div()
-            .named(Name::of(self.name.as_str(), format!("option-{index}")))
+        let own_name = || Name::of(self.name.as_str(), format!("option-{index}"));
+        let row = div()
+            .named(choice.name.clone().unwrap_or_else(own_name))
             .role(Role::ListBoxOption)
-            .aria_label(choice.label.clone())
-            .aria_selected(is_chosen)
+            .aria_label(choice.spoken.as_ref().unwrap_or(&choice.label).clone())
+            .aria_selected(is_marked)
+            .when(is_active, |row| row.aria_active_descendant())
             .flex_none()
-            .flex()
-            .items_center()
-            .min_h(least_height)
-            .gap_2()
-            .px_3()
-            .py_2()
-            .when(IS_NATIVE, |row| row.mx_1().mb_1())
             .cursor_pointer()
-            .when(self.is_busy, |row| row.opacity(0.55))
-            .map(|row| {
-                if is_active {
-                    row.aria_active_descendant().bg(pressed)
-                } else {
-                    row.hover(move |row| row.bg(hovered))
-                        .active(move |row| row.bg(pressed))
-                }
-            })
-            .on_click(cx.listener(move |own, _, window, cx| own.pick(place, window, cx)))
-            .children(choice.icon.map(|drawing| {
-                let (size, color) = if choice.has_quiet_icon {
-                    (icon::SM, colors.foreground_muted)
-                } else if choice.has_muted_icon {
-                    (glyph, colors.foreground_muted)
-                } else {
-                    (glyph, colors.foreground)
-                };
-                slot().child(drawing.draw(size, sizing).text_color(color))
-            }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .when(is_in_line, |row| row.flex().items_baseline().gap_2())
-                    .child(label)
-                    .children(description),
-            )
-            .children(is_chosen.then(|| {
-                slot().child(
-                    Icon::Check
-                        .draw(glyph, sizing)
-                        .text_color(colors.foreground_muted),
-                )
-            }))
+            .on_click(cx.listener(move |own, _, window, cx| own.pick(place, window, cx)));
+        if let Some(draw) = &self.draw_choice {
+            let look = Look {
+                is_chosen,
+                is_active,
+            };
+            return row.child(draw(choice, look, window, cx));
+        }
+        let (hovered, pressed) = (colors.surface_hover, colors.surface_selected);
+        let row = around(row, sizing).map(|row| {
+            if is_active {
+                row.bg(pressed)
+            } else {
+                row.hover(move |row| row.bg(hovered))
+                    .active(move |row| row.bg(pressed))
+            }
+        });
+        let draw_icon = self.draw_icon.as_ref();
+        let icon = draw_icon.and_then(|draw| draw(choice, window, cx));
+        row.when(self.is_busy, |row| row.opacity(0.55))
+            .children(content(choice, icon, is_marked, sizing, window, cx))
     }
 
     fn draw_list(&self, in_sheet: bool, window: &Window, cx: &Context<Self>) -> impl IntoElement {
@@ -582,6 +623,17 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         })
     }
 
+    fn draw_toolbar(&self, theme: &Theme) -> Option<Div> {
+        let toolbar = div()
+            .flex_none()
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(theme.colors.border)
+            .when(IS_NATIVE, |row| row.mx_1());
+        Some(toolbar.child(self.toolbar.clone()?))
+    }
+
     fn draw_footer(&self, theme: &Theme) -> Option<Div> {
         let footer = div().flex_none().border_t_1();
         let footer = footer.border_color(theme.colors.border);
@@ -601,6 +653,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             .flex_col()
             .on_key_down(cx.listener(Self::hear_key_down))
             .child(self.draw_title(leave, window, cx))
+            .children(self.draw_toolbar(cx.theme()))
             .child(self.draw_list(true, window, cx))
             .children(self.draw_footer(cx.theme()))
             .into_any_element()
@@ -624,13 +677,153 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             .track_focus(self.opening.focus())
             .min_w(least)
             .max_w(least.max(MOST_WIDTH))
-            .max_h(room.min(MOST_HEIGHT))
+            .max_h(room.min(self.height.unwrap_or(MOST_HEIGHT)))
+            .when_some(self.height, |frame, height| frame.h(room.min(height)))
             .on_key_down(cx.listener(Self::hear_key_down))
             .children(search)
+            .children(self.draw_toolbar(theme))
             .child(self.draw_list(false, window, cx))
             .children(self.draw_footer(theme))
             .into_any_element()
     }
+}
+
+/// The frame of a row with a choice.
+fn around<R: Styled + FluentBuilder>(row: R, sizing: Sizing) -> R {
+    row.flex()
+        .items_center()
+        .min_h(match sizing {
+            Sizing::Pointer => px(36.),
+            Sizing::Touch => px(44.),
+        })
+        .gap_2()
+        .px_3()
+        .py_2()
+        .when(IS_NATIVE, |row| row.mx_1().mb_1())
+}
+
+/// What is in a row: the icon, the texts and the mark of the choice that is taken. `drawn` is an icon
+/// in place of its own.
+fn content<T>(
+    choice: &Choice<T>,
+    drawn: Option<AnyElement>,
+    is_chosen: bool,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let theme = cx.theme();
+    let colors = &theme.colors;
+    let (line, small_line) = lines(window);
+    let glyph = match sizing {
+        Sizing::Pointer => icon::MD,
+        Sizing::Touch => icon::TOUCH_MD,
+    };
+    let slot = || div().flex_none().w(glyph).flex().justify_center();
+    let slot_of = |icon: Icon, size, color| {
+        let icon = icon.draw(size, sizing).text_color(color);
+        slot().child(icon).into_any_element()
+    };
+    let numbers = || FontFeatures(Arc::new(vec![("tnum".into(), 1)]));
+    let prefix = choice.prefix.clone().map(|prefix| {
+        div()
+            .flex_none()
+            .text_size(theme.font_sizes.base)
+            .line_height(line)
+            .font_features(numbers())
+            .text_color(colors.foreground_muted)
+            .child(prefix)
+    });
+    let has_prefix = prefix.is_some();
+    let label = div()
+        .map(|label| {
+            if has_prefix {
+                label.min_w_0()
+            } else {
+                label.flex_none().max_w_full()
+            }
+        })
+        .truncate()
+        .text_size(theme.font_sizes.base)
+        .line_height(line)
+        .text_color(colors.foreground)
+        .child(choice.label.clone());
+    let description = choice.description.clone().map(|description| {
+        div()
+            .min_w_0()
+            .truncate()
+            .text_size(theme.font_sizes.sm)
+            .line_height(small_line)
+            .text_color(colors.foreground_muted)
+            .child(description)
+    });
+    let is_in_line = has_prefix || description.is_some();
+    let texts = div()
+        .flex_1()
+        .min_w_0()
+        .when(is_in_line, |row| row.flex().items_baseline().gap_2())
+        .children(prefix)
+        .child(label)
+        .children(description);
+    let (size, color) = if choice.has_quiet_icon {
+        (icon::SM, colors.foreground_muted)
+    } else if choice.has_muted_icon {
+        (glyph, colors.foreground_muted)
+    } else {
+        (glyph, colors.foreground)
+    };
+    let drawn = drawn.map(|icon| slot().child(icon).into_any_element());
+    let icon = drawn.or_else(|| choice.icon.map(|icon| slot_of(icon, size, color)));
+    let mark = is_chosen.then(|| slot_of(Icon::Check, glyph, colors.foreground_muted));
+    let note = choice.note.clone().map(|note| {
+        div()
+            .text_size(theme.font_sizes.sm)
+            .line_height(small_line)
+            .font_features(numbers())
+            .text_color(colors.foreground_muted)
+            .child(note)
+    });
+    let keys = choice.shortcut;
+    let keys = keys.map(|keys| keys.badge(Keyboard::of(cx), small_line, theme));
+    let mark = if note.is_some() || keys.is_some() {
+        // The mark has its place there also if there is none.
+        let mark = mark.unwrap_or_else(|| slot().into_any_element());
+        let end = div().flex_none().flex().items_center().gap_1().child(mark);
+        Some(end.children(note).children(keys).into_any_element())
+    } else {
+        mark
+    };
+    let texts = texts.into_any_element();
+    icon.into_iter().chain([texts]).chain(mark).collect()
+}
+
+/// The row of a choice outside of a picker, that looks as in one.
+pub fn choice_button<T>(
+    name: Name,
+    choice: &Choice<T>,
+    is_chosen: bool,
+    window: &Window,
+    cx: &App,
+) -> Control {
+    let sizing = sizing(window, cx);
+    let colors = &cx.theme().colors;
+    let (hovered, pressed) = (colors.surface_hover, colors.surface_selected);
+    let row = div()
+        .named(name.clone())
+        .role(Role::Button)
+        .aria_label(choice.label.clone());
+    let row = around(row, sizing)
+        .hover(move |row| row.bg(hovered))
+        .active(move |row| row.bg(pressed))
+        .children(content(
+            choice,
+            None,
+            is_chosen || choice.is_checked,
+            sizing,
+            window,
+            cx,
+        ));
+    Control::new(name, row, Ring::Inside(px(0.)))
 }
 
 /// The icon and the text of a search.

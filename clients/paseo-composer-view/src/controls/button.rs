@@ -15,7 +15,7 @@ use paseo_ui::theme::{ActiveTheme, icon, radius};
 use crate::sizes::Sizes;
 
 /// The same in every theme.
-const fn color(highlight: Highlight) -> Color {
+pub(super) const fn highlighted(highlight: Highlight) -> Color {
     match highlight {
         Highlight::Blue => Color::hex(0x60a5fa),
         Highlight::Green => Color::hex(0x4ade80),
@@ -52,7 +52,7 @@ pub(super) struct Button {
     /// For a screen reader.
     pub(super) label: SharedString,
     pub(super) tooltip: Option<Tooltip>,
-    pub(super) icon: Icon,
+    pub(super) icon: Option<Icon>,
     pub(super) highlight: Option<Highlight>,
     /// Without one, only the icon shows.
     pub(super) text: Option<SharedString>,
@@ -66,7 +66,7 @@ pub(super) struct Button {
 }
 
 /// Its tooltip comes at once.
-pub(super) fn tooltip(label: impl Into<SharedString>) -> Tooltip {
+pub(crate) fn tooltip(label: impl Into<SharedString>) -> Tooltip {
     Tooltip::new(label, Side::Top).at_once()
 }
 
@@ -87,12 +87,16 @@ impl Button {
             Sizing::Touch if !has_text => colors.foreground,
             _ => colors.foreground_muted,
         };
-        let shade = self.highlight.map_or(usual, color);
+        let shade = self.highlight.map_or(usual, highlighted);
         let size = theme.font_sizes.base;
         let line = |text: SharedString| {
             let line = div().text_size(size).line_height(line_height(size, window));
             line.child(text)
         };
+        let icon = self.icon.map(|icon| {
+            let icon = icon.draw(sizes.glyph, sizes.sizing);
+            icon.text_color(shade)
+        });
         let text = self.text.map(|text| {
             let text = line(text).text_color(colors.foreground_muted);
             text.min_w_0().truncate()
@@ -123,7 +127,7 @@ impl Button {
                 true => button.min_w_0().px_2().gap_1(),
                 false => button.flex_none().w(sizes.disc).justify_center(),
             })
-            .child(self.icon.draw(sizes.glyph, sizes.sizing).text_color(shade))
+            .children(icon)
             .children(text)
             .children(more)
             .children(arrow)

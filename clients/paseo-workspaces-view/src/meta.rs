@@ -1,14 +1,17 @@
 //! The line below the title of a workspace: what it has besides its name.
 
 use gpui::prelude::*;
-use gpui::{App, Div, MouseButton, Role, SharedString, Stateful, div, px};
+use gpui::{App, Div, MouseButton, Role, SharedString, Stateful, Window, div, px};
+use paseo_content::diff::compact;
 use paseo_ui::color::Color;
 use paseo_ui::control::Press;
+use paseo_ui::font::lines as lines_of;
 use paseo_ui::icon::Icon;
 use paseo_ui::names::{Name, Named};
 use paseo_ui::theme::{ActiveTheme, Theme, icon};
+use paseo_ui::tight::tight;
 use paseo_workspaces::{
-    ChangeRequest, ChangeState, Checks, Detail, Row, Service, Shown, Workspace,
+    ChangeRequest, ChangeState, Checks, Detail, Elsewhere, Row, Service, Shown, Workspace,
 };
 
 use crate::labels::chips;
@@ -61,6 +64,60 @@ pub(crate) fn meta(
         .line_height(LINE)
         .children(details);
     Some(line)
+}
+
+/// Where a subagent works. On a phone, the pull request takes the place of the changed lines.
+pub(crate) fn elsewhere(
+    own: &Elsewhere,
+    open_change: Press,
+    sizes: Sizes,
+    window: &Window,
+    theme: &Theme,
+) -> Div {
+    let (change, is_touch) = (own.change.as_ref(), sizes.is_touch());
+    let checks = change.and_then(|change| change.checks);
+    let lines = own.lines.filter(|_| !is_touch || change.is_none());
+    let place = own.place.clone().map(|place| {
+        let muted = theme.colors.foreground_muted;
+        div()
+            .named(names::PLACE)
+            .flex()
+            .items_center()
+            .gap(px(3.))
+            .min_w_0()
+            .text_color(muted)
+            .child(Icon::Folder.draw(icon::XS, sizes.sizing).text_color(muted))
+            .child(div().flex().min_w_0().child(tight(place).shortens()))
+    });
+    let signals = &theme.colors.signals;
+    let count = |sign: char, count, color| {
+        div()
+            .text_color(color)
+            .child(tight(format!("{sign}{}", compact(count))))
+    };
+    let lines = lines.map(|(added, deleted)| {
+        div()
+            .named(names::LINES)
+            .flex_none()
+            .h(LINE)
+            .flex()
+            .items_center()
+            .gap_1()
+            .line_height(lines_of(window).1)
+            .child(count('+', added, signals.status_success))
+            .child(count('-', deleted, signals.status_danger))
+    });
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_w_0()
+        .text_size(theme.font_sizes.sm)
+        .line_height(LINE)
+        .children(place)
+        .children(change.map(|change| self::change(change, open_change, sizes, theme)))
+        .children(checks.map(|checks| self::checks(checks, !is_touch, sizes, theme)))
+        .children(lines)
 }
 
 /// A phone has no room for it.
@@ -139,7 +196,7 @@ fn change(change: &ChangeRequest, open: Press, sizes: Sizes, theme: &Theme) -> S
         .child(format!("{}{word}", change.number))
 }
 
-fn checks(checks: Checks, has_text: bool, sizes: Sizes, theme: &Theme) -> Stateful<Div> {
+fn checks(checks: Checks, has_word: bool, sizes: Sizes, theme: &Theme) -> Stateful<Div> {
     let (size, sizing) = (icon::XS, sizes.sizing);
     let (drawing, color, word) = match checks {
         Checks::Passed => (
@@ -163,7 +220,7 @@ fn checks(checks: Checks, has_text: bool, sizes: Sizes, theme: &Theme) -> Statef
         .aria_label(format!("Checks {word}"))
         .text_color(color)
         .child(drawing.text_color(color))
-        .children(has_text.then_some(word))
+        .children(has_word.then_some(word))
 }
 
 /// The name of its branch or project. It gets shorter if there is no room.

@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use super::naming::Namer;
 use super::new_worktrees::{self, Wish};
+use super::retiring::Retiring;
 use super::{describe, describe_agent};
 use crate::adapters::files;
 use crate::adapters::storage::digest;
@@ -93,6 +94,9 @@ pub struct NewAgent {
     pub caller: Option<String>,
     /// What the agent starts to work on.
     pub message: Option<FirstMessage>,
+    /// What the worktree is made from, if the agent gets one of its own.
+    pub worktree: Option<Box<Wish>>,
+    pub retiring: Option<Retiring>,
 }
 
 pub struct FirstMessage {
@@ -462,6 +466,7 @@ impl Run<'_, '_> {
             let NewWorkspace {
                 place, mut wishes, ..
             } = new;
+            let has_new_worktree = matches!(place, Location::NewWorktree(_));
             wishes.id = self.record.snapshot.workspace_id.clone();
             if let Some(caller) = self.caller(new.caller).await? {
                 let hidden = caller.visibility == Visibility::Background;
@@ -479,11 +484,15 @@ impl Run<'_, '_> {
                 ),
                 Location::NewWorktree(wish) => {
                     let made = new_worktrees::make(workspaces, self.makers.hosts, *wish, wishes);
+                    let made = Box::pin(made);
                     (made.await?, |entry, _, _| describe::new_worktree(entry))
                 }
             };
             if let Some(namer) = order.namer.take() {
-                namer(&entry.workspace);
+                match has_new_worktree {
+                    true => namer.name_with_branch(&entry.workspace),
+                    false => namer.name(&entry.workspace),
+                }
             }
             let scripts = self.makers.scripts.of(&entry.workspace).await;
             let workspace = entry.workspace.clone();
@@ -505,7 +514,8 @@ impl Run<'_, '_> {
             && self.record.snapshot.agent.is_none()
         {
             self.begin(Stage::Agent)?;
-            self.agent(new, source, order.namer).await?;
+            // On the heap, because all that this waits for is too large for a stack in debug builds.
+            Box::pin(self.agent(new, source, order.namer, order.prepare)).await?;
         }
         self.record.in_flight = None;
         self.reach(CreationSnapshotPhase::Completed, |_| ()).await?;
@@ -528,6 +538,7 @@ impl Run<'_, '_> {
         new: NewAgent,
         source: Option<(Option<String>, Option<String>)>,
         namer: Option<Namer>,
+        prepare: Option<Prepare>,
     ) -> Result<(), StepError> {
         let NewAgent {
             mut plan,
@@ -535,7 +546,19 @@ impl Run<'_, '_> {
             background,
             caller,
             message,
+            worktree,
+            retiring,
         } = new;
+        let has_place = self.record.snapshot.workspace.is_some()
+            || plan.workspace_id.is_some()
+            || caller.is_some();
+        // The folder counts in these cases only, and then it has to be there.
+        if worktree.is_some() || !has_place {
+            plan.cwd = resolved(Path::new(&plan.cwd));
+            if !Path::new(&plan.cwd).is_dir() {
+                return Err(StepError::NoFolder(plan.cwd));
+            }
+        }
         if let Some(why) = refused {
             return Err(StepError::Refused(why));
         }
@@ -550,7 +573,9 @@ impl Run<'_, '_> {
         let agents = self.makers.agents;
         let at = &self.record.snapshot;
         plan.id = at.agent_id.clone().unwrap_or_default();
-        if let Some(workspace) = &at.workspace {
+        if worktree.is_some() {
+            // It gets its place below, whatever else was asked for.
+        } else if let Some(workspace) = &at.workspace {
             // Paths without `..`, so this compares whole folders.
             let folder = workspace.workspace_directory.as_deref().unwrap_or_default();
             let in_new_folder = workspace.project_id.is_none() && plan.cwd.trim().is_empty();
@@ -594,12 +619,33 @@ impl Run<'_, '_> {
             Some(message) => Some(message.read(agents).await?),
             None => None,
         };
-        let mut unnamed = None;
-        if plan.workspace_id.is_none() {
+        let title = message.as_ref();
+        let title = title.and_then(|(_, content)| title_from(&content.text));
+        let (mut namer, mut unnamed, mut made) = (namer, None, None);
+        if let Some(wish) = worktree {
             let wishes = Wishes {
-                title: message
-                    .as_ref()
-                    .and_then(|(_, content)| title_from(&content.text)),
+                title,
+                background: background.or(caller.as_ref().is_some_and(hidden).then_some(true)),
+                parent: caller.as_ref().and_then(|one| one.workspace_id.clone()),
+                ..Wishes::default()
+            };
+            let Makers {
+                workspaces, hosts, ..
+            } = self.makers;
+            let made_now = Box::pin(new_worktrees::make(workspaces, hosts, *wish, wishes));
+            let workspace = made_now.await?.workspace;
+            if let Some(namer) = namer.take() {
+                namer.name_with_branch(&workspace);
+            }
+            if let Some(prepare) = prepare {
+                prepare(&workspace);
+            }
+            plan.cwd.clone_from(&workspace.cwd);
+            plan.workspace_id = Some(workspace.workspace_id.clone());
+            made = Some(workspace.workspace_id);
+        } else if plan.workspace_id.is_none() {
+            let wishes = Wishes {
+                title,
                 background: Some(plan.visibility == Visibility::Background),
                 ..Wishes::default()
             };
@@ -610,20 +656,16 @@ impl Run<'_, '_> {
             plan.workspace_id = Some(workspace.workspace_id.clone());
             unnamed = Some(workspace);
         }
-        let offer = agents.offer(&plan.provider, &plan.cwd).await?;
-        if let Some(provider) = agents.catalogs().provider(&plan.provider) {
-            modernize(&*provider, &mut plan.config);
-        }
-        let beginner = Beginner {
-            provider: &plan.provider,
-            mode: plan.config.mode.as_deref(),
-            modes: &offer.modes,
-            silencer: None,
-            caller: None,
+        let agent = match open(agents, plan).await {
+            Ok(agent) => agent,
+            Err(error) => {
+                if let (Some(retiring), Some(workspace)) = (&retiring, &made) {
+                    retiring.undo(workspace).await;
+                }
+                return Err(error.into());
+            }
         };
-        let mode = beginner.begin(&mut Map::new()).map_err(AgentError::from)?;
-        plan.config.mode = mode;
-        let agent = agents.create(plan).await?;
+        let leaver = retiring.as_ref().and_then(|one| one.leaver(&id));
         self.record.in_flight = message.as_ref().map(|_| Stage::Prompt);
         self.reach(CreationSnapshotPhase::AgentReady, |at| {
             at.workspace_id = agent.workspace_id.clone().or(at.workspace_id.take());
@@ -632,6 +674,9 @@ impl Run<'_, '_> {
         .await?;
         let Some((message, content)) = message else {
             agents.announce(&id).await?;
+            if let Some(leaver) = leaver {
+                leaver.leave(false, made);
+            }
             return Ok(());
         };
         let started = match caller {
@@ -644,9 +689,12 @@ impl Run<'_, '_> {
                 sent.await.map(drop)
             }
         };
+        if let Some(leaver) = leaver {
+            leaver.leave(started.is_ok(), made);
+        }
         let agent = describe_agent::agent(&agents.announce(&id).await?);
         if let (Some(namer), Some(workspace)) = (namer, unnamed) {
-            namer(&workspace);
+            namer.name(&workspace);
         }
         self.record.in_flight = None;
         match started {
@@ -755,6 +803,22 @@ impl Run<'_, '_> {
         let error = outcome_unknown(order.kind());
         self.failed(error, None, stage, true).await
     }
+}
+
+async fn open(agents: &Agents, mut plan: Plan) -> Result<Agent, AgentError> {
+    let offer = agents.offer(&plan.provider, &plan.cwd).await?;
+    if let Some(provider) = agents.catalogs().provider(&plan.provider) {
+        modernize(&*provider, &mut plan.config);
+    }
+    let beginner = Beginner {
+        provider: &plan.provider,
+        mode: plan.config.mode.as_deref(),
+        modes: &offer.modes,
+        silencer: None,
+        caller: None,
+    };
+    plan.config.mode = beginner.begin(&mut Map::new())?;
+    agents.create(plan).await
 }
 
 fn mark_failed(
@@ -876,6 +940,8 @@ mod tests {
                 words: Said::Sent(text.into()),
                 form: None,
             }),
+            worktree: None,
+            retiring: None,
         }
     }
 

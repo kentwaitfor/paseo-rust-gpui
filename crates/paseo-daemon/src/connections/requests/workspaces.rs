@@ -3,15 +3,16 @@
 use std::sync::Arc;
 
 use paseo_protocol::{
-    FetchWorkspacesRequestMessage, FetchWorkspacesResponseMessage,
-    FetchWorkspacesResponseMessagePayload, FetchWorkspacesResponseMessagePayloadPageInfo,
-    OpenProjectRequest, OpenProjectResponseMessage, OpenProjectResponseMessagePayload,
-    OpenProjectResponseMessagePayloadErrorCode, SessionInboundMessage as Request,
-    SessionOutboundMessage,
+    CreationSnapshotWorkspace as Workspace, FetchWorkspacesRequestMessage,
+    FetchWorkspacesResponseMessage, FetchWorkspacesResponseMessagePayload,
+    FetchWorkspacesResponseMessagePayloadPageInfo, OpenProjectRequest, OpenProjectResponseMessage,
+    OpenProjectResponseMessagePayload, OpenProjectResponseMessagePayloadErrorCode,
+    SessionInboundMessage as Request, SessionOutboundMessage,
 };
 
 use super::{Reply, failed, unless_missing};
-use crate::connections::order::{self, Basis, By, CursorError, Rank, Sorting};
+use crate::connections::describe::Standings;
+use crate::connections::order::{self, Basis, By, CursorError, Page, Rank, Sorting, Window};
 use crate::connections::outbox::Outbox;
 use crate::connections::{
     Daemon, agent_requests, archives, config_requests, describe, label_requests, lists,
@@ -227,31 +228,12 @@ pub async fn fetch_workspaces(
 ) -> Result<FetchWorkspacesResponseMessage, CursorError> {
     let wanted = wanted(daemon, &request, outbox);
     let window = agent_requests::window(request.page.map(|page| (page.limit, page.cursor)));
-    let entries = daemon.workspaces.list(&wanted).await;
-    let folders = entries.iter().map(|entry| entry.workspace.cwd.as_str());
-    let configured = daemon.scripts.read(folders).await;
-    let agents = daemon.agents.all(true).await;
-    let terminals = daemon.terminals.all();
     let standings = &outbox.session.standings;
     standings.keep_only(&daemon.workspaces.active().await);
-    let mut rows = vec![];
-    for entry in entries {
-        let Some(closeness) = wanted.closeness(&entry) else {
-            continue;
-        };
-        let scripts = daemon.scripts.shown(&configured, &entry.workspace);
-        let hosts = &daemon.code_hosts;
-        let row = describe::listed(entry, scripts, &agents, &terminals, standings, hosts);
-        rows.push((Rank::of_workspace(&row, closeness), row));
-    }
+    let rows = ranked(daemon, &wanted, standings).await;
     let sort = request.sort.unwrap_or_default();
     let page = if sort.is_empty() {
-        let reading = match &wanted.query {
-            // Another search may go on from here, as long as it is one.
-            Some(_) => Basis::Search(String::new()),
-            None => Basis::Newest,
-        };
-        order::page(&reading, rows, &window)?
+        order::page(&basis(&wanted), rows, &window)?
     } else {
         let sorting = Sorting::new(sort.iter().map(By::from));
         sorting.page(rows.into_iter().map(|(_, row)| row).collect(), &window)?
@@ -276,4 +258,46 @@ pub async fn fetch_workspaces(
             sync: None,
         },
     })
+}
+
+/// The workspaces that are wanted, each with its place in the usual order.
+async fn ranked(daemon: &Daemon, wanted: &Filter, standings: &Standings) -> Vec<(Rank, Workspace)> {
+    let entries = daemon.workspaces.list(wanted).await;
+    let folders = entries.iter().map(|entry| entry.workspace.cwd.as_str());
+    let configured = daemon.scripts.read(folders).await;
+    let agents = daemon.agents.all(true).await;
+    let terminals = daemon.terminals.all();
+    let mut rows = vec![];
+    for entry in entries {
+        let Some(closeness) = wanted.closeness(&entry) else {
+            continue;
+        };
+        let scripts = daemon.scripts.shown(&configured, &entry.workspace);
+        let hosts = &daemon.code_hosts;
+        let row = describe::listed(entry, scripts, &agents, &terminals, standings, hosts);
+        rows.push((Rank::of_workspace(&row, closeness), row));
+    }
+    rows
+}
+
+fn basis(wanted: &Filter) -> Basis {
+    match &wanted.query {
+        // Another search may go on from here, as long as it is one.
+        Some(_) => Basis::Search(String::new()),
+        None => Basis::Newest,
+    }
+}
+
+/// The first workspaces in the usual order, for somebody who is not connected.
+pub async fn first(
+    daemon: &Daemon,
+    wanted: &Filter,
+    limit: usize,
+) -> Result<Page<Workspace>, CursorError> {
+    let rows = ranked(daemon, wanted, &Standings::default()).await;
+    let window = Window {
+        limit,
+        cursor: None,
+    };
+    order::page(&basis(wanted), rows, &window)
 }

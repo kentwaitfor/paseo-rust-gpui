@@ -6,10 +6,9 @@ use paseo_core::pull_requests::{
 use paseo_core::remotes::Repository;
 use serde::Deserialize;
 
-use super::command::read;
 use super::pictures::with_pictures;
-use super::reading::{lenient, moment};
 use super::{Failure, GitHub, Place};
+use crate::adapters::host_program::{lenient, moment};
 
 const QUESTION: &str = "
 query PullRequestTimeline($owner: String!, $name: String!, $number: Int!) {
@@ -103,7 +102,7 @@ impl GitHub {
             "api", "graphql", "-f", &query, "-F", &owner, "-F", &name, "-F", &asked,
         ];
         let answer = self.run(place, &args).await;
-        let answer = answer.and_then(|printed| read::<Answer>(&printed, "{}"));
+        let answer = answer.and_then(|printed| self.program.read::<Answer>(&printed, "{}"));
         let answer = answer.map_err(|failure| why_not(&failure))?;
         let found = answer.data.and_then(|data| data.repository);
         let found = found.and_then(|repository| repository.pull_request);
@@ -310,8 +309,8 @@ impl Thread {
             path: self.path.clone(),
             first_line: self.start_line,
             line: self.line,
-            is_resolved: self.is_resolved,
-            is_outdated: self.is_outdated,
+            is_resolved: Some(self.is_resolved),
+            is_outdated: Some(self.is_outdated),
         };
         let comments = self.comments.nodes.into_iter();
         let comments = comments.map(|mut comment| {
@@ -336,6 +335,7 @@ impl Comment {
             body: with_pictures(self.body.unwrap_or_default(), &page),
             at: moment(self.created_at.as_deref()),
             url: self.url,
+            thread: None,
         }
     }
 }

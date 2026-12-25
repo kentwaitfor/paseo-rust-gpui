@@ -1,12 +1,11 @@
 //! What the user can do on a code host.
 
 use paseo_core::pull_requests::{Allowed, NewRequest};
-use paseo_core::remotes::Address;
+use paseo_core::remotes::{Address, HostKind};
 use tokio::time::Instant;
 
-use super::{CodeHosts, REMEMBERED, locked, place};
+use super::{CodeHost, CodeHosts, Failure, Opened, Place, REMEMBERED, locked};
 use crate::adapters::git::Report;
-use crate::adapters::github::{Failure, Hosted, Opened, Place};
 
 /// Why something was not done on a code host.
 #[derive(Debug, thiserror::Error)]
@@ -18,9 +17,21 @@ pub enum NotActed {
 }
 
 /// A repository on a host that we know.
-pub struct There(pub(super) Place);
+pub struct There {
+    pub(super) place: Place,
+}
+
+impl There {
+    pub fn kind(&self) -> HostKind {
+        self.place.kind
+    }
+}
 
 impl CodeHosts {
+    pub(super) fn at(&self, there: &There) -> &dyn CodeHost {
+        self.kind(there.kind())
+    }
+
     /// Where the repository of a folder is. `named` is what the client calls the folder.
     pub async fn find(
         &self,
@@ -33,11 +44,10 @@ impl CodeHosts {
         let remote = self.remembered(folder, now.clone());
         let address = remote.as_deref().and_then(Address::read);
         let address = address.ok_or_else(no_host)?;
-        let host = self.github_at(&address).await.ok_or_else(no_host)?;
-        let mut there = place(folder, &address, host);
-        let now = now.as_deref().and_then(Address::read);
-        there.origin = now.and_then(|address| address.repository());
-        Ok(There(there))
+        let server = self.server_at(&address).await.ok_or_else(no_host)?;
+        let mut place = server.place(folder, address);
+        place.origin = now.as_deref().and_then(Address::read);
+        Ok(There { place })
     }
 
     fn remembered(&self, folder: &str, now: Option<String>) -> Option<String> {
@@ -51,7 +61,9 @@ impl CodeHosts {
     /// Something was done in a folder, so its address can be another one.
     pub fn forget(&self, folder: &str) {
         locked(&self.addresses).remove(folder);
-        self.forget_details(folder);
+        for adapter in self.adapters() {
+            adapter.forget(folder);
+        }
     }
 
     /// The repository was read again, because something happened there.
@@ -64,20 +76,10 @@ impl CodeHosts {
 
     /// Opens a pull request for a branch that is at `origin`.
     pub async fn open(&self, there: &There, new: &NewRequest) -> Result<Opened, NotActed> {
-        Ok(self.github.open(&there.0, new).await?)
+        Ok(self.at(there).open(&there.place, new).await?)
     }
 
     pub async fn act(&self, there: &There, allowed: Allowed) -> Result<(), NotActed> {
-        Ok(self.github.act(&there.0, allowed).await?)
-    }
-
-    /// The repositories on github.com that match, or the user's own.
-    pub async fn repositories(
-        &self,
-        folder: &str,
-        query: &str,
-        most: Option<i64>,
-    ) -> Result<Vec<Hosted>, Failure> {
-        self.github.repositories(folder, query, most).await
+        Ok(self.at(there).act(&there.place, allowed).await?)
     }
 }

@@ -24,6 +24,7 @@ pub fn runtime(said: Said) -> Runtime {
 }
 
 fn request(found: PullRequest) -> Request {
+    let together = found.checks_together();
     Request {
         number: found.number.map(super::number),
         url: found.url,
@@ -38,7 +39,7 @@ fn request(found: PullRequest) -> Request {
             Mergeable::Conflicts => Fits::CONFLICTING,
             Mergeable::Unknown => Fits::UNKNOWN,
         }),
-        checks_status: Some(match Checks::of(&found.checks) {
+        checks_status: Some(match together {
             Checks::None => Together::None,
             Checks::Success => Together::Success,
             Checks::Failure => Together::Failure,
@@ -60,7 +61,7 @@ fn request(found: PullRequest) -> Request {
                     url: check.url,
                     workflow: check.workflow,
                     duration: check.duration,
-                    traits: None,
+                    traits: super::traits(&check.traits),
                 })
                 .collect(),
         ),
@@ -69,8 +70,8 @@ fn request(found: PullRequest) -> Request {
             Review::ChangesRequested => Decision::ChangesRequested,
             Review::Pending => Decision::Pending,
         })),
-        repo_owner: found.repository.as_ref().map(|it| it.owner.clone()),
-        repo_name: found.repository.map(|it| it.name),
+        repo_owner: found.repository.as_ref().map(|it| it.owner().to_owned()),
+        repo_name: found.repository.map(|it| it.name().to_owned()),
         github: None,
     }
 }

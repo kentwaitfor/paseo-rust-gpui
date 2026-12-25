@@ -1,58 +1,107 @@
-//! Changing workspaces over the connection.
+//! What the page for a new workspace gets from the daemon.
 
-use std::collections::BTreeMap;
+use gpui::{App, Task};
+use paseo_client::Failure;
+use paseo_client::checkouts::Git;
+use paseo_client::checkouts::branches::BranchDetail;
+use paseo_client::creation::NewWorkspace;
+use paseo_client::references::{Found, readable};
+use paseo_hosts::{Direct, Host};
+use paseo_network::Client;
+use paseo_protocol::{CheckoutWorktree, CreationSnapshotWorkspace};
+use paseo_screens::{Answer, Hear, Machine, Workspaces};
+use paseo_settings_view::icon_of;
 
-use paseo_client::workspaces::{Archived, Removed};
-use paseo_protocol::{CreationSnapshotWorkspace, WorkspaceArchiveWarning};
-use paseo_screens::{Answer, ArchivesWorkspaces, ChangesWorkspaces, RemovesProjects};
+use crate::daemon::{Shared, machine};
 
-use crate::daemon::Shared;
-
-impl ChangesWorkspaces for Shared {
-    fn rename_workspace(&self, workspace: &str, title: String) -> Answer<Option<String>> {
-        let (client, workspace) = (self.client.clone(), workspace.to_owned());
-        Box::pin(async move { client.rename_workspace(&workspace, Some(&title)).await })
-    }
-
-    fn pin_workspace(&self, workspace: &str, is_pinned: bool) -> Answer<()> {
-        let (client, workspace) = (self.client.clone(), workspace.to_owned());
-        Box::pin(async move { client.pin_workspace(&workspace, is_pinned).await })
-    }
-
-    fn mark_workspace_read(&self, workspace: &str) -> Answer<()> {
-        let (client, workspace) = (self.client.clone(), workspace.to_owned());
-        Box::pin(async move { client.mark_workspace_read(&workspace).await })
-    }
-
-    fn mark_workspace_unread(&self, workspace: &str) -> Answer<()> {
-        let (client, workspace) = (self.client.clone(), workspace.to_owned());
-        Box::pin(async move { client.mark_workspace_unread(&workspace).await })
-    }
-}
-
-impl ArchivesWorkspaces for Shared {
-    fn inspect_archive(
+impl Workspaces for Shared {
+    fn make_workspace(
         &self,
-        workspaces: Vec<String>,
-    ) -> Answer<BTreeMap<String, Vec<WorkspaceArchiveWarning>>> {
+        mut new: NewWorkspace,
+        mut ready: Hear<CreationSnapshotWorkspace>,
+        cx: &mut App,
+    ) -> Task<Result<Option<String>, Failure>> {
         let client = self.client.clone();
-        Box::pin(async move { client.inspect_archive(workspaces).await })
+        if let Some(agent) = &mut new.agent {
+            let server = client.status().server;
+            let attachments = std::mem::take(&mut agent.prompt.attachments).into_iter();
+            let attachments = attachments.map(|one| readable(one, server.as_deref()));
+            agent.prompt.attachments = attachments.collect();
+        }
+        cx.spawn(async move |cx| {
+            let ready = |workspace: &CreationSnapshotWorkspace| {
+                cx.update(|cx| ready(workspace.clone(), cx));
+            };
+            let made = client.create_workspace(new, ready).await?;
+            Ok(made.agent.map(|agent| agent.id))
+        })
     }
 
-    fn archive_workspace(&self, workspace: &str, force: bool) -> Answer<Archived> {
-        let (client, workspace) = (self.client.clone(), workspace.to_owned());
-        Box::pin(async move { client.archive_workspace(&workspace, force).await })
+    fn follow_git(&self, folder: &str, mut hear: Hear<Option<Git>>, cx: &mut App) -> Task<()> {
+        let mut status = self.client.checkout(folder).status();
+        cx.spawn(async move |cx| {
+            let mut next = Some(status.shown());
+            while let Some(shown) = next {
+                if let Some(status) = shown.value {
+                    cx.update(|cx| hear(status.git.clone(), cx));
+                }
+                next = status.changed().await;
+            }
+        })
     }
 
-    fn undo_archive(&self, workspace: &str, before: Box<CreationSnapshotWorkspace>) -> Answer<()> {
-        let (client, workspace) = (self.client.clone(), workspace.to_owned());
-        Box::pin(async move { client.undo_archive(&workspace, before).await })
+    fn list_branches(&self, folder: &str, text: &str) -> Answer<Vec<BranchDetail>> {
+        let (checkout, text) = (self.client.checkout(folder), text.to_owned());
+        Box::pin(async move { checkout.branch_details(&text).await })
+    }
+
+    fn search_changes(&self, folder: &str, text: &str) -> Answer<Vec<Found>> {
+        let client = self.client.clone();
+        let (folder, text) = (folder.to_owned(), text.to_owned());
+        Box::pin(async move { client.search_changes(&folder, &text).await })
+    }
+
+    fn list_worktrees(&self, folder: &str) -> Answer<Vec<CheckoutWorktree>> {
+        let checkout = self.client.checkout(folder);
+        Box::pin(async move { checkout.worktrees().await })
     }
 }
 
-impl RemovesProjects for Shared {
-    fn remove_project(&self, project: &str, force: bool) -> Answer<Removed> {
-        let (client, project) = (self.client.clone(), project.to_owned());
-        Box::pin(async move { client.remove_project(&project, force).await })
+/// How the user tells this daemon from others. `host` is what the app keeps of it.
+pub(crate) fn describe(client: &Client, host: Option<&Host>, connection: &Direct) -> Machine {
+    let status = client.status();
+    let hostname = status
+        .server
+        .as_deref()
+        .and_then(|server| server.hostname.as_deref());
+    let look = host.map(Host::appearance).cloned().unwrap_or_default();
+    Machine {
+        label: host
+            .map(Host::label)
+            .or(hostname)
+            .unwrap_or_default()
+            .to_owned(),
+        icon: Some(icon_of(look.machine_or(machine(&status)))),
+        address: Some(short(&connection.endpoint.to_string())),
+    }
+}
+
+/// Without a port that a browser leaves out, too.
+fn short(address: &str) -> String {
+    let short = [":443", ":80"].iter();
+    let mut short = short.filter_map(|port| address.strip_suffix(port));
+    short.next().unwrap_or(address).to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_usual_port_is_left_out() {
+        assert_eq!(short("box.example.com:443"), "box.example.com");
+        assert_eq!(short("box.example.com:80"), "box.example.com");
+        assert_eq!(short("127.0.0.1:6869"), "127.0.0.1:6869");
+        assert_eq!(short("[::1]:80"), "[::1]");
     }
 }

@@ -2,8 +2,8 @@
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Context, Entity, Modifiers, MouseDownEvent, Window};
+use paseo_ui::dragging::{Reorder, Reordering, handle};
 use paseo_ui::pointer::Pointer;
-use paseo_ui::reorder::{Reorder, Reordering, handle};
 use paseo_ui::shortcut::Keyboard;
 use paseo_workspaces::{
     Body, Group, GroupKey, List, ProjectKey, Reordered, Row, Rows, Sequence, WorkspaceKey,

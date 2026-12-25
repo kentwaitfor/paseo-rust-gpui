@@ -1,4 +1,5 @@
 use paseo_core::pull_requests::{Facts, Search};
+use paseo_core::remotes::Address;
 use serde_json::{Value, json};
 
 use super::*;
@@ -46,6 +47,7 @@ async fn a_host_is_a_github_only_with_a_sign_in_that_works() {
 async fn a_sign_in_is_not_checked_every_time() {
     let folder = TestFolder::new();
     let place = Place {
+        kind: HostKind::GitHub,
         folder: folder.0.to_str().unwrap().into(),
         host: None,
         origin: None,
@@ -61,9 +63,10 @@ async fn a_sign_in_is_not_checked_every_time() {
 fn wanted(folder: &TestFolder, branch: &str) -> Wanted {
     Wanted {
         place: Place {
+            kind: HostKind::GitHub,
             folder: folder.0.to_str().unwrap().into(),
             host: None,
-            origin: Repository::read("team/app"),
+            origin: Address::read("https://github.com/team/app.git"),
         },
         search: Search {
             branch: branch.into(),

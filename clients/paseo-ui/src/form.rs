@@ -3,12 +3,13 @@
 use gpui::prelude::*;
 use gpui::{App, Entity, Focusable, MouseButton, Pixels, Role, Stateful, Window, div, px};
 
+use crate::card::{line, text_name};
 use crate::color::Color;
 use crate::control::{Control, Press, Ring};
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
-use crate::text_field::TextField;
+use crate::text_field::{Kind, TextField};
 use crate::theme::{ActiveTheme, icon, radius};
 
 /// How far the ring of the focus goes beyond a field.
@@ -89,6 +90,111 @@ pub fn field_with_icon(
         .gap_2()
         .child(drawing.text_color(cx.theme().colors.foreground_muted))
         .child(text)
+}
+
+/// Like [`field`], for several lines.
+pub fn area(
+    name: Name,
+    field: &Entity<TextField>,
+    state: State,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Stateful<gpui::Div> {
+    let text = div().flex_1().min_w_0().child(field.clone());
+    let frame = frame(name, field, state, sizing, window, cx);
+    frame.items_start().py_3().child(text)
+}
+
+/// What an [`area`] of this many lines is made with. In a browser and on a desktop, longer text
+/// scrolls. On a phone, the field grows.
+pub fn lines_of(count: usize, cx: &App) -> Kind {
+    let least = line_of_text(cx) * count as f32;
+    let most = if cfg!(target_os = "ios") {
+        px(f32::MAX)
+    } else {
+        least
+    };
+    Kind::Lines { least, most }
+}
+
+fn line_of_text(cx: &App) -> Pixels {
+    (cx.theme().font_sizes.base * 1.4).round()
+}
+
+/// A field for several lines that fills a card, which is its frame. While it has the focus, its
+/// ground is another one.
+pub fn area_in_card(
+    name: Name,
+    field: &Entity<TextField>,
+    window: &Window,
+    cx: &App,
+) -> Stateful<gpui::Div> {
+    let theme = cx.theme();
+    let is_focused = field.focus_handle(cx).is_focused(window);
+    let own = field.clone();
+    div()
+        .named(name)
+        .px_4()
+        .py_3()
+        .rounded(radius::LG)
+        .when(is_focused, |frame| frame.bg(theme.colors.surface2))
+        .text_size(theme.font_sizes.base)
+        .line_height(line_of_text(cx))
+        .text_color(theme.colors.foreground)
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            if !own.focus_handle(cx).is_focused(window) {
+                own.focus_handle(cx).focus(window, cx);
+            }
+        })
+        .child(field.clone())
+}
+
+/// More about a field, below it, while nothing is wrong with it.
+pub fn hint(name: Name, text: &'static str, cx: &App) -> gpui::Div {
+    let theme = cx.theme();
+    let size = theme.font_sizes.sm;
+    let text = div()
+        .named(name)
+        .text_size(size)
+        .line_height((size * 1.4).round())
+        .text_color(theme.colors.foreground_muted)
+        .child(text);
+    div().child(text)
+}
+
+/// A field under what it is for, and what is wrong with it.
+pub fn labeled(
+    label: &'static str,
+    field: impl IntoElement,
+    problem: Option<(Name, gpui::SharedString)>,
+    window: &Window,
+    cx: &App,
+) -> gpui::Div {
+    let theme = cx.theme();
+    let (base, small) = (theme.font_sizes.base, theme.font_sizes.sm);
+    let problem = problem.map(|(name, problem)| {
+        div()
+            .named(name)
+            .text_size(small)
+            .line_height((small * 1.4).round())
+            .text_color(WRONG)
+            .child(problem)
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .named(text_name(label))
+                .text_size(base)
+                .line_height(line(base, window))
+                .text_color(theme.colors.foreground_muted)
+                .child(label),
+        )
+        .child(field)
+        .children(problem)
 }
 
 /// The search at the end of a sheet. It is like the cards above it. `is_narrow` is for a window as
@@ -173,7 +279,7 @@ fn frame(
         }))
         .bg(theme.colors.surface2)
         .text_size(size)
-        .line_height((size * 1.4).round())
+        .line_height(line_of_text(cx))
         .text_color(theme.colors.foreground)
         .when(is_disabled, |frame| frame.opacity(0.5))
         .when(!is_disabled, |frame| {

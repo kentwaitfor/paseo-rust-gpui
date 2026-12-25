@@ -4,16 +4,18 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Entity, FontWeight, Pixels, SharedString, Window, div, px};
 
 use crate::button::{Place, button_around, icon_button};
+use crate::color::Color;
 use crate::control::{Control, Press, Tooltip};
 use crate::floating::Side;
 use crate::font::lines;
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::loader::spinner_of;
+use crate::logo::logo;
 use crate::names::{self, Name};
 use crate::pointer::sizing;
 use crate::text_field::TextField;
-use crate::theme::{ActiveTheme, icon};
+use crate::theme::{ActiveTheme, Theme, icon};
 
 /// A button beside the one that closes a sheet.
 pub struct Action {
@@ -53,25 +55,20 @@ impl Action {
     }
 }
 
-/// What a sheet can have besides its title.
-#[derive(Default)]
-pub(super) struct Beside {
-    /// Goes one step back inside the sheet.
-    pub back: Option<Press>,
-    pub icon: Option<Icon>,
-    pub subtitle: Option<AnyElement>,
-    pub action: Option<Action>,
-}
-
 /// The title, with the button that closes the sheet. There can be more below it.
 pub(crate) fn header(
     title: SharedString,
+    back: Option<Press>,
     close: Press,
     sizing: Sizing,
     window: &Window,
     cx: &App,
 ) -> Div {
-    header_with(Beside::default(), title, close, sizing, window, cx)
+    let words = Heading {
+        title,
+        ..Heading::default()
+    };
+    heading(words, back, (names::SHEET_CLOSE, close), sizing, window, cx)
 }
 
 /// A field to search in, below the title.
@@ -113,28 +110,70 @@ pub(crate) fn search_field(
         )
 }
 
-pub(super) fn header_with(
-    beside: Beside,
-    title: SharedString,
-    close: Press,
+/// What a header says and has.
+#[derive(Default)]
+pub(super) struct Heading {
+    /// Before the title.
+    pub(super) icon: Option<(Icon, Color)>,
+    /// Whether it begins with Paseo's.
+    pub(super) has_logo: bool,
+    pub(super) title: SharedString,
+    /// Below the title.
+    pub(super) subtitle: Option<AnyElement>,
+    /// Before the button that closes the sheet.
+    pub(super) action: Option<Action>,
+}
+
+/// How far a button goes beyond where the content begins or ends, because its icon is there.
+fn hang(sizing: Sizing) -> Pixels {
+    -(Place::Sheet.size(sizing) - Place::Sheet.glyph(sizing)) / 2.
+}
+
+pub(super) fn close_button((name, close): (Name, Press), sizing: Sizing, theme: &Theme) -> Control {
+    let named = (name, "Close");
+    let muted = theme.colors.foreground_muted;
+    icon_button(named, Icon::X, muted, Place::Sheet, sizing, theme)
+        .tooltip(Tooltip::new("Close", Side::Bottom))
+        .on_click(close)
+}
+
+/// A line of text below the title.
+pub fn subtitle(text: impl Into<SharedString>, window: &Window, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .truncate()
+        .text_size(theme.font_sizes.sm)
+        .line_height(lines(window).1)
+        .text_color(theme.colors.foreground_muted)
+        .child(text.into())
+        .into_any_element()
+}
+
+pub(super) fn heading(
+    words: Heading,
+    back: Option<Press>,
+    close: (Name, Press),
     sizing: Sizing,
     window: &Window,
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
-    // Its icon is where the content ends, so the button goes beyond that.
-    let hang = -(Place::Sheet.size(sizing) - Place::Sheet.glyph(sizing)) / 2.;
-    let named = (names::SHEET_CLOSE, "Close");
-    let muted = theme.colors.foreground_muted;
-    let close = icon_button(named, Icon::X, muted, Place::Sheet, sizing, theme)
-        .tooltip(Tooltip::new("Close", Side::Bottom))
-        .on_click(close);
-    let Beside {
-        back,
+    let Heading {
         icon,
+        has_logo,
+        title,
         subtitle,
         action,
-    } = beside;
+    } = words;
+    let (hang, muted) = (hang(sizing), theme.colors.foreground_muted);
+    let close = close_button(close, sizing, theme);
+    let back = back.map(|back| {
+        let named = (names::SHEET_BACK, "Back");
+        let button = icon_button(named, Icon::ArrowLeft, muted, Place::Sheet, sizing, theme);
+        let button = button.tooltip(Tooltip::new("Back", Side::Bottom));
+        let button = button.on_click(back);
+        div().flex_none().my(hang).ml(hang).child(button)
+    });
     let title = div()
         .truncate()
         .text_size(theme.font_sizes.base)
@@ -159,13 +198,6 @@ pub(super) fn header_with(
         .gap_2()
         .children(action.map(|action| action.draw(sizing, cx)))
         .child(close);
-    let back = back.map(|back| {
-        let named = (names::SHEET_BACK, "Back");
-        let button = icon_button(named, Icon::ArrowLeft, muted, Place::Sheet, sizing, theme)
-            .tooltip(Tooltip::new("Back", Side::Bottom))
-            .on_click(back);
-        div().flex_none().my(hang).ml(hang).child(button)
-    });
     let row = div()
         .min_h(px(64.))
         .px_6()
@@ -173,8 +205,9 @@ pub(super) fn header_with(
         .flex()
         .items_center()
         .gap_2()
+        .children(icon.map(|(icon, color)| icon.draw(icon::MD, sizing).text_color(color)))
+        .children(has_logo.then(|| logo(px(20.), theme)))
         .children(back)
-        .children(icon.map(|icon| icon.draw(icon::MD, sizing).text_color(muted)))
         .child(title)
         .child(buttons);
     div()

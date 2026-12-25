@@ -1,12 +1,22 @@
 //! The app for macOS, Linux, iOS and browsers.
 
 mod adding;
+mod background_work;
+mod changing;
 mod daemon;
+mod host_config;
+mod host_lifecycle;
 mod hosts;
 mod importing;
 mod labels;
+mod profiles;
+mod project_config;
+mod settings;
+mod setup;
 mod storage;
 mod workspaces;
+
+use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
@@ -16,7 +26,9 @@ use paseo_ui::device::Device;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::{self, Shell};
 use paseo_ui::shortcut::Keyboard;
-use paseo_ui::theme::Preference;
+use paseo_ui::storage::Storage;
+
+use crate::setup::Guide;
 
 fn main() {
     #[cfg(target_family = "wasm")]
@@ -31,25 +43,41 @@ fn main() {
     #[cfg(not(target_family = "wasm"))]
     let _guard = runtime.enter();
 
+    #[cfg(not(target_family = "wasm"))]
+    application().run(|cx| start(storage::storage(), cx));
+    #[cfg(target_family = "wasm")]
     application().run(|cx| {
-        let storage = storage::storage();
-        let device = Device {
-            keyboard: keyboard(),
-            pointer: pointer(),
-            storage: storage.clone(),
-        };
-        shell::init(Preference::default(), device, cx);
-        let options = window_options(cx);
-        cx.open_window(options, move |window, cx| {
-            #[cfg(target_os = "ios")]
-            status_bar(window);
-            let shell = cx.new(|cx| Shell::new(window, cx));
-            daemon::connect(&shell, &storage, window, cx);
-            shell
+        cx.spawn(async |cx| {
+            let storage = storage::storage().await;
+            cx.update(|cx| start(storage, cx));
         })
-        .detach_and_log_err(cx);
-        cx.activate(true);
+        .detach();
     });
+}
+
+fn start(storage: Rc<dyn Storage>, cx: &mut App) {
+    let device = Device {
+        keyboard: keyboard(),
+        pointer: pointer(),
+        storage: storage.clone(),
+    };
+    let choices = settings::load(&storage, cx);
+    shell::init(choices.read(cx).preference(), device, cx);
+    choices.update(cx, |choices, cx| choices.set_look(cx));
+    paseo_screens::init(cx);
+    settings::tell_screens(&choices, cx);
+    let options = window_options(cx);
+    cx.open_window(options, move |window, cx| {
+        #[cfg(target_os = "ios")]
+        status_bar(window);
+        let shell = cx.new(|cx| Shell::new(window, cx));
+        let guide = Guide::new(&shell, choices.clone(), storage.clone(), window, cx);
+        let settings = settings::follow(&shell, choices, window, cx);
+        daemon::connect(&shell, settings, guide, &storage, window, cx);
+        shell
+    })
+    .detach_and_log_err(cx);
+    cx.activate(true);
 }
 
 #[cfg(not(target_family = "wasm"))]

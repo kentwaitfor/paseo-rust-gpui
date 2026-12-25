@@ -11,7 +11,7 @@ use paseo_ui::driver::Driver;
 use paseo_ui::names::{self, Name, Named, STARTUP_SPLASH};
 use paseo_ui::pointer::Pointer;
 use paseo_ui::scroller;
-use paseo_ui::shell::{Explorer, ExplorerMoved, Screen, Shell, covered_end_of_list};
+use paseo_ui::shell::{Asked, Explorer, ExplorerMoved, Screen, Shell, covered_end_of_list};
 use paseo_ui::theme::{ActiveTheme, Preference, Scheme, ThemeName, prefer};
 use paseo_ui::window_buttons::WindowButtons;
 
@@ -111,6 +111,35 @@ fn a_wide_window_has_the_sidebar_beside_the_main_area() {
             (names::HEADER, [320., 0., 880., 36.]),
         ],
     );
+}
+
+#[test]
+fn without_its_row_the_usage_is_a_button_of_the_footer() {
+    let open = |size| {
+        Driver::open(size, Preference::Auto, |window, cx| {
+            let mut shell = Shell::new(window, cx);
+            shell.set_window_buttons(WindowButtons::Outside, cx);
+            shell.show_usage(false, cx);
+            shell.start(cx);
+            shell
+        })
+    };
+    let mut wide = open(DESKTOP);
+    assert_eq!(wide.find(&names::SIDEBAR_USAGE), None);
+    assert_places(
+        &mut wide,
+        &[
+            (names::SIDEBAR_FOOTER, [0., 759., 319., 41.]),
+            (names::SIDEBAR_ADD_PROJECT, [8., 766., 28., 28.]),
+            (names::SIDEBAR_USAGE_ICON, [36., 766., 28., 28.]),
+            (names::SIDEBAR_HOSTS, [64., 766., 28., 28.]),
+            (names::SIDEBAR_SETTINGS, [283., 766., 28., 28.]),
+        ],
+    );
+    let mut phone = open(PHONE);
+    phone.click(&names::MENU_BUTTON);
+    phone.wait(ARRIVED);
+    assert_eq!(phone.find(&names::SIDEBAR_USAGE), None);
 }
 
 #[test]
@@ -880,4 +909,29 @@ fn an_explorer_over_the_main_area_is_gone_after_the_window_was_wide() {
     assert_eq!(driver.find(&names::EXPLORER), None);
     driver.resize(PHONE);
     assert_eq!(driver.find(&names::EXPLORER), None);
+}
+
+#[test]
+fn the_buttons_for_a_new_workspace_ask_for_one() {
+    for (size, opens) in [(DESKTOP, false), (PHONE, true)] {
+        let asked = Rc::new(RefCell::new(0));
+        let count = asked.clone();
+        let mut driver = Driver::open(size, Preference::Auto, move |window, cx| {
+            let mut shell = Shell::new(window, cx);
+            shell.start(cx);
+            let own = cx.entity();
+            cx.subscribe(&own, move |_, _, asked: &Asked, _| {
+                assert_eq!(*asked, Asked::NewWorkspace);
+                *count.borrow_mut() += 1;
+            })
+            .detach();
+            shell
+        });
+        if opens {
+            driver.click(&names::MENU_BUTTON);
+            driver.wait(Duration::from_secs(1));
+        }
+        driver.click(&names::SIDEBAR_NEW_WORKSPACE);
+        assert_eq!(asked.take(), 1);
+    }
 }

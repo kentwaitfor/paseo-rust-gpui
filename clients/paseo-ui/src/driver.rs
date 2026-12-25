@@ -5,11 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui::KeyDownEvent;
 use gpui::{
-    App, Bounds, Context, ElementId, HeadlessAppContext, KeyUpEvent, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
-    Render, ScrollDelta, ScrollEvent, Size, TestAppContext, TouchEvent, TouchId, TouchPhase,
-    VisualTestContext, Window, px,
+    App, Bounds, Context, ElementId, ExternalPaths, FileDropEvent, HeadlessAppContext, KeyUpEvent,
+    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, Render, ScrollDelta, ScrollEvent, Size, TestAppContext, TouchEvent,
+    TouchId, TouchPhase, VisualTestContext, Window, px,
 };
 use serde_json::Value;
 
@@ -72,30 +73,33 @@ impl Driver {
 
     /// Clicks in the middle of an element.
     pub fn click(&mut self, name: &Name) {
-        self.click_with(name, Modifiers::default());
+        self.click_holding(name, Modifiers::default());
     }
 
     /// Clicks while these keys are held.
-    pub fn click_with(&mut self, name: &Name, keys: Modifiers) {
+    pub fn click_holding(&mut self, name: &Name, keys: Modifiers) {
         let Some(place) = self.find(name) else {
             panic!("there is no {} to click", name.as_str());
         };
         self.window.simulate_click(place.center(), keys);
     }
 
-    pub fn click_at(&mut self, place: Point<Pixels>) {
-        self.window.simulate_click(place, Modifiers::default());
+    /// Clicks with another button than the left one.
+    pub fn click_with(&mut self, button: MouseButton, name: &Name) {
+        self.hover(name);
+        let place = self.find(name).expect("the mouse is on it").center();
+        let none = Modifiers::default();
+        self.window.simulate_mouse_down(place, button, none);
+        self.window.simulate_mouse_up(place, button, none);
     }
 
     /// Clicks with the right button in the middle of an element.
     pub fn right_click(&mut self, name: &Name) {
-        let place = self
-            .find(name)
-            .unwrap_or_else(|| panic!("there is no {name:?} to click on"))
-            .center();
-        let (button, none) = (MouseButton::Right, Modifiers::default());
-        self.window.simulate_mouse_down(place, button, none);
-        self.window.simulate_mouse_up(place, button, none);
+        self.click_with(MouseButton::Right, name);
+    }
+
+    pub fn click_at(&mut self, place: Point<Pixels>) {
+        self.window.simulate_click(place, Modifiers::default());
     }
 
     /// Moves the mouse to the middle of an element.
@@ -228,7 +232,8 @@ impl Driver {
             role: text("role")?,
             label: text("label"),
             value: text("value"),
-            toggled: text("toggled"),
+            is_selected: node["aria"]["selected"] == true,
+            is_on: text("toggled").map(|state| state == "True"),
         })
     }
 
@@ -242,6 +247,39 @@ impl Driver {
         let id = format!("{:?}", ElementId::from(name.shared()));
         let focused = tree["gpui_focus"].as_str();
         focused.is_some_and(|node| tree["nodes"][node]["element_id"] == id)
+    }
+
+    /// Chooses files in the system's dialog that is open, or closes it with `None`.
+    pub fn choose_files(&mut self, paths: Option<Vec<PathBuf>>) {
+        self.window.simulate_path_prompt_response(|_| paths);
+        self.window.run_until_parked();
+    }
+
+    /// Drags files from another program over the window.
+    pub fn drag_files(&mut self, paths: Vec<PathBuf>, to: Point<Pixels>) {
+        let paths = ExternalPaths(paths.into_iter().collect());
+        let entered = FileDropEvent::Entered {
+            position: to,
+            paths,
+        };
+        self.window.simulate_event(entered);
+    }
+
+    /// Moves the files of [`Self::drag_files`] on.
+    pub fn move_files(&mut self, to: Point<Pixels>) {
+        self.window
+            .simulate_event(FileDropEvent::Pending { position: to });
+    }
+
+    /// Lets go of them.
+    pub fn drop_files(&mut self, at: Point<Pixels>) {
+        self.window
+            .simulate_event(FileDropEvent::Submit { position: at });
+    }
+
+    /// Takes them out of the window again.
+    pub fn take_files_away(&mut self) {
+        self.window.simulate_event(FileDropEvent::Exited);
     }
 
     /// What the system was asked to open last.
@@ -262,8 +300,9 @@ pub struct Heard {
     pub role: String,
     pub label: Option<String>,
     pub value: Option<String>,
-    /// "True" or "False" for something that can be on or off.
-    pub toggled: Option<String>,
+    pub is_selected: bool,
+    /// Of what can be on or off.
+    pub is_on: Option<bool>,
 }
 
 /// Something done with the mouse before a picture is taken.
@@ -280,6 +319,8 @@ pub enum Step {
     RightClick(Point<Pixels>),
     /// Goes on by so much to the right and down.
     Scroll(Point<Pixels>, Point<Pixels>),
+    /// A key with its modifiers, such as `cmd-b`.
+    Press(&'static str),
     Wait(Duration),
 }
 
@@ -295,6 +336,11 @@ impl Step {
         };
         match self {
             Self::Wait(_) => Vec::new(),
+            Self::Press(key) => vec![PlatformInput::KeyDown(KeyDownEvent {
+                keystroke: Keystroke::parse(key).expect("a key"),
+                is_held: false,
+                prefer_character_input: false,
+            })],
             Self::MoveTo(position) => vec![moved(position, None)],
             Self::Click(position, count) => {
                 let clicks = (1..=count).flat_map(|click_count| {

@@ -3,13 +3,16 @@
 use std::f32::consts::TAU;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Pixels, SharedString, Stateful, StyleRefinement, Svg, div, px, svg};
+use gpui::{
+    AnyElement, Div, FontWeight, Pixels, SharedString, Stateful, StyleRefinement, Svg, div, px, svg,
+};
 use paseo_ui::color::Color;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::loader::RunningRing;
 use paseo_ui::names::Named;
-use paseo_ui::theme::{Theme, radius};
+use paseo_ui::project_tile::{initial_of_last, project_tile};
+use paseo_ui::theme::{Theme, icon, radius};
 use paseo_workspaces::{Kind, ProjectKey, State, Workspace, WorkspaceKey};
 
 use crate::names;
@@ -29,7 +32,19 @@ pub(crate) struct Backdrop {
     /// The item, by the name of its group.
     pub(crate) item: SharedString,
     pub(crate) is_selected: bool,
-    is_tab: bool,
+    of: Painter,
+    /// Whether it looks as if the mouse were on it.
+    is_lit: bool,
+}
+
+/// Each has colors of its own for an item under a mouse.
+#[derive(Debug, Clone, Copy)]
+enum Painter {
+    Sidebar,
+    Tabs,
+    Switcher,
+    /// A list that opens over the chat.
+    Panel,
 }
 
 impl Backdrop {
@@ -37,33 +52,72 @@ impl Backdrop {
         Self {
             item,
             is_selected,
-            is_tab: false,
+            of: Painter::Sidebar,
+            is_lit: false,
         }
     }
 
-    pub(crate) fn of_tab(item: SharedString, is_selected: bool) -> Self {
+    pub(crate) fn of_tab(item: SharedString, is_selected: bool, is_lit: bool) -> Self {
         Self {
             item,
             is_selected,
-            is_tab: true,
+            of: Painter::Tabs,
+            is_lit,
+        }
+    }
+
+    /// In a list that opens over the chat.
+    pub(crate) fn of_panel(item: SharedString) -> Self {
+        Self {
+            item,
+            is_selected: false,
+            of: Painter::Panel,
+            is_lit: false,
+        }
+    }
+
+    pub(crate) fn of_choice(item: SharedString, is_active: bool) -> Self {
+        Self {
+            item,
+            is_selected: is_active,
+            of: Painter::Switcher,
+            is_lit: false,
         }
     }
 
     /// As it is, under a mouse, and pressed or selected. A press does not change a tab.
     fn colors(&self, theme: &Theme) -> [Color; 3] {
         let colors = &theme.colors;
-        let [plain, hovered, pressed] = match self.is_tab {
-            true => [colors.surface0, colors.surface_hover, colors.surface_hover],
-            false => [
+        let [plain, hovered, pressed, selected] = match self.of {
+            Painter::Sidebar => [
                 colors.surface_sidebar,
                 colors.surface_sidebar_hover,
                 colors.surface_sidebar_selected,
+                colors.surface_sidebar_selected,
+            ],
+            Painter::Tabs => [
+                colors.surface0,
+                colors.surface_hover,
+                colors.surface_hover,
+                colors.surface_selected,
+            ],
+            Painter::Panel => [
+                colors.surface1,
+                colors.surface2,
+                colors.surface2,
+                colors.surface2,
+            ],
+            Painter::Switcher => [
+                colors.surface0,
+                colors.surface_selected,
+                colors.surface_selected,
+                colors.surface_selected,
             ],
         };
-        match (self.is_selected, self.is_tab) {
-            (false, _) => [plain, hovered, pressed],
-            (true, false) => [pressed; 3],
-            (true, true) => [colors.surface_selected; 3],
+        match self.is_selected {
+            true => [selected; 3],
+            false if self.is_lit => [hovered, hovered, pressed],
+            false => [plain, hovered, pressed],
         }
     }
 
@@ -260,6 +314,15 @@ const fn kind(kind: Kind) -> Icon {
     }
 }
 
+/// The picture of a project in a list or a field.
+pub(crate) fn picture(key: &ProjectKey, name: &str) -> Div {
+    let letter = initial_of_last(name).unwrap_or_else(|| "?".into());
+    project_tile(&key.0, Some(letter), icon::MD)
+        .text_size(px(10.))
+        .line_height(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+}
+
 /// Whether the user has picked the workspace, while they pick out several.
 pub(crate) fn checkbox(
     key: &WorkspaceKey,
@@ -301,17 +364,9 @@ pub(crate) fn project(
     theme: &Theme,
 ) -> Div {
     let size = sizes.icon();
-    let tile = div()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded((size / 4.).round())
-        .bg(identity(&key.0))
+    let tile = project_tile(&key.0, initial_of_last(name), size)
         .text_size(px(9.))
-        .line_height(px(11.))
-        .text_color(Color::WHITE)
-        .children(initial(name));
+        .line_height(px(11.));
     let badge = state.and_then(|state| badge(state, backdrop, sizes.sizing, theme));
     slot(sizes).child(
         div()
@@ -361,16 +416,26 @@ fn badge(state: State, backdrop: &Backdrop, sizing: Sizing, theme: &Theme) -> Op
     )
 }
 
+/// Beside a text, with no space around what there is to see.
+pub(crate) fn plain(state: State, theme: &Theme) -> Div {
+    let color = color(state, theme).unwrap_or(theme.colors.border);
+    let ring = |drawing: AnyElement| ring_frame().m(px(-1.)).child(drawing);
+    match state {
+        State::Running => ring(RunningRing::new(color).into_any_element()),
+        State::Waiting => ring(waiting_ring().text_color(color).into_any_element()),
+        _ => dot(DOT, color),
+    }
+}
+
 /// The icon of a tab, with how its agent or terminal is in the corner. The original calls both an
 /// agent.
 pub(crate) fn tab(
-    icon: Icon,
+    (icon, size): (Icon, Pixels),
     state: Option<State>,
     color_of_icon: Color,
     backdrop: &Backdrop,
     theme: &Theme,
 ) -> Div {
-    const SIZE: Pixels = px(14.);
     let hovered = theme.colors.foreground;
     let corner = |beyond: Pixels| div().absolute().right(-beyond).bottom(-beyond);
     let ring = |drawing: AnyElement, label: &'static str| {
@@ -399,9 +464,14 @@ pub(crate) fn tab(
             State::Failed | State::Attention | State::Done => dot(color),
         })
     });
-    let icon = icon.draw(SIZE, Sizing::Pointer).text_color(color_of_icon);
-    let icon = icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered));
-    let place = div().relative().size(SIZE).flex_none();
+    let icon = icon.draw(size, Sizing::Pointer).text_color(color_of_icon);
+    let icon = match backdrop.of {
+        Painter::Tabs => {
+            icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered))
+        }
+        Painter::Sidebar | Painter::Switcher | Painter::Panel => icon,
+    };
+    let place = div().relative().size(size).flex_none();
     place.child(icon).children(badge)
 }
 
@@ -416,63 +486,4 @@ pub(crate) fn state(state: State, sizes: Sizes, theme: &Theme) -> Svg {
         State::Waiting => waiting_icon(size),
     };
     drawing.text_color(color(state, theme).unwrap_or(theme.colors.foreground_muted))
-}
-
-/// The order is part of it: with another one, every project would change its color.
-const IDENTITIES: [Color; 10] = [
-    Color::hex(0x7a6aa8),
-    Color::hex(0x3d7ea6),
-    Color::hex(0x388068),
-    Color::hex(0xa4673a),
-    Color::hex(0xb05c80),
-    Color::hex(0x6a70b8),
-    Color::hex(0x368080),
-    Color::hex(0xb06260),
-    Color::hex(0x8f7838),
-    Color::hex(0x5179b0),
-];
-
-/// The color that a project has everywhere.
-pub(crate) fn identity(key: &str) -> Color {
-    let first_unit = |letter: char| u32::from(letter.encode_utf16(&mut [0; 2])[0]);
-    let hash = key
-        .chars()
-        .map(first_unit)
-        .fold(0_u32, |hash, unit| hash.wrapping_mul(31).wrapping_add(unit));
-    IDENTITIES[hash as usize % IDENTITIES.len()]
-}
-
-/// Of the last part of a name such as "owner/repository".
-fn initial(name: &str) -> Option<String> {
-    let last = name.trim().rsplit('/').find(|part| !part.is_empty());
-    let first = last.unwrap_or(name).trim().chars().next()?;
-    first.to_uppercase().next().map(String::from)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_project_is_known_by_its_letter_and_color() {
-        for (name, letter) in [
-            ("owner/repository", Some("R")),
-            ("ärger", Some("Ä")),
-            (" x/ ", Some("X")),
-            ("//", Some("/")),
-            ("a/ß", Some("S")),
-            ("", None),
-        ] {
-            assert_eq!(initial(name).as_deref(), letter, "{name:?}");
-        }
-        // The original gives these the same.
-        for (key, color) in [
-            ("", 0),
-            ("remote:github.com/a/b", 7),
-            ("/work/ä", 3),
-            ("😀", 7),
-        ] {
-            assert!(identity(key) == IDENTITIES[color], "{key:?}");
-        }
-    }
 }

@@ -1,5 +1,6 @@
 //! WebSocket connections: the first message, then requests and their answers.
 
+pub mod agent_commands;
 pub mod agent_door;
 mod agent_making;
 mod agent_requests;
@@ -23,12 +24,14 @@ mod keeping_requests;
 mod label_requests;
 mod lanes;
 mod lists;
+pub mod merge_archives;
 mod naming;
 mod new_worktrees;
 mod order;
 mod outbox;
 mod pairing;
 mod password_requests;
+mod pieces;
 mod project_requests;
 mod projectless;
 mod provider_requests;
@@ -38,6 +41,7 @@ mod receiving;
 mod recoveries;
 mod relay;
 mod requests;
+mod retiring;
 mod rights;
 mod rows;
 mod screens;
@@ -59,7 +63,9 @@ pub mod web_app;
 mod wire;
 mod wording;
 mod workspace_requests;
+mod workspace_tools;
 mod worktree_archives;
+mod written;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -562,6 +568,7 @@ async fn deliver(
             wire.send(out, Message::Binary(frame.take().into())).await?;
         }
         Outgoing::Text(mut text) => wire.send(out, Message::Text(text.take().into())).await?,
+        Outgoing::Page(mut page) => wire.send_page(out, page.take()).await?,
         Outgoing::List(list, text) => {
             if let Some(answer) = requests::list(daemon, *list, &text, outbox).await {
                 tell(out, wire, outbox, answer).await?;

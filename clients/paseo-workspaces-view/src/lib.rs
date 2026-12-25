@@ -5,6 +5,7 @@
 
 mod adding;
 mod ago;
+mod callout;
 mod card;
 mod display;
 mod empty;
@@ -18,17 +19,25 @@ mod menu;
 mod meta;
 mod moving;
 pub mod names;
+pub mod new_workspace;
 mod renaming;
 mod row;
 mod section;
+mod setup_panel;
 mod sizes;
+mod switcher;
 mod tabs;
+mod track;
 mod view;
 
 pub use adding::{AddProject, AddProjectEvent, Asks};
+pub use callout::{Callout, callout, subtitle};
 pub use display::Display;
 pub use header::HeaderView;
 pub use importing::{ImportSession, ImportSessionEvent};
 pub use labels::{ManageLabels, ManageLabelsEvent};
-pub use tabs::{TabsEvent, TabsView};
+pub use setup_panel::{Observed, SetupEvent, SetupPanel};
+pub use switcher::SwitcherView;
+pub use tabs::{NewTab, REOPEN_CLOSED, TabsEvent, TabsView};
+pub use track::{Background, Starter, Track, TrackEvent, TrackRow, TrackView};
 pub use view::{ListEvent, ListView};

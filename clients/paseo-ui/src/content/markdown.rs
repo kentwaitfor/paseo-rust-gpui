@@ -224,6 +224,11 @@ impl Markdown {
         cx.notify();
     }
 
+    /// How much of a growing text is shown, in bytes. What is around it can tell by this when it needs more room.
+    pub fn shown_length(&self) -> usize {
+        self.document.borrow().source().len()
+    }
+
     /// For another size of the window, or other settings.
     pub fn set_look(&mut self, choices: Choices, density: Density, cx: &mut Context<Self>) {
         if self.choices != choices || self.density != density {
@@ -340,6 +345,10 @@ impl Markdown {
 
     pub(crate) fn selected(&self, cx: &App) -> Option<Range<Spot>> {
         self.selection.as_ref()?.0.read(cx).within(self.place)
+    }
+
+    pub(crate) fn found(&self, cx: &App) -> Option<Range<Spot>> {
+        self.selection.as_ref()?.0.read(cx).found_in(self.place)
     }
 
     pub(crate) fn hovered_link(&self) -> Option<usize> {

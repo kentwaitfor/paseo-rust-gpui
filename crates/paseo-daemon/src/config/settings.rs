@@ -6,6 +6,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use indexmap::IndexMap;
+use paseo_core::git::Limits;
 use serde_json::{Map, Value, json};
 
 use super::{ProviderSettings, RESUME, open_file, profiles, providers};
@@ -135,6 +136,16 @@ impl Settings {
         self
     }
 
+    /// How many Git commands there may be. Clients see it.
+    pub fn with_git(self, limits: Limits) -> Self {
+        let git = json!({
+            "maxProcessesPerSecond": limits.per_second,
+            "maxProcessConcurrency": limits.at_once,
+        });
+        self.lock().insert("git".into(), git);
+        self
+    }
+
     pub fn wants_relay(&self) -> bool {
         self.lock()
             .get("relay")
@@ -149,6 +160,10 @@ impl Settings {
     /// Whether agents in terminals tell what they do, which needs changes to their own settings.
     pub fn wants_agent_hooks(&self) -> bool {
         self.lock().get("enableTerminalAgentHooks") == Some(&Value::Bool(true))
+    }
+
+    pub fn archives_after_merge(&self) -> bool {
+        self.lock().get("autoArchiveAfterMerge") == Some(&Value::Bool(true))
     }
 
     /// What the file has now, also what clients cannot change.
@@ -173,6 +188,11 @@ impl Settings {
     /// How long a provider may take to say what it offers. `None` if the user chose nothing.
     pub fn catalog_limit(&self) -> Option<Duration> {
         catalog_limit(self.lock().get(LIMIT)?.as_u64()?)
+    }
+
+    /// Whether the program of an agent that does nothing for a while is stopped.
+    pub fn stops_idle_agents(&self) -> bool {
+        self.lock().get("idleRuntimeCleanup") != Some(&Value::Bool(false))
     }
 
     /// The user's own instructions for every agent. Empty if there are none.

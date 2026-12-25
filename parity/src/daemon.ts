@@ -1,12 +1,13 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomInt } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, openSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { createServer, type AddressInfo } from "node:net";
+import { createServer, type Server } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
-import { withoutProviders } from "./programs.ts";
+import { refuseRealOnes, systemPrograms } from "./programs.ts";
 
 /** How to launch a daemon. Any program that honours the PASEO_* variables below fits. */
 export interface DaemonProgram {
@@ -94,36 +95,44 @@ export class Daemon {
 
   async #launch(): Promise<void> {
     const { userHome, logFile, env, startLimitMs = 30_000 } = this.#options;
-    const log = openSync(logFile, "a");
     // Only these variables reach the daemon, so nothing from the host leaks into a recording.
+    const all = {
+      PATH: systemPrograms(),
+      HOME: userHome,
+      SHELL: "/bin/sh",
+      LANG: "C.UTF-8",
+      TZ: "UTC",
+      PS1: "$ ",
+      NODE_ENV: "development",
+      PASEO_NODE_ENV: "development",
+      PASEO_HOME: path.join(userHome, ".paseo"),
+      PASEO_LISTEN: `127.0.0.1:${this.port}`,
+      PASEO_SERVER_ID: "srv_parity",
+      PASEO_RELAY_ENABLED: "0",
+      ...SPEECH_OFF,
+      ...env,
+    };
+    refuseRealOnes(all);
+    const log = openSync(logFile, "a");
     const child = spawn(this.#program.command, this.#program.args, {
       cwd: this.#program.cwd,
       detached: true,
       stdio: ["ignore", log, log],
-      env: {
-        PATH: withoutProviders(process.env.PATH ?? ""),
-        HOME: userHome,
-        SHELL: "/bin/sh",
-        LANG: "C.UTF-8",
-        TZ: "UTC",
-        PS1: "$ ",
-        NODE_ENV: "development",
-        PASEO_NODE_ENV: "development",
-        PASEO_HOME: path.join(userHome, ".paseo"),
-        PASEO_LISTEN: `127.0.0.1:${this.port}`,
-        PASEO_SERVER_ID: "srv_parity",
-        PASEO_RELAY_ENABLED: "0",
-        ...SPEECH_OFF,
-        ...env,
-      },
+      env: all,
     });
     closeSync(log);
     this.#child = child;
     const deadline = Date.now() + startLimitMs;
-    while (!(await this.#answers())) {
-      if (child.exitCode !== null) throw new Error(`Daemon exited at startup. See ${logFile}`);
-      if (Date.now() > deadline) throw new Error(`Daemon not ready after ${startLimitMs / 1000} s. See ${logFile}`);
-      await delay(10);
+    try {
+      while (!(await this.#answers())) {
+        if (child.exitCode !== null) throw new Error(`Daemon exited at startup. See ${logFile}`);
+        if (Date.now() > deadline) throw new Error(`Daemon not ready after ${startLimitMs / 1000} s. See ${logFile}`);
+        await delay(10);
+      }
+    } catch (error) {
+      // Nobody else knows of it, so it would run on forever.
+      await this.stop().catch(() => killGroup(child.pid!));
+      throw error;
     }
   }
 
@@ -151,13 +160,39 @@ export class Daemon {
   }
 }
 
+/** Below the ports that systems hand out by themselves, so nothing takes one by chance. */
+const CLAIMS = { first: 20_000, count: 4_000 };
+
+/**
+ * A port that no other test gets while this process runs, also while no daemon listens there. The process holds the
+ * port before it as its claim, which the system takes back when the process ends.
+ */
 export async function freePort(): Promise<number> {
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const { port } = server.address() as AddressInfo;
-  server.close();
-  await once(server, "close");
-  return port;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const claimed = CLAIMS.first + 2 * randomInt(CLAIMS.count);
+    const claim = await listen(claimed);
+    if (!claim) continue;
+    const server = await listen(claimed + 1);
+    if (server) {
+      server.close();
+      await once(server, "close");
+      claim.unref();
+      return claimed + 1;
+    }
+    claim.close();
+  }
+  throw new Error("no free port for a test daemon");
+}
+
+async function listen(port: number): Promise<Server | null> {
+  const server = createServer().listen(port, "127.0.0.1");
+  try {
+    await once(server, "listening");
+    return server;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EADDRINUSE") return null;
+    throw error;
+  }
 }
 
 /** Removes helpers the daemon left in its own process group. Terminals run in another group. */

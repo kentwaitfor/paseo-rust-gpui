@@ -36,12 +36,17 @@ pub enum Scheme {
     Dark,
 }
 
+/// The width of a chat as long as nobody chose another one.
+const CONTENT_WIDTH: Pixels = px(820.);
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Theme {
     pub scheme: Scheme,
     pub colors: Colors,
     pub shadows: Shadows,
     pub font_sizes: FontSizes,
+    /// The widest that a chat and what stands with it get. See [`set_content_width`].
+    pub content_width: Pixels,
 }
 
 /// The names are Paseo's.
@@ -618,6 +623,27 @@ impl ThemeName {
             colors: picks.colors(),
             shadows: picks.scheme.shadows(),
             font_sizes: FontSizes::default(),
+            content_width: CONTENT_WIDTH,
+        }
+    }
+}
+
+impl FontSizes {
+    /// As Paseo's app scales them. The sizes of content and code do not follow the interface.
+    pub fn new(interface: u32, content: u32, code: u32) -> Self {
+        let own = Self::default();
+        let scale = f64::from(interface) / f64::from(own.base);
+        let scaled = |size: Pixels| px((f64::from(size) * scale).round() as f32);
+        Self {
+            code: px(code as f32),
+            content: px(content as f32),
+            sm: scaled(own.sm),
+            base: scaled(own.base),
+            lg: scaled(own.lg),
+            xl: scaled(own.xl),
+            xl2: scaled(own.xl2),
+            xl3: scaled(own.xl3),
+            xl4: scaled(own.xl4),
         }
     }
 }
@@ -701,7 +727,29 @@ pub(crate) fn follow_system(window: &Window, cx: &mut App) {
     if name != active.name {
         let active = cx.global_mut::<Active>();
         active.name = name;
-        active.theme = name.theme();
+        let (font_sizes, content_width) = (active.theme.font_sizes, active.theme.content_width);
+        active.theme = Theme {
+            font_sizes,
+            content_width,
+            ..name.theme()
+        };
+        cx.refresh_windows();
+    }
+}
+
+/// They stay when the theme changes.
+pub fn set_font_sizes(sizes: FontSizes, cx: &mut App) {
+    if cx.theme().font_sizes != sizes {
+        cx.global_mut::<Active>().theme.font_sizes = sizes;
+        cx.refresh_windows();
+    }
+}
+
+/// Nothing means all the space there is. It stays when the theme changes.
+pub fn set_content_width(most: Option<Pixels>, cx: &mut App) {
+    let width = most.unwrap_or(Pixels::MAX);
+    if cx.theme().content_width != width {
+        cx.global_mut::<Active>().theme.content_width = width;
         cx.refresh_windows();
     }
 }

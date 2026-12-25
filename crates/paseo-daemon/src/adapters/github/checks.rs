@@ -3,12 +3,11 @@
 use std::sync::{Mutex, PoisonError};
 
 use paseo_core::pull_requests::{Annotation, CheckDetails, Job, LogEnd, Output};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer};
 
-use super::command::read;
-use super::reading::lenient;
-use super::{Failure, GitHub, Place};
+use super::{AskedCheck, Failure, GitHub, Place};
+use crate::adapters::host_program::{lenient, not_null};
 
 const MOST_ANNOTATIONS: usize = 20;
 const MOST_JOBS: usize = 100;
@@ -43,21 +42,45 @@ impl Logs {
     }
 }
 
+/// What makes a question about a check the same one.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Asked {
+    /// The path of the repository, as the client names it.
+    repository: String,
+    run: i64,
+    workflow_run: Option<i64>,
+}
+
+impl Asked {
+    pub fn read(asked: &AskedCheck) -> Result<Self, Failure> {
+        let missing =
+            |what: &str| Failure::Useless(format!("GitHub getCheckDetails requires {what}"));
+        let filled = |name: &Option<String>| name.clone().filter(|name| !name.is_empty());
+        let named = filled(&asked.owner).zip(filled(&asked.name));
+        let (owner, name) = named.ok_or_else(|| missing("repoOwner and repoName"))?;
+        Ok(Self {
+            repository: format!("{owner}/{name}"),
+            run: asked.run.ok_or_else(|| missing("checkRunId"))?,
+            workflow_run: asked.workflow_run,
+        })
+    }
+}
+
 impl GitHub {
-    /// `repository` is its path, as the client names it.
-    pub async fn check(
-        &self,
-        place: &Place,
-        repository: &str,
-        run: i64,
-        workflow_run: Option<i64>,
-    ) -> Result<CheckDetails, Failure> {
+    pub async fn check(&self, place: &Place, asked: &Asked) -> Result<CheckDetails, Failure> {
+        let Asked {
+            repository,
+            run,
+            workflow_run,
+        } = asked;
         let path = format!("repos/{repository}");
         let about = format!("{path}/check-runs/{run}");
-        let check: CheckRun = read(&self.run(place, &["api", &about]).await?, "{}")?;
+        let check: CheckRun = self
+            .program
+            .read(&self.run(place, &["api", &about]).await?, "{}")?;
         let remarks = format!("{about}/annotations?per_page={MOST_ANNOTATIONS}");
         let remarks = self.run(place, &["api", &remarks]).await?;
-        let Lenient(remarks): Lenient<Vec<Remark>> = read(&remarks, "[]")?;
+        let Lenient(remarks): Lenient<Vec<Remark>> = self.program.read(&remarks, "[]")?;
         let mut is_cut = remarks.len() >= MOST_ANNOTATIONS;
         let own = || {
             let run = check.check_suite.as_ref()?.workflow_run.as_ref()?.id?;
@@ -67,7 +90,9 @@ impl GitHub {
         let mut failed_jobs = vec![];
         if let Some(run) = workflow_run {
             let jobs = format!("{path}/actions/runs/{run}/jobs?per_page={MOST_JOBS}");
-            let jobs: Jobs = read(&self.run(place, &["api", &jobs]).await?, "{}")?;
+            let jobs: Jobs = self
+                .program
+                .read(&self.run(place, &["api", &jobs]).await?, "{}")?;
             is_cut |= jobs.jobs.len() >= MOST_JOBS;
             let jobs = jobs.jobs.into_iter().map(JobRun::job).collect();
             let (jobs, are_cut) = Job::failed(jobs);
@@ -94,6 +119,7 @@ impl GitHub {
             annotations: remarks.into_iter().map(Remark::annotation).collect(),
             failed_jobs,
             is_cut,
+            pipeline: None,
         })
     }
 
@@ -145,13 +171,7 @@ struct WorkflowRun {
 #[serde(bound = "T: DeserializeOwned + Default")]
 struct Lenient<T>(#[serde(deserialize_with = "lenient")] T);
 
-/// Takes no `null`. GitHub sends one for a title that is missing, and then Paseo shows none of the remarks.
-fn not_null<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    from: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(from).map(Some)
-}
-
+/// GitHub sends `null` for a title that is missing, and then Paseo shows none of the remarks.
 #[derive(Deserialize)]
 struct Remark {
     #[serde(default, deserialize_with = "not_null")]
