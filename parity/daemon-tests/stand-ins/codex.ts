@@ -1,11 +1,12 @@
 // Stands in for the `codex` program. It speaks the part of `codex app-server` that the daemons use:
 // JSON-RPC over stdin and stdout, one message a line. It has no model and uses no network.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, type ChildProcessByStdio, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
 import { commandIn, replyTo } from "./replies.ts";
 
 type Fields = Record<string, unknown>;
@@ -212,7 +213,7 @@ const answers: Record<string, (params: Fields) => Fields> = {
     return { cleared: true };
   },
   "thread/backgroundTerminals/list": () => ({
-    data: [...processes.keys()].map((processId) => ({ processId })),
+    data: [...processes].map(([processId, child]) => ({ processId, command: child.spawnargs.at(-1) })),
     nextCursor: null,
   }),
   "thread/backgroundTerminals/terminate": (params) => {
@@ -282,6 +283,7 @@ async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[
   if (prompt === "Emit a turn failure.") return fail(thread, turn);
   if (prompt.includes("HOLD_CHILD")) outcome = await turn.stopped;
   else if (prompt === "SAY_WHAT_THE_TEST_SAYS") return sayWhatTheTestSays(thread, turn);
+  else if (prompt.startsWith(LEAVE)) startCommand(thread, prompt.slice(LEAVE.length));
   else if (command) outcome = await runCommand(thread, turn, command);
   else if (prompt.startsWith("SCREENSHOT ")) showScreenshot(about, Number(prompt.slice("SCREENSHOT ".length)));
   else if (prompt === "Emit a provider child") showChild(about);
@@ -353,6 +355,21 @@ async function sayWhatTheTestSays(thread: Thread, turn: Turn): Promise<void> {
   notify("turn/completed", { threadId: thread.id, turn: shown(turn, "interrupted") });
 }
 
+/** Starts a command that goes on after the turn. The daemon only hears of it when it asks what runs. */
+const LEAVE = "Leave running: ";
+
+function startCommand(thread: Thread, command: string): [string, ChildProcessByStdio<null, Readable, Readable>] {
+  const child = spawn("/bin/sh", ["-c", command], {
+    cwd: thread.cwd,
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const processId = String(child.pid);
+  processes.set(processId, child);
+  child.on("close", () => processes.delete(processId));
+  return [processId, child];
+}
+
 /** Asks first if the command writes a file, unless the daemon said never to ask. */
 async function runCommand(thread: Thread, turn: Turn, command: string): Promise<"done" | "stopped"> {
   const about = { threadId: thread.id, turnId: turn.id };
@@ -385,23 +402,14 @@ async function runCommand(thread: Thread, turn: Turn, command: string): Promise<
     }
   }
 
-  const child = spawn("/bin/sh", ["-c", command], {
-    cwd: thread.cwd,
-    detached: true,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  const processId = String(child.pid);
-  processes.set(processId, child);
+  const [processId, child] = startCommand(thread, command);
   const running = { ...item, processId };
   notify("item/started", { ...about, item: running });
   let output = "";
   child.stdout.on("data", (data) => (output += data));
   child.stderr.on("data", (data) => (output += data));
   const ended = new Promise<number>((resolve) => {
-    child.on("close", (code) => {
-      processes.delete(processId);
-      resolve(code ?? -1);
-    });
+    child.on("close", (code) => resolve(code ?? -1));
   });
   const code = await Promise.race([ended, turn.stopped]);
   if (code === "stopped") {
