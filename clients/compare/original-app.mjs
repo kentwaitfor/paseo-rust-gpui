@@ -70,7 +70,7 @@ export async function buildApp(source, exports, standIns = {}, screens = []) {
         if (Object.hasOwn(standIns, name)) return { path: name, namespace: "stand-in" };
         if (name.startsWith("@/")) return build.resolve(`./${name.slice(2)}`, { resolveDir: app, kind });
         if (name.startsWith("zustand")) return { path: name, namespace: "store" };
-        if (!/^(@getpaseo\/|fast-deep-equal$|zod$)/.test(name)) return { path: name, namespace: "nothing" };
+        if (!/^(@getpaseo\/|fast-deep-equal(\/es6)?$|zod$)/.test(name)) return { path: name, namespace: "nothing" };
         return { path: pathToFileURL(require.resolve(name)).href, external: true };
       });
       build.onLoad({ filter: /.*/, namespace: "store" }, () => ({ contents: STORE }));

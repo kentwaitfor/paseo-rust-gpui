@@ -129,13 +129,13 @@ impl<A> Item<A> {
         self.icon_of(icon, icon::MD)
     }
 
-    /// Paseo draws some of them smaller than others.
     #[must_use]
     pub const fn icon_color(mut self, color: Color) -> Self {
         self.icon_color = Some(color);
         self
     }
 
+    /// Paseo draws some of them smaller than others.
     #[must_use]
     pub const fn icon_of(mut self, icon: Icon, size: Pixels) -> Self {
         self.icon = Some((icon, size));

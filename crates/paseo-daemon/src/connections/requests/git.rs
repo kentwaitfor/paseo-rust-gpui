@@ -20,11 +20,14 @@ use paseo_protocol::{
 
 mod actions;
 mod branches;
+mod committing;
 mod diffs;
 mod live;
 mod merges;
+mod pull_requests;
 mod worktrees;
 
+pub use pull_requests::{describe as describe_pull_request, follow_code_hosts};
 pub use worktrees::source as worktree;
 
 use super::{Reply, unless_missing};
@@ -42,6 +45,11 @@ pub async fn answer(
     let answer = match request {
         Request::CheckoutStatusRequest(request) => {
             SessionOutboundMessage::CheckoutStatusResponse(Box::new(status(daemon, *request).await))
+        }
+        Request::CheckoutPrStatusRequest(request) => {
+            SessionOutboundMessage::CheckoutPrStatusResponse(Box::new(
+                pull_requests::status(daemon, *request).await,
+            ))
         }
         Request::CheckoutCommitsListRequest(request) => {
             SessionOutboundMessage::CheckoutCommitsListResponse(Box::new(
@@ -85,6 +93,10 @@ pub async fn answer(
                 answered => return answered,
             };
             let other = match merges::answer(daemon, other).await {
+                Err(other) => other,
+                answered => return answered,
+            };
+            let other = match committing::answer(daemon, other, outbox).await {
                 Err(other) => other,
                 answered => return answered,
             };
