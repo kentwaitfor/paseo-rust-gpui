@@ -2,6 +2,7 @@
 
 mod finding;
 mod grouping;
+mod handing_over;
 mod history;
 mod limits;
 pub mod plain_text;
@@ -14,6 +15,7 @@ use serde_json::{Map, Value};
 
 pub use finding::Finder;
 pub use grouping::{Grouping, WINDOW};
+pub use handing_over::{Handover, Summary, hand_over};
 pub use history::{
     Appended, Entry, History, Metric, Page, Part, Range, Retired, Retirement, epoch_for,
 };
@@ -87,8 +89,13 @@ impl Item {
         match self {
             Self::UserMessage { .. } => true,
             Self::ToolCall(call) => DELIVERED.contains(&&*call.name),
-            other => other.kind() == "provider_switch",
+            other => other.is_move(),
         }
+    }
+
+    /// Whether the agent moved to another provider here.
+    pub fn is_move(&self) -> bool {
+        self.kind() == "provider_switch"
     }
 
     /// The text of a message that arrives in pieces.

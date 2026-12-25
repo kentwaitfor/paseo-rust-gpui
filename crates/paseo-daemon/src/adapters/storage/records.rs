@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use paseo_core::agents::{
-    Agent, Attention, Capabilities, Config, Plan, Reason, Session, ToolPolicy, Visibility,
+    Agent, Attention, Capabilities, Config, Former, Plan, Reason, Saved, Session, ToolPolicy,
+    Visibility,
 };
 use paseo_core::timeline::Metric;
 use serde::Deserialize;
@@ -55,6 +56,9 @@ struct Record {
     config: Option<SavedConfig>,
     runtime_info: Option<Runtime>,
     persistence: Option<Persistence>,
+    /// Conversations of a kind that this daemon cannot read are left out.
+    #[serde(default)]
+    previous_sessions: Vec<Value>,
     last_error: Option<String>,
     last_settled_turn_id: Option<String>,
     #[serde(default)]
@@ -224,16 +228,11 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
         rename_options(config);
     }
     let record: Record = serde_json::from_value(Value::Object(fields.clone()))?;
-    let config = record.config.unwrap_or_default();
     let mut saved = record.persistence;
     if let Some(saved) = &mut saved {
         // Paseo keeps a copy here, but clients see this part. The ones in `config` count.
         saved.metadata.remove("mcpServers");
     }
-    let servers = config.mcp_servers.map(|servers| {
-        let known = |(name, one)| Some((name, serde_json::from_value(one).ok()?));
-        servers.into_iter().filter_map(known).collect()
-    });
     let runtime = fields.get("runtimeInfo").and_then(Value::as_object);
     let mode_left_out = runtime.is_some_and(|runtime| !runtime.contains_key("modeId"));
     let (model, thinking, facts) = record
@@ -268,15 +267,7 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
         title: record.title,
         labels: record.labels,
         metadata: record.metadata,
-        config: Config {
-            model: config.model,
-            mode: config.mode_id,
-            thinking: config.thinking_option_id,
-            provider_options: config.provider_options,
-            instructions: config.system_prompt,
-            tool_servers: servers,
-            tool_policy: config.tool_policy,
-        },
+        config: record.config.unwrap_or_default().into(),
         visibility: match (record.internal, record.background) {
             (true, _) => Visibility::Internal,
             (false, true) => Visibility::Background,
@@ -300,10 +291,74 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
     let cut_short = record.resume_on_startup || record.last_status.as_deref() == Some("running");
     agent.interrupted = cut_short && record.owner.is_none();
     agent.metrics = record.session_metrics;
+    agent.former = record.previous_sessions.iter().filter_map(former).collect();
     Ok((
         agent.restore(attention, record.last_settled_turn_id),
         fields,
     ))
+}
+
+impl From<SavedConfig> for Config {
+    fn from(config: SavedConfig) -> Self {
+        let servers = config.mcp_servers.map(|servers| {
+            let known = |(name, one)| Some((name, serde_json::from_value(one).ok()?));
+            servers.into_iter().filter_map(known).collect()
+        });
+        Self {
+            model: config.model,
+            mode: config.mode_id,
+            thinking: config.thinking_option_id,
+            provider_options: config.provider_options,
+            instructions: config.system_prompt,
+            tool_servers: servers,
+            tool_policy: config.tool_policy,
+        }
+    }
+}
+
+/// What the user chose, from its saved form.
+pub(super) fn config(saved: &Value) -> serde_json::Result<Config> {
+    SavedConfig::deserialize(saved).map(Into::into)
+}
+
+/// What the user chose, in its saved form.
+pub(super) fn config_fields(config: &Config) -> Map<String, Value> {
+    let all = [
+        ("modeId", json!(config.mode)),
+        ("model", json!(config.model)),
+        ("thinkingOptionId", json!(config.thinking)),
+        ("providerOptions", json!(config.provider_options)),
+        ("systemPrompt", json!(config.instructions)),
+        ("mcpServers", json!(config.tool_servers)),
+        ("toolPolicy", json!(config.tool_policy)),
+    ];
+    let set = all.into_iter().filter(|(_, value)| !value.is_null());
+    set.map(|(name, value)| (name.to_owned(), value)).collect()
+}
+
+/// A conversation with a provider, from its saved form.
+pub(super) fn former(saved: &Value) -> Option<Former> {
+    let provider = saved["provider"].as_str()?.to_owned();
+    let saved = Persistence::deserialize(saved).ok()?;
+    Some(Former {
+        provider,
+        saved: Saved {
+            id: saved.session_id,
+            native_handle: saved.native_handle,
+            metadata: saved.metadata,
+        },
+    })
+}
+
+/// A conversation with a provider, in its saved form.
+pub(super) fn persistence(former: &Former) -> Value {
+    let Former { provider, saved } = former;
+    let mut form = json!({ "provider": provider, "sessionId": saved.id });
+    if let Some(native) = &saved.native_handle {
+        form["nativeHandle"] = native.clone();
+    }
+    form["metadata"] = json!(saved.metadata);
+    form
 }
 
 /// Until version 0.15 the options of a provider were called `featureValues`.
@@ -324,6 +379,18 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
     let attention = agent.attention();
     let new = fields.is_empty();
     let was_archived = fields.contains_key("archivedAt");
+    if !new && fields.get("provider") != Some(&json!(agent.provider)) {
+        // These are about the conversation with the last provider.
+        for name in [
+            "config",
+            "runtimeInfo",
+            "controls",
+            "sessionMetrics",
+            "lastSettledTurnId",
+        ] {
+            fields.remove(name);
+        }
+    }
     let mut set = |name: &str, value: Value| {
         fields.insert(name.into(), value);
     };
@@ -349,19 +416,7 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
         Some(Value::Object(config)) => config,
         _ => Map::new(),
     };
-    for (name, value) in [
-        ("modeId", json!(agent.config.mode)),
-        ("model", json!(agent.config.model)),
-        ("thinkingOptionId", json!(agent.config.thinking)),
-        ("providerOptions", json!(agent.config.provider_options)),
-        ("systemPrompt", json!(agent.config.instructions)),
-        ("mcpServers", json!(agent.config.tool_servers)),
-        ("toolPolicy", json!(agent.config.tool_policy)),
-    ] {
-        if !value.is_null() {
-            config.insert(name.into(), value);
-        }
-    }
+    config.extend(config_fields(&agent.config));
     let mut set = |name: &str, value: Value| {
         fields.insert(name.into(), value);
     };
@@ -404,15 +459,11 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
     }
     set("resumeOnStartup", json!(agent.interrupted));
     // Without a turn there is no conversation to go back to.
-    if session.id.is_empty() {
-        set("persistence", Value::Null);
-    } else {
-        let mut persistence = json!({ "provider": agent.provider, "sessionId": session.id });
-        if let Some(native) = &session.native_handle {
-            persistence["nativeHandle"] = native.clone();
-        }
-        persistence["metadata"] = json!(session.metadata);
-        set("persistence", persistence);
+    let conversation = agent.conversation();
+    set("persistence", json!(conversation.as_ref().map(persistence)));
+    if !agent.former.is_empty() {
+        let former: Vec<_> = agent.former.iter().map(persistence).collect();
+        set("previousSessions", former.into());
     }
     if !agent.metrics.is_empty() {
         set("sessionMetrics", json!(agent.metrics));

@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use paseo_core::agents::Target;
 use paseo_core::agents::letters::Sender;
 use paseo_core::agents::mailbox::Haste;
-use rusqlite::params;
+use rusqlite::{Transaction, params};
 use serde_json::{Value, json};
 
 use super::Database;
@@ -29,6 +30,8 @@ pub struct WaitingMessage {
     pub held: bool,
     /// The mode that the agent changes to for it.
     pub mode: Option<String>,
+    /// The provider that the agent moves to for it.
+    pub target: Option<Target>,
     /// The daemon stopped while it gave this message to the provider.
     pub interrupted: bool,
 }
@@ -44,6 +47,8 @@ pub struct Listed {
     /// `None` for the user.
     pub sender: Option<Sender>,
     pub held: bool,
+    /// The provider that the agent moves to for it.
+    pub target: Option<Target>,
     /// It is on its way to the provider.
     pub leaving: bool,
 }
@@ -63,7 +68,7 @@ impl Waiting {
         self.database.read(|sql| {
             let mut rows = sql.prepare(
                 "SELECT recipient_id, id_json, text_json, fingerprint_json, held, \
-                 state = 'dispatching', provider_switch_json IS NULL, attachments_json, \
+                 state = 'dispatching', provider_switch_json, attachments_json, \
                  source_json, urgency, session_mode_json \
                  FROM agent_message_queue_items ORDER BY recipient_id, seq",
             )?;
@@ -77,10 +82,12 @@ impl Waiting {
                 };
                 let source: Option<String> = row.get(8)?;
                 let sender = source.as_deref().map(sender);
-                let (Some(id), Some(message), true, Some(sender)) = (
+                let target: Option<String> = row.get(6)?;
+                let target = target.as_deref().map(serde_json::from_str);
+                let (Some(id), Some(message), Ok(target), Some(sender)) = (
                     text(1)?,
                     text(2)?,
-                    row.get(6)?,
+                    target.transpose(),
                     sender.map_or(Some(None), |one| one.map(Some)),
                 ) else {
                     tracing::warn!(
@@ -98,6 +105,7 @@ impl Waiting {
                     haste: haste(row.get::<_, Option<String>>(9)?.as_deref()),
                     held: row.get(4)?,
                     mode: text(10)?,
+                    target,
                     interrupted: row.get(5)?,
                 });
             }
@@ -110,7 +118,7 @@ impl Waiting {
         self.database.read(|sql| {
             let mut rows = sql.prepare(
                 "SELECT id_json, seq, enqueued_at, text_json, held, state = 'dispatching', \
-                 attachments_json, source_json FROM agent_message_queue_items \
+                 attachments_json, source_json, provider_switch_json FROM agent_message_queue_items \
                  WHERE recipient_id = ? ORDER BY seq",
             )?;
             let rows = rows.query_map([agent], |row| {
@@ -126,6 +134,9 @@ impl Waiting {
                     attached: attached(&row.get::<_, String>(6)?),
                     sender: row.get::<_, Option<String>>(7)?.as_deref().and_then(sender),
                     held: row.get(4)?,
+                    target: row
+                        .get::<_, Option<String>>(8)?
+                        .and_then(|target| serde_json::from_str(&target).ok()),
                     leaving: row.get(5)?,
                 })
             })?;
@@ -133,21 +144,33 @@ impl Waiting {
         })
     }
 
-    pub fn add(&self, agent: &str, message: &WaitingMessage, now: &str) -> rusqlite::Result<()> {
+    /// Adds a message at the end, or before the one with the id `before`.
+    pub fn add(
+        &self,
+        agent: &str,
+        message: &WaitingMessage,
+        before: Option<&str>,
+        now: &str,
+    ) -> rusqlite::Result<()> {
         self.database.write(|sql| {
             // The numbers go on after messages are gone, so that none is used twice.
-            let seq: i64 = sql.query_row(
+            let last: i64 = sql.query_row(
                 "INSERT INTO agent_message_queue_recipients (recipient_id, next_seq) VALUES (?, 2) \
                  ON CONFLICT (recipient_id) DO UPDATE SET next_seq = next_seq + 1 \
                  RETURNING next_seq - 1",
                 [agent],
                 |row| row.get(0),
             )?;
+            let place = match before {
+                Some(before) => make_place(sql, agent, before)?,
+                None => None,
+            };
+            let seq = place.unwrap_or(last);
             sql.execute(
                 "INSERT INTO agent_message_queue_items (recipient_id, id_json, seq, enqueued_at, \
                  text_json, attachments_json, unarchive, clear_pending_permissions, held, state, \
-                 fingerprint_json, source_json, urgency, session_mode_json) \
-                 VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 'queued', ?, ?, ?, ?)",
+                 fingerprint_json, source_json, urgency, session_mode_json, provider_switch_json) \
+                 VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 'queued', ?, ?, ?, ?, ?)",
                 params![
                     agent,
                     json!(message.id).to_string(),
@@ -167,6 +190,7 @@ impl Waiting {
                         .map(|form| form.to_string()),
                     message.haste.map(name),
                     message.mode.as_ref().map(|mode| json!(mode).to_string()),
+                    message.target.as_ref().map(|to| json!(to).to_string()),
                 ],
             )
             .map(drop)
@@ -265,6 +289,34 @@ fn sender(text: &str) -> Option<Sender> {
     Sender::from_json(&serde_json::from_str(text).ok()?)
 }
 
+/// Moves a message and those after it back by one, as far as there is no room, and returns the
+/// number that is free then. `None` if there is no such message.
+fn make_place(sql: &Transaction, agent: &str, before: &str) -> rusqlite::Result<Option<i64>> {
+    let mut rows = sql.prepare(
+        "SELECT id_json, seq FROM agent_message_queue_items WHERE recipient_id = ?1 AND seq >= \
+         (SELECT seq FROM agent_message_queue_items WHERE recipient_id = ?1 AND id_json = ?2) \
+         ORDER BY seq",
+    )?;
+    let rows = rows.query_map(params![agent, json!(before).to_string()], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
+    let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    let Some(free) = rows.first().map(|(_, seq)| *seq) else {
+        return Ok(None);
+    };
+    let close = (free..)
+        .zip(&rows)
+        .take_while(|(want, (_, seq))| want == seq);
+    // The last one first, so that no two have the same number.
+    for (seq, (id, _)) in close.collect::<Vec<_>>().into_iter().rev() {
+        sql.execute(
+            "UPDATE agent_message_queue_items SET seq = ? WHERE recipient_id = ? AND id_json = ?",
+            params![seq + 1, agent, id],
+        )?;
+    }
+    Ok(Some(free))
+}
+
 #[cfg(test)]
 mod tests {
     use paseo_core::agents::letters::From;
@@ -291,10 +343,14 @@ mod tests {
             haste: (id == "c").then_some(Haste::Join),
             held: false,
             mode: (id == "a").then(|| "plan".into()),
+            target: (id == "c").then(|| Target {
+                provider: "p".into(),
+                ..Target::default()
+            }),
             interrupted: false,
         };
         for id in ["b", "a", "c"] {
-            waiting.add("x", &message(id), "now").unwrap();
+            waiting.add("x", &message(id), None, "now").unwrap();
         }
         let hasty = |waiting: &Waiting| waiting.all().unwrap()["x"][2].haste;
         assert_eq!(hasty(&waiting), Some(Haste::Join));
@@ -311,9 +367,12 @@ mod tests {
             message.haste = None;
         }
         assert_eq!(waiting.all().unwrap()["x"], want);
-        waiting.add("x", &message("d"), "now").unwrap();
-        assert_eq!(waiting.all().unwrap()["x"].len(), 3);
-        waiting.add("y", &message("a"), "now").unwrap();
+        waiting.add("x", &message("d"), Some("c"), "now").unwrap();
+        let order: Vec<_> = (waiting.list("x").unwrap().into_iter())
+            .map(|one| (one.seq, one.id))
+            .collect();
+        assert_eq!(order, [(2, "a".into()), (3, "d".into()), (4, "c".into())]);
+        waiting.add("y", &message("a"), None, "now").unwrap();
         waiting.clear("x").unwrap();
         assert_eq!(waiting.all().unwrap().keys().collect::<Vec<_>>(), ["y"]);
     }

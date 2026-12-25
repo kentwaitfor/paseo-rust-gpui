@@ -210,6 +210,9 @@ pub async fn answer(daemon: &Arc<Daemon>, request: Request, text: &str, outbox: 
         Request::SendAgentMessageRequest(request) => {
             agent_requests::send(daemon, *request, outbox.form.steers).await
         }
+        Request::AgentProviderSwitchRequest(request) => {
+            Ok(agent_requests::switch(daemon, *request).await)
+        }
         Request::AgentQueueWithdrawRequest(request) => {
             Ok(queue_requests::withdraw(daemon, *request).await)
         }

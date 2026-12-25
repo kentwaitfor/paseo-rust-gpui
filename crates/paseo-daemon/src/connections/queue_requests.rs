@@ -123,6 +123,7 @@ pub fn waiting(message: Listed) -> QueuedAgentMessagePayload {
         } else {
             QueuedAgentMessagePayloadState::Queued
         },
-        provider_switch: None,
+        provider_switch: (message.target)
+            .and_then(|target| super::describe_agent::same_form(&target).ok()),
     }
 }

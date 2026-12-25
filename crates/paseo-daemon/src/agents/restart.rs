@@ -33,6 +33,7 @@ impl Agents {
                 fingerprint: None,
                 sender: None,
                 mode: None,
+                target: None,
                 answer: None,
             };
             let live = Arc::clone(live);

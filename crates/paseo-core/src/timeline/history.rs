@@ -58,6 +58,15 @@ pub struct Entry {
     /// How the provider writes that message, which can hold more than the conversation shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_prompt_text: Option<String>,
+    /// The provider did not take this message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rejected: bool,
+}
+
+impl Entry {
+    fn is_message(&self) -> bool {
+        matches!(self.item, Item::UserMessage { .. })
+    }
 }
 
 /// The user went back to an earlier message, so the entries that began in the rows from
@@ -118,6 +127,9 @@ pub struct History {
     entries: Vec<Entry>,
     next_seq: u64,
     retired: Retired,
+    /// The number of the last move to another provider, or 0. What came before it belongs to
+    /// conversations that the provider does not know.
+    segment_start: u64,
 }
 
 impl History {
@@ -127,12 +139,15 @@ impl History {
             entries: vec![],
             next_seq: 1,
             retired: Retired::default(),
+            segment_start: 0,
         }
     }
 
     /// A conversation that was saved. `next_seq` can be past the last entry.
     pub fn restore(epoch: String, entries: Vec<Entry>, next_seq: u64, retired: Retired) -> Self {
+        let moves = entries.iter().rfind(|entry| entry.item.is_move());
         Self {
+            segment_start: moves.map_or(0, |entry| entry.seq_start),
             epoch,
             entries,
             next_seq,
@@ -147,6 +162,42 @@ impl History {
     /// The number that the next row gets.
     pub fn next_seq(&self) -> u64 {
         self.next_seq
+    }
+
+    /// The number of the last move to another provider, or 0.
+    pub fn segment_start(&self) -> u64 {
+        self.segment_start
+    }
+
+    /// The entries since the last move to another provider.
+    pub fn segment(&self) -> &[Entry] {
+        &self.entries[self.first_from(self.segment_start + 1)..]
+    }
+
+    /// Whether the agent moved to its provider and the user said nothing since.
+    pub fn is_segment_empty(&self) -> bool {
+        self.segment_start > 0 && !self.segment().iter().any(Entry::is_message)
+    }
+
+    /// Whether the agent moved to its provider, and the provider has heard nothing yet.
+    pub fn is_new_to_provider(&self) -> bool {
+        let heard = |entry: &Entry| {
+            entry.is_message() && (!entry.rejected || entry.provider_message_id.is_some())
+        };
+        self.segment_start > 0 && !self.segment().iter().any(heard)
+    }
+
+    /// Notes that the provider did not take the messages of a turn. Returns their entries.
+    pub fn reject(&mut self, turn: &str) -> Vec<&Entry> {
+        let of_turn = |entry: &&mut Entry| {
+            entry.is_message() && entry.turn_id.as_deref() == Some(turn) && !entry.rejected
+        };
+        let rejected = self.entries.iter_mut().filter(of_turn);
+        let rejected = rejected.map(|entry| {
+            entry.rejected = true;
+            &*entry
+        });
+        rejected.collect()
     }
 
     /// The numbering as a reader knows it. For one who does not know that the user can go back, a
@@ -273,6 +324,12 @@ impl History {
     ) -> Appended<'_> {
         let seq = self.next_seq;
         self.next_seq += 1;
+        if item.is_move() {
+            // Another provider can use the same names for its turns and tool calls.
+            self.segment_start = seq;
+            self.retired.turns.clear();
+            self.retired.tool_calls.clear();
+        }
         let joins = self.joins(&item, turn, seq);
         let index = joins.map_or(self.entries.len(), |(index, _)| index);
         if let Some((_, how)) = joins {
@@ -317,6 +374,7 @@ impl History {
                 collapsed: vec![],
                 provider_message_id: None,
                 provider_prompt_text: prompt,
+                rejected: false,
             });
         }
         Appended {
@@ -547,11 +605,12 @@ impl History {
         }
     }
 
-    /// The latest entry of a tool call.
+    /// The latest entry of a tool call of the agent's provider.
     fn tool_call(&self, id: &str) -> Option<usize> {
-        self.entries
-            .iter()
-            .rposition(|entry| matches!(&entry.item, Item::ToolCall(call) if call.call_id == id))
+        let is_it =
+            |entry: &Entry| matches!(&entry.item, Item::ToolCall(call) if call.call_id == id);
+        let place = self.segment().iter().rposition(is_it)?;
+        Some(self.entries.len() - self.segment().len() + place)
     }
 
     fn joins(&self, item: &Item, turn: Option<&str>, seq: u64) -> Option<(usize, &'static str)> {
