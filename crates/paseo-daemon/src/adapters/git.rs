@@ -9,6 +9,7 @@ mod branches;
 mod command;
 mod commits;
 pub mod diffs;
+mod discarding;
 mod merging;
 mod report;
 mod sending;
@@ -20,6 +21,7 @@ pub use branches::{
 pub use command::Failure;
 use command::run;
 pub use commits::commits;
+pub use discarding::discard;
 pub use merging::{Merge, merge_from, merge_into};
 pub use report::{Report, Unreadable, report};
 pub use sending::{pull, send};

@@ -1,13 +1,15 @@
-//! Requests that bring commits from one branch to another.
+//! Requests that throw changes away, and those that bring commits from one branch to another.
 
 use std::sync::Arc;
 
 use paseo_protocol::{
-    CheckoutDiffGetResponsePayloadError as WireError, CheckoutMergeFromBaseRequest,
-    CheckoutMergeFromBaseResponse, CheckoutMergeFromBaseResponsePayload, CheckoutMergeRequest,
-    CheckoutMergeRequestStrategy, CheckoutMergeResponse, CheckoutMergeResponsePayload,
-    CheckoutPullRequest, CheckoutPullResponse, CheckoutPullResponsePayload, CheckoutPushRequest,
-    CheckoutPushResponse, CheckoutPushResponsePayload, SessionInboundMessage as Request,
+    CheckoutDiffGetResponsePayloadError as WireError, CheckoutDiscardChangesRequest,
+    CheckoutDiscardChangesResponse, CheckoutDiscardChangesResponsePayload,
+    CheckoutMergeFromBaseRequest, CheckoutMergeFromBaseResponse,
+    CheckoutMergeFromBaseResponsePayload, CheckoutMergeRequest, CheckoutMergeRequestStrategy,
+    CheckoutMergeResponse, CheckoutMergeResponsePayload, CheckoutPullRequest, CheckoutPullResponse,
+    CheckoutPullResponsePayload, CheckoutPushRequest, CheckoutPushResponse,
+    CheckoutPushResponsePayload, SessionInboundMessage as Request,
     SessionOutboundMessage as Answer,
 };
 
@@ -19,6 +21,9 @@ use crate::connections::Daemon;
 /// Gives the request back if it is about something else.
 pub async fn answer(daemon: &Arc<Daemon>, request: Request) -> Result<Reply, Request> {
     let answer = match request {
+        Request::CheckoutDiscardChangesRequest(request) => {
+            Answer::CheckoutDiscardChangesResponse(Box::new(discard(daemon, *request).await))
+        }
         Request::CheckoutMergeRequest(request) => {
             Answer::CheckoutMergeResponse(Box::new(merge_into(daemon, *request).await))
         }
@@ -34,6 +39,25 @@ pub async fn answer(daemon: &Arc<Daemon>, request: Request) -> Result<Reply, Req
         other => return Err(other),
     };
     Ok(answer.into())
+}
+
+async fn discard(
+    daemon: &Arc<Daemon>,
+    request: CheckoutDiscardChangesRequest,
+) -> CheckoutDiscardChangesResponse {
+    let folder = request.cwd.clone();
+    let paths = request.paths;
+    let work = async move { git::discard(&folder, &paths).await };
+    let error = act(daemon, &request.cwd, work).await.err();
+    CheckoutDiscardChangesResponse {
+        r#type: Default::default(),
+        payload: CheckoutDiscardChangesResponsePayload {
+            cwd: request.cwd,
+            success: error.is_none(),
+            error,
+            request_id: request.request_id,
+        },
+    }
 }
 
 async fn pull(daemon: &Arc<Daemon>, request: CheckoutPullRequest) -> CheckoutPullResponse {
