@@ -52,7 +52,7 @@ impl From<JsValue> for StoreError {
     }
 }
 
-fn get(from: &JsValue, name: &str) -> Option<JsValue> {
+pub(crate) fn get(from: &JsValue, name: &str) -> Option<JsValue> {
     Reflect::get(from, &name.into()).ok()
 }
 
@@ -68,7 +68,7 @@ fn either(listen: impl Fn(&Function, &Function)) -> JsFuture {
 
 /// The database only waits for the next request while an answer is handled. So between two of them,
 /// nothing else may be awaited.
-async fn answer(request: &IdbRequest) -> Result<JsValue, StoreError> {
+pub(crate) async fn answer(request: &IdbRequest) -> Result<JsValue, StoreError> {
     let answered = either(|right, wrong| {
         request.set_onsuccess(Some(right));
         request.set_onerror(Some(wrong));
@@ -80,13 +80,13 @@ async fn answer(request: &IdbRequest) -> Result<JsValue, StoreError> {
 }
 
 /// A transaction that goes back unless it is finished.
-struct Change {
+pub(crate) struct Change {
     transaction: IdbTransaction,
     done: Option<JsFuture>,
 }
 
 impl Change {
-    fn start(
+    pub(crate) fn start(
         database: &IdbDatabase,
         stores: &[&str],
         mode: IdbTransactionMode,
@@ -103,11 +103,11 @@ impl Change {
         })
     }
 
-    fn store(&self, name: &str) -> Result<IdbObjectStore, StoreError> {
+    pub(crate) fn store(&self, name: &str) -> Result<IdbObjectStore, StoreError> {
         Ok(self.transaction.object_store(name)?)
     }
 
-    async fn finish(mut self) -> Result<(), StoreError> {
+    pub(crate) async fn finish(mut self) -> Result<(), StoreError> {
         let done = self.done.take().expect("it finishes once");
         match done.await {
             Ok(_) => Ok(()),

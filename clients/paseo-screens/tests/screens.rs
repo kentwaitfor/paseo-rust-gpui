@@ -69,6 +69,8 @@ mod find;
 mod forks;
 #[path = "screens/issues.rs"]
 mod issues;
+#[path = "screens/kept_pictures.rs"]
+mod kept_pictures;
 #[path = "screens/large_box.rs"]
 mod large_box;
 #[path = "screens/new_agent_box.rs"]
