@@ -77,6 +77,8 @@ const MOBILE_APP: bool = cfg!(target_os = "ios");
 pub struct Screen {
     /// Beside the button that opens the sidebar, and as high as the line at the top.
     pub header: Option<AnyView>,
+    /// At the end of that line, where there is room for it.
+    pub actions: Option<AnyView>,
     /// Everything below that line.
     pub body: AnyView,
 }
@@ -495,9 +497,9 @@ impl Shell {
         }
     }
 
-    /// On a phone, goes from the list of workspaces to what lies below it.
+    /// On a phone, goes from what is over the main area to what lies below it.
     pub fn uncover(&mut self, cx: &mut Context<Self>) {
-        if self.intent.overlay == Overlay::Sidebar {
+        if self.intent.overlay != Overlay::None {
             self.cover(Overlay::None, cx);
         }
     }
@@ -528,8 +530,10 @@ impl Shell {
 
     /// Slides the sidebar or the explorer over the main area, or what is there away from it.
     fn cover(&mut self, overlay: Overlay, cx: &mut Context<Self>) {
-        if overlay == Overlay::Explorer && self.intent.overlay != overlay {
-            cx.emit(ExplorerMoved::Over);
+        if self.intent.overlay != overlay
+            && [self.intent.overlay, overlay].contains(&Overlay::Explorer)
+        {
+            cx.emit(ExplorerMoved::Over(overlay == Overlay::Explorer));
         }
         self.intent.overlay = overlay;
         self.looked_at = (self.clock)(cx);
@@ -1093,6 +1097,8 @@ impl Shell {
         } else {
             None
         };
+        let actions = self.screen.as_ref().and_then(|own| own.actions.clone());
+        let actions = actions.filter(|_| !compact);
         let line = div()
             .h_full()
             .flex()
@@ -1105,6 +1111,7 @@ impl Shell {
                     .and_then(|screen| screen.header.clone())
                     .map(|header| div().flex_1().min_w_0().h_full().child(header)),
             )
+            .children(actions)
             .children(self.header_toggle(layout, buttons, cx));
         // A wide window without a header keeps its place.
         let has_line = self.screen.as_ref().is_some_and(|own| own.header.is_some());

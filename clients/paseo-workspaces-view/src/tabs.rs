@@ -46,7 +46,7 @@ const OVER_TITLE: Pixels = px(48.);
 /// The part of that in which the title fades.
 const FADE: f32 = 0.55;
 /// What a title gets beyond what its letters need.
-const SPARE: f32 = 4.;
+pub(crate) const SPARE: f32 = 4.;
 const UNSAVED: Pixels = px(8.);
 /// What the dot takes, with the space before it.
 const FOR_UNSAVED: f32 = 8. + 4.;
@@ -64,6 +64,8 @@ pub enum TabsEvent {
     /// The user has not confirmed it yet.
     Close(Closing, Subject),
     CopyId(Subject),
+    /// Go to this file of the workspace in the tree of all files.
+    ShowInFiles(String),
     /// The full path of a file.
     CopyPath(String),
     /// Its path in the workspace.
@@ -333,7 +335,7 @@ impl TabsView {
         entries
     }
 
-    /// To open it elsewhere, to download it and to find it in the tree is still to come.
+    /// To open it elsewhere and to download it is still to come.
     fn entries_of_file(&self, subject: &Subject, path: &str) -> Vec<Entry<TabsEvent>> {
         let folder = self.folder.as_deref().unwrap_or_default();
         let copy = |name: &str, label: &'static str, event: TabsEvent| {
@@ -341,11 +343,16 @@ impl TabsView {
             Entry::from(Item::new(name, label, event).icon_of(Icon::Copy, icon::SM))
         };
         let whole = TabsEvent::CopyPath(full_path(path, folder));
-        let relative = relative_path(path, folder).map(TabsEvent::CopyRelativePath);
-        let relative =
-            relative.map(|event| copy("copy-relative-path", "Copy relative path", event));
         let whole = copy("copy-path", "Copy path", whole);
-        [whole].into_iter().chain(relative).collect()
+        let Some(relative) = relative_path(path, folder) else {
+            return vec![whole];
+        };
+        let find = TabsEvent::ShowInFiles(relative.clone());
+        let name = names::tab_menu_item(subject, "reveal-in-files");
+        let find = Item::new(name, "Reveal in Files", find).icon_of(Icon::FolderTree, icon::SM);
+        let relative = TabsEvent::CopyRelativePath(relative);
+        let relative = copy("copy-relative-path", "Copy relative path", relative);
+        vec![find.into(), whole, relative]
     }
 
     fn on_press(event: TabsEvent, cx: &Context<Self>) -> Press {
@@ -571,7 +578,7 @@ fn title(tab: &Tab) -> &str {
     tab.title.as_deref().unwrap_or(unnamed)
 }
 
-fn text_width(text: &str, size: Pixels, window: &Window) -> Pixels {
+pub(crate) fn text_width(text: &str, size: Pixels, window: &Window) -> Pixels {
     let text = one_line(text);
     let run = window.text_style().to_run(text.len());
     let texts = window.text_system();

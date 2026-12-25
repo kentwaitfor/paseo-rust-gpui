@@ -49,6 +49,7 @@ use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::center::Finding;
 use crate::daemon::{Daemon, Told};
+use crate::explorer::{ExplorerEvent, ExplorerPane};
 use crate::file::{FilePane, Open};
 use crate::importing::Sessions;
 use crate::kept_tabs::KeptTabs;
@@ -124,6 +125,10 @@ pub struct Screens {
     pub(crate) terminals: BTreeMap<String, Entity<TerminalPane>>,
     /// The same for files, by their workspaces and paths.
     pub(crate) files: BTreeMap<(WorkspaceKey, String), Entity<FilePane>>,
+    /// What stands beside each workspace that was open since the app started.
+    pub(crate) explorers: BTreeMap<WorkspaceKey, Entity<ExplorerPane>>,
+    /// Whether it covers the main area, in a narrow window.
+    pub(crate) explorer_covers: bool,
     /// Those that the user wants and that are not there yet.
     pub(crate) making: BTreeMap<WorkspaceKey, Making>,
     /// The tabs whose question is open.
@@ -173,7 +178,7 @@ pub struct Screens {
     kept_open: BTreeSet<String>,
     /// What the open chat waits for.
     pub(crate) notice: Entity<Notice>,
-    _subscriptions: [Subscription; 13],
+    _subscriptions: [Subscription; 15],
 }
 
 impl Screens {
@@ -240,6 +245,9 @@ impl Screens {
                             screens.refresh_box(&agent, window, cx);
                         }
                     }),
+                    // Another width may show the explorer or hide it.
+                    cx.observe_window_bounds(window, Self::show),
+                    cx.subscribe_in(&own_shell, window, Self::hear_explorer),
                 ],
                 notice: cx.new(Notice::new),
                 daemon,
@@ -268,6 +276,8 @@ impl Screens {
                 listed: None,
                 terminals: BTreeMap::new(),
                 files: BTreeMap::new(),
+                explorers: BTreeMap::new(),
+                explorer_covers: false,
                 making: BTreeMap::new(),
                 closing: BTreeSet::new(),
                 rewinding: BTreeSet::new(),
@@ -304,7 +314,7 @@ impl Screens {
             };
             if let Some(key) = selected {
                 screens.switching.visit(&key, &*storage(cx));
-                screens.select(key);
+                screens.select(key, cx);
             }
             screens.show(window, cx);
             screens
@@ -316,10 +326,17 @@ impl Screens {
         let (list, header) = (own.list.clone(), own.header.clone());
         let own_is_open = own.selected.is_some();
         let header = own_is_open.then(|| header.into());
+        let (beside, actions) = screens.update(cx, |own, cx| (own.beside(cx), own.actions(cx)));
         shell.show_tabs(own_is_open, cx);
         shell.list_workspaces(list.into(), cx);
         let body = screens.clone().into();
-        shell.show(Screen { header, body }, cx);
+        let screen = Screen {
+            header,
+            actions,
+            body,
+        };
+        shell.show(screen, cx);
+        shell.show_explorer(beside, cx);
         screens
     }
 
@@ -440,10 +457,22 @@ impl Screens {
         self.told.directory.agents.get(id)
     }
 
-    fn select(&mut self, key: WorkspaceKey) {
+    fn select(&mut self, key: WorkspaceKey, cx: &mut Context<Self>) {
         let tabs = self.tabs.entry(key.clone());
         tabs.or_insert_with(|| self.layouts.tabs(&key));
         self.last = Some(key.clone());
+        if !self.explorers.contains_key(&key) {
+            let (left, daemon) = (self.layouts.explorer(&key), self.daemon.clone());
+            let pane = cx.new(|cx| ExplorerPane::new(key.clone(), left, daemon, cx));
+            let own = key.clone();
+            cx.subscribe(&pane, move |screens, _, event, cx| match event {
+                ExplorerEvent::Moved => screens.show_soon(cx),
+                ExplorerEvent::Open(file) => screens.look_at_file(&own, file, cx),
+                ExplorerEvent::Archive => screens.archive_soon(own.clone(), cx),
+            })
+            .detach();
+            self.explorers.insert(key.clone(), pane);
+        }
         self.selected = Some(key);
         self.page = None;
         self.attention.focus();
@@ -505,6 +534,7 @@ impl Screens {
         self.show_chats(window, cx);
         self.show_terminals(window, cx);
         self.show_files(window, cx);
+        self.follow_explorers(window, cx);
         self.show_track(window, cx);
         self.show_subagent(window, cx);
         self.tell_daemon();
@@ -557,7 +587,9 @@ impl Screens {
 
     fn keep_tabs(&mut self, cx: &App) {
         let now = (self.clock)(cx).timestamp().as_millisecond();
-        self.layouts.keep(self.tabs.values(), now, cx);
+        let explorers = self.explorers.iter();
+        let explorers = explorers.map(|(key, pane)| (key, &pane.read(cx).left));
+        self.layouts.keep(self.tabs.values(), explorers, now, cx);
     }
 
     /// What the daemon says of the open workspace.
@@ -704,7 +736,24 @@ impl Screens {
         if let (Some(pane), Some(lines)) = (self.files.get(&own), file.lines()) {
             pane.update(cx, |pane, cx| pane.show_line(lines.start, cx));
         }
-        // The window is busy with the press that led here.
+        self.show_soon(cx);
+    }
+
+    /// The user picked a file in the explorer.
+    fn look_at_file(&mut self, key: &WorkspaceKey, file: &FileSpot, cx: &mut Context<Self>) {
+        if self.selected.as_ref() != Some(key) {
+            return;
+        }
+        if let Some(tabs) = self.open_tabs() {
+            tabs.look_at_file(file);
+        }
+        // Without the shell there is nothing left that is covered.
+        let _ = self.shell.update(cx, |shell, cx| shell.uncover(cx));
+        self.show_soon(cx);
+    }
+
+    /// The window is busy with what led here.
+    pub(crate) fn show_soon(&self, cx: &mut Context<Self>) {
         let (window, screens) = (self.window, cx.weak_entity());
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
@@ -1032,6 +1081,7 @@ impl Screens {
             TabsEvent::Reopen => self.reopen_last(window, cx),
             TabsEvent::Close(closing, tab) => self.close_tabs(*closing, tab, window, cx),
             TabsEvent::CopyId(tab) => copy_id(tab, cx),
+            TabsEvent::ShowInFiles(path) => self.show_in_files(path.clone(), window, cx),
             TabsEvent::CopyPath(path) => copy(path, "Path", cx),
             TabsEvent::CopyRelativePath(path) => copy(path, "Relative path", cx),
             TabsEvent::Rename(Subject::Terminal(id)) => self.rename_terminal(id, window, cx),
@@ -1064,16 +1114,23 @@ impl Screens {
 
     pub(crate) fn open_workspace(&mut self, key: WorkspaceKey, cx: &mut Context<Self>) {
         self.switching.visit(&key, &*storage(cx));
-        self.select(key);
+        self.select(key, cx);
         self.show_in_shell(Some(self.header.clone().into()), cx);
     }
 
     pub(crate) fn show_in_shell(&self, header: Option<AnyView>, cx: &mut Context<Self>) {
         let body = cx.entity().into();
         let has_tabs = self.selected.is_some();
+        let (beside, actions) = (self.beside(cx), self.actions(cx));
         let _ = self.shell.update(cx, |shell, cx| {
             shell.show_tabs(has_tabs, cx);
-            shell.show(Screen { header, body }, cx);
+            let screen = Screen {
+                header,
+                actions,
+                body,
+            };
+            shell.show(screen, cx);
+            shell.show_explorer(beside, cx);
         });
     }
 

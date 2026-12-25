@@ -4,7 +4,9 @@ use paseo_client::subagents::SubagentKey;
 use paseo_ui::names::Name;
 use paseo_workspaces::importing::SessionKey;
 use paseo_workspaces::worktree_setup::Number;
-use paseo_workspaces::{GroupKey, LabelColor, LabelName, ProjectKey, State, Subject, WorkspaceKey};
+use paseo_workspaces::{
+    ExplorerView, GroupKey, LabelColor, LabelName, ProjectKey, State, Subject, WorkspaceKey,
+};
 
 /// Not Paseo's. There, the grouping decides what it is called.
 pub const LIST: Name = Name::new("sidebar-workspace-list-scroll");
@@ -104,6 +106,13 @@ pub const LINES: Name = Name::new("workspace-meta-diff");
 
 pub fn subagents_part(at: usize) -> Name {
     Name::of("subagents-track-header-segment", at)
+}
+
+/// Not in Paseo, where it has the name of the other row.
+pub const EXPLORER_TABS: Name = Name::new("explorer-tabs-row");
+
+pub fn explorer_tab(view: ExplorerView) -> Name {
+    Name::of("workspace-tab", view.kind())
 }
 
 pub fn tab(subject: &Subject) -> Name {

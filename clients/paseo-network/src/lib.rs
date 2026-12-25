@@ -37,7 +37,7 @@ mod pictures;
 
 pub use archiving::Archiving;
 pub use background_work::FollowedBackgroundWork;
-pub use changes::Changes;
+pub use changes::{Changes, ChangesWishes};
 pub use checkouts::{Checkout, Progresses, Watched};
 pub use client::{
     Client, Early, Event, Followed, FollowedChats, FollowedConfig, Intended, News, Reply, Status,

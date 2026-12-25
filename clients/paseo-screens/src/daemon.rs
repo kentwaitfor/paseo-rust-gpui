@@ -1,16 +1,21 @@
 //! What the screens need of a daemon.
 
+use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Task};
+use paseo_changes::{Comparison, Diff};
 use paseo_chat::find::Page;
 use paseo_chat::outline::Prompts;
 use paseo_client::chat::Place;
+use paseo_client::checkouts::{
+    Action, ActionKind, CheckoutStatus, Commits, Fetched, Progress, PullRequestStatus,
+};
 use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{ArchiveWish, Choice, Notice};
-use paseo_client::files::folders::Found;
+use paseo_client::files::folders::{Change as FileChange, Folders, Found, Listed, NotChanged};
 use paseo_client::files::open::News;
 use paseo_client::files::{FileRead, Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
@@ -18,7 +23,6 @@ use paseo_client::references::Found as Reference;
 use paseo_client::subagents::SubagentKey;
 use paseo_client::upload::File;
 use paseo_client::{Failure, directory, terminals};
-use paseo_command_center_contents::Can;
 use paseo_composer::profiles::roster::Change;
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
@@ -232,6 +236,53 @@ pub trait Daemon:
     /// Opens a file, and tells what becomes of it for as long as it is open. It is not asked for
     /// before somebody looks at it.
     fn open_file(&self, file: ReadFile, hear: Hear<News>, cx: &mut App) -> Rc<dyn OpenFile>;
+    /// Tells what is known of the folders of a workspace. None is asked for before somebody lists it.
+    fn folders(&self, workspace: &str, hear: Hear<Folders>, cx: &mut App) -> Rc<dyn Tree>;
+    /// Follows how a folder is checked out.
+    fn checkout(&self, folder: &str, hear: Hear<FromCheckout>, cx: &mut App) -> Rc<dyn Checkout>;
+}
+
+/// The folders of a workspace. All paths are from there on. What becomes known of them is told
+/// before the answer to any of these, and not after this is dropped.
+pub trait Tree {
+    fn list(&self, folder: &str, cx: &mut App) -> Task<Listed>;
+    /// Whoever refreshes lists the others again.
+    fn forget_all_but(&self, folders: Vec<String>);
+    /// Says where the file or folder is now, once the folder that it is in was listed again.
+    fn change(&self, change: FileChange, cx: &mut App) -> Task<Result<String, NotChanged>>;
+    fn search(&self, text: &str, at_most: u32, cx: &mut App) -> Task<Result<Vec<Found>, String>>;
+}
+
+/// A folder as Git sees it. It is followed until this is dropped.
+pub trait Checkout {
+    /// Follows also what changed and which commits there are, for as long as somebody sees them.
+    fn look(&self, at: Option<Look>, cx: &mut App);
+    /// Ends when it is done and all that is followed is up to date.
+    fn run(&self, action: Action, cx: &mut App) -> Task<Result<(), String>>;
+    fn branches(&self, cx: &mut App) -> Task<Result<Vec<String>, String>>;
+    fn switch(&self, branch: &str, cx: &mut App) -> Task<Result<(), String>>;
+    /// Whole references that fit a text and can be the base.
+    fn bases(&self, text: &str, cx: &mut App) -> Task<Result<Vec<String>, String>>;
+    /// Gives a workspace in this folder another base.
+    fn set_base(&self, workspace_id: &str, base: &str, cx: &mut App) -> Task<Result<(), String>>;
+}
+
+/// Which changes somebody sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Look {
+    pub comparison: Comparison,
+    pub ignores_spaces: bool,
+}
+
+/// What is known of a checkout now.
+#[derive(Debug, Clone)]
+pub enum FromCheckout {
+    Status(Fetched<CheckoutStatus>),
+    PullRequest(Fetched<PullRequestStatus>),
+    Commits(Fetched<Commits>),
+    Changes(Diff),
+    /// Of the actions that are not idle.
+    Progress(BTreeMap<ActionKind, Progress>),
 }
 
 /// A file that is open until this is dropped.
@@ -303,6 +354,27 @@ pub struct Told {
     /// The machine that it runs on as a URL has it, if the app reaches it directly.
     pub url_host: Option<String>,
     /// What it can do with its archive.
-    pub archive: Can,
+    pub archive: paseo_command_center_contents::Can,
+    /// What it can do with folders.
+    pub can: Can,
     pub directory: directory::Shown,
+}
+
+/// What a daemon can do with folders. Older ones can't do all of it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is told and used by itself"
+)]
+pub struct Can {
+    pub change_files: bool,
+    pub duplicate_files: bool,
+    pub list_commits: bool,
+    /// Read everything about a checkout again.
+    pub refresh: bool,
+    pub discard: bool,
+    pub set_base: bool,
+    pub set_auto_merge: bool,
+    /// Work with others than GitHub.
+    pub use_other_forges: bool,
 }

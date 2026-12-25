@@ -247,6 +247,26 @@ impl Tabs {
         };
     }
 
+    /// Goes to a file that the user picked in a list. It takes the place of the file that is to
+    /// see, so that a look through many files leaves one tab.
+    pub fn look_at_file(&mut self, file: &FileSpot) {
+        let subject = Subject::File(file.path.clone());
+        if let Some(Subject::File(shown)) = self.selected.clone()
+            && !self.open.contains(&subject)
+        {
+            let shown = Subject::File(shown);
+            let places = self.open.iter_mut().chain(&mut self.recent);
+            for place in places.filter(|place| **place == shown) {
+                *place = subject.clone();
+            }
+            if let Subject::File(path) = &shown {
+                self.lines.remove(path);
+            }
+            self.selected = Some(subject);
+        }
+        self.go_to_file(file);
+    }
+
     /// Where the user went last in an open file.
     pub fn lines(&self, path: &str) -> Option<Lines> {
         self.lines.get(path).copied()
@@ -941,6 +961,26 @@ mod tests {
         assert_eq!(titles, [Some("Look around"), Some("Explore"), None]);
         assert_eq!(shown[0].state, Some(State::Failed));
         assert_eq!((shown[2].state, &shown[2].provider), (None, &None));
+    }
+
+    #[test]
+    fn a_look_through_files_leaves_one_tab() {
+        let spot = |path, line| FileSpot::new(path, line, None).unwrap();
+        let file = |path: &str| Subject::File(path.into());
+        let mut tabs = tabs();
+        tabs.go_to_file(&spot("a", Some(3)));
+        tabs.go_to(Subject::Terminal("t".into()));
+        // What is to see is no file.
+        tabs.look_at_file(&spot("b", None));
+        let terminal = Subject::Terminal("t".into());
+        assert_eq!(tabs.open(), [file("a"), terminal.clone(), file("b")]);
+        // This one is open already.
+        tabs.look_at_file(&spot("a", None));
+        assert_eq!(tabs.selected(), Some(&file("a")));
+        tabs.look_at_file(&spot("c", None));
+        assert_eq!(tabs.open(), [file("c"), terminal, file("b")]);
+        assert_eq!(tabs.selected(), Some(&file("c")));
+        assert!(!tabs.alive().contains(&file("a")));
     }
 
     #[test]

@@ -1,0 +1,423 @@
+//! The changes of a workspace, in the explorer.
+
+use gpui::prelude::*;
+use gpui::{App, Context, Entity, EventEmitter, Subscription, Window};
+use paseo_changes::Comparison;
+use paseo_changes_view::{BranchEvent, Panel, PanelEvent, Preferences, Shows};
+use paseo_client::files::folders::{Change, NotChanged};
+use paseo_content::diff::Arrangement;
+use paseo_ui::content::Choices;
+use paseo_ui::file_menu::{FileAction, Offers};
+use paseo_ui::layout::Viewport;
+use paseo_ui::question::{self, Question};
+use paseo_ui::storage::{Storage, storage};
+use paseo_ui::theme::ActiveTheme;
+use paseo_workspaces::FileSpot;
+use serde_json::{Map, Value, json};
+
+use crate::daemon::Look;
+use crate::explorer::OpenFile;
+use crate::repository::{Repository, complain};
+use crate::terminals::copy;
+
+pub(crate) struct ChangesPane {
+    repository: Entity<Repository>,
+    folders: MakeTree,
+    panel: Entity<Panel>,
+    shows: Shows,
+    comparison: Comparison,
+    preferences: Preferences,
+    layout: paseo_changes_view::Layout,
+    offers: Vec<FileAction>,
+    is_seen: bool,
+    _subscriptions: [Subscription; 2],
+}
+
+/// The folders at a path, to change something there.
+pub(crate) type MakeTree =
+    std::rc::Rc<dyn Fn(&str, &mut App) -> std::rc::Rc<dyn crate::daemon::Tree>>;
+
+impl EventEmitter<OpenFile> for ChangesPane {}
+
+impl ChangesPane {
+    pub(crate) fn new(
+        repository: Entity<Repository>,
+        folders: MakeTree,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let preferences = read_preferences(&*storage(cx));
+        let shows = shows(preferences, window);
+        let layout = paseo_changes_view::Layout::default();
+        let panel = cx.new(|cx| panel(shows, window, cx));
+        let mut pane = Self {
+            _subscriptions: [
+                cx.observe(&repository, |pane, _, cx| pane.tell(cx)),
+                cx.subscribe_in(&panel, window, Self::hear),
+            ],
+            repository,
+            folders,
+            panel,
+            shows,
+            comparison: Comparison::default(),
+            preferences,
+            layout,
+            offers: vec![],
+            is_seen: false,
+        };
+        pane.fill(cx);
+        pane
+    }
+
+    /// The changes are only followed while somebody sees them.
+    pub(crate) fn follow(&mut self, is_seen: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_seen = is_seen;
+        if is_seen {
+            // Another workspace may have changed them.
+            self.preferences = read_preferences(&*storage(cx));
+            self.arrange(window, cx);
+        }
+        self.look(cx);
+    }
+
+    fn look(&self, cx: &mut Context<Self>) {
+        let look = Look {
+            comparison: self.comparison,
+            ignores_spaces: self.preferences.ignores_spaces,
+        };
+        let look = self.is_seen.then_some(look);
+        self.repository
+            .update(cx, |repository, cx| repository.look(look, cx));
+    }
+
+    /// Whether the text of the changes is here too decides what the panel is.
+    fn arrange(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shows = shows(self.preferences, window);
+        if self.shows == shows {
+            let preferences = self.preferences;
+            self.panel
+                .update(cx, |panel, cx| panel.set_preferences(preferences, cx));
+            return;
+        }
+        self.shows = shows;
+        self.panel = cx.new(|cx| panel(shows, window, cx));
+        self._subscriptions[1] = cx.subscribe_in(&self.panel, window, Self::hear);
+        self.offers.clear();
+        self.fill(cx);
+        cx.notify();
+    }
+
+    fn fill(&mut self, cx: &mut Context<Self>) {
+        let (comparison, preferences) = (self.comparison, self.preferences);
+        let layout = self.layout.clone();
+        self.panel.update(cx, |panel, cx| {
+            panel.set_comparison(comparison, cx);
+            panel.set_preferences(preferences, cx);
+            panel.set_layout(layout, cx);
+        });
+        self.tell(cx);
+    }
+
+    fn tell(&mut self, cx: &mut Context<Self>) {
+        let repository = self.repository.read(cx);
+        let can = repository.can();
+        let told = repository.told();
+        let mut offers = vec![
+            FileAction::Open,
+            FileAction::CopyPath,
+            FileAction::CopyRelativePath,
+        ];
+        if can.duplicate_files {
+            offers.push(FileAction::Duplicate);
+        }
+        if can.discard && self.comparison == Comparison::Uncommitted {
+            offers.push(FileAction::Discard);
+        }
+        let has_other_offers = self.offers != offers;
+        self.panel.update(cx, |panel, cx| {
+            if has_other_offers {
+                let offers = Offers {
+                    actions: offers.clone(),
+                    ..Offers::default()
+                };
+                panel.set_offers(offers, cx);
+            }
+            panel.tell(told, cx);
+        });
+        self.offers = offers;
+    }
+
+    fn hear(
+        &mut self,
+        _: &Entity<Panel>,
+        event: &PanelEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            PanelEvent::Compared(comparison) => {
+                self.comparison = *comparison;
+                self.look(cx);
+                self.tell(cx);
+            }
+            PanelEvent::Preferred(preferences) => {
+                self.preferences = *preferences;
+                write_preferences(&*storage(cx), *preferences);
+                self.look(cx);
+                self.arrange(window, cx);
+            }
+            PanelEvent::Arranged(layout) => self.layout = layout.clone(),
+            PanelEvent::Refresh => {
+                self.repository
+                    .update(cx, |repository, cx| repository.refresh(cx));
+            }
+            PanelEvent::Branch(event) => self.hear_branches(event, window, cx),
+            PanelEvent::File {
+                action,
+                path,
+                old_path,
+            } => self.act(*action, path, old_path.as_deref(), window, cx),
+            // The tabs for them are still to come.
+            PanelEvent::OpenChanges(_) | PanelEvent::OpenCommit(_) => {}
+        }
+    }
+
+    fn hear_branches(&self, event: &BranchEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let repository = self.repository.clone();
+        match event {
+            BranchEvent::List => {
+                let branches = repository.update(cx, |own, cx| own.branches(cx));
+                cx.spawn(async move |pane, cx| {
+                    let told = branches.await;
+                    let _ = pane.update(cx, |pane, cx| {
+                        pane.panel
+                            .update(cx, |panel, cx| panel.tell_branches(told, cx));
+                    });
+                })
+                .detach();
+            }
+            BranchEvent::FindBases(text) => {
+                let bases = repository.update(cx, |own, cx| own.bases(text, cx));
+                let text = text.clone();
+                cx.spawn(async move |pane, cx| {
+                    let told = bases.await;
+                    let _ = pane.update(cx, |pane, cx| {
+                        pane.panel
+                            .update(cx, |panel, cx| panel.tell_bases(&text, told, cx));
+                    });
+                })
+                .detach();
+            }
+            BranchEvent::SetBase(base) => {
+                let setting = repository.update(cx, |own, cx| own.set_base(base, cx));
+                cx.spawn_in(window, async move |pane, cx| {
+                    let result = setting.await;
+                    let _ = pane.update_in(cx, |pane, window, cx| {
+                        pane.panel
+                            .update(cx, |panel, cx| panel.base_was_set(result, window, cx));
+                    });
+                })
+                .detach();
+            }
+            BranchEvent::Switch(branch) => {
+                repository.update(cx, |own, cx| own.switch(branch, cx));
+            }
+            // Its tab is still to come, so the browser shows it.
+            BranchEvent::ShowRequest => {
+                if let Some(request) = repository.read(cx).told().hosting.request {
+                    cx.open_url(&request.url);
+                }
+            }
+            BranchEvent::OpenRequest(url) => cx.open_url(url),
+            BranchEvent::Git(event) => repository.update(cx, |own, cx| own.act(event, cx)),
+        }
+    }
+
+    fn act(
+        &self,
+        action: FileAction,
+        path: &str,
+        old_path: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(place) = self.repository.read(cx).place() else {
+            return;
+        };
+        match action {
+            FileAction::Open => {
+                if let Some(file) = FileSpot::new(&place.target(path), None, None) {
+                    cx.emit(OpenFile(file));
+                }
+            }
+            FileAction::CopyPath => copy(&place.full(path), "Path", cx),
+            FileAction::CopyRelativePath => {
+                let own = place.in_workspace(path);
+                copy(own.as_deref().unwrap_or(path), "Relative path", cx);
+            }
+            FileAction::Duplicate => {
+                let folders = (self.folders)(place.root(), cx);
+                let copied = folders.change(Change::Duplicate(path.to_owned()), cx);
+                cx.spawn(async move |_, cx| {
+                    let result = copied.await;
+                    drop(folders);
+                    if let Err(not) = result {
+                        let why = match not {
+                            NotChanged::Refused(why) => why.unwrap_or_default(),
+                            NotChanged::Failed(failure) => failure.to_string(),
+                        };
+                        cx.update(|cx| complain(why, "Failed to duplicate entry", cx));
+                    }
+                })
+                .detach();
+            }
+            FileAction::Discard => {
+                let message = format!("Changes to \"{path}\" will be permanently discarded.");
+                let question = Question::new("Discard changes?", message, "Discard");
+                let paths = [Some(path), old_path];
+                let paths = paths.into_iter().flatten().map(String::from).collect();
+                let repository = self.repository.downgrade();
+                // While the menu tells what was chosen, the window can't ask.
+                window.defer(cx, move |window, cx| {
+                    let answer = question::ask(question, window, cx);
+                    cx.spawn(async move |cx| {
+                        if answer.await {
+                            let _ = repository.update(cx, |own, cx| own.discard(paths, cx));
+                        }
+                    })
+                    .detach();
+                });
+            }
+            // They are not offered here.
+            _ => {}
+        }
+    }
+}
+
+fn panel(shows: Shows, window: &mut Window, cx: &mut Context<Panel>) -> Panel {
+    Panel::new(shows, Choices::of(cx), Offers::default(), window, cx)
+}
+
+fn shows(preferences: Preferences, window: &Window) -> Shows {
+    let size = window.viewport_size();
+    let is_compact = Viewport::new(size.width.into(), size.height.into()).is_compact();
+    match is_compact || cfg!(target_os = "ios") || preferences.is_inline {
+        true => Shows::Both,
+        false => Shows::Tree,
+    }
+}
+
+const PREFERENCES: &str = "@paseo:changes-preferences";
+/// Where older versions of Paseo kept only this.
+const WRAPS: &str = "diff-wrap-lines";
+const NAMES: [&str; 7] = [
+    "layout",
+    "desktopTreeVisible",
+    "viewMode",
+    "wrapLines",
+    "hideWhitespace",
+    "inlineDiff",
+    "commitsCollapsed",
+];
+
+/// As Paseo keeps them. It takes nothing of a text that has anything wrong in it.
+fn kept_preferences(storage: &dyn Storage) -> Option<Map<String, Value>> {
+    let kept: Map<String, Value> = serde_json::from_str(&storage.read(PREFERENCES)?).ok()?;
+    let is_right = |(name, value): (&String, &Value)| match name.as_str() {
+        "layout" => ["unified", "split"].contains(&value.as_str().unwrap_or_default()),
+        "viewMode" => ["flat", "tree"].contains(&value.as_str().unwrap_or_default()),
+        name => NAMES.contains(&name) && value.is_boolean(),
+    };
+    kept.iter().all(is_right).then_some(kept)
+}
+
+fn read_preferences(storage: &dyn Storage) -> Preferences {
+    let Some(kept) = kept_preferences(storage) else {
+        return Preferences {
+            wraps: storage.read(WRAPS).as_deref() == Some("true"),
+            ..Preferences::default()
+        };
+    };
+    let is_on = |name: &str| kept.get(name) == Some(&Value::Bool(true));
+    let is_split = kept.get("layout").is_some_and(|layout| layout == "split");
+    Preferences {
+        arrangement: match is_split {
+            true => Arrangement::Split,
+            false => Arrangement::Unified,
+        },
+        ignores_spaces: is_on("hideWhitespace"),
+        wraps: is_on("wrapLines"),
+        is_inline: is_on("inlineDiff"),
+    }
+}
+
+fn write_preferences(storage: &dyn Storage, preferences: Preferences) {
+    let mut kept = kept_preferences(storage).unwrap_or_default();
+    let had_tree = kept.remove("viewMode").is_some_and(|mode| mode == "tree");
+    kept.entry("desktopTreeVisible").or_insert(had_tree.into());
+    kept.entry("commitsCollapsed").or_insert(true.into());
+    let layout = match preferences.arrangement {
+        Arrangement::Unified => "unified",
+        Arrangement::Split => "split",
+    };
+    kept.insert("layout".into(), layout.into());
+    kept.insert("wrapLines".into(), preferences.wraps.into());
+    kept.insert("hideWhitespace".into(), preferences.ignores_spaces.into());
+    kept.insert("inlineDiff".into(), preferences.is_inline.into());
+    storage.write(PREFERENCES, &json!(kept).to_string());
+}
+
+impl Render for ChangesPane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        gpui::div()
+            .size_full()
+            .text_color(cx.theme().colors.foreground)
+            .child(self.panel.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use paseo_ui::storage::Memory;
+
+    use super::*;
+
+    #[test]
+    fn preferences_are_kept_as_paseo_does() {
+        let storage = Memory::default();
+        assert_eq!(read_preferences(&storage), Preferences::default());
+        storage.write(WRAPS, "true");
+        assert!(read_preferences(&storage).wraps);
+        let own = Preferences {
+            arrangement: Arrangement::Split,
+            ignores_spaces: true,
+            wraps: false,
+            is_inline: true,
+        };
+        storage.write(
+            PREFERENCES,
+            r#"{"viewMode":"tree","commitsCollapsed":false}"#,
+        );
+        write_preferences(&storage, own);
+        assert_eq!(read_preferences(&storage), own);
+        let kept: Value = serde_json::from_str(&storage.read(PREFERENCES).unwrap()).unwrap();
+        let expected = json!({
+            "layout": "split", "desktopTreeVisible": true, "wrapLines": false,
+            "hideWhitespace": true, "inlineDiff": true, "commitsCollapsed": false,
+        });
+        assert_eq!(kept, expected);
+    }
+
+    #[test]
+    fn a_text_with_anything_wrong_in_it_does_not_count() {
+        let storage = Memory::default();
+        for text in [
+            r#"{"wrapLines":true,"other":1}"#,
+            r#"{"wrapLines":true,"layout":"none"}"#,
+            "[]",
+        ] {
+            storage.write(PREFERENCES, text);
+            assert!(!read_preferences(&storage).wraps, "{text}");
+        }
+    }
+}

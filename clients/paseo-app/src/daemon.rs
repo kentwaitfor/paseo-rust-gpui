@@ -1,5 +1,6 @@
 //! The daemon that the app connects to when it starts.
 
+mod folder;
 pub(crate) mod report;
 
 use std::cell::{OnceCell, RefCell};
@@ -17,11 +18,12 @@ use jiff::Zoned;
 use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::chat::Place;
-use paseo_client::checkouts::branches::lists_worktrees;
+use paseo_client::checkouts::branches::{self, lists_worktrees};
+use paseo_client::checkouts::lists_commits;
 use paseo_client::connection::State;
 use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{ArchiveWish, Choice, Notice, WishNews};
-use paseo_client::files::folders::Found;
+use paseo_client::files::folders::{Folders, Found};
 use paseo_client::files::open::{News as FileNews, Trouble};
 use paseo_client::files::{FileRead, Read, ReadFile};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
@@ -31,7 +33,6 @@ use paseo_client::references::{Found as Reference, readable};
 use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals;
 use paseo_client::upload::File;
-use paseo_command_center_contents::Can;
 use paseo_composer::profiles::roster::Change;
 use paseo_hosts::{
     Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
@@ -48,8 +49,8 @@ use paseo_protocol::{
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, OpenFile, Page,
-    Prompts, Screens, Setup, Switched, Told, Waited, Web, Withdrawn,
+    Answer, Available, Can, Checkout, Daemon, Delivery, Fetched, FromCheckout, FromTerminal, Hear,
+    History, OpenFile, Page, Prompts, Screens, Setup, Switched, Told, Tree, Waited, Web, Withdrawn,
 };
 use paseo_settings_view::{
     Host, HostChange, Known, Problem, Reach, SettingsScreen, SetupAgain, Speed, Updates, Way,
@@ -68,6 +69,7 @@ use crate::project_config::{Remote, projects};
 use crate::say;
 use crate::setup::Guide;
 use crate::workspaces::describe;
+use folder::{ShownCheckout, ShownTree};
 
 /// A page connects to the daemon that it came from.
 #[cfg(target_family = "wasm")]
@@ -664,6 +666,14 @@ impl Daemon for Shared {
             _hearing: hearing,
         })
     }
+
+    fn folders(&self, workspace: &str, hear: Hear<Folders>, cx: &mut App) -> Rc<dyn Tree> {
+        Rc::new(ShownTree::new(&self.client, workspace, hear, cx))
+    }
+
+    fn checkout(&self, folder: &str, hear: Hear<FromCheckout>, cx: &mut App) -> Rc<dyn Checkout> {
+        Rc::new(ShownCheckout::new(&self.client, folder, hear, cx))
+    }
 }
 
 struct OpenedFile {
@@ -819,8 +829,18 @@ fn told(
         has_labels: can("workspaceLabels"),
         profiles: Profile::all(profiles),
         url_host: Some(client.address().host().to_owned()),
-        archive: Can::of(can),
+        archive: paseo_command_center_contents::Can::of(can),
         directory: directory.shown(),
+        can: Can {
+            change_files: can("fsEntryOps"),
+            duplicate_files: can("fsEntryDuplicate"),
+            list_commits: server.is_some_and(|server| lists_commits(server)),
+            refresh: can("checkoutRefresh"),
+            discard: can("checkoutDiscardChanges"),
+            set_base: server.is_some_and(|server| branches::sets_base(server)),
+            set_auto_merge: can("checkoutForgeSetAutoMerge") || can("checkoutGithubSetAutoMerge"),
+            use_other_forges: can("forgeProviders"),
+        },
     }
 }
 

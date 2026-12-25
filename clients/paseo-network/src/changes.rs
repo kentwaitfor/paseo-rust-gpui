@@ -15,8 +15,14 @@ use crate::client::{Client, Order, Ticket};
 /// A view of what changed. The client keeps it up to date until this is dropped, over all
 /// connections to come.
 pub struct Changes {
-    ticket: Ticket,
     shown: watch::Receiver<Diff>,
+    wishes: ChangesWishes,
+}
+
+/// Tells a view what to show, also while somebody waits for its [`Changes`].
+#[derive(Clone)]
+pub struct ChangesWishes {
+    ticket: Ticket,
     orders: WeakUnboundedSender<Order>,
 }
 
@@ -26,9 +32,11 @@ impl Client {
         let ticket = Ticket::new_v4();
         let _ = self.orders.send(Order::WatchChanges(ticket, wish, shows));
         Changes {
-            ticket,
             shown,
-            orders: self.orders.downgrade(),
+            wishes: ChangesWishes {
+                ticket,
+                orders: self.orders.downgrade(),
+            },
         }
     }
 }
@@ -36,7 +44,11 @@ impl Client {
 impl Changes {
     /// Shows something else in this view.
     pub fn set(&self, wish: Wish) {
-        self.order(Order::SetChanges(self.ticket, wish));
+        self.wishes.set(wish);
+    }
+
+    pub fn wishes(&self) -> ChangesWishes {
+        self.wishes.clone()
     }
 
     pub fn shown(&self) -> Diff {
@@ -48,6 +60,13 @@ impl Changes {
         self.shown.changed().await.ok()?;
         Some(self.shown.borrow_and_update().clone())
     }
+}
+
+impl ChangesWishes {
+    /// Nothing happens once the view is gone.
+    pub fn set(&self, wish: Wish) {
+        self.order(Order::SetChanges(self.ticket, wish));
+    }
 
     fn order(&self, order: Order) {
         if let Some(orders) = self.orders.upgrade() {
@@ -58,7 +77,8 @@ impl Changes {
 
 impl Drop for Changes {
     fn drop(&mut self) {
-        self.order(Order::UnwatchChanges(self.ticket));
+        let wishes = &self.wishes;
+        wishes.order(Order::UnwatchChanges(wishes.ticket));
     }
 }
 

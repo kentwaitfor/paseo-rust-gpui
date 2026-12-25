@@ -79,6 +79,8 @@ mod changing;
 mod commands;
 #[path = "screens/content_width.rs"]
 mod content_width;
+#[path = "screens/explorer.rs"]
+mod explorer;
 #[path = "screens/files.rs"]
 mod files;
 #[path = "screens/find.rs"]
@@ -156,6 +158,7 @@ struct Asked {
     page: new_workspace::AskedByPage,
     background_work: background_work::Wishes,
     notes: Rc<RefCell<Vec<String>>>,
+    explorer: explorer::Folders,
     files: files::Files,
     folders: RefCell<Vec<Option<String>>>,
     lists: Heard<List>,
@@ -199,6 +202,7 @@ impl Default for Asked {
             page: Default::default(),
             background_work: Default::default(),
             notes: Rc::default(),
+            explorer: Default::default(),
             files: Default::default(),
             folders: RefCell::default(),
             lists: Heard::default(),
@@ -768,6 +772,26 @@ impl Daemon for Asked {
         }
         self.answer(true)
     }
+
+    fn folders(
+        &self,
+        workspace: &str,
+        hear: Hear<paseo_client::files::folders::Folders>,
+        _: &mut gpui::App,
+    ) -> Rc<dyn paseo_screens::Tree> {
+        self.explorer.folders(workspace, self.notes.clone(), hear)
+    }
+
+    fn checkout(
+        &self,
+        folder: &str,
+        hear: Hear<paseo_screens::FromCheckout>,
+        cx: &mut gpui::App,
+    ) -> Rc<dyn paseo_screens::Checkout> {
+        let refuses = self.refuses.borrow().clone();
+        self.explorer
+            .checkout(folder, self.notes.clone(), refuses, hear, cx)
+    }
 }
 
 type View = Box<dyn FnOnce(&mut gpui::Window, &mut gpui::Context<Shell>) -> Shell>;
@@ -862,6 +886,16 @@ impl App {
             switches_providers: true,
             keeps_profiles: true,
             directory: directory(agents),
+            can: paseo_screens::Can {
+                change_files: true,
+                duplicate_files: true,
+                list_commits: true,
+                refresh: true,
+                discard: true,
+                set_base: true,
+                set_auto_merge: true,
+                use_other_forges: true,
+            },
             ..Told::default()
         }
     }

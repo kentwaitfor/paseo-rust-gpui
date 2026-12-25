@@ -10,12 +10,15 @@ mod archiving;
 mod attach;
 mod attention;
 mod background_work;
+mod beside;
 mod boxes;
 mod center;
+mod changes;
 mod changing;
 mod closing;
 mod create;
 mod daemon;
+mod explorer;
 mod file;
 mod files;
 mod finding;
@@ -39,6 +42,7 @@ mod provider_subagent;
 mod reading;
 mod references;
 mod removing;
+mod repository;
 mod rewind;
 mod screens;
 mod scripts;
@@ -52,6 +56,7 @@ mod syncing;
 mod terminal;
 mod terminals;
 mod themes;
+mod tree;
 mod unsent;
 mod waiting;
 mod web;
@@ -63,8 +68,8 @@ pub use background_work::BackgroundWork;
 pub use center::{LatestAgents, LatestWorkspaces, SearchesArchive};
 pub use changing::ChangesWorkspaces;
 pub use daemon::{
-    Answer, Daemon, Delivery, FromTerminal, Hear, History, OpenFile, Switched, Told, Waited,
-    Withdrawn,
+    Answer, Can, Checkout, Daemon, Delivery, FromCheckout, FromTerminal, Hear, History, Look,
+    OpenFile, Switched, Told, Tree, Waited, Withdrawn,
 };
 pub use importing::{Imported, ImportsSessions};
 pub use labels::LabelsWorkspaces;
