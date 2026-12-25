@@ -6,5 +6,6 @@
 mod add_host;
 mod fields;
 pub mod names;
+mod refusal;
 
 pub use add_host::{AddHost, Connect};

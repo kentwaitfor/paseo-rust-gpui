@@ -1,5 +1,7 @@
 //! Worktrees that Paseo makes for workspaces.
 
+use std::sync::Arc;
+
 use paseo_core::agents::title_from;
 use paseo_core::git::Wanted;
 use paseo_core::workspaces::Wishes;
@@ -16,7 +18,7 @@ use paseo_protocol::{
 
 use super::unknown;
 use crate::agents::now;
-use crate::connections::{Daemon, describe};
+use crate::connections::{Daemon, describe, setup_requests};
 use crate::workspaces::Source;
 
 /// What the daemon cannot do yet.
@@ -46,7 +48,7 @@ fn known(branch: Option<String>) -> Wanted {
 }
 
 pub async fn create(
-    daemon: &Daemon,
+    daemon: &Arc<Daemon>,
     request: CreatePaseoWorktreeRequest,
 ) -> Result<CreatePaseoWorktreeResponse, &'static str> {
     if request.checkout_source.is_some() || request.github_pr_number.is_some() {
@@ -74,7 +76,10 @@ pub async fn create(
     };
     let created = daemon.workspaces.create_in_worktree(source, wishes).await;
     let (workspace, error, error_code) = match created {
-        Ok(entry) => (Some(describe::new_worktree(entry)), None, None),
+        Ok(entry) => {
+            setup_requests::begin(daemon, &entry.workspace);
+            (Some(describe::new_worktree(entry)), None, None)
+        }
         Err(error) => {
             tracing::warn!(%error, "a worktree was not made");
             let code = error.code().to_owned();
