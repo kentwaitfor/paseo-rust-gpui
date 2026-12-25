@@ -8,11 +8,12 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{Context, Entity, KeystrokeEvent, Pixels, Task, Window, div, px};
 use jiff::Timestamp;
+use paseo_attachments::{Item, split};
 use paseo_chat_view::Provider;
 use paseo_client::Failure;
 use paseo_client::chats::{Activity, OpenChat};
 use paseo_client::directory::{Agents, Choice, Tone};
-use paseo_client::prompts::When;
+use paseo_client::prompts::{Draft, When};
 use paseo_client::providers::Catalog;
 use paseo_client::synced::{AgentQueue, Shown};
 use paseo_composer::controls::Controls;
@@ -20,14 +21,14 @@ use paseo_composer::{
     Context as Held, Drafts, Names, SendBehavior, Situation, Switching, describe, in_chat, present,
     provider_label, sent,
 };
-use paseo_composer_view::{BESIDE_BOX, BoxEvent, FOCUS_KEY, Feed, MessageBox};
+use paseo_composer_view::{BESIDE_BOX, BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox};
 use paseo_protocol::{ActiveTurnBehavior, ProviderSnapshotEntry, QueuedProviderSwitch};
 use paseo_ui::layout::Viewport;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::{Storage, storage};
 
-use crate::daemon::{Answer, Delivery, Switched, Withdrawn};
+use crate::daemon::{Answer, Delivery, Switched, Waited, Withdrawn};
 use crate::screens::Screens;
 
 /// The box is as wide as the chat above it.
@@ -250,11 +251,16 @@ impl Screens {
             own.clone()
         } else {
             let host = self.told.host.as_deref().unwrap_or_default();
-            let text = self.boxes.drafts.text(host, agent);
-            let own = cx.new(|cx| MessageBox::new(feed, text, window, cx));
+            let draft = self.boxes.drafts.of(host, agent);
+            let album = self.album.clone();
+            let own = cx.new(|cx| MessageBox::new(agent, feed, draft, album, window, cx));
             let id = agent.to_owned();
             cx.subscribe_in(&own, window, move |screens, _, event, window, cx| {
                 screens.hear_box(&id, event, window, cx);
+            })
+            .detach();
+            cx.subscribe_in(&own, window, |screens, _, Enlarge(picture), window, cx| {
+                screens.enlarge(picture.clone(), window, cx);
             })
             .detach();
             self.boxes.all.insert(agent.to_owned(), own.clone());
@@ -310,11 +316,28 @@ impl Screens {
     ) {
         match event {
             BoxEvent::Changed => self.keep_draft(agent, cx),
-            BoxEvent::Send { text, when } => {
+            BoxEvent::Attach(wanted) => {
+                if let Some(own) = self.boxes.all.get(agent).cloned() {
+                    Self::choose_attachments(own, *wanted, window, cx);
+                }
+            }
+            BoxEvent::AttachPictures(paths) => {
+                if let Some(own) = self.boxes.all.get(agent).cloned() {
+                    Self::attach_pictures(own, paths.clone(), window, cx);
+                }
+            }
+            BoxEvent::Send { text, items, when } => {
                 if *when != When::Later {
                     self.go_to_end(agent, cx);
                 }
-                self.send(agent, text.clone(), *when, window, cx);
+                let (pictures, attachments) = split(items.clone());
+                let draft = Draft {
+                    text: text.clone(),
+                    pictures,
+                    attachments,
+                    switch: None,
+                };
+                self.send(agent, draft, *when, window, cx);
             }
             BoxEvent::Stop => {
                 let answer = self.daemon.stop(agent);
@@ -365,11 +388,12 @@ impl Screens {
                     window,
                     cx,
                     |own, result, after, window, cx| {
-                        let Some((text, switch)) = taken_back(own, result, cx) else {
+                        let Some(back) = taken_back(own, result, cx) else {
                             return;
                         };
-                        after.switch = switch;
-                        own.replace(&text, window, cx);
+                        after.switch = back.switch;
+                        let items = back.attachments.into_iter().map(Item::Returned);
+                        own.put_back(&back.text, items.collect(), window, cx);
                         own.focus(window, cx);
                     },
                 );
@@ -441,7 +465,7 @@ impl Screens {
     fn send(
         &mut self,
         agent: &str,
-        text: String,
+        mut draft: Draft,
         when: When,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -457,8 +481,8 @@ impl Screens {
                 .leaves();
             self.refresh_box(agent, window, cx);
         }
-        let switch = staged.as_ref().map(|staged| staged.switch.clone());
-        let answer = self.daemon.send(agent, text, switch, when);
+        draft.switch = staged.as_ref().map(|staged| staged.switch.clone());
+        let answer = self.daemon.send(agent, draft, when);
         let agent = agent.to_owned();
         cx.spawn_in(window, async move |screens, cx| {
             let Delivery { result, switched } = answer.await;
@@ -539,8 +563,10 @@ impl Screens {
             return;
         };
         let now = Timestamp::now().as_duration().unsigned_abs();
-        let text = own.read(cx).text(cx);
-        self.boxes.drafts.edit(host, agent, text, now);
+        let own = own.read(cx);
+        self.boxes
+            .drafts
+            .edit(host, agent, own.text(cx), own.items(), now);
         self.boxes._save = Some(cx.spawn(async move |screens, cx| {
             cx.background_executor().timer(REST).await;
             let _ = screens.update(cx, |screens, cx| {
@@ -575,9 +601,9 @@ fn taken_back(
     own: &mut MessageBox,
     result: Result<Withdrawn, Failure>,
     cx: &mut Context<MessageBox>,
-) -> Option<(String, Option<QueuedProviderSwitch>)> {
+) -> Option<Box<Waited>> {
     match result {
-        Ok(Withdrawn::Message { text, switch }) => return Some((text, switch)),
+        Ok(Withdrawn::Message(waited)) => return Some(waited),
         Ok(Withdrawn::Busy) => {}
         Ok(Withdrawn::TooLate) => own.fail("Message is already sending".into(), cx),
         Err(why) => own.fail(describe(&why), cx),

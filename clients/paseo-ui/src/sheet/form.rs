@@ -26,8 +26,6 @@ actions!(sheet, [CloseSheet]);
 
 const CONTEXT: &str = "Sheet";
 const FADE: Duration = Duration::from_millis(160);
-/// The most of a wide window that a dialog takes.
-const WIDTH: Pixels = px(520.);
 const HEIGHT: f32 = 0.85;
 const HEIGHT_WITH_PAGES: f32 = 0.8;
 
@@ -39,6 +37,8 @@ pub(crate) fn init(cx: &mut App) {
 pub trait Filling: EventEmitter<Done> + Sized + 'static {
     /// How much of a phone the sheet covers at first, and at most.
     const COVERS: [f32; 2] = [0.65, 0.9];
+    /// The most of a wide window that the dialog takes.
+    const WIDTH: Pixels = px(520.);
     /// Whether it has pages. They take turns in the sheet and scroll by themselves, with the room
     /// around them that they want. The dialog is always as high as it can be then.
     const HAS_PAGES: bool = false;
@@ -349,7 +349,7 @@ impl<F: Filling> Form<F> {
         let card = div()
             .named(self.card())
             .w_full()
-            .max_w(WIDTH)
+            .max_w(F::WIDTH)
             .map(|card| match F::HAS_PAGES {
                 true => card.h(relative(HEIGHT_WITH_PAGES)),
                 false => card.max_h(relative(HEIGHT)),

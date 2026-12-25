@@ -4,6 +4,7 @@
 //! user wants. It does not know the connection to the daemon.
 
 mod approval;
+mod attached;
 mod badge;
 mod copy;
 mod details;

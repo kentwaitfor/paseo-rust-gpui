@@ -21,6 +21,8 @@ paseo-settings = { path = "../paseo-settings" }
 paseo-settings-view = { path = "../paseo-settings-view" }
 paseo-terminal = { path = "../paseo-terminal" }
 paseo-ui = { path = "../paseo-ui" }
+paseo-workspaces = { path = "../paseo-workspaces" }
+serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
