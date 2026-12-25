@@ -15,7 +15,7 @@ pub mod find_bar;
 pub mod floating;
 pub mod font;
 pub mod form;
-mod grab;
+pub mod grab;
 pub mod icon;
 pub mod layout;
 pub mod loader;
