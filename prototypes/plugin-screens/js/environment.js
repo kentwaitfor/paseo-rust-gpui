@@ -56,3 +56,29 @@ export function fireTimer(id) {
 globalThis.queueMicrotask ??= (callback) => void Promise.resolve().then(callback);
 globalThis.global = globalThis;
 globalThis.self = globalThis;
+
+/** As much of an AbortController as plugins and queries need. */
+class AbortSignal {
+  aborted = false;
+  reason = undefined;
+  onabort = null;
+  #listeners = new Set();
+  addEventListener = (type, listener) => void (type === "abort" && this.#listeners.add(listener));
+  removeEventListener = (_type, listener) => void this.#listeners.delete(listener);
+  throwIfAborted() {
+    if (this.aborted) throw this.reason;
+  }
+  _abort(reason) {
+    if (this.aborted) return;
+    this.aborted = true;
+    this.reason = reason ?? Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
+    const event = { type: "abort", target: this };
+    this.onabort?.(event);
+    for (const listener of [...this.#listeners]) (listener.handleEvent ?? listener).call(listener, event);
+  }
+}
+globalThis.AbortSignal ??= AbortSignal;
+globalThis.AbortController ??= class AbortController {
+  signal = new AbortSignal();
+  abort = (reason) => this.signal._abort(reason);
+};

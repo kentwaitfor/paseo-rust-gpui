@@ -15,6 +15,8 @@ pub struct NodeStyle {
     pub words: WordStyle,
     /// Of single borders. GPUI has one color for all four.
     pub border_colors: gpui::EdgesRefinement<Hsla>,
+    /// A field shows no ring around it when it has the focus.
+    pub has_no_ring: bool,
 }
 
 /// How letters are changed before they are drawn.
@@ -153,6 +155,7 @@ fn set(name: &str, value: &Value, to: &mut NodeStyle) -> Option<()> {
         layout,
         words,
         border_colors,
+        has_no_ring,
     } = to;
     let word = || value.as_str();
     match name {
@@ -267,6 +270,8 @@ fn set(name: &str, value: &Value, to: &mut NodeStyle) -> Option<()> {
         }
         // Nothing here can be selected by accident.
         "userSelect" => {}
+        "outlineWidth" => *has_no_ring = number(value)? == 0.,
+        "outlineStyle" => *has_no_ring = word()? == "none",
         "fontWeight" => {
             words.weight = Some(FontWeight(match value.as_str() {
                 Some("normal") => 400.,

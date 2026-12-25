@@ -1,0 +1,108 @@
+{
+ "skills.list": {
+  "provider": "mock",
+  "scanned": false,
+  "cwd": "/repo",
+  "skills": [
+   {
+    "id": "project:release-notes",
+    "name": "release-notes",
+    "description": "Writes the notes of a release from the pull requests since the last one.",
+    "source": {
+     "kind": "project",
+     "label": "Project",
+     "dir": "/repo/.skills"
+    },
+    "path": "/repo/.skills/release-notes/SKILL.md",
+    "userInvocable": true,
+    "status": "discovered"
+   },
+   {
+    "id": "project:review",
+    "name": "review",
+    "description": "Goes through a change and looks for mistakes, for tests that are missing and for names that say something else than what the code does. Then it writes one comment for each of them and a summary of all of them at the end.",
+    "source": {
+     "kind": "project",
+     "label": "Project",
+     "dir": "/repo/.skills"
+    },
+    "path": "/repo/.skills/review/SKILL.md",
+    "userInvocable": true,
+    "status": "discovered"
+   },
+   {
+    "id": "repo:house-style",
+    "name": "house-style",
+    "description": "How texts are written here.",
+    "source": {
+     "kind": "repo",
+     "label": "Repository",
+     "dir": "/repo/.skills"
+    },
+    "path": "/repo/.skills/house-style/SKILL.md",
+    "userInvocable": false,
+    "status": "discovered"
+   },
+   {
+    "id": "personal:commit",
+    "name": "commit",
+    "description": "Commits what is staged with a short message.",
+    "source": {
+     "kind": "personal",
+     "label": "Personal",
+     "dir": "/repo/.skills"
+    },
+    "path": "/repo/.skills/commit/SKILL.md",
+    "userInvocable": true,
+    "status": "discovered"
+   },
+   {
+    "id": "plugin:plot",
+    "name": "plot",
+    "description": "Draws a chart from a table.",
+    "source": {
+     "kind": "plugin",
+     "label": "tools (plugin)",
+     "dir": "/repo/.skills"
+    },
+    "path": "/repo/.skills/plot/SKILL.md",
+    "userInvocable": true,
+    "status": "discovered"
+   }
+  ],
+  "reported": {
+   "available": true,
+   "error": null,
+   "skills": [
+    {
+     "name": "debug",
+     "description": "Looks for the reason of a fault, step by step.",
+     "argumentHint": "[what is wrong]"
+    },
+    {
+     "name": "loop",
+     "description": "Runs a prompt again and again.",
+     "argumentHint": "[interval] <prompt>"
+    }
+   ],
+   "commands": [
+    {
+     "name": "compact",
+     "description": "Makes the conversation shorter.",
+     "argumentHint": ""
+    },
+    {
+     "name": "model",
+     "description": "Changes the model.",
+     "argumentHint": "<model>"
+    }
+   ]
+  }
+ },
+ "skills.read": {
+  "name": "review",
+  "description": "Goes through a change and looks for mistakes, for tests that are missing and for names that say something else than what the code does. Then it writes one comment for each of them and a summary of all of them at the end.",
+  "path": "/repo/.skills/review/SKILL.md",
+  "body": "# Review\n\nRead the whole change first.\n\n1. Look for mistakes.\n2. Look for tests that are missing.\n3. Look at the names.\n\n```sh\ngit diff main...HEAD --stat\n```\n\nThen write one comment for each finding, with the file and the line, and say what should be done about it instead of only what is wrong.\n"
+ }
+}

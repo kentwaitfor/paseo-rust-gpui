@@ -10,7 +10,7 @@ import {
   PaseoApiProvider, PluginClientStateProvider, PluginComposerProvider, PluginComposersProvider, PluginRpcProvider,
 } from "@getpaseo/plugin/client/host";
 import { unsupported } from "./environment.js";
-import { components, Surroundings } from "./paseo.js";
+import { ComposerPill, components, Surroundings } from "./paseo.js";
 import { h, reactNative, withGaps } from "./react-native.js";
 import { act, createRoot } from "./renderer.js";
 
@@ -233,7 +233,8 @@ export function mount(surface, kind, id) {
   const root = createRoot(surface, (error, stack) => console.error(error, stack ?? ""));
   const show = () => {
     const items = (added[kind] ?? []).filter((item) => !id || item.id === id);
-    root.render(items.map((item) => surround(item.id, item.title, h(item.Component ?? (() => null), props()))));
+    root.render(items.map((item) => surround(item.id, item.title,
+      kind === "addComposerPill" ? h(ComposerPill, { item, content: { ...props(), context: "agent" } }) : h(item.Component ?? (() => null), props()))));
   };
   roots.set(surface, show);
   show();

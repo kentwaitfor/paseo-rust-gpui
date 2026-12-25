@@ -32,7 +32,7 @@ impl Place {
             Some((kind, id)) => Self::Screen {
                 kind: kind.into(),
                 id: id.into(),
-                top: 36.,
+                top: if kind == "addWorkspacePanel" { 72. } else { 36. },
             },
             None if name == "chat" => Self::Chat,
             None => Self::Composer,
@@ -46,6 +46,11 @@ pub struct Desk {
     place: Place,
     sidebar: Entity<Surface>,
     main: Entity<Surface>,
+    /// What stands above the composer.
+    pills: Entity<Surface>,
+    /// Over the rest, once the plugin has opened it.
+    panel: Entity<Surface>,
+    has_panel: bool,
     /// The agent's composer can be used.
     pub is_focused: bool,
     pub prompt: String,
@@ -64,6 +69,8 @@ struct Toast {
     _end: Task<()>,
 }
 
+/// How high the title and the tabs of a workspace are.
+const TABS: gpui::Pixels = px(72.);
 /// How long Paseo shows one.
 const TOAST: Duration = Duration::from_millis(2200);
 
@@ -96,7 +103,10 @@ impl Desk {
                 mount("sidebar", "addSidebarHeaderItem", None);
                 mount("main", kind, Some(id.clone()));
             }
-            Place::Composer => mount("main", "addComposerItem", None),
+            Place::Composer => {
+                mount("main", "addComposerItem", None);
+                mount("pills", "addComposerPill", None);
+            }
             Place::Chat => {}
         }
         let lie: fn(gpui::Div) -> gpui::Div = match place {
@@ -105,6 +115,12 @@ impl Desk {
         };
         Self {
             sidebar: cx.new(|cx| Surface::new(plugin.clone(), "sidebar", |div| div.flex_col(), cx)),
+            pills: cx.new(|cx| Surface::new(plugin.clone(), "pills", |div| div.gap_2(), cx)),
+            panel: cx.new(|cx| {
+                let whole = |div: gpui::Div| div.flex_col().size_full();
+                Surface::new(plugin.clone(), "panel", whole, cx)
+            }),
+            has_panel: false,
             main: cx.new(|cx| Surface::new(plugin.clone(), "main", lie, cx)),
             chat: cx.new(|cx| Chat::new(Some(plugin.clone()), cx)),
             plugin,
@@ -232,6 +248,15 @@ impl Host for Desk {
             "openScreen" => {
                 self.screen = input["screenId"].as_str().map(Into::into);
             }
+            "openPanel" => {
+                self.plugin.read(cx).ask(Ask::Mount {
+                    surface: "panel".into(),
+                    kind: "addWorkspacePanel".into(),
+                    id: input["id"].as_str().map(Into::into),
+                });
+                self.has_panel = true;
+            }
+            "openAgent" => self.has_panel = false,
             "composer.setPrompt" => self.prompt = text.into(),
             "composer.insertText" => self.prompt.push_str(text),
             "composer.focus" => return Ok(Value::Null),
@@ -266,12 +291,18 @@ impl Render for Desk {
             .border_r_1()
             .border_color(colors.border)
             .child(self.sidebar.clone());
-        let main = div().relative().flex_1().h_full().flex().flex_col();
+        let main = div().relative().flex_1().min_w_0().h_full().flex().flex_col();
         let main = match &self.place {
+            _ if self.has_panel => main
+                .child(div().h(TABS).flex_none())
+                .child(div().flex_1().min_h_0().child(self.panel.clone())),
             Place::Screen { top, .. } => main
                 .child(div().h(px(*top)).flex_none())
                 .child(div().flex_1().min_h_0().child(self.main.clone())),
-            Place::Composer => main.child(div().flex_1()).child(self.composer(cx)),
+            Place::Composer => main
+                .child(div().flex_1())
+                .child(div().mx_4().mb(px(10.)).flex().child(self.pills.clone()))
+                .child(self.composer(cx)),
             Place::Chat => main.pt(px(88.)).child(self.chat.clone()),
         };
         div()

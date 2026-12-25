@@ -133,6 +133,7 @@ fn find(plugin: &Plugin, name: &str) -> Option<Bounds<Pixels>> {
         Kind::View(props) | Kind::Input(props, _) if props.label.is_some() => {
             props.label.as_deref() == Some(name)
         }
+        Kind::Input(_, input) => input.placeholder == name,
         Kind::View(props) if props.pressable => plugin.tree.words(id) == name,
         Kind::Text(_) => plugin.tree.words(id) == name,
         _ => false,

@@ -53,7 +53,10 @@ pub fn family() -> SharedString {
 pub fn font(style: &WordStyle) -> Font {
     let system = family();
     Font {
-        family: style.family.clone().unwrap_or_else(|| system.clone()),
+        family: match &style.family {
+            Some(family) if std::env::var_os("FONT").is_none() => family.clone(),
+            _ => system.clone(),
+        },
         weight: style.weight.unwrap_or(FontWeight::NORMAL),
         style: style.style.unwrap_or_default(),
         ..gpui::font(system)

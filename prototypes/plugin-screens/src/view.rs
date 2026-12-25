@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, App, Bounds, Context, ElementId, Entity,
-    HitboxBehavior, MouseButton, Pixels, Refineable, SharedString, Transformation, Window,
+    Focusable, HitboxBehavior, MouseButton, Pixels, Refineable, SharedString, Transformation, Window,
     anchored, canvas, deferred, div, percentage, point, px, rgb, svg,
 };
 use paseo_ui::theme::{ActiveTheme, radius};
@@ -99,7 +99,11 @@ impl Painter<'_> {
             }
             (Kind::Input(props, input), Some(Kept::Field(kept))) => {
                 let is_empty = kept.field.read(self.cx).text().is_empty();
-                self.input(id, props, input, kept.field.clone().into_any_element(), is_empty)
+                let has_ring = !props.style.has_no_ring
+                    && kept.field.focus_handle(self.cx).is_focused(self.window);
+                let ring = has_ring.then(|| self.ring(props));
+                let field = kept.field.clone().into_any_element();
+                self.input(id, props, input, field, is_empty, ring)
             }
             (Kind::Overlay, Some(Kept::Overlay(focus))) => self.overlay(id, focus, node),
             (Kind::Floating(distance), _) => self.floating(id, *distance, node),
@@ -283,6 +287,7 @@ impl Painter<'_> {
         input: &Input,
         field: AnyElement,
         is_empty: bool,
+        ring: Option<gpui::Div>,
     ) -> AnyElement {
         let style = &props.style.words;
         let line = words::line_height(style, self.window);
@@ -309,8 +314,27 @@ impl Painter<'_> {
             .text_size(size)
             .line_height(line)
             .text_color(style.color.unwrap_or_else(gpui::black))
-            .child(inside);
+            .child(inside)
+            .children(ring);
         self.dress(id, props, element).into_any_element()
+    }
+
+    /// What a browser draws around the field that has the focus.
+    fn ring(&self, props: &Props) -> gpui::Div {
+        const GAP: Pixels = px(2.);
+        const WIDTH: Pixels = px(2.);
+        let layout = &props.style.layout;
+        let rem = self.window.rem_size();
+        let border = layout.border_widths.top;
+        let border = border.map_or(px(0.), |width| width.to_pixels(rem));
+        let corner = layout.corner_radii.top_left;
+        let corner = corner.map_or(px(0.), |corner| corner.to_pixels(rem));
+        div()
+            .absolute()
+            .inset(-(border + GAP + WIDTH))
+            .rounded(corner + GAP + WIDTH)
+            .border(WIDTH)
+            .border_color(self.cx.theme().colors.accent)
     }
 
     /// Something over the whole window. It keeps the mouse and the keyboard from what is below.

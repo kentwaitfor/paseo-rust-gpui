@@ -141,7 +141,7 @@ function Menu({ options, value, pick, close }) {
         h(Icon, { name: "Search", size: 16 }),
         h(TextInput, {
           autoFocus: true, placeholder: "Search...", placeholderTextColor: colors.foregroundMuted, value: search, onKeyPress: key, keys: ["up", "down", "enter", "escape"],
-          onChangeText: (text) => (setSearch(text), setMoved(0)), style: { flex: 1, height: 40, paddingVertical: 12, color: colors.foreground },
+          onChangeText: (text) => (setSearch(text), setMoved(0)), style: { outlineWidth: 0, flex: 1, height: 40, paddingVertical: 12, color: colors.foreground },
         })),
       h(ScrollView, { style: { flexGrow: 0 }, contentContainerStyle: { paddingVertical: 4 } },
         found.length === 0 && h(Text, { style: { paddingHorizontal: 12, paddingVertical: 8, color: colors.foregroundMuted } }, "No options match your search."),
@@ -154,6 +154,32 @@ function Menu({ options, value, pick, close }) {
               h(Text, { style: { color: colors.foreground } }, option.label),
               option.description && h(Text, { style: { fontSize: 12, color: colors.foregroundMuted, flexShrink: 1 }, numberOfLines: 1 }, option.description)),
             option.value === value && h(Icon, { name: "Check", size: 16 }))))));
+}
+
+/** A button above the composer. The plugin only describes it, and Paseo draws it. */
+export function ComposerPill({ item: { button }, content }) {
+  const { colors } = useSurroundings();
+  const [pending, run] = usePending();
+  const [open, setOpen] = useState(false);
+  const { kind, onPress, Content } = button.behavior;
+  if (kind === "menu") throw new Error("The prototype draws no menus of pills");
+  const close = () => setOpen(false);
+  const raised = kind === "popover" ? () => setOpen(!open) : () => run(onPress);
+  return h(View, null,
+    h(Pressable, {
+      accessibilityRole: "button", accessibilityLabel: button.title, tooltip: open ? undefined : button.title, disabled: button.disabled || pending, onPress: raised,
+      style: ({ hovered }) => ({
+        flexDirection: "row", alignItems: "center", gap: 8, minHeight: 32, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 16, borderWidth: 1,
+        borderColor: colors.borderAccent, backgroundColor: hovered || open ? colors.surface2 : colors.surface1, opacity: button.disabled ? 0.5 : 1,
+      }),
+    },
+      h(View, { style: { width: 16, height: 16, alignItems: "center", justifyContent: "center" } }, draw(button.icon, { ...content, size: 14, color: colors.foregroundMuted })),
+      h(Text, { style: { fontSize: 12, color: colors.foregroundMuted }, numberOfLines: 1 }, button.label),
+      kind === "popover" && h(Icon, { name: "ChevronUp", size: 14 })),
+    open && h("Floating", { onDismiss: close, distance: 12 },
+      h(View, {
+        style: { backgroundColor: colors.surface1, borderRadius: 8, borderWidth: 1, borderColor: colors.borderAccent, minWidth: 280, maxWidth: 420, maxHeight: 440, overflow: "hidden" }, shadow: true,
+      }, h(ScrollView, { style: { flexGrow: 0 } }, h(Content, { ...content, close })))));
 }
 
 function SidebarRow({ icon, label, onPress, active, trailing }) {
