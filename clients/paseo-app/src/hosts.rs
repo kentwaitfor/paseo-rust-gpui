@@ -1,11 +1,10 @@
-//! The daemons that the app knows, kept as Paseo keeps them.
+//! The daemons that the app knows, kept as Paseo keeps them. All windows share one list.
 
 use std::rc::Rc;
 
+use gpui::Context;
 use jiff::Timestamp;
-use paseo_hosts::{
-    Direct, Host, Password, REGISTRY, Reached, Registry, ServerId, UNREADABLE_REGISTRY,
-};
+use paseo_hosts::{Direct, Host, Password, REGISTRY, Registry, ServerId, UNREADABLE_REGISTRY};
 use paseo_ui::storage::Storage;
 
 use crate::say;
@@ -72,16 +71,26 @@ impl Hosts {
         self.registry.secrets()
     }
 
-    pub(crate) fn keep(&mut self, reached: Reached) {
-        self.change(|registry, now| registry.keep(reached, now));
+    /// Every window hears of it.
+    pub(crate) fn change(
+        &mut self,
+        change: impl FnOnce(&mut Registry, &str),
+        cx: &mut Context<Self>,
+    ) {
+        if self.edit(change) {
+            cx.notify();
+        }
     }
 
-    pub(crate) fn change(&mut self, change: impl FnOnce(&mut Registry, &str)) {
+    /// Whether there is something new.
+    fn edit(&mut self, change: impl FnOnce(&mut Registry, &str)) -> bool {
         let before = self.registry.clone();
         change(&mut self.registry, &now());
-        if self.registry != before {
+        let is_new = self.registry != before;
+        if is_new {
             self.storage.write(REGISTRY, &self.registry.to_text());
         }
+        is_new
     }
 }
 
@@ -94,7 +103,7 @@ pub(crate) fn now() -> String {
 
 #[cfg(test)]
 mod tests {
-    use paseo_hosts::Endpoint;
+    use paseo_hosts::{Endpoint, Reached};
     use paseo_ui::storage::Memory;
 
     use super::*;
@@ -120,8 +129,8 @@ mod tests {
         let storage: Rc<dyn Storage> = Rc::new(Memory::default());
         let mut hosts = Hosts::open(storage.clone());
         assert_eq!(hosts.places(Some(at("box:1")), None), [(at("box:1"), None)]);
-        hosts.keep(reached("one", "box:1", Some("made up")));
-        hosts.keep(reached("two", "127.0.0.1:2", None));
+        hosts.edit(|hosts, now| hosts.keep(reached("one", "box:1", Some("made up")), now));
+        hosts.edit(|hosts, now| hosts.keep(reached("two", "127.0.0.1:2", None), now));
 
         let hosts = Hosts::open(storage);
         let one = (at("box:1"), Password::new("made up"));
@@ -145,7 +154,7 @@ mod tests {
         let storage: Rc<dyn Storage> = Rc::new(Memory::default());
         storage.write(REGISTRY, "{");
         let mut hosts = Hosts::open(storage.clone());
-        hosts.keep(reached("one", "box:1", None));
+        hosts.edit(|hosts, now| hosts.keep(reached("one", "box:1", None), now));
         assert_eq!(storage.read(UNREADABLE_REGISTRY).as_deref(), Some("{"));
         let kept = storage.read(REGISTRY).unwrap();
         assert!(Registry::read(&kept, &now()).is_ok());
