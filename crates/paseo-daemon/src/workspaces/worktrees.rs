@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 
-use paseo_core::git::Wanted;
+use paseo_core::git::{Note, Wanted};
 use paseo_core::workspaces::{Managed, NewWorktree, Wishes, Workspace, WorkspaceKind};
 use serde_json::Value;
 use tokio::sync::{Mutex, OwnedMutexGuard};
@@ -37,8 +37,8 @@ pub struct Own {
     pub repository: String,
 }
 
-/// The worktree of a workspace, if the daemon wrote down that it made it. Where a folder is says nothing about
-/// who made it.
+/// The worktree of a workspace, if it goes with it. As in Paseo, one that somebody made by hand goes too if it is
+/// where Paseo keeps its worktrees, or if it has Paseo's note (issue 316).
 pub fn own(workspace: &Workspace) -> Option<Own> {
     let (Some(root), Some(repository)) = (&workspace.worktree_root, &workspace.main_repo_root)
     else {
@@ -63,6 +63,17 @@ pub enum NotChanged {
     Unreadable(String),
     #[error(transparent)]
     Base(#[from] NotMade),
+    #[error(transparent)]
+    Save(#[from] io::Error),
+}
+
+/// Why the user could not allow the code of a workspace to run.
+#[derive(Debug, thiserror::Error)]
+pub enum NotTrusted {
+    #[error("Workspace not found: {0}")]
+    NoWorkspace(String),
+    #[error(transparent)]
+    Note(#[from] git::UnreadNote),
     #[error(transparent)]
     Save(#[from] io::Error),
 }
@@ -106,7 +117,9 @@ impl Directory {
             })
             .collect();
         around.sort_by_key(|root| std::cmp::Reverse(root.len()));
-        let noted = around.into_iter().find(|root| git::noted(root).is_some());
+        let noted = around
+            .into_iter()
+            .find(|root| git::noted(root).is_ok_and(|noted| noted.is_some()));
         let root = noted.or(place)?;
         let repository = match git::main_checkout(&root).await {
             Some(repository) => repository,
@@ -290,6 +303,38 @@ impl Directory {
         Ok(base)
     }
 
+    /// The user allows the code in the folder of a workspace to run. Returns the workspace, or `None` if
+    /// that was so before.
+    pub async fn trust(&self, id: &str, at: &str) -> Result<Option<Workspace>, NotTrusted> {
+        let mut known = self.known.lock().await;
+        let mut next = known.clone();
+        let there = |one: &Workspace| one.worktree_root.as_ref().unwrap_or(&one.cwd).clone();
+        let mut workspaces = next.workspaces.iter();
+        let found = workspaces.find(|one| one.workspace_id == id && one.archived_at.is_none());
+        let found = found.ok_or_else(|| NotTrusted::NoWorkspace(id.into()))?;
+        let root = there(found);
+        // If this goes wrong, the user can try it again.
+        let mut is_new = git::change_note(&root, Note::trusted)?;
+        let real = real_path(&root);
+        let mut changed = vec![];
+        for workspace in &mut next.workspaces {
+            let is_there = workspace.workspace_id == id || real_path(&there(workspace)) == real;
+            if is_there && workspace.trust() {
+                workspace.updated_at = at.to_owned();
+                is_new = true;
+                changed.push(workspace.workspace_id.clone());
+            }
+        }
+        self.save(&mut known, next)?;
+        let mut workspaces = known.workspaces.iter();
+        let found = workspaces.find(|one| one.workspace_id == id).cloned();
+        drop(known);
+        for id in changed {
+            self.publish(Update::Workspace(id));
+        }
+        Ok(found.filter(|_| is_new))
+    }
+
     async fn move_in(&self, source: &str, made: &Made, wishes: Wishes) -> Result<Entry, OpenError> {
         let is_managed = self.managed(source, &real_path(source)) != Managed::Outside;
         self.change_at(made.repository.clone(), |known, repository, around| {
@@ -301,6 +346,7 @@ impl Directory {
                 cwd: &made.cwd,
                 branch: &made.branch,
                 base: &made.base,
+                untrusted: made.untrusted.clone(),
             };
             Ok(known.create_in_worktree(&new, around, wishes)?)
         })

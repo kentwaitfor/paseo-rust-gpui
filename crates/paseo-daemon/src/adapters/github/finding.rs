@@ -2,12 +2,11 @@
 
 use futures_util::future::try_join_all;
 use paseo_core::pull_requests::{Candidate, Facts, GitHubFacts, PullRequest, Search, pick};
-use paseo_core::remotes::Repository;
+use paseo_core::remotes::{ProjectPath, Repository};
 use url::form_urlencoded;
 
-use super::command::read;
 use super::reading::{FactsAnswer, Found, Listed, RepositoryView};
-use super::{Failure, GitHub, Place};
+use super::{Failure, GitHub, Place, now};
 
 const FIELDS: &str = "number,url,title,state,isDraft,baseRefName,headRefName,headRefOid,updatedAt,mergedAt,reviewDecision,mergeable,headRepositoryOwner";
 const CHECKS: &str = "statusCheckRollup";
@@ -122,7 +121,9 @@ impl GitHub {
             .append_pair("head", &format!("{owner}:{}", search.branch))
             .finish();
         let path = format!("repos/{parent}/pulls?{query}");
-        let listed: Vec<Listed> = read(&self.run(place, &["api", &path]).await?, "[]")?;
+        let listed: Vec<Listed> = self
+            .program
+            .read(&self.run(place, &["api", &path]).await?, "[]")?;
         // The one that is checked out can be an old attempt.
         let (mut first, others): (Vec<_>, Vec<_>) = listed
             .into_iter()
@@ -149,7 +150,10 @@ impl GitHub {
         let Some(printed) = self.with_checks(place, args).await? else {
             return Ok(None);
         };
-        Ok(read::<Found>(&printed, "{}")?.candidate(branch, now()))
+        Ok(self
+            .program
+            .read::<Found>(&printed, "{}")?
+            .candidate(branch, now()))
     }
 
     async fn list(&self, place: &Place, branch: &str) -> Result<Vec<Candidate>, Failure> {
@@ -159,7 +163,7 @@ impl GitHub {
         let Some(printed) = self.with_checks(place, &args).await? else {
             return Ok(vec![]);
         };
-        let found: Vec<Found> = read(&printed, "[]")?;
+        let found: Vec<Found> = self.program.read(&printed, "[]")?;
         let candidates = found.into_iter();
         Ok(candidates
             .filter_map(|one| one.candidate(branch, now()))
@@ -191,7 +195,7 @@ impl GitHub {
         args.extend(name.as_deref());
         args.extend(["--json", "owner,name,parent,defaultBranchRef"]);
         let view = self.run(place, &args).await;
-        match view.and_then(|printed| read(&printed, "{}")) {
+        match view.and_then(|printed| self.program.read(&printed, "{}")) {
             Ok(view) => Ok(Some(view)),
             Err(failure) if failure.is_about_the_question() => Ok(None),
             Err(failure) => Err(failure),
@@ -211,7 +215,7 @@ impl GitHub {
             "--json",
             "owner,name,parent,defaultBranchRef",
         ];
-        read(&self.run(place, &args).await?, "{}")
+        self.program.read(&self.run(place, &args).await?, "{}")
     }
 
     /// The main branch at `origin`. `view` is the repository that `gh` chose, if it was read before.
@@ -235,7 +239,7 @@ impl GitHub {
     /// The repository at `origin`. On a company's own GitHub, `None` if the user chose another one for `gh`, because it
     /// may have nothing to do with this one.
     pub async fn origin(&self, place: &Place) -> Option<Repository> {
-        let origin = place.origin.clone()?;
+        let origin = place.repository()?;
         if place.host.is_none() {
             return Some(origin);
         }
@@ -251,18 +255,18 @@ impl GitHub {
     async fn facts(
         &self,
         place: &Place,
-        repository: &Repository,
+        repository: &ProjectPath,
         number: u64,
     ) -> Result<Option<GitHubFacts>, Failure> {
         let query = format!("query={FACTS}");
-        let owner = format!("owner={}", repository.owner);
-        let name = format!("name={}", repository.name);
+        let owner = format!("owner={}", repository.owner());
+        let name = format!("name={}", repository.name());
         let number = format!("number={number}");
         let args = [
             "api", "graphql", "-f", &query, "-F", &owner, "-F", &name, "-F", &number,
         ];
         let answer = self.run(place, &args).await;
-        match answer.and_then(|printed| read::<FactsAnswer>(&printed, "{}")) {
+        match answer.and_then(|printed| self.program.read::<FactsAnswer>(&printed, "{}")) {
             Ok(answer) => Ok(answer.facts()),
             Err(failure) if failure.is_about_the_question() => Ok(None),
             Err(failure) => Err(failure),
@@ -272,7 +276,3 @@ impl GitHub {
 
 /// What `gh` said about a repository, or that it could not.
 pub(super) type View = Option<RepositoryView>;
-
-pub fn now() -> i64 {
-    jiff::Timestamp::now().as_millisecond()
-}
