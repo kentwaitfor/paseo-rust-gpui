@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{Context, Entity, Pixels, Size, Window, div, point, px, size};
+use paseo_attachments_view::Album;
 use paseo_client::directory::Choice;
 use paseo_composer::Situation;
 use paseo_composer::controls::{
@@ -71,7 +72,9 @@ impl Try {
             ..Device::forgetful()
         };
         let driver = Driver::open_on(device, size, Preference::Auto, move |window, cx| {
-            let own = cx.new(|cx| MessageBox::new(feed(controls), "", window, cx));
+            let album = cx.new(|_| Album::new(Rc::new(|_| Box::pin(async { None }))));
+            let written = ("", vec![]);
+            let own = cx.new(|cx| MessageBox::new("a", feed(controls), written, album, window, cx));
             cx.subscribe(&own, move |_, _, event: &BoxEvent, _| {
                 if *event != BoxEvent::Changed {
                     events.borrow_mut().push(event.clone());

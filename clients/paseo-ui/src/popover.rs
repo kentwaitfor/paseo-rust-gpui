@@ -1,13 +1,18 @@
-//! A box of one size that opens from a button and shows anything, such as the picker of models.
+//! A box that opens from a button and shows anything, such as the picker of models.
 
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyView, App, Context, Empty, EventEmitter, KeyDownEvent, Pixels, Size, Window};
+use gpui::{
+    AnyElement, AnyView, App, Bounds, Context, Empty, Entity, EventEmitter, KeyDownEvent, Pixels,
+    ScrollHandle, SharedString, Size, Stateful, Subscription, Window, div, px,
+};
 
 use crate::floating::over;
-use crate::names::Name;
-use crate::popup::{Opening, backdrop, frame};
+use crate::layout::Sizing;
+use crate::names::{Name, Named};
+use crate::popup::{Opening, backdrop, frame, is_compact};
+use crate::sheet::{Leave, Panel, Stops, header, panel};
 use crate::theme::ActiveTheme;
 
 pub use crate::popup::Opens;
@@ -20,11 +25,31 @@ pub enum PopoverEvent {
 
 type Content = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
 
+/// What fits its content is no wider than this, unless its button is.
+const MOST_WIDTH: Pixels = px(400.);
+const MOST_HEIGHT: Pixels = px(400.);
+/// As parts of the window, in a narrow one.
+const STOPS: Stops = Stops::Two(0.65, 0.9);
+
+enum Shape {
+    Sized(Size<Pixels>),
+    /// As large as its content, which scrolls if there is no room. In a narrow window it is a sheet
+    /// with a title.
+    Fitting(Fitting),
+}
+
+struct Fitting {
+    title: SharedString,
+    sheet: Entity<Panel>,
+    scroll: ScrollHandle,
+    _moved: Subscription,
+}
+
 /// Make it a child of its button, whose place it needs. The button has to be `relative`.
 pub struct Popover {
     name: Name,
     opens: Opens,
-    size: Size<Pixels>,
+    shape: Shape,
     make: Content,
     content: Option<AnyView>,
     opening: Opening,
@@ -42,13 +67,52 @@ impl Popover {
         make: impl Fn(&mut Window, &mut Context<V>) -> V + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::shaped(name, opens, Shape::Sized(size), make, cx)
+    }
+
+    /// One that is as large as its content, up to a limit. In a narrow window it comes from below,
+    /// with the title.
+    pub fn fitting<V: Render>(
+        name: Name,
+        title: impl Into<SharedString>,
+        opens: Opens,
+        make: impl Fn(&mut Window, &mut Context<V>) -> V + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let sheet = cx.new(|cx| Panel::new(STOPS, cx));
+        let shape = Shape::Fitting(Fitting {
+            title: title.into(),
+            _moved: cx.observe(&sheet, |_, _, cx| cx.notify()),
+            sheet,
+            scroll: ScrollHandle::new(),
+        });
+        Self::shaped(name, opens, shape, make, cx)
+    }
+
+    fn shaped<V: Render>(
+        name: Name,
+        opens: Opens,
+        shape: Shape,
+        make: impl Fn(&mut Window, &mut Context<V>) -> V + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             name,
             opens,
-            size,
+            shape,
             make: Rc::new(move |window, cx| cx.new(|cx| make(window, cx)).into()),
             content: None,
             opening: Opening::new(cx),
+        }
+    }
+
+    pub fn set_title(&mut self, title: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let title = title.into();
+        if let Shape::Fitting(own) = &mut self.shape
+            && own.title != title
+        {
+            own.title = title;
+            cx.notify();
         }
     }
 
@@ -58,7 +122,7 @@ impl Popover {
 
     /// Its height is less if the window has no room for it.
     pub fn set_size(&mut self, size: Size<Pixels>, cx: &mut Context<Self>) {
-        self.size = size;
+        self.shape = Shape::Sized(size);
         cx.notify();
     }
 
@@ -66,6 +130,11 @@ impl Popover {
         if self.opening.open(window, cx) {
             let make = self.make.clone();
             self.content = Some(make(window, cx));
+            if let Shape::Fitting(own) = &mut self.shape {
+                own.scroll = ScrollHandle::new();
+                let scroll = own.scroll.clone();
+                own.sheet.update(cx, |sheet, cx| sheet.open(scroll, cx));
+            }
             cx.emit(PopoverEvent::Opened);
             cx.notify();
         }
@@ -73,7 +142,15 @@ impl Popover {
 
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.opening.close(window, cx) {
-            self.content = None;
+            match &self.shape {
+                // Its content is still to see while it goes.
+                Shape::Fitting(own) if is_compact(window) => own.sheet.update(cx, Panel::close),
+                Shape::Fitting(own) => {
+                    own.sheet.update(cx, Panel::hide);
+                    self.content = None;
+                }
+                Shape::Sized(_) => self.content = None,
+            }
             cx.emit(PopoverEvent::Closed);
             cx.notify();
         }
@@ -95,31 +172,121 @@ impl Popover {
     }
 }
 
+impl Popover {
+    fn draw(
+        &self,
+        content: AnyView,
+        anchor: Bounds<Pixels>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let theme = cx.theme();
+        let room = self.opens.spot().room(anchor, window.viewport_size());
+        let whole = frame(self.name.clone(), theme.colors.surface0, theme)
+            .track_focus(self.opening.focus())
+            .on_key_down(cx.listener(Self::hear_key));
+        match &self.shape {
+            Shape::Sized(size) => whole.w(size.width).h(size.height.min(room)).child(content),
+            Shape::Fitting(own) => {
+                let least = anchor.size.width;
+                whole
+                    .min_w(least)
+                    .max_w(least.max(MOST_WIDTH))
+                    .max_h(room.min(MOST_HEIGHT))
+                    .child(
+                        div()
+                            .id("popover-content")
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&own.scroll)
+                            .child(content),
+                    )
+            }
+        }
+    }
+
+    fn draw_in_sheet(
+        &self,
+        content: AnyView,
+        leave: Leave,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let Shape::Fitting(own) = &self.shape else {
+            return Empty.into_any_element();
+        };
+        let insets = window.insets();
+        let below = (insets.safe_area.bottom - insets.ime.bottom).max(px(0.));
+        let close = Box::new(
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                leave(window, cx);
+            },
+        );
+        let title = own.title.clone();
+        div()
+            .named(self.name.clone())
+            .track_focus(self.opening.focus())
+            .size_full()
+            .flex()
+            .flex_col()
+            .on_key_down(cx.listener(Self::hear_key))
+            .child(header(title, None, close, Sizing::Touch, window, cx))
+            .child(
+                div()
+                    .id("popover-content")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&own.scroll)
+                    .child(div().pb(below).child(content)),
+            )
+            .into_any_element()
+    }
+}
+
 impl Render for Popover {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(content) = self.content.clone() else {
             return Empty.into_any_element();
         };
         let own = cx.entity();
         let closing = own.clone();
-        let behind = backdrop(
-            Name::of(self.name.as_str(), "backdrop"),
-            move |window, cx| {
-                closing.update(cx, |own, cx| own.close(window, cx));
-            },
-        );
-        let spot = self.opens.spot();
-        over(spot, behind, move |anchor, window, cx| {
-            let room = spot.room(anchor, window.viewport_size());
+        let close = move |window: &mut Window, cx: &mut App| {
+            closing.update(cx, |own, cx| own.close(window, cx));
+        };
+        let named = |part| Name::of(self.name.as_str(), part);
+        if let Shape::Fitting(fitting) = &self.shape
+            && is_compact(window)
+        {
+            if !self.is_open() && !fitting.sheet.read(cx).is_shown() {
+                self.content = None;
+                return Empty.into_any_element();
+            }
+            let leave: Leave = Rc::new(move |window, cx| {
+                close(window, cx);
+                true
+            });
+            let from_button = leave.clone();
+            return panel(
+                fitting.sheet.clone(),
+                named("sheet"),
+                leave,
+                move |window, cx| {
+                    own.update(cx, |own, cx| {
+                        own.draw_in_sheet(content.clone(), from_button.clone(), window, cx)
+                    })
+                },
+            )
+            .into_any_element();
+        }
+        if !self.is_open() {
+            self.content = None;
+            return Empty.into_any_element();
+        }
+        let behind = backdrop(named("backdrop"), close);
+        over(self.opens.spot(), behind, move |anchor, window, cx| {
             own.update(cx, |own, cx| {
-                let theme = cx.theme();
-                frame(own.name.clone(), theme.colors.surface0, theme)
-                    .track_focus(own.opening.focus())
-                    .w(own.size.width)
-                    .h(own.size.height.min(room))
-                    .on_key_down(cx.listener(Self::hear_key))
-                    .child(content)
-                    .into_any_element()
+                own.draw(content, anchor, window, cx).into_any_element()
             })
         })
         .into_any_element()

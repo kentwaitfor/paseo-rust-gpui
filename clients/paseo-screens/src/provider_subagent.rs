@@ -67,19 +67,24 @@ impl Screens {
             });
             return;
         }
-        let clock = self.clock.clone();
+        let (clock, album) = (self.clock.clone(), self.album.clone());
         let view = cx.new(|cx| {
-            let mut view = ChatView::new(feed, move |cx| clock(cx), cx);
+            let mut view = ChatView::new(feed, album, move |cx| clock(cx), cx);
             view.set_bar(has_children, cx);
             view
         });
         let own = key.clone();
-        cx.subscribe_in(&view, window, move |screens, _, event, _, cx| match event {
-            ChatEvent::LoadOlder => screens.daemon.load_older_of_subagent(&own),
-            // There is no view of a file yet, and a provider's subagent asks nobody.
-            ChatEvent::OpenFile(_) | ChatEvent::Answer { .. } => {}
-            ChatEvent::OpenPage(url) => cx.open_url(url),
-        })
+        cx.subscribe_in(
+            &view,
+            window,
+            move |screens, _, event, window, cx| match event {
+                ChatEvent::LoadOlder => screens.daemon.load_older_of_subagent(&own),
+                // There is no view of a file yet, and a provider's subagent asks nobody.
+                ChatEvent::OpenFile(_) | ChatEvent::Answer { .. } => {}
+                ChatEvent::Enlarge(picture) => screens.enlarge(picture.clone(), window, cx),
+                ChatEvent::OpenPage(url) => cx.open_url(url),
+            },
+        )
         .detach();
         self.subagents.chats.insert(key, view);
     }

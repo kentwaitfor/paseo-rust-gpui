@@ -3,6 +3,7 @@
 mod adding;
 mod daemon;
 mod hosts;
+mod project_config;
 mod settings;
 mod storage;
 
@@ -37,6 +38,7 @@ fn main() {
         };
         let choices = settings::load(&storage, cx);
         shell::init(choices.read(cx).preference(), device, cx);
+        choices.update(cx, |choices, cx| choices.set_fonts(cx));
         paseo_screens::init(cx);
         let options = window_options(cx);
         cx.open_window(options, move |window, cx| {

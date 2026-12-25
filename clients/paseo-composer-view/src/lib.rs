@@ -3,6 +3,7 @@
 //! [`MessageBox`] is all of it. It tells its owner what the user wants, and the owner tells it what
 //! came of that. What happens with a message is decided in `paseo-composer`.
 
+mod attach;
 mod controls;
 mod disc;
 mod message_box;
@@ -13,6 +14,7 @@ mod references;
 mod sizes;
 mod waiting;
 
-pub use message_box::{BoxEvent, FOCUS_KEY, Feed, MessageBox};
+pub use attach::Wanted;
+pub use message_box::{BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox};
 pub use references::{ReferenceEvent, References, Repository};
 pub use sizes::BESIDE_BOX;

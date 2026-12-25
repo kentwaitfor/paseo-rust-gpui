@@ -3949,9 +3949,30 @@ dependencies = [
  "paseo-terminal",
  "paseo-ui",
  "paseo-workspaces",
+ "serde_json",
  "tokio",
  "uuid",
  "web-sys",
+]
+
+[[package]]
+name = "paseo-attachments"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-client",
+ "paseo-protocol",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "paseo-attachments-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "paseo-attachments",
+ "paseo-client",
+ "paseo-ui",
 ]
 
 [[package]]
@@ -3998,6 +4019,8 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
  "jiff",
+ "paseo-attachments",
+ "paseo-attachments-view",
  "paseo-chat",
  "paseo-client",
  "paseo-content",
@@ -4040,6 +4063,7 @@ dependencies = [
 name = "paseo-composer"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "paseo-attachments",
  "paseo-client",
  "paseo-protocol",
  "paseo-search",
@@ -4051,6 +4075,8 @@ name = "paseo-composer-view"
 version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
+ "paseo-attachments",
+ "paseo-attachments-view",
  "paseo-client",
  "paseo-composer",
  "paseo-git-actions",
@@ -4158,6 +4184,8 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
  "jiff",
+ "paseo-attachments",
+ "paseo-attachments-view",
  "paseo-chat",
  "paseo-chat-view",
  "paseo-client",
@@ -4189,6 +4217,8 @@ name = "paseo-settings-view"
 version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
+ "paseo-highlight",
+ "paseo-hosts",
  "paseo-settings",
  "paseo-ui",
  "serde",
@@ -4247,6 +4277,7 @@ dependencies = [
  "serde",
  "serde_json",
  "unicode-segmentation",
+ "web-time",
 ]
 
 [[package]]
