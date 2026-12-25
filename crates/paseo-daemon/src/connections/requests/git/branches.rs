@@ -215,6 +215,7 @@ async fn refresh(daemon: &Daemon, request: CheckoutRefreshRequest) -> CheckoutRe
     let state = daemon.workspaces.repository(&folder).await;
     if let Ok(Some(state)) = &state {
         daemon.diffs.read_again(&state.root);
+        daemon.code_hosts.ask_again(&folder, state).await;
     }
     let error = match state {
         Err(error) => Some(unknown(&error)),
