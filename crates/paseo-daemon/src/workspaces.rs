@@ -147,6 +147,7 @@ impl Directory {
         let registry = Registry::new(home);
         let mut known = registry.load()?;
         let labels = registry.load_labels(&mut known)?;
+        worktrees::note_branches(known.listed(true));
         Ok(Self {
             known: Mutex::new(known),
             labels: Mutex::new(Labels::new(labels)),

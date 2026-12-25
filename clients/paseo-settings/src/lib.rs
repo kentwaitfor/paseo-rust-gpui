@@ -6,12 +6,14 @@
 
 mod choice;
 mod font;
+pub mod host;
 mod kept;
 mod notifications;
 mod number;
 pub mod project;
 mod settings;
 mod sidebar;
+pub mod skills;
 
 pub use choice::{
     ChatDisplay, ContentWidth, PullRequestPlace, SendBehavior, SendShortcut, ServiceUrls,
