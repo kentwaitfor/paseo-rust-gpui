@@ -61,6 +61,28 @@ pub struct Hunk {
     pub lines: Vec<Line>,
 }
 
+impl Hunk {
+    /// The numbers that each line had before and has now. The ones with a header have none.
+    pub fn numbers(&self) -> impl Iterator<Item = [Option<u64>; 2]> {
+        let mut next = [self.old.start, self.new.start];
+        self.lines.iter().map(move |line| {
+            let is_there = match line.kind {
+                Kind::Header => [false, false],
+                Kind::Removed => [true, false],
+                Kind::Added => [false, true],
+                Kind::Context => [true, true],
+            };
+            let mut number = |side: usize| {
+                is_there[side].then(|| {
+                    next[side] += 1;
+                    next[side] - 1
+                })
+            };
+            [number(0), number(1)]
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
     pub start: u64,
@@ -88,4 +110,12 @@ pub struct Piece {
 pub enum Side {
     Old,
     New,
+}
+
+/// A line of a file by its number, as somebody can write about it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Spot {
+    pub path: String,
+    pub side: Side,
+    pub number: u64,
 }
