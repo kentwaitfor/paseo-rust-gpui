@@ -143,12 +143,12 @@ impl Rename {
 }
 
 impl Filling for Rename {
-    fn title(&self) -> SharedString {
-        self.title.clone()
-    }
-
     fn has_footer(&self) -> bool {
         false
+    }
+
+    fn title(&self) -> SharedString {
+        self.title.clone()
     }
 
     fn body(
