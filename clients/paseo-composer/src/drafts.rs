@@ -18,6 +18,21 @@ pub enum For<'a> {
     Agent(&'a str),
     /// An agent that is not there yet, by the client's name for it.
     New(&'a str),
+    /// The first agent of a new workspace. As in Paseo, all daemons share it.
+    Workspace,
+}
+
+impl For<'_> {
+    /// Tells it from all others.
+    const WORKSPACE: &str = "new-workspace";
+
+    /// Its ID, which is the same for all new workspaces.
+    pub const fn id(&self) -> &str {
+        match self {
+            Self::Agent(id) | Self::New(id) => id,
+            Self::Workspace => Self::WORKSPACE,
+        }
+    }
 }
 
 /// A name for an agent that is not there yet, in Paseo's shape. `now` is the time since 1970.
@@ -39,6 +54,7 @@ fn key(host: &str, whom: For<'_>) -> String {
     match whom {
         For::Agent(agent) => format!("agent:{host}:{agent}"),
         For::New(draft) => format!("draft:{host}:{draft}"),
+        For::Workspace => For::WORKSPACE.into(),
     }
 }
 
@@ -154,6 +170,14 @@ mod tests {
         assert_eq!(drafts.of("host", For::Agent("b")).0, "");
         assert_eq!(drafts.of("other", For::Agent("a")).0, "");
         assert_eq!(drafts.of("host", For::New("a")).0, "");
+    }
+
+    #[test]
+    fn all_daemons_share_the_draft_for_a_new_workspace() {
+        let mut drafts = Drafts::default();
+        drafts.edit("host", For::Workspace, "hello", &[], Duration::ZERO);
+        assert_eq!(drafts.of("other", For::Workspace).0, "hello");
+        assert_eq!(drafts.of("host", For::New("new-workspace")).0, "");
     }
 
     #[test]

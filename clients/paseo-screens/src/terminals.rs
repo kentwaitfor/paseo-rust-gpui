@@ -20,7 +20,14 @@ use crate::terminal::default_colors;
 
 actions!(
     workspace,
-    [NewAgent, NewTerminal, CloseTab, ReopenTab, Find]
+    [
+        NewAgent,
+        NewTerminal,
+        NewWorkspace,
+        CloseTab,
+        ReopenTab,
+        Find
+    ]
 );
 
 /// Of the title of a terminal.
@@ -44,17 +51,20 @@ pub fn init(cx: &mut App) {
         (false, false) => ("ctrl-w", "ctrl-shift-t"),
     };
     let find = if is_mac { "cmd-f" } else { "ctrl-f" };
+    let workspace = if is_mac { "cmd-n" } else { "ctrl-n" };
     cx.bind_keys([
         KeyBinding::new(find, Find, None),
         KeyBinding::new(close, CloseTab, None),
         KeyBinding::new(reopen, ReopenTab, None),
         KeyBinding::new(agent, NewAgent, None),
+        KeyBinding::new(workspace, NewWorkspace, None),
     ]);
     // The program in a terminal needs these.
     let for_program = |keys| KeyBinding::new(keys, NoAction, Some("Terminal"));
     cx.bind_keys(
         [
             "ctrl-b",
+            "ctrl-n",
             "ctrl-w",
             "ctrl-shift-a",
             "ctrl-shift-t",
@@ -93,6 +103,7 @@ impl Screens {
         }
         hear::<NewAgent>(Self::new_agent, window, cx);
         hear::<NewTerminal>(Self::new_terminal, window, cx);
+        hear::<NewWorkspace>(Self::press_new_workspace, window, cx);
         hear::<CloseTab>(Self::close_shown, window, cx);
         hear::<ReopenTab>(Self::reopen_last, window, cx);
         let (window, screens) = (window.window_handle(), cx.weak_entity());
