@@ -95,6 +95,7 @@ impl Workspaces {
             auto_archived_change_request_url: None,
             pinned_at: None,
             metadata: Map::new(),
+            labels: vec![],
             background: false,
             parent_workspace_id: None,
             extra: Map::new(),

@@ -67,7 +67,7 @@ pub fn workspace(entry: Entry) -> CreationSnapshotWorkspace {
         branch: Some(branch),
         base_branch: Some(workspace.base_branch),
         pinned_at: Some(workspace.pinned_at),
-        labels: None,
+        labels: Some(workspace.labels).filter(|labels| !labels.is_empty()),
         metadata: Some(workspace.metadata.into_iter().collect()),
         internal: None,
         background: Some(workspace.background),
