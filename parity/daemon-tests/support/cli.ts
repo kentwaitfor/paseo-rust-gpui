@@ -1,12 +1,13 @@
 // After Paseo 0.22.4, packages/server/src/server/test-utils/cli.ts and packages/cli/tests/helpers/local-cli.ts. The
 // command line program is the published one.
-import { spawn } from "node:child_process";
+import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { Readable, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { readDaemonInstance } from "@getpaseo/server/daemon-control";
-import { refuseRealOnes, refuseWithoutAddress, withoutProviders } from "../../src/programs.ts";
+import { refuseHostedRelay, refuseRealOnes, refuseWithoutAddress, withoutProviders } from "../../src/programs.ts";
 import { daemonUnderTest, type TestDaemon } from "./daemon-program.ts";
 
 const CLI = path.join(import.meta.dirname, "../../node_modules/@getpaseo/cli/bin/paseo");
@@ -36,7 +37,6 @@ export async function runLocalPaseo(
   env: NodeJS.ProcessEnv = {},
   cwd = userHome(),
 ): Promise<CliResult> {
-  if (process.env.PARITY_DAEMON && args[0] === "daemon" && args[1] === "start") return startLocalDaemon(env);
   return run(args, local(env), cwd, 60_000);
 }
 
@@ -59,6 +59,27 @@ function userHome(): string {
     localHome = home;
   }
   return localHome;
+}
+
+/** The daemon under test as a program of the test itself, with `env` and what is not Paseo's of the test's own. */
+export function spawnDaemon(env: NodeJS.ProcessEnv, detached = false): ChildProcessByStdio<null, Readable, Readable> {
+  const { command, args, cwd } = daemonUnderTest();
+  const all = { ...withoutPaseo(process.env), HOME: env.PASEO_HOME, ...env };
+  refuseRealOnes(all);
+  refuseWithoutAddress(all);
+  return spawn(command, args.map((arg) => path.resolve(cwd, arg)), { env: all, stdio: ["ignore", "pipe", "pipe"], detached });
+}
+
+/** Only the worker of the daemon under test, which no supervisor and no lock file knows. */
+export function spawnWorker(env: NodeJS.ProcessEnv, options: string[] = []): ChildProcessByStdio<Writable, Readable, Readable> {
+  const { command, cwd } = daemonUnderTest();
+  const worker = process.env.PARITY_DAEMON ? ["worker"] : [path.join(cwd, "dist/server/server/daemon-worker.js")];
+  const all = { ...withoutPaseo(process.env), HOME: env.PASEO_HOME, ...env };
+  refuseRealOnes(all);
+  refuseWithoutAddress(all);
+  if (options.includes("--relay")) refuseHostedRelay(all);
+  // The worker of the Rust daemon ends with its input.
+  return spawn(command, [...worker, ...options], { env: all, stdio: "pipe" });
 }
 
 /** What `paseo daemon start` does, with the daemon under test. */
