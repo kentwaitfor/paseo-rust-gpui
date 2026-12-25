@@ -7,13 +7,15 @@ use std::time::Duration;
 
 use gpui::{
     App, Bounds, Context, ElementId, HeadlessAppContext, KeyUpEvent, Keystroke, Modifiers,
-    MouseButton, Pixels, Point, Render, Size, TestAppContext, TouchEvent, TouchId, TouchPhase,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
+    Render, ScrollDelta, ScrollEvent, Size, TestAppContext, TouchEvent, TouchId, TouchPhase,
     VisualTestContext, Window, px,
 };
 use serde_json::Value;
 
 use crate::device::Device;
 use crate::names::Name;
+use crate::question;
 use crate::shell;
 use crate::theme::Preference;
 
@@ -40,7 +42,11 @@ impl Driver {
         view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> Self {
         let mut app = TestAppContext::single();
-        app.update(|cx| shell::init(preference, device, cx));
+        app.update(|cx| {
+            shell::init(preference, device, cx);
+            // A test has no system to ask.
+            question::draw_in_window(cx);
+        });
         let window = app.open_window(size, view);
         let mut window = VisualTestContext::from_window(window.into(), &app);
         // Then the window also tells what a screen reader would hear.
@@ -73,6 +79,10 @@ impl Driver {
             .simulate_click(place.center(), Modifiers::default());
     }
 
+    pub fn click_at(&mut self, place: Point<Pixels>) {
+        self.window.simulate_click(place, Modifiers::default());
+    }
+
     /// Moves the mouse to the middle of an element.
     pub fn hover(&mut self, name: &Name) {
         let Some(place) = self.find(name) else {
@@ -89,6 +99,20 @@ impl Driver {
 
     /// Presses the mouse on an element, moves it sideways point by point, and lets go.
     pub fn drag(&mut self, name: &Name, points: i16) {
+        self.drag_along(name, points, |end| &mut end.x);
+    }
+
+    /// As [`Self::drag`], but downwards.
+    pub fn drag_down(&mut self, name: &Name, points: i16) {
+        self.drag_along(name, points, |end| &mut end.y);
+    }
+
+    fn drag_along(
+        &mut self,
+        name: &Name,
+        points: i16,
+        along: fn(&mut Point<Pixels>) -> &mut Pixels,
+    ) {
         let Some(place) = self.find(name) else {
             panic!("there is no {} to drag", name.as_str());
         };
@@ -97,7 +121,7 @@ impl Driver {
         self.window.simulate_mouse_down(start, button, none);
         let mut end = start;
         for _ in 0..points.abs() {
-            end.x += px(f32::from(points.signum()));
+            *along(&mut end) += px(f32::from(points.signum()));
             self.window.simulate_mouse_move(end, button, none);
         }
         self.window.simulate_mouse_up(end, button, none);
@@ -139,7 +163,11 @@ impl Driver {
     /// Lets time pass, so that whatever moves gets on.
     pub fn wait(&mut self, time: Duration) {
         self.window.executor().advance_clock(time);
-        self.window.update(|window, _| window.refresh());
+        self.window.update(|window, cx| {
+            // What waits for the next frame of the screen.
+            window.simulate_next_frame(cx);
+            window.refresh();
+        });
         self.window.run_until_parked();
     }
 
@@ -209,9 +237,94 @@ pub struct Heard {
     pub value: Option<String>,
 }
 
+/// Something done with the mouse before a picture is taken.
+#[derive(Debug, Clone, Copy)]
+pub enum Step {
+    MoveTo(Point<Pixels>),
+    /// The left button goes down, moves on to the second place, and comes up.
+    Drag(Point<Pixels>, Point<Pixels>),
+    /// The left button is pressed quickly so many times.
+    Click(Point<Pixels>, usize),
+    /// Goes on by so much to the right and down.
+    Scroll(Point<Pixels>, Point<Pixels>),
+    Wait(Duration),
+}
+
+impl Step {
+    fn events(self) -> Vec<PlatformInput> {
+        let button = MouseButton::Left;
+        let moved = |position, pressed_button| {
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                pressed_button,
+                ..MouseMoveEvent::default()
+            })
+        };
+        match self {
+            Self::Wait(_) => Vec::new(),
+            Self::MoveTo(position) => vec![moved(position, None)],
+            Self::Click(position, count) => {
+                let clicks = (1..=count).flat_map(|click_count| {
+                    let down = MouseDownEvent {
+                        button,
+                        position,
+                        click_count,
+                        ..MouseDownEvent::default()
+                    };
+                    let up = MouseUpEvent {
+                        button,
+                        position,
+                        click_count,
+                        ..MouseUpEvent::default()
+                    };
+                    [PlatformInput::MouseDown(down), PlatformInput::MouseUp(up)]
+                });
+                [moved(position, None)].into_iter().chain(clicks).collect()
+            }
+            Self::Scroll(position, by) => vec![
+                moved(position, None),
+                PlatformInput::Scroll(ScrollEvent {
+                    position,
+                    delta: ScrollDelta::Pixels(-by),
+                    ..ScrollEvent::default()
+                }),
+            ],
+            Self::Drag(from, to) => vec![
+                moved(from, None),
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button,
+                    position: from,
+                    click_count: 1,
+                    ..MouseDownEvent::default()
+                }),
+                moved(to, Some(button)),
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button,
+                    position: to,
+                    click_count: 1,
+                    ..MouseUpEvent::default()
+                }),
+            ],
+        }
+    }
+}
+
 /// Draws a view with the system's own fonts and graphics, and saves it as a PNG with two pixels to
 /// a point.
 pub fn picture<V: Render + 'static>(
+    file: &Path,
+    size: Size<Pixels>,
+    preference: Preference,
+    view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+) {
+    // Whatever moves has arrived by then.
+    let wait = Step::Wait(Duration::from_secs(1));
+    picture_after(&[wait], file, size, preference, view);
+}
+
+/// Like [`picture`], after something was done.
+pub fn picture_after<V: Render + 'static>(
+    steps: &[Step],
     file: &Path,
     size: Size<Pixels>,
     preference: Preference,
@@ -230,11 +343,21 @@ pub fn picture<V: Render + 'static>(
         })
         .expect("a window that is never shown");
     app.run_until_parked();
-    // Whatever moves has arrived by then.
-    app.advance_clock(Duration::from_secs(1));
-    app.update_window(window.into(), |_, window, _| window.refresh())
-        .expect("the window is still there");
-    app.run_until_parked();
+    for step in steps {
+        for event in step.events() {
+            app.update_window(window.into(), |_, window, cx| {
+                window.dispatch_event(event, cx)
+            })
+            .expect("the window is still there");
+            app.run_until_parked();
+        }
+        if let Step::Wait(time) = step {
+            app.advance_clock(*time);
+        }
+        app.update_window(window.into(), |_, window, _| window.refresh())
+            .expect("the window is still there");
+        app.run_until_parked();
+    }
     let image = app
         .capture_screenshot(window.into())
         .expect("a machine that can draw");

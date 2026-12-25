@@ -68,7 +68,7 @@ pub struct Context<'a> {
     pub is_address: bool,
 }
 
-fn starts_with_drive(path: &str) -> bool {
+pub(super) fn starts_with_drive(path: &str) -> bool {
     matches!(path.as_bytes(), [letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic())
 }
 
@@ -80,12 +80,12 @@ pub fn is_absolute(path: &str) -> bool {
     path.starts_with('/') || path.starts_with("\\\\") || starts_with_drive(path)
 }
 
-fn is_in_home(path: &str) -> bool {
+pub(super) fn is_in_home(path: &str) -> bool {
     path == "~" || path.starts_with("~/") || path.starts_with("~\\")
 }
 
 /// Replaces `%20` and the like. A text with an error in it stays as it is.
-fn unescape(text: &str) -> String {
+pub(super) fn unescape(text: &str) -> String {
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.as_bytes();
     while let [first, after @ ..] = rest {
@@ -247,7 +247,7 @@ fn url_fragment(url: &Url) -> String {
         .unwrap_or_default()
 }
 
-fn file_url(value: &str) -> Option<FileTarget> {
+pub(super) fn file_url(value: &str) -> Option<FileTarget> {
     let url = Url::parse(trim(value))
         .ok()
         .filter(|url| url.scheme() == "file")?;

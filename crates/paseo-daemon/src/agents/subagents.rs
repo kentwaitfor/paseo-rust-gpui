@@ -6,12 +6,12 @@ use paseo_core::agents::subagents::{
     Archived, Change, Description, Selection, Status, Subagent, archive, listed,
 };
 use paseo_core::agents::{Agent, Visibility};
-use paseo_core::timeline::{History, Part};
+use paseo_core::timeline::Part;
 use uuid::Uuid;
 
 use super::live::State;
 use super::{AgentError, Agents, Page, now};
-use crate::adapters::storage::Storage;
+use crate::adapters::storage::{Conversation, Storage};
 use crate::updates::{SubagentNews, SubagentUpdate, Update};
 
 /// What an open conversation knows about its helpers.
@@ -21,7 +21,7 @@ pub struct Subagents {
     /// change.
     working: BTreeMap<String, String>,
     /// What they said so far. Read again from the disk if a helper speaks after its end.
-    histories: HashMap<String, History>,
+    histories: HashMap<String, Conversation>,
 }
 
 /// A part of what a helper said, and the helper at that moment.
@@ -71,7 +71,7 @@ impl State {
                     Some(history) => history,
                     None => store
                         .load(agent, &id, provider)?
-                        .unwrap_or_else(|| History::new(Uuid::new_v4().to_string())),
+                        .unwrap_or_else(|| store.begin(provider, Uuid::new_v4().to_string())),
                 };
                 let at = at.unwrap_or_else(now);
                 let item = item.limited();
@@ -151,14 +151,14 @@ pub fn keep_subagents(
     let store = &storage.subagents;
     let mut all = vec![];
     let known = store.children(&agent.id)?;
-    let mut histories: HashMap<String, History> = HashMap::new();
+    let mut histories: HashMap<String, Conversation> = HashMap::new();
     for change in past {
         let id = change.id().to_owned();
         if known.iter().any(|child| child.id == id) {
             continue;
         }
         let mut epoch = || {
-            let new = || History::new(Uuid::new_v4().to_string());
+            let new = || store.begin(provider, Uuid::new_v4().to_string());
             histories
                 .entry(id.clone())
                 .or_insert_with(new)
@@ -258,7 +258,7 @@ impl Agents {
                 &read
             }
         };
-        let page = Page::of(history, part, epoch, limit, false, true);
+        let page = Page::of(history, part, epoch, limit, false, true)?;
         Ok(SubagentReading { about, page })
     }
 }

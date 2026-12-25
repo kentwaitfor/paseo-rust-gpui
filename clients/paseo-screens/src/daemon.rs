@@ -2,6 +2,7 @@
 
 use std::pin::Pin;
 
+use paseo_client::directory::{Choice, Notice};
 use paseo_client::prompts::When;
 use paseo_client::{Failure, directory};
 use paseo_protocol::{ActiveTurnBehavior, AgentPermissionResponse};
@@ -40,6 +41,12 @@ pub trait Daemon {
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn>;
     /// Sends a message that waits before its turn comes. False if there was nothing to send.
     fn send_now(&self, agent: &str, message: &str, if_working: ActiveTurnBehavior) -> Answer<bool>;
+    /// Chooses something for an agent, such as another model. The provider can have something to say
+    /// about it.
+    fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>>;
+    /// Tells [`Screens::follow_providers`](crate::Screens::follow_providers) from now on which
+    /// providers there are for agents in this folder, and in no other.
+    fn follow_providers(&self, folder: Option<&str>);
     /// Tries again to load the messages that wait.
     fn retry_queue(&self, agent: &str);
 }
@@ -47,7 +54,8 @@ pub trait Daemon {
 /// All that is known of a daemon, but for the chats.
 #[derive(Debug, Clone, Default)]
 pub struct Told {
-    /// The id that it gives itself. `None` until it was there for the first time.
+    /// The id that it gives itself. `None` as long as it is away. What it said about itself before
+    /// still counts then.
     pub host: Option<String>,
     pub is_connected: bool,
     /// Whether it says when a workspace was made and last used.

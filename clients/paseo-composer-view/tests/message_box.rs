@@ -6,14 +6,18 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{Bounds, Context, Entity, Pixels, Size, Window, div, px, size};
+use paseo_client::directory::Choice;
 use paseo_client::prompts::When;
+use paseo_composer::controls::{Chosen, Controls, Level, Mode, ModeSign, Shape, ToggleOption};
 use paseo_composer::{Queue, Situation, Waiting};
 use paseo_composer_view::{BoxEvent, Feed, MessageBox, names};
 use paseo_protocol::ActiveTurnBehavior;
 use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
+use paseo_ui::picker::PICKER;
 use paseo_ui::pointer::Pointer;
+use paseo_ui::shortcut::Keyboard;
 use paseo_ui::theme::Preference;
 
 const WIDE: Size<Pixels> = size(px(1440.), px(900.));
@@ -335,4 +339,122 @@ fn the_hint_goes_when_the_caret_comes() {
     assert!(writer.is_there(&names::FOCUS_HINT));
     writer.driver.click(&names::TEXT);
     assert!(!writer.is_there(&names::FOCUS_HINT));
+}
+
+fn controls() -> Controls {
+    let level = |id: &str| Level {
+        id: id.into(),
+        label: id.into(),
+    };
+    let mode = |id: &str| Mode {
+        id: id.into(),
+        label: id.into(),
+        description: None,
+        sign: ModeSign::Check,
+    };
+    Controls {
+        model: "somebody/Fast".into(),
+        chosen: Chosen {
+            model: Some("fast".into()),
+            levels: ["Low", "High"].map(level).into(),
+            level: Some("High".into()),
+        },
+        modes: ["Build", "Plan"].map(mode).into(),
+        mode: Some("Build".into()),
+        options: vec![Shape::Toggle(ToggleOption {
+            key: "fast_mode".into(),
+            label: "Fast".into(),
+            icon: Some("zap".into()),
+            tooltip: "Fast: Off".into(),
+            is_on: false,
+        })],
+    }
+}
+
+fn choosing() -> Feed {
+    Feed {
+        controls: Some(controls()),
+        ..feed()
+    }
+}
+
+#[test]
+fn what_can_be_chosen_is_in_a_row_below_the_text() {
+    let mut writer = Writer::at_desk(choosing());
+    let [left, top, width, height] = writer.at(&names::CONTROLS);
+    // Paseo has a button for attachments before it, and one for the voice behind the meter.
+    assert_eq!([left, top, left + width, height], [481., 843., 1219., 28.]);
+    let label = writer.label(&names::MODEL);
+    assert_eq!(label.as_deref(), Some("Select model (somebody/Fast)"));
+    let label = writer.label(&names::THINKING);
+    assert_eq!(label.as_deref(), Some("Select thinking option (High)"));
+    let label = writer.label(&names::MODE);
+    assert_eq!(label.as_deref(), Some("Select agent mode (Build)"));
+    let names = [names::MODEL, names::THINKING, names::MODE];
+    let mut before = left;
+    for name in names {
+        let [left, top, width, height] = writer.at(&name);
+        assert_eq!([left, top, height], [before, 843., 28.]);
+        before = left + width + 4.;
+    }
+    let fast = names::option("fast_mode");
+    assert_eq!(writer.at(&fast), [before, 843., 28., 28.]);
+
+    writer.driver.click(&fast);
+    let on = Choice::Option("fast_mode".into(), true.into());
+    assert_eq!(writer.heard(), [BoxEvent::Choose(on)]);
+    assert!(writer.driver.has_focus(&names::TEXT));
+}
+
+#[test]
+fn a_list_opens_above_its_button() {
+    let mut writer = Writer::at_desk(choosing());
+    writer.driver.click(&names::MODE);
+    let [left, top, width, height] = writer.at(&PICKER);
+    assert_eq!([left, width], [writer.at(&names::MODE)[0], 260.]);
+    assert!(top + height < 843.);
+    writer.driver.press("down enter");
+    let plan = BoxEvent::Choose(Choice::Mode("Plan".into()));
+    assert_eq!(writer.heard(), [plan]);
+    assert!(!writer.is_there(&PICKER));
+    assert!(writer.driver.has_focus(&names::TEXT));
+
+    writer.driver.click(&names::THINKING);
+    assert_eq!(writer.at(&PICKER)[2], 200.);
+    writer.driver.press("up enter");
+    let low = BoxEvent::Choose(Choice::Thinking("Low".into()));
+    assert_eq!(writer.heard(), [low]);
+}
+
+#[test]
+fn keys_go_to_the_next_mode_and_level() {
+    let mut writer = Writer::at_desk(choosing());
+    writer.driver.press("shift-tab");
+    writer.driver.press(match Keyboard::NATIVE {
+        Keyboard::Mac => "cmd-shift-/",
+        Keyboard::Other => "ctrl-shift-/",
+    });
+    let chosen = [Choice::Mode("Plan".into()), Choice::Thinking("Low".into())];
+    assert_eq!(writer.heard(), chosen.map(BoxEvent::Choose));
+    assert!(writer.driver.has_focus(&names::TEXT));
+
+    // Without a connection there is nothing to choose, and the key does what it does elsewhere.
+    let mut writer = Writer::at_desk(Feed {
+        is_connected: false,
+        ..choosing()
+    });
+    writer.driver.click(&names::MODE);
+    assert!(!writer.is_there(&PICKER));
+    writer.driver.click(&names::TEXT);
+    writer.driver.press("shift-tab");
+    assert!(writer.heard().is_empty());
+}
+
+#[test]
+fn on_a_phone_all_is_behind_the_model() {
+    let mut writer = Writer::open(PHONE, Pointer::Finger, choosing());
+    assert_eq!(writer.at(&names::MODEL)[3], 36.);
+    for name in [names::THINKING, names::MODE, names::option("fast_mode")] {
+        assert!(!writer.is_there(&name));
+    }
 }

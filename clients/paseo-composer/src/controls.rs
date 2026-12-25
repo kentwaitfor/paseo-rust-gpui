@@ -5,11 +5,13 @@ mod labels;
 mod models;
 mod options;
 mod room;
+mod shown;
 
 pub use labels::{mode_label, short_model_label, thinking_label};
 pub use models::{Chosen, Level, Model, Runs, model_name};
 pub use options::{Highlight, SelectOption, Shape, ToggleOption, highlight, options};
 pub use room::{Density, Parts, Presentation, Room, Width, density, thinking_fits};
+pub use shown::{Controls, Mode, ModeSign};
 
 /// The choice after this one, and the first after the last. `None` if there is nothing to change.
 pub fn next<'a>(ids: &[&'a str], chosen: Option<&str>) -> Option<&'a str> {

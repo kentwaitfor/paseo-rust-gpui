@@ -130,14 +130,13 @@ fn full_access() -> Mode {
         icon: Some("ShieldOff".into()),
         color_tier: Some("dangerous".into()),
         permission_tier: Some("dangerous".into()),
-        unattended: true,
+        unattended: Some(true),
     }
 }
 
 /// Adds to the program's modes what it does not say about them, and the daemon's own mode.
 pub fn decorated(mut modes: Vec<Mode>) -> Vec<Mode> {
     for mode in &mut modes {
-        // None of them is safe to leave alone. "auto" also writes outside of the folder.
         let (icon, tier) = match &*mode.id {
             "default" => ("Shield", "safe"),
             "plan" => ("ShieldEllipsis", "safe"),
@@ -147,6 +146,10 @@ pub fn decorated(mut modes: Vec<Mode>) -> Vec<Mode> {
         };
         mode.icon = Some(icon.into());
         mode.permission_tier = Some(tier.into());
+        // It writes outside of the folder without asking, and still asks about other things.
+        if mode.id == "auto" {
+            mode.unattended = Some(false);
+        }
     }
     modes.push(full_access());
     modes
