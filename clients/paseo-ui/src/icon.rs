@@ -8,6 +8,7 @@ use crate::layout::Sizing;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Archive,
+    ArchiveRestore,
     CalendarClock,
     Check,
     ChevronDown,
@@ -21,11 +22,13 @@ pub enum Icon {
     Ellipsis,
     ExternalLink,
     FolderPlus,
+    Import,
     Link,
     ListFilter,
     PanelLeft,
     Plus,
     QrCode,
+    RotateCcw,
     Search,
     Server,
     Settings,
@@ -38,6 +41,7 @@ impl Icon {
     const fn file(self) -> &'static str {
         match self {
             Self::Archive => include_str!("../assets/icons/archive.svg"),
+            Self::ArchiveRestore => include_str!("../assets/icons/archive-restore.svg"),
             Self::CalendarClock => include_str!("../assets/icons/calendar-clock.svg"),
             Self::Check => include_str!("../assets/icons/check.svg"),
             Self::ChevronDown => include_str!("../assets/icons/chevron-down.svg"),
@@ -51,11 +55,13 @@ impl Icon {
             Self::Ellipsis => include_str!("../assets/icons/ellipsis.svg"),
             Self::ExternalLink => include_str!("../assets/icons/external-link.svg"),
             Self::FolderPlus => include_str!("../assets/icons/folder-plus.svg"),
+            Self::Import => include_str!("../assets/icons/import.svg"),
             Self::Link => include_str!("../assets/icons/link-2.svg"),
             Self::ListFilter => include_str!("../assets/icons/list-filter.svg"),
             Self::PanelLeft => include_str!("../assets/icons/panel-left.svg"),
             Self::Plus => include_str!("../assets/icons/plus.svg"),
             Self::QrCode => include_str!("../assets/icons/qr-code.svg"),
+            Self::RotateCcw => include_str!("../assets/icons/rotate-ccw.svg"),
             Self::Search => include_str!("../assets/icons/search.svg"),
             Self::Server => include_str!("../assets/icons/server.svg"),
             Self::Settings => include_str!("../assets/icons/settings.svg"),

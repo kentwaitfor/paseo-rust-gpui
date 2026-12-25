@@ -105,6 +105,7 @@ impl Opens {
             distance: if IS_NATIVE { px(4.) } else { px(5.) },
             margin: px(16.),
             turns: IS_NATIVE,
+            uncounted: px(0.),
         }
     }
 }
@@ -119,7 +120,7 @@ pub(crate) fn is_compact(window: &Window) -> bool {
 pub(crate) fn backdrop(
     name: Name,
     close: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> Stateful<Div> {
     div()
         .named(name)
         .size_full()

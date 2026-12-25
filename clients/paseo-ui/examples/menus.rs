@@ -11,6 +11,7 @@ use paseo_ui::driver::picture;
 use paseo_ui::icon::Icon;
 use paseo_ui::menu::{Entry, Item, Menu, Opens};
 use paseo_ui::names::Name;
+use paseo_ui::shortcut::Shortcut;
 use paseo_ui::theme::{ActiveTheme, Preference, ThemeName, icon};
 
 struct Page {
@@ -47,9 +48,25 @@ fn header() -> Entries {
     vec![
         item("Copy workspace path", Icon::Copy),
         item("Copy branch name", Icon::Copy),
-        item("Import session", Icon::ClipboardPaste),
-        archived.icon(Icon::Archive).into(),
+        item("Import session", Icon::Import),
+        archived.icon(Icon::ArchiveRestore).into(),
     ]
+}
+
+/// The same on a phone, where it also has what the tabs have elsewhere.
+fn header_on_phone() -> Entries {
+    let item = |label| Item::new(Name::new(label), label, label);
+    let mut entries = header();
+    let reopen = item("Reopen closed tab").icon(Icon::RotateCcw);
+    let reopen = reopen.shortcut(Shortcut::same("Shift+T")).disabled(true);
+    entries.insert(3, reopen.into());
+    let archive = item("Archive workspace").icon(Icon::Archive);
+    entries.extend([Entry::Separator, archive.into(), Entry::Separator]);
+    entries.push(Entry::Label("Terminal profiles".into()));
+    let profiles = ["Claude Code", "Codex", "OpenCode", "Pi"];
+    entries.extend(profiles.map(|label| item(label).icon(Icon::Terminal).into()));
+    entries.extend([Entry::Separator, item("Edit profiles").into()]);
+    entries
 }
 
 /// How the sidebar shows its list.
@@ -81,7 +98,8 @@ fn page(
 ) -> Page {
     let menu = cx.new(|cx| {
         let menu = Menu::new(Name::new("menu"), opens, cx);
-        menu.width(px(width)).sheet_on_phones(None)
+        menu.width(px(width))
+            .sheet_on_phones(Some("Workspace actions".into()))
     });
     menu.update(cx, |menu, cx| menu.show(entries, cx));
     let opened = menu.clone();
@@ -133,7 +151,7 @@ fn main() {
         });
         picture(&file("sheet"), narrow, preference, |window, cx| {
             page(
-                header(),
+                header_on_phone(),
                 header_button,
                 (Opens::Below, 220.),
                 "",

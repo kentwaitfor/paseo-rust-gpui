@@ -55,6 +55,8 @@ pub(crate) struct Spot {
     pub(crate) margin: Pixels,
     /// It goes to the other side when only that one has room.
     pub(crate) turns: bool,
+    /// What is not counted at each edge of the content, as Paseo does with the line around a menu.
+    pub(crate) uncounted: Pixels,
 }
 
 impl Spot {
@@ -66,6 +68,7 @@ impl Spot {
             distance,
             margin: px(8.),
             turns: true,
+            uncounted: px(0.),
         }
     }
 
@@ -85,6 +88,8 @@ impl Spot {
         content: Size<Pixels>,
         window: Size<Pixels>,
     ) -> Point<Pixels> {
+        let whole = content;
+        let content = whole.map(|length| length - self.uncounted * 2.);
         let middle = anchor.center() - point(content.width / 2., content.height / 2.);
         let x = match self.align {
             Align::Start => anchor.left(),
@@ -108,10 +113,15 @@ impl Spot {
             Side::Right => point(anchor.right() + self.distance, y),
         };
         let last = point(window.width, window.height) - point(content.width, content.height);
-        point(
+        let mut place = point(
             wanted.x.min(last.x - self.margin).max(self.margin),
             wanted.y.min(last.y - self.margin).max(self.margin),
-        )
+        );
+        if side == Side::Top {
+            // Its lower edge is what stays.
+            place.y += content.height - whole.height;
+        }
+        place
     }
 }
 

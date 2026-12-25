@@ -36,6 +36,7 @@ use crate::pointer::Pointer;
 pub use crate::popup::Opens;
 use crate::popup::{IS_NATIVE, Opening, backdrop, frame, is_compact};
 use crate::sheet::{Gone, Leave, Sheet, Stops, sheet};
+use crate::shortcut::Keyboard;
 use crate::theme::{ActiveTheme, icon, radius};
 
 pub const BACK: Name = Name::new("menu-sheet-back");
@@ -43,6 +44,7 @@ pub const BACK: Name = Name::new("menu-sheet-back");
 const LEAST_WIDTH: Pixels = px(180.);
 /// Between a menu and the edges of the window.
 const MARGIN: Pixels = px(8.);
+const LINE_AROUND: Pixels = px(1.);
 /// The height of a label, whatever the font.
 const LINE: Pixels = px(18.);
 /// A submenu covers this much of the menu that it belongs to.
@@ -492,6 +494,11 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                             .text_color(colors.foreground_muted),
                     ),
             ),
+            (Does::Act { .. }, _) if item.shortcut.is_some() => {
+                let shortcut = item.shortcut.filter(|_| !IS_NATIVE);
+                let small = lines(window).1;
+                shortcut.map(|keys| div().child(keys.badge(Keyboard::of(cx), small, theme)))
+            }
             (Does::Act { .. }, Mark::AtEnd(true)) => {
                 Some(div().child(check(colors.foreground_muted)))
             }
@@ -765,6 +772,7 @@ const SUBMENU: Spot = Spot {
     distance: OVERLAP,
     margin: MARGIN,
     turns: true,
+    uncounted: LINE_AROUND,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -817,19 +825,16 @@ impl<A: Clone + PartialEq + 'static> Render for Menu<A> {
             .into_any_element();
         }
         let by_right = close.clone();
-        let behind = div()
-            .size_full()
-            .on_mouse_down(MouseButton::Right, move |_, window, cx| {
-                by_right(window, cx);
-            })
-            .child(backdrop(
-                Name::of(self.name.as_str(), "backdrop"),
-                move |window, cx| close(window, cx),
-            ));
+        let name = Name::of(self.name.as_str(), "backdrop");
+        let behind = backdrop(name, move |window, cx| close(window, cx));
+        let behind = behind.on_mouse_down(MouseButton::Right, move |_, window, cx| {
+            by_right(window, cx);
+        });
         let spot = Spot {
             distance: self.distance,
             margin: MARGIN,
             turns: true,
+            uncounted: LINE_AROUND,
             ..self.opens.spot_everywhere()
         };
         over(spot, behind, move |_, window, cx| {

@@ -4,6 +4,7 @@ use gpui::{Pixels, SharedString};
 
 use crate::icon::Icon;
 use crate::names::Name;
+use crate::shortcut::Shortcut;
 use crate::theme::icon;
 
 /// `A` is what a person can choose, such as one of the actions of a screen.
@@ -31,6 +32,7 @@ pub struct Item<A> {
     pub(super) description: Option<SharedString>,
     pub(super) icon: Option<(Icon, Pixels)>,
     pub(super) mark: Mark,
+    pub(super) shortcut: Option<Shortcut>,
     pub(super) status: Status,
     pub(super) is_disabled: bool,
     pub(super) is_muted: bool,
@@ -104,6 +106,7 @@ impl<A> Item<A> {
             description: None,
             icon: None,
             mark: Mark::None,
+            shortcut: None,
             status: Status::Idle,
             is_disabled: false,
             is_muted: false,
@@ -140,6 +143,13 @@ impl<A> Item<A> {
     #[must_use]
     pub const fn chosen_in_front(mut self, is_chosen: bool) -> Self {
         self.mark = Mark::InFront(is_chosen);
+        self
+    }
+
+    /// The keys that do the same, at the end in place of a check mark.
+    #[must_use]
+    pub const fn shortcut(mut self, shortcut: Shortcut) -> Self {
+        self.shortcut = Some(shortcut);
         self
     }
 
