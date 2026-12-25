@@ -24,9 +24,9 @@ use gpui::{
     PlatformInput, Point, ScrollDelta, ScrollEvent, Size, point, px, size,
 };
 use paseo_attachments_view::names as attachments;
-use paseo_chat_view::{ChatEvent, ChatView, Feed, ForkWish, Known, TurnEnd, names};
+use paseo_chat_view::{ChatEvent, ChatView, Feed, ForkWish, Forks, Known, TurnEnd, names};
 use paseo_client::Failure;
-use paseo_client::chat::{Row, ToolStatus};
+use paseo_client::chat::{Content, Row, ToolStatus};
 use paseo_client::chats::Load;
 use paseo_client::creation::Boundary;
 use paseo_protocol::AgentRewindMode;
@@ -468,6 +468,27 @@ fn a_chat_can_be_forked_after_each_turn() {
         [r#"Row("row-5") at row 5 in a Workspace"#]
     );
     assert!(chat.has(&names::FORK_MENU));
+}
+
+/// The daemon itself says why a turn failed, so that message has no ID from the provider.
+#[test]
+fn a_chat_can_be_forked_after_a_failed_turn() {
+    let mut failed = reply(3, 1, "[System Error] It broke");
+    let Content::Reply(said) = &mut failed.content else {
+        panic!("no reply");
+    };
+    said.message_id = None;
+    let own = feed(vec![prompt(2, 1, "Question"), failed]);
+    let mut chat = Chat::open(DESKTOP, own.clone());
+    chat.driver.click(&names::fork("row-3"));
+    chat.driver.click(&names::FORK_IN_TAB);
+    assert_eq!(chat.files.take(), [r#"Row("row-3") at row 3 in a Tab"#]);
+
+    // An older daemon knows only IDs.
+    let forks = Forks::AfterReplies;
+    let mut chat = Chat::open(DESKTOP, Feed { forks, ..own });
+    assert!(chat.has(&names::copy_turn("row-3")));
+    assert!(!chat.has(&names::fork("row-3")));
 }
 
 #[test]
