@@ -180,7 +180,7 @@ impl<'code> Highlighting<'code> {
     fn read(&mut self, code: Rc<[u16]>, wanted: Wanted) -> Step<'code> {
         let started = self
             .language
-            .and_then(|language| languages::start(language, code.clone()));
+            .map(|language| languages::start(language, code.clone()));
         let Some(mut reading) = started else {
             return Step::Done(self.lines.iter().map(|line| plain(line)).collect());
         };

@@ -30,6 +30,7 @@ mod javascript;
 mod json;
 mod letters;
 mod lua;
+mod markdown;
 mod markup;
 mod nesting;
 mod nix;
@@ -114,8 +115,8 @@ fn svelte_page(code: Rc<[u16]>) -> Box<dyn ReadTree> {
     read_all!(svelte, code)
 }
 
-/// Starts to read code, unless its language is not added yet.
-pub fn start(language: Language, code: Rc<[u16]>) -> Option<Box<dyn Reading>> {
+/// Starts to read code.
+pub fn start(language: Language, code: Rc<[u16]>) -> Box<dyn Reading> {
     macro_rules! read {
         ($language:ident) => {
             Box::new(read_all!($language, code))
@@ -132,7 +133,7 @@ pub fn start(language: Language, code: Rc<[u16]>) -> Option<Box<dyn Reading>> {
             Box::new(Reader::<$mode>::new(code))
         };
     }
-    Some(match language {
+    match language {
         Language::JavaScript => embedded!(javascript),
         Language::Jsx => embedded!(jsx),
         Language::TypeScript => embedded!(typescript),
@@ -174,6 +175,8 @@ pub fn start(language: Language, code: Rc<[u16]>) -> Option<Box<dyn Reading>> {
         Language::R => lines!(r::R),
         Language::Perl => lines!(perl::Perl),
         Language::Latex => lines!(stex::Stex),
-        _ => return None,
-    })
+        Language::Markdown | Language::Mdx => {
+            Box::new(Box::new(markdown::Markdown::new(code)) as Box<dyn ReadTree>)
+        }
+    }
 }

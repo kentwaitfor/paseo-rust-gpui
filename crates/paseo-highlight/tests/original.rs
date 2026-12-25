@@ -186,6 +186,10 @@ fn deeply_nested_code_needs_little_memory_on_the_stack() {
             ("a.svelte", "{#if a}"),
             ("a.astro", "{`${"),
             ("a.vue", "{{["),
+            ("a.md", "> "),
+            ("a.md", "- "),
+            ("a.md", "*a **b "),
+            ("a.md", "_a_ ["),
         ] {
             highlight(&piece.repeat(5000), file);
         }

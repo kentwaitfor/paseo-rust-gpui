@@ -151,3 +151,19 @@ ${tops.join("")}`;
   writeFileSync(path.join(LANGUAGES, folder, "grammar.rs"), body);
   console.log(folder, body.length);
 }
+
+// Markdown is read without tables. Only its kinds of nodes come from the original.
+const { parser: markdown } = await load(module("@lezer/markdown"));
+const [, ...kinds] = markdown.nodeSet.types.map((type) => type.name.replace("URL", "Url"));
+writeFileSync(path.join(LANGUAGES, "markdown/nodes.rs"), `//! Written by \`compare/grammars.mjs\` from \`@lezer/markdown\`. Don't edit it.
+
+use crate::Style::*;
+use crate::lezer::spec::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+${kinds.map((name, index) => `    ${name}${index ? "" : " = 1"},\n`).join("")}}
+
+pub static NODES: [Node; ${kinds.length + 1}] = [
+${markdown.nodeSet.types.map((type) => `    node(${text(type.name)}, ${list(rules(type))}),\n`).join("")}];
+`);

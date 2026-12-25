@@ -70,16 +70,25 @@ impl Tree {
         start: usize,
         end: usize,
     ) -> Self {
+        Self::of_records(records, grammar.spec.nodes, grammar.top.1, start..end)
+    }
+
+    fn of_records(
+        records: &[Record],
+        nodes: &'static [Node],
+        top: u16,
+        range: Range<usize>,
+    ) -> Self {
         let mut builder = Builder {
             records,
-            nodes: grammar.spec.nodes,
-            min_repeat: u32::from(grammar.min_repeat()),
+            nodes,
+            min_repeat: nodes.len() as u32,
             parts: Vec::new(),
         };
         builder.parts.push(Part {
-            node: &grammar.spec.nodes[usize::from(grammar.top.1)],
-            start,
-            end,
+            node: &nodes[usize::from(top)],
+            start: range.start,
+            end: range.end,
             around: None,
             first_child: None,
             next: None,
@@ -348,5 +357,63 @@ fn in_buffer(record: Record, start: usize) -> Record {
         start: place(record.start),
         end: place(record.end),
         ..record
+    }
+}
+
+/// A tree that is written block by block, for code that is read without a grammar.
+pub struct Outline {
+    nodes: &'static [Node],
+    tree: Tree,
+    /// The blocks that are not finished, and the last part in each.
+    open: Vec<(usize, Option<usize>)>,
+}
+
+impl Outline {
+    /// `top` is the kind of the whole tree.
+    pub fn new(nodes: &'static [Node], top: u16) -> Self {
+        Self {
+            nodes,
+            tree: Tree::of_records(&[], nodes, top, 0..0),
+            open: vec![(0, None)],
+        }
+    }
+
+    /// Starts a block, in which others can be.
+    pub fn open(&mut self, kind: u16, start: usize) {
+        let place = self.add(&[], kind, start..start);
+        self.open.push((place, None));
+    }
+
+    /// Adds a block that is finished, with the records of what is in it.
+    pub fn add(&mut self, records: &[Record], kind: u16, range: Range<usize>) -> usize {
+        let mut block = Tree::of_records(records, self.nodes, kind, range);
+        let parts = &mut self.tree.parts;
+        let place = parts.len();
+        let moved = |index| index + place;
+        for part in &mut block.parts {
+            part.around = part.around.map(moved);
+            part.first_child = part.first_child.map(moved);
+            part.next = part.next.map(moved);
+        }
+        let (around, last) = self.open.last_mut().expect("the whole tree is open");
+        block.parts[0].around = Some(*around);
+        match last.replace(place) {
+            Some(last) => parts[last].next = Some(place),
+            None => parts[*around].first_child = Some(place),
+        }
+        parts.append(&mut block.parts);
+        place
+    }
+
+    /// Finishes the innermost block. It ends at `end`, or where the last block in it does.
+    pub fn close(&mut self, end: usize) {
+        let (block, last) = self.open.pop().expect("a block is open");
+        let last = last.map_or(0, |last| self.tree.parts[last].end);
+        self.tree.parts[block].end = end.max(last);
+    }
+
+    /// Takes the tree, when every block is finished.
+    pub fn take(&mut self) -> Tree {
+        std::mem::replace(self, Self::new(self.nodes, 0)).tree
     }
 }

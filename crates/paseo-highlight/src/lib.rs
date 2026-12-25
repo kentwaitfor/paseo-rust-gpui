@@ -1,8 +1,7 @@
 //! Colors code as Paseo does, for the daemon and the clients.
 //!
 //! [`Language::of_file`] finds the language, [`highlight`] says which part of the code is what, and
-//! [`Theme::colors`] gives each style its color. Languages are added one by one. Code in a language that is
-//! known but not added yet comes back without styles.
+//! [`Theme::colors`] gives each style its color.
 //!
 //! Nothing here opens a file or reads the clock.
 

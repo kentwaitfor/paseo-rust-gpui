@@ -13,7 +13,7 @@ const DAMPEN_INSERT_DEPTH: usize = 40;
 
 /// A node that the parser made. It covers the `size - 1` records before it.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Record {
+pub struct Record {
     pub term: u32,
     pub start: usize,
     pub end: usize,

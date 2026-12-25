@@ -221,9 +221,11 @@ impl Compiler<'_> {
             self.copy(&item, start);
         }
         if let Some(most) = most {
+            // Each one stops all that follow it. Trying them one by one would take very long for a large `most`.
+            let end = self.ops.len() + (most - least) * (item.len() + 1);
             for _ in least..most {
                 let at = self.ops.len();
-                self.ops.push(split(at + 1, at + 1 + item.len()));
+                self.ops.push(split(at + 1, end));
                 self.copy(&item, start);
             }
         } else {
@@ -503,6 +505,12 @@ mod tests {
             ("(?:a|b|cd)*", "abcdx", Some("abcd")),
             ("a{2,3}", "aaaa", Some("aaa")),
             ("a{2}", "a", None),
+            (
+                "(?:a{0,61}a)?b",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                None,
+            ),
+            ("a{0,3}?b", "aab", Some("aab")),
             (".*?b", "aabab", Some("aab")),
             ("(?:a*)*b", "aab", Some("aab")),
             ("(?:a?)+", "", Some("")),

@@ -16,13 +16,13 @@ pub use input::Input;
 pub use mixed::{At, Mixed, Nested, ReadTree, Start};
 pub use paint::paint;
 pub use parse::Parse;
-pub use stack::View;
-pub use tree::Tree;
+pub use stack::{Record, View};
+pub use tree::{Outline, Tree};
 
 /// What the files with the tables of a grammar are written with.
 pub mod spec {
     pub use super::grammar::Mode::*;
     pub use super::grammar::Specializer::Words;
     pub use super::grammar::Tokenizer::{Group, Local};
-    pub use super::grammar::{External, Spec, Specializer, Tokenizer, node, rule};
+    pub use super::grammar::{External, Node, Spec, Specializer, Tokenizer, node, rule};
 }
