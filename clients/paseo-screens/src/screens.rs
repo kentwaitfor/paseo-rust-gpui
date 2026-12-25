@@ -26,6 +26,7 @@ use paseo_ui::control::Press;
 use paseo_ui::layout::Viewport;
 use paseo_ui::lightbox::Lightbox;
 use paseo_ui::shell::{Screen, Shell};
+use paseo_ui::shortcuts;
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::Notice;
@@ -46,6 +47,7 @@ use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
 use crate::importing::Sessions;
+use crate::keys::Switching;
 use crate::labels::Labels;
 use crate::managing;
 use crate::new_agent::NewAgents;
@@ -83,7 +85,7 @@ pub struct Screens {
     pub(crate) reading: Reading,
     pub(crate) told: Told,
     pub(crate) loaded: chats::Shown,
-    activities: Activities,
+    pub(crate) activities: Activities,
     arrangement: Arrangement,
     /// What rows show.
     shown: Shown,
@@ -152,13 +154,14 @@ pub struct Screens {
     header: Entity<HeaderView>,
     pub(crate) row: Entity<TabsView>,
     switcher: Entity<SwitcherView>,
+    pub(crate) switching: Switching,
     /// What the daemon knows of this.
     pub(crate) viewed: Option<String>,
     folder: Option<String>,
     kept_open: BTreeSet<String>,
     /// What the open chat waits for.
     pub(crate) notice: Entity<Notice>,
-    _subscriptions: [Subscription; 11],
+    _subscriptions: [Subscription; 10],
 }
 
 impl Screens {
@@ -186,7 +189,7 @@ impl Screens {
             let time = clock.clone();
             let row = cx.new(|cx| TabsView::new(move |cx| time(cx), cx));
             let switcher = cx.new(SwitcherView::new);
-            Self::hear_keys(window, cx);
+            Self::hear_find(window, cx);
             let files = daemon.clone();
             let ask = move |file: There, unless: Option<String>| -> Answered {
                 let wanted = ReadFile::named(&file.path, file.folder.as_deref());
@@ -203,7 +206,6 @@ impl Screens {
                     cx.subscribe_in(&subagents.view, window, Self::hear_track),
                     cx.subscribe_in(&switcher, window, Self::hear_tabs),
                     cx.observe_window_activation(window, Self::show),
-                    cx.observe_keystrokes(Self::hear_key),
                     cx.subscribe_in(&own_shell, window, Self::hear_shell),
                     cx.observe(&own_shell, |screens, shell, cx| {
                         let is_covered = shell.read(cx).is_covered();
@@ -224,6 +226,7 @@ impl Screens {
                 ],
                 notice: cx.new(Notice::new),
                 daemon,
+                switching: Switching::new(clock.clone(), window, cx),
                 clock,
                 shell: weak,
                 sending: Sending::of(cx),
@@ -280,11 +283,14 @@ impl Screens {
                 kept_open: BTreeSet::new(),
             };
             if let Some(key) = selected {
+                screens.switching.visit(&key, &*storage(cx));
                 screens.select(key);
             }
             screens.show(window, cx);
             screens
         });
+        shortcuts::answer(&screens, window, cx);
+        shell.cover_with(screens.read(cx).switching.view.clone().into(), cx);
         let own = screens.read(cx);
         let (list, header) = (own.list.clone(), own.header.clone());
         let own_is_open = own.selected.is_some();
@@ -897,14 +903,7 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         match event {
-            TabsEvent::Select(tab) => {
-                self.await_no_agent();
-                if let Some(tabs) = self.open_tabs() {
-                    tabs.select(tab);
-                }
-                self.attention.focus();
-                self.show(window, cx);
-            }
+            TabsEvent::Select(tab) => self.go_to_tab(tab, window, cx),
             TabsEvent::New(NewTab::Agent) => self.new_agent(window, cx),
             TabsEvent::New(NewTab::Terminal) => self.new_terminal(window, cx),
             TabsEvent::Reopen => self.reopen_last(window, cx),
@@ -922,7 +921,7 @@ impl Screens {
         // Without the shell there is nothing in front.
         let _ = self
             .shell
-            .update(cx, |shell, cx| shell.leave_front(window, cx));
+            .update(cx, |shell, cx| shell.go_to_main(window, cx));
     }
 
     /// Opens a workspace, and on a phone goes from the list to it.
@@ -934,6 +933,7 @@ impl Screens {
     }
 
     pub(crate) fn open_workspace(&mut self, key: WorkspaceKey, cx: &mut Context<Self>) {
+        self.switching.visit(&key, &*storage(cx));
         self.select(key);
         self.show_in_shell(Some(self.header.clone().into()), cx);
     }

@@ -43,6 +43,6 @@ pub use picture::Picture;
 pub use recent::{Held, RecentEvent, RecentView};
 pub use setup_panel::{Observed, SetupEvent, SetupPanel};
 pub use switcher::SwitcherView;
-pub use tabs::{NewTab, REOPEN_CLOSED, TabsEvent, TabsView};
+pub use tabs::{NewTab, TabsEvent, TabsView};
 pub use track::{Background, Starter, Track, TrackEvent, TrackRow, TrackView};
 pub use view::{ListEvent, ListView};

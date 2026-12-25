@@ -53,14 +53,6 @@ impl Screens {
         match asked {
             Asked::AddProject => self.ask_for_project(window, cx),
             Asked::NewWorkspace => self.new_workspace(window, cx),
-            Asked::ArchiveWorkspace => {
-                if self.is_selecting(window, cx) {
-                    self.archive_selected(window, cx);
-                } else if let Some(key) = self.selected.clone() {
-                    self.archive(&key, window, cx);
-                }
-            }
-            Asked::UndoArchive => self.undo_last_archive(cx),
             Asked::DisplayPreferences => {
                 self.list
                     .update(cx, |list, cx| list.toggle_display(window, cx));

@@ -83,6 +83,8 @@ mod importing;
 mod issues;
 #[path = "screens/kept_pictures.rs"]
 mod kept_pictures;
+#[path = "screens/keys.rs"]
+mod keys;
 #[path = "screens/labels.rs"]
 mod labels;
 #[path = "screens/large_box.rs"]

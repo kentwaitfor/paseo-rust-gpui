@@ -20,7 +20,7 @@ use crate::names::{self, Name, Named};
 use crate::overlay::Overlay;
 use crate::pointer::sizing;
 use crate::popup::{focus_beside, is_compact};
-use crate::shell::{AddProject, FocusNext, FocusPrevious, ToggleSidebar};
+use crate::shell::{FocusNext, FocusPrevious};
 use crate::text_field::TextField;
 use crate::theme::{ActiveTheme, radius};
 
@@ -533,9 +533,6 @@ impl<F: Filling> Render for Form<F> {
             .on_action(cx.listener(|sheet, _: &FocusPrevious, window, cx| {
                 focus_beside(&sheet.focus, true, window, cx);
             }))
-            // What is behind it stays as it is.
-            .on_action(|_: &ToggleSidebar, _, _| {})
-            .on_action(|_: &AddProject, _, _| {})
             .children(self.is_new.then(|| Self::after_first_picture(cx)))
             .child(content)
     }

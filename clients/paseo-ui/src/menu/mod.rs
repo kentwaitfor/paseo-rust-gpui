@@ -39,7 +39,6 @@ use crate::pointer::{Pointer, sizing};
 pub use crate::popup::Opens;
 use crate::popup::{IS_NATIVE, Opening, backdrop, focus_beside, frame, is_compact};
 use crate::sheet::{Gone, Leave, Panel, Stops, panel};
-use crate::shortcut::Keyboard;
 use crate::theme::{ActiveTheme, Theme, icon, radius};
 use crate::tight::tight;
 
@@ -650,7 +649,8 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             (Does::Act { .. }, _) if item.shortcut.is_some() => {
                 let shortcut = item.shortcut.filter(|_| !IS_NATIVE);
                 let small = lines(window).1;
-                shortcut.map(|keys| div().child(keys.badge(Keyboard::of(cx), small, theme)))
+                let keys = shortcut.and_then(|keys| keys.draw(small, cx));
+                keys.map(|keys| div().child(keys))
             }
             (Does::Act { .. }, _) if item.hint.is_some() => item.hint.clone().map(|hint| {
                 div()

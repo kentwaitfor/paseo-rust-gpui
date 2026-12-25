@@ -12,7 +12,7 @@ use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::loader::{SpinnerSize, spinner, spinner_of};
 use crate::names::{Name, Named};
-use crate::shortcut::{Keyboard, Shortcut};
+use crate::shortcuts::KeyHint;
 use crate::theme::{ActiveTheme, Theme, icon, radius};
 
 /// Where a button is, which decides its size and shape.
@@ -273,7 +273,7 @@ pub enum Use {
 pub(crate) fn text_button(
     (name, label): (Name, SharedString),
     look: Look,
-    shortcut: Option<Shortcut>,
+    shortcut: Option<KeyHint>,
     state: Use,
     sizing: Sizing,
     window: &Window,
@@ -321,9 +321,9 @@ pub(crate) fn text_button(
         })
         .children(ring)
         .child(label)
-        .children(shortcut.map(|shortcut| {
+        .children(shortcut.and_then(|shortcut| {
             // The badge has room around it, which would come on top of the gap.
-            shortcut.badge(Keyboard::of(cx), line, theme).ml(px(-4.))
+            Some(shortcut.draw(line, cx)?.ml(px(-4.)))
         }));
     Control::new(name, button, Ring::Around(radius::FULL)).inert(!is_ready)
 }

@@ -16,6 +16,7 @@ use gpui::{
 };
 use jiff::Zoned;
 use paseo_protocol::CheckoutWorktree;
+use paseo_shortcuts as shortcuts;
 use paseo_ui::control::{Control, Tooltip};
 use paseo_ui::floating::Side;
 use paseo_ui::icon::Icon;
@@ -23,7 +24,6 @@ use paseo_ui::layout::Sizing;
 use paseo_ui::names::{Name, Named};
 use paseo_ui::picker::{self, Finds, Opens, Picker, PickerEvent, Searched, choice_button};
 use paseo_ui::pointer::sizing;
-use paseo_ui::shortcut::Shortcut;
 use paseo_ui::theme::{ActiveTheme, Theme, icon};
 use paseo_workspaces::ProjectKey;
 use paseo_workspaces::new_workspace::{
@@ -40,8 +40,6 @@ use crate::sizes::Sizes;
 
 /// How long after the last letter the daemon is asked.
 const PAUSE: Duration = Duration::from_millis(180);
-const NEW_WORKSPACE: Shortcut = Shortcut::same("N");
-const OPEN_PROJECT: Shortcut = Shortcut::same("O");
 
 type Row<T> = picker::Choice<T>;
 
@@ -551,7 +549,7 @@ impl Render for AddProject {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let row = Row::new((), "Add project").quiet_icon(Icon::FolderPlus);
         let row = match sizing(window, cx) {
-            Sizing::Pointer => row.shortcut(OPEN_PROJECT),
+            Sizing::Pointer => row.shortcut(shortcuts::Action::OpenProject),
             Sizing::Touch => row,
         };
         let fields = self.0.clone();
@@ -625,7 +623,7 @@ impl FieldsView {
         let field = self.field(names::PROJECT, "Project", "Choose the project", says);
         Field {
             spoken: Some("Workspace project"),
-            hint: field.hint.clone().shortcut(NEW_WORKSPACE),
+            hint: field.hint.clone().shortcut(shortcuts::Action::NewWorkspace),
             ..field
         }
     }

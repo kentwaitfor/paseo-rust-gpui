@@ -1,78 +1,28 @@
 //! What the user does with the tabs of terminals: opening and naming them.
 
 use gpui::prelude::*;
-use gpui::{
-    App, ClipboardItem, Context, Entity, KeyBinding, NoAction, Task, WeakEntity, Window, actions,
-};
-use paseo_chat_view::ChatView;
+use gpui::{App, ClipboardItem, Context, KeyBinding, NoAction, Task, Window};
 use paseo_client::directory::Progress;
 use paseo_client::terminals::{Place, Terminal};
-use paseo_ui::overlay;
 use paseo_ui::rename::Rename;
-use paseo_ui::shortcut::Keyboard;
+use paseo_ui::shortcuts::TERMINAL;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::{Subject, WorkspaceKey};
 
-use crate::names;
 use crate::screens::Screens;
 use crate::terminal::default_colors;
-
-actions!(
-    workspace,
-    [
-        NewAgent,
-        NewTerminal,
-        NewWorkspace,
-        CloseTab,
-        ReopenTab,
-        Find
-    ]
-);
+use crate::{finding, names};
 
 /// Of the title of a terminal.
 const MOST_LETTERS: usize = 200;
 
-/// Sets up the keys that work everywhere in the app.
+/// Sets up the keys that are none of the app's shortcuts.
 pub fn init(cx: &mut App) {
-    // The first is how it is written, and the second what some systems tell.
-    let new = |keys| KeyBinding::new(keys, NewTerminal, None);
-    cx.bind_keys(["ctrl-shift-`", "ctrl-~"].map(new));
-    let is_mac = *cx.global::<Keyboard>() == Keyboard::Mac;
-    let agent = if is_mac {
-        "cmd-shift-a"
-    } else {
-        "ctrl-shift-a"
-    };
-    // A browser keeps the usual keys for its own tabs.
-    let (close, reopen) = match (cfg!(target_family = "wasm"), is_mac) {
-        (true, _) => ("alt-shift-w", "alt-shift-t"),
-        (false, true) => ("cmd-w", "cmd-shift-t"),
-        (false, false) => ("ctrl-w", "ctrl-shift-t"),
-    };
-    let find = if is_mac { "cmd-f" } else { "ctrl-f" };
-    let workspace = if is_mac { "cmd-n" } else { "ctrl-n" };
-    cx.bind_keys([
-        KeyBinding::new(find, Find, None),
-        KeyBinding::new(close, CloseTab, None),
-        KeyBinding::new(reopen, ReopenTab, None),
-        KeyBinding::new(agent, NewAgent, None),
-        KeyBinding::new(workspace, NewWorkspace, None),
-    ]);
-    // The program in a terminal needs these.
-    let for_program = |keys| KeyBinding::new(keys, NoAction, Some("Terminal"));
-    cx.bind_keys(
-        [
-            "ctrl-b",
-            "ctrl-n",
-            "ctrl-w",
-            "ctrl-shift-a",
-            "ctrl-shift-t",
-            "tab",
-            "shift-tab",
-        ]
-        .map(for_program),
-    );
+    // Elsewhere they move the focus.
+    let for_program = |keys| KeyBinding::new(keys, NoAction, Some(TERMINAL));
+    cx.bind_keys(["tab", "shift-tab"].map(for_program));
+    finding::init(cx);
 }
 
 /// A terminal that the user wants in a workspace.
@@ -83,54 +33,6 @@ pub(crate) enum Making {
 }
 
 impl Screens {
-    /// The keys work wherever the focus is.
-    pub(crate) fn hear_keys(window: &Window, cx: &mut Context<Self>) {
-        fn hear<A: gpui::Action>(
-            act: fn(&mut Screens, &mut Window, &mut Context<Screens>),
-            window: &Window,
-            cx: &mut Context<Screens>,
-        ) {
-            let (window, screens) = (window.window_handle(), cx.weak_entity());
-            App::on_action(cx, move |_: &A, cx| {
-                let screens: WeakEntity<Screens> = screens.clone();
-                // The window is busy with the key.
-                cx.defer(move |cx| {
-                    let _ = window.update(cx, |_, window, cx| {
-                        screens.update(cx, |screens, cx| act(screens, window, cx))
-                    });
-                });
-            });
-        }
-        hear::<NewAgent>(Self::new_agent, window, cx);
-        hear::<NewTerminal>(Self::new_terminal, window, cx);
-        hear::<NewWorkspace>(Self::press_new_workspace, window, cx);
-        hear::<CloseTab>(Self::close_shown, window, cx);
-        hear::<ReopenTab>(Self::reopen_last, window, cx);
-        let (window, screens) = (window.window_handle(), cx.weak_entity());
-        App::on_action(cx, move |_: &Find, cx| {
-            let chat = screens.read_with(cx, |screens, _| screens.shown_chat());
-            let Some(chat) = chat.ok().flatten().filter(|_| !overlay::is_open(cx)) else {
-                // Something else may have a use for the key.
-                cx.propagate();
-                return;
-            };
-            // The window is busy with the key.
-            cx.defer(move |cx| {
-                let _ = window.update(cx, |_, window, cx| {
-                    chat.update(cx, |chat, cx| chat.find(window, cx));
-                });
-            });
-        });
-    }
-
-    fn shown_chat(&self) -> Option<Entity<ChatView>> {
-        let chat = match self.shown_subagent() {
-            Some(key) => self.subagents.chats.get(&key),
-            None => self.chats.get(&self.shown_agent()?),
-        };
-        chat.cloned()
-    }
-
     /// Where terminals of the open workspace start, if the daemon said so.
     pub(crate) fn place(&self) -> Option<Place> {
         let said = self.workspace()?;

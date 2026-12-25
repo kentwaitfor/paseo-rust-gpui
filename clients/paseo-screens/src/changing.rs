@@ -75,7 +75,7 @@ impl Screens {
     }
 
     /// One after the other, or two presses could end the wrong way round.
-    fn pin(&mut self, key: &WorkspaceKey, is_pinned: bool, cx: &Context<Self>) {
+    pub(crate) fn pin(&mut self, key: &WorkspaceKey, is_pinned: bool, cx: &Context<Self>) {
         if !self.pinning.insert(key.clone()) {
             return;
         }

@@ -7,7 +7,7 @@ use paseo_text_match::{Leniency, Score, Search, Text};
 
 use crate::icon::Icon;
 use crate::names::Name;
-use crate::shortcut::Shortcut;
+use crate::shortcuts::KeyHint;
 
 /// One thing to pick, which stands for the value `T`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,7 +33,7 @@ pub struct Choice<T> {
     /// Small and muted at the end of its row.
     pub note: Option<SharedString>,
     /// The keys that do the same, at the end of its row.
-    pub shortcut: Option<Shortcut>,
+    pub shortcut: Option<KeyHint>,
     /// What tests call it, instead of its place in the list.
     pub name: Option<Name>,
     /// What a screen reader says instead of the label.
@@ -122,8 +122,8 @@ impl<T> Choice<T> {
     }
 
     #[must_use]
-    pub const fn shortcut(mut self, shortcut: Shortcut) -> Self {
-        self.shortcut = Some(shortcut);
+    pub fn shortcut(mut self, shortcut: impl Into<KeyHint>) -> Self {
+        self.shortcut = Some(shortcut.into());
         self
     }
 

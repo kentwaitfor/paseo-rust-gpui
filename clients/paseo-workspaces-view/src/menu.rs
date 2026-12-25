@@ -3,11 +3,11 @@
 use gpui::prelude::*;
 use gpui::{App, Entity, MouseButton, Pixels, Role, SharedString, div, linear_color_stop};
 use gpui::{linear_gradient, px};
+use paseo_shortcuts as shortcuts;
 use paseo_ui::control::{Control, Press, Ring};
 use paseo_ui::icon::Icon;
 use paseo_ui::menu::{Entry, Item, Menu};
 use paseo_ui::names::Named;
-use paseo_ui::shortcut::Shortcut;
 use paseo_ui::theme::{Theme, icon, radius};
 use paseo_workspaces::{Action, Catalog, Choice, Group, ProjectKey, Workspace, WorkspaceKey};
 
@@ -16,7 +16,6 @@ use crate::mark::Backdrop;
 use crate::names;
 use crate::sizes::{Sizes, TITLE_LINE};
 
-const ARCHIVE_KEYS: Shortcut = Shortcut::same("⌫").shifted();
 pub(crate) const PROJECT_WIDTH: Pixels = px(220.);
 const OPEN_FOLDER: &str = "Open in file manager";
 pub(crate) const TITLE: &str = "Workspace actions";
@@ -68,7 +67,7 @@ pub(crate) fn entries(
         );
         let item = item.icon_of(drawing, icon::SM);
         match action == Action::Archive && is_open {
-            true => item.shortcut(ARCHIVE_KEYS).into(),
+            true => item.shortcut(shortcuts::Action::ArchiveWorkspace).into(),
             false => item.into(),
         }
     };

@@ -912,8 +912,6 @@ pub(crate) fn connect(
             // The screens, the settings or the menu for help hear it.
             Asked::AddProject
             | Asked::NewWorkspace
-            | Asked::ArchiveWorkspace
-            | Asked::UndoArchive
             | Asked::DisplayPreferences
             | Asked::OpenSettings
             | Asked::AgentProfiles

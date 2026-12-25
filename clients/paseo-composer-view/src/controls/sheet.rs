@@ -22,7 +22,6 @@ use paseo_ui::pointer::Pointer;
 use paseo_ui::sheet::{Done, Filling};
 use paseo_ui::text_field::{Kind, TextField, TextFieldEvent};
 
-use super::models::is_toggle;
 use super::profiles::{Act, ProfileAct};
 use super::rows::Rows;
 use super::{Asked, Hear};
@@ -260,10 +259,6 @@ impl Sheet {
 
     /// True if the key was for the sheet.
     fn hear(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if is_toggle(key, cx) {
-            cx.emit(Done);
-            return true;
-        }
         if self.page != Page::Models || key.modifiers.modified() {
             return false;
         }
