@@ -40,6 +40,7 @@ use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 
 use crate::hosts::Hosts;
+use crate::project_config::{Remote, projects};
 use crate::say;
 
 /// A page connects to the daemon that it came from.
@@ -426,7 +427,7 @@ impl Connected {
 }
 
 /// What the user reads. The daemon's own words are enough.
-fn why(failure: Failure) -> String {
+pub(crate) fn why(failure: Failure) -> String {
     match failure {
         Failure::Refused { error, .. } => error,
         failure => failure.to_string(),
@@ -565,6 +566,8 @@ pub(crate) struct Daemons {
     links: BTreeMap<LinkId, Link>,
     next: LinkId,
     shown: Option<(LinkId, [Task<()>; 3])>,
+    /// Whose projects the settings show, and what follows them.
+    projects: Option<(LinkId, Task<()>)>,
 }
 
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.
@@ -618,6 +621,7 @@ impl Daemons {
             links: BTreeMap::new(),
             next: LinkId(0),
             shown: None,
+            projects: None,
             last: None,
         };
         let last = paseo_screens::last_host(&**storage);
@@ -712,13 +716,14 @@ impl Daemons {
     }
 
     /// Tells the settings about the daemon that the screens show, or about the first known one.
-    fn tell_settings(&self, cx: &mut Context<Self>) {
-        let shown = self.shown.as_ref().and_then(|(id, _)| self.links.get(id));
-        let mut reached = shown.into_iter().chain(self.links.values());
-        let host = reached.find_map(|link| {
-            let known = self.hosts.at(&link.connection)?;
-            Some(host(known, &link.client))
+    fn tell_settings(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown.as_ref().map(|(id, _)| *id);
+        let mut reached = shown.into_iter().chain(self.links.keys().copied());
+        let found = reached.find_map(|id| {
+            let link = self.links.get(&id)?;
+            Some((id, link, self.hosts.at(&link.connection)?))
         });
+        let host = found.map(|(_, link, known)| host(known, &link.client));
         let known = self.hosts.all().iter();
         let known = known.map(|host| {
             let is_it = |link: &&Link| {
@@ -728,10 +733,50 @@ impl Daemons {
             known_host(host, self.links.values().find(is_it))
         });
         let known = known.collect();
+        let of = found.map(|(id, link, known)| {
+            let name = known.label().to_owned();
+            (id, link.client.clone(), known.server_id().clone(), name)
+        });
         self.settings.update(cx, |settings, cx| {
             settings.set_host(host, cx);
             settings.set_known(known, cx);
         });
+        let followed = self.projects.as_ref().map(|(id, _)| *id);
+        if followed != of.as_ref().map(|(id, ..)| *id) {
+            self.projects = of.map(|(id, client, server, name)| {
+                (id, self.follow_projects(client, server, name, cx))
+            });
+            if self.projects.is_none() {
+                self.settings
+                    .update(cx, |settings, cx| settings.set_project_store(None, cx));
+            }
+        }
+    }
+
+    /// Shows the projects of this daemon in the settings, as long as the task is kept.
+    fn follow_projects(
+        &self,
+        client: Client,
+        server: ServerId,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let mut directory = client.directory();
+        self.settings.update(cx, |settings, cx| {
+            settings.set_project_store(Some(Rc::new(Remote(client))), cx);
+        });
+        let settings = self.settings.downgrade();
+        cx.spawn(async move |_, cx| {
+            let mut next = Some(directory.shown());
+            while let Some(shown) = next {
+                let projects = projects(server.as_str(), &name, &shown);
+                let told = settings.update(cx, |settings, cx| settings.set_projects(projects, cx));
+                if told.is_err() {
+                    break;
+                }
+                next = directory.changed().await;
+            }
+        })
     }
 
     /// Whether this is what to show at the start.

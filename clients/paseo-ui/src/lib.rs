@@ -28,6 +28,7 @@ pub mod picker;
 pub mod pointer;
 pub mod popover;
 mod popup;
+pub mod project_tile;
 pub mod provider_icon;
 pub mod question;
 pub mod rail;

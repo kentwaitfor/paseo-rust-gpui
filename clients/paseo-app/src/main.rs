@@ -2,6 +2,7 @@
 
 mod daemon;
 mod hosts;
+mod project_config;
 mod settings;
 mod storage;
 

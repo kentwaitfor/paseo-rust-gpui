@@ -1,19 +1,23 @@
 // Opens the settings of the original app and writes down where everything in them is. The Rust client has to put it in
 // the same places: see paseo-settings-view/tests/places.rs. Needs `npm ci` in parity. No window opens.
 //
-//   node measure-settings.mjs <file> [--pictures <folder>] [--browser <program>]
+//   node measure-settings.mjs <file> [--pictures <folder>] [--browser <program>] [--only project,project-phone]
+//
+// With --only, the other looks in the file stay as they are.
 
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { Daemon, originalDaemon } from "../../parity/src/daemon.ts";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { pictures: { type: "string" }, browser: { type: "string" } },
+  options: { pictures: { type: "string" }, browser: { type: "string" }, only: { type: "string" } },
 });
 const [file] = positionals;
 
@@ -29,7 +33,21 @@ const looks = [
     { name, size: WIDE, page: "/hosts" },
     { name: `${name}-phone`, size: PHONE, page: "/hosts" },
   ]),
+  ...["projects", "project", "blank-project", "broken-project", "script"].flatMap((name) => [
+    { name, size: WIDE, page: "/hosts/projects" },
+    { name: `${name}-phone`, size: PHONE, page: "/hosts/projects" },
+  ]),
 ];
+/** What each project says about itself. The first one is a repository in which this is new. */
+const files = {
+  shop: JSON.stringify({
+    worktree: { setup: ["npm ci", "npm run build"], teardown: "docker compose down" },
+    scripts: { dev: { type: "service", command: "npm run dev", port: 3000 }, test: { command: "npm test" } },
+    metadataGeneration: { branchName: { instructions: "Start with feat/ or fix/" } },
+  }),
+  blank: null,
+  broken: "{",
+};
 
 const home = await mkdtemp(path.join(await realpath(os.tmpdir()), "paseo-client-test-"));
 // Nobody's account may be used, so no provider is on.
@@ -40,15 +58,37 @@ await writeFile(path.join(home, ".paseo/config.json"), JSON.stringify({ version:
 const daemon = await Daemon.start(originalDaemon(), {
   userHome: home, logFile: path.join(home, "daemon.log"), env: { PASEO_WEB_UI_ENABLED: "true" },
 });
-const { chromium } = createRequire(path.join(import.meta.dirname, "../../parity/package.json"))("playwright");
+const parity = createRequire(path.join(import.meta.dirname, "../../parity/package.json"));
+const { DaemonClient } = await import(pathToFileURL(parity.resolve("@getpaseo/client/internal/daemon-client")));
+const client = new DaemonClient({ url: daemon.url, clientId: "measure", clientType: "cli" });
+const { chromium } = parity("playwright");
 const browser = await chromium.launch({ executablePath: values.browser });
 try {
   if (values.pictures) await mkdir(values.pictures, { recursive: true });
+  await client.connect();
+  for (const [name, file] of Object.entries(files)) {
+    const folder = path.join(home, name);
+    await mkdir(folder);
+    const git = (...args) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@example.com", ...args], { cwd: folder });
+    if (name === "shop") {
+      git("init", "-q");
+      git("commit", "-q", "--allow-empty", "-m", "Start");
+    }
+    if (file) await writeFile(path.join(folder, "paseo.json"), file);
+    await client.openProject(folder);
+  }
+  const before = values.only ? JSON.parse(await readFile(file, "utf8")) : [];
   const measured = [];
-  for (const look of looks) measured.push(await measure(look));
+  for (const look of looks) {
+    const isWanted = !values.only || values.only.split(",").includes(look.name);
+    const known = before.find(({ name }) => name === look.name);
+    if (isWanted) measured.push(await measure(look));
+    else if (known) measured.push(known);
+  }
   await writeFile(file, `[\n  ${measured.map((look) => JSON.stringify(look)).join(",\n  ")}\n]\n`);
 } finally {
   await browser.close();
+  await client.close();
   await daemon.stop();
   await rm(home, { recursive: true, force: true });
 }
@@ -59,8 +99,9 @@ async function measure({ name, size, page: route }) {
   await page.addInitScript(() => {
     localStorage.setItem("@paseo:onboarding", JSON.stringify({ completedAt: "2026-01-01T00:00:00Z" }));
   });
-  await page.goto(`http://${new URL(daemon.url).host}/settings${route}`);
-  if (route === "/hosts") {
+  const isAboutProjects = route === "/hosts/projects";
+  await page.goto(`http://${new URL(daemon.url).host}/settings${isAboutProjects ? "/hosts" : route}`);
+  if (route.startsWith("/hosts")) {
     const row = page.locator('[data-testid^="client-host-row-"]');
     await row.getByText("v0.").waitFor();
     // It says otherwise what this machine is and how it is called.
@@ -77,8 +118,23 @@ async function measure({ name, size, page: route }) {
       await page.getByTestId("client-host-detail-page").waitFor();
     }
   }
+  if (isAboutProjects) {
+    const id = await page.evaluate(() => JSON.parse(localStorage.getItem("@paseo:daemon-registry"))[0].serverId);
+    await page.goto(`http://${new URL(daemon.url).host}/settings/hosts/${id}/projects`);
+    const wanted = { project: "shop", script: "shop", "blank-project": "blank", "broken-project": "broken" }[name.replace("-phone", "")];
+    const row = (project) => page.locator(`[data-testid^="project-row-"][data-testid$="/${project}"]`);
+    await row("shop").waitFor();
+    if (wanted) {
+      await row(wanted).click();
+      await page.getByTestId(wanted === "broken" ? "invalid-callout" : "save-button").waitFor();
+    }
+    if (name.startsWith("script")) {
+      await page.getByText("dev", { exact: true }).click();
+      await page.getByTestId("script-edit-save").waitFor();
+    }
+  }
   const first = { general: "Language", appearance: "Theme", sidebar: "Sidebar view", chat: "Sending", notifications: "Enable notifications", about: "App version" };
-  if (route !== "/hosts") {
+  if (!route.startsWith("/hosts")) {
     const isAlonePage = size === PHONE && route !== "";
     const own = isAlonePage ? page.getByText(first[route.slice(1)]) : page.getByTestId("settings-section-general");
     await own.first().waitFor();
@@ -109,5 +165,6 @@ async function measure({ name, size, page: route }) {
     return { places: Object.fromEntries(named.filter(isAlone)), texts: words };
   });
   await context.close();
-  return { name, size: [size.width, size.height], page: route.slice(1), places, texts };
+  const own = Object.fromEntries(Object.entries(places).map(([name, place]) => [name.replace(home, ""), place]));
+  return { name, size: [size.width, size.height], page: route.slice(1), places: own, texts };
 }

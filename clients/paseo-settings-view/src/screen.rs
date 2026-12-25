@@ -1,5 +1,7 @@
 //! The settings in a window.
 
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{
     App, Context, Div, Entity, EventEmitter, FontWeight, ScrollHandle, Task, WeakEntity, Window,
@@ -22,12 +24,13 @@ use crate::appearance::Appearance;
 use crate::chat::Chat;
 use crate::choices::Choices;
 use crate::confirm::Confirm;
-use crate::host::Host;
+use crate::host::{Host, Reach};
 use crate::hosts::{Hosts, Known, Wish};
 use crate::list::{back, groups};
 use crate::names;
 use crate::notifications::Notifications;
-use crate::page::{AppPage, Page};
+use crate::page::{AppPage, HostPage, Page};
+use crate::projects::{ProjectPages, ProjectStore, Projects};
 use crate::sidebar::Sidebar;
 use paseo_ui::card::line;
 
@@ -69,6 +72,7 @@ pub struct SettingsScreen {
     notifications: Entity<Notifications>,
     about: Entity<About>,
     hosts: Entity<Hosts>,
+    projects: Entity<ProjectPages>,
     host: Option<Host>,
     /// None for the list alone, which only a narrow window shows.
     page: Option<Page>,
@@ -92,6 +96,8 @@ impl SettingsScreen {
         let notifications = cx.new(|cx| Notifications::new(choices, cx));
         let hosts = cx.new(Hosts::new);
         cx.subscribe_in(&hosts, window, Self::hear).detach();
+        let projects = cx.new(|_| ProjectPages::new(shell));
+        cx.observe(&projects, |_, _, cx| cx.notify()).detach();
         cx.observe(shell, |_, _, cx| cx.notify()).detach();
         Self {
             shell: shell.downgrade(),
@@ -101,6 +107,7 @@ impl SettingsScreen {
             notifications,
             about: cx.new(|_| About::new()),
             hosts,
+            projects,
             host: None,
             page: None,
             list_at: ScrollHandle::new(),
@@ -111,6 +118,11 @@ impl SettingsScreen {
     /// Whose pages the list offers. Without one it offers to add one.
     pub fn set_host(&mut self, host: Option<Host>, cx: &mut Context<Self>) {
         if self.host != host {
+            let is_online = host
+                .as_ref()
+                .is_some_and(|host| host.reach == Reach::Online);
+            self.projects
+                .update(cx, |projects, cx| projects.set_online(is_online, cx));
             self.host = host;
             cx.notify();
         }
@@ -120,6 +132,21 @@ impl SettingsScreen {
     pub fn set_known(&mut self, known: Vec<Known>, cx: &mut Context<Self>) {
         self.hosts
             .update(cx, |hosts, cx| hosts.set_known(known, cx));
+    }
+
+    /// Whose projects the settings show.
+    pub fn set_project_store(
+        &mut self,
+        store: Option<Rc<dyn ProjectStore>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.projects
+            .update(cx, |projects, cx| projects.set_store(store, cx));
+    }
+
+    pub fn set_projects(&mut self, projects: Projects, cx: &mut Context<Self>) {
+        self.projects
+            .update(cx, |pages, cx| pages.set_projects(projects, cx));
     }
 
     /// Does what the pages of the hosts ask for.
@@ -231,8 +258,14 @@ impl SettingsScreen {
         self.page == Some(Page::App(AppPage::Hosts)) && self.hosts.read(cx).opened().is_some()
     }
 
+    fn shows_project(&self, cx: &App) -> bool {
+        self.page == Some(Page::Host(HostPage::Projects)) && self.projects.read(cx).is_open()
+    }
+
     pub fn open(&mut self, page: Page, cx: &mut Context<Self>) {
         self.hosts.update(cx, |hosts, cx| hosts.open(None, cx));
+        self.projects
+            .update(cx, |projects, cx| projects.open(None, cx));
         if self.page != Some(page) {
             self.page = Some(page);
             self.page_at = ScrollHandle::new();
@@ -256,6 +289,9 @@ impl SettingsScreen {
             .is_some_and(|shell| shell.read(cx).room(window).is_compact);
         if is_compact && self.shows_host(cx) {
             self.open_host(None, cx);
+        } else if is_compact && self.shows_project(cx) {
+            self.projects
+                .update(cx, |projects, cx| projects.open(None, cx));
         } else if is_compact && self.page.take().is_some() {
             cx.notify();
         } else {
@@ -373,8 +409,8 @@ impl SettingsScreen {
                     .child(self.list(Some(page), room, window, cx)),
             );
         let size = theme.font_sizes.xl4;
-        // The page of a host has a title of its own.
-        let title = (!self.shows_host(cx)).then(|| {
+        // The pages of one host and of one project have titles of their own.
+        let title = (!self.shows_host(cx) && !self.shows_project(cx)).then(|| {
             div().flex().mb_6().ml_1().child(
                 div()
                     .named(names::DETAIL_TITLE)
@@ -415,6 +451,7 @@ impl SettingsScreen {
             Page::App(AppPage::Notifications) => Some(div().child(self.notifications.clone())),
             Page::App(AppPage::About) => Some(div().child(self.about.clone())),
             Page::App(AppPage::Hosts) => Some(div().child(self.hosts.clone())),
+            Page::Host(HostPage::Projects) => Some(div().child(self.projects.clone())),
             Page::App(_) | Page::Host(_) => None,
         }
     }
@@ -449,6 +486,8 @@ impl Render for SettingsScreen {
             .update(cx, |page, _| page.fit(room.sizing));
         self.hosts
             .update(cx, |hosts, _| hosts.fit(room.is_compact, room.sizing));
+        self.projects
+            .update(cx, |pages, _| pages.fit(room.is_compact, room.sizing));
         let content = if room.is_compact {
             self.compact(&room, window, cx)
         } else {

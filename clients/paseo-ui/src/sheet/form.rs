@@ -26,8 +26,6 @@ actions!(sheet, [CloseSheet]);
 
 const CONTEXT: &str = "Sheet";
 const FADE: Duration = Duration::from_millis(160);
-/// The most of a wide window that a dialog takes.
-const WIDTH: Pixels = px(520.);
 const HEIGHT: f32 = 0.85;
 
 pub(crate) fn init(cx: &mut App) {
@@ -38,6 +36,8 @@ pub(crate) fn init(cx: &mut App) {
 pub trait Filling: EventEmitter<Done> + Sized + 'static {
     /// How much of a phone the sheet covers at first, and at most.
     const COVERS: [f32; 2] = [0.65, 0.9];
+    /// The most of a wide window that the dialog takes.
+    const WIDTH: Pixels = px(520.);
     /// Whether there is something at the bottom, below a line.
     const HAS_FOOTER: bool = true;
 
@@ -284,7 +284,7 @@ impl<F: Filling> Form<F> {
         let card = div()
             .named(self.card())
             .w_full()
-            .max_w(WIDTH)
+            .max_w(F::WIDTH)
             .max_h(relative(HEIGHT))
             .flex_shrink(1.)
             .min_h_0()

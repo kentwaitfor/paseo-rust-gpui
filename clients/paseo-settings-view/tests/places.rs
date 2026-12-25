@@ -8,6 +8,7 @@ mod sample;
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{px, size};
@@ -19,15 +20,18 @@ use paseo_ui::driver::Driver;
 use paseo_ui::names::{Name, SIDEBAR_SETTINGS};
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
-use sample::{App, Look, Place, host, looks, measured, shell};
+use sample::{App, Look, Place, host, looks, measured, shell, way};
 
 /// What the port does not have yet, or what has another name in it.
-const MISSING: [&str; 11] = [
+const MISSING: [&str; 13] = [
     "compact-shell",
     "wide-shell",
     "leading-region-slot",
     "composer-dock-header",
     "page-title",
+    // On a phone, only the head of the sheet has this name there.
+    "script-edit-modal",
+    "script-edit-modal-layer",
     "settings-plugin-execution-bypass-row",
     // As wide as its text. See `beside`.
     "content-width-options",
@@ -39,8 +43,9 @@ const MISSING: [&str; 11] = [
     "notifications-plugins-section",
 ];
 
-/// Texts in rows that open something, on the pages of the hosts and about the app. They have no name. What is around them is compared.
-const UNNAMED: [&str; 13] = [
+/// Texts in rows that open something and in buttons, on the pages of the hosts, of the projects and
+/// about the app. They have no name. What is around them is compared.
+const UNNAMED: [&str; 24] = [
     "What's new",
     "Release notes for every version",
     "Active",
@@ -54,10 +59,21 @@ const UNNAMED: [&str; 13] = [
     "Server",
     "my-workspace",
     "v0.22.4",
+    "B",
+    "Cancel",
+    "Docs",
+    "Edit dev",
+    "Projects",
+    "Reload",
+    "S",
+    "Save",
+    "blank",
+    "broken",
+    "shop",
 ];
 
 /// These are as wide as their text, and some of them stand at the end of a line.
-const WIDE_AS_TEXT: [&str; 12] = [
+const WIDE_AS_TEXT: [&str; 22] = [
     "sidebar-nav-section-footer-info",
     "community-links-github-star",
     "community-links-sponsor",
@@ -70,6 +86,16 @@ const WIDE_AS_TEXT: [&str; 12] = [
     "host-appearance-badge-display",
     "host-badge-srv_parity",
     "host-page-remove-host-button",
+    "project-settings-back-link",
+    "project-edit-button",
+    "worktree-group-info",
+    "scripts-group-info",
+    "metadata-group-info",
+    "save-button",
+    "project-settings-remove-button",
+    "invalid-callout-action-0",
+    "script-edit-cancel",
+    "script-edit-save",
 ];
 
 const WIDE: [f32; 2] = [1200., 900.];
@@ -139,6 +165,11 @@ fn beside(text: &str) -> Vec<Name> {
     }
 }
 
+fn has_own_width(look: &Look) -> bool {
+    let page = look.page.as_deref();
+    matches!(page, Some("hosts" | "hosts/projects" | "about"))
+}
+
 fn is_level(ours: Place, theirs: Place) -> bool {
     let middle = |place: Place| place[1] + place[3] / 2.;
     (middle(ours) - middle(theirs)).abs() <= 0.5
@@ -147,7 +178,8 @@ fn is_level(ours: Place, theirs: Place) -> bool {
 /// Where the first text ends that needs a second line in a narrow window with made-up widths.
 fn too_long(look: &Look) -> Option<f32> {
     let long = [
-        "Removes this host",
+        "Removes this ",
+        "Fix the file",
         "Used across",
         "When the agent",
         "When a terminal command is waiting",
@@ -173,6 +205,11 @@ fn wrong(look: &Look) -> Vec<String> {
             driver.click(&names::known_host("srv_parity"));
         }
     }
+    for step in way(&look.name) {
+        driver.click(&step);
+    }
+    // A sheet comes from below.
+    driver.wait(Duration::from_secs(1));
     // The text for the usual choice needs two lines with made-up widths, and this one does not.
     driver.update(|_, cx| {
         app.choices.update(cx, |choices, cx| {
@@ -187,8 +224,7 @@ fn wrong(look: &Look) -> Vec<String> {
         let theirs: Place = serde_json::from_value(theirs.clone()).expect("four numbers");
         let (kind, rest) = id.split_once('-').expect("a longer name");
         let is_below = too_long(look).is_some_and(|end| theirs[1] + theirs[3] > end);
-        let is_long =
-            kind == "notifications" || matches!(look.page.as_deref(), Some("hosts" | "about"));
+        let is_long = kind == "notifications" || has_own_width(look);
         if is_long && is_below {
             continue;
         }
@@ -212,7 +248,15 @@ fn wrong(look: &Look) -> Vec<String> {
     };
     let is_done = matches!(
         look.page.as_deref(),
-        Some("appearance" | "sidebar" | "chat" | "notifications" | "hosts" | "about")
+        Some(
+            "appearance"
+                | "sidebar"
+                | "chat"
+                | "notifications"
+                | "hosts"
+                | "hosts/projects"
+                | "about"
+        )
     );
     // Each piece of the code has its own there.
     let before_code = look
@@ -228,7 +272,11 @@ fn wrong(look: &Look) -> Vec<String> {
     };
     assert!(!texts.is_empty(), "{}", look.name);
     for (text, theirs) in texts {
-        let has_unnamed = matches!(look.page.as_deref(), Some("hosts" | "about"));
+        let has_unnamed = has_own_width(look);
+        // A browser doesn't tell where the text of a field is.
+        if *theirs == [0.; 4] {
+            continue;
+        }
         let is_unnamed = has_unnamed && UNNAMED.contains(&&**text);
         // The page says it once more, and only one of both can be found.
         let is_title = look.page.as_deref() == Some("about") && text == "This device";

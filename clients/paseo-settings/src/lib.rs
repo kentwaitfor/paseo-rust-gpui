@@ -9,6 +9,7 @@ mod font;
 mod kept;
 mod notifications;
 mod number;
+pub mod project;
 mod settings;
 mod sidebar;
 

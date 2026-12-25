@@ -3948,6 +3948,8 @@ dependencies = [
  "paseo-settings-view",
  "paseo-terminal",
  "paseo-ui",
+ "paseo-workspaces",
+ "serde_json",
  "tokio",
  "uuid",
  "web-sys",

@@ -1,6 +1,7 @@
 //! The names of what this crate draws. They are Paseo's test IDs, except where it says so.
 
 use paseo_settings::Happening;
+use paseo_settings::project::ScriptId;
 use paseo_ui::names::Name;
 
 use crate::page::{AppPage, HostPage};
@@ -59,6 +60,89 @@ pub fn host_badge(server_id: &str) -> Name {
 /// What removes a way to reach a host. Not in Paseo.
 pub fn remove_route(at: usize) -> Name {
     Name::of("client-host-remove-route", at)
+}
+
+pub const PROJECTS: Name = Name::new("projects-list");
+pub const PROJECT_PROBLEM: Name = Name::new("projects-host-errors");
+pub const PROJECT_BACK: Name = Name::new("project-settings-back-link");
+pub const PROJECT_TITLE: Name = Name::new("page-title");
+/// What goes back when there is nothing to change.
+pub const PROJECT_LEAVE: Name = Name::new("project-settings-back-button");
+pub const EDIT_PROJECT: Name = Name::new("project-edit-button");
+pub const HOOKS: Name = Name::new("worktree-group");
+/// Not in Paseo.
+pub const UNCOMMITTED_SETUP: Name = Name::new("worktree-setup-uncommitted");
+pub const SCRIPTS: Name = Name::new("scripts-group");
+pub const SCRIPT_LIST: Name = Name::new("scripts-list");
+pub const ADD_SCRIPT: Name = Name::new("scripts-add-button");
+pub const PROMPTS: Name = Name::new("metadata-group");
+pub const STALE: Name = Name::new("stale-callout");
+pub const NOT_SAVED: Name = Name::new("write-failed-callout");
+pub const SAVE_PROJECT: Name = Name::new("save-button");
+pub const REMOVE_PROJECT_CARD: Name = Name::new("project-settings-danger-zone");
+pub const REMOVE_PROJECT: Name = Name::new("project-settings-remove-button");
+
+/// The row of a project in the list of all.
+pub fn project(key: &str) -> Name {
+    Name::of("project-row", key)
+}
+
+/// A field on the page of a project, such as `worktree-setup`.
+pub fn project_field(what: &str) -> Name {
+    Name::of(what, "input")
+}
+
+/// The part of the page with this field.
+pub(crate) fn project_part(what: &str) -> Name {
+    Name::of(what, "section")
+}
+
+pub(crate) fn docs(what: &str) -> Name {
+    Name::of(what, "docs-link")
+}
+
+/// Paseo counts the scripts from one.
+fn script_id(id: ScriptId) -> String {
+    format!("script-draft-{}", id.0 + 1)
+}
+
+pub fn script(id: ScriptId) -> Name {
+    Name::of("script-row", script_id(id))
+}
+
+/// What opens the menu of a script.
+pub fn script_menu(id: ScriptId) -> Name {
+    Name::of("script-row-menu", script_id(id))
+}
+
+pub fn edit_script(id: ScriptId) -> Name {
+    Name::of("script-action", format!("{}-edit", script_id(id)))
+}
+
+pub fn remove_script(id: ScriptId) -> Name {
+    Name::of("script-action", format!("{}-remove", script_id(id)))
+}
+
+pub const SCRIPT_SHEET: Name = Name::new("script-edit-modal");
+pub const SCRIPT_NAME: Name = Name::new("script-edit-name");
+pub const SCRIPT_COMMAND: Name = Name::new("script-edit-command");
+pub const SCRIPT_SERVICE: Name = Name::new("script-edit-service-toggle");
+pub const SCRIPT_CANCEL: Name = Name::new("script-edit-cancel");
+pub const SCRIPT_SAVE: Name = Name::new("script-edit-save");
+
+/// What went wrong with a field.
+pub fn field_problem(field: &Name) -> Name {
+    Name::of(field.as_str(), "error")
+}
+
+/// Around a field, as Paseo names it.
+pub fn container(field: &Name) -> Name {
+    Name::of(field.as_str(), "container")
+}
+
+/// One of the buttons of a message about what went wrong.
+pub fn problem_action(problem: &Name, at: usize) -> Name {
+    Name::of(problem.as_str(), format!("action-{at}"))
 }
 
 /// The row that opens a page.
@@ -161,6 +245,11 @@ pub fn preview(line: usize) -> Name {
 /// Tells more about a section. Not in Paseo.
 pub(crate) fn info(section: &str) -> Name {
     Name::of("settings-info", section)
+}
+
+/// Tells more about a group.
+pub(crate) fn info_of(group: &Name) -> Name {
+    Name::of(group.as_str(), "info")
 }
 
 /// The text of something. Not in Paseo.

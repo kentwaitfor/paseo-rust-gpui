@@ -3,7 +3,7 @@
 //! Not there yet: changing the password of a host that refuses the app.
 
 use gpui::prelude::*;
-use gpui::{Context, Div, Entity, FontWeight, Role, SharedString, Window, div, px};
+use gpui::{Context, Div, Entity, Role, SharedString, Window, div, px};
 use paseo_hosts::{
     Appearance, Badge, Color, Direct, Look, Machine, Refusal, Route, ServerId, address, latency,
 };
@@ -16,6 +16,7 @@ use paseo_ui::names::Named;
 use paseo_ui::text_button::{Look as ButtonLook, TextButton};
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 
+use crate::heading::{Parent, Subject, heading};
 use crate::host::Reach;
 use crate::host_look::{badge, color_name, disc, dot, front, icon_of, machine_name};
 use crate::names;
@@ -265,60 +266,25 @@ impl Hosts {
     /// The name of the host, and in a wide window the way back to the list.
     fn title(&self, host: Option<&Known>, window: &Window, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
-        let (size, glyph) = if self.is_compact {
-            (theme.font_sizes.base, icon::MD)
-        } else {
-            (theme.font_sizes.xl4, icon::LG)
-        };
-        let (muted, foreground) = (theme.colors.foreground_muted, theme.colors.foreground);
-        let words = div()
-            .flex()
-            .items_center()
-            .ml_1()
-            .text_size(size)
-            .line_height(line(size, window))
-            .font_weight(FontWeight::MEDIUM);
-        let icon = host.map(|host| {
-            icon_of(host.machine())
+        let glyph = if self.is_compact { icon::MD } else { icon::LG };
+        let subject = host.map(|host| {
+            let icon = icon_of(host.machine())
                 .draw(glyph, Sizing::Pointer)
-                .text_color(front(host.appearance.color(), theme))
+                .text_color(front(host.appearance.color(), theme));
+            Subject {
+                name: names::HOST_TITLE,
+                label: host.label.clone(),
+                icon: Some(icon.into_any_element()),
+                end: None,
+            }
         });
-        let name = host.map(|host| {
-            div()
-                .named(names::HOST_TITLE)
-                .min_w_0()
-                .truncate()
-                .text_color(foreground)
-                .child(host.label.clone())
-        });
-        if self.is_compact {
-            return match name {
-                Some(name) => words.gap_3().mb_4().children(icon).child(name),
-                None => div(),
-            };
-        }
-        let back = div()
-            .named(names::HOST_BACK)
-            .role(Role::Button)
-            .aria_label("Back to hosts")
-            .flex_none()
-            .text_color(muted)
-            .hover(move |back| back.text_color(foreground))
-            .child("Hosts");
-        let back = Control::new(names::HOST_BACK, back, Ring::Around(radius::BASE))
-            .on_click(Self::wish(Wish::Open(None), cx));
-        let chevron = name.is_some().then(|| {
-            Icon::ChevronRight
-                .draw(icon::LG, Sizing::Pointer)
-                .text_color(muted)
-        });
-        words
-            .gap_2()
-            .mb_6()
-            .child(back)
-            .children(chevron)
-            .children(icon)
-            .children(name)
+        let parent = Parent {
+            name: names::HOST_BACK,
+            label: "Hosts",
+            spoken: "Back to hosts",
+            back: Self::wish(Wish::Open(None), cx),
+        };
+        heading(parent, subject, self.is_compact, window, cx)
     }
 
     fn page(&self, host: Option<&Known>, window: &Window, cx: &mut Context<Self>) -> Div {

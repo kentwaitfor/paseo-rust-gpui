@@ -1,20 +1,24 @@
 //! What the original showed when it was measured, and a window with the settings.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, Window};
+use gpui::{Context, Entity, Task, Window};
 use paseo_hosts::{Appearance, Direct, Endpoint, Machine, ServerId};
 use paseo_settings::Device;
+use paseo_settings::project::{File, ReadProblem, Revision, SaveProblem};
 use paseo_settings_view::{
-    AppPage, Choices, Host, Known, Leave, Page, Reach, SettingsScreen, Speed, Way,
+    AppPage, Choices, Host, HostPage, Known, Leave, Page, Project, ProjectStore, Projects, Reach,
+    SettingsScreen, Speed, Way, names,
 };
+use paseo_ui::names::Name;
 use paseo_ui::shell::Shell;
 use paseo_ui::storage::Memory;
 use paseo_ui::window_buttons::WindowButtons;
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 pub type Place = [f32; 4];
 
@@ -30,6 +34,9 @@ pub struct Look {
 impl Look {
     pub fn page(&self) -> Option<Page> {
         let id = self.page.as_deref()?;
+        if id == "hosts/projects" {
+            return Some(Page::Host(HostPage::Projects));
+        }
         let page = AppPage::ALL.iter().find(|page| page.id() == id);
         page.copied().map(Page::App)
     }
@@ -45,12 +52,132 @@ pub struct App {
     pub choices: Entity<Choices>,
     pub storage: Rc<Memory>,
     pub has_left: Rc<Cell<bool>>,
+    pub files: Rc<Files>,
+}
+
+/// The daemon with the `paseo.json` of each project.
+#[derive(Default)]
+pub struct Files {
+    pub all: RefCell<BTreeMap<String, Result<File, ReadProblem>>>,
+    /// The next one can't be written because of this.
+    pub refusal: Cell<Option<SaveProblem>>,
+}
+
+impl Files {
+    pub fn config(&self, name: &str) -> Value {
+        let all = self.all.borrow();
+        all[&format!("/{name}")]
+            .as_ref()
+            .expect("a file")
+            .config
+            .clone()
+    }
+
+    /// Somebody else writes it.
+    pub fn write(&self, name: &str, config: Value) -> File {
+        let mut all = self.all.borrow_mut();
+        let own = all.entry(format!("/{name}"));
+        let own = own.or_insert(Err(ReadProblem::Invalid));
+        let before = own.as_ref().ok().and_then(|file| file.revision);
+        let file = File {
+            config,
+            revision: Some(Revision {
+                modified_ms: before.map_or(1., |before| before.modified_ms + 1.),
+                size: 1.,
+            }),
+            has_uncommitted_setup: name == "shop",
+        };
+        *own = Ok(file.clone());
+        file
+    }
+}
+
+impl ProjectStore for Files {
+    fn read(&self, root: &str, _: &gpui::App) -> Task<Result<File, ReadProblem>> {
+        Task::ready(self.all.borrow()[root].clone())
+    }
+
+    fn write(
+        &self,
+        root: &str,
+        config: Value,
+        known: Option<Revision>,
+        _: &gpui::App,
+    ) -> Task<Result<File, SaveProblem>> {
+        let revision = match &self.all.borrow()[root] {
+            Ok(file) => file.revision,
+            Err(_) => None,
+        };
+        Task::ready(if let Some(refusal) = self.refusal.take() {
+            Err(refusal)
+        } else if revision == known {
+            Ok(Self::write(self, &root[1..], config))
+        } else {
+            Err(SaveProblem::Stale)
+        })
+    }
+}
+
+/// What the original was measured with.
+pub fn files() -> Rc<Files> {
+    let files = Files::default();
+    files.write(
+        "shop",
+        json!({
+            "worktree": { "setup": ["npm ci", "npm run build"], "teardown": "docker compose down" },
+            "scripts": {
+                "dev": { "type": "service", "command": "npm run dev", "port": 3000 },
+                "test": { "command": "npm test" },
+            },
+            "metadataGeneration": { "branchName": { "instructions": "Start with feat/ or fix/" } },
+        }),
+    );
+    let blank = File {
+        config: json!({}),
+        revision: None,
+        has_uncommitted_setup: false,
+    };
+    let mut all = files.all.borrow_mut();
+    all.insert("/blank".into(), Ok(blank));
+    all.insert("/broken".into(), Err(ReadProblem::Invalid));
+    drop(all);
+    Rc::new(files)
+}
+
+pub fn projects() -> Projects {
+    let project = |name: &str| Project {
+        id: name.to_owned().into(),
+        key: project_key(name).into(),
+        name: name.to_owned().into(),
+        root: format!("/{name}").into(),
+    };
+    Projects {
+        all: ["blank", "broken", "shop"].map(project).into(),
+        ..Projects::default()
+    }
+}
+
+pub fn project_key(name: &str) -> String {
+    format!("host:srv_parity:/{name}")
+}
+
+/// What opens the thing in the picture, one press after the other.
+pub fn way(look: &str) -> Vec<Name> {
+    let project = |name| names::project(&project_key(name));
+    match look.trim_end_matches("-phone") {
+        "project" => vec![project("shop")],
+        "blank-project" => vec![project("blank")],
+        "broken-project" => vec![project("broken")],
+        "script" => vec![project("shop"), names::text("dev")],
+        _ => vec![],
+    }
 }
 
 /// A window as in a browser, where the original was measured, with the settings in it.
 pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
     let storage = Rc::new(Memory::default());
     let has_left = Rc::new(Cell::new(false));
+    let files = files();
     let mut shell = Shell::new(window, cx);
     shell.set_window_buttons(WindowButtons::Outside, cx);
     let own = cx.entity();
@@ -59,6 +186,8 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
         let mut screen = SettingsScreen::new(&own, choices.clone(), window, cx);
         screen.set_host(Some(host(true)), cx);
         screen.set_known(known(), cx);
+        screen.set_project_store(Some(files.clone()), cx);
+        screen.set_projects(projects(), cx);
         screen
     });
     let left = has_left.clone();
@@ -71,6 +200,7 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
         choices,
         storage,
         has_left,
+        files,
     };
     (shell, app)
 }
