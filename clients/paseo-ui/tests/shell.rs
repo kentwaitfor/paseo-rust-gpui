@@ -1,5 +1,7 @@
 //! The shell, used without a window. Places are the original's, measured in its web app.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
@@ -9,7 +11,7 @@ use paseo_ui::driver::Driver;
 use paseo_ui::names::{self, Name, Named, STARTUP_SPLASH};
 use paseo_ui::pointer::Pointer;
 use paseo_ui::scroller;
-use paseo_ui::shell::{Screen, Shell, covered_end_of_list};
+use paseo_ui::shell::{Explorer, ExplorerMoved, Screen, Shell, covered_end_of_list};
 use paseo_ui::theme::{ActiveTheme, Preference, Scheme, ThemeName, prefer};
 use paseo_ui::window_buttons::WindowButtons;
 
@@ -738,4 +740,173 @@ fn what_scrolls_sideways_keeps_its_fingers_in_the_app_for_phones() {
     let mut page = scrolling(false);
     page.touch(on_it, &[(20., 0.); 10], SLOWLY);
     assert_eq!(sidebar_at(&mut page), Some(-210.));
+}
+
+const FILES: Name = Name::new("files");
+const FILE_TABS: Name = Name::new("file-tabs");
+
+type Moves = Rc<RefCell<Vec<ExplorerMoved>>>;
+
+/// A workspace whose explorer the user left open or closed.
+fn exploring(size: Size<Pixels>, buttons: WindowButtons, is_open: bool) -> (Driver, Moves) {
+    let moves = Moves::default();
+    let heard = Rc::clone(&moves);
+    let driver = Driver::open(size, Preference::Auto, move |window, cx| {
+        let mut shell = Shell::new(window, cx);
+        shell.set_window_buttons(buttons, cx);
+        let screen = Screen {
+            header: Some(cx.new(|_| Filling(TITLE)).into()),
+            body: cx.new(|_| Filling(BODY)).into(),
+        };
+        shell.show(screen, cx);
+        let explorer = Explorer {
+            tabs: cx.new(|_| Filling(FILE_TABS)).into(),
+            body: cx.new(|_| Filling(FILES)).into(),
+            is_open,
+            width: 320.,
+        };
+        shell.show_explorer(Some(explorer), cx);
+        let own = cx.entity();
+        cx.subscribe(&own, move |_, _, moved: &ExplorerMoved, _| {
+            heard.borrow_mut().push(*moved);
+        })
+        .detach();
+        shell.start(cx);
+        shell
+    });
+    (driver, moves)
+}
+
+#[test]
+fn a_button_and_a_key_open_and_close_the_explorer() {
+    let (mut driver, moves) = exploring(DESKTOP, WindowButtons::Outside, false);
+    assert_eq!(driver.find(&names::EXPLORER), None);
+    let button = (names::EXPLORER_TOGGLE, [1170., 4.5, 26., 26.]);
+    assert_places(&mut driver, &[button]);
+    let label = |driver: &mut Driver| driver.heard(&names::EXPLORER_TOGGLE).unwrap().label;
+    assert_eq!(label(&mut driver).as_deref(), Some("Open Explorer sidebar"));
+
+    driver.click(&names::EXPLORER_TOGGLE);
+    assert_places(
+        &mut driver,
+        &[
+            (names::EXPLORER, [880., 0., 320., 800.]),
+            (FILE_TABS, [880., 0., 320., 36.]),
+            (FILES, [880., 36., 320., 764.]),
+            (BODY, [320., 36., 560., 764.]),
+            (names::EXPLORER_TOGGLE, [850., 4.5, 26., 26.]),
+        ],
+    );
+    assert_eq!(
+        label(&mut driver).as_deref(),
+        Some("Close Explorer sidebar")
+    );
+    driver.press(if cfg!(target_os = "macos") {
+        "cmd-e"
+    } else {
+        "ctrl-e"
+    });
+    assert_eq!(driver.find(&names::EXPLORER), None);
+    let expected = [ExplorerMoved::Open(true), ExplorerMoved::Open(false)];
+    assert_eq!(*moves.borrow(), expected);
+}
+
+#[test]
+fn one_key_closes_both_sidebars_and_opens_them_again() {
+    let (mut driver, _) = exploring(DESKTOP, WindowButtons::Outside, false);
+    let shows = |driver: &mut Driver| {
+        [names::SIDEBAR, names::EXPLORER].map(|name| driver.find(&name).is_some())
+    };
+    let keys = if cfg!(target_os = "macos") {
+        "cmd-."
+    } else {
+        "ctrl-."
+    };
+    for expected in [[false, false], [true, true], [false, false]] {
+        driver.press(keys);
+        assert_eq!(shows(&mut driver), expected);
+    }
+}
+
+#[test]
+fn the_explorers_button_stays_in_the_corner_on_macos() {
+    let (mut driver, _) = exploring(DESKTOP, WindowButtons::System, false);
+    let button = [(names::EXPLORER_TOGGLE, [1170., 4.5, 26., 26.])];
+    assert_places(&mut driver, &button);
+    driver.click(&names::EXPLORER_TOGGLE);
+    assert_places(&mut driver, &button);
+    assert_places(&mut driver, &[(FILE_TABS, [880., 0., 290., 36.])]);
+}
+
+#[test]
+fn the_tabs_of_the_explorer_keep_clear_of_drawn_window_buttons() {
+    let (mut driver, _) = exploring(DESKTOP, WindowButtons::Drawn, true);
+    assert_places(&mut driver, &[(FILE_TABS, [880., 0., 212., 36.])]);
+}
+
+#[test]
+fn dragging_its_edge_makes_the_explorer_wider_or_narrower() {
+    let (mut driver, moves) = exploring(DESKTOP, WindowButtons::Outside, true);
+    let mut drag = |points| {
+        driver.drag(&names::EXPLORER_RESIZE_HANDLE, points);
+        f32::from(driver.find(&names::EXPLORER).unwrap().size.width)
+    };
+    assert_eq!(drag(-40), 360.);
+    // The workspace keeps 360 of the 880 points beside the sidebar.
+    assert_eq!(drag(-300), 520.);
+    assert_eq!(drag(400), 240.);
+    let widths = [360., 520., 240.].map(ExplorerMoved::Width);
+    assert_eq!(*moves.borrow(), widths);
+}
+
+#[test]
+fn on_a_phone_the_explorer_comes_from_the_right() {
+    let (mut driver, moves) = exploring(PHONE, WindowButtons::Outside, true);
+    let at = |driver: &mut Driver| {
+        let explorer = driver.find(&names::EXPLORER)?;
+        Some(f32::from(explorer.left()).round())
+    };
+    assert_eq!(at(&mut driver), None, "it starts closed there");
+    assert_places(
+        &mut driver,
+        &[(names::EXPLORER_TOGGLE, [334., 14., 44., 44.])],
+    );
+
+    driver.touch(point(px(380.), px(400.)), &[(-20., 0.); 10], SLOWLY);
+    assert_eq!(at(&mut driver), Some(210.));
+    assert_eq!(driver.find(&names::SIDEBAR), None);
+    driver.lift(false);
+    driver.wait(ARRIVED);
+    assert_places(&mut driver, &[(names::EXPLORER, [0., 0., 390., 844.])]);
+
+    driver.touch(point(px(100.), px(400.)), &[(20., 0.); 10], SLOWLY);
+    driver.lift(false);
+    driver.wait(ARRIVED);
+    assert_eq!(at(&mut driver), None);
+
+    driver.click(&names::EXPLORER_TOGGLE);
+    driver.wait(ARRIVED);
+    assert_places(
+        &mut driver,
+        &[
+            (FILE_TABS, [0., 0., 342., 44.]),
+            (names::EXPLORER_CLOSE, [342., 0., 44., 44.]),
+            (FILES, [0., 44., 390., 800.]),
+        ],
+    );
+    driver.click(&names::EXPLORER_CLOSE);
+    driver.wait(ARRIVED);
+    assert_eq!(at(&mut driver), None);
+    assert_eq!(*moves.borrow(), [ExplorerMoved::Over; 2]);
+}
+
+#[test]
+fn an_explorer_over_the_main_area_is_gone_after_the_window_was_wide() {
+    let (mut driver, _) = exploring(PHONE, WindowButtons::Outside, false);
+    driver.click(&names::EXPLORER_TOGGLE);
+    driver.wait(ARRIVED);
+    driver.resize(DESKTOP);
+    assert_eq!(driver.find(&names::EXPLORER), None);
+    driver.resize(PHONE);
+    assert_eq!(driver.find(&names::EXPLORER), None);
 }

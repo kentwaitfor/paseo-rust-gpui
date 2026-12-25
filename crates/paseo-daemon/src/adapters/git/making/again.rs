@@ -6,7 +6,8 @@ use paseo_core::git::{Note, Refs, free_name};
 
 use serde_json::Value;
 
-use super::super::command::{Call, run};
+use super::super::command::{Call, Failure, run};
+use super::super::notes::UnreadNote;
 use super::super::worktrees::real;
 use super::super::{read_refs, removing};
 use super::{
@@ -48,6 +49,11 @@ struct Plan {
 pub async fn make_again(gone: Again<'_>, all: &Path) -> Result<(), NotMade> {
     let repository = gone.repository;
     let plan = plan(&gone).await?;
+    let mut note = Note::again(plan.branch.as_deref(), &plan.base, plan.known.as_deref());
+    if let Some(source) = gone.untrusted {
+        let marked = note.from_untrusted(source).map_err(UnreadNote::from);
+        note = marked.map_err(Failure::from)?;
+    }
     // Git still has the folder in its list if somebody else deleted it.
     let prune = Call::new(repository, &["worktree", "prune"]).changes();
     let _ = prune.run().await;
@@ -68,10 +74,6 @@ pub async fn make_again(gone: Again<'_>, all: &Path) -> Result<(), NotMade> {
     let add = Call::new(repository, &["worktree", "add", &root]).and(&args);
     add.changes().run().await?;
     let made = real(&root);
-    let mut note = Note::again(plan.branch.as_deref(), &plan.base, plan.known.as_deref());
-    if let Some(source) = gone.untrusted {
-        note = note.from_untrusted(source);
-    }
     write_note(&made, &note).await?;
     copy_settings(repository, &made).await?;
     let below = Path::new(gone.cwd).strip_prefix(&*root);

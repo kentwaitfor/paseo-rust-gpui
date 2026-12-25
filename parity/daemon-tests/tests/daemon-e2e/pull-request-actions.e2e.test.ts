@@ -138,6 +138,19 @@ test("the repository that the user chose for gh gets the pull request", async ()
   expect(asked(POST)[1]).toEqual(posted("company/app", "work"));
 }, 60_000);
 
+test("a worktree's commits go to the branch that it was made from", async () => {
+  git("push", "-q", "origin", "main:release");
+  const source = { kind: "worktree", cwd, worktreeSlug: "fix", refName: "origin/release" } as const;
+  const { workspace } = await ctx.client.createWorkspace({ source });
+  cwd = workspace!.workspaceDirectory;
+  expect(await create(TEXT)).toMatchObject({ number: 7, error: null });
+  await create({ ...TEXT, baseRef: "release" });
+  const expected = posted("team/app", "fix").map((arg) => (arg === "base=main" ? "base=release" : arg));
+  expect(asked(POST)).toEqual([expected, expected]);
+  const other = (await create({ ...TEXT, baseRef: "main" })) as { error: { message: string } };
+  expect(other.error.message).toBe("Base ref mismatch: stored refs/remotes/origin/release, requested main");
+}, 60_000);
+
 test("no pull request is opened if something is missing", async () => {
   expect(await create({ ...TEXT, baseRef: "refs/tags/v1" })).toEqual(
     refused("No target branch is recorded for base ref refs/tags/v1"),
