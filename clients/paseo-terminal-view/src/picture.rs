@@ -69,15 +69,15 @@ pub fn picture(
     .size_full()
 }
 
-struct Painter<'a> {
-    origin: Point<Pixels>,
-    cell: &'a CellSize,
-    font: &'a TerminalFont,
-    shapes: &'a Shapes,
+pub(crate) struct Painter<'a> {
+    pub origin: Point<Pixels>,
+    pub cell: &'a CellSize,
+    pub font: &'a TerminalFont,
+    pub shapes: &'a Shapes,
 }
 
 impl Painter<'_> {
-    fn paint(&self, frame: &Frame, window: &mut Window, cx: &mut App) {
+    pub fn paint(&self, frame: &Frame, window: &mut Window, cx: &mut App) {
         self.areas(&frame.backgrounds, window);
         self.areas(&frame.under_text, window);
         for wave in &frame.waves {
@@ -219,7 +219,7 @@ impl Painter<'_> {
     }
 }
 
-fn color(ink: Ink) -> Hsla {
+pub(crate) fn color(ink: Ink) -> Hsla {
     let Rgb(r, g, b) = ink.color;
     let [r, g, b] = [r, g, b].map(|channel| f32::from(channel) / 255.);
     Rgba {

@@ -50,8 +50,9 @@ Copyright (c) 2017-2019, The xterm.js authors\
 Copyright (c) 2014-2016, SourceLair Private Company\
 Copyright (c) 2012-2013, Christopher Jeffrey
 
-Parts of these files in `clients/paseo-terminal/src` were written in Rust after it: `colors.rs`, `drawing.rs`, `drawn.rs`,
-`keyboard.rs`, `mouse.rs`, `paste.rs` and `size.rs`. The shapes in `drawn-characters.txt` there are those of its package
+Parts of these files in `clients/paseo-terminal/src` were written in Rust after it: `blinking.rs`, `colors.rs`,
+`drawing.rs`, `drawn.rs`, `keyboard.rs`, `mouse.rs`, `moving.rs`, `paste.rs`, `scrolling.rs`, `selection.rs`, `size.rs`
+and `terminal.rs`. The shapes in `drawn-characters.txt` there are those of its package
 `@xterm/addon-webgl`, version 0.20.0-beta.329, Copyright (c) 2018, The xterm.js authors.
 It is available under the MIT License:
 

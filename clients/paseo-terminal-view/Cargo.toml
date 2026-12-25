@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 gpui = { version = "=0.3.0", default-features = false }
 paseo-terminal = { path = "../paseo-terminal" }
+web-time = "1.1"
 
 [dev-dependencies]
 gpui = { version = "=0.3.0", default-features = false, features = ["test-support"] }

@@ -28,6 +28,7 @@ impl InputModes {
 pub struct ModeTracker {
     modes: InputModes,
     earlier_flags: Vec<u32>,
+    wants_mouse: bool,
     /// The start of a sequence whose end has not come yet.
     begun: Vec<u8>,
 }
@@ -37,7 +38,13 @@ impl ModeTracker {
         self.modes
     }
 
+    /// Whether the last output asked for the mouse, also if the program had it already.
+    pub fn wants_mouse(&self) -> bool {
+        self.wants_mouse
+    }
+
     pub fn feed(&mut self, output: &[u8]) {
+        self.wants_mouse = false;
         let joined;
         let output = if self.begun.is_empty() {
             output
@@ -96,6 +103,7 @@ impl ModeTracker {
                     match mode {
                         1 => modes.application_cursor = last == b'h',
                         2004 => modes.bracketed_paste = last == b'h',
+                        9 | 1000 | 1002 | 1003 => self.wants_mouse |= last == b'h',
                         9001 => modes.win32 = last == b'h',
                         _ => {}
                     }

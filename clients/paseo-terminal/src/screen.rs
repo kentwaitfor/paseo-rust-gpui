@@ -1,5 +1,6 @@
 //! What a terminal shows, as its engine gives it and as it is drawn.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use crate::size::Size;
@@ -12,7 +13,7 @@ pub struct Screen {
     pub above: usize,
     /// One for each row in view.
     pub rows: Vec<Row>,
-    /// `None` if a program hid it, or it is out of view.
+    /// `None` if a program hid it, or it is out of view. Its row counts from the first one in view.
     pub cursor: Option<Cursor>,
 }
 
@@ -21,6 +22,27 @@ pub struct Row {
     pub cells: Vec<Cell>,
     /// The line began in the row above, which was too short for it.
     pub continues: bool,
+}
+
+impl Row {
+    /// What stands in these columns. Cells without a character count as spaces.
+    pub fn text(&self, columns: Range<usize>) -> String {
+        let mut text = String::new();
+        let mut column = columns.start;
+        while column < columns.end {
+            match self.cells.get(column) {
+                Some(cell) if cell.text != Text::Empty => {
+                    cell.text.push_to(&mut text);
+                    column += cell.width.cells().max(1);
+                }
+                _ => {
+                    text.push(' ');
+                    column += 1;
+                }
+            }
+        }
+        text
+    }
 }
 
 /// One place of the grid. A wide character has two: itself, and [`Width::Rest`].

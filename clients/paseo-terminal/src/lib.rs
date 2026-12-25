@@ -5,14 +5,20 @@
 //! time passes here by itself, as in `paseo-client`.
 
 pub mod attachment;
+pub mod blinking;
 pub mod claims;
 pub mod colors;
 pub mod drawing;
 pub mod drawn;
+pub mod engine;
 pub mod keyboard;
 pub mod modes;
 pub mod mouse;
+pub mod moving;
 pub mod paste;
 pub mod screen;
+pub mod scrolling;
+pub mod selection;
 pub mod size;
 pub mod stream;
+pub mod terminal;
