@@ -15,9 +15,9 @@ use super::{Reply, failed, unless_missing};
 use crate::connections::order::{self, Basis, By, CursorError, Rank, Sorting};
 use crate::connections::outbox::Outbox;
 use crate::connections::{
-    Daemon, agent_requests, describe, lists, project_requests, workspace_requests,
+    Daemon, agent_requests, describe, label_requests, lists, project_requests, workspace_requests,
 };
-use crate::workspaces::{Filter, OpenError, Query};
+use crate::workspaces::{Filter, LabelsError, OpenError, Query};
 
 /// Gives the request back if it is about something else.
 pub async fn answer(
@@ -78,12 +78,43 @@ pub async fn answer(
         Request::WorkspaceTitleSetRequest(request) => {
             workspace_requests::rename(daemon, *request, outbox).await
         }
+        Request::WorkspacePinSetRequest(request) => {
+            workspace_requests::pin(daemon, *request, outbox).await
+        }
+        Request::WorkspaceMetadataUpdateRequest(request) => {
+            workspace_requests::note(daemon, *request).await
+        }
+        Request::WorkspaceLabelAssignmentSetRequest(request) => {
+            return Ok(labeled(text, label_requests::set(daemon, *request).await));
+        }
+        Request::WorkspaceLabelUpdateRequest(request) => {
+            return Ok(labeled(text, label_requests::edit(daemon, *request).await));
+        }
+        Request::WorkspaceLabelDeleteRequest(request) => {
+            return Ok(labeled(
+                text,
+                label_requests::delete(daemon, *request).await,
+            ));
+        }
+        Request::WorkspaceLabelDeleteInspectRequest(request) => {
+            return Ok(labeled(
+                text,
+                label_requests::inspect(daemon, *request).await,
+            ));
+        }
         Request::WorkspaceMarkUnreadRequest(request) => {
             workspace_requests::unread(daemon, *request).await
         }
         other => return Err(other),
     };
     Ok(answer.into())
+}
+
+fn labeled(text: &str, answer: Result<SessionOutboundMessage, LabelsError>) -> Reply {
+    match answer {
+        Ok(answer) => answer.into(),
+        Err(error) => failed(text, error.code(), error.to_string()).into(),
+    }
 }
 
 async fn open_project(

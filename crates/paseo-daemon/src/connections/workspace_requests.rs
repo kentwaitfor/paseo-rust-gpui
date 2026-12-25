@@ -2,7 +2,7 @@
 //! workspace as seen or not.
 
 use indexmap::IndexMap;
-use paseo_core::agents::{Agent, Reason, Visibility};
+use paseo_core::agents::{Agent, Reason, Visibility, patch};
 use paseo_core::workspaces::Workspace;
 use paseo_protocol::{
     ArchiveWorkspaceRequest, ArchiveWorkspaceResponseMessage,
@@ -17,8 +17,11 @@ use paseo_protocol::{
     WorkspaceClearAttentionRequestWorkspaceId as Asked, WorkspaceClearAttentionResponse,
     WorkspaceClearAttentionResponsePayload, WorkspaceClearAttentionResponsePayloadResultsItem,
     WorkspaceClearAttentionResponsePayloadWorkspaceId as Answered, WorkspaceMarkUnreadRequest,
-    WorkspaceMarkUnreadResponse, WorkspaceMarkUnreadResponsePayload, WorkspaceTitleSetRequest,
-    WorkspaceTitleSetResponse, WorkspaceTitleSetResponsePayload,
+    WorkspaceMarkUnreadResponse, WorkspaceMarkUnreadResponsePayload,
+    WorkspaceMetadataUpdateRequest, WorkspaceMetadataUpdateResponse,
+    WorkspaceMetadataUpdateResponsePayload, WorkspacePinSetRequest, WorkspacePinSetResponse,
+    WorkspacePinSetResponsePayload, WorkspaceTitleSetRequest, WorkspaceTitleSetResponse,
+    WorkspaceTitleSetResponsePayload,
 };
 
 use super::Daemon;
@@ -374,6 +377,69 @@ pub async fn rename(daemon: &Daemon, request: WorkspaceTitleSetRequest, outbox: 
         error,
     };
     Answer::WorkspaceTitleSetResponse(Box::new(WorkspaceTitleSetResponse {
+        r#type: Default::default(),
+        payload,
+    }))
+}
+
+pub async fn pin(daemon: &Daemon, request: WorkspacePinSetRequest, outbox: &Outbox) -> Answer {
+    let at = now();
+    let pinned_at = request.pinned.then(|| at.clone());
+    let id = request.workspace_id;
+    let edited = daemon.workspaces.edit(&id, &at, |workspace| {
+        workspace.pinned_at.clone_from(&pinned_at);
+    });
+    let error = match edited.await {
+        Ok(Some(())) => None,
+        Ok(None) => Some("Workspace not found".to_owned()),
+        Err(error) => {
+            tracing::error!(%error, workspace = id, "a workspace was not pinned");
+            outbox
+                .log(&format!("Failed to pin workspace: {error}"))
+                .await;
+            Some(error.to_string())
+        }
+    };
+    let payload = WorkspacePinSetResponsePayload {
+        request_id: request.request_id,
+        workspace_id: id,
+        accepted: error.is_none(),
+        pinned_at: pinned_at.filter(|_| error.is_none()),
+        error,
+    };
+    Answer::WorkspacePinSetResponse(Box::new(WorkspacePinSetResponse {
+        r#type: Default::default(),
+        payload,
+    }))
+}
+
+/// Changes the notes that others keep on a workspace.
+pub async fn note(daemon: &Daemon, request: WorkspaceMetadataUpdateRequest) -> Answer {
+    let id = request.workspace_id;
+    let at = now();
+    let edited = daemon.workspaces.edit(&id, &at, |workspace| {
+        patch(
+            &mut workspace.metadata,
+            &request.patch.into_iter().collect(),
+        );
+        workspace.metadata.clone()
+    });
+    let (metadata, error) = match edited.await {
+        Ok(Some(notes)) => (Some(notes.into_iter().collect()), None),
+        Ok(None) => (None, Some("Workspace not found".to_owned())),
+        Err(error) => {
+            tracing::error!(%error, workspace = id, "a workspace's notes were not saved");
+            (None, Some(error.to_string()))
+        }
+    };
+    let payload = WorkspaceMetadataUpdateResponsePayload {
+        request_id: request.request_id,
+        workspace_id: id,
+        accepted: error.is_none(),
+        metadata,
+        error,
+    };
+    Answer::WorkspaceMetadataUpdateResponse(Box::new(WorkspaceMetadataUpdateResponse {
         r#type: Default::default(),
         payload,
     }))

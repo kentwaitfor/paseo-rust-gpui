@@ -16,7 +16,7 @@ use paseo_protocol::{
     ProjectListResponseMessagePayloadSyncRemovalsItem, SessionOutboundMessage,
     SetAgentTimelineSubscriptionRequestMessage, SubscribeTerminalsRequest,
     SubscriptionReleaseRequest, SubscriptionReleaseResponse, SubscriptionReleaseResponsePayload,
-    UnsubscribeTerminalsRequest, WorkspaceProjectDescriptorPayload,
+    UnsubscribeTerminalsRequest, WorkspaceLabelListRequest, WorkspaceProjectDescriptorPayload,
 };
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -28,6 +28,7 @@ use super::outbox::{Outbox, TerminalFilter};
 mod agents;
 mod clients;
 mod creation;
+mod labels;
 mod projects;
 mod queue;
 mod terminals;
@@ -45,6 +46,7 @@ pub enum List {
     Queue(Box<AgentQueueSyncRequestMessage>),
     Timelines(Box<SetAgentTimelineSubscriptionRequestMessage>),
     Creation(Box<CreationSubscribeRequest>),
+    Labels(Box<WorkspaceLabelListRequest>),
     Clients(Box<DaemonClientsListRequest>),
     Terminals(Box<SubscribeTerminalsRequest>),
     /// Waits its turn too, so that it never comes before the subscription it ends.
@@ -139,6 +141,7 @@ impl List {
     pub fn named(&self) -> Option<&str> {
         match self {
             Self::Agents(request) => request.subscribe.as_ref()?.subscription_id.as_deref(),
+            Self::Labels(request) => request.subscribe.as_ref()?.subscription_id.as_deref(),
             Self::Workspaces(request) => request.subscribe.as_ref()?.subscription_id.as_deref(),
             _ => None,
         }
@@ -158,6 +161,7 @@ pub async fn answer(
         List::Queue(request) => queue::answer(daemon, *request, outbox).await,
         List::Timelines(request) => timelines::answer(daemon, *request, outbox).await,
         List::Creation(request) => creation::answer(daemon, *request, outbox).await,
+        List::Labels(request) => labels::answer(daemon, *request, outbox).await,
         List::Clients(request) => clients::answer(daemon, *request, outbox),
         List::Terminals(request) => terminals::answer(daemon, *request, outbox).await,
         List::LeaveTerminals(request) => {

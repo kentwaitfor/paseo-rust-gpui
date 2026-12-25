@@ -156,6 +156,7 @@ pub async fn subscribe(request: Request, text: &str, outbox: &Outbox) -> Option<
             return None;
         }
         Request::CreationSubscribeRequest(request) => List::Creation(request),
+        Request::WorkspaceLabelListRequest(request) => List::Labels(request),
         Request::DaemonClientsListRequest(request) => List::Clients(request),
         Request::SubscriptionReleaseRequest(request) => List::Release(request),
         Request::SubscribeTerminalsRequest(request) => {

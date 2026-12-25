@@ -26,6 +26,7 @@ mod conversations;
 mod creations;
 mod host;
 mod icons;
+mod labels;
 mod notices;
 mod terminals;
 mod workspaces;
@@ -112,6 +113,8 @@ struct Wanted {
     creations: Vec<(String, CreationSnapshotKind, String)>,
     /// Lists of clients, and whether they have programs too.
     clients: Vec<(String, bool)>,
+    /// Copies of the labels, and the last change that each one has.
+    labels: Vec<(String, u64)>,
     /// Dropped when the client wants no more news of a file.
     files: Vec<(String, oneshot::Sender<()>)>,
     /// Lists of terminals.
@@ -250,6 +253,7 @@ impl Outbox {
             wanted.files.len(),
             wanted.terminals.len(),
             wanted.shown.count(),
+            wanted.labels.len(),
         ];
         let used = kinds.iter().filter(|count| **count > 0);
         (kinds.iter().sum(), used.count())
@@ -276,6 +280,7 @@ impl Outbox {
         wanted.files.retain(|(id, _)| id != subscription);
         wanted.terminals.retain(|one| one.id != subscription);
         wanted.shown.leave(|one| one.subscription == subscription);
+        wanted.labels.retain(|(id, _)| id != subscription);
         wanted
             .workspaces
             .retain(|wanted| wanted.subscription != subscription);
@@ -305,6 +310,7 @@ impl Outbox {
                 project,
                 workspaces,
             } => self.removed_project(project, workspaces, daemon).await,
+            Update::Label(news) => self.label(news),
             Update::Queue { agent, .. } => self.queue(agent, daemon).await,
             // These are for agents that follow other agents.
             Update::Message { .. } | Update::Leaves(_) | Update::Stays(_) | Update::Left(_) => {

@@ -64,7 +64,6 @@ impl Filter {
         };
         let git = entry.git.as_ref().and_then(|git| git.branch.as_deref());
         let project = entry.project.as_ref().map(Project::name);
-        let labels = workspace.extra.get("labels").and_then(Value::as_array);
         let mut names = vec![
             workspace.name(),
             git.or(workspace.branch.as_deref()).unwrap_or_default(),
@@ -73,7 +72,7 @@ impl Filter {
             &workspace.cwd,
             id,
         ];
-        names.extend(labels.into_iter().flatten().filter_map(Value::as_str));
+        names.extend(workspace.labels.iter().map(String::as_str));
         let facts = facts(&workspace.metadata);
         names.extend(facts.iter().map(String::as_str));
         query.search.closeness(&names)

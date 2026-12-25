@@ -2,6 +2,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Context;
 use paseo_core::workspaces::Workspaces;
@@ -10,14 +11,21 @@ use serde::de::DeserializeOwned;
 
 use super::files;
 
+mod labels;
+
+pub use labels::Unsaved;
+
 pub struct Registry {
     folder: PathBuf,
+    /// Nobody knows what is on disk, so nothing may be saved until the daemon starts again.
+    is_stuck: AtomicBool,
 }
 
 impl Registry {
     pub fn new(home: &Path) -> Self {
         Self {
             folder: home.join("projects"),
+            is_stuck: AtomicBool::new(false),
         }
     }
 
@@ -60,6 +68,10 @@ impl Registry {
 
     /// Saves projects first, so that a crash in between never leaves a workspace without its own.
     pub fn save(&self, known: &Workspaces) -> io::Result<()> {
+        if self.is_stuck.load(Ordering::Relaxed) {
+            let error = "Workspace registry mutations are blocked until daemon restart";
+            return Err(io::Error::other(error));
+        }
         files::private_folder(&self.folder)?;
         self.write("projects.json", &known.projects)?;
         self.write("workspaces.v2.json", &known.workspaces)
