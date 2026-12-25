@@ -28,7 +28,6 @@ use crate::question;
 use crate::scroller;
 use crate::sheet::{self, Filling, Form, Gone};
 use crate::shortcut::Keyboard;
-use crate::shortcuts;
 use crate::sidebar;
 use crate::slide::Slide;
 use crate::startup::splash;
@@ -58,7 +57,6 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
     cx.set_global(keyboard);
     cx.set_global(device.pointer);
     cx.set_global(Kept(device.storage));
-    shortcuts::init(cx);
     font::init(cx);
     sheet::init(cx);
     theme::init(preference, cx);

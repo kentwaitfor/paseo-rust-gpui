@@ -41,16 +41,21 @@ pub async fn status(daemon: &Daemon, request: CheckoutPrStatusRequest) -> Checko
     }
 }
 
-/// Asks the code host again after something was done that it can know of. Nobody waits for it.
-pub fn ask_again(daemon: &Arc<Daemon>, folder: &str) {
+/// Asks the code host again after something was done that it can know of. The answer about what was done comes after it, so
+/// that whoever then asks about the pull request hears of the change.
+pub async fn ask_again(daemon: &Arc<Daemon>, folder: &str) {
     let folder = daemon.workspaces.absolute(folder);
     daemon.code_hosts.forget(&folder);
     let daemon = Arc::clone(daemon);
-    tokio::spawn(async move {
+    // Others need the answer too, if this client leaves.
+    let work = tokio::spawn(async move {
         if let Ok(Some(report)) = daemon.workspaces.repository(&folder).await {
             daemon.code_hosts.ask_again(&folder, &report).await;
         }
     });
+    if let Err(error) = work.await {
+        tracing::error!(%error, "a code host was not asked again");
+    }
 }
 
 pub fn describe(cwd: String, request_id: String, said: Said) -> Payload {
