@@ -3,7 +3,6 @@
 use paseo_core::tickets::{Branches, Kind, Ticket};
 use serde::Deserialize;
 
-use super::command::read;
 use super::reading::{lenient, moment};
 use super::{Failure, GitHub, Place};
 
@@ -26,7 +25,7 @@ impl GitHub {
         let args = [
             list, "list", "--search", query, "--json", fields, "--limit", &most,
         ];
-        let found: Vec<Found> = read(&self.run(place, &args).await?, "[]")?;
+        let found: Vec<Found> = self.program.read(&self.run(place, &args).await?, "[]")?;
         Ok(found.into_iter().map(|one| one.ticket(kind)).collect())
     }
 }
@@ -66,6 +65,7 @@ impl Found {
             number: self.number,
             title: self.title,
             url: self.url,
+            project: None,
             state: self.state,
             body: self.body,
             labels: labels.filter(|name| !name.is_empty()).collect(),

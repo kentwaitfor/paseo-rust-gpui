@@ -257,3 +257,17 @@ test("older apps can ask with the older request", async () => {
   expect(old).toMatchObject({ error: null, setupSkippedReason: BLOCKED });
   expect(git("branch", "--list", "ann/*")).toContain("ann/other");
 }, 60_000);
+
+test("a new agent can get the worktree of a pull request", async () => {
+  const config = { provider: "mock", model: "ten-second-stream", cwd };
+  knows(FOREIGN);
+  const agent = await ctx.client.createAgent({ ...config, worktree: { mode: "checkout-pr", prNumber: 7 } });
+  const within = (...args: string[]) => git("-C", agent.cwd, ...args);
+  expect([within("branch", "--show-current"), within("rev-parse", "HEAD")]).toEqual(["ann/fix", commits.foreign]);
+  const setup = await ctx.client.fetchWorkspaceSetupStatus(agent.workspaceId!);
+  expect(setup.snapshot).toMatchObject({ status: "blocked", blockedSource: FROM_FORK });
+
+  knows(null);
+  const none = ctx.client.createAgent({ ...config, worktree: { mode: "checkout-pr", prNumber: 9 } });
+  await expect(none).rejects.toThrow("Pull request not found");
+}, 60_000);
