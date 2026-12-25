@@ -4364,6 +4364,7 @@ dependencies = [
  "paseo-protocol",
  "serde",
  "serde_json",
+ "thiserror 2.0.24",
  "url",
 ]
 

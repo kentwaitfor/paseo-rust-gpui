@@ -54,7 +54,7 @@ impl MessageBox {
             ReferenceEvent::Attach(found) => {
                 self.add(found.iter().cloned().map(Item::Reference).collect(), cx);
             }
-            ReferenceEvent::Add(found) => self.add(vec![Item::Reference(found.clone())], cx),
+            ReferenceEvent::Add(found) => self.add(vec![Item::Reference((**found).clone())], cx),
             ReferenceEvent::Remove(reference) => {
                 self.basket.remove_reference(*reference);
                 self.changed(cx);
