@@ -19,6 +19,7 @@ pub use self::proxies::Proxies;
 pub use self::relay::{RelayPlace, RelaySettings};
 pub use self::settings::{Settings, SettingsError, catalog_limit};
 use crate::adapters::files;
+use crate::adapters::listening::Address;
 
 /// Paseo's web app. A new `config.json` lists it, so that the user can take it out.
 const WEB_APP: &str = "https://app.paseo.sh";
@@ -27,7 +28,7 @@ const RESUME: &str = "Resume working.";
 const FILE: &str = "config.json";
 const DEFAULT_LISTEN: &str = "127.0.0.1:6869";
 /// Where an installed Paseo listens. Two daemons never share an address or a data folder.
-const PASEO_PORT: &str = "6767";
+const PASEO_PORT: u16 = 6767;
 
 /// Where the web app is if the user names no other folder: next to the program.
 const WEB_FILES: &str = "web-ui";
@@ -61,7 +62,7 @@ pub struct Config {
     /// The user's own folder, for paths that start with `~`.
     pub user_home: PathBuf,
     pub home: PathBuf,
-    pub listen: String,
+    pub listen: Address,
     pub server_id: Option<String>,
     pub password: Password,
     /// Web pages that may use this daemon, besides its own.
@@ -103,7 +104,8 @@ impl Config {
         let listen = variable("PASEO_LISTEN")
             .or_else(|| text_at(&saved, "/daemon/listen"))
             .unwrap_or_else(|| DEFAULT_LISTEN.into());
-        if listen.rsplit(':').next() == Some(PASEO_PORT) {
+        let listen: Address = listen.parse()?;
+        if matches!(listen, Address::Network { port, .. } if port == PASEO_PORT) {
             bail!("port {PASEO_PORT} belongs to an installed Paseo");
         }
         let password = match variable("PASEO_PASSWORD") {
@@ -291,14 +293,14 @@ mod tests {
     fn the_environment_wins_over_the_saved_settings() {
         let saved = r#"{"daemon":{"listen":"127.0.0.1:7000","auth":{"password":"hash"}}}"#;
         let config = load(&[], Some(saved)).unwrap();
-        assert_eq!(config.listen, "127.0.0.1:7000");
+        assert_eq!(config.listen.to_string(), "127.0.0.1:7000");
         assert_eq!(config.password, Password::Saved("hash".into()));
         let settings = [
             ("PASEO_LISTEN", "127.0.0.1:7001"),
             ("PASEO_PASSWORD", "secret"),
         ];
         let config = load(&settings, Some(saved)).unwrap();
-        assert_eq!(config.listen, "127.0.0.1:7001");
+        assert_eq!(config.listen.to_string(), "127.0.0.1:7001");
         assert_eq!(config.password, Password::Environment("secret".into()));
     }
 
@@ -389,7 +391,8 @@ mod tests {
 
     #[test]
     fn a_blank_password_and_the_port_of_an_installed_paseo_are_refused() {
-        assert_eq!(load(&[], None).unwrap().listen, DEFAULT_LISTEN);
+        let listen = load(&[], None).unwrap().listen;
+        assert_eq!(listen.to_string(), DEFAULT_LISTEN);
         assert!(load(&[("PASEO_PASSWORD", "  ")], None).is_err());
         assert!(load(&[("PASEO_LISTEN", "127.0.0.1:6767")], None).is_err());
         assert!(load(&[], Some("not json")).is_err());

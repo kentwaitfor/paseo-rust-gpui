@@ -21,6 +21,7 @@ pub mod icons;
 pub mod identity;
 mod installed;
 mod kept;
+pub mod listening;
 pub mod lock_file;
 pub mod log_file;
 pub mod machine;

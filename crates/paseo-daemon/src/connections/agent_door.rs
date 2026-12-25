@@ -31,27 +31,32 @@ pub fn route() -> MethodRouter<Arc<Daemon>> {
     any(serve).layer(DefaultBodyLimit::max(LONGEST))
 }
 
-/// The address for agents, which run on this machine. A daemon that listens elsewhere only needs
-/// a second listener for them. Returns the start of its URL too.
-pub async fn place(listen: SocketAddr) -> anyhow::Result<(Option<TcpListener>, String)> {
-    let ip = match listen.ip() {
-        IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
-        IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
-        ip => ip,
-    };
-    if [
-        IpAddr::V4(Ipv4Addr::LOCALHOST),
-        IpAddr::V6(Ipv6Addr::LOCALHOST),
-    ]
-    .contains(&ip)
-    {
-        let reached = SocketAddr::new(ip, listen.port());
+/// The address for agents, which run on this machine. A daemon that listens elsewhere only, or at a
+/// socket, needs a second listener for them. Returns the start of its URL too.
+pub async fn place(listen: Option<SocketAddr>) -> anyhow::Result<(Option<TcpListener>, String)> {
+    let near = listen.and_then(near);
+    if let Some(reached) = near {
         return Ok((None, format!("http://{reached}")));
     }
     let own = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await;
     let own = own.context("cannot listen for agents")?;
     let reached = own.local_addr()?;
     Ok((Some(own), format!("http://{reached}")))
+}
+
+/// Where this machine reaches a listener, if it does so without its network.
+fn near(listen: SocketAddr) -> Option<SocketAddr> {
+    let ip = match listen.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        ip => ip,
+    };
+    let here = [
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(Ipv6Addr::LOCALHOST),
+    ];
+    here.contains(&ip)
+        .then(|| SocketAddr::new(ip, listen.port()))
 }
 
 /// Only what agents and the programs in terminals need, for the second listener.

@@ -79,24 +79,22 @@ fn own_folder(folder: &Path) -> io::Result<()> {
     fs::set_permissions(folder, fs::Permissions::from_mode(0o700))
 }
 
-/// Removes what a crashed daemon left, and nothing else.
-fn remove_old(path: &Path) -> io::Result<()> {
+/// Removes what a crashed daemon left, and nothing else. Can wait half a second.
+pub(super) fn remove_old(path: &Path) -> io::Result<()> {
     let found = match fs::symlink_metadata(path) {
         Ok(found) => found,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
     if !found.file_type().is_socket() {
-        return Err(io::Error::other(
-            "something else is where the owner socket goes",
-        ));
+        return Err(io::Error::other("something else is where the socket goes"));
     }
     let mut looks = 0;
     loop {
         match UnixStream::connect(path) {
             // A program that a crashed worker was just starting holds the socket for a moment.
             Ok(_) if looks < LOOKS => std::thread::sleep(PAUSE),
-            Ok(_) => return Err(io::Error::other("the owner socket is in use")),
+            Ok(_) => return Err(io::Error::other("the socket is in use")),
             Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => break,
             Err(error) => return Err(error),
         }
@@ -104,9 +102,7 @@ fn remove_old(path: &Path) -> io::Result<()> {
     }
     let now = fs::symlink_metadata(path)?;
     if (now.ino(), now.dev()) != (found.ino(), found.dev()) {
-        return Err(io::Error::other(
-            "the owner socket changed during the start",
-        ));
+        return Err(io::Error::other("the socket changed during the start"));
     }
     fs::remove_file(path)
 }

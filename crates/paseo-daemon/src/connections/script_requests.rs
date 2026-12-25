@@ -1,7 +1,5 @@
 //! Answers to requests about the scripts and services of a workspace.
 
-use std::net::SocketAddr;
-
 use paseo_core::workspaces::Workspace;
 use paseo_protocol::{
     SessionOutboundMessage as Answer, StartWorkspaceScriptRequest,
@@ -15,6 +13,7 @@ use paseo_protocol::{
 };
 
 use super::{Daemon, describe};
+use crate::adapters::listening::Address;
 use crate::scripts::{Home, ScriptError, usual_ports};
 use crate::workspaces::Entry;
 
@@ -100,8 +99,8 @@ async fn launch(
             .and_then(|git| git.branch)
             .or_else(|| workspace.branch.clone()),
     };
-    let listen = daemon.listen.parse::<SocketAddr>();
-    let alone = listen.is_ok_and(|listen| listen.ip().is_loopback());
+    let listen = daemon.listen.parse::<Address>();
+    let alone = listen.is_ok_and(|listen| listen.is_near());
     let usual = || {
         let settings = daemon.settings.saved();
         usual_ports(&settings.map_err(|error| format!("{error:#}"))?)
