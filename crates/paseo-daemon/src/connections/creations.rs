@@ -23,8 +23,9 @@ use crate::adapters::files;
 use crate::adapters::storage::digest;
 use crate::adapters::uploads::{Content, Words};
 use crate::agents::{AgentError, Agents, When, modernize};
+use crate::scripts::Scripts;
 use crate::updates::{Update, Updates};
-use crate::workspaces::{Directory, OpenError, resolved};
+use crate::workspaces::{Directory, OpenError, Source, resolved};
 
 pub struct Creations {
     folder: PathBuf,
@@ -46,13 +47,33 @@ pub struct Order {
 }
 
 pub struct NewWorkspace {
-    /// `None` to make a folder for it.
-    pub path: Option<String>,
+    pub place: Location,
     pub wishes: Wishes,
     /// Why there will be no such workspace.
     pub refused: Option<&'static str>,
     /// The agent that asks for it.
     pub caller: Option<String>,
+}
+
+impl NewWorkspace {
+    /// The folder and the project that a new worktree is made from.
+    fn source(&self) -> Option<(Option<String>, Option<String>)> {
+        match &self.place {
+            Location::NewWorktree(source) => {
+                Some((source.folder.clone(), self.wishes.project.clone()))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Where a new workspace is.
+pub enum Location {
+    There(String),
+    /// In a folder that is made for it.
+    NewFolder,
+    /// In a worktree that is made for it.
+    NewWorktree(Source),
 }
 
 pub struct NewAgent {
@@ -126,10 +147,21 @@ pub enum CreationError {
     TakenId(&'static str),
     #[error("Previously created {0} no longer exists")]
     Gone(&'static str),
+    #[error("Directory not found: {0}")]
+    NoFolder(String),
     #[error("{0}")]
     Message(AgentError),
     #[error("The creation cannot be saved: {0}")]
     Storage(#[from] io::Error),
+}
+
+impl CreationError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NoFolder(_) => "directory_not_found",
+            _ => "unknown",
+        }
+    }
 }
 
 /// Why a step failed.
@@ -156,6 +188,14 @@ enum StepError {
 }
 
 impl StepError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Workspace(error) => error.code(),
+            Self::Agent(AgentError::BadOptions(_)) => "provider_options_invalid",
+            _ => "unknown",
+        }
+    }
+
     /// Why an agent did not get a workspace of its own.
     fn of_an_agent(error: OpenError) -> Self {
         match error {
@@ -360,6 +400,7 @@ impl Creations {
 pub struct Makers<'a> {
     pub agents: &'a Agents,
     pub workspaces: &'a Directory,
+    pub scripts: &'a Scripts,
 }
 
 impl Makers<'_> {
@@ -370,7 +411,17 @@ impl Makers<'_> {
                 return Err(CreationError::Gone(kind));
             }
         }
-        Ok(())
+        let workspace = at.workspace.as_ref();
+        let workspace = workspace.filter(|_| at.kind == CreationSnapshotKind::Workspace);
+        let Some(workspace) = workspace else {
+            return Ok(());
+        };
+        let found = self.workspaces.find(&workspace.id).await;
+        let cwd = found.map(|entry| entry.workspace.cwd).unwrap_or_default();
+        match tokio::fs::metadata(&cwd).await {
+            Ok(found) if found.is_dir() => Ok(()),
+            _ => Err(CreationError::NoFolder(cwd)),
+        }
     }
 
     async fn have(&self, kind: &str, id: &str) -> bool {
@@ -393,6 +444,7 @@ struct Run<'a, 't> {
 
 impl Run<'_, '_> {
     async fn steps(&mut self, mut order: Order) -> Result<(), StepError> {
+        let source = order.workspace.as_ref().and_then(NewWorkspace::source);
         if let Some(new) = order.workspace
             && self.record.snapshot.workspace.is_none()
         {
@@ -401,7 +453,7 @@ impl Run<'_, '_> {
                 return Err(StepError::Refused(why));
             }
             let NewWorkspace {
-                path, mut wishes, ..
+                place, mut wishes, ..
             } = new;
             wishes.id = self.record.snapshot.workspace_id.clone();
             if let Some(caller) = self.caller(new.caller).await? {
@@ -410,17 +462,29 @@ impl Run<'_, '_> {
                 wishes.parent = caller.workspace_id;
             }
             let workspaces = self.makers.workspaces;
-            let entry = match &path {
-                Some(path) => workspaces.create(path, wishes).await?,
-                None => workspaces.create_managed(wishes).await?,
+            let (entry, describe): (_, fn(_, _) -> _) = match place {
+                Location::There(path) => {
+                    (workspaces.create(&path, wishes).await?, describe::workspace)
+                }
+                Location::NewFolder => (
+                    workspaces.create_managed(wishes).await?,
+                    describe::workspace,
+                ),
+                Location::NewWorktree(source) => {
+                    let made = workspaces.create_in_worktree(source, wishes);
+                    (made.await?, |entry, _| describe::new_worktree(entry))
+                }
             };
             if let Some(namer) = order.namer.take() {
                 namer(&entry.workspace);
             }
+            let scripts = self.makers.scripts.of(&entry.workspace).await;
+            let id = entry.workspace.workspace_id.clone();
+            let described = describe(entry, scripts);
             self.record.in_flight = None;
             self.reach(CreationSnapshotPhase::WorkspaceReady, |at| {
-                at.workspace_id = Some(entry.workspace.workspace_id.clone());
-                at.workspace = Some(describe::workspace(entry));
+                at.workspace_id = Some(id);
+                at.workspace = Some(described);
             })
             .await?;
         }
@@ -428,7 +492,7 @@ impl Run<'_, '_> {
             && self.record.snapshot.agent.is_none()
         {
             self.begin(Stage::Agent)?;
-            self.agent(new, order.namer).await?;
+            self.agent(new, source, order.namer).await?;
         }
         self.record.in_flight = None;
         self.reach(CreationSnapshotPhase::Completed, |_| ()).await?;
@@ -445,7 +509,13 @@ impl Run<'_, '_> {
         found.map(Some).ok_or(StepError::NoCaller(id))
     }
 
-    async fn agent(&mut self, new: NewAgent, namer: Option<Namer>) -> Result<(), StepError> {
+    /// `source` is what the worktree of a new workspace is made from.
+    async fn agent(
+        &mut self,
+        new: NewAgent,
+        source: Option<(Option<String>, Option<String>)>,
+        namer: Option<Namer>,
+    ) -> Result<(), StepError> {
         let NewAgent {
             mut plan,
             refused,
@@ -475,7 +545,16 @@ impl Run<'_, '_> {
                 true => folder.to_owned(),
                 false => resolved(Path::new(&plan.cwd)),
             };
-            if !Path::new(&plan.cwd).starts_with(folder) {
+            // The user chose a folder before there was a worktree.
+            let around = match source {
+                Some((folder, project)) => {
+                    let workspaces = self.makers.workspaces;
+                    let source = workspaces.source_folder(folder, project.as_deref());
+                    resolved(Path::new(&source.await?))
+                }
+                None => folder.to_owned(),
+            };
+            if !Path::new(&plan.cwd).starts_with(around) {
                 return Err(StepError::Outside);
             }
             // Paseo checks the folder that was asked for, and then uses the workspace's.
@@ -597,11 +676,11 @@ impl Run<'_, '_> {
     async fn fail(&mut self, error: &StepError) -> io::Result<()> {
         let stage = self.record.in_flight.unwrap_or(Stage::Agent);
         let at = &self.record.snapshot;
-        let no_folder = matches!(error, StepError::Workspace(OpenError::NotFound(_)));
+        let code = error.code();
         let unknown = match stage {
             Stage::Prompt => true,
-            // Paseo is only sure of this one reason.
-            Stage::Workspace => !no_folder,
+            // Paseo is only sure of these reasons.
+            Stage::Workspace => !["directory_not_found", "source_required"].contains(&code),
             // It was saved, so it is there after the restart.
             Stage::Agent if matches!(error, StepError::Agent(AgentError::Closing)) => true,
             Stage::Agent => {
@@ -613,11 +692,6 @@ impl Run<'_, '_> {
         if !unknown {
             self.record.in_flight = None;
         }
-        let code = match error {
-            _ if no_folder => "directory_not_found",
-            StepError::Agent(AgentError::BadOptions(_)) => "provider_options_invalid",
-            _ => "unknown",
-        };
         self.failed(error.to_string(), Some(code), stage, unknown)
             .await
     }
@@ -798,6 +872,7 @@ mod tests {
     struct Test {
         agents: Agents,
         workspaces: Directory,
+        scripts: Scripts,
         creations: Creations,
         folder: TestFolder,
     }
@@ -818,6 +893,7 @@ mod tests {
             agents: agents.await.unwrap(),
             workspaces: Directory::load(&folder.0, "s".into(), folder.0.clone(), Arc::default())
                 .unwrap(),
+            scripts: Scripts::new(Arc::default()),
             creations: Creations::new(folder.0.join("creations"), Arc::default()),
             folder,
         }
@@ -851,6 +927,7 @@ mod tests {
             let makers = Makers {
                 agents: &self.agents,
                 workspaces: &self.workspaces,
+                scripts: &self.scripts,
             };
             let phases = std::sync::Mutex::new(vec![]);
             let tell = |at: CreationSnapshot| -> futures_util::future::BoxFuture<'_, ()> {
@@ -909,6 +986,7 @@ mod tests {
             let makers = Makers {
                 agents: &test.agents,
                 workspaces: &test.workspaces,
+                scripts: &test.scripts,
             };
             test.creations
                 .find(makers, CreationSnapshotKind::Agent, key)
@@ -961,7 +1039,7 @@ mod tests {
         assert!(child.turn().is_some());
 
         let place = |caller: &str| NewWorkspace {
-            path: Some(cwd.clone()),
+            place: Location::There(cwd.clone()),
             wishes: Wishes::default(),
             refused: None,
             caller: Some(caller.into()),
@@ -983,7 +1061,7 @@ mod tests {
         let test = start(TestFolder::new()).await;
         let cwd = test.folder.0.to_string_lossy().into_owned();
         let place = |path: &str| NewWorkspace {
-            path: Some(path.into()),
+            place: Location::There(path.into()),
             wishes: Wishes::default(),
             refused: None,
             caller: None,
@@ -1009,6 +1087,17 @@ mod tests {
         let nowhere = nowhere.await.unwrap();
         assert_eq!(nowhere.error_code.as_deref(), Some("directory_not_found"));
         assert_eq!(nowhere.outcome_unknown, Some(false));
+
+        // The answer of a repeated request has to be true still.
+        let folder = test.folder.0.join("later");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.to_string_lossy().into_owned();
+        let ask = || test.order("k4", json!({}), Some(place(&path)), None);
+        assert!(ask().await.unwrap().workspace.is_some());
+        assert!(ask().await.unwrap().workspace.is_some());
+        std::fs::remove_dir(&folder).unwrap();
+        let gone = ask().await;
+        assert!(matches!(gone, Err(CreationError::NoFolder(there)) if there == path));
 
         let mut unreadable = agent("c", &cwd, None);
         let words = Words {

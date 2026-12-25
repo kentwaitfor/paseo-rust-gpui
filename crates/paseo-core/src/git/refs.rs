@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{HEADS, REMOTES, Tracking, branch_name, sorted_remotes};
+use super::{HEADS, REMOTES, TAGS, Tracking, branch_name, sorted_remotes};
 
 /// Branch names that projects commonly use for their main branch, most common first.
 const USUAL: [&str; 4] = ["main", "master", "trunk", "develop"];
@@ -73,10 +73,29 @@ pub enum Update {
     Missing(String),
 }
 
+/// Where a new branch starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Start {
+    Branch(String),
+    /// The full name of a tag, if there is one.
+    Tag(String),
+    /// No branch has this name, but it can be a tag or a commit.
+    Other(String),
+}
+
+/// Why no branch can start there.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum BadStart {
+    #[error("Base branch is required")]
+    Empty,
+    #[error("Base branch not found: {0}")]
+    Unknown(String),
+}
+
 /// Whether a name stands for a commit for good.
 fn is_commit(name: &str) -> bool {
     let is_hex = name.bytes().all(|byte| byte.is_ascii_hexdigit());
-    name.starts_with("refs/tags/") || (is_hex && (40..=64).contains(&name.len()))
+    name.starts_with(TAGS) || (is_hex && (40..=64).contains(&name.len()))
 }
 
 impl Refs {
@@ -184,6 +203,55 @@ impl Refs {
             Some((remote, branch)) => (remote == "origin").then_some(branch),
             None => (!base.starts_with(REMOTES)).then(|| branch_name(base)),
         }
+    }
+
+    /// Where a new branch starts if somebody asks for `asked`. A branch of a remote comes before the local one.
+    pub fn start(&self, asked: &str) -> Result<Start, BadStart> {
+        let asked = asked.trim();
+        let unknown = || BadStart::Unknown(asked.to_owned());
+        if asked.is_empty() {
+            return Err(BadStart::Empty);
+        }
+        // These mean another commit each time, so nobody could compare with them later.
+        let moves = asked == "HEAD" || asked.ends_with("/HEAD");
+        if moves || asked.contains("..") || asked.contains("@{") {
+            return Err(unknown());
+        }
+        if asked.starts_with(TAGS) {
+            return Ok(Start::Tag(asked.to_owned()));
+        }
+        let known = |name: String| self.known.contains(&name).then_some(name);
+        if asked.starts_with("refs/") {
+            let is_branch = asked.starts_with(HEADS) || asked.starts_with(REMOTES);
+            let found = known(asked.to_owned()).filter(|_| is_branch);
+            return found.map(Start::Branch).ok_or_else(unknown);
+        }
+        let mut remotes = self.remotes.iter();
+        let is_full = remotes.any(|remote| asked.starts_with(&format!("{remote}/")));
+        let full = known(format!("{REMOTES}{asked}")).filter(|_| is_full);
+        let found = full
+            .or_else(|| self.twin(asked).map(str::to_owned))
+            .or_else(|| self.remote(asked))
+            .or_else(|| known(format!("{HEADS}{asked}")));
+        Ok(found.map_or_else(|| Start::Other(asked.to_owned()), Start::Branch))
+    }
+
+    pub fn has_local(&self, branch: &str) -> bool {
+        self.known.contains(&format!("{HEADS}{branch}"))
+    }
+
+    pub fn locals(&self) -> BTreeSet<&str> {
+        let names = self.known.iter();
+        names.filter_map(|name| name.strip_prefix(HEADS)).collect()
+    }
+
+    /// The branch of this name on the only remote that has one.
+    pub fn on_only_remote(&self, branch: &str) -> Option<String> {
+        let remotes = self.remotes.iter();
+        let remotes = remotes.filter(|remote| !remote.starts_with(OF_PULL_REQUESTS));
+        let names = remotes.map(|remote| format!("{REMOTES}{remote}/{branch}"));
+        let mut found = names.filter(|name| self.known.contains(name));
+        found.next().filter(|_| found.next().is_none())
     }
 
     /// What commits are compared with if somebody names `branch`. `None` if no branch has that name.
@@ -336,7 +404,7 @@ impl Refs {
     }
 
     /// The remote and the branch in a full name.
-    fn on_remote<'a>(&self, reference: &'a str) -> Option<(&str, &'a str)> {
+    pub fn on_remote<'a>(&self, reference: &'a str) -> Option<(&str, &'a str)> {
         let name = reference.strip_prefix(REMOTES)?;
         self.remotes.iter().find_map(|remote| {
             let branch = name.strip_prefix(remote.as_str())?.strip_prefix('/')?;
@@ -578,5 +646,42 @@ mod tests {
         assert_eq!(tracking.reference, "refs/remotes/o/b");
         assert_eq!(tracking.distance, "ahead 1");
         assert_eq!(known.tracking("b"), Tracking::default());
+    }
+    #[test]
+    fn a_new_branch_starts_at_the_branch_of_a_remote_first() {
+        let all = [
+            ("refs/heads/main", "", "refs/remotes/up/main"),
+            ("refs/heads/own", "", ""),
+            ("refs/heads/both", "", ""),
+            ("refs/remotes/origin/both", "", ""),
+            ("refs/remotes/up/both", "", ""),
+            ("refs/remotes/up/main", "", ""),
+        ];
+        let refs = refs(&all, "origin\nup");
+        let branch = |name: &str| Ok(Start::Branch(name.into()));
+        let unknown = |name: &str| Err(BadStart::Unknown(name.into()));
+        let cases = [
+            (" main ", branch("refs/remotes/up/main")),
+            ("both", branch("refs/remotes/origin/both")),
+            ("up/both", branch("refs/remotes/up/both")),
+            ("own", branch("refs/heads/own")),
+            ("refs/heads/main", branch("refs/heads/main")),
+            ("v1", Ok(Start::Other("v1".into()))),
+            ("refs/tags/v1", Ok(Start::Tag("refs/tags/v1".into()))),
+            ("refs/heads/gone", unknown("refs/heads/gone")),
+            ("refs/notes/x", unknown("refs/notes/x")),
+            ("HEAD", unknown("HEAD")),
+            ("main..own", unknown("main..own")),
+            ("  ", Err(BadStart::Empty)),
+        ];
+        for (asked, start) in cases {
+            assert_eq!(refs.start(asked), start, "{asked}");
+        }
+        assert_eq!(refs.on_only_remote("both"), None);
+        assert_eq!(
+            refs.on_only_remote("main").as_deref(),
+            Some("refs/remotes/up/main")
+        );
+        assert_eq!(refs.on_remote("refs/remotes/up/both"), Some(("up", "both")));
     }
 }

@@ -79,6 +79,12 @@ pub enum Update {
     Terminals {
         cwd: String,
     },
+    /// The scripts of the workspace with this id are not as before.
+    Scripts(String),
+    /// Another terminal belongs to a script now.
+    ScriptTerminals,
+    /// The `paseo.json` in this folder is not as before.
+    ProjectConfig(String),
     /// The user should look at a terminal.
     TerminalNotice(Box<TerminalNotice>),
     /// No news. It only shows how far each connection came.

@@ -566,8 +566,10 @@ async fn old_clients_hear_of_the_terminals_in_their_lists() {
     let (token, _) = token.split_once('>').unwrap();
     let id = Id::new(terminal["id"].as_str().unwrap());
     let terminals = &place.daemon.terminals;
-    assert!(!terminals.report(&id, "guess", Reported::Attention));
-    assert!(terminals.report(&id, token, Reported::Attention));
+    let guessed = terminals.report(&id, "guess", Reported::Attention).await;
+    assert!(!guessed.unwrap());
+    let told = terminals.report(&id, token, Reported::Attention).await;
+    assert!(told.unwrap());
     let notice = near.message("terminal_attention_required").await;
     let expected = json!({"serverId": "s", "terminalId": terminal["id"], "cwd": place.cwd(),
         "workspaceId": place.workspace, "reason": "needs_input", "title": "Terminal needs input",

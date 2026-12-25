@@ -235,7 +235,7 @@ impl Uploads {
             mime: mime.into(),
             size,
             got: 0,
-            file: None,
+            has_begun: false,
             is_whole: false,
         }
     }
@@ -253,6 +253,12 @@ pub enum PieceError {
     TooMuch(u64, u64),
     #[error("Upload size mismatch: expected {0}, received {1}.")]
     TooLittle(u64, u64),
+    #[error("Uploaded file is missing on disk.")]
+    Gone,
+    #[error("Uploaded file is not a regular file.")]
+    NoFile,
+    #[error("Uploaded file size mismatch: expected {0}, found {1} on disk.")]
+    Changed(u64, u64),
     #[error("{0}")]
     Disk(#[from] io::Error),
 }
@@ -272,46 +278,60 @@ pub struct Upload {
     mime: String,
     size: u64,
     got: u64,
-    file: Option<fs::File>,
+    has_begun: bool,
     is_whole: bool,
 }
 
 impl Upload {
     pub fn open(&mut self) -> Result<(), PieceError> {
-        if self.file.is_some() {
+        if self.has_begun {
             return Err(PieceError::Twice);
         }
         private_folder(&self.home)?;
         private_folder(&self.folder)?;
-        let file = fs::OpenOptions::new()
+        self.has_begun = true;
+        fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open(self.folder.join(&self.name))?;
-        self.file = Some(file);
+            .open(self.path())?;
         Ok(())
     }
 
     pub fn add(&mut self, bytes: &[u8]) -> Result<(), PieceError> {
-        let Some(file) = &mut self.file else {
+        if !self.has_begun {
             return Err(PieceError::Early);
-        };
+        }
         let got = self.got + bytes.len() as u64;
         if got > self.size {
             return Err(PieceError::TooMuch(self.size, got));
         }
-        io::Write::write_all(file, bytes)?;
+        // By its name each time, as Paseo does. Somebody may have changed the file in between.
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .mode(0o600)
+            .open(self.path())?;
+        io::Write::write_all(&mut file, bytes)?;
         self.got = got;
         Ok(())
     }
 
     /// What a message says to name the file.
     pub fn finish(mut self) -> Result<Value, PieceError> {
-        if self.file.is_none() {
+        if !self.has_begun {
             return Err(PieceError::NeverBegan);
         }
         if self.got != self.size {
             return Err(PieceError::TooLittle(self.size, self.got));
+        }
+        // The answer is about this path, and not about what a link there names.
+        let there = fs::symlink_metadata(self.path()).map_err(|_| PieceError::Gone)?;
+        if !there.is_file() {
+            return Err(PieceError::NoFile);
+        }
+        if there.len() != self.size {
+            return Err(PieceError::Changed(self.size, there.len()));
         }
         self.is_whole = true;
         Ok(json!({
@@ -320,14 +340,18 @@ impl Upload {
             "fileName": self.name,
             "mimeType": self.mime,
             "size": self.size,
-            "path": self.folder.join(&self.name).to_string_lossy(),
+            "path": self.path().to_string_lossy(),
         }))
+    }
+
+    fn path(&self) -> PathBuf {
+        self.folder.join(&self.name)
     }
 }
 
 impl Drop for Upload {
     fn drop(&mut self) {
-        if self.file.take().is_some() && !self.is_whole {
+        if self.has_begun && !self.is_whole {
             // The folder has a new random name, so nothing else is in it.
             let _ = fs::remove_dir_all(&self.folder);
         }
@@ -391,6 +415,29 @@ mod tests {
         lost.open().unwrap();
         drop(lost);
         assert_eq!(fs::read_dir(folder.0.join("uploads")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_file_that_changed_on_the_disk_is_refused() {
+        let folder = TestFolder::new();
+        let uploads = Uploads::new(&folder.0);
+        let changed = |change: fn(&Path)| {
+            let mut upload = uploads.begin("a", "text/plain", 5);
+            upload.open().unwrap();
+            upload.add(b"hello").unwrap();
+            change(&upload.path());
+            upload.finish().unwrap_err()
+        };
+        let gone = changed(|path| fs::remove_file(path).unwrap());
+        assert!(matches!(gone, PieceError::Gone));
+        let short = changed(|path| fs::write(path, "he").unwrap());
+        assert!(matches!(short, PieceError::Changed(5, 2)));
+        let a_folder = changed(|path| {
+            fs::remove_file(path).unwrap();
+            fs::create_dir(path).unwrap();
+        });
+        assert!(matches!(a_folder, PieceError::NoFile));
+        assert_eq!(fs::read_dir(folder.0.join("uploads")).unwrap().count(), 0);
     }
 
     #[test]

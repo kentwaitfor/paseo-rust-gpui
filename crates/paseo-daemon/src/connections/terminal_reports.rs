@@ -67,10 +67,16 @@ async fn serve(
     };
     let id = Id::new(&report.terminal_id);
     let terminals = &daemon.terminals;
-    match terminals.report(&id, &report.token, report.state.into()) {
-        true => StatusCode::NO_CONTENT.into_response(),
+    let told = terminals.report(&id, &report.token, report.state.into());
+    match told.await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
         // The same for a terminal that is not there, so that nobody learns which ones are.
-        false => forbidden(),
+        Ok(false) => forbidden(),
+        Err(error) => {
+            tracing::warn!(%error, "a terminal's program could not report");
+            let reason = "Failed to update terminal activity";
+            guard::refuse(StatusCode::INTERNAL_SERVER_ERROR, reason)
+        }
     }
 }
 

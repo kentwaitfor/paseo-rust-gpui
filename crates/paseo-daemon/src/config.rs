@@ -63,6 +63,8 @@ pub struct Config {
     pub origins: Vec<String>,
     /// The folder with the web app that the daemon serves, if it does.
     pub web_app: Option<PathBuf>,
+    /// The folder for new worktrees, if the user chose one.
+    pub worktrees: Option<PathBuf>,
     /// The proxies that may say how a browser reached them.
     pub proxies: Proxies,
     /// Offers the test provider.
@@ -116,6 +118,7 @@ impl Config {
         )
         .context("daemon.trustedProxies")?;
         let web_app = web_app(&home, &saved, &variable)?;
+        let worktrees = worktrees(&home, &user_home, &saved);
         Ok(Self {
             settings: Settings::new(home.join(FILE), &saved, app, origins.clone()),
             user_home,
@@ -123,6 +126,7 @@ impl Config {
             listen,
             origins,
             web_app,
+            worktrees,
             proxies,
             server_id: variable("PASEO_SERVER_ID"),
             password,
@@ -166,6 +170,18 @@ fn web_app(
         "" => std::env::current_exe()?.with_file_name(WEB_FILES),
         folder => home.join(folder),
     }))
+}
+
+fn worktrees(home: &Path, user_home: &Path, saved: &Value) -> Option<PathBuf> {
+    let chosen = text_at(saved, "/worktrees/root")?;
+    Some(match chosen.trim() {
+        "" => return None,
+        "~" => user_home.to_owned(),
+        path => match path.strip_prefix("~/") {
+            Some(rest) => user_home.join(rest),
+            None => home.join(path),
+        },
+    })
 }
 
 fn is_on(text: &str) -> bool {
@@ -242,6 +258,27 @@ mod tests {
         let config = load(&settings, Some(saved)).unwrap();
         assert_eq!(config.listen, "127.0.0.1:7001");
         assert_eq!(config.password, Password::Environment("secret".into()));
+    }
+
+    #[test]
+    fn worktrees_can_be_in_another_folder() {
+        let root = |saved: &str| {
+            let config = load(&[], Some(saved)).unwrap();
+            let root = config.worktrees?;
+            let within = root.strip_prefix(&config.home).unwrap_or(&root);
+            Some(within.to_str().unwrap().to_owned())
+        };
+        assert_eq!(root("{}"), None);
+        assert_eq!(root(r#"{"worktrees":{"root":" "}}"#), None);
+        let cases = [
+            ("~/trees", "/nowhere/trees"),
+            ("/trees", "/trees"),
+            ("trees", "trees"),
+        ];
+        for (chosen, found) in cases {
+            let saved = format!(r#"{{"worktrees":{{"root":"{chosen}"}}}}"#);
+            assert_eq!(root(&saved).as_deref(), Some(found));
+        }
     }
 
     #[test]

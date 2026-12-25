@@ -1,17 +1,15 @@
 //! Names a new workspace after its first message, with a small model. The workspace has the start
 //! of the message as its title until then.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use paseo_core::agents::{Config, Helper, Hint, helpers, title_from, written};
 use paseo_core::workspaces::naming::{self, Beginning, Style};
 use paseo_core::workspaces::{Checkout, Workspace};
-use serde_json::Value;
 
 use super::Daemon;
+use crate::adapters::git;
 use crate::adapters::uploads::Words;
-use crate::adapters::{files, git};
 use crate::agents::{Question, now};
 
 /// The small and fast models that Paseo asks, the best first.
@@ -79,7 +77,7 @@ async fn find(
 ) -> Option<String> {
     let settings = daemon.settings.chosen().remove("metadataGeneration");
     let settings = settings.unwrap_or_default();
-    let mut style = style_of_project(cwd).await;
+    let mut style = style_of_project(daemon, cwd).await;
     style.everywhere = settings["instructions"].as_str().map(str::to_owned);
     let text = naming::question(beginning, &style)?;
     let chosen = settings["providers"].as_array().into_iter().flatten();
@@ -104,14 +102,11 @@ async fn find(
 }
 
 /// What the project's `paseo.json` says about names.
-async fn style_of_project(cwd: &str) -> Style {
+async fn style_of_project(daemon: &Daemon, cwd: &str) -> Style {
     let Checkout::Git { root, .. } = git::checkout(cwd).await else {
         return Style::default();
     };
-    let path = Path::new(&root).join("paseo.json");
-    let read = tokio::task::spawn_blocking(move || files::read_optional(&path)).await;
-    let text = read.ok().and_then(Result::ok).flatten().unwrap_or_default();
-    let project: Value = serde_json::from_str(&text).unwrap_or_default();
+    let project = daemon.scripts.configs.shown(&root).await;
     let instructions = |name: &str| {
         let text = &project["metadataGeneration"][name]["instructions"];
         text.as_str().map(str::to_owned)
