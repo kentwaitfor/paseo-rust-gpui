@@ -5,6 +5,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
 
+use paseo_core::git::Lines;
 use paseo_core::workspaces::setup::Stage;
 use paseo_core::workspaces::{CreateError, Project, Workspace, Workspaces};
 use tokio::sync::Mutex;
@@ -59,6 +60,8 @@ pub struct Entry {
     pub project: Option<Project>,
     /// Only for repositories that were read since the daemon started.
     pub git: Option<git::Report>,
+    /// How many lines were changed there.
+    pub lines: Option<Lines>,
     /// How far the commands came that prepare its worktree.
     pub setup: Option<Stage>,
     /// Neither it nor its project is archived or gone.
