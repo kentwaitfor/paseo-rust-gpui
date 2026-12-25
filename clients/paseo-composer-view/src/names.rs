@@ -33,6 +33,8 @@ pub const FOUND: Name = Name::new("mobile-model-search-results");
 pub const NO_PROVIDERS: Name = Name::new("model-browser-no-providers");
 
 // Not in Paseo, where they have no names.
+/// The list of issues and pull requests.
+pub const REFERENCES: Name = Name::new("composer-reference-list");
 pub const MODEL_BOX: Name = Name::new("model-picker-box");
 pub const MODELS_LOADING: Name = Name::new("model-picker-spinner");
 pub const MODELS_RETRY: Name = Name::new("model-picker-retry");
