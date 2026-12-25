@@ -24,24 +24,6 @@ impl FontFamily {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-
-    /// The families in it, in the order in which a web page tries them.
-    pub fn names(&self) -> Vec<String> {
-        let (mut names, mut name, mut quote) = (vec![], String::new(), None);
-        let mut letters = self.0.chars();
-        while let Some(letter) = letters.next() {
-            match (letter, quote) {
-                ('\\', _) => name.extend(letters.next()),
-                (_, Some(open)) if letter == open => quote = None,
-                ('\'' | '"', None) => quote = Some(letter),
-                (',', None) => names.push(std::mem::take(&mut name)),
-                _ => name.push(letter),
-            }
-        }
-        names.push(name);
-        let names = names.iter().map(|name| trim(name).to_owned());
-        names.filter(|name| !name.is_empty()).collect()
-    }
 }
 
 /// Whether every quote is closed, and no bracket or comment stands outside of one.

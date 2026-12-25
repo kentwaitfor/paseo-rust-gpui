@@ -21,7 +21,7 @@ struct Grabbed(Grab);
 impl Global for Grabbed {}
 
 /// Lets a person move the window by an empty part of its top, and fill the screen with it.
-pub fn moves_window(part: Div) -> Div {
+pub(crate) fn moves_window(part: Div) -> Div {
     part.on_mouse_down(
         MouseButton::Left,
         |event: &MouseDownEvent, window, cx| match event.click_count {

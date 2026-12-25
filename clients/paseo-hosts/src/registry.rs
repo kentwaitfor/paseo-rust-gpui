@@ -5,11 +5,11 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
 use crate::javascript::trim;
-use crate::{Appearance, Endpoint, Look, Password};
+use crate::{Endpoint, Password};
 
 /// Where Paseo keeps the list.
 pub const REGISTRY: &str = "@paseo:daemon-registry";
@@ -53,6 +53,51 @@ impl Direct {
     }
 }
 
+/// How a host looks in lists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Appearance {
+    color: Color,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    icon: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    badge_display: Option<BadgeDisplay>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Color {
+    None,
+    Violet,
+    Sky,
+    Emerald,
+    Orange,
+    Pink,
+    Indigo,
+    Teal,
+    Red,
+    Amber,
+    Blue,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum BadgeDisplay {
+    Name,
+    Icon,
+    Hidden,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            color: Color::None,
+            icon: None,
+            badge_display: None,
+        }
+    }
+}
+
 /// A daemon that the app knows, with every way to reach it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Host {
@@ -77,15 +122,6 @@ impl Host {
 
     pub fn label(&self) -> &str {
         &self.label
-    }
-
-    pub fn appearance(&self) -> &Appearance {
-        &self.appearance
-    }
-
-    /// Every way to reach it. There is always one.
-    pub fn connections(&self) -> &[Direct] {
-        &self.connections
     }
 
     /// The one to try first.
@@ -178,52 +214,11 @@ impl Registry {
         &self.hosts
     }
 
-    /// The daemon that was reached at this address before.
-    pub fn host_at(&self, connection: &Direct) -> Option<&Host> {
+    /// Whether a daemon was reached at this address before.
+    pub fn knows(&self, connection: &Direct) -> bool {
         let named = |it: &Direct| (it.endpoint.clone().with_loopback_named(), it.use_tls);
-        let is_it = |known: &Direct| named(known) == named(connection);
-        let mut hosts = self.hosts.iter();
-        hosts.find(|host| host.connections.iter().any(is_it))
-    }
-
-    pub fn rename(&mut self, id: &ServerId, label: &str, now: &str) {
-        self.change(id, now, |host| trim(label).clone_into(&mut host.label));
-    }
-
-    pub fn change_look(&mut self, id: &ServerId, look: Look, now: &str) {
-        self.change(id, now, |host| host.appearance.change(look));
-    }
-
-    fn change(&mut self, id: &ServerId, now: &str, apply: impl FnOnce(&mut Host)) {
-        if let Some(host) = self.hosts.iter_mut().find(|host| host.server_id == *id) {
-            apply(host);
-            host.updated_at = now.into();
-        }
-    }
-
-    /// Forgets a host with all ways to reach it, also those that could not be read.
-    pub fn remove(&mut self, id: &ServerId) {
-        self.hosts.retain(|host| host.server_id != *id);
-        self.unread_connections.retain(|(host, _)| host != id);
-        self.unread
-            .retain(|unread| unread.0["serverId"].as_str().map(trim) != Some(id.as_str()));
-    }
-
-    /// Forgets one way to reach a host. Without any, the host goes too.
-    pub fn remove_connection(&mut self, id: &ServerId, connection: &Direct, now: &str) {
-        let Some(host) = self.hosts.iter().find(|host| host.server_id == *id) else {
-            return;
-        };
-        if host.connections.iter().all(|it| it == connection) {
-            self.remove(id);
-            return;
-        }
-        self.change(id, now, |host| {
-            host.connections.retain(|it| it != connection);
-            if host.preferred == connection.id() {
-                host.preferred = host.connections[0].id();
-            }
-        });
+        let mut connections = self.hosts.iter().flat_map(|host| &host.connections);
+        connections.any(|known| named(known) == named(connection))
     }
 
     /// Keeps a daemon that was reached. If the app knows it already, or knows another one at that
@@ -461,32 +456,6 @@ mod tests {
     use super::*;
 
     const NOW: &str = "2026-12-25T09:00:00.000Z";
-
-    #[test]
-    fn a_host_goes_with_its_last_connection() {
-        let text = r#"[{"serverId":"one","connections":[
-            {"type":"directTcp","endpoint":"box:1"},{"type":"directTcp","endpoint":"box:2"}]}]"#;
-        let mut registry = Registry::read(text, NOW).unwrap();
-        let id = ServerId::new("one").unwrap();
-        let first = registry.hosts()[0].connections()[0].clone();
-        assert_eq!(*registry.hosts()[0].preferred(), first);
-        registry.remove_connection(&id, &first, NOW);
-        let left = registry.hosts()[0].preferred().clone();
-        assert_eq!(left.endpoint, Endpoint::read("box:2").unwrap());
-        registry.remove_connection(&id, &left, NOW);
-        assert_eq!(registry, Registry::default());
-    }
-
-    #[test]
-    fn what_could_not_be_read_goes_with_its_host() {
-        let text = r#"[
-            {"serverId":"one","connections":[{"type":"directTcp","endpoint":"box:1"},{"type":"newer"}]},
-            {"serverId":" one ","connections":[],"newer":true},
-            {"serverId":"two","connections":[],"newer":true}]"#;
-        let mut registry = Registry::read(text, NOW).unwrap();
-        registry.remove(&ServerId::new("one").unwrap());
-        assert_eq!(registry.to_text().matches("serverId").count(), 1);
-    }
 
     #[test]
     fn no_debug_text_shows_a_password() {
