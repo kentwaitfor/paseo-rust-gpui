@@ -18,11 +18,7 @@ const DELIVERED_PROMPTS: [&str; 6] = [
 ];
 
 /// Whether a row starts a turn, if the daemon does not say which turn it belongs to.
-<<<<<<< HEAD
-pub(super) fn starts_turn(row: &Row) -> bool {
-=======
 pub fn starts_turn(row: &Row) -> bool {
->>>>>>> origin/main
     match &row.content {
         Content::Prompt(_) | Content::ProviderSwitch(_) => true,
         Content::ToolCall(call) => DELIVERED_PROMPTS.contains(&&*call.name),
