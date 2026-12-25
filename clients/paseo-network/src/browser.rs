@@ -1,0 +1,127 @@
+//! The browser's own WebSocket.
+
+use std::time::Duration;
+
+use js_sys::{ArrayBuffer, Function, Promise, Reflect, Uint8Array};
+use paseo_client::address::Address;
+use paseo_client::frames::Frame;
+use paseo_client::hello::Password;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{BinaryType, CloseEvent, MessageEvent, WebSocket};
+
+use crate::network::{Network, Report, Reports, Socket, code_to_send, subprotocol};
+
+pub(crate) struct Browser;
+
+/// `None` if the browser refused to try.
+pub(crate) struct BrowserSocket(Option<Listening>);
+
+struct Listening {
+    socket: WebSocket,
+    _opened: Closure<dyn FnMut()>,
+    _failed: Closure<dyn FnMut()>,
+    _received: Closure<dyn FnMut(MessageEvent)>,
+    _closed: Closure<dyn FnMut(CloseEvent)>,
+}
+
+impl Network for Browser {
+    type Socket = BrowserSocket;
+
+    fn open(
+        &self,
+        address: &Address,
+        password: Option<&Password>,
+        reports: Reports,
+    ) -> BrowserSocket {
+        let socket = match subprotocol(password) {
+            Some(protocol) => WebSocket::new_with_str(address.as_str(), &protocol),
+            None => WebSocket::new(address.as_str()),
+        };
+        let socket = match socket {
+            Ok(socket) => socket,
+            Err(error) => {
+                let reason = error.dyn_ref::<js_sys::Error>().map(js_sys::Error::message);
+                reports.send(Report::Failed(reason.map(String::from)));
+                return BrowserSocket(None);
+            }
+        };
+        socket.set_binary_type(BinaryType::Arraybuffer);
+
+        let report = |report: fn() -> Report| {
+            let reports = reports.clone();
+            Closure::<dyn FnMut()>::new(move || reports.send(report()))
+        };
+        let opened = report(|| Report::Opened);
+        let failed = report(|| Report::Failed(None));
+        let to = reports.clone();
+        let received = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
+            let data = event.data();
+            if let Some(text) = data.as_string() {
+                to.send(Report::Received(Frame::Text(text)));
+            } else if let Ok(bytes) = data.dyn_into::<ArrayBuffer>() {
+                let bytes = Uint8Array::new(&bytes).to_vec();
+                to.send(Report::Received(Frame::Binary(bytes)));
+            }
+        });
+        let closed = Closure::<dyn FnMut(CloseEvent)>::new(move |event: CloseEvent| {
+            reports.send(Report::Closed {
+                code: Some(event.code()),
+                reason: event.reason(),
+            });
+        });
+        socket.set_onopen(Some(opened.as_ref().unchecked_ref()));
+        socket.set_onerror(Some(failed.as_ref().unchecked_ref()));
+        socket.set_onmessage(Some(received.as_ref().unchecked_ref()));
+        socket.set_onclose(Some(closed.as_ref().unchecked_ref()));
+        BrowserSocket(Some(Listening {
+            socket,
+            _opened: opened,
+            _failed: failed,
+            _received: received,
+            _closed: closed,
+        }))
+    }
+
+    /// The timer belongs to the page, so it also works where there is no window.
+    async fn sleep(&self, time: Duration) {
+        let wait = i32::try_from(time.as_millis()).unwrap_or(i32::MAX);
+        let promise = Promise::new(&mut |resolve: Function, _| {
+            let global = js_sys::global();
+            let timer = Reflect::get(&global, &"setTimeout".into()).expect("every page has timers");
+            let timer: Function = timer.unchecked_into();
+            let _ = timer.call2(&global, &resolve, &wait.into());
+        });
+        let _ = JsFuture::from(promise).await;
+    }
+}
+
+impl Socket for BrowserSocket {
+    fn send(&mut self, frame: Frame) {
+        let Some(Listening { socket, .. }) = &self.0 else {
+            return;
+        };
+        // It fails only if the socket is not open, and then its end is about to be reported.
+        let _ = match frame {
+            Frame::Text(text) => socket.send_with_str(&text),
+            Frame::Binary(bytes) => socket.send_with_u8_array(&bytes),
+        };
+    }
+
+    fn close(self, code: u16, reason: &str) {
+        if let Some(Listening { socket, .. }) = &self.0 {
+            let _ = socket.close_with_code_and_reason(code_to_send(code), reason);
+        }
+    }
+}
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        self.socket.set_onopen(None);
+        self.socket.set_onerror(None);
+        self.socket.set_onmessage(None);
+        self.socket.set_onclose(None);
+        // Closing a closed socket does nothing.
+        let _ = self.socket.close();
+    }
+}

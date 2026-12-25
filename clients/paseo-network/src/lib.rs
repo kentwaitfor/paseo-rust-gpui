@@ -1,0 +1,14 @@
+//! Connects a client to a daemon over real WebSockets, on every target.
+//!
+//! The rules are those of [`paseo_client::Connection`]. A [`Client`] runs one, and gives the app
+//! something to call from any task, whatever executor it runs on.
+
+mod client;
+mod network;
+
+#[cfg(target_family = "wasm")]
+mod browser;
+#[cfg(not(target_family = "wasm"))]
+mod native;
+
+pub use client::{Client, Event, News, Reply, Status, Subscription};

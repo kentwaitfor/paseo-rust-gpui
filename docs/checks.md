@@ -20,7 +20,7 @@ node scripts/check.mjs all             # everything
 node scripts/check.mjs --only test     # one of them
 ```
 
-On a machine with eight or more cores, the Rust checks and the `parity` checks run side by side.
+On a machine with eight or more cores, the checks of the daemon, the clients and `parity` run side by side.
 
 It needs Node 22.18 or later and Rust. `git fetch origin main` first, so that it compares with the current `main`.
 
@@ -34,6 +34,9 @@ It needs Node 22.18 or later and Rust. `git fetch origin main` first, so that it
   common kinds of keys. It searches the files, the new commits and, on GitHub, the pull request's title and
   description. There it also refuses "Requested by" lines and credits to an AI assistant. If it finds a
   made-up test value, change the value so that it is plainly fake.
+- The clients in `clients` have a lock file and checks of their own. A change to `crates/paseo-protocol` runs both
+  theirs and the daemon's. `client-lint` also builds them for the browser if Rust's `wasm32-unknown-unknown` target is
+  installed. `client-original` compares them with the original client and daemon.
 - `decisions` checks the form of [the decision records](adr/README.md): the name, the status, the headings and the links.
 - The comparison tool's own tests run on Linux only, because they read both systems' recordings anyway.
 

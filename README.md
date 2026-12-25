@@ -15,6 +15,8 @@ Early. There is nothing to install or use yet. So far the repository holds:
 | `crates/paseo-core` | The rules for agents, timelines, projects and workspaces, without any provider or storage |
 | `crates/paseo-daemon` | The daemon, so far with agents on Claude and Codex |
 | `crates/paseo-protocol` | The messages between Paseo's clients and daemon, as Rust types |
+| `clients/paseo-client` | The rules for a client's connection to a daemon, without any network or interface |
+| `clients/paseo-network` | The same connection over real WebSockets, on Mac, Linux, iOS and in the browser |
 | `tools/protocol-gen` | Generates those types from Paseo's published package, and compares the two |
 | `parity` | Recorded sessions of the original Paseo 0.22.4 daemon, and the tool that compares another daemon with them |
 | `docs` | The [plan](docs/port-plan.md), [test design](docs/test-design.md), [scope](docs/scope/README.md), [process contract](docs/process-contract.md), [trial findings](docs/findings.md) and [checks](docs/checks.md) |

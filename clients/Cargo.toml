@@ -1,0 +1,13 @@
+[workspace]
+resolver = "3"
+members = ["paseo-client", "paseo-network"]
+
+[workspace.package]
+version = "0.22.4-alpha.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# The generated message types are large, and full debug data doubles their build time.
+[profile.dev]
+debug = "line-tables-only"

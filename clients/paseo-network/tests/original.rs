@@ -1,0 +1,178 @@
+//! The client together with the original Paseo daemon.
+//!
+//! They need Node and `parity/node_modules`, so `node scripts/check.mjs --only client-original`
+//! runs them.
+
+use std::process::Stdio;
+use std::time::Duration;
+
+use paseo_client::Failure;
+use paseo_client::connection::State;
+use paseo_client::hello::{ClientId, Introduction, Password};
+use paseo_network::{Client, Event, Subscription};
+use paseo_protocol::{
+    FetchWorkspacesRequestMessage, OpenProjectRequest, SessionOutboundMessage, WSClientType,
+    WorkspaceUpdateMessagePayload,
+};
+use serde_json::json;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+
+const PATIENCE: Duration = Duration::from_secs(40);
+
+/// It stops when this is dropped, because nobody writes to it any more.
+struct Daemon {
+    child: Child,
+    orders: Option<ChildStdin>,
+    lines: Lines<BufReader<ChildStdout>>,
+    address: String,
+}
+
+impl Daemon {
+    async fn start(password: Option<&str>) -> Self {
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../compare/daemon.ts");
+        let mut child = Command::new("node")
+            .arg(script)
+            .args(password)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let address = lines.next_line().await.unwrap().expect("a daemon");
+        Self {
+            orders: child.stdin.take(),
+            child,
+            lines,
+            address,
+        }
+    }
+
+    async fn order(&mut self, order: &str) {
+        let orders = self.orders.as_mut().unwrap();
+        orders.write_all(order.as_bytes()).await.unwrap();
+        orders.write_all(b"\n").await.unwrap();
+        self.lines.next_line().await.unwrap().expect("a daemon");
+    }
+
+    async fn end(mut self) {
+        self.orders = None;
+        let ended = tokio::time::timeout(PATIENCE, self.child.wait()).await;
+        assert!(ended.unwrap().unwrap().success());
+    }
+
+    fn client(&self, name: &str, password: Option<&str>) -> Client {
+        let client = ClientId::new(name).unwrap();
+        let mut introduction = Introduction::new(client, WSClientType::Cli);
+        introduction.password = password.and_then(|password| Password::new(password.into()));
+        Client::start(self.address.parse().unwrap(), introduction)
+    }
+}
+
+async fn next<A: paseo_client::Ask>(subscription: &mut Subscription<A>) -> Event<A> {
+    let next = tokio::time::timeout(PATIENCE, subscription.next()).await;
+    next.expect("something new")
+        .expect("an open client")
+        .unwrap()
+}
+
+fn workspaces() -> FetchWorkspacesRequestMessage {
+    let request = json!({ "type": "fetch_workspaces_request", "requestId": "", "subscribe": {} });
+    serde_json::from_value(request).unwrap()
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn a_state_and_its_updates_live_through_a_restart() {
+    let mut daemon = Daemon::start(None).await;
+    let client = daemon.client("reader", None);
+    // Before it connects, as an app does.
+    let mut seen = client.subscribe(workspaces());
+    client.connect().await.unwrap();
+    let server = client.status().server.unwrap();
+    assert_eq!(server.server_id, "srv_parity");
+    assert_eq!(server.version.as_deref(), Some("0.22.4"));
+    let Event::Snapshot(first) = next(&mut seen).await else {
+        panic!("an update before the state");
+    };
+    assert!(first.payload.entries.is_empty());
+    assert!(client.measure(PATIENCE).await.unwrap() < PATIENCE);
+
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-project-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let writer = daemon.client("writer", None);
+    writer.connect().await.unwrap();
+    let open = OpenProjectRequest {
+        r#type: Default::default(),
+        cwd: folder.to_str().unwrap().into(),
+        request_id: String::new(),
+    };
+    let opened = writer.ask(open).await.unwrap();
+    let workspace = opened.payload.workspace.as_ref().unwrap().id.clone();
+    loop {
+        if let Event::Update(message) = next(&mut seen).await
+            && let SessionOutboundMessage::WorkspaceUpdate(update) = &*message
+            && let WorkspaceUpdateMessagePayload::Upsert(changed) = &update.payload
+            && changed.workspace.id == workspace
+        {
+            break;
+        }
+    }
+
+    let lost = client.until(|status| status.state != State::Connected);
+    tokio::join!(daemon.order("restart"), lost);
+    let again = loop {
+        if let Event::Snapshot(again) = next(&mut seen).await {
+            break again;
+        }
+    };
+    let ids: Vec<_> = again.payload.entries.iter().map(|one| &one.id).collect();
+    assert_eq!(ids, [&workspace]);
+
+    drop((client, writer));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn the_password_has_to_be_right() {
+    for password in ["plain-password", "with a space"] {
+        let daemon = Daemon::start(Some(password)).await;
+        for (given, reason) in [
+            (None, "Password required"),
+            (Some("wrong"), "Incorrect password"),
+            (Some("wrong too"), "Incorrect password"),
+        ] {
+            let client = daemon.client("guest", given);
+            let failure = client.connect().await.unwrap_err();
+            assert_eq!(failure.to_string(), reason);
+            assert!(matches!(failure, Failure::Rejected(_)));
+        }
+        let client = daemon.client("owner", Some(password));
+        client.connect().await.unwrap();
+        daemon.end().await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn large_messages_arrive_in_parts() {
+    let daemon = Daemon::start(None).await;
+    let client = daemon.client("large", None);
+    client.connect().await.unwrap();
+    // A folder that cannot exist: the daemon has to read it all to say so.
+    let open = OpenProjectRequest {
+        r#type: Default::default(),
+        cwd: format!("/{}", "x".repeat(40 * 1024 * 1024)),
+        request_id: String::new(),
+    };
+    let answer = client.ask(open).await;
+    assert!(
+        matches!(&answer, Ok(answer) if answer.payload.workspace.is_none())
+            || matches!(answer, Err(Failure::Refused { .. })),
+    );
+    assert_eq!(client.status().state, State::Connected);
+    daemon.end().await;
+}

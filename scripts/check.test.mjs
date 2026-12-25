@@ -5,6 +5,7 @@ import { CHECKS_IN_ORDER, choose, crateOptions } from "./check.mjs";
 const all = (changed, options) => choose(changed, { system: "linux", ...options }).map(({ name }) => name);
 /** Without the one check that every change calls for. */
 const names = (changed, options) => all(changed, options).filter((name) => name !== "private-details");
+const CLIENT = ["client-format", "client-lint", "client-test", "client-original"];
 
 test("every change is searched for private details", () => {
   assert.deepEqual(all(["docs/port-plan.md"]), ["private-details"]);
@@ -29,8 +30,14 @@ test("a crate outside the protocol leaves wire-schema and parity alone", () => {
 
 test("the protocol crate and the lock file also call for wire-schema", () => {
   const expected = ["format", "lint", "test", "wire-schema"];
-  assert.deepEqual(names(["crates/paseo-protocol/src/lib.rs"]), expected);
+  assert.deepEqual(names(["crates/paseo-protocol/src/lib.rs"]), [...expected, ...CLIENT]);
   assert.deepEqual(names(["Cargo.lock"]), expected);
+});
+
+test("the clients have checks of their own", () => {
+  assert.deepEqual(names(["clients/paseo-client/src/lib.rs"]), CLIENT);
+  assert.deepEqual(names(["clients/Cargo.lock"]), CLIENT);
+  assert.ok(names(["parity/package.json"]).includes("client-original"));
 });
 
 test("new recordings test the crates and the comparison tool", () => {
