@@ -54,6 +54,7 @@ mod voice;
 pub mod watching;
 pub mod web_app;
 mod wire;
+mod wording;
 mod workspace_requests;
 mod worktree_archives;
 

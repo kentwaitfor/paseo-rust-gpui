@@ -670,7 +670,8 @@ pub fn tool_policy(policy: impl Serialize) -> Option<ToolPolicy> {
     Some(policy)
 }
 
-fn on_screen(outbox: &Outbox) -> Option<String> {
+/// The agent that the user looks at.
+pub fn on_screen(outbox: &Outbox) -> Option<String> {
     outbox.presence().and_then(|presence| presence.agent)
 }
 
