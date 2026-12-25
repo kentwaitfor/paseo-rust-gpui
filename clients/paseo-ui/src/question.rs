@@ -20,6 +20,7 @@ use gpui::{
 use crate::font::lines;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
+use crate::overlay::Overlay;
 use crate::pointer::Pointer;
 use crate::popup::{focus_beside, is_compact};
 use crate::shell::{FocusNext, FocusPrevious, ToggleSidebar};
@@ -61,7 +62,12 @@ pub fn ask(question: Question, window: &mut Window, cx: &mut App) -> Task<bool> 
     // Return is for the first one.
     let buttons = [PromptButton::ok(yes), PromptButton::cancel("Cancel")];
     let answer = window.prompt(PromptLevel::Warning, &title, Some(&text), &buttons, cx);
-    cx.spawn(async move |_| answer.await == Ok(0))
+    let overlay = Overlay::new(cx);
+    cx.spawn(async move |_| {
+        let is_yes = answer.await == Ok(0);
+        drop(overlay);
+        is_yes
+    })
 }
 
 pub(crate) fn init(cx: &mut App) {
