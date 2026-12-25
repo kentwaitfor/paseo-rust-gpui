@@ -86,7 +86,7 @@ pub async fn find(folder: &str, name: &str) -> Result<Option<Found>, NotDone> {
 }
 
 /// Git also takes names such as `@{-1}`, which stand for another branch.
-async fn check_name(folder: &str, name: &str) -> Result<(), NotDone> {
+pub(super) async fn check_name(folder: &str, name: &str) -> Result<(), NotDone> {
     let bad = || NotDone::BadName(name.to_owned());
     if name == "@" || name.contains("@{") || name.contains('\0') {
         return Err(bad());
