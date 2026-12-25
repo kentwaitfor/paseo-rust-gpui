@@ -4,11 +4,13 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use paseo_client::connection::State;
+use paseo_client::creation::NewAgent;
 use paseo_client::hello::{ClientId, Introduction};
+use paseo_client::prompts::Draft;
 use paseo_client::{Failure, Settings};
 use paseo_network::{Client, News};
 use paseo_protocol::WSClientType;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
@@ -40,13 +42,20 @@ async fn accept(listener: &TcpListener) -> WebSocketStream<TcpStream> {
 
 /// Takes the client in after its hello.
 async fn welcome(listener: &TcpListener) -> WebSocketStream<TcpStream> {
+    welcome_with(listener, json!({})).await
+}
+
+async fn welcome_with(listener: &TcpListener, features: Value) -> WebSocketStream<TcpStream> {
     let mut socket = accept(listener).await;
     let hello = socket.next().await.unwrap().unwrap();
     assert!(hello.to_text().unwrap().contains("hello"));
     let info = json!({
         "type": "session",
         "message": {
-            "type": "status", "payload": { "status": "server_info", "serverId": "srv_test" },
+            "type": "status",
+            "payload": {
+                "status": "server_info", "serverId": "srv_test", "features": features,
+            },
         },
     });
     let info = Message::text(info.to_string());
@@ -166,4 +175,146 @@ async fn a_closed_client_answers_at_once() {
     assert_eq!(client.connect().await, Err(Failure::Closed));
     let measured = client.measure(PATIENCE).await;
     assert_eq!(measured, Err(Failure::Closed));
+}
+
+/// The next message of this kind.
+async fn hears(socket: &mut WebSocketStream<TcpStream>, kind: &str) -> Value {
+    let heard = async {
+        loop {
+            let Message::Text(text) = socket.next().await.unwrap().unwrap() else {
+                continue;
+            };
+            let mut said: Value = serde_json::from_str(&text).unwrap();
+            if said["message"]["type"] == kind {
+                return said["message"].take();
+            }
+        }
+    };
+    tokio::time::timeout(PATIENCE, heard).await.expect(kind)
+}
+
+async fn says(socket: &mut WebSocketStream<TcpStream>, kind: &str, payload: Value) {
+    let message = json!({
+        "type": "session", "message": { "type": kind, "payload": payload },
+    });
+    let message = Message::text(message.to_string());
+    socket.send(message).await.unwrap();
+}
+
+/// Takes the client in again, and tells it what it asks about a creation.
+async fn tells_of_creation(
+    listener: &TcpListener,
+    key: &Value,
+    creation: Value,
+) -> WebSocketStream<TcpStream> {
+    let mut socket = welcome_with(listener, json!({ "creationLifecycle": true })).await;
+    let asked = hears(&mut socket, "creation.subscribe.request").await;
+    assert_eq!(asked["kind"], "agent");
+    assert_eq!(&asked["idempotencyKey"], key);
+    let payload = json!({
+        "requestId": asked["requestId"], "subscriptionId": "s", "snapshot": creation, "error": null,
+    });
+    says(&mut socket, "creation.subscribe.response", payload).await;
+    socket
+}
+
+fn creation(key: &Value, phase: &str, error: Option<&str>) -> Value {
+    json!({
+        "kind": "agent", "idempotencyKey": key, "revision": 1, "phase": phase,
+        "workspaceId": null, "agentId": null, "error": error,
+    })
+}
+
+fn new_agent() -> NewAgent {
+    NewAgent {
+        draft: "draft_1".into(),
+        workspace: "w".into(),
+        folder: "/tmp".into(),
+        provider: "echo".into(),
+        prompt: Draft {
+            text: " Hello ".into(),
+            ..Draft::default()
+        },
+        ..NewAgent::default()
+    }
+}
+
+#[tokio::test]
+async fn an_agent_is_asked_for_again_only_if_the_daemon_does_not_know_of_it() {
+    let (listener, port) = listener().await;
+    let client = client(port);
+    client.set_reconnects(true);
+    let features = json!({ "creationLifecycle": true });
+    let (connected, mut socket) = tokio::join!(client.connect(), welcome_with(&listener, features));
+    connected.unwrap();
+    let daemon = async {
+        const CREATE: &str = "agent.create.request";
+
+        let mut first = hears(&mut socket, CREATE).await;
+        drop(socket);
+        let key = first["idempotencyKey"].clone();
+
+        // It never arrived.
+        let mut socket = tells_of_creation(&listener, &key, Value::Null).await;
+        let mut second = hears(&mut socket, CREATE).await;
+        first["requestId"].take();
+        second["requestId"].take();
+        assert_eq!(first, second);
+        drop(socket);
+
+        // This time it did, and the agent is on its way.
+        let known = creation(&key, "accepted", None);
+        let mut socket = tells_of_creation(&listener, &key, known).await;
+        let mut failed = creation(&key, "failed", Some("No such model"));
+        failed["subscriptionId"] = json!("s");
+        failed["revision"] = json!(2);
+        says(&mut socket, "agent.create.update", failed).await;
+        while let Some(Ok(message)) = socket.next().await {
+            assert!(!message.to_string().contains(CREATE), "it asked again");
+        }
+    };
+    let start = async {
+        let started = client.start_agent(new_agent()).await;
+        client.close();
+        started
+    };
+    let both = async { tokio::join!(start, daemon) };
+    let (started, ()) = tokio::time::timeout(PATIENCE, both).await.unwrap();
+    let Err(Failure::Refused { error, .. }) = started else {
+        panic!("{started:?}");
+    };
+    assert_eq!(error, "No such model");
+}
+
+#[tokio::test]
+async fn an_older_daemon_is_not_asked_for_an_agent_twice() {
+    let (listener, port) = listener().await;
+    let client = client(port);
+    let (connected, mut socket) = tokio::join!(client.connect(), welcome(&listener));
+    connected.unwrap();
+    let daemon = async {
+        let asked = hears(&mut socket, "create_agent_request").await;
+        assert_eq!(asked["idempotencyKey"], Value::Null);
+        assert_eq!(asked["initialPrompt"], "Hello");
+        let refused = json!({
+            "status": "agent_create_failed", "requestId": asked["requestId"], "error": "No",
+        });
+        says(&mut socket, "status", refused).await;
+        hears(&mut socket, "create_agent_request").await;
+        drop(socket);
+    };
+    let start = async {
+        let refused = client.start_agent(new_agent()).await;
+        (refused, client.start_agent(new_agent()).await)
+    };
+    let both = async { tokio::join!(start, daemon) };
+    let ((refused, lost), ()) = tokio::time::timeout(PATIENCE, both).await.unwrap();
+    assert!(
+        matches!(&refused, Err(Failure::Refused { error, .. }) if error == "No"),
+        "{refused:?}"
+    );
+    assert!(
+        matches!(lost, Err(Failure::Lost { sent: true, .. })),
+        "{lost:?}"
+    );
 }
