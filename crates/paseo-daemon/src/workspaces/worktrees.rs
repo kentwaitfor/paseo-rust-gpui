@@ -292,7 +292,8 @@ impl Directory {
             changed.push((workspace.workspace_id.clone(), workspace.cwd.clone()));
         }
         if let Err(error) = self.save(&mut known, next) {
-            before.keep(&before.note)?;
+            git::change_note(&root, |note| Some(note.with_base(&before)))
+                .map_err(io::Error::other)?;
             return Err(error.into());
         }
         drop(known);
