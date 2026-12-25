@@ -3,6 +3,7 @@
 // folder.
 import { execFileSync } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -67,6 +68,13 @@ async function worktree() {
   const { workspace, error } = await client.createWorkspace({ source });
   if (!workspace) throw new Error(error ?? "no workspace");
   return { id: workspace.id, folder: workspace.workspaceDirectory };
+}
+
+/** Every call makes another workspace. */
+async function opened(folder: string) {
+  const { workspace, error } = await client.createWorkspace({ source: { kind: "directory", path: folder } });
+  if (!workspace) throw new Error(error ?? "no workspace");
+  return workspace.id;
 }
 
 function folderWithFile(folder: string) {
@@ -138,6 +146,62 @@ test("ignored files go without a warning", async () => {
   expect(results).toEqual([{ workspaceId: id, warnings: [], error: null }]);
   expect(await archive(id)).toMatchObject({ error: null, removedDirectory: true });
   expect(existsSync(folder)).toBe(false);
+});
+
+test("a worktree that was made by hand next to one of Paseo goes with its last workspace", async () => {
+  const { folder } = await worktree();
+  const byHand = path.join(path.dirname(folder), "by-hand");
+  git(repository, "worktree", "add", "-q", "-b", "by-hand", byHand);
+  const [first, second] = [await opened(byHand), await opened(byHand)];
+  expect(await archive(first)).toMatchObject({ error: null, removedDirectory: false });
+  expect(existsSync(byHand)).toBe(true);
+  writeFileSync(path.join(byHand, "new"), "text");
+  expect(await archive(second)).toMatchObject({
+    archivedAt: null,
+    error: "1 file has uncommitted changes that will be deleted.",
+  });
+  expect(existsSync(path.join(byHand, "new"))).toBe(true);
+  rmSync(path.join(byHand, "new"));
+  expect(await archive(second)).toMatchObject({ error: null, removedDirectory: true });
+  expect(existsSync(byHand)).toBe(false);
+  expect(existsSync(folder)).toBe(true);
+});
+
+test("a repository of its own next to a worktree goes with its workspace only by force", async () => {
+  const { folder } = await worktree();
+  const near = path.dirname(folder);
+  const [one, other] = ["one", "other"].map((name) => path.join(near, name));
+  for (const copy of [one, other]) git(repository, "clone", "-q", repository, copy);
+  const kept = await archive(await opened(one));
+  expect(kept).toMatchObject({ error: null, removedDirectory: false });
+  expect(kept.directoryLeftBehind?.reason).toContain("is a main working tree");
+  expect(existsSync(path.join(one, ".git"))).toBe(true);
+  expect(await archive(await opened(other), true)).toMatchObject({ error: null, removedDirectory: true });
+  expect(existsSync(other)).toBe(false);
+});
+
+test("a folder without Git next to a worktree stays, also by force", async () => {
+  const { folder } = await worktree();
+  const other = folderWithFile(path.join(path.dirname(folder), "other"));
+  expect(await archive(await opened(other), true)).toMatchObject({ error: null, removedDirectory: false });
+  expect(existsSync(path.join(other, "file"))).toBe(true);
+});
+
+test("a worktree that was made by hand elsewhere stays, unless it has Paseo's note", async () => {
+  const { folder } = await worktree();
+  const [plain, noted, copy] = ["plain", "noted", "copy"].map((name) => path.join(root, name));
+  for (const made of [plain, noted]) git(repository, "worktree", "add", "-q", "--detach", made);
+  const note = (name: string) => path.join(repository, ".git", "worktrees", name, "paseo");
+  cpSync(note(path.basename(folder)), note("noted"), { recursive: true });
+  // Git doesn't know a copy of a whole worktree.
+  cpSync(folder, copy, { recursive: true });
+  for (const kept of [plain, copy]) {
+    expect(await archive(await opened(kept), true), kept).toMatchObject({ error: null, removedDirectory: false });
+    expect(existsSync(path.join(kept, ".git")), kept).toBe(true);
+  }
+  expect(await archive(await opened(noted))).toMatchObject({ error: null, removedDirectory: true });
+  expect(existsSync(noted)).toBe(false);
+  expect(existsSync(folder)).toBe(true);
 });
 
 test("a worktree that was made by hand next to one of Paseo is deleted by its path", async () => {
