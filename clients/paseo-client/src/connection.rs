@@ -9,18 +9,20 @@ use std::time::Duration;
 
 use paseo_protocol::text::from_wire;
 use paseo_protocol::{
-    ClientFrame, DaemonFrame, DecodeError, SessionInboundMessage, SessionOutboundMessage,
-    SubscriptionReleaseRequest, SubscriptionReleaseRequestType, WSPingMessage, WSPingMessageType,
-    decode, encode,
+    ClientFrame, DaemonFrame, DecodeError, FileUploadRequest, FileUploadRequestType,
+    SessionInboundMessage, SessionOutboundMessage, SubscriptionReleaseRequest,
+    SubscriptionReleaseRequestType, WSPingMessage, WSPingMessageType, decode, encode,
 };
 
 use crate::address::Address;
+use crate::chat::Time;
 use crate::frames::{Agreed, Frame, TooLarge, Wire};
 use crate::hello::{Introduction, Rejection, ServerInfo};
 pub use crate::liveness::MeasurementId;
 use crate::liveness::{self, Liveness, Next};
 use crate::questions::{Failure, Label, Question, RequestId, in_session};
 use crate::time::{Moment, Timers};
+use crate::upload::{self, File, Uploads};
 
 /// A connection attempt that is older than this is given up when the user comes back.
 const STALE_ATTEMPT: Duration = Duration::from_secs(3);
@@ -31,6 +33,9 @@ const QUEUE_PATIENCE: Duration = Duration::from_secs(60);
 
 /// The daemon and the client could not agree on how to encrypt. Trying again does not help.
 const INSECURE: u16 = 4002;
+
+/// How long the daemon has to keep a file, once it has all of it.
+const UPLOAD_PATIENCE: Duration = Duration::from_secs(60);
 
 const RELEASE_FAILED: &str = "Subscription release failed";
 
@@ -245,6 +250,7 @@ pub struct Connection {
     /// Set until the queue is sent.
     taken_in_at: Option<Moment>,
     queue: Vec<(QuestionId, SessionInboundMessage)>,
+    uploads: Uploads,
     subscriptions: BTreeMap<SubscriptionId, Subscription>,
     next_subscription: u64,
     routes: HashMap<String, SubscriptionId>,
@@ -272,6 +278,7 @@ impl Connection {
             next_question: 0,
             taken_in_at: None,
             queue: vec![],
+            uploads: Uploads::default(),
             subscriptions: BTreeMap::new(),
             next_subscription: 0,
             routes: HashMap::new(),
@@ -393,6 +400,66 @@ impl Connection {
     /// Stops waiting for an answer. The daemon still does what it was asked.
     pub fn forget(&mut self, question: QuestionId) {
         self.finish(question);
+    }
+
+    /// Sends a file, which the daemon then keeps for a prompt. The answer comes once it has all of
+    /// it. Until then, call [`Connection::send_piece`] whenever the socket has room.
+    pub fn upload(&mut self, now: Moment, file: &File) -> QuestionId {
+        let modified_at = Time::from(now.wall).to_string();
+        let about = upload::about(file, &modified_at);
+        let id = self.ask(
+            now,
+            FileUploadRequest {
+                r#type: FileUploadRequestType::FileUploadRequest,
+                file_name: file.name.clone(),
+                mime_type: file.mime.clone(),
+                size: i64::try_from(file.bytes.len()).unwrap_or(i64::MAX),
+                modified_at,
+                request_id: String::new(),
+            },
+        );
+        if self.questions.contains_key(&id) {
+            match about {
+                Ok(about) => self.uploads.add(id, about, file.bytes.clone()),
+                Err(upload::NameTooLong) => {
+                    self.finish(id);
+                    let failure = Failure::NotAsked("FileBegin metadata is too long".into());
+                    self.effects.push_back(Effect::Answer(id, Err(failure)));
+                }
+            }
+        }
+        id
+    }
+
+    /// Whether a part of a file waits for room in the socket.
+    pub fn has_piece(&self) -> bool {
+        self.next_upload().is_some()
+    }
+
+    /// Sends the next part of a file.
+    pub fn send_piece(&mut self, now: Moment) {
+        let Some((id, request)) = self.next_upload() else {
+            return;
+        };
+        let Some(piece) = self.uploads.next(id, &request) else {
+            return;
+        };
+        // A piece is far below the limit.
+        let _ = self.send_frame(Frame::Binary(piece.bytes));
+        if piece.is_last
+            && let Some(waiting) = self.questions.get_mut(&id)
+        {
+            waiting.patience = Some(UPLOAD_PATIENCE);
+            self.timers.set(now, UPLOAD_PATIENCE, Due::Answer(id));
+        }
+    }
+
+    /// Files go one after the other. One whose request waits for the connection has to wait too.
+    fn next_upload(&self) -> Option<(QuestionId, String)> {
+        self.uploads.questions().find_map(|id| {
+            let waiting = self.questions.get(&id).filter(|waiting| waiting.sent)?;
+            Some((id, waiting.request.to_string()))
+        })
     }
 
     /// Tells the daemon something that has no answer.
@@ -711,6 +778,7 @@ impl Connection {
 
     fn fail_all(&mut self, failure: impl Fn(bool) -> Failure) {
         self.taken_in_at = None;
+        self.uploads.clear();
         for (id, _) in self.queue.drain(..) {
             self.timers.cancel(&Due::Queue(id));
         }
@@ -833,6 +901,7 @@ impl Connection {
     /// Nobody waits for it any more.
     fn finish(&mut self, id: QuestionId) -> Option<Waiting> {
         self.timers.cancel(&Due::Answer(id));
+        self.uploads.remove(id);
         self.questions.remove(&id)
     }
 

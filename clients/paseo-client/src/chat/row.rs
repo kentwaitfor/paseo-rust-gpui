@@ -1,14 +1,18 @@
 //! The rows of a chat.
 
+use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use paseo_protocol::{
-    AgentMessage, AgentMetric, AgentPermissionRequestPayloadDetail,
+    AgentAttachment, AgentMessage, AgentMetric, AgentPermissionRequestPayloadDetail,
     AgentPermissionRequestPayloadMcp, AgentTimelineItemPayloadOptionFailedError,
     AgentTimelineItemPayloadProviderSwitch, Number, UploadedImage,
 };
 use serde::Serialize;
 use serde_json::Value;
+
+use crate::prompts::Draft;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
@@ -57,7 +61,36 @@ pub struct Prompt {
     pub client_id: Option<String>,
     /// The ID that the daemon or the provider gave to it.
     pub message_id: Option<String>,
-    pub images: Vec<UploadedImage>,
+    pub images: Vec<Image>,
+    /// Only known for prompts that this client sent.
+    pub attachments: Vec<AgentAttachment>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Image {
+    /// The daemon has it.
+    Uploaded(UploadedImage),
+    /// It came from this device.
+    Own(Picture),
+}
+
+/// A picture that the user adds to a prompt. Copies share the bytes.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Picture {
+    pub id: String,
+    pub name: Option<String>,
+    /// The media type, such as `image/png`.
+    pub mime: String,
+    pub bytes: Arc<[u8]>,
+}
+
+impl fmt::Debug for Picture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            id, mime, bytes, ..
+        } = self;
+        write!(f, "Picture({id}, {mime}, {} bytes)", bytes.len())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,11 +230,30 @@ impl ProviderSwitch {
 impl Row {
     /// A prompt that this client sends under an ID of its own.
     #[must_use]
-    pub fn sent(client_id: &str, text: String, time: Time) -> Self {
+    pub fn sent(client_id: &str, draft: &Draft, time: Time) -> Self {
+        // Pictures that the daemon has already look the same as those it tells of later.
+        let mut images: Vec<_> = draft.pictures.iter().cloned().map(Image::Own).collect();
+        let mut attachments = vec![];
+        for attachment in &draft.attachments {
+            match attachment {
+                AgentAttachment::UploadedFile(file) if file.role.is_some() => {
+                    images.push(Image::Uploaded(UploadedImage {
+                        id: file.id.clone(),
+                        file_name: file.file_name.clone(),
+                        mime_type: file.mime_type.clone(),
+                        size: file.size,
+                        path: file.path.clone(),
+                    }));
+                }
+                other => attachments.push(other.clone()),
+            }
+        }
         let prompt = Prompt {
-            text,
+            text: draft.text.clone(),
             client_id: Some(client_id.into()),
-            ..Prompt::default()
+            message_id: None,
+            images,
+            attachments,
         };
         Self::new(client_id.into(), time, None, Content::Prompt(prompt))
     }
@@ -331,6 +383,44 @@ impl Time {
     }
 }
 
+impl From<Duration> for Time {
+    /// Takes the time since 1970.
+    fn from(wall: Duration) -> Self {
+        Self(i64::try_from(wall.as_millis()).unwrap_or(i64::MAX))
+    }
+}
+
+impl fmt::Display for Time {
+    /// As the daemon writes it.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const DAY: i64 = 24 * 60 * 60 * 1000;
+        let (year, month, day) = date_of(self.0.div_euclid(DAY));
+        let millis = self.0.rem_euclid(DAY);
+        let (seconds, minutes) = (millis / 1000, millis / 60_000);
+        write!(
+            f,
+            "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+            minutes / 60,
+            minutes % 60,
+            seconds % 60,
+            millis % 1000
+        )
+    }
+}
+
+/// The opposite of [`days_since_1970`].
+fn date_of(days: i64) -> (i64, i64, i64) {
+    let days = days + 719_468;
+    let century = days.div_euclid(146_097);
+    let day = days.rem_euclid(146_097);
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day_of_year = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month + 2) / 5 + 1;
+    let year = year + century * 400 + i64::from(month >= 10);
+    (year, (month + 2) % 12 + 1, day)
+}
+
 /// For the Gregorian calendar. Counts years from March, so that a leap day comes last.
 fn days_since_1970(year: i64, month: i64, day: i64) -> i64 {
     let year = if month > 2 { year } else { year - 1 };
@@ -360,5 +450,15 @@ mod tests {
         );
         assert_eq!(read("2026-03-01T00:00:01Z"), Some(1_772_323_201_000));
         assert_eq!(read("yesterday"), None);
+    }
+
+    #[test]
+    fn times_are_written_as_they_are_read() {
+        for day in (-200_000..200_000).step_by(37) {
+            let time = Time(day * 86_400_000 + 45_296_789);
+            assert_eq!(Time::parse(&time.to_string()), Some(time));
+        }
+        let leap = "2024-02-29T12:34:56.789Z";
+        assert_eq!(Time::parse(leap).unwrap().to_string(), leap);
     }
 }

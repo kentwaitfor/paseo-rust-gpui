@@ -1,6 +1,7 @@
 //! Mac, Linux and iOS.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures_util::stream::{SplitSink, SplitStream};
@@ -35,7 +36,11 @@ const WITHOUT_CODE: u16 = 1005;
 /// Needs a Tokio runtime around it.
 pub(crate) struct Native;
 
-pub(crate) struct NativeSocket(UnboundedSender<Order>);
+pub(crate) struct NativeSocket {
+    orders: UnboundedSender<Order>,
+    /// The bytes of all orders that are not sent yet.
+    waiting: Arc<AtomicUsize>,
+}
 
 enum Order {
     Send(Frame),
@@ -53,12 +58,17 @@ impl Network for Native {
     ) -> NativeSocket {
         let (sender, orders) = unbounded_channel();
         let request = request(address, password);
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let sent = waiting.clone();
         tokio::spawn(async move {
-            if let Err(failure) = run(request, orders, &reports).await {
+            if let Err(failure) = run(request, orders, &sent, &reports).await {
                 reports.send(Report::Failed(Some(failure.to_string())));
             }
         });
-        NativeSocket(sender)
+        NativeSocket {
+            orders: sender,
+            waiting,
+        }
     }
 
     fn sleep(&self, time: Duration) -> impl Future<Output = ()> {
@@ -68,11 +78,16 @@ impl Network for Native {
 
 impl Socket for NativeSocket {
     fn send(&mut self, frame: Frame) {
-        let _ = self.0.send(Order::Send(frame));
+        self.waiting.fetch_add(size(&frame), Ordering::Relaxed);
+        let _ = self.orders.send(Order::Send(frame));
+    }
+
+    fn waiting(&self) -> usize {
+        self.waiting.load(Ordering::Relaxed)
     }
 
     fn close(self, code: u16, reason: &str) {
-        let _ = self.0.send(Order::Close(CloseFrame {
+        let _ = self.orders.send(Order::Close(CloseFrame {
             code: code_to_send(code).into(),
             reason: reason.into(),
         }));
@@ -132,6 +147,7 @@ type WebSocket = WebSocketStream<Box<dyn Stream>>;
 async fn run(
     request: Result<Request, Error>,
     mut orders: UnboundedReceiver<Order>,
+    waiting: &AtomicUsize,
     reports: &Reports,
 ) -> Result<(), Failure> {
     let socket = tokio::select! {
@@ -141,7 +157,7 @@ async fn run(
     };
     reports.send(Report::Opened);
     let (sink, stream) = socket.split();
-    let mut writing = std::pin::pin!(write(sink, orders));
+    let mut writing = std::pin::pin!(write(sink, orders, waiting));
     let mut reading = std::pin::pin!(read(stream, reports));
     tokio::select! {
         result = &mut reading => result,
@@ -174,8 +190,16 @@ async fn connect(request: Request) -> Result<WebSocket, Failure> {
 }
 
 /// Ends once it said goodbye, or cannot send any more. Then reading tells what happened.
-async fn write(mut sink: SplitSink<WebSocket, Message>, mut orders: UnboundedReceiver<Order>) {
+async fn write(
+    mut sink: SplitSink<WebSocket, Message>,
+    mut orders: UnboundedReceiver<Order>,
+    waiting: &AtomicUsize,
+) {
     while let Some(order) = orders.recv().await {
+        let size = match &order {
+            Order::Send(frame) => size(frame),
+            Order::Close(_) => 0,
+        };
         let (message, is_last) = match order {
             Order::Send(Frame::Text(text)) => (Message::text(text), false),
             Order::Send(Frame::Binary(bytes)) => (Message::binary(bytes), false),
@@ -184,6 +208,14 @@ async fn write(mut sink: SplitSink<WebSocket, Message>, mut orders: UnboundedRec
         if sink.send(message).await.is_err() || is_last {
             return;
         }
+        waiting.fetch_sub(size, Ordering::Relaxed);
+    }
+}
+
+fn size(frame: &Frame) -> usize {
+    match frame {
+        Frame::Text(text) => text.len(),
+        Frame::Binary(bytes) => bytes.len(),
     }
 }
 

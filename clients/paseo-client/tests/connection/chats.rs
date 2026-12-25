@@ -7,10 +7,11 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::sync::Arc;
 
-use paseo_client::chat::{Content, Place, Prompt, Row, Time, ToolStatus};
+use paseo_client::chat::{Content, Place, Row, ToolStatus};
 use paseo_client::chats::{Load, OpenChat, Status};
 use paseo_client::directory::Turn;
 use paseo_client::frames::Frame;
+use paseo_client::prompts::Draft;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -269,21 +270,12 @@ fn a_prompt_is_on_its_way_until_the_daemon_has_it() {
     let mut rig = Rig::connected();
     rig.does_with_chats(|chats, around| {
         chats.show(around, "left", [agent.to_owned()]);
+        let hi = Draft {
+            text: "hi".into(),
+            ..Draft::default()
+        };
         for id in ["mine-1", "mine-2", "mine-3"] {
-            let prompt = Prompt {
-                text: "hi".into(),
-                client_id: Some(id.into()),
-                ..Prompt::default()
-            };
-            let row = Row {
-                id: id.into(),
-                position: None,
-                turn: None,
-                time: Time(0),
-                metrics: vec![],
-                content: Content::Prompt(prompt),
-            };
-            chats.send(agent, id, row, None);
+            chats.send(around, agent, id, &hi);
         }
         chats.unsend(agent, "mine-2");
     });

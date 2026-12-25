@@ -5,6 +5,7 @@
 
 mod client;
 mod network;
+mod prompts;
 
 #[cfg(target_family = "wasm")]
 mod browser;
@@ -15,3 +16,4 @@ pub use client::{
     Client, Early, Event, Followed, FollowedChats, Intended, News, Reply, Status, Subscription,
     Synced, Viewer,
 };
+pub use prompts::{Delivered, Missed, Queue, Shows, Undelivered};

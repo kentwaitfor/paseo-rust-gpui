@@ -26,6 +26,8 @@ pub(crate) trait Network {
 pub(crate) trait Socket {
     /// Sends after all earlier frames. Does nothing if it is not open.
     fn send(&mut self, frame: Frame);
+    /// How many bytes it has not sent yet.
+    fn waiting(&self) -> usize;
     fn close(self, code: u16, reason: &str);
 }
 
