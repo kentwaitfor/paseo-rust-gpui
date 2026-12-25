@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{Bounds, Context, Pixels, Size, Window, div, point, px, size};
+use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self, Name, Named, STARTUP_SPLASH};
 use paseo_ui::pointer::Pointer;
@@ -419,7 +420,11 @@ fn a_finger_leaves_the_sidebar_beside_the_main_area_alone() {
 
 #[test]
 fn a_touch_screen_needs_no_button_to_close_the_sidebar() {
-    let mut driver = Driver::open_with(Pointer::Finger, PHONE, Preference::Auto, |window, cx| {
+    let device = Device {
+        pointer: Pointer::Finger,
+        ..Device::forgetful()
+    };
+    let mut driver = Driver::open_on(device, PHONE, Preference::Auto, |window, cx| {
         let mut shell = Shell::new(window, cx);
         shell.leave_room_for_window_buttons(false, cx);
         shell.start(cx);
@@ -491,4 +496,29 @@ fn the_screen_and_the_list_of_workspaces_get_the_rest_of_the_window() {
     let covered = phone.update(|window, _| covered_end_of_list(window));
     let bar = phone.find(&names::SIDEBAR_FLOATING_BAR).unwrap();
     assert_eq!(covered, bar.size.height);
+}
+
+#[test]
+fn the_next_start_has_the_sidebar_as_it_was() {
+    let device = Device::forgetful();
+    let start = || {
+        Driver::open_on(device.clone(), DESKTOP, Preference::Auto, |window, cx| {
+            let mut shell = Shell::new(window, cx);
+            shell.start(cx);
+            shell
+        })
+    };
+    let mut first = start();
+    first.drag(&names::SIDEBAR_RESIZE_HANDLE, 57);
+    let left = first.find(&names::SIDEBAR).unwrap();
+    assert_eq!(left.size.width, px(370.));
+    let mut second = start();
+    assert_eq!(second.find(&names::SIDEBAR), Some(left));
+    second.press(if cfg!(target_os = "macos") {
+        "cmd-b"
+    } else {
+        "ctrl-b"
+    });
+    let mut third = start();
+    assert_eq!(third.find(&names::SIDEBAR), None);
 }
