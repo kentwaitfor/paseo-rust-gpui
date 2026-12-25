@@ -9,6 +9,7 @@ use gpui::{
 };
 use paseo_hosts::{Direct, Look, Route, ServerId, address};
 use paseo_settings::host::HostSettings;
+use paseo_settings::providers::Provider;
 use paseo_ui::button::header_button;
 use paseo_ui::control::{Control, Press, Ring, Tooltip};
 use paseo_ui::floating::Side;
@@ -34,6 +35,7 @@ use crate::names;
 use crate::notifications::Notifications;
 use crate::page::{AppPage, HostPage, Page};
 use crate::projects::{ProjectPages, ProjectStore, Projects};
+use crate::providers::ProvidersPage;
 use crate::shortcuts::ShortcutsPage;
 use crate::sidebar::Sidebar;
 use crate::terminals::TerminalsPage;
@@ -82,6 +84,7 @@ pub struct SettingsScreen {
     projects: Entity<ProjectPages>,
     tools: Entity<ToolsPage>,
     terminals: Entity<TerminalsPage>,
+    providers: Entity<ProvidersPage>,
     daemon: Entity<DaemonPage>,
     host: Option<Host>,
     /// None for the list alone, which only a narrow window shows.
@@ -108,6 +111,8 @@ impl SettingsScreen {
         cx.subscribe_in(&hosts, window, Self::hear).detach();
         let projects = cx.new(|_| ProjectPages::new(shell));
         cx.observe(&projects, |_, _, cx| cx.notify()).detach();
+        let providers = cx.new(|_| ProvidersPage::new(shell));
+        cx.observe(&providers, |_, _, cx| cx.notify()).detach();
         cx.observe(shell, |_, _, cx| cx.notify()).detach();
         Self {
             shell: shell.downgrade(),
@@ -121,6 +126,7 @@ impl SettingsScreen {
             projects,
             tools: cx.new(|cx| ToolsPage::new(shell, cx)),
             terminals: cx.new(|_| TerminalsPage::new(shell)),
+            providers,
             daemon: cx.new(|_| DaemonPage::new(shell)),
             host: None,
             page: None,
@@ -141,6 +147,8 @@ impl SettingsScreen {
             self.tools
                 .update(cx, |tools, cx| tools.set_online(is_online, has_skills, cx));
             self.terminals
+                .update(cx, |page, cx| page.set_online(is_online, cx));
+            self.providers
                 .update(cx, |page, cx| page.set_online(is_online, cx));
             self.host = host;
             self.tell_daemon(cx);
@@ -168,6 +176,8 @@ impl SettingsScreen {
             .update(cx, |tools, cx| tools.set_store(store.clone(), cx));
         self.terminals
             .update(cx, |page, cx| page.set_store(store.clone(), cx));
+        self.providers
+            .update(cx, |page, cx| page.set_store(store.clone(), cx));
         self.daemon.update(cx, |page, cx| page.set_store(store, cx));
     }
 
@@ -176,8 +186,16 @@ impl SettingsScreen {
             .update(cx, |page, cx| page.set_settings(&settings, cx));
         self.daemon
             .update(cx, |page, cx| page.set_settings(&settings, cx));
+        self.providers
+            .update(cx, |page, cx| page.set_settings(&settings, cx));
         self.tools
             .update(cx, |tools, cx| tools.set_settings(settings, cx));
+    }
+
+    /// How the providers of the host are, or why nobody can tell.
+    pub fn set_providers(&mut self, told: Result<Vec<Provider>, String>, cx: &mut Context<Self>) {
+        self.providers
+            .update(cx, |page, cx| page.set_providers(told, cx));
     }
 
     /// Whose projects the settings show.
@@ -315,10 +333,15 @@ impl SettingsScreen {
         self.page == Some(Page::Host(HostPage::Projects)) && self.projects.read(cx).is_open()
     }
 
+    fn shows_provider(&self, cx: &App) -> bool {
+        self.page == Some(Page::Host(HostPage::Providers)) && self.providers.read(cx).is_open()
+    }
+
     pub fn open(&mut self, page: Page, cx: &mut Context<Self>) {
         self.hosts.update(cx, |hosts, cx| hosts.open(None, cx));
         self.projects
             .update(cx, |projects, cx| projects.open(None, cx));
+        self.providers.update(cx, |page, cx| page.open(None, cx));
         if self.page != Some(page) {
             self.show_tools(page == Page::Host(HostPage::Tools), cx);
             self.shortcuts.update(cx, |page, cx| page.stop(cx));
@@ -355,6 +378,8 @@ impl SettingsScreen {
         } else if is_compact && self.shows_project(cx) {
             self.projects
                 .update(cx, |projects, cx| projects.open(None, cx));
+        } else if is_compact && self.shows_provider(cx) {
+            self.providers.update(cx, |page, cx| page.open(None, cx));
         } else if is_compact && self.page.take().is_some() {
             self.show_tools(false, cx);
             self.shortcuts.update(cx, |page, cx| page.stop(cx));
@@ -476,8 +501,9 @@ impl SettingsScreen {
                     .child(self.list(Some(page), room, window, cx)),
             );
         let size = theme.font_sizes.xl4;
-        // The pages of one host and of one project have titles of their own.
-        let title = (!self.shows_host(cx) && !self.shows_project(cx)).then(|| {
+        // The pages of one host, one project and one provider have titles of their own.
+        let has_own = self.shows_host(cx) || self.shows_project(cx) || self.shows_provider(cx);
+        let title = (!has_own).then(|| {
             div().flex().mb_6().ml_1().child(
                 div()
                     .named(names::DETAIL_TITLE)
@@ -521,6 +547,7 @@ impl SettingsScreen {
             Page::App(AppPage::Hosts) => Some(div().child(self.hosts.clone())),
             Page::Host(HostPage::Projects) => Some(div().child(self.projects.clone())),
             Page::Host(HostPage::Tools) => Some(div().child(self.tools.clone())),
+            Page::Host(HostPage::Providers) => Some(div().child(self.providers.clone())),
             Page::Host(HostPage::Terminals) => Some(div().child(self.terminals.clone())),
             Page::Host(HostPage::Daemon) => Some(div().child(self.daemon.clone())),
             Page::App(_) | Page::Host(_) => None,
@@ -563,6 +590,8 @@ impl Render for SettingsScreen {
         self.tools
             .update(cx, |tools, cx| tools.fit(room.sizing, cx));
         self.terminals.update(cx, |page, _| page.fit(room.sizing));
+        self.providers
+            .update(cx, |page, _| page.fit(room.is_compact, room.sizing));
         self.daemon.update(cx, |page, _| page.fit(room.sizing));
         let content = if room.is_compact {
             self.compact(&room, window, cx)

@@ -4216,10 +4216,12 @@ name = "paseo-settings-view"
 version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
+ "jiff",
  "paseo-highlight",
  "paseo-hosts",
  "paseo-settings",
  "paseo-shortcuts",
+ "paseo-text-match",
  "paseo-ui",
  "serde",
  "serde_json",
@@ -4289,6 +4291,7 @@ dependencies = [
  "gpui_platform",
  "icu_segmenter",
  "image",
+ "jiff",
  "paseo-content",
  "paseo-highlight",
  "paseo-shortcuts",

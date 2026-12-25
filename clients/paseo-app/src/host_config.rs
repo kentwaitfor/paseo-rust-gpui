@@ -1,5 +1,7 @@
 //! The settings of a daemon for the settings of the app.
 
+use std::collections::BTreeMap;
+
 use gpui::{App, Task};
 use paseo_client::daemon_config::unchanged;
 use paseo_client::hello::ServerInfo;
@@ -9,12 +11,15 @@ use paseo_protocol::{
     AgentSkillsGetStatusRequest, AgentSkillsGetStatusResponsePayloadState as WireState,
     AgentSkillsReconcileRequest, AgentSkillsSaveSelectionRequest, AgentSkillsUninstallRequest,
     MutableDaemonConfig, MutableDaemonConfigPatch, MutableDaemonConfigPatchBrowserTools,
-    MutableDaemonConfigPatchMcp, MutableDaemonToolGroups, MutableDaemonToolsConfigPatch,
-    TerminalProfile,
+    MutableDaemonConfigPatchMcp, MutableDaemonConfigPatchProvidersValue,
+    MutableDaemonConfigPatchProvidersValueAdditionalModelsItem as AddedModel,
+    MutableDaemonToolGroups, MutableDaemonToolsConfigPatch, ProviderSnapshotEntry,
+    ProviderSnapshotEntryStatus as WireStatus, TerminalProfile,
 };
 use paseo_settings::host::{
     Change, HostSettings, RESUME_PROMPT, Resume, Runtime, ToolGroup, Tools,
 };
+use paseo_settings::providers::{Choices, Chosen, Model, Provider, ProviderChange, Status};
 use paseo_settings::skills::{Saved, Selection, Skills, State, Work};
 use paseo_settings::terminals::{Profile, ProfileChange};
 use paseo_settings_view::{HostStore, Tell};
@@ -60,11 +65,107 @@ pub(crate) fn settings(config: &MutableDaemonConfig, server: Option<&ServerInfo>
     };
     HostSettings {
         runtime,
+        providers: Choices {
+            of: chosen_models(config),
+            has_shown: can("providerShownModels"),
+        },
         tools: Tools::new(is_on, has_tool_groups(server), chosen),
         system_prompt: config.append_system_prompt.clone().unwrap_or_default(),
         has_terminal_hooks: config.enable_terminal_agent_hooks == Some(true),
         terminal_profiles: Some(profiles.iter().map(profile).collect()),
     }
+}
+
+fn chosen_models(config: &MutableDaemonConfig) -> BTreeMap<String, Chosen> {
+    let told = config.providers.iter().flatten();
+    let told = told.map(|(id, told)| {
+        let added = told.additional_models.iter().flatten();
+        let added = added.map(|model| Model {
+            id: model.id.clone(),
+            label: model.label.clone(),
+            description: model.description.clone(),
+        });
+        let chosen = Chosen {
+            added: added.collect(),
+            shown: told.shown_models.clone().unwrap_or_default(),
+        };
+        (id.clone(), chosen)
+    });
+    told.collect()
+}
+
+/// The providers as the settings show them.
+pub(crate) fn providers(told: &[ProviderSnapshotEntry]) -> Vec<Provider> {
+    let one = |told: &ProviderSnapshotEntry| {
+        let models = told.models.iter().flatten();
+        let models = models.filter(|model| model.is_selectable != Some(false));
+        let models = models.map(|model| Model {
+            id: model.id.clone(),
+            label: model.label.clone(),
+            description: model.description.clone().filter(|text| !text.is_empty()),
+        });
+        Provider {
+            id: told.provider.clone(),
+            label: told.label.clone().unwrap_or_else(|| told.provider.clone()),
+            // Older daemons don't say it, and have no switch.
+            is_on: told.enabled != Some(false),
+            status: match told.status {
+                WireStatus::Ready => Status::Ready,
+                WireStatus::Loading => Status::Loading,
+                WireStatus::Unavailable => Status::Unavailable,
+                WireStatus::Error => Status::Failed(told.error.clone()),
+            },
+            models: models.collect(),
+            answered: told.fetched_at.clone(),
+            docs: told.docs_url.clone(),
+        }
+    };
+    told.iter().map(one).collect()
+}
+
+/// None if nothing would change.
+fn change_provider(
+    config: &MutableDaemonConfig,
+    id: String,
+    change: ProviderChange,
+) -> Option<MutableDaemonConfigPatch> {
+    let told = config.providers.as_ref();
+    let told = told.and_then(|told| told.get(&id)?.additional_models.clone());
+    let mut added = told.unwrap_or_default();
+    let count = added.len();
+    let mut patch = MutableDaemonConfigPatchProvidersValue {
+        paseo_tools: None,
+        enabled: None,
+        additional_models: None,
+        shown_models: None,
+        extra: Default::default(),
+    };
+    match change {
+        ProviderChange::Turn(is_on) => patch.enabled = Some(is_on),
+        ProviderChange::Show(models) => patch.shown_models = Some(models),
+        ProviderChange::AddModel(model) if added.iter().any(|own| own.id == model) => return None,
+        ProviderChange::AddModel(model) => {
+            added.push(AddedModel {
+                id: model.clone(),
+                label: model,
+                description: None,
+                is_default: None,
+                extra: Default::default(),
+            });
+            patch.additional_models = Some(added);
+        }
+        ProviderChange::RemoveModel(model) => {
+            added.retain(|own| own.id != model);
+            if added.len() == count {
+                return None;
+            }
+            patch.additional_models = Some(added);
+        }
+    }
+    Some(MutableDaemonConfigPatch {
+        providers: Some([(id, patch)].into_iter().collect()),
+        ..unchanged()
+    })
 }
 
 /// What Paseo has before anybody changed the list. The last argument says where a prompt goes.
@@ -189,6 +290,7 @@ fn patch(
             enable_terminal_agent_hooks: Some(is_on),
             ..patch
         },
+        Change::Provider(id, change) => return change_provider(config, id, change),
         Change::TerminalProfile(change) => {
             let profiles = change_profiles(config.terminal_profiles.clone(), change)?;
             MutableDaemonConfigPatch {
@@ -275,6 +377,11 @@ impl HostStore for Remote {
 
     fn update(&self, tell: Tell, cx: &App) -> Task<Result<String, String>> {
         host_lifecycle::update(self.0.clone(), tell, cx)
+    }
+
+    fn look_again(&self, provider: &str, cx: &App) -> Task<Result<(), String>> {
+        let (client, provider) = (self.0.clone(), provider.to_owned());
+        cx.spawn(async move |_| client.retry_provider("", provider).await.map_err(why))
     }
 
     fn skills(&self, cx: &App) -> Task<Result<Skills, String>> {
@@ -372,6 +479,35 @@ mod tests {
         assert_eq!(
             written(Change::ReleaseIdle(false)),
             json!({ "idleRuntimeCleanup": false })
+        );
+    }
+
+    #[test]
+    fn a_daemon_is_told_only_what_changes_of_a_provider() {
+        let config = json!({
+            "mcp": { "injectIntoAgents": false },
+            "providers": { "pi": {
+                "enabled": true, "shownModels": ["a"],
+                "additionalModels": [{ "id": "a", "label": "A", "later": 1 }],
+            } },
+        });
+        let written =
+            |change| written_to(config.clone(), Change::Provider("pi".into(), change), true);
+        let told = |patch: Value| json!({ "providers": { "pi": patch } });
+        let off = written(ProviderChange::Turn(false));
+        assert_eq!(off, told(json!({ "enabled": false })));
+        let none = written(ProviderChange::Show(vec![]));
+        assert_eq!(none, told(json!({ "shownModels": [] })));
+        let both = json!({ "additionalModels": [
+            { "id": "a", "label": "A", "later": 1 }, { "id": "b", "label": "b" },
+        ] });
+        assert_eq!(written(ProviderChange::AddModel("b".into())), told(both));
+        assert_eq!(written(ProviderChange::AddModel("a".into())), Value::Null);
+        let gone = written(ProviderChange::RemoveModel("a".into()));
+        assert_eq!(gone, told(json!({ "additionalModels": [] })));
+        assert_eq!(
+            written(ProviderChange::RemoveModel("b".into())),
+            Value::Null
         );
     }
 
