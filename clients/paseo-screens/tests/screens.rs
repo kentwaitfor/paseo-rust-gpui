@@ -18,10 +18,12 @@ use paseo_protocol::{
 };
 use paseo_screens::{Daemon, FromTerminal, Hear, Screens, Told, names};
 use paseo_terminal::session::Abilities;
+use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
 use paseo_ui::question::{NO, YES};
 use paseo_ui::shell::Shell;
+use paseo_ui::storage::Memory;
 use paseo_ui::theme::Preference;
 use paseo_ui::toast::TOAST;
 use paseo_ui::window_buttons::WindowButtons;
@@ -183,10 +185,19 @@ struct App {
 
 impl App {
     fn open(size: Size<Pixels>) -> Self {
+        Self::open_again(size, &Rc::new(Memory::default()))
+    }
+
+    /// With what the app kept when it ran before.
+    fn open_again(size: Size<Pixels>, kept: &Rc<Memory>) -> Self {
+        let device = Device {
+            storage: kept.clone(),
+            ..Device::forgetful()
+        };
         let asked = Rc::new(Asked::default());
         let handle = Rc::new(RefCell::new(None));
         let (daemon, out) = (asked.clone(), handle.clone());
-        let driver = Driver::open(size, Preference::Auto, move |window, cx| {
+        let driver = Driver::open_on(device, size, Preference::Auto, move |window, cx| {
             paseo_screens::init(cx);
             let mut shell = Shell::new(window, cx);
             shell.set_window_buttons(WindowButtons::Outside, cx);
@@ -715,4 +726,26 @@ fn nothing_has_the_keyboard_after_the_menu_of_a_tab() {
     app.driver.type_text("x");
     assert!(app.asked.take().is_empty());
     assert!(!app.driver.has_focus(&terminal("t")));
+}
+
+#[test]
+fn the_tabs_are_there_again_after_a_restart() {
+    let kept = Rc::new(Memory::default());
+    let mut app = App::open_again(WIDE, &kept);
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.list("one", &["t", "u"]);
+    app.driver.click(&terminal("t"));
+    drop(app);
+
+    let mut app = App::open_again(WIDE, &kept);
+    // Before the daemon says anything.
+    assert!(app.is_there(&agent_tab("a")));
+    assert!(app.is_there(&terminal("u")));
+    app.tell(agents());
+    // Somebody closed the other terminal in the meantime.
+    app.list("one", &["t"]);
+    assert!(app.is_there(&terminal("t")));
+    assert!(!app.is_there(&terminal("u")));
+    assert_eq!(app.attached(), ["t"]);
 }

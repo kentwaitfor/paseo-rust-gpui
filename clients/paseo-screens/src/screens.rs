@@ -22,7 +22,8 @@ use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::{
-    Activities, Arrangement, Heading, Host, HostId, List, Subject, Tabs, WorkspaceKey, list,
+    Activities, Arrangement, Heading, Host, HostId, Layouts, List, Subject, Tabs, WorkspaceKey,
+    list,
 };
 use paseo_workspaces_view::{HeaderView, ListEvent, ListView, NewTab, TabsEvent, TabsView};
 
@@ -47,6 +48,8 @@ pub struct Screens {
     pub(crate) selected: Option<WorkspaceKey>,
     /// Of every workspace that was open since the app started.
     pub(crate) tabs: BTreeMap<WorkspaceKey, Tabs>,
+    /// The tabs as they are kept for the next start.
+    layouts: Layouts,
     /// By the agents. Each one stays where the user scrolled it, as long as it has a tab.
     chats: BTreeMap<String, Entity<ChatView>>,
     /// The terminals of each workspace that was open, as they were when it was last.
@@ -84,6 +87,7 @@ impl Screens {
         let top = Shell::top_of_list(cx);
         let weak = cx.weak_entity();
         let selected = last::read(&*storage(cx));
+        let layouts = Layouts::read(storage(cx).read(Layouts::NAME).as_deref());
         let screens = cx.new(|cx| {
             let nothing = nothing();
             let time = clock.clone();
@@ -106,6 +110,7 @@ impl Screens {
                 arrangement: Arrangement::default(),
                 selected: None,
                 tabs: BTreeMap::new(),
+                layouts,
                 chats: BTreeMap::new(),
                 lists: BTreeMap::new(),
                 listed: None,
@@ -210,7 +215,7 @@ impl Screens {
 
     fn select(&mut self, key: WorkspaceKey) {
         let tabs = self.tabs.entry(key.clone());
-        tabs.or_insert_with(|| Tabs::new(key.clone()));
+        tabs.or_insert_with(|| self.layouts.tabs(&key));
         self.selected = Some(key);
     }
 
@@ -236,6 +241,7 @@ impl Screens {
         self.list_terminals(cx);
         self.follow_agents();
         self.follow_terminals();
+        self.keep_tabs(cx);
         let list = self.list();
         let selected = self.selected.clone();
         self.list
@@ -268,6 +274,17 @@ impl Screens {
             if Some(&*key.host.0) == self.told.host.as_deref() {
                 tabs.follow(directory.agents.iter(), is_complete);
             }
+        }
+    }
+
+    fn keep_tabs(&mut self, cx: &App) {
+        let now = (self.clock)(cx).timestamp().as_millisecond();
+        let mut has_news = false;
+        for tabs in self.tabs.values() {
+            has_news |= self.layouts.keep(tabs, now);
+        }
+        if has_news {
+            storage(cx).write(Layouts::NAME, &self.layouts.text());
         }
     }
 
