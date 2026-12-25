@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use paseo_core::agents::creating::Beginner;
 use paseo_core::agents::{Agent, Plan, Visibility, title_from};
-use paseo_core::workspaces::Wishes;
+use paseo_core::workspaces::{Wishes, Workspace};
 use paseo_protocol::{
     CreationSnapshot, CreationSnapshotFailedStage, CreationSnapshotKind, CreationSnapshotPhase,
 };
@@ -18,14 +18,16 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use super::naming::Namer;
+use super::new_worktrees::{self, Wish};
 use super::{describe, describe_agent};
 use crate::adapters::files;
 use crate::adapters::storage::digest;
 use crate::adapters::uploads::{Content, Words};
 use crate::agents::{AgentError, Agents, When, modernize};
+use crate::code_hosts::CodeHosts;
 use crate::scripts::Scripts;
 use crate::updates::{Update, Updates};
-use crate::workspaces::{Directory, OpenError, Source, resolved};
+use crate::workspaces::{Directory, OpenError, resolved};
 
 pub struct Creations {
     folder: PathBuf,
@@ -44,7 +46,11 @@ pub struct Order {
     pub agent: Option<NewAgent>,
     /// Finds a better title for a workspace that is made for this.
     pub namer: Option<Namer>,
+    /// Prepares the new worktree of that workspace.
+    pub prepare: Option<Prepare>,
 }
+
+pub type Prepare = Box<dyn FnOnce(&Workspace) + Send + Sync>;
 
 pub struct NewWorkspace {
     pub place: Location,
@@ -73,7 +79,7 @@ pub enum Location {
     /// In a folder that is made for it.
     NewFolder,
     /// In a worktree that is made for it.
-    NewWorktree(Source),
+    NewWorktree(Box<Wish>),
 }
 
 pub struct NewAgent {
@@ -401,6 +407,7 @@ pub struct Makers<'a> {
     pub agents: &'a Agents,
     pub workspaces: &'a Directory,
     pub scripts: &'a Scripts,
+    pub hosts: &'a CodeHosts,
 }
 
 impl Makers<'_> {
@@ -462,7 +469,7 @@ impl Run<'_, '_> {
                 wishes.parent = caller.workspace_id;
             }
             let workspaces = self.makers.workspaces;
-            let (entry, describe): (_, fn(_, _) -> _) = match place {
+            let (entry, describe): (_, fn(_, _, _) -> _) = match place {
                 Location::There(path) => {
                     (workspaces.create(&path, wishes).await?, describe::workspace)
                 }
@@ -470,23 +477,29 @@ impl Run<'_, '_> {
                     workspaces.create_managed(wishes).await?,
                     describe::workspace,
                 ),
-                Location::NewWorktree(source) => {
-                    let made = workspaces.create_in_worktree(source, wishes);
-                    (made.await?, |entry, _| describe::new_worktree(entry))
+                Location::NewWorktree(wish) => {
+                    let made = new_worktrees::make(workspaces, self.makers.hosts, *wish, wishes);
+                    (made.await?, |entry, _, _| describe::new_worktree(entry))
                 }
             };
             if let Some(namer) = order.namer.take() {
                 namer(&entry.workspace);
             }
             let scripts = self.makers.scripts.of(&entry.workspace).await;
-            let id = entry.workspace.workspace_id.clone();
-            let described = describe(entry, scripts);
+            let workspace = entry.workspace.clone();
+            let id = workspace.workspace_id.clone();
+            let described = describe(entry, scripts, self.makers.hosts);
             self.record.in_flight = None;
+            let source = workspace.untrusted_source();
             self.reach(CreationSnapshotPhase::WorkspaceReady, |at| {
+                at.setup_skipped_reason = source.map(|source| source.warning());
                 at.workspace_id = Some(id);
                 at.workspace = Some(described);
             })
             .await?;
+            if let Some(prepare) = order.prepare.take() {
+                prepare(&workspace);
+            }
         }
         if let Some(new) = order.agent
             && self.record.snapshot.agent.is_none()
@@ -873,6 +886,7 @@ mod tests {
         agents: Agents,
         workspaces: Directory,
         scripts: Scripts,
+        hosts: CodeHosts,
         creations: Creations,
         folder: TestFolder,
     }
@@ -894,6 +908,7 @@ mod tests {
             workspaces: Directory::load(&folder.0, "s".into(), folder.0.clone(), Arc::default())
                 .unwrap(),
             scripts: Scripts::new(Arc::default()),
+            hosts: CodeHosts::default(),
             creations: Creations::new(folder.0.join("creations"), Arc::default()),
             folder,
         }
@@ -923,11 +938,13 @@ mod tests {
                 workspace,
                 agent,
                 namer: None,
+                prepare: None,
             };
             let makers = Makers {
                 agents: &self.agents,
                 workspaces: &self.workspaces,
                 scripts: &self.scripts,
+                hosts: &self.hosts,
             };
             let phases = std::sync::Mutex::new(vec![]);
             let tell = |at: CreationSnapshot| -> futures_util::future::BoxFuture<'_, ()> {
@@ -987,6 +1004,7 @@ mod tests {
                 agents: &test.agents,
                 workspaces: &test.workspaces,
                 scripts: &test.scripts,
+                hosts: &test.hosts,
             };
             test.creations
                 .find(makers, CreationSnapshotKind::Agent, key)

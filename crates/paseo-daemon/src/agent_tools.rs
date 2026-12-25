@@ -3,6 +3,7 @@
 
 mod arguments;
 pub mod creation;
+pub mod keys;
 mod rules;
 mod speech;
 
@@ -12,7 +13,7 @@ use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-pub use rules::{Rules, are_served};
+pub use rules::{Rules, Switches};
 pub use speech::{Body, Reply, answer, refuse};
 
 /// How a tool is described to an agent.
