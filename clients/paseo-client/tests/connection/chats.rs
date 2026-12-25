@@ -225,6 +225,11 @@ fn it_shows_the_chats_that_the_original_showed() {
 }
 
 #[test]
+fn it_shows_what_the_original_kept() {
+    compare(include_str!("../original-kept.jsonl"));
+}
+
+#[test]
 #[ignore = "clients/compare/record-following.mjs records new stories for it"]
 fn new_chats_go_the_same_way() {
     let file = std::env::var("PASEO_STORIES").unwrap();

@@ -30,6 +30,7 @@ use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::network::{Network, Report, Reports, Socket};
 use crate::prompts::refused;
+use crate::shelf::{Answer, Kept};
 
 /// How many bytes may wait in the socket before a file has to.
 const ENOUGH_WAITS: usize = 1024 * 1024;
@@ -113,7 +114,20 @@ impl Client {
 
     #[cfg(not(target_family = "wasm"))]
     pub fn start_with(settings: Settings) -> Self {
-        let (client, driver) = Driver::new(settings, crate::native::Native);
+        Self::spawn(settings, None)
+    }
+
+    /// Starts a client that first shows what is kept of its daemon, and keeps what is new. It takes
+    /// no other daemon at that address.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn start_kept(mut settings: Settings, kept: Kept) -> Self {
+        settings.server_id = Some(kept.host.to_string());
+        Self::spawn(settings, Some(kept))
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn spawn(settings: Settings, kept: Option<Kept>) -> Self {
+        let (client, driver) = Driver::new(settings, crate::native::Native, kept);
         tokio::spawn(driver.run());
         client
     }
@@ -127,7 +141,7 @@ impl Client {
 
     #[cfg(target_family = "wasm")]
     pub fn start_with(settings: Settings) -> Self {
-        let (client, driver) = Driver::new(settings, crate::browser::Browser);
+        let (client, driver) = Driver::new(settings, crate::browser::Browser, None);
         wasm_bindgen_futures::spawn_local(driver.run());
         client
     }
@@ -704,10 +718,14 @@ struct Driver<N: Network> {
     tickets: HashMap<Ticket, SubscriptionId>,
     subscribed: HashMap<SubscriptionId, UnboundedSender<Heard>>,
     followers: Vec<UnboundedSender<News>>,
+    /// Where the directory and the chats are kept, if they are.
+    kept: Option<Kept>,
+    answers: UnboundedSender<Answer>,
+    answered: UnboundedReceiver<Answer>,
 }
 
 impl<N: Network> Driver<N> {
-    fn new(settings: Settings, network: N) -> (Client, Self) {
+    fn new(settings: Settings, network: N, kept: Option<Kept>) -> (Client, Self) {
         let (sender, orders) = unbounded_channel();
         let (reports, reported) = unbounded_channel();
         let (status, watched) = watch::channel(Status {
@@ -718,7 +736,8 @@ impl<N: Network> Driver<N> {
         });
         let (shown, directory) = watch::channel(directory::Shown::default());
         let (shown_chats, chats) = watch::channel(chats::Shown::default());
-        let driver = Self {
+        let (answers, answered) = unbounded_channel();
+        let mut driver = Self {
             connection: Connection::new(settings),
             lists: Lists::default(),
             directory: Directory::default(),
@@ -739,7 +758,15 @@ impl<N: Network> Driver<N> {
             tickets: HashMap::new(),
             subscribed: HashMap::new(),
             followers: vec![],
+            kept,
+            answers,
+            answered,
         };
+        if let Some(kept) = &driver.kept {
+            driver.directory.await_kept();
+            driver.chats.read_from_disk();
+            kept.read_directory(&driver.answers);
+        }
         let client = Client {
             orders: sender,
             status: watched,
@@ -791,6 +818,7 @@ impl<N: Network> Driver<N> {
                     Some(order) => self.obey(order),
                     None => self.connection.close(),
                 },
+                Some(answer) = self.answered.recv() => self.restore(answer),
                 Some((socket, report)) = self.reported.recv() => self.hear(socket, report),
                 () = sleep => {
                     let now = self.now();
@@ -965,6 +993,7 @@ impl<N: Network> Driver<N> {
                 Effect::Unreadable(what) => self.spread(&News::Unreadable(what)),
             }
         }
+        self.keep();
         self.publish();
         if self.directory.take_changed() {
             self.shown.send_replace(self.directory.shown().clone());
@@ -973,6 +1002,36 @@ impl<N: Network> Driver<N> {
             self.shown_chats
                 .send_replace(self.chats.shown(&self.connection));
         }
+    }
+
+    /// Shows what the store had.
+    fn restore(&mut self, answer: Answer) {
+        let now = self.now();
+        match answer {
+            Answer::Directory(kept) => self.directory.restore(now, &mut self.connection, kept),
+            Answer::Chat(agent, kept) => {
+                let mut around = Around {
+                    now,
+                    connection: &mut self.connection,
+                    directory: &mut self.directory,
+                };
+                self.chats.restore(&mut around, &agent, kept.as_ref());
+            }
+        }
+    }
+
+    /// Asks the store for what is missing, and gives it what is new.
+    fn keep(&mut self) {
+        let Some(kept) = &self.kept else {
+            return;
+        };
+        for agent in self.chats.take_reads() {
+            kept.read_chat(agent, &self.answers);
+        }
+        if let Some(news) = self.directory.take_unkept() {
+            kept.put_directory(news);
+        }
+        kept.put_chats(self.chats.take_unkept(&self.directory));
     }
 
     fn publish(&self) {

@@ -38,6 +38,15 @@ pub struct KeptStretch {
 }
 
 impl KeptChat {
+    /// `None` if it does not read any more.
+    #[must_use]
+    pub fn read(agent: &str, text: &str) -> Option<Self> {
+        let kept: Self = serde_json::from_str(text).ok()?;
+        // The daemon takes rows back by their place, so one without a place would stay forever.
+        let is_right = kept.agent == agent && kept.rows.iter().all(|row| row.position.is_some());
+        is_right.then_some(kept)
+    }
+
     /// `is_synced` is whether the chat had its first page. Without it, there may be a gap.
     #[must_use]
     pub fn of(

@@ -251,6 +251,20 @@ impl Cache {
         }
     }
 
+    /// Removes the rows of a daemon that did not read, together with the places that they go with.
+    pub fn mend(&mut self, host: &Arc<str>, kept: &KeptDirectory, broken: Vec<Key>) {
+        if broken.is_empty() {
+            return;
+        }
+        let has_places = broken.iter().all(|key| key.kind != Kind::Places);
+        for key in broken {
+            self.delete(key);
+        }
+        if has_places {
+            self.put(Key::places(host), Content::Places(kept.places.clone()));
+        }
+    }
+
     #[must_use]
     pub fn has_waiting(&self) -> bool {
         let Waiting {
