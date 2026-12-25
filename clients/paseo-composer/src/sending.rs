@@ -15,10 +15,20 @@ pub enum SendBehavior {
     Queue,
 }
 
+/// The key that sends a message.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SendKey {
+    #[default]
+    Return,
+    /// Return with Command or Control. Return alone makes a new line then.
+    WithCommand,
+}
+
 /// All that decides what happens with a message.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Situation {
     pub behavior: SendBehavior,
+    pub key: SendKey,
     pub is_working: bool,
     /// The agent waits for an answer of the user. A message behind that would never go.
     pub waits_for_permission: bool,
@@ -63,7 +73,16 @@ impl Situation {
         waits && self.is_working && self.has_queue
     }
 
-    /// For Return and for a press on the button.
+    /// For Return. `None` if it makes a new line.
+    pub fn press(self, has_command: bool) -> Option<When> {
+        match self.key {
+            SendKey::WithCommand => has_command.then(|| self.send()),
+            SendKey::Return if has_command => Some(self.send_otherwise()),
+            SendKey::Return => Some(self.send()),
+        }
+    }
+
+    /// For a press on the button.
     pub fn send(self) -> When {
         if self.waits() {
             When::Later
@@ -72,9 +91,9 @@ impl Situation {
         }
     }
 
-    /// For Return with Control or Command, and for a long press. While the agent works it is the
+    /// While the agent works it is the
     /// other way round.
-    pub fn send_otherwise(self) -> When {
+    fn send_otherwise(self) -> When {
         if self.is_working && self.has_queue && (self.switches || !self.waits()) {
             When::Later
         } else {
@@ -122,6 +141,7 @@ mod tests {
     fn working(behavior: SendBehavior) -> Situation {
         Situation {
             behavior,
+            key: SendKey::default(),
             is_working: true,
             waits_for_permission: false,
             has_queue: true,
@@ -203,5 +223,15 @@ mod tests {
         assert_eq!(idle.button(false, false), Button::Nothing);
         assert_eq!(idle.button(false, true), Button::Sending);
         assert_eq!(idle.button(true, true), Button::Sending);
+    }
+
+    #[test]
+    fn return_alone_can_be_for_new_lines() {
+        let mut situation = working(SendBehavior::Steer);
+        assert_eq!(situation.press(false), Some(STEER));
+        assert_eq!(situation.press(true), Some(When::Later));
+        situation.key = SendKey::WithCommand;
+        assert_eq!(situation.press(false), None);
+        assert_eq!(situation.press(true), Some(STEER));
     }
 }

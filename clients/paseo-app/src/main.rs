@@ -48,6 +48,7 @@ fn main() {
         shell::init(choices.read(cx).preference(), device, cx);
         choices.update(cx, |choices, cx| choices.set_fonts(cx));
         paseo_screens::init(cx);
+        settings::tell_screens(&choices, cx);
         let options = window_options(cx);
         cx.open_window(options, move |window, cx| {
             #[cfg(target_os = "ios")]
