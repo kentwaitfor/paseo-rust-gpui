@@ -3977,6 +3977,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-hosts"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.24",
+ "url",
+]
+
+[[package]]
 name = "paseo-network"
 version = "0.22.4-alpha.1"
 dependencies = [
