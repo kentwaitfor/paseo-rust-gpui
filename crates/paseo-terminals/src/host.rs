@@ -58,6 +58,9 @@ pub enum News {
         title: Option<String>,
         /// Brings the keyboard of a client that joins now up to date.
         preamble: String,
+        /// The program has written something, which was not told as [`News::Output`].
+        #[serde(default)]
+        has_written: bool,
     },
     Output {
         terminal: Id,

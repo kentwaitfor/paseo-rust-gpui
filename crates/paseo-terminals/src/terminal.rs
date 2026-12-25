@@ -176,6 +176,7 @@ impl Terminal {
             terminal: self.opened.clone(),
             title: state.title.shown.clone(),
             preamble: state.screen.input_modes().preamble(),
+            has_written: state.revision > Revision::default(),
         });
         if let Some(exit) = &state.exit {
             state.tell(News::Exited(self.id(), exit.clone()));
