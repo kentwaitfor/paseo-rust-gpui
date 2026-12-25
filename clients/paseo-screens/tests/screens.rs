@@ -662,6 +662,13 @@ impl App {
         Self::open_again(size, &Rc::new(Memory::default()))
     }
 
+    /// The mouse leaves the list, and the card beside a row goes.
+    fn look_away(&mut self) {
+        self.driver.move_mouse(point(px(900.), px(5.)));
+        self.driver.wait(paseo_ui::side_card::GRACE);
+        self.driver.wait(paseo_ui::side_card::FADE);
+    }
+
     /// With what the app kept when it ran before.
     fn open_again(size: Size<Pixels>, kept: &Rc<Memory>) -> Self {
         let device = Device {
