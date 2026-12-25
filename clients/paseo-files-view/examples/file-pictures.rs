@@ -149,6 +149,16 @@ fn cases() -> Vec<(&'static str, &'static str, Vec<Step>)> {
             Step::Write(text),
         ]
     };
+    let write = |code| {
+        let keys = [
+            text,
+            Step::Press("ctrl-home"),
+            Step::Write(code),
+            Step::Press("left"),
+        ];
+        let blinks = [blink; 4];
+        keys.into_iter().chain(blinks).collect()
+    };
     vec![
         ("source", "long.rs", vec![]),
         ("markdown", "notes.md", vec![]),
@@ -189,6 +199,8 @@ fn cases() -> Vec<(&'static str, &'static str, Vec<Step>)> {
                 blink,
             ],
         ),
+        ("brackets", "edit.rs", write("call(b);")),
+        ("brackets-wrong", "edit.rs", write("call(b];")),
         (
             "conflict",
             "conflict.rs",
