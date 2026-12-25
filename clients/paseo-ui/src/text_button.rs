@@ -118,8 +118,11 @@ impl TextButton {
             .line_height(lines(window).0)
             .font_weight(FontWeight::MEDIUM)
             .text_color(front)
-            .when(look == Look::Outlined, |button| {
-                button.border_1().border_color(colors.border_accent)
+            // The others have one that nobody sees.
+            .border_1()
+            .border_color(match look {
+                Look::Outlined => colors.border_accent,
+                _ => Color::TRANSPARENT,
             })
             .when_some(hovered, |button, color| {
                 button.hover(move |style| style.text_color(color))

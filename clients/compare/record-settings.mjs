@@ -75,6 +75,12 @@ const fields = {
   chatOutlineEnabled: yes,
   vimKeybindings: yes,
   pullRequestOpenLocation: ["main", "side", "explorer"],
+  sidebarFooterItems: [
+    [{ key: "usage", visible: false }],
+    [{ key: "plugin:a:b", visible: true, more: 1 }, { key: "usage", visible: true }],
+    [{ key: "usage", visible: "no" }],
+    [{ key: "usage" }],
+  ],
 };
 const known = [...Object.keys(fields).filter((name) => !["uiFontSize", "contentMaxWidth", "toolCallDetailLevel", "compactToolCalls"].includes(name)), "openInSidePane"];
 const some = (names, share, make) => Object.fromEntries(names.filter(() => chance(share)).map((name) => [name, make(name)]));
@@ -108,7 +114,7 @@ for (let count = Number(values.stories); count > 0; count--) {
   const after = () => ({ settings: shown(JSON.parse(now["@paseo:app-settings"])), newer: JSON.parse(now["@paseo:app-settings"])?.newer ?? null });
   const story = { kept, read: shown(read), writes: [...writes], migrations: JSON.parse(now["@paseo:settings-migrations"]) };
   // What one screen changes, and what stays beside it.
-  const name = pick(known.filter((name) => name !== "openInSidePane" && !name.endsWith("Size") && !name.endsWith("Family") && name !== "contentWidth" && name !== "terminalScrollbackLines"));
+  const name = pick(known.filter((name) => name !== "openInSidePane" && name !== "sidebarFooterItems" && !name.endsWith("Size") && !name.endsWith("Family") && name !== "contentWidth" && name !== "terminalScrollbackLines"));
   const value = pick(fields[name]);
   let state = read;
   const queryClient = { getQueryData: () => state, setQueryData: (_, next) => (state = next) };

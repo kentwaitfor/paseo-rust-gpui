@@ -109,6 +109,24 @@ pub(crate) fn plugin_notifications(id: &str) -> Name {
     Name::of("notifications-plugin-switch", id)
 }
 
+/// Around the choices of what stands above the icons at the end of the sidebar.
+pub const SIDEBAR_FOOTER: Name = Name::new("sidebar-nav-section-footer");
+pub const SIDEBAR_FOOTER_INFO: Name = Name::new("sidebar-nav-section-footer-info");
+pub const USAGE_ROW: Name = Name::new("sidebar-nav-item-usage");
+pub const SHOW_USAGE: Name = Name::new("sidebar-nav-toggle-usage");
+
+/// Not in Paseo.
+pub const APP_VERSION: Name = Name::new("settings-app-version");
+pub const WHATS_NEW: Name = Name::new("settings-whats-new");
+pub const DIAGNOSTIC: Name = Name::new("app-diagnostic-row");
+/// Not in Paseo.
+pub const RUN_DIAGNOSTIC: Name = Name::new("app-diagnostic-run");
+/// Not in Paseo.
+pub const TEST_AUDIO: Name = Name::new("settings-test-audio");
+pub const STAR: Name = Name::new("community-links-github-star");
+pub const SPONSOR: Name = Name::new("community-links-sponsor");
+pub const COMMUNITY: Name = Name::new("community-links-discord");
+
 pub fn content_width(id: &str) -> Name {
     Name::of("settings-content-width", id)
 }

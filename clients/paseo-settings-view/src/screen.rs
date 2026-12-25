@@ -17,6 +17,7 @@ use paseo_ui::rename::{Rename, Save};
 use paseo_ui::shell::{Room, Shell};
 use paseo_ui::theme::{ActiveTheme, icon, radius};
 
+use crate::about::About;
 use crate::appearance::Appearance;
 use crate::chat::Chat;
 use crate::choices::Choices;
@@ -27,6 +28,7 @@ use crate::list::{back, groups};
 use crate::names;
 use crate::notifications::Notifications;
 use crate::page::{AppPage, Page};
+use crate::sidebar::Sidebar;
 use paseo_ui::card::line;
 
 /// A question before something goes.
@@ -62,8 +64,10 @@ pub struct Leave;
 pub struct SettingsScreen {
     shell: WeakEntity<Shell>,
     appearance: Entity<Appearance>,
+    sidebar: Entity<Sidebar>,
     chat: Entity<Chat>,
     notifications: Entity<Notifications>,
+    about: Entity<About>,
     hosts: Entity<Hosts>,
     host: Option<Host>,
     /// None for the list alone, which only a narrow window shows.
@@ -83,6 +87,7 @@ impl SettingsScreen {
         cx: &mut Context<Self>,
     ) -> Self {
         let appearance = cx.new(|cx| Appearance::new(choices.clone(), window, cx));
+        let sidebar = cx.new(|cx| Sidebar::new(choices.clone(), cx));
         let chat = cx.new(|cx| Chat::new(choices.clone(), window, cx));
         let notifications = cx.new(|cx| Notifications::new(choices, cx));
         let hosts = cx.new(Hosts::new);
@@ -91,8 +96,10 @@ impl SettingsScreen {
         Self {
             shell: shell.downgrade(),
             appearance,
+            sidebar,
             chat,
             notifications,
+            about: cx.new(|_| About::new()),
             hosts,
             host: None,
             page: None,
@@ -403,8 +410,10 @@ impl SettingsScreen {
     fn content(&self, page: Page) -> Option<Div> {
         match page {
             Page::App(AppPage::Appearance) => Some(div().child(self.appearance.clone())),
+            Page::App(AppPage::Sidebar) => Some(div().child(self.sidebar.clone())),
             Page::App(AppPage::Chat) => Some(div().child(self.chat.clone())),
             Page::App(AppPage::Notifications) => Some(div().child(self.notifications.clone())),
+            Page::App(AppPage::About) => Some(div().child(self.about.clone())),
             Page::App(AppPage::Hosts) => Some(div().child(self.hosts.clone())),
             Page::App(_) | Page::Host(_) => None,
         }
@@ -431,6 +440,10 @@ impl Render for SettingsScreen {
         self.appearance.update(cx, |appearance, _| {
             appearance.fit(room.is_compact, room.sizing);
         });
+        self.sidebar.update(cx, |sidebar, _| {
+            sidebar.fit(room.is_compact, room.sizing);
+        });
+        self.about.update(cx, |about, _| about.fit(room.sizing));
         self.chat.update(cx, |chat, _| chat.fit(room.sizing));
         self.notifications
             .update(cx, |page, _| page.fit(room.sizing));

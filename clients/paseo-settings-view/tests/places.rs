@@ -39,8 +39,10 @@ const MISSING: [&str; 11] = [
     "notifications-plugins-section",
 ];
 
-/// Texts on the pages of the hosts that have no name. What is around them is compared.
-const UNNAMED: [&str; 11] = [
+/// Texts in rows that open something, on the pages of the hosts and about the app. They have no name. What is around them is compared.
+const UNNAMED: [&str; 13] = [
+    "What's new",
+    "Release notes for every version",
     "Active",
     "Add host",
     "Add route",
@@ -55,7 +57,11 @@ const UNNAMED: [&str; 11] = [
 ];
 
 /// These are as wide as their text, and some of them stand at the end of a line.
-const WIDE_AS_TEXT: [&str; 8] = [
+const WIDE_AS_TEXT: [&str; 12] = [
+    "sidebar-nav-section-footer-info",
+    "community-links-github-star",
+    "community-links-sponsor",
+    "community-links-discord",
     "client-hosts-section-info",
     "client-host-detail-back",
     "client-host-detail-title",
@@ -118,6 +124,13 @@ fn beside(text: &str) -> Vec<Name> {
         "Default" | "Wide" | "Full" => vec![names::content_width(&text.to_lowercase())],
         "One" => vec![names::select("syntax")],
         "Name" => vec![names::HOST_LOOK_BADGE],
+        "Default view" => vec![names::select("sidebar-view")],
+        "v0.22.4" => vec![names::APP_VERSION],
+        "Run" => vec![names::RUN_DIAGNOSTIC],
+        "Play test" => vec![names::TEST_AUDIO],
+        "Star" => vec![names::STAR],
+        "Sponsor" => vec![names::SPONSOR],
+        "Community" => vec![names::COMMUNITY],
         "Enter" => vec![names::select("send-shortcut")],
         "Steer" => vec![names::select("send-behavior")],
         "Collapse turns" => vec![names::select("chat-display")],
@@ -138,6 +151,7 @@ fn too_long(look: &Look) -> Option<f32> {
         "Used across",
         "When the agent",
         "When a terminal command is waiting",
+        "Collect connection",
     ];
     let is_long = |text: &str| long.iter().any(|long| text.starts_with(long));
     let first = look.texts.iter().find(|(text, _)| is_long(text));
@@ -173,7 +187,8 @@ fn wrong(look: &Look) -> Vec<String> {
         let theirs: Place = serde_json::from_value(theirs.clone()).expect("four numbers");
         let (kind, rest) = id.split_once('-').expect("a longer name");
         let is_below = too_long(look).is_some_and(|end| theirs[1] + theirs[3] > end);
-        let is_long = kind == "notifications" || look.page.as_deref() == Some("hosts");
+        let is_long =
+            kind == "notifications" || matches!(look.page.as_deref(), Some("hosts" | "about"));
         if is_long && is_below {
             continue;
         }
@@ -197,7 +212,7 @@ fn wrong(look: &Look) -> Vec<String> {
     };
     let is_done = matches!(
         look.page.as_deref(),
-        Some("appearance" | "chat" | "notifications" | "hosts")
+        Some("appearance" | "sidebar" | "chat" | "notifications" | "hosts" | "about")
     );
     // Each piece of the code has its own there.
     let before_code = look
@@ -213,8 +228,11 @@ fn wrong(look: &Look) -> Vec<String> {
     };
     assert!(!texts.is_empty(), "{}", look.name);
     for (text, theirs) in texts {
-        let is_unnamed = look.page.as_deref() == Some("hosts") && UNNAMED.contains(&&**text);
-        if is_unnamed || text.starts_with("When the agent is running") {
+        let has_unnamed = matches!(look.page.as_deref(), Some("hosts" | "about"));
+        let is_unnamed = has_unnamed && UNNAMED.contains(&&**text);
+        // The page says it once more, and only one of both can be found.
+        let is_title = look.page.as_deref() == Some("about") && text == "This device";
+        if is_unnamed || is_title || text.starts_with("When the agent is running") {
             continue;
         }
         let mut ours = names_of(text).into_iter();
@@ -364,6 +382,22 @@ fn what_is_told_is_kept() {
     let wanted = wanted(&mut driver);
     assert!(!wanted.are_on);
     assert!(wanted.tells(Happening::AgentFinished));
+}
+
+#[test]
+fn the_usage_leaves_the_sidebar_and_comes_back() {
+    let (mut driver, app) = started(WIDE);
+    driver.click(&names::app_page(AppPage::Sidebar));
+    let is_shown = |driver: &mut Driver| {
+        driver.update(|_, cx| app.choices.read(cx).settings().sidebar_footer.shows_usage())
+    };
+    assert!(is_shown(&mut driver));
+    driver.click(&names::SHOW_USAGE);
+    assert!(!is_shown(&mut driver));
+    let again = Choices::load(Device::Desk, app.storage.clone());
+    assert!(!again.settings().sidebar_footer.shows_usage());
+    driver.click(&names::SHOW_USAGE);
+    assert!(is_shown(&mut driver));
 }
 
 #[test]

@@ -73,7 +73,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-settings/tests/original-settings*.jsonl` | How Paseo's app read, changed and kept 300 random sets of choices, recorded from its source |
 | `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen, sidebar and the way it shows markdown |
 | `clients/paseo-ui/assets/providers` | The icons of AI providers. See [Icons of AI providers](#icons-of-ai-providers) |
-| `clients/paseo-ui/assets`, except its `fonts`, `icons` and `providers` folders | Paseo's logo, copied from its app without changes to the shapes |
+| `clients/paseo-ui/assets/brands` | The marks of GitHub and Discord, parts of the code of Paseo's app that are SVG files here. The shapes are not changed. The marks belong to their owners and are used here only for links to Paseo's pages there |
+| `clients/paseo-ui/assets`, except its `brands`, `fonts`, `icons` and `providers` folders | Paseo's logo, copied from its app without changes to the shapes |
 | `clients/paseo-ui/tests/original-themes.json` | The colors and sizes that Paseo's app computes, recorded from its source |
 | `clients/paseo-ui/tests/original-layouts.jsonl` | How Paseo's app divides 300 windows, recorded from its source |
 | `clients/paseo-terminal/src` | Written in Rust after the terminals of Paseo's app and the part of its protocol package about their input, with their texts |

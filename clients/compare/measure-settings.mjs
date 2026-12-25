@@ -21,7 +21,7 @@ const WIDE = { width: 1200, height: 1500 };
 const PHONE = { width: 390, height: 1800 };
 const looks = [
   { name: "root-phone", size: PHONE, page: "" },
-  ...["general", "appearance", "chat", "notifications"].flatMap((page) => [
+  ...["general", "appearance", "sidebar", "chat", "notifications", "about"].flatMap((page) => [
     { name: page, size: WIDE, page: `/${page}` },
     { name: `${page}-phone`, size: PHONE, page: `/${page}` },
   ]),
@@ -77,7 +77,7 @@ async function measure({ name, size, page: route }) {
       await page.getByTestId("client-host-detail-page").waitFor();
     }
   }
-  const first = { general: "Language", appearance: "Theme", chat: "Sending", notifications: "Enable notifications" };
+  const first = { general: "Language", appearance: "Theme", sidebar: "Sidebar view", chat: "Sending", notifications: "Enable notifications", about: "App version" };
   if (route !== "/hosts") {
     const isAlonePage = size === PHONE && route !== "";
     const own = isAlonePage ? page.getByText(first[route.slice(1)]) : page.getByTestId("settings-section-general");

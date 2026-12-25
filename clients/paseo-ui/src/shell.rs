@@ -113,6 +113,7 @@ pub struct Shell {
     toasts: Entity<Toasts>,
     /// Below the header there is a row of tabs.
     has_tabs: bool,
+    has_usage: bool,
     /// None to ask the window.
     window_buttons: Option<WindowButtons>,
     scrollers_keep_fingers: bool,
@@ -189,6 +190,7 @@ impl Shell {
             sheet: None,
             toasts: Toasts::of(cx),
             has_tabs: false,
+            has_usage: true,
             window_buttons: None,
             scrollers_keep_fingers: MOBILE_APP,
             intent: Intent {
@@ -340,6 +342,14 @@ impl Shell {
     pub fn list_workspaces(&mut self, list: AnyView, cx: &mut Context<Self>) {
         self.workspaces = Some(list);
         cx.notify();
+    }
+
+    /// Whether the sidebar has a row for the usage. Without it a wide one has a button.
+    pub fn show_usage(&mut self, has_usage: bool, cx: &mut Context<Self>) {
+        if self.has_usage != has_usage {
+            self.has_usage = has_usage;
+            cx.notify();
+        }
     }
 
     /// What scrolls away with the list of workspaces: on a phone the logo, its buttons and the usage,
@@ -584,6 +594,7 @@ impl Shell {
         let content = sidebar::wide(
             layout,
             self.workspaces.clone(),
+            self.has_usage,
             Self::press_toggle(cx),
             Self::press_settings(cx.weak_entity()),
             cx.theme(),
@@ -728,7 +739,7 @@ impl Shell {
                 above,
                 || {
                     let close = Self::press_close(cx.weak_entity());
-                    sidebar::top_of_list(layout, !self.intent.touch, close, theme)
+                    sidebar::top_of_list(layout, self.has_usage, !self.intent.touch, close, theme)
                 },
                 Self::press_settings(cx.weak_entity()),
                 theme,
@@ -737,6 +748,7 @@ impl Shell {
             sidebar::wide(
                 layout,
                 self.workspaces.clone(),
+                self.has_usage,
                 Self::press_toggle(cx),
                 Self::press_settings(cx.weak_entity()),
                 theme,
@@ -880,16 +892,18 @@ struct TopOfList {
 
 impl Render for TopOfList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let intent = self
-            .shell
-            .upgrade()
-            .map(|shell| shell.read(cx).intent.clone());
-        let intent = intent.unwrap_or_default();
+        let shell = self.shell.upgrade();
+        let known = shell.map(|shell| {
+            let shell = shell.read(cx);
+            (shell.intent.clone(), shell.has_usage)
+        });
+        let (intent, has_usage) = known.unwrap_or_default();
         let layout = arrange(&viewport(window), &intent);
         div().w_full().flex_none().when(layout.compact, |top| {
             let close = Shell::press_close(self.shell.clone());
             top.child(sidebar::top_of_list(
                 &layout,
+                has_usage,
                 !intent.touch,
                 close,
                 cx.theme(),

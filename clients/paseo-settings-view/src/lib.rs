@@ -4,6 +4,7 @@
 //! [`Choices`] holds what a person chose and keeps it. [`SettingsScreen`] fills the window of a
 //! [`paseo_ui::shell::Shell`].
 
+mod about;
 mod appearance;
 mod chat;
 mod choices;
@@ -18,6 +19,7 @@ mod page;
 mod preview;
 mod screen;
 mod select;
+mod sidebar;
 mod theme_tile;
 mod typed;
 

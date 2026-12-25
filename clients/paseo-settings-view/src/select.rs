@@ -48,6 +48,7 @@ pub(crate) enum Question {
     Place(Source),
     PullRequests,
     ServiceUrls,
+    SidebarView,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +60,8 @@ pub(crate) enum Answer {
     Place(Source, bool),
     PullRequests(PullRequestPlace),
     ServiceUrls(ServiceUrls),
+    /// Paseo's own. Others come with plugins.
+    SidebarView,
 }
 
 const MOD: &str = if cfg!(any(target_os = "macos", target_os = "ios")) {
@@ -81,6 +84,7 @@ impl Question {
             Self::Place(Source::Subagents) => "subagents",
             Self::PullRequests => "pull-requests",
             Self::ServiceUrls => "service-urls",
+            Self::SidebarView => "sidebar-view",
         }
     }
 
@@ -97,6 +101,7 @@ impl Question {
             Self::Place(Source::Subagents) => "Clicking a subagent in an agent chat",
             Self::PullRequests => "Clicking a pull request in the Explorer sidebar",
             Self::ServiceUrls => "Clicking a script's service URL",
+            Self::SidebarView => "View",
         }
     }
 
@@ -105,9 +110,11 @@ impl Question {
             Self::SendBehavior => return Some(sending(settings)),
             Self::ChatDisplay => "How much of an agent's work the chat shows",
             Self::Syntax => "Colors for code, independent of the app theme",
-            Self::SendShortcut | Self::Place(_) | Self::PullRequests | Self::ServiceUrls => {
-                return None;
-            }
+            Self::SendShortcut
+            | Self::Place(_)
+            | Self::PullRequests
+            | Self::ServiceUrls
+            | Self::SidebarView => return None,
         };
         Some(hint.into())
     }
@@ -134,6 +141,7 @@ impl Question {
             }
             Self::PullRequests => all(PullRequestPlace::ALL, Answer::PullRequests),
             Self::ServiceUrls => all(ServiceUrls::ALL, Answer::ServiceUrls),
+            Self::SidebarView => vec![Answer::SidebarView],
         }
     }
 
@@ -149,6 +157,7 @@ impl Question {
             }
             Self::PullRequests => Answer::PullRequests(settings.pull_request_place),
             Self::ServiceUrls => Answer::ServiceUrls(settings.service_urls),
+            Self::SidebarView => Answer::SidebarView,
         }
     }
 }
@@ -188,6 +197,7 @@ impl Answer {
             Self::Place(_, true) => "side",
             Self::PullRequests(place) => place.as_str(),
             Self::ServiceUrls(urls) => urls.as_str(),
+            Self::SidebarView => "default",
         }
     }
 
@@ -208,6 +218,7 @@ impl Answer {
             Self::ServiceUrls(ServiceUrls::Ask) => "Ask",
             Self::ServiceUrls(ServiceUrls::InApp) => "In Paseo",
             Self::ServiceUrls(ServiceUrls::External) => "External browser",
+            Self::SidebarView => "Default view",
         };
         label.into()
     }
@@ -223,6 +234,7 @@ impl Answer {
             }
             Self::PullRequests(place) => settings.pull_request_place = place,
             Self::ServiceUrls(urls) => settings.service_urls = urls,
+            Self::SidebarView => {}
         }
     }
 }

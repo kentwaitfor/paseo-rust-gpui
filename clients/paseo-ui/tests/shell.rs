@@ -112,6 +112,35 @@ fn a_wide_window_has_the_sidebar_beside_the_main_area() {
 }
 
 #[test]
+fn without_its_row_the_usage_is_a_button_of_the_footer() {
+    let open = |size| {
+        Driver::open(size, Preference::Auto, |window, cx| {
+            let mut shell = Shell::new(window, cx);
+            shell.set_window_buttons(WindowButtons::Outside, cx);
+            shell.show_usage(false, cx);
+            shell.start(cx);
+            shell
+        })
+    };
+    let mut wide = open(DESKTOP);
+    assert_eq!(wide.find(&names::SIDEBAR_USAGE), None);
+    assert_places(
+        &mut wide,
+        &[
+            (names::SIDEBAR_FOOTER, [0., 759., 319., 41.]),
+            (names::SIDEBAR_ADD_PROJECT, [8., 766., 28., 28.]),
+            (names::SIDEBAR_USAGE_ICON, [36., 766., 28., 28.]),
+            (names::SIDEBAR_HOSTS, [64., 766., 28., 28.]),
+            (names::SIDEBAR_SETTINGS, [283., 766., 28., 28.]),
+        ],
+    );
+    let mut phone = open(PHONE);
+    phone.click(&names::MENU_BUTTON);
+    phone.wait(ARRIVED);
+    assert_eq!(phone.find(&names::SIDEBAR_USAGE), None);
+}
+
+#[test]
 fn a_button_and_a_key_close_and_open_the_sidebar() {
     let mut driver = started(DESKTOP);
     let button = |x| [(names::MENU_BUTTON, [x, 4.5, 26., 26.])];
