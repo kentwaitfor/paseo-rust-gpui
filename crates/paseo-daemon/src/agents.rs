@@ -2038,10 +2038,25 @@ mod tests {
         let agent = agents.finish(&id, None).await.unwrap().agent;
         assert_eq!(agent.status(), Status::Idle);
         assert_eq!(texts(&agents, &id).await, ["> work"]);
+        assert!(!agents.has_work(&id).await.unwrap());
+        let (sender, mut ends) = mpsc::unbounded_channel();
+        agents.updates.listen(move |update| {
+            if let Update::Stream(stream) = &**update
+                && let crate::updates::News::Ended { next_turn, .. } = &stream.news
+            {
+                sender.send(*next_turn).unwrap();
+            }
+            true
+        });
         agents.send(&id, "go", None, When::Instead).await.unwrap();
         agents.finish(&id, None).await.unwrap();
         let want = ["> work", "> go", "go", "> later", "later"];
         assert_eq!(texts(&agents, &id).await, want);
+        // Who follows the agent has to see that it is not done after the first one.
+        assert_eq!(
+            [ends.recv().await, ends.recv().await],
+            [Some(true), Some(false)]
+        );
     }
 
     #[tokio::test]

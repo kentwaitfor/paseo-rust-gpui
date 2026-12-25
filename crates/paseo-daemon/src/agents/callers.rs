@@ -29,12 +29,12 @@ impl Agents {
         agents.map(|agent| (agent.id, agent.labels)).collect()
     }
 
-    /// Whether the agent is in the middle of something, or messages wait for it.
+    /// Whether the agent is in the middle of something, or messages go to it soon.
     pub async fn has_work(&self, id: &str) -> Result<bool, AgentError> {
         let live = self.find(id).await?;
         let state = live.state.lock().await;
         let begins = matches!(state.agent.status(), Status::Running | Status::Initializing);
-        Ok(begins || state.has_work())
+        Ok(begins || state.goes_on())
     }
 
     /// Whether a message can join the agent's turn. A closed conversation takes none.
