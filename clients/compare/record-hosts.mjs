@@ -57,12 +57,12 @@ function offer() {
     ...(chance(0.3) && { minimumSecurityMode: pick(["protected", "protected", "none"]) }),
   };
   const text = Buffer.from(JSON.stringify(made)).toString(chance(0.8) ? "base64url" : "base64");
-  return `https://app.example/#offer=${chance(0.9) ? text : text.slice(0, -3)}`;
+  return `https://app/#offer=${chance(0.9) ? text : text.slice(0, -3)}`;
 }
 function relay() {
   const parts = [some(0.9, () => "key=a-key"), some(0.4, () => `ssl=${pick(["true", "no"])}`), some(0.3, () => `route=${pick([ROUTE, ROUTE, "rt-short"])}`), some(0.1, () => `route=${ROUTE}`), some(0.3, () => `security=${pick(["protected", "protected", "none"])}`), some(0.3, () => `password=${word()}`)];
   const uri = `${pick(["relay", "relay", "RELAY"])}://${some(0.1, () => "me@")}${pick(["relay", "relay", "[::1]", ""])}${some(0.9, () => `:${pick(["443", "443", "8080", "0"])}`)}/${pick(["srv_one", "srv_one", "srv_two", "srv%20two", "a%2Fb", "%zz", ""])}?${parts.filter(Boolean).join("&")}`;
-  return chance(0.6) ? uri : `https://app.example/#connect=${encodeURIComponent(uri)}`;
+  return chance(0.6) ? uri : `https://app/#connect=${encodeURIComponent(uri)}`;
 }
 const text = () => {
   const made = pick([address, address, address, address, relay, relay, offer, offer, host, port])();
@@ -109,7 +109,7 @@ function target(input) {
   }
 }
 
-for (let count = Number(values.stories); count > 0; count--) {
+for (let count = Number(values.stories); count > 0; ) {
   let input = original.openDirectConnection();
   const steps = [];
   for (let left = 2 + Math.floor(random() * 6); left > 0; left--) {
@@ -117,5 +117,9 @@ for (let count = Number(values.stories); count > 0; count--) {
     input = next;
     steps.push({ ...act, then: input, form: original.canSwitchToForm(input), target: target(input) });
   }
-  console.log(JSON.stringify(steps));
+  const story = JSON.stringify(steps);
+  // Chance can put together what looks like somebody's email address, which `private-details` refuses.
+  if (/@[\w-]+\./.test(story)) continue;
+  console.log(story);
+  count--;
 }
