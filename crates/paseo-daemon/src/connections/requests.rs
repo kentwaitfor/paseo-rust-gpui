@@ -137,6 +137,8 @@ pub async fn subscribe(request: Request, text: &str, outbox: &Outbox) -> Option<
         Request::FetchWorkspacesRequest(request) => List::Workspaces(request),
         Request::ProjectListRequest(request) => List::Projects(request),
         Request::AgentQueueSyncRequest(request) => List::Queue(request),
+        Request::WorkspaceArchiveSyncRequest(request) => List::ArchivedWorkspaces(request),
+        Request::AgentArchiveSyncRequest(request) => List::ArchivedAgents(request),
         Request::AgentTimelineSetSubscriptionRequest(request) => List::Timelines(request),
         Request::SessionEventsSetSubscriptionRequest(request) => {
             let id = uuid::Uuid::new_v4().to_string();
