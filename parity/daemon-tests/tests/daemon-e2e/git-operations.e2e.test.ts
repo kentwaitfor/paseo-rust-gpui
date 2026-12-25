@@ -1,14 +1,63 @@
 // From Paseo 0.22.4, packages/server/src/server/daemon-e2e/git-operations.e2e.test.ts. Only the setup was changed: the
-// daemon is a program here. The tests that make a worktree for a new agent are still missing.
+// daemon is a program here, so a test cannot look at its list of terminals or change its shell.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync, realpathSync, mkdirSync } from "fs";
+import { mkdtempSync, writeFileSync, existsSync, rmSync, readFileSync, realpathSync, mkdirSync } from "fs";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { tmpdir } from "os";
 import path from "path";
 import { createDaemonTestContext, type DaemonTestContext } from "../../support/daemon-test-context.ts";
 
 function tmpCwd(): string {
   return mkdtempSync(path.join(tmpdir(), "daemon-e2e-"));
+}
+
+async function waitForPathExists(options: {
+  targetPath: string;
+  timeoutMs: number;
+  label: string;
+}): Promise<void> {
+  await waitForCondition({
+    timeoutMs: options.timeoutMs,
+    label: `${options.label}: ${options.targetPath}`,
+    predicate: () => existsSync(options.targetPath),
+  });
+}
+
+async function waitForCondition(options: {
+  timeoutMs: number;
+  label: string;
+  predicate: () => boolean | Promise<boolean>;
+}): Promise<void> {
+  const start = Date.now();
+  while (Date.now() - start < options.timeoutMs) {
+    if (await options.predicate()) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`Timed out after ${options.timeoutMs}ms waiting for ${options.label}`);
+}
+
+/** The daemon has the shell from its start, so this needs another one. */
+async function withShell<T>(shell: string, run: () => Promise<T>): Promise<T> {
+  await ctx.cleanup();
+  ctx = await createDaemonTestContext({ env: { SHELL: shell } });
+  return await run();
+}
+
+async function withTimeout<T>(options: { promise: Promise<T>; timeoutMs: number; label: string }): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(options.label)), options.timeoutMs);
+  });
+  return await Promise.race([options.promise, late]).finally(() => clearTimeout(timer));
+}
+
+/** The name of the folder for the worktrees of the repository at `cwd`. */
+function deriveWorktreeProjectHash(cwd: string): string {
+  const digest = createHash("sha256").update(realpathSync(cwd)).digest();
+  return digest.readBigUInt64BE(0).toString(36).padStart(13, "0").slice(0, 8);
 }
 
 // Use gpt-5.4-mini with low thinking preset for faster test execution
@@ -285,3 +334,386 @@ test("returns isGit false for non-git directory", async () => {
   await ctx.client.deleteAgent(agent.id);
   rmSync(cwd, { recursive: true, force: true });
 }, 60000); // 1 minute timeout
+
+test("runs paseo.json setup asynchronously and reports workspace status", async () => {
+  const repoRoot = tmpCwd();
+
+  const { execSync } = await import("child_process");
+  execSync("git init -b main", { cwd: repoRoot, stdio: "pipe" });
+  execSync("git config user.email 'test@example.com'", {
+    cwd: repoRoot,
+    stdio: "pipe",
+  });
+  execSync("git config user.name 'Test'", { cwd: repoRoot, stdio: "pipe" });
+
+  writeFileSync(path.join(repoRoot, "file.txt"), "hello\n");
+  execSync("git add .", { cwd: repoRoot, stdio: "pipe" });
+  execSync("git -c commit.gpgsign=false commit -m 'initial'", {
+    cwd: repoRoot,
+    stdio: "pipe",
+  });
+  execSync("git branch -M main", { cwd: repoRoot, stdio: "pipe" });
+
+  const setupCommand =
+    'while [ ! -f "$PASEO_WORKTREE_PATH/allow-setup" ]; do sleep 0.05; done; echo "done" > "$PASEO_WORKTREE_PATH/setup-done.txt"';
+  writeFileSync(
+    path.join(repoRoot, "paseo.json"),
+    JSON.stringify({ worktree: { setup: [setupCommand] } }),
+  );
+  execSync("git add paseo.json", { cwd: repoRoot, stdio: "pipe" });
+  execSync("git -c commit.gpgsign=false commit -m 'add paseo.json'", {
+    cwd: repoRoot,
+    stdio: "pipe",
+  });
+
+  const agent = await withTimeout({
+    promise: ctx.client.createAgent({
+      provider: "codex",
+      model: CODEX_TEST_MODEL,
+      thinkingOptionId: CODEX_TEST_THINKING_OPTION_ID,
+      cwd: repoRoot,
+      title: "Async Worktree Setup Test",
+      worktree: { mode: "branch-off", newBranch: "async-setup-test", base: "main" },
+    }),
+    timeoutMs: 2500,
+    label: "createAgent should not block on setup",
+  });
+
+  expect(agent.cwd).toContain(path.join(".paseo", "worktrees"));
+  expect(existsSync(path.join(agent.cwd, "setup-done.txt"))).toBe(false);
+
+  writeFileSync(path.join(agent.cwd, "allow-setup"), "ok\n");
+
+  const completed = await waitForWorkspaceSetup(agent.workspaceId!, "completed");
+  expect(completed.detail.log).toBe("");
+  expect(completed.detail.commands).toEqual([
+    expect.objectContaining({ status: "completed", exitCode: 0 }),
+  ]);
+  expect(existsSync(path.join(agent.cwd, "setup-done.txt"))).toBe(true);
+
+  await ctx.client.deleteAgent(agent.id);
+  rmSync(repoRoot, { recursive: true, force: true });
+}, 60000);
+
+test("bootstraps configured worktree terminals after setup succeeds", async () => {
+  await withShell("/bin/sh", async () => {
+    const repoRoot = tmpCwd();
+
+    const { execSync } = await import("child_process");
+    execSync("git init -b main", { cwd: repoRoot, stdio: "pipe" });
+    execSync("git config user.email 'test@example.com'", {
+      cwd: repoRoot,
+      stdio: "pipe",
+    });
+    execSync("git config user.name 'Test'", { cwd: repoRoot, stdio: "pipe" });
+
+    writeFileSync(path.join(repoRoot, "file.txt"), "hello\n");
+    execSync("git add .", { cwd: repoRoot, stdio: "pipe" });
+    execSync("git -c commit.gpgsign=false commit -m 'initial'", {
+      cwd: repoRoot,
+      stdio: "pipe",
+    });
+    execSync("git branch -M main", { cwd: repoRoot, stdio: "pipe" });
+
+    const setupCommand =
+      'while [ ! -f "$PASEO_WORKTREE_PATH/allow-setup" ]; do sleep 0.05; done; echo "done" > "$PASEO_WORKTREE_PATH/setup-done.txt"; echo "$PASEO_WORKTREE_PORT" > "$PASEO_WORKTREE_PATH/setup-port.txt"';
+    writeFileSync(
+      path.join(repoRoot, "paseo.json"),
+      JSON.stringify({
+        worktree: {
+          setup: [setupCommand],
+          terminals: [
+            {
+              name: "Dev Server",
+              command: "tail -f /dev/null",
+            },
+            {
+              command: "tail -f /dev/null",
+            },
+          ],
+        },
+      }),
+    );
+    execSync("git add paseo.json", { cwd: repoRoot, stdio: "pipe" });
+    execSync("git -c commit.gpgsign=false commit -m 'add setup and terminals'", {
+      cwd: repoRoot,
+      stdio: "pipe",
+    });
+
+    const agent = await withTimeout({
+      promise: ctx.client.createAgent({
+        provider: "codex",
+        model: CODEX_TEST_MODEL,
+        thinkingOptionId: CODEX_TEST_THINKING_OPTION_ID,
+        cwd: repoRoot,
+        title: "Async Worktree Setup + Terminals Test",
+        worktree: { mode: "branch-off", newBranch: "async-setup-terminals-test", base: "main" },
+      }),
+      timeoutMs: 2500,
+      label: "createAgent should not block on setup",
+    });
+
+    expect(agent.cwd).toContain(path.join(".paseo", "worktrees"));
+    expect(existsSync(path.join(agent.cwd, "setup-done.txt"))).toBe(false);
+    expect(existsSync(path.join(agent.cwd, "dev-terminal.txt"))).toBe(false);
+    expect(existsSync(path.join(agent.cwd, "lint-terminal.txt"))).toBe(false);
+
+    writeFileSync(path.join(agent.cwd, "allow-setup"), "ok\n");
+
+    await waitForWorkspaceSetup(agent.workspaceId!, "completed");
+    await expect
+      .poll(async () => (await ctx.client.listTerminals(agent.cwd)).terminals.length, {
+        timeout: 30000,
+      })
+      .toBe(2);
+    const list = await ctx.client.listTerminals(agent.cwd);
+    expect(list.terminals.some((terminal) => terminal.name === "Dev Server")).toBe(true);
+    expect(list.terminals.length).toBeGreaterThanOrEqual(2);
+    await waitForPathExists({
+      targetPath: path.join(agent.cwd, "setup-port.txt"),
+      timeoutMs: 30000,
+      label: "setup runtime port marker",
+    });
+
+    const setupPort = readFileSync(path.join(agent.cwd, "setup-port.txt"), "utf8").trim();
+    expect(setupPort.length).toBeGreaterThan(0);
+
+    const openedWorktree = await ctx.client.openProject(agent.cwd);
+    if (!openedWorktree.workspace) {
+      throw new Error(openedWorktree.error ?? `Failed to open worktree workspace for ${agent.cwd}`);
+    }
+    const createdTerminal = await ctx.client.createTerminal(
+      agent.cwd,
+      "Manual Port Check",
+      undefined,
+      {
+        workspaceId: openedWorktree.workspace.id,
+      },
+    );
+    expect(createdTerminal.error).toBeNull();
+    expect(createdTerminal.terminal).toBeTruthy();
+    const manualTerminalId = createdTerminal.terminal?.id;
+    expect(manualTerminalId).toBeTruthy();
+    if (!manualTerminalId) {
+      throw new Error("Expected manual terminal id");
+    }
+    ctx.client.sendTerminalInput(manualTerminalId, {
+      type: "input",
+      data: 'echo "$PASEO_WORKTREE_PORT" > "$PASEO_WORKTREE_PATH/manual-terminal-port.txt"\r',
+    });
+    await waitForPathExists({
+      targetPath: path.join(agent.cwd, "manual-terminal-port.txt"),
+      timeoutMs: 30000,
+      label: "manual terminal runtime port marker",
+    });
+    const manualTerminalPort = readFileSync(
+      path.join(agent.cwd, "manual-terminal-port.txt"),
+      "utf8",
+    ).trim();
+    expect(manualTerminalPort).toBe(setupPort);
+
+    await ctx.client.deleteAgent(agent.id);
+    rmSync(repoRoot, { recursive: true, force: true });
+  });
+}, 60000);
+
+test("reports workspace setup failures without deleting the created worktree", async () => {
+  const repoRoot = tmpCwd();
+
+  const { execSync } = await import("child_process");
+  execSync("git init -b main", { cwd: repoRoot, stdio: "pipe" });
+  execSync("git config user.email 'test@example.com'", {
+    cwd: repoRoot,
+    stdio: "pipe",
+  });
+  execSync("git config user.name 'Test'", { cwd: repoRoot, stdio: "pipe" });
+
+  writeFileSync(path.join(repoRoot, "file.txt"), "hello\n");
+  execSync("git add .", { cwd: repoRoot, stdio: "pipe" });
+  execSync("git -c commit.gpgsign=false commit -m 'initial'", {
+    cwd: repoRoot,
+    stdio: "pipe",
+  });
+  execSync("git branch -M main", { cwd: repoRoot, stdio: "pipe" });
+
+  const setupCommand =
+    'echo "started" > "$PASEO_WORKTREE_PATH/setup-start.txt"; sleep 0.1; echo "boom" 1>&2; exit 7';
+  writeFileSync(
+    path.join(repoRoot, "paseo.json"),
+    JSON.stringify({
+      worktree: {
+        setup: [setupCommand],
+        terminals: [
+          {
+            name: "Should Not Start",
+            command: 'echo "should-not-run" > should-not-run.txt; tail -f /dev/null',
+          },
+        ],
+      },
+    }),
+  );
+  execSync("git add paseo.json", { cwd: repoRoot, stdio: "pipe" });
+  execSync("git -c commit.gpgsign=false commit -m 'add failing setup'", {
+    cwd: repoRoot,
+    stdio: "pipe",
+  });
+
+  const agent = await withTimeout({
+    promise: ctx.client.createAgent({
+      provider: "codex",
+      model: CODEX_TEST_MODEL,
+      thinkingOptionId: CODEX_TEST_THINKING_OPTION_ID,
+      cwd: repoRoot,
+      title: "Async Worktree Setup Failure Test",
+      worktree: { mode: "branch-off", newBranch: "async-setup-failure-test", base: "main" },
+    }),
+    timeoutMs: 2500,
+    label: "createAgent should not block on failing setup",
+  });
+
+  expect(agent.cwd).toContain(path.join(".paseo", "worktrees"));
+  expect(existsSync(agent.cwd)).toBe(true);
+
+  const failed = await waitForWorkspaceSetup(agent.workspaceId!, "failed");
+  expect(existsSync(path.join(agent.cwd, "setup-start.txt"))).toBe(true);
+  expect(existsSync(path.join(agent.cwd, "should-not-run.txt"))).toBe(false);
+
+  expect(failed.detail.type).toBe("worktree_setup");
+  if (failed.detail.type === "worktree_setup") {
+    expect(Array.isArray(failed.detail.commands)).toBe(true);
+    expect(failed.detail.commands[0]?.exitCode).toBe(7);
+    expect(failed.detail.log).toBe("");
+    expect(failed.detail.commands[0]?.log).toContain("boom");
+  }
+
+  await ctx.client.deleteAgent(agent.id);
+  rmSync(repoRoot, { recursive: true, force: true });
+}, 60000);
+
+test("creates agent in ~/.paseo/worktrees/{hash} when worktree is requested", async () => {
+  const cwd = tmpCwd();
+  const projectHash = deriveWorktreeProjectHash(cwd);
+
+  const { execSync } = await import("child_process");
+  execSync("git init -b main", { cwd, stdio: "pipe" });
+  execSync("git config user.email 'test@example.com'", { cwd, stdio: "pipe" });
+  execSync("git config user.name 'Test'", { cwd, stdio: "pipe" });
+
+  const testFile = path.join(cwd, "test.txt");
+  writeFileSync(testFile, "content\n");
+  execSync("git add test.txt", { cwd, stdio: "pipe" });
+  execSync("git -c commit.gpgsign=false commit -m 'Initial commit'", {
+    cwd,
+    stdio: "pipe",
+  });
+
+  const agent = await ctx.client.createAgent({
+    provider: "codex",
+    model: CODEX_TEST_MODEL,
+    thinkingOptionId: CODEX_TEST_THINKING_OPTION_ID,
+    cwd,
+    title: "Worktree Agent Test",
+    worktree: { mode: "branch-off", newBranch: "worktree-test", base: "main" },
+  });
+
+  expect(agent.id).toBeTruthy();
+  expect(agent.status).toBe("idle");
+  expect(realpathSync(agent.cwd)).toBe(
+    realpathSync(path.join(ctx.daemon.paseoHome, "worktrees", projectHash, "worktree-test")),
+  );
+  expect(existsSync(agent.cwd)).toBe(true);
+
+  await ctx.client.deleteAgent(agent.id);
+  rmSync(cwd, { recursive: true, force: true });
+}, 60000);
+
+test("archiving a worktree shuts down terminals and removes its final workspace backing", async () => {
+  const repoRoot = tmpCwd();
+
+  const { execSync } = await import("child_process");
+  execSync("git init -b main", { cwd: repoRoot, stdio: "pipe" });
+  execSync("git config user.email 'test@example.com'", {
+    cwd: repoRoot,
+    stdio: "pipe",
+  });
+  execSync("git config user.name 'Test'", { cwd: repoRoot, stdio: "pipe" });
+
+  writeFileSync(path.join(repoRoot, "file.txt"), "hello\n");
+  // Otherwise the folder stays if the terminal is fast, also with the published daemon.
+  writeFileSync(path.join(repoRoot, ".gitignore"), "dev-terminal.txt\n");
+  execSync("git add .", { cwd: repoRoot, stdio: "pipe" });
+  execSync("git -c commit.gpgsign=false commit -m 'initial'", {
+    cwd: repoRoot,
+    stdio: "pipe",
+  });
+  execSync("git branch -M main", { cwd: repoRoot, stdio: "pipe" });
+
+  const teardownMarkerPath = path.join(repoRoot, "teardown-marker.txt");
+  writeFileSync(
+    path.join(repoRoot, "paseo.json"),
+    JSON.stringify({
+      worktree: {
+        terminals: [
+          {
+            name: "Dev Server",
+            command: 'echo "dev-server" > dev-terminal.txt; tail -f /dev/null',
+          },
+        ],
+        teardown: [`echo "$PASEO_WORKTREE_PATH" > "${teardownMarkerPath}"`],
+      },
+    }),
+  );
+  execSync("git add paseo.json", { cwd: repoRoot, stdio: "pipe" });
+  execSync("git -c commit.gpgsign=false commit -m 'add worktree terminal + teardown'", {
+    cwd: repoRoot,
+    stdio: "pipe",
+  });
+
+  const agent = await withTimeout({
+    promise: ctx.client.createAgent({
+      provider: "codex",
+      model: CODEX_TEST_MODEL,
+      thinkingOptionId: CODEX_TEST_THINKING_OPTION_ID,
+      cwd: repoRoot,
+      title: "Worktree Archive Cleanup Test",
+      worktree: { mode: "branch-off", newBranch: "archive-cleanup-test", base: "main" },
+    }),
+    timeoutMs: 2500,
+    label: "createAgent should not block on setup",
+  });
+
+  await waitForCondition({
+    timeoutMs: 30000,
+    label: `worktree terminal bootstrap for ${agent.cwd}`,
+    predicate: async () => {
+      const terminals = await ctx.client.listTerminals(agent.cwd);
+      return terminals.terminals.some((terminal) => terminal.name === "Dev Server");
+    },
+  });
+
+  const archive = await ctx.client.archivePaseoWorktree({
+    worktreePath: agent.cwd,
+  });
+  expect(archive.error).toBeNull();
+  expect(archive.success).toBe(true);
+  expect(archive.removedAgents).toContain(agent.id);
+
+  // The final workspace reference owns teardown and backing-worktree removal.
+  expect(existsSync(agent.cwd)).toBe(false);
+  expect(readFileSync(teardownMarkerPath, "utf8").trim()).toBe(agent.cwd);
+
+  expect((await ctx.client.listTerminals(agent.cwd)).terminals).toEqual([]);
+
+  rmSync(repoRoot, { recursive: true, force: true });
+}, 60000);
+
+async function waitForWorkspaceSetup(workspaceId: string, status: "completed" | "failed") {
+  await expect
+    .poll(async () => (await ctx.client.fetchWorkspaceSetupStatus(workspaceId)).snapshot?.status, {
+      timeout: 20000,
+    })
+    .toBe(status);
+  const snapshot = (await ctx.client.fetchWorkspaceSetupStatus(workspaceId)).snapshot;
+  if (!snapshot) throw new Error("Expected workspace setup snapshot");
+  return snapshot;
+}

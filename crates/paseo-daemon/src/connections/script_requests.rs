@@ -22,6 +22,8 @@ use crate::workspaces::Entry;
 pub enum Refusal {
     #[error("Workspace not found: {0}")]
     NoWorkspace(String),
+    #[error("{0}")]
+    Blocked(String),
     #[error("Script '{0}' did not produce a status record")]
     NotShown(String),
     #[error("Tunnel providers are not available on this daemon")]
@@ -88,6 +90,9 @@ async fn launch(
     name: &str,
 ) -> Result<(Workspace, String), Refusal> {
     let Entry { workspace, git, .. } = find(daemon, workspace).await?;
+    if let Some(source) = workspace.untrusted_source() {
+        return Err(Refusal::Blocked(source.warning()));
+    }
     let home = Home {
         workspace: workspace.workspace_id.clone(),
         folder: workspace.cwd.clone(),
