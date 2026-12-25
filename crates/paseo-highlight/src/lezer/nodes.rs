@@ -61,6 +61,19 @@ impl Nodes {
         })
     }
 
+    /// The part behind this one, in the same part.
+    pub fn next(&self, index: Index) -> Option<Index> {
+        self.tree.parts[index].next
+    }
+
+    /// Whether what is behind a place is in another language than the code around it.
+    pub fn is_embedded(&self, at: usize) -> bool {
+        let inner = self.innermost(at, Side::After);
+        std::iter::once(inner)
+            .chain(self.parents(inner))
+            .any(|part| self.is_layer(part) || self.tree.mounted.contains(&part))
+    }
+
     /// The first part in this one that ends after the place.
     pub fn child_after(&self, index: Index, at: usize) -> Option<Index> {
         self.children(index)

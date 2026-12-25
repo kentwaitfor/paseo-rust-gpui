@@ -58,6 +58,10 @@ pub(super) enum Command {
     MoveLines(Direction),
     CopyLines(Direction),
     DeleteLines,
+    /// Makes comments of the selected lines, or code of them.
+    CommentLines,
+    /// Does so with just what is selected.
+    CommentBlock,
     SelectLine,
     SelectAll,
     /// Selects nothing any more.
@@ -186,6 +190,8 @@ fn anywhere(key: &str, held: Held, shift: bool) -> Option<Command> {
         (Held::Main, "[", false) => Command::Indent(Back),
         (Held::Main, "]", false) => Command::Indent(Ahead),
         (Held::Main, "k", true) => Command::DeleteLines,
+        (Held::Main, "/", false) => Command::CommentLines,
+        (Held::Alt, "a", true) => Command::CommentBlock,
         (Held::Main, "a", false) => Command::SelectAll,
         (Held::Main, "s", false) => Command::Save,
         (Held::Nothing, "f3", false) | (Held::Main, "g", false) => Command::Find(Ahead),
@@ -269,6 +275,13 @@ mod tests {
             ("ctrl-a", go(Goal::LineEdge(Back)), Some(Command::SelectAll)),
             ("ctrl-k", Some(Command::Delete(Erased::RestOfLine)), None),
             ("ctrl-shift-k", None, Some(Command::DeleteLines)),
+            ("cmd-/", Some(Command::CommentLines), None),
+            ("ctrl-/", None, Some(Command::CommentLines)),
+            (
+                "alt-shift-a",
+                Some(Command::CommentBlock),
+                Some(Command::CommentBlock),
+            ),
             ("cmd-shift-z", Some(Command::Redo), None),
             ("cmd-s", Some(Command::Save), None),
             ("ctrl-s", None, Some(Command::Save)),

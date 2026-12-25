@@ -1,7 +1,9 @@
-//! What an editor asks about code: which brackets belong together, and how far a line is indented. It answers as the
+//! What an editor asks about code: which brackets belong together, how far a line is indented, and how a
+//! comment is written. It answers as the
 //! languages of Paseo do in CodeMirror.
 
 mod brackets;
+mod comments;
 mod indenting;
 mod parts;
 
@@ -14,6 +16,7 @@ use crate::parsed::Parsed;
 use crate::stream::Tokens;
 
 pub use brackets::Brackets;
+pub use comments::Comments;
 pub use indenting::{Break, Indent};
 pub use parts::{Element, Part};
 

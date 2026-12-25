@@ -493,6 +493,34 @@ fn new_lines_are_indented_by_the_language() {
 }
 
 #[test]
+fn lines_are_commented_out_and_back() {
+    let code = "const a = (\n  <p>\n    one\n  </p>\n);\n";
+    let mut person = Person::opens("a.tsx", code);
+    person.click(&names::EDITOR);
+    person.presses("ctrl-home ctrl-/");
+    let first = "// const a = (\n  <p>\n    one\n  </p>\n);\n";
+    assert_eq!(person.text(), first);
+    person.presses("ctrl-home ctrl-/");
+    assert_eq!(person.text(), code);
+    // It would be a text there.
+    person.presses("ctrl-home down down ctrl-/");
+    let inside = "const a = (\n  <p>\n    {/* one */}\n  </p>\n);\n";
+    assert_eq!(person.text(), inside);
+    person.presses("ctrl-z");
+    assert_eq!(person.text(), code);
+    person.presses("ctrl-home shift-end alt-shift-a");
+    let block = "/* const a = ( */\n  <p>\n    one\n  </p>\n);\n";
+    assert_eq!(person.text(), block);
+    person.presses("ctrl-home shift-end alt-shift-a");
+    assert_eq!(person.text(), code);
+
+    let mut person = Person::opens("a.json", "{}\n");
+    person.click(&names::EDITOR);
+    person.presses("ctrl-home ctrl-/ alt-shift-a");
+    assert_eq!(person.text(), "{}\n", "it has no comments");
+}
+
+#[test]
 fn a_closing_bracket_moves_its_line_back() {
     let mut person = Person::opens("a.nix", "{\n  a = {\n    ");
     person.click(&names::EDITOR);

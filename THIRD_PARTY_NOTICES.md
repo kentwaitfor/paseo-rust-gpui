@@ -481,7 +481,7 @@ Copyright (C) 2018-2021 by Marijn Haverbeke and others
 
 `crates/paseo-highlight/src/stream` and `crates/paseo-highlight/src/syntax` were written in Rust after
 `@codemirror/language` 6.12.4, and the languages that use `stream` in `crates/paseo-highlight/src/languages` after
-`@codemirror/legacy-modes` 6.5.3. `buffer.rs`, `commands.rs`,
+`@codemirror/legacy-modes` 6.5.3. `buffer.rs`, `commands.rs`, `comments.rs`,
 `going.rs` and `search.rs` in `clients/paseo-content/src/source` were written after `@codemirror/commands` 6.10.4, `@codemirror/state`
 6.7.1 and `@codemirror/search` 6.7.1, and `clients/paseo-ui/src/content/source` after `@codemirror/view` 6.43.6. All are
 available under the MIT License, with the same text as above.

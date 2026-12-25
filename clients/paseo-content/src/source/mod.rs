@@ -4,6 +4,7 @@
 
 pub mod buffer;
 pub mod commands;
+pub mod comments;
 mod document;
 pub mod going;
 pub mod search;

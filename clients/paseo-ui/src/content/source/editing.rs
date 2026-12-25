@@ -6,6 +6,7 @@ use gpui::{App, ClipboardItem, Context, KeyDownEvent, Keystroke, Pixels, Window,
 use paseo_content::source::Spot;
 use paseo_content::source::buffer::{Edit, Selection};
 use paseo_content::source::commands::{self, Direction};
+use paseo_content::source::comments;
 use paseo_highlight::Break;
 use paseo_vim::{KeyPress, Update};
 
@@ -170,6 +171,14 @@ impl Source {
             Command::DeleteLines => {
                 let below = self.beside_row(Ahead, cx).0.place;
                 commands::delete_lines(&text, selection, below)
+            }
+            Command::CommentLines => {
+                let at = self.comments(selection, cx);
+                comments::toggle_lines(&text, selection, at)
+            }
+            Command::CommentBlock => {
+                let at = self.comments(selection, cx);
+                comments::toggle_block(&text, selection, at)
             }
             Command::SelectLine => {
                 return self.select(commands::select_line(&text, selection), false, cx);
