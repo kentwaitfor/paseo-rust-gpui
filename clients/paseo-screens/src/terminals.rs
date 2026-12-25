@@ -31,11 +31,10 @@ pub fn init(cx: &mut App) {
         (false, true) => "cmd-w",
         (false, false) => "ctrl-w",
     };
-    cx.bind_keys([
-        KeyBinding::new(close, CloseTab, None),
-        // The program in a terminal needs it.
-        KeyBinding::new("ctrl-w", NoAction, Some("Terminal")),
-    ]);
+    cx.bind_keys([KeyBinding::new(close, CloseTab, None)]);
+    // The program in a terminal needs these.
+    let for_program = |keys| KeyBinding::new(keys, NoAction, Some("Terminal"));
+    cx.bind_keys(["ctrl-b", "ctrl-w", "tab", "shift-tab"].map(for_program));
 }
 
 /// A terminal that the user wants in a workspace.
