@@ -4019,6 +4019,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-command-center"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-text-match",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-composer"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4224,6 +4233,7 @@ dependencies = [
  "paseo-content",
  "paseo-highlight",
  "paseo-search",
+ "paseo-shortcuts",
  "paseo-ui",
  "serde",
  "serde_json",
