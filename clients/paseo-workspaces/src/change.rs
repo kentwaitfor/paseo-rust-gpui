@@ -13,6 +13,8 @@ pub struct ChangeRequest {
     pub number: u64,
     pub state: ChangeState,
     pub checks: Option<Checks>,
+    /// What GitLab calls it.
+    pub is_merge_request: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,17 +40,28 @@ impl ChangeRequest {
             "open" => ChangeState::Open,
             _ => ChangeState::Closed,
         };
+        let (kind, number) = place_in(&said.url)?;
         Some(Self {
             url: said.url.clone(),
-            number: number_in(&said.url)?,
+            number,
+            is_merge_request: kind == "merge_requests",
             state,
             checks: Checks::read(said),
         })
     }
+
+    /// With the sign that people write before the number.
+    pub fn label(&self) -> String {
+        if self.is_merge_request {
+            format!("Merge request !{}", self.number)
+        } else {
+            format!("Pull request #{}", self.number)
+        }
+    }
 }
 
-/// The original only trusts the address.
-fn number_in(url: &str) -> Option<u64> {
+/// The word before the number, and the number. The original only trusts the address.
+fn place_in(url: &str) -> Option<(&str, u64)> {
     let (_, place) = url.split_once("://")?;
     let path = place.split(['?', '#']).next()?;
     let mut parts = path.split('/').skip(1).peekable();
@@ -57,7 +70,7 @@ fn number_in(url: &str) -> Option<u64> {
             .peek()
             .filter(|next| !next.is_empty() && next.bytes().all(|digit| digit.is_ascii_digit()));
         if let ("pull" | "pulls" | "merge_requests", Some(number)) = (part, number) {
-            return number.parse().ok();
+            return Some((part, number.parse().ok()?));
         }
     }
     None
