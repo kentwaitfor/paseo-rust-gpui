@@ -20,6 +20,8 @@ pub const MODEL_ROWS: Name = Name::new("model-picker-model-list");
 pub const NO_MODELS_FOUND: Name = Name::new("model-search-empty");
 
 // Not in Paseo, where they have no names.
+/// The list of issues and pull requests.
+pub const REFERENCES: Name = Name::new("composer-reference-list");
 pub const MODEL_BOX: Name = Name::new("model-picker-box");
 pub const MODELS_LOADING: Name = Name::new("model-picker-spinner");
 pub const MODELS_RETRY: Name = Name::new("model-picker-retry");
