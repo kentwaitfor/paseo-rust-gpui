@@ -17,6 +17,8 @@ paseo-hosts-view = { path = "../paseo-hosts-view" }
 paseo-network = { path = "../paseo-network" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
 paseo-screens = { path = "../paseo-screens" }
+paseo-settings = { path = "../paseo-settings" }
+paseo-settings-view = { path = "../paseo-settings-view" }
 paseo-terminal = { path = "../paseo-terminal" }
 paseo-ui = { path = "../paseo-ui" }
 uuid = { version = "1", features = ["v4"] }

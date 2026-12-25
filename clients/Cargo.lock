@@ -3944,6 +3944,8 @@ dependencies = [
  "paseo-network",
  "paseo-protocol",
  "paseo-screens",
+ "paseo-settings",
+ "paseo-settings-view",
  "paseo-terminal",
  "paseo-ui",
  "tokio",
@@ -4013,6 +4015,15 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "url",
+]
+
+[[package]]
+name = "paseo-command-center"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-text-match",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4152,6 +4163,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-settings-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "paseo-settings",
+ "paseo-ui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-shortcuts"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4165,6 +4187,7 @@ dependencies = [
  "paseo-protocol",
  "paseo-screen",
  "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -4179,6 +4202,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-text-match"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-ui"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4189,6 +4220,7 @@ dependencies = [
  "paseo-content",
  "paseo-highlight",
  "paseo-search",
+ "paseo-shortcuts",
  "paseo-ui",
  "serde",
  "serde_json",
