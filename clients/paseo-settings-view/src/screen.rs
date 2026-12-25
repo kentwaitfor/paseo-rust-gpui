@@ -105,7 +105,7 @@ impl SettingsScreen {
             sidebar,
             chat,
             notifications,
-            about: cx.new(|_| About::new()),
+            about: cx.new(|_| About::new(shell.downgrade())),
             hosts,
             projects,
             host: None,

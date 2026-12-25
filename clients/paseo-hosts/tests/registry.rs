@@ -50,3 +50,34 @@ fn what_is_no_list_is_refused() {
         assert!(Registry::read(text, NOW).is_err(), "{text}");
     }
 }
+
+#[test]
+fn it_tells_all_that_nobody_else_should_read() {
+    let kept = r#"[
+        {
+            "serverId": "one",
+            "password": "made up",
+            "connections": [
+                { "type": "directTcp", "endpoint": "box:1", "useTls": true },
+                { "id": "way", "type": "relay", "relayEndpoint": "relay:2", "daemonPublicKeyB64": "a-key" }
+            ]
+        },
+        { "serverId": "two", "later": 1, "password": "other", "connections": [{ "type": "directSocket", "path": "/box" }] }
+    ]"#;
+    let registry = Registry::read(kept, NOW).unwrap();
+    assert_eq!(
+        registry.secrets(),
+        [
+            "made up",
+            "direct:box:1",
+            "box:1",
+            "way",
+            "relay:2",
+            "a-key",
+            "other",
+            "/box"
+        ]
+    );
+    let ways = registry.unread_ways(registry.hosts()[0].server_id());
+    assert_eq!(ways.collect::<Vec<_>>(), ["relay"]);
+}

@@ -1,5 +1,7 @@
 //! The daemon that the app connects to when it starts.
 
+pub(crate) mod report;
+
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::pin::Pin;
@@ -554,6 +556,8 @@ struct Link {
     client: Client,
     connection: Direct,
     password: Option<Password>,
+    /// When it was connected last.
+    online: Option<String>,
     _listen: [Task<()>; 2],
 }
 
@@ -597,7 +601,7 @@ pub(crate) fn connect(
     storage: &Rc<dyn Storage>,
     window: &mut Window,
     cx: &mut App,
-) {
+) -> Entity<Daemons> {
     let daemons = cx.new(|cx| Daemons::new(shell, settings.clone(), guide, storage, window, cx));
     let changing = daemons.clone();
     window
@@ -605,15 +609,17 @@ pub(crate) fn connect(
             changing.update(cx, |daemons, cx| daemons.change(change.clone(), window, cx));
         })
         .detach();
+    let own = daemons.clone();
     // The shell keeps them.
     window
         .subscribe(shell, cx, move |_, asked, window, cx| match asked {
             Asked::DirectConnection => daemons.update(cx, |daemons, cx| {
                 daemons.ask_where(window, cx);
             }),
-            Asked::OpenSettings | Asked::ToggleSettings => {}
+            Asked::OpenSettings | Asked::ToggleSettings | Asked::Diagnostics => {}
         })
         .detach();
+    own
 }
 
 impl Daemons {
@@ -704,6 +710,7 @@ impl Daemons {
             client,
             connection,
             password,
+            online: None,
             _listen: [listen, measure],
         };
         self.links.insert(id, link);
@@ -723,6 +730,9 @@ impl Daemons {
         ));
         match state {
             State::Connected => {
+                if let Some(link) = self.links.get_mut(&id) {
+                    link.online = Some(crate::hosts::now());
+                }
                 self.keep(id);
                 self.set_up(id, cx);
                 if may_show {
@@ -769,6 +779,8 @@ impl Daemons {
             settings.set_host(host, cx);
             settings.set_known(known, cx);
         });
+        // The menu for help shows them too.
+        cx.notify();
         let followed = self.projects.as_ref().map(|(id, _)| *id);
         if followed != of.as_ref().map(|(id, ..)| *id) {
             self.projects = of.map(|(id, client, server, name)| {

@@ -1,15 +1,15 @@
 //! What this app is, and where to find the people behind Paseo.
 //!
-//! Not there yet: the news in a sheet of their own, the report about the app, the test of the audio
-//! and the updates of the desktop app.
+//! Not there yet: the news in a sheet of their own, the test of the audio and the updates of the desktop app.
 
 use gpui::prelude::*;
-use gpui::{Context, Div, Window, div};
+use gpui::{Context, Div, WeakEntity, Window, div};
 use paseo_ui::card::{Density, Detail, Room, detail_row, line, row, rows, section};
 use paseo_ui::control::Press;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::names::{Name, Named};
+use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::theme::ActiveTheme;
 
@@ -44,12 +44,14 @@ fn open(page: &'static str) -> Press {
 }
 
 pub(crate) struct About {
+    shell: WeakEntity<Shell>,
     sizing: Sizing,
 }
 
 impl About {
-    pub(crate) const fn new() -> Self {
+    pub(crate) const fn new(shell: WeakEntity<Shell>) -> Self {
         Self {
+            shell,
             sizing: Sizing::Pointer,
         }
     }
@@ -94,10 +96,16 @@ impl About {
     }
 
     fn diagnostics(&self, window: &Window, cx: &Context<Self>) -> Div {
-        let row = |(name, label), title: &'static str, hint: Option<&'static str>| {
-            // Neither can be done yet.
-            let button = TextButton::new(name, label, Look::Second).disabled(true);
+        let row = |(name, label),
+                   title: &'static str,
+                   hint: Option<&'static str>,
+                   press: Option<Press>| {
+            let button = TextButton::new(name, label, Look::Second).disabled(press.is_none());
             let button = button.draw(self.sizing, window, cx);
+            let button = match press {
+                Some(press) => button.on_click(press),
+                None => button,
+            };
             row(
                 (title.into(), hint.map(Into::into)),
                 (button.into_any_element(), Room::Own),
@@ -107,10 +115,21 @@ impl About {
             )
         };
         let hint = "Collect connection, daemon, provider, desktop, and log details";
-        let app = row((names::RUN_DIAGNOSTIC, "Run"), "App diagnostic", Some(hint));
+        let shell = self.shell.clone();
+        let run: Press = Box::new(move |_, _, cx| {
+            // Without a shell there is nothing over which it could open.
+            let _ = shell.update(cx, |_, cx| cx.emit(Asked::Diagnostics));
+        });
+        let app = row(
+            (names::RUN_DIAGNOSTIC, "Run"),
+            "App diagnostic",
+            Some(hint),
+            Some(run),
+        );
         let own = [
             app.named(names::DIAGNOSTIC).into_any_element(),
-            row((names::TEST_AUDIO, "Play test"), "Test audio", None).into_any_element(),
+            // There is no sound yet.
+            row((names::TEST_AUDIO, "Play test"), "Test audio", None, None).into_any_element(),
         ];
         let theme = cx.theme();
         section("Diagnostics", rows(own, theme), theme, window)

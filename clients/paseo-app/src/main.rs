@@ -1,6 +1,7 @@
 //! The app for macOS, Linux, iOS and browsers.
 
 mod daemon;
+mod help;
 mod hosts;
 mod project_config;
 mod settings;
@@ -48,8 +49,9 @@ fn main() {
             status_bar(window);
             let shell = cx.new(|cx| Shell::new(window, cx));
             let guide = Guide::new(&shell, choices.clone(), storage.clone(), window, cx);
-            let settings = settings::follow(&shell, choices, window, cx);
-            daemon::connect(&shell, settings, guide, &storage, window, cx);
+            let settings = settings::follow(&shell, choices.clone(), window, cx);
+            let daemons = daemon::connect(&shell, settings, guide, &storage, window, cx);
+            help::follow(&shell, &choices, &daemons, window, cx);
             shell
         })
         .detach_and_log_err(cx);

@@ -24,7 +24,7 @@ use gpui::{
 };
 
 use self::entries::{Does, Front, Mark, Path, Status};
-pub use self::entries::{Entry, Item};
+pub use self::entries::{Entry, Fact, Item};
 use crate::color::Color;
 use crate::floating::{Align, Side, Spot, beside_at, over};
 use crate::font::lines;
@@ -248,7 +248,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     fn item(&self, depth: usize, index: usize) -> Option<&Item<A>> {
         match self.path.menu(depth, &self.entries)?.1.get(index)? {
             Entry::Item(item) => Some(item),
-            Entry::Label(_) | Entry::Separator | Entry::Hint(..) => None,
+            Entry::Label(_) | Entry::Separator | Entry::Hint(..) | Entry::Facts(_) => None,
         }
     }
 
@@ -609,6 +609,17 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                 .line_height(lines(window).1)
                 .text_color(theme.colors.foreground_muted)
         };
+        let hint = |text: &SharedString, value: Option<&SharedString>| {
+            let cut = |text: &SharedString| div().min_w_0().truncate().child(text.clone());
+            small()
+                .px_3()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(cut(text))
+                .children(value.map(cut))
+        };
         let menu = self.path.menu(depth, &self.entries);
         let entries = menu.map(|(_, entries)| entries).unwrap_or_default();
         let is_sheet = self.is_sheet(window);
@@ -622,19 +633,19 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                     .my_1()
                     .bg(theme.colors.border_accent)
                     .into_any(),
-                Entry::Hint(text, value) => small()
-                    .px_3()
+                Entry::Hint(text, value) => hint(text, value.as_ref()).py_2().into_any(),
+                Entry::Facts(facts) => div()
                     .py_2()
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(div().min_w_0().truncate().child(text.clone()))
-                    .children(
-                        value
-                            .clone()
-                            .map(|value| div().min_w_0().truncate().child(value)),
-                    )
+                    .flex_col()
+                    .gap_1()
+                    .children(facts.iter().map(|fact| {
+                        let text = format!("{} {}", fact.label, fact.value);
+                        hint(&fact.label, Some(&fact.value))
+                            .named(fact.name.clone())
+                            .role(Role::Label)
+                            .aria_label(text)
+                    }))
                     .into_any(),
                 Entry::Item(item) => {
                     let row = self.draw_item(item, (depth, index), window, cx);

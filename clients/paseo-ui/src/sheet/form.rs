@@ -13,7 +13,7 @@ use gpui::{
 
 use super::header::{Heading, close_button, heading};
 use super::{Gone, Leave, Panel, Stops, panel};
-use crate::control::Press;
+use crate::control::{Control, Press};
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
 use crate::overlay::Overlay;
@@ -47,12 +47,20 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
     /// up to the edges and scrolls by itself, and the button that closes the dialog is over its
     /// corner. A phone has all parts, and there the title comes with Paseo's logo.
     const BARE: Option<Pixels> = None;
+    /// Whether the body scrolls by itself, inside the usual room around it. The dialog is as high as
+    /// the body wants, until the window has no more.
+    const SCROLLS_INSIDE: bool = false;
 
     fn title(&self) -> SharedString;
 
     /// A line below the title.
     fn subtitle(&self) -> Option<SharedString> {
         None
+    }
+
+    /// The buttons beside the one that closes the sheet.
+    fn header_actions(&mut self, _: Sizing, _: &mut Window, _: &mut Context<Self>) -> Vec<Control> {
+        Vec::new()
     }
 
     /// What scrolls between the title and the footer.
@@ -307,6 +315,9 @@ impl<F: Filling> Form<F> {
                 has_logo: F::BARE.is_some(),
                 title: filling.title(),
                 subtitle: filling.subtitle(),
+                actions: self
+                    .filling
+                    .update(cx, |filling, cx| filling.header_actions(sizing, window, cx)),
             };
             (Some(heading(words, back, close, sizing, window, cx)), None)
         };
@@ -329,6 +340,12 @@ impl<F: Filling> Form<F> {
         let content = if fills {
             // Nothing of its height depends on what is in it.
             content.flex_basis(px(0.)).flex().flex_col().child(body)
+        } else if F::SCROLLS_INSIDE {
+            let content = match shape {
+                Shape::Sheet => content.flex_basis(px(0.)),
+                Shape::Dialog => content,
+            };
+            content.flex().flex_col().p_6().child(body)
         } else {
             content
                 .overflow_y_scroll()
