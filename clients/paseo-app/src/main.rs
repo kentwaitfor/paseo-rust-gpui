@@ -3,6 +3,8 @@
 mod adding;
 mod background_work;
 mod daemon;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod front;
 mod help;
 mod host_config;
 mod host_lifecycle;
@@ -12,6 +14,8 @@ mod log;
 #[cfg(target_os = "macos")]
 mod menus;
 mod motion;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod notices;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 mod placement;
 mod profiles;
@@ -31,7 +35,7 @@ use gpui::{
     point, px,
 };
 use paseo_hosts::Direct;
-use paseo_settings_view::Choices;
+use paseo_settings_view::{Choices, Notices};
 use paseo_ui::device::Device;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::{self, Shell};
@@ -98,6 +102,11 @@ fn start(storage: Rc<dyn Storage>, cx: &mut App) {
     #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
     signals::follow(cx);
     let kept = Kept::new(storage, choices, cx);
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    let kept = Kept {
+        notices: notices::start(&kept.choices, cx),
+        ..kept
+    };
     cx.set_global(kept.clone());
     open(kept, cx);
     cx.activate(true);
@@ -109,6 +118,8 @@ struct Kept {
     storage: Rc<dyn Storage>,
     choices: Entity<Choices>,
     hosts: Entity<Hosts>,
+    /// Only a desktop has them.
+    notices: Option<Entity<Notices>>,
 }
 
 impl Kept {
@@ -117,6 +128,7 @@ impl Kept {
             hosts: cx.new(|_| Hosts::open(storage.clone())),
             storage,
             choices,
+            notices: None,
         }
     }
 }
@@ -151,6 +163,9 @@ fn fill(
     } = kept.clone();
     let shell = cx.new(|cx| Shell::new(window, cx));
     let settings = settings::follow(&shell, choices.clone(), window, cx);
+    if let Some(notices) = kept.notices.clone() {
+        settings.update(cx, |settings, cx| settings.set_notices(notices, cx));
+    }
     let providers = settings.read(cx).providers_for_setup();
     let guide = Guide::new(&shell, choices.clone(), providers, storage, window, cx);
     let daemons = daemon::connect(&shell, settings, guide, kept, near, window, cx);
