@@ -220,7 +220,7 @@ function defined(env: Record<string, string | undefined>): Record<string, string
 }
 
 /** The program that comes with the Agent SDK of the original daemon. */
-function claudeProgram(): string {
+export function claudeProgram(): string {
   const require = createRequire(import.meta.resolve("@getpaseo/server"));
   const sdk = createRequire(require.resolve("@anthropic-ai/claude-agent-sdk"));
   return sdk.resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`);
