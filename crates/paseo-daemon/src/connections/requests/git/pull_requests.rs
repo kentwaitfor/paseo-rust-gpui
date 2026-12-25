@@ -100,6 +100,15 @@ fn describe_one(found: PullRequest, host: Option<String>) -> CheckoutPrStatus {
             (Some(github), Some(Value::Object(facts)))
         }
         Some(Facts::GitLab(facts)) => (None, Some(describe_gitlab(facts))),
+        Some(Facts::Gitea(facts)) => (
+            None,
+            Some(json!({
+                "forge": "gitea",
+                "mergeable": facts.can_be_merged,
+                "hasMerged": facts.is_merged,
+                "ciStatus": null,
+            })),
+        ),
         None => (None, None),
     };
     CheckoutPrStatus {

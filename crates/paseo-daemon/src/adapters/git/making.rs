@@ -193,8 +193,8 @@ async fn plan(
             let (start, base) = offered::aside(repository, &offered).await?;
             let mut plan =
                 new_branch(repository, &branch, Some(&base), Some(&start), &name).await?;
-            if let Some(fork) = offered.fork {
-                plan.untrusted = Some(fork.source);
+            if offered.untrusted.is_some() {
+                plan.untrusted = offered.untrusted;
             }
             (name, plan)
         }

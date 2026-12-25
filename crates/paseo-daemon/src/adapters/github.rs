@@ -11,7 +11,7 @@ use paseo_core::git::Offered;
 use paseo_core::pull_requests::{
     Access, Allowed, CheckDetails, NewRequest, NoTimeline, PullRequest, Search, Timeline,
 };
-use paseo_core::remotes::{ProjectPath, Repository};
+use paseo_core::remotes::{HostKind, ProjectPath, Repository};
 
 use super::host_program::{Call, HostProgram};
 use super::program::Launch;
@@ -21,13 +21,12 @@ mod acting;
 mod batch;
 mod checks;
 mod finding;
-mod kept;
 mod offered;
 mod pictures;
 mod reading;
 mod writing;
 
-use kept::Kept;
+use super::kept::Kept;
 
 const TOOL: Tool = Tool {
     brand: "GitHub",
@@ -66,15 +65,16 @@ impl GitHub {
             launch: program,
             env: &[("GIT_TERMINAL_PROMPT", "0")],
             is_about_the_sign_in,
+            secrets: &[],
         };
         Self {
             program,
             signed_in: Mutex::default(),
             memory: batch::Memory::default(),
             logs: checks::Logs::default(),
-            timelines: Kept::default(),
-            checks: Kept::default(),
-            offers: Kept::default(),
+            timelines: Kept::lasting(FRESH),
+            checks: Kept::lasting(FRESH),
+            offers: Kept::lasting(FRESH),
         }
     }
 
@@ -150,9 +150,13 @@ impl GitHub {
 }
 
 impl CodeHost for GitHub {
-    fn is_on<'a>(&'a self, host: &'a str) -> BoxFuture<'a, bool> {
+    fn recognize<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Option<HostKind>> {
         // A question that fails is asked again later, too.
-        async { self.is_on(host).await.unwrap_or(false) }.boxed()
+        async {
+            let is_on = self.is_on(host).await.unwrap_or(false);
+            is_on.then_some(HostKind::GitHub)
+        }
+        .boxed()
     }
 
     fn prepare<'a>(&'a self, place: &'a Place, again: bool) -> BoxFuture<'a, Result<(), Failure>> {

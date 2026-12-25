@@ -7,12 +7,13 @@ use paseo_core::git::Offered;
 use paseo_core::pull_requests::{
     Access, Allowed, CheckDetails, NewRequest, NoTimeline, PullRequest, Search, Timeline,
 };
-use paseo_core::remotes::{Address, ProjectPath, Repository};
+use paseo_core::remotes::{Address, HostKind, ProjectPath, Repository};
 use serde::Deserialize;
 
 /// A repository on a code host, and the user's copy of it.
 #[derive(Debug, Clone)]
 pub struct Place {
+    pub kind: HostKind,
     pub folder: String,
     /// Where a company has a code host of its own. `None` is the one for everybody.
     pub host: Option<String>,
@@ -94,6 +95,9 @@ pub enum Failure {
     /// The regular looks leave the rest of what the host allows to the user.
     #[error("GitHub GraphQL polling paused until {0}")]
     Paused(Timestamp),
+    /// It asked us to wait.
+    #[error("Change request polling for {host} is rate-limited until {until:.3}")]
+    Busy { host: String, until: Timestamp },
 }
 
 impl Failure {
@@ -128,8 +132,8 @@ impl Failure {
 }
 
 pub trait CodeHost: Send + Sync {
-    /// Whether a host is of this kind, and the user signed in on it.
-    fn is_on<'a>(&'a self, host: &'a str) -> BoxFuture<'a, bool>;
+    /// What a host is, if this adapter knows it and the user signed in on it.
+    fn recognize<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Option<HostKind>>;
 
     /// Fails if it is of no use to ask for a pull request. `again` finds out also if that was seen a moment ago.
     fn prepare<'a>(&'a self, _: &'a Place, _again: bool) -> BoxFuture<'a, Result<(), Failure>> {

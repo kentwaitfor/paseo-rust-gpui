@@ -11,6 +11,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::adapters::git::Report;
+use crate::adapters::gitea::Gitea;
 use crate::adapters::github::GitHub;
 use crate::adapters::gitlab::GitLab;
 use crate::adapters::ssh;
@@ -39,6 +40,7 @@ const KEPT: Duration = Duration::from_secs(60 * 60);
 pub struct CodeHosts {
     github: GitHub,
     gitlab: GitLab,
+    gitea: Gitea,
     /// When each host was asked, and what kind it is.
     hosts: Mutex<HashMap<String, (Option<HostKind>, Instant)>>,
     /// What the names in addresses for SSH stand for.
@@ -69,6 +71,7 @@ impl Server {
     /// `folder` has a repository from there, at `address`.
     fn place(&self, folder: &str, address: Address) -> Place {
         Place {
+            kind: self.kind,
             folder: folder.to_owned(),
             host: Some(self.host.clone()).filter(|host| HostKind::of(host).is_none()),
             origin: Some(address),
@@ -326,7 +329,12 @@ impl CodeHosts {
         match kind {
             HostKind::GitHub => &self.github,
             HostKind::GitLab => &self.gitlab,
+            HostKind::Gitea | HostKind::Forgejo | HostKind::Codeberg => &self.gitea,
         }
+    }
+
+    fn adapters(&self) -> [&dyn CodeHost; 3] {
+        [&self.github, &self.gitlab, &self.gitea]
     }
 
     /// The host of an address, if it is of a kind that we know.
@@ -361,7 +369,7 @@ impl CodeHosts {
 
     /// A host of more than one kind counts as unknown.
     async fn find_kind(&self, host: &str) -> Option<HostKind> {
-        let ask = HostKind::ALL.map(async |kind| self.kind(kind).is_on(host).await.then_some(kind));
+        let ask = self.adapters().map(|adapter| adapter.recognize(host));
         let mut found = join_all(ask).await.into_iter().flatten();
         let kind = found.next()?;
         found.next().is_none().then_some(kind)

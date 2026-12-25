@@ -19,7 +19,7 @@ const NOT_INSTALLED = ["opencode", "copilot", "cursor-agent", "pi", "omp", "agy"
 const CLAUDE_STARTS = "claude-starts.log";
 const GIT_COMMANDS = "git-commands.log";
 /** The programs of code hosts. */
-const HOST_PROGRAMS = ["gh", "glab"] as const;
+const HOST_PROGRAMS = ["gh", "glab", "tea"] as const;
 
 /** The daemon under test: the program in PARITY_DAEMON, or the original. */
 export function daemonUnderTest(): DaemonProgram {
@@ -50,6 +50,8 @@ export interface TestDaemonOptions {
   gh?: boolean;
   /** The same for GitLab's `glab`. */
   glab?: boolean;
+  /** The same for `tea` of Gitea, Forgejo and Codeberg. */
+  tea?: boolean;
   /** Keep a list of the Git commands that the daemon runs. */
   logsGit?: boolean;
   /** More variables for the daemon. `undefined` takes one away. */
@@ -65,6 +67,8 @@ export class TestDaemon {
   readonly gh: HostProgramStandIn;
   /** Only with the option `glab`. */
   readonly glab: HostProgramStandIn;
+  /** Only with the option `tea`. */
+  readonly tea: HostProgramStandIn;
   readonly #root: string;
   readonly #daemon: Daemon;
   readonly #model: Model | null;
@@ -73,6 +77,7 @@ export class TestDaemon {
     this.#root = root;
     this.gh = new HostProgramStandIn(path.join(root, "gh"));
     this.glab = new HostProgramStandIn(path.join(root, "glab"));
+    this.tea = new HostProgramStandIn(path.join(root, "tea"));
     this.userHome = userHome;
     this.workDir = workDir;
     this.#daemon = daemon;
