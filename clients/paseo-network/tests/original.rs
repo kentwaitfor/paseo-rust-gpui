@@ -1818,7 +1818,8 @@ async fn labels_follow_the_daemon() {
     let soon = label("Soon", WorkspaceLabelColor::Pink);
     let change = writer.update_label("Later", Some("Soon".into()), Some(soon.color));
     change.await.unwrap();
-    are(&mut labels, &[&urgent, &soon, &more]).await;
+    // With another name it is the last one, as in Paseo's app.
+    are(&mut labels, &[&urgent, &more, &soon]).await;
     looks(&mut directory, |shown| has(shown, &["Soon", "More"])).await;
     writer.delete_label("Soon").await.unwrap();
     are(&mut labels, &[&urgent, &more]).await;
