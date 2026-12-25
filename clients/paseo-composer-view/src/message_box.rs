@@ -349,10 +349,8 @@ impl MessageBox {
     fn draw_text(&self, is_compact: bool, window: &Window, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let size = theme.font_sizes.content;
-        let has_hint = !is_compact
-            && !Pointer::of(cx).is_finger()
-            && !self.is_focused
-            && self.text(cx).is_empty();
+        // Paseo's phone app has none, but its web page also has it on a phone.
+        let has_hint = !cfg!(target_os = "ios") && !self.is_focused && self.text(cx).is_empty();
         let hint = has_hint.then(|| {
             let size = theme.font_sizes.sm;
             let keys = FOCUS.written(Keyboard::of(cx));
@@ -366,8 +364,12 @@ impl MessageBox {
                 .opacity(0.5)
                 .child(format!("{keys} to focus"))
         });
-        // On a phone there is room for the button that makes the box larger.
-        let after = if is_compact { px(36.) } else { px(0.) };
+        // On a phone there is room for the button that makes the box larger, unless the hint is there.
+        let after = if is_compact && !has_hint {
+            px(36.)
+        } else {
+            px(0.)
+        };
         div()
             .min_h_0()
             .flex()

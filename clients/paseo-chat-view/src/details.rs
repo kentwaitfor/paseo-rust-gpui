@@ -5,6 +5,7 @@ use gpui::{
     AnyElement, App, Div, FontStyle, FontWeight, Pixels, SharedString, Window, div, px, relative,
 };
 use paseo_chat::{Section, Told};
+use paseo_content::markdown::prepare::Growth;
 use paseo_ui::color::Color;
 use paseo_ui::font;
 use paseo_ui::names::Name;
@@ -12,19 +13,13 @@ use paseo_ui::theme::{ActiveTheme, radius};
 
 use crate::names;
 use crate::scroll::{Capped, Sideways};
+use crate::texts::{Lines, Shelf};
 
-/// One line of code.
-const LINE: Pixels = px(18.);
 const PADDING: Pixels = px(12.);
 /// Below a command or a change, and after its longest line.
 const EXTRA_BELOW: Pixels = px(12.);
 const EXTRA_AFTER: Pixels = px(16.);
 const FIELD_LABEL: Pixels = px(120.);
-/// As many spaces as a browser takes at most for a tab.
-const TAB: usize = 8;
-
-const ADDED: Color = Color::hex(0x2ea043).alpha(0.15);
-const REMOVED: Color = Color::hex(0xf85149).alpha(0.1);
 
 /// Where they are.
 #[derive(Debug, Clone, Copy)]
@@ -48,14 +43,15 @@ impl Room {
     };
 }
 
-/// Draws them for the call with this name.
-pub(crate) fn details(
-    call: &Name,
-    told: &Told,
-    room: Room,
-    window: &Window,
-    cx: &App,
-) -> AnyElement {
+/// Whose details they are.
+pub(crate) struct Of {
+    pub(crate) name: Name,
+    pub(crate) shelf: Shelf,
+    /// Of a thought, whose text comes at an even pace.
+    pub(crate) growth: Option<Growth>,
+}
+
+pub(crate) fn details(of: &Of, told: &Told, room: Room, window: &Window, cx: &App) -> AnyElement {
     if told.sections.is_empty() {
         return if told.is_waiting {
             waiting(cx)
@@ -78,7 +74,7 @@ pub(crate) fn details(
         // GPUI does not cut the corners of what is inside.
         let is_last = at + 1 == told.sections.len();
         let corner = if is_last { room.corner } else { px(0.) };
-        let drawn = draw(section, names::code(call, at), corner, window, cx);
+        let drawn = draw(section, at, of, corner, window, cx);
         div()
             .when_some(background(section, cx), |own, color| own.bg(color))
             .rounded_b(corner)
@@ -90,7 +86,7 @@ pub(crate) fn details(
         .gap(if is_close { px(8.) } else { px(16.) })
         .children(sections);
     Capped {
-        name: names::details(call),
+        name: names::details(&of.name),
         most: room.most,
         latest: None,
         content: content.into_any_element(),
@@ -108,45 +104,45 @@ fn background(section: &Section, cx: &App) -> Option<Color> {
     }
 }
 
-fn draw(section: &Section, name: Name, corner: Pixels, window: &Window, cx: &App) -> AnyElement {
+fn draw(
+    section: &Section,
+    part: usize,
+    of: &Of,
+    corner: Pixels,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
     let colors = &cx.theme().colors;
+    let Of {
+        name,
+        shelf,
+        growth,
+    } = of;
+    let name = names::code(name, part);
+    let code = |lines| shelf.code(part, lines);
+    let plain = |text: &String| Lines::Text(text.clone());
     match section {
         Section::Command { command, output } => {
-            let output = output
-                .as_ref()
-                .map(|output| code(&format!("\n{output}"), cx));
-            let first = div()
-                .flex()
-                .child(code("$ ", cx).text_color(colors.foreground_muted))
-                .child(code(command, cx));
-            let content = div()
-                .p(PADDING)
-                .mr(EXTRA_AFTER)
-                .child(first)
-                .children(output);
+            let lines = Lines::Command {
+                command: command.clone(),
+                output: output.clone(),
+            };
+            let content = div().p(PADDING).mr(EXTRA_AFTER).child(code(lines));
             div()
                 .pb(EXTRA_BELOW)
                 .child(sideways(name, content))
                 .into_any_element()
         }
         Section::Change(edit) => {
-            let lines = changed(
-                edit.unified_diff.as_deref(),
-                [edit.old_string.as_deref(), edit.new_string.as_deref()],
-            );
-            let lines = lines.into_iter().map(|(change, line)| {
-                let color = match change {
-                    Change::None => colors.foreground_muted,
-                    _ => colors.foreground,
-                };
-                let line = code(&line, cx).text_color(color).py_1();
-                match change {
-                    Change::None => line,
-                    Change::Added => line.bg(ADDED),
-                    Change::Removed => line.bg(REMOVED),
-                }
-            });
-            let content = div().p(PADDING).mr(EXTRA_AFTER).children(lines);
+            let there = |text: &Option<String>| text.clone().unwrap_or_default();
+            let unified = edit.unified_diff.clone();
+            let lines = Lines::Change {
+                path: edit.file_path.clone(),
+                unified: unified.filter(|text| !text.is_empty()),
+                before: there(&edit.old_string),
+                after: there(&edit.new_string),
+            };
+            let content = div().p(PADDING).mr(EXTRA_AFTER).child(code(lines));
             sideways(name, content).into_any_element()
         }
         Section::File {
@@ -154,24 +150,24 @@ fn draw(section: &Section, name: Name, corner: Pixels, window: &Window, cx: &App
             path,
             first_line,
         } => {
-            let first = first_line.filter(|_| !path.is_empty());
-            let numbers = first.map(|first| {
-                code(&numbers(first.0, text.split('\n').count()), cx)
-                    .flex_none()
-                    .text_color(colors.foreground_muted)
-                    .opacity(0.6)
-            });
-            let content = div().flex().children(numbers).child(code(text, cx));
-            padded(name, content).into_any_element()
+            let lines = Lines::File {
+                text: text.clone(),
+                path: path.clone(),
+                first_line: first_line.map(|first| first.0 as i64),
+            };
+            padded(name, code(lines)).into_any_element()
         }
-        Section::Code(text) => padded(name, code(text, cx)).into_any_element(),
-        Section::Lines(text) => code(text, cx).into_any_element(),
+        Section::Code(text) => padded(name, code(plain(text))).into_any_element(),
+        Section::Lines(text) => code(plain(text)).into_any_element(),
         Section::Text(text) => div()
             .p(PADDING)
             .text_size(cx.theme().font_sizes.base)
             .line_height(px(22.))
             .text_color(colors.foreground)
-            .child(SharedString::from(text))
+            .map(|own| match growth {
+                Some(growth) => own.child(shelf.thinking(part, text, *growth)),
+                None => own.child(SharedString::from(text)),
+            })
             .into_any_element(),
         Section::Value { title, text } => div()
             .flex()
@@ -188,7 +184,7 @@ fn draw(section: &Section, name: Name, corner: Pixels, window: &Window, cx: &App
                     .text_color(colors.foreground_muted)
                     .child(*title),
             )
-            .child(framed(name, code(text, cx), corner, cx))
+            .child(framed(name, code(plain(text)), corner, cx))
             .into_any_element(),
         Section::Prose { title, text } => {
             let size = cx.theme().font_sizes.content;
@@ -212,7 +208,7 @@ fn draw(section: &Section, name: Name, corner: Pixels, window: &Window, cx: &App
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(colors.destructive)
                 .child("ERROR");
-            let text = code(text, cx).text_color(colors.destructive);
+            let text = code(Lines::Error(text.clone()));
             div()
                 .flex()
                 .flex_col()
@@ -240,83 +236,6 @@ fn framed(name: Name, content: impl IntoElement, corner: Pixels, cx: &App) -> An
 
 fn padded(name: Name, content: impl IntoElement) -> Sideways {
     sideways(name, div().p(PADDING).child(content))
-}
-
-fn code(text: &str, cx: &App) -> Div {
-    let theme = cx.theme();
-    div()
-        .font_family(font::code(cx))
-        .text_size(theme.font_sizes.code)
-        .line_height(LINE)
-        .whitespace_nowrap()
-        .text_color(theme.colors.foreground)
-        .child(SharedString::from(without_tabs(text)))
-}
-
-/// GPUI does not know where a tab ends.
-fn without_tabs(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut column = 0;
-    for char in text.chars() {
-        match char {
-            '\t' => {
-                let width = TAB - column % TAB;
-                out.extend(std::iter::repeat_n(' ', width));
-                column += width;
-            }
-            '\r' => {}
-            '\n' => {
-                out.push(char);
-                column = 0;
-            }
-            _ => {
-                out.push(char);
-                column += 1;
-            }
-        }
-    }
-    out
-}
-
-/// The numbers of so many lines, one below the other.
-fn numbers(first: f64, count: usize) -> String {
-    let number = |at: usize| first + at as f64;
-    let digits = number(count - 1).to_string().len().max(2);
-    let lines = (0..count).map(|at| format!("{:>digits$} ", number(at)));
-    lines.collect::<Vec<_>>().join("\n")
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Change {
-    None,
-    Added,
-    Removed,
-}
-
-/// Its lines, until the reader of changes is there.
-fn changed(diff: Option<&str>, [old, new]: [Option<&str>; 2]) -> Vec<(Change, String)> {
-    let all = |change, text: Option<&str>| {
-        let lines = text.filter(|text| !text.is_empty()).into_iter();
-        lines
-            .flat_map(str::lines)
-            .map(move |line| (change, line.to_owned()))
-            .collect::<Vec<_>>()
-    };
-    let Some(diff) = diff.filter(|diff| !diff.is_empty()) else {
-        return [all(Change::Removed, old), all(Change::Added, new)].concat();
-    };
-    let lines = diff.lines().filter(|line| {
-        let heads = ["--- ", "+++ ", "diff ", "index "];
-        !heads.iter().any(|head| line.starts_with(head))
-    });
-    lines
-        .map(|line| match line.as_bytes().first() {
-            Some(b'+') => (Change::Added, line[1..].to_owned()),
-            Some(b'-') => (Change::Removed, line[1..].to_owned()),
-            Some(b' ') => (Change::None, line[1..].to_owned()),
-            _ => (Change::None, line.to_owned()),
-        })
-        .collect()
 }
 
 fn titled(title: &'static str, content: impl IntoElement, window: &Window, cx: &App) -> Div {
@@ -394,30 +313,4 @@ fn waiting(cx: &App) -> AnyElement {
         .p_3()
         .children([1., 0.72, 0.48].map(line))
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_tab_goes_to_the_next_stop() {
-        assert_eq!(without_tabs("a\tb\r\n\tc"), "a       b\n        c");
-    }
-
-    #[test]
-    fn numbers_stand_below_each_other() {
-        assert_eq!(numbers(9., 2), " 9 \n10 ");
-        assert_eq!(numbers(1., 1), " 1 ");
-    }
-
-    #[test]
-    fn a_change_is_what_went_and_what_came() {
-        let lines = changed(None, [Some("a\nb"), Some("c")]);
-        let kinds: Vec<_> = lines.iter().map(|(change, _)| *change).collect();
-        assert_eq!(kinds, [Change::Removed, Change::Removed, Change::Added]);
-        let lines = changed(Some("--- a\n+++ b\n@@ -1 +1 @@\n-x\n+y\n z"), [None, None]);
-        let texts: Vec<_> = lines.iter().map(|(_, text)| text.as_str()).collect();
-        assert_eq!(texts, ["@@ -1 +1 @@", "x", "y", "z"]);
-    }
 }

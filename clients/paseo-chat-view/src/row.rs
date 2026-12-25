@@ -1,8 +1,9 @@
 //! Where a row stands in the column of the chat.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, Pixels, div, px};
+use gpui::{AnyElement, App, Div, Pixels, Window, div, px};
 use paseo_chat::{Indent, Placed};
+use paseo_ui::layout::Viewport;
 use paseo_ui::theme::ActiveTheme;
 
 /// The widest that a chat gets.
@@ -11,6 +12,12 @@ const WIDEST: Pixels = px(820.);
 const BESIDE: Pixels = px(8.);
 /// From the side to what belongs to an unfolded turn, with a line in between.
 const INDENT: Pixels = px(21.);
+
+/// Whether the window is as narrow as a phone.
+pub(crate) fn is_compact(window: &Window) -> bool {
+    let size = window.viewport_size();
+    Viewport::new(size.width.into(), size.height.into()).is_compact()
+}
 
 /// Beside the column.
 pub(crate) fn gutter(is_compact: bool) -> Pixels {

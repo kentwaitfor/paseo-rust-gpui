@@ -224,6 +224,11 @@ impl Markdown {
         cx.notify();
     }
 
+    /// How much of a growing text is shown, in bytes. What is around it can tell by this when it needs more room.
+    pub fn shown_length(&self) -> usize {
+        self.document.borrow().source().len()
+    }
+
     /// For another size of the window, or other settings.
     pub fn set_look(&mut self, choices: Choices, density: Density, cx: &mut Context<Self>) {
         if self.choices != choices || self.density != density {

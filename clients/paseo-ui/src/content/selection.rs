@@ -406,6 +406,7 @@ pub fn selectable(
     cx: &App,
 ) -> impl IntoElement {
     let focus = &selection.read(cx).focus;
+    let own = focus.clone();
     let (first, last) = (selection.clone(), selection.clone());
     let start = canvas(
         move |_, _, cx| first.update(cx, |selection, _| selection.start_frame()),
@@ -443,6 +444,11 @@ pub fn selectable(
             }
         })
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            // A button or a field among the texts has taken the focus.
+            let is_taken = window.default_prevented() && !own.is_focused(window);
+            if is_taken {
+                return pressed.update(cx, Selection::clear);
+            }
             pressed.update(cx, |selection, cx| selection.press(event, window, cx));
         })
         .child(start.absolute())
