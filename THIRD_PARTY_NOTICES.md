@@ -32,10 +32,39 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, `crates/paseo-daemon/src/adapters/opencode/plugin/state.mjs` | Paseo's plugin for OpenCode, copied without changes from its published server, because both daemons keep it in the same folder of the user |
 | `clients/paseo-client/src`, `clients/paseo-network/src` | Written in Rust after Paseo's client library and the part of its app that keeps projects, workspaces and agents, with their texts |
 | `clients/paseo-client/tests` | Written in Rust after Paseo's tests of its client library. `original.jsonl` and `original-lists.jsonl` record what the published `@getpaseo/client` package did, and `original-directory.jsonl` what the app did |
+| `clients/paseo-terminal/src` | Written in Rust after the terminals of Paseo's app and the part of its protocol package about their input, with their texts |
 | `docs/process-contract.md` | A description of the behavior of Paseo's daemon |
 | `parity/daemon-tests/tests`, `parity/daemon-tests/support`, `parity/daemon-tests/stand-ins/replies.ts` | Paseo's own tests of its daemon and their helpers, changed so that the daemon is a separate program |
 
 "Paseo" is used here only to say what this project is compatible with.
+
+## xterm.js
+
+<https://github.com/xtermjs/xterm.js>, version 6.1.0-beta.336\
+Copyright (c) 2017-2019, The xterm.js authors\
+Copyright (c) 2014-2016, SourceLair Private Company\
+Copyright (c) 2012-2013, Christopher Jeffrey
+
+Parts of `clients/paseo-terminal/src/keyboard.rs`, `mouse.rs`, `paste.rs` and `size.rs` were written in Rust after it.
+It is available under the MIT License:
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in
+> all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+> THE SOFTWARE.
 
 ## Packages in the plugin for OpenCode
 

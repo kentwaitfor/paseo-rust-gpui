@@ -600,6 +600,7 @@ dependencies = [
  "js-sys",
  "paseo-client",
  "paseo-protocol",
+ "paseo-terminal",
  "rustls",
  "rustls-platform-verifier",
  "serde_json",
@@ -623,6 +624,14 @@ dependencies = [
  "serde",
  "serde_json",
  "url",
+]
+
+[[package]]
+name = "paseo-terminal"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-protocol",
+ "serde_json",
 ]
 
 [[package]]

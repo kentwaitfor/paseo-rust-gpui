@@ -12,14 +12,22 @@ use paseo_client::connection::State;
 use paseo_client::directory::{self, Intent, Placement, Progress};
 use paseo_client::hello::{ClientId, Introduction, Password};
 use paseo_client::synced::{Shown, Status, WorkspaceArchive};
-use paseo_network::{Client, Event, Followed, Subscription, Synced};
+use paseo_network::{Client, Event, Followed, News, Subscription, Synced};
 use paseo_protocol::{
-    ArchiveWorkspaceRequest, FetchWorkspacesRequestMessage, OpenProjectRequest,
-    SessionOutboundMessage, WSClientType, WorkspaceUpdateMessagePayload,
+    ArchiveWorkspaceRequest, CreateTerminalRequest, FetchWorkspacesRequestMessage,
+    OpenProjectRequest, SessionOutboundMessage, SubscribeTerminalRequest, WSClientType,
+    WorkspaceUpdateMessagePayload,
 };
+use paseo_terminal::attachment::{self, Attachment, TerminalId};
+use paseo_terminal::claims::Intent as SizeIntent;
+use paseo_terminal::keyboard::{Held, Key, Modifiers, Press, Reaction, Situation, System, react};
+use paseo_terminal::modes::ModeTracker;
+use paseo_terminal::size::Size;
+use paseo_terminal::stream::Event as Screen;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 const PATIENCE: Duration = Duration::from_secs(40);
 
@@ -324,5 +332,164 @@ async fn large_messages_arrive_in_parts() {
             || matches!(answer, Err(Failure::Refused { .. })),
     );
     assert_eq!(client.status().state, State::Connected);
+    daemon.end().await;
+}
+
+/// A terminal as a client sees it, without its screen.
+struct Viewer {
+    attachment: Attachment,
+    news: UnboundedReceiver<News>,
+    _subscription: Subscription<SubscribeTerminalRequest>,
+    modes: ModeTracker,
+    replayed: Option<Size>,
+    output: String,
+}
+
+impl Viewer {
+    async fn attach(client: &Client, terminal: &TerminalId, claims: Option<Size>) -> Self {
+        let news = client.follow();
+        let (attachment, claim, request) = Attachment::begin(terminal.clone(), 100, claims);
+        if let Some(claim) = claim {
+            client.tell(claim).await.unwrap();
+        }
+        Self {
+            attachment,
+            news,
+            _subscription: client.subscribe(request),
+            modes: ModeTracker::default(),
+            replayed: None,
+            output: String::new(),
+        }
+    }
+
+    /// Takes what comes until all is as wanted.
+    async fn until(&mut self, wanted: impl Fn(&Self) -> bool) {
+        let done = async {
+            while !wanted(self) {
+                let news = self.news.recv().await.expect("an open client");
+                self.take(&news);
+            }
+        };
+        let done = tokio::time::timeout(PATIENCE, done).await;
+        done.unwrap_or_else(|_| panic!("{:?} {:?}", self.attachment, self.output));
+    }
+
+    fn take(&mut self, news: &News) {
+        match news {
+            News::Bytes(frame) => {
+                for event in self.attachment.read(frame) {
+                    match event {
+                        Screen::ReplayBegins(size) => {
+                            self.modes.reset();
+                            self.output.clear();
+                            self.replayed = size;
+                        }
+                        Screen::Output(bytes) | Screen::Replay(bytes) => {
+                            self.modes.feed(bytes);
+                            self.output += &String::from_utf8_lossy(bytes);
+                        }
+                        Screen::ReplayEnds => {}
+                    }
+                }
+            }
+            News::Message(message) => match &**message {
+                SessionOutboundMessage::SubscribeTerminalResponse(answer) => {
+                    self.attachment.answered(&answer.payload);
+                }
+                SessionOutboundMessage::TerminalStreamExit(exit) => {
+                    self.attachment.ended(&exit.payload);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    async fn press(&self, client: &Client, key: Key, modifiers: Modifiers) {
+        let press = Press {
+            key,
+            modifiers,
+            text: None,
+        };
+        let situation = Situation {
+            system: System::Other,
+            modes: self.modes.modes(),
+            held: Held::default(),
+            has_selection: false,
+        };
+        let Reaction::Send(input) = react(press, situation) else {
+            panic!("{key:?} sends nothing");
+        };
+        let input = self.attachment.terminal().input(input);
+        client.tell(input).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn a_terminal_takes_keys_and_comes_back_whole() {
+    let daemon = Daemon::start(None).await;
+    let client = daemon.client("terminal", None);
+    client.connect().await.unwrap();
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-terminal-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let workspace = open_project(&client, &folder).await;
+    // It asks for application cursor keys, and then shows what it gets.
+    let program = r"stty raw -echo; printf '\033[?1hready'; exec cat -v";
+    let create = CreateTerminalRequest {
+        r#type: Default::default(),
+        cwd: folder.to_str().unwrap().into(),
+        workspace_id: Some(workspace),
+        name: None,
+        agent_id: None,
+        command: Some("/bin/sh".into()),
+        args: Some(vec!["-c".into(), program.into()]),
+        default_colors: None,
+        size: None,
+        request_id: String::new(),
+    };
+    let created = client.ask(create).await.unwrap();
+    let terminal = TerminalId(created.payload.terminal.as_ref().unwrap().id.clone());
+
+    let size = |rows, columns| Size::new(rows, columns).unwrap();
+    let mut viewer = Viewer::attach(&client, &terminal, Some(size(30, 100))).await;
+    viewer.until(|viewer| viewer.output.contains("ready")).await;
+    assert_eq!(viewer.replayed, Some(size(30, 100)));
+    let control = Modifiers {
+        control: true,
+        ..Modifiers::NONE
+    };
+    viewer.press(&client, Key::Up, Modifiers::NONE).await;
+    viewer.press(&client, Key::Up, control).await;
+    viewer.press(&client, Key::Char('a'), control).await;
+    let shown = "^[OA^[[1;5A^A";
+    viewer.until(|viewer| viewer.output.contains(shown)).await;
+
+    // Another client that only updates does not change the size, and one that claims does.
+    let other = daemon.client("other", None);
+    other.connect().await.unwrap();
+    for (rows, intent, now) in [
+        (10, SizeIntent::Update, size(30, 100)),
+        (20, SizeIntent::Claim, size(20, 90)),
+    ] {
+        let resize = terminal.resize(size(rows, 90), intent);
+        other.tell(resize).await.unwrap();
+        viewer = Viewer::attach(&other, &terminal, None).await;
+        viewer.until(|viewer| viewer.output.contains(shown)).await;
+        assert_eq!(viewer.replayed, Some(now));
+        assert!(viewer.modes.modes().application_cursor);
+    }
+
+    let kill =
+        json!({ "type": "kill_terminal_request", "terminalId": terminal.0, "requestId": "" });
+    let kill: paseo_protocol::KillTerminalRequest = serde_json::from_value(kill).unwrap();
+    other.ask(kill).await.unwrap();
+    viewer
+        .until(|viewer| viewer.attachment.state() == &attachment::State::Exited)
+        .await;
+
+    drop((client, other));
+    std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
 }
