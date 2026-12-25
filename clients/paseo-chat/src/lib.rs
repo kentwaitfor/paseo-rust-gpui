@@ -3,10 +3,13 @@
 //! [`show`] decides what there is to see, without drawing anything: which rows, what stands for
 //! several of them, how far apart they are, and where a turn ends. [`Window`] and [`Older`] decide
 //! how many of them are in the list, and when older ones come in.
+//! [`tell`] says what a tool call shows.
 
+mod call;
 mod folding;
 mod grouping;
 mod item;
+mod json;
 mod layout;
 mod older;
 mod paseo_tools;
@@ -15,6 +18,7 @@ mod timing;
 mod window;
 mod work;
 
+pub use call::{Outcome, Place, Section, Sign, Told, outcome, target, tell, thinking};
 pub use folding::LiveTurn;
 pub use item::{Folded, Group, Item, Message};
 pub use layout::{Footer, Indent, Placed};
