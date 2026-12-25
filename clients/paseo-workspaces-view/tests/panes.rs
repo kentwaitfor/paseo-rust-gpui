@@ -63,11 +63,11 @@ fn inner(panes: &Panes) -> GroupId {
     let Node::Group(outer) = panes.canvas() else {
         panic!("there are several panes");
     };
-    let groups = outer.parts().iter().filter_map(|part| match &part.node {
+    let mut groups = outer.parts().iter().filter_map(|part| match &part.node {
         Node::Group(group) => Some(group.id().clone()),
         Node::Pane(_) => None,
     });
-    groups.last().expect("one is in the other")
+    groups.next_back().expect("one is in the other")
 }
 
 impl Person {
