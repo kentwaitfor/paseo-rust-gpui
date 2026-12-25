@@ -5,7 +5,7 @@ use std::io::{Error, Result};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use tokio::net::TcpStream;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::rustls::crypto::aws_lc_rs;
@@ -55,7 +55,10 @@ impl Https {
     }
 
     /// Encrypts a connection. Fails if the certificate is not for `host`.
-    pub async fn secure(&self, host: &str, stream: TcpStream) -> Result<TlsStream<TcpStream>> {
+    pub async fn secure<S>(&self, host: &str, stream: S) -> Result<TlsStream<S>>
+    where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
         let name = ServerName::try_from(host.to_owned()).map_err(Error::other)?;
         let connector = TlsConnector::from(Arc::clone(&self.0));
         connector.connect(name, stream).await
@@ -117,7 +120,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_a_trusted_server_with_the_right_name_is_talked_to() {
-        use super::super::http::Api;
+        use crate::adapters::opencode::http::Api;
         let (port, trusting) = serve().await;
         let at = |host: &str| Api::at(&format!("https://{host}:{port}").parse().unwrap()).unwrap();
         let ask = async |api: Api| api.get::<u8>("/", &[]).await.map_err(|e| e.to_string());

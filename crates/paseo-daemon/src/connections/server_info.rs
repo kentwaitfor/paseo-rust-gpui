@@ -167,8 +167,7 @@ pub fn details(
             listen: Some(daemon.listen.clone()),
             tailscale: None,
             extra_listeners: None,
-            // There is no relay connection yet.
-            relay: Some(None),
+            relay: Some(Some(daemon.relay.status())),
             providers,
             terminal_cleanup_unconfirmed: Some(left.collect()),
             terminals_unavailable: daemon.terminals.newer().map(ToString::to_string),

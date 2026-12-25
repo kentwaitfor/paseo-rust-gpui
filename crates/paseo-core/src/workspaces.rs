@@ -6,6 +6,7 @@ pub mod labels;
 pub mod naming;
 mod older;
 mod remote;
+pub mod setup;
 pub mod watching;
 mod worktrees;
 
