@@ -337,20 +337,7 @@ impl Screens {
         let heading = heading.map(Heading::of);
         self.header.update(cx, |view, cx| view.show(heading, cx));
 
-        let none = terminals::List::default();
-        let tabs = self.selected.as_ref().and_then(|key| {
-            let terminals = self.lists.get(key).unwrap_or(&none);
-            let tabs = self.tabs.get(key)?;
-            Some(tabs.shown(|id| self.agent(id), terminals, &self.subagents.shown))
-        });
-        let tabs = tabs.unwrap_or_default();
-        self.switcher.update(cx, |view, cx| view.show(&tabs, cx));
-        let can_reopen = (self.selected.as_ref()).is_some_and(|key| self.closed.has_any(key));
-        self.row.update(cx, |view, cx| {
-            view.show(tabs, cx);
-            view.can_reopen(can_reopen, cx);
-        });
-
+        self.show_tabs(cx);
         self.show_chats(window, cx);
         self.show_terminals(window, cx);
         self.show_track(window, cx);
@@ -358,6 +345,28 @@ impl Screens {
         self.tell_daemon();
         self.clear_attention(window);
         cx.notify();
+    }
+
+    pub(crate) fn show_tabs(&self, cx: &mut Context<Self>) {
+        let none = terminals::List::default();
+        let tabs = self.selected.as_ref().and_then(|key| {
+            let terminals = self.lists.get(key).unwrap_or(&none);
+            let tabs = self.tabs.get(key)?;
+            Some(tabs.shown(|id| self.agent(id), terminals, &self.subagents.shown))
+        });
+        let mut tabs = tabs.unwrap_or_default();
+        for tab in &mut tabs {
+            tab.is_unsaved = match &tab.subject {
+                Subject::Draft(id) => self.has_written(id, cx),
+                Subject::Agent(_) | Subject::Subagent(_) | Subject::Terminal(_) => false,
+            };
+        }
+        self.switcher.update(cx, |view, cx| view.show(&tabs, cx));
+        let can_reopen = (self.selected.as_ref()).is_some_and(|key| self.closed.has_any(key));
+        self.row.update(cx, |view, cx| {
+            view.show(tabs, cx);
+            view.can_reopen(can_reopen, cx);
+        });
     }
 
     fn follow_agents(&mut self) {
