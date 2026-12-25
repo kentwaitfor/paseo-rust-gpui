@@ -186,6 +186,11 @@ impl Settings {
         catalog_limit(self.lock().get(LIMIT)?.as_u64()?)
     }
 
+    /// Whether the program of an agent that does nothing for a while is stopped.
+    pub fn stops_idle_agents(&self) -> bool {
+        self.lock().get("idleRuntimeCleanup") != Some(&Value::Bool(false))
+    }
+
     /// The user's own instructions for every agent. Empty if there are none.
     pub fn instructions(&self) -> String {
         let chosen = self.lock();

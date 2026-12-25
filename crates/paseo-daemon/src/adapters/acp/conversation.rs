@@ -111,6 +111,11 @@ impl Conversation {
         self.turn.as_ref().map(|turn| &*turn.id)
     }
 
+    /// Whether a turn runs or a request waits for its answer.
+    pub fn is_busy(&self) -> bool {
+        self.turn.is_some() || !self.asked.is_empty()
+    }
+
     pub fn session(&self) -> &str {
         self.session.as_deref().unwrap_or_default()
     }

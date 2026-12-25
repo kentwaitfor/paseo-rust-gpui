@@ -6,6 +6,7 @@
 mod asking;
 mod callers;
 mod drafts;
+mod idling;
 mod import;
 mod keeping;
 mod live;
@@ -42,6 +43,7 @@ use crate::catalogs::{Catalogs, Known, Offered, Providers};
 use crate::providers::{Extent, Opened, Opening, Past, Provider, ProviderError};
 use crate::updates::{Update, Updates};
 pub use asking::Question;
+pub use idling::stop_idle;
 pub use import::Resumption;
 pub use subagents::SubagentReading;
 
