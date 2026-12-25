@@ -3,7 +3,7 @@
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ElementId, GlobalElementId, InspectorElementId,
-    LayoutId, Pixels, Point, Size, Style, Window, point, px, relative,
+    LayoutId, Pixels, Point, Size, Style, Window, point, px, relative, size,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +171,26 @@ pub(crate) fn over(
     }
 }
 
+/// Puts what `make` makes above the element that this is a child of, from its left edge on. `make`
+/// gets how wide that element is, and how much room there is above it.
+pub fn above(
+    distance: Pixels,
+    make: impl FnOnce(Size<Pixels>, &mut Window, &mut App) -> AnyElement + 'static,
+) -> impl IntoElement {
+    let spot = Spot {
+        side: Side::Top,
+        align: Align::Start,
+        distance,
+        margin: distance,
+        turns: false,
+        uncounted: px(0.),
+    };
+    beside_made(spot, move |anchor, window, cx| {
+        let room = spot.room(anchor, window.viewport_size()) - window.insets().safe_area.top;
+        make(size(anchor.size.width, room.max(px(0.))), window, cx)
+    })
+}
+
 pub(crate) struct Beside {
     spot: Spot,
     /// None for the element that this is a child of.
@@ -249,7 +269,11 @@ impl Element for Beside {
         }
         let mut content = make(bounds, window, cx);
         let any = AvailableSpace::MaxContent;
-        let size = content.layout_as_root(gpui::size(any, any), window, cx);
+        let natural = content.layout_as_root(gpui::size(any, any), window, cx);
+        // Texts that wrap because it can't get wider are only as high as they are if the width is
+        // known.
+        let width = AvailableSpace::Definite(natural.width);
+        let size = content.layout_as_root(gpui::size(width, any), window, cx);
         let place = self.spot.place(bounds, size, area);
         window.defer_draw(content, place, 1, None);
     }

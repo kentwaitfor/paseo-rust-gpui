@@ -104,7 +104,7 @@ fn a_workspace_with_nothing_to_lose_is_archived_at_once_and_comes_back() {
     app.tell_all_of(without("two"));
     app.settle();
     assert_eq!(app.message().as_deref(), Some("Workspace archived"));
-    app.driver.click(&names::UNDO_ARCHIVE);
+    app.driver.click(&names::UNDO_WORKSPACE_ARCHIVE);
     assert_eq!(app.archived(), ["undo two"]);
     app.settle();
     assert!(!app.is_there(&names::ARCHIVED));
@@ -199,7 +199,7 @@ fn an_archive_that_fails_or_leaves_a_folder_says_so() {
     app.choose("two", "archive");
     let text = "Workspace archived. Its folder is still on disk: /src/two";
     assert_eq!(app.message().as_deref(), Some(text));
-    app.driver.click(&names::UNDO_ARCHIVE);
+    app.driver.click(&names::UNDO_WORKSPACE_ARCHIVE);
     assert_eq!(app.archived(), ["inspect two", "archive two", "undo two"]);
 }
 

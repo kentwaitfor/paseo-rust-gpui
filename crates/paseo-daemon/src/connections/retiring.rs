@@ -7,15 +7,14 @@ use tokio::sync::mpsc;
 use super::Daemon;
 use super::lanes::Ended;
 use super::outbox::Outbox;
-use super::sessions::Session;
 use super::workspace_requests::{Put, Warn, put_away, summary};
 use crate::updates::{News, Update, Updates};
 
 /// How a new agent ends.
 pub struct Retiring {
     daemon: Arc<Daemon>,
-    /// Who asked for the agent.
-    by: Arc<Session>,
+    /// The session that asked for the agent.
+    by: String,
     after_turn: bool,
 }
 
@@ -54,7 +53,7 @@ impl Retiring {
     pub fn new(daemon: &Arc<Daemon>, outbox: &Outbox, after_turn: bool) -> Self {
         Self {
             daemon: Arc::clone(daemon),
-            by: Arc::clone(&outbox.session),
+            by: outbox.session.id.clone(),
             after_turn,
         }
     }
@@ -89,7 +88,7 @@ impl Leaver<'_> {
             true => turn,
             false => Turn::next_of(agent, &daemon.updates),
         };
-        let (agent, by) = (agent.to_owned(), Arc::clone(&retiring.by));
+        let (agent, by) = (agent.to_owned(), retiring.by.clone());
         tokio::spawn(async move {
             if !turn.over().await {
                 return;
@@ -104,12 +103,7 @@ impl Leaver<'_> {
 }
 
 /// Archives a workspace unless something would be lost with it. The `agent` that ends now does not count.
-async fn put_unwanted_away(
-    daemon: &Arc<Daemon>,
-    workspace: &str,
-    agent: Option<String>,
-    by: &Arc<Session>,
-) {
+async fn put_unwanted_away(daemon: &Arc<Daemon>, workspace: &str, agent: Option<String>, by: &str) {
     let why = match put_away(daemon, workspace, false, Warn::Except(agent), by).await {
         Ended::Away(Put::Away { .. }) => return,
         Ended::Away(Put::Blocked(warnings)) => summary(&warnings).unwrap_or_default(),

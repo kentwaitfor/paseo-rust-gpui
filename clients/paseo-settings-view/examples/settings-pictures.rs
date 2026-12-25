@@ -15,7 +15,7 @@ use paseo_settings_view::{AppPage, Page, names};
 use paseo_ui::driver::{Step, picture_after};
 use paseo_ui::names::Name;
 use paseo_ui::theme::{Preference, ThemeName};
-use sample::{Place, looks, shell, way};
+use sample::{Place, keys, looks, shell, way};
 
 /// Where the original has it in a window of this size.
 fn place(name: &Name, size: [f32; 2]) -> Point<Pixels> {
@@ -53,6 +53,7 @@ fn main() {
                 .map(|name| place(&name, look.size));
             let steps: Vec<_> = presses
                 .flat_map(|place| [wait(), Step::Click(place, 1)])
+                .chain(keys(&look.name).iter().map(|key| Step::Press(key)))
                 .chain([wait()])
                 .collect();
             let theme = Preference::Always(theme);
