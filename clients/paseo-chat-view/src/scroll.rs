@@ -37,7 +37,7 @@ fn has_moved(after: Point<Pixels>, by: Point<Pixels>, most: Point<Pixels>) -> bo
 }
 
 /// Keeps what is around from scrolling too.
-fn keep(handle: &ScrollHandle, event: &ScrollEvent, window: &Window, cx: &mut App) {
+pub(crate) fn keep(handle: &ScrollHandle, event: &ScrollEvent, window: &Window, cx: &mut App) {
     let by = event.delta.pixel_delta(window.line_height());
     if has_moved(handle.offset(), by, handle.max_offset()) {
         cx.stop_propagation();

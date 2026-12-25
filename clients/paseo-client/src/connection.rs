@@ -869,7 +869,8 @@ impl Connection {
     }
 
     fn ask_for(&mut self, now: Moment, question: &Question, asker: Asker) -> QuestionId {
-        let request = RequestId((self.settings.new_id)());
+        let new_id = || RequestId((self.settings.new_id)());
+        let request = question.id.clone().unwrap_or_else(new_id);
         let message = question.message(&request);
         let waiting = Waiting {
             request,
