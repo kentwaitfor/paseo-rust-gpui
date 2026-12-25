@@ -4340,7 +4340,9 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
  "jiff",
+ "paseo-client",
  "paseo-composer",
+ "paseo-composer-view",
  "paseo-highlight",
  "paseo-hosts",
  "paseo-profiles-view",

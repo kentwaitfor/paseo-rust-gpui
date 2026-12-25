@@ -3,17 +3,21 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, EventEmitter, WeakEntity, Window};
+use gpui::{App, Context, Entity, EventEmitter, SharedString, WeakEntity, Window};
 use paseo_composer::models::Offer;
+use paseo_ui::control::Control;
+use paseo_ui::icon::Icon;
 use paseo_ui::popover::{Opens, Popover, PopoverEvent};
 use paseo_ui::sheet::Done;
 use paseo_ui::shell::Shell;
+use paseo_ui::theme::icon;
 
+use super::button::Button;
 use super::models::{ModelList, size_for};
 use super::sheet::Sheet;
 use super::{Asked, Hear};
 use crate::names;
-use crate::sizes::is_compact;
+use crate::sizes::{Sizes, is_compact};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelPicked {
@@ -25,7 +29,8 @@ pub enum ModelPicked {
     Retry(String),
 }
 
-/// Make it a child of its button, which has to be `relative`. In a narrow window it is a sheet.
+/// [`Self::button`] draws it with a button like that of a chat. For another button, make it a child of
+/// that one, which has to be `relative`. In a narrow window it is a sheet.
 pub struct ModelPicker {
     offer: Offer,
     /// The daemon looks at a provider again.
@@ -118,6 +123,39 @@ impl ModelPicker {
 
     pub fn is_open(&self, cx: &App) -> bool {
         self.sheet.is_some() || self.list.read(cx).is_open()
+    }
+
+    /// `text` names the model that is chosen now, or says that none is.
+    pub fn button(
+        own: &Entity<Self>,
+        text: SharedString,
+        is_disabled: bool,
+        window: &Window,
+        cx: &App,
+    ) -> Control {
+        let provider = &own.read(cx).offer.provider;
+        let button = Button {
+            name: names::MODEL,
+            label: format!("Select model ({text})").into(),
+            tooltip: None,
+            icon: (!provider.is_empty()).then(|| Icon::of_provider(provider)),
+            highlight: None,
+            text: Some(text),
+            more: None,
+            has_arrow: true,
+            is_open: own.read(cx).is_open(cx),
+            opens: Some(own.clone().into_any_element()),
+        };
+        let sizes = Sizes {
+            glyph: icon::MD,
+            ..Sizes::now(window, cx)
+        };
+        let own = own.clone();
+        button
+            .draw(is_disabled, sizes, window, cx)
+            .on_click(Box::new(move |_, window, cx| {
+                own.update(cx, |own, cx| own.toggle(window, cx));
+            }))
     }
 
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
