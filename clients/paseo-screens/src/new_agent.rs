@@ -351,8 +351,10 @@ impl Screens {
                 self.make_room(window, cx);
                 cx.notify();
             }
+            // There is nothing to see yet.
+            BoxEvent::Focused
             // Its box has no commands of Paseo.
-            BoxEvent::Run(_)
+            | BoxEvent::Run(_)
             // Nothing works or waits yet.
             | BoxEvent::Stop
             | BoxEvent::CancelSwitch

@@ -19,7 +19,7 @@ use paseo_client::directory::{Agent, Progress};
 use paseo_client::files::ReadFile;
 use paseo_client::providers::Catalog;
 use paseo_client::terminals;
-use paseo_protocol::{AgentSnapshotPayloadAttentionReason as Reason, CreationSnapshotWorkspace};
+use paseo_protocol::CreationSnapshotWorkspace;
 use paseo_terminal::session::Place;
 use paseo_ui::content::Bitmap;
 use paseo_ui::control::Press;
@@ -114,7 +114,7 @@ pub struct Screens {
     pub(crate) closed: ClosedTabs,
     /// What the button of the last message about archived agents brings back.
     pub(crate) undo: Option<Undo>,
-    attention: Attention,
+    pub(crate) attention: Attention,
     pub(crate) projects: Projects,
     pub(crate) window: AnyWindowHandle,
     list: Entity<ListView>,
@@ -122,7 +122,7 @@ pub struct Screens {
     pub(crate) row: Entity<TabsView>,
     switcher: Entity<SwitcherView>,
     /// What the daemon knows of this.
-    viewed: Option<String>,
+    pub(crate) viewed: Option<String>,
     folder: Option<String>,
     kept_open: BTreeSet<String>,
     /// What the open chat waits for.
@@ -292,7 +292,7 @@ impl Screens {
         self.loaded = chats;
         self.show_chats(window, cx);
         self.show_track(window, cx);
-        self.clear_attention(window);
+        self.clear_attention(window, cx);
         self.show_syncing(cx);
         cx.notify();
     }
@@ -358,6 +358,7 @@ impl Screens {
         self.last = Some(key.clone());
         self.selected = Some(key);
         self.page = None;
+        self.attention.focus();
     }
 
     pub(crate) fn open_tabs(&mut self) -> Option<&mut Tabs> {
@@ -401,7 +402,7 @@ impl Screens {
         self.show_track(window, cx);
         self.show_subagent(window, cx);
         self.tell_daemon();
-        self.clear_attention(window);
+        self.clear_attention(window, cx);
         self.show_syncing(cx);
         cx.notify();
     }
@@ -760,25 +761,6 @@ impl Screens {
         }
     }
 
-    fn clear_attention(&mut self, window: &Window) {
-        let seen = self.viewed.clone().filter(|_| window.is_window_active());
-        let agent = seen.as_deref().and_then(|id| self.agent(id));
-        let chat = seen.as_deref().and_then(|id| self.loaded.get(id));
-        let is_ready = agent.is_some()
-            && self.told.is_connected
-            && chat.is_some_and(|chat| chat.status == Status::Ready);
-        let is_wanted = agent.is_some_and(|agent| {
-            let reason = agent.said.attention_reason.as_ref();
-            let reason = reason.and_then(Option::as_ref);
-            let is_question = reason.is_some_and(|reason| *reason == Reason::Permission);
-            agent.said.requires_attention == Some(true) && !is_question
-        });
-        let clears = self.attention.follow(seen.as_deref(), is_ready, is_wanted);
-        if let Some(agent) = seen.filter(|_| clears) {
-            self.daemon.clear_attention(&agent);
-        }
-    }
-
     fn hear_list(
         &mut self,
         _: &Entity<ListView>,
@@ -815,6 +797,7 @@ impl Screens {
                 if let Some(tabs) = self.open_tabs() {
                     tabs.select(tab);
                 }
+                self.attention.focus();
                 self.show(window, cx);
             }
             TabsEvent::New(NewTab::Agent) => self.new_agent(window, cx),
@@ -895,6 +878,7 @@ impl Screens {
                         .relative()
                         .flex_1()
                         .min_h_0()
+                        .capture_any_mouse_down(Self::hear_press(agent.clone(), cx))
                         .child(chat.clone())
                         .child(self.subagents.view.clone())
                         .child(self.notice.clone()),
