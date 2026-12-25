@@ -95,6 +95,14 @@ impl Provider for Equipped {
         self.provider.offers_same_everywhere()
     }
 
+    fn reopens_in_turn(&self) -> bool {
+        self.provider.reopens_in_turn()
+    }
+
+    fn tells_of_opening(&self) -> bool {
+        self.provider.tells_of_opening()
+    }
+
     fn is_slow_to_ask(&self) -> bool {
         self.provider.is_slow_to_ask()
     }

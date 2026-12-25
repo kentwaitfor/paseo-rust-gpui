@@ -1,6 +1,6 @@
 //! The list of workspaces.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use paseo_core::agents::Reach;
 use paseo_protocol::{
@@ -11,19 +11,26 @@ use paseo_protocol::{
 
 use super::{Lists, Workspace, number};
 use crate::connections::agent_requests::ListError;
+use crate::connections::describe::Standings;
 use crate::connections::outbox::Outbox;
 use crate::connections::{Daemon, describe, requests, subscription_id};
 use crate::workspaces::Filter;
 
 impl Lists {
     /// A workspace as it is now, and the number of its last change.
-    pub async fn workspace(&self, daemon: &Daemon, id: &str) -> (Option<Workspace>, i64) {
+    pub async fn workspace(
+        &self,
+        daemon: &Daemon,
+        id: &str,
+        standings: &Standings,
+    ) -> (Option<Workspace>, i64) {
         let mut workspaces = self.workspaces.lock().await;
         let entry = daemon.workspaces.find(id).await;
         let Some(entry) = entry.filter(|entry| entry.active) else {
+            standings.forget(id);
             return (None, number(workspaces.remove(id)));
         };
-        let workspace = describe::listed(entry, &daemon.agents.all(true).await);
+        let workspace = describe::listed(entry, &daemon.agents.all(true).await, standings);
         let seq = workspaces.set(id, workspace.clone());
         (Some(workspace), number(seq))
     }
@@ -39,17 +46,18 @@ pub async fn answer(
     let filter = requests::wanted(daemon, &request, outbox);
     let count = request.sync.as_ref();
     let count = count.map(|_| daemon.lists.count(reach(&filter)));
-    let (found, held) = match request.sync.clone() {
-        Some(sync) => workspaces(daemon, request, id.clone(), &filter, &sync).await?,
+    let (found, told) = match request.sync.clone() {
+        Some(sync) => workspaces(daemon, request, id.clone(), &filter, &sync, outbox).await?,
         None => {
             let found = requests::fetch_workspaces(daemon, request, id.clone(), outbox).await?;
-            let entries = found.payload.entries.iter();
-            let held = entries.map(|workspace| workspace.id.clone()).collect();
-            (found, held)
+            let entries = found.payload.entries.iter().cloned();
+            let told = entries.map(|workspace| (workspace.id.clone(), workspace));
+            let told = told.collect();
+            (found, told)
         }
     };
     if let Some(id) = id {
-        outbox.follow_workspaces(id, filter, count, held);
+        outbox.follow_workspaces(id, filter, count, told);
     }
     Ok(SessionOutboundMessage::FetchWorkspacesResponse(Box::new(
         found,
@@ -64,14 +72,15 @@ fn reach(filter: &Filter) -> Reach {
     }
 }
 
-/// Returns the ids of all workspaces that the client has then, too.
+/// Returns all workspaces that the client has then, too.
 async fn workspaces(
     daemon: &Daemon,
     request: FetchWorkspacesRequestMessage,
     subscription: Option<String>,
     filter: &Filter,
     sync: &FetchAgentsRequestMessageSync,
-) -> Result<(FetchWorkspacesResponseMessage, HashSet<String>), ListError> {
+    outbox: &Outbox,
+) -> Result<(FetchWorkspacesResponseMessage, HashMap<String, Workspace>), ListError> {
     if request.filter.is_some() {
         let need = "Sequenced workspace directory reads do not support filters.";
         return Err(ListError::Invalid(need));
@@ -86,15 +95,19 @@ async fn workspaces(
     let shown = found.iter().map(|entry| entry.workspace.clone());
     daemon.workspaces.look_at(shown.collect());
     let agents = daemon.agents.all(true).await;
-    let held = found.iter().filter(|entry| filter.fits(entry));
-    let held = held
-        .map(|entry| entry.workspace.workspace_id.clone())
-        .collect();
-    let found = found.into_iter().map(|entry| {
-        let workspace = describe::listed(entry, &agents);
-        (workspace.id.clone(), workspace)
-    });
-    tracked.set_all(found);
+    let standings = &outbox.session.standings;
+    standings.keep_only(&daemon.workspaces.active().await);
+    let mut told = HashMap::new();
+    let mut all = vec![];
+    for entry in found {
+        let fits = filter.fits(&entry);
+        let workspace = describe::listed(entry, &agents, standings);
+        if fits {
+            told.insert(workspace.id.clone(), workspace.clone());
+        }
+        all.push((workspace.id.clone(), workspace));
+    }
+    tracked.set_all(all);
     let update = tracked.read(lists.after(sync, reach(filter)));
     drop(tracked);
     let meta = lists.meta(&update, reach(filter));
@@ -119,5 +132,5 @@ async fn workspaces(
             sync: Some(meta),
         },
     };
-    Ok((found, held))
+    Ok((found, told))
 }

@@ -37,6 +37,24 @@ pub struct BaseBranch {
     pub is_current: bool,
 }
 
+/// A reference, and the name to show for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub reference: String,
+    pub name: String,
+}
+
+/// What a branch name stands for when commits are compared with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Compared {
+    With(Named),
+    /// The one that has more commits of its own, and the local one if both have as many.
+    Newest {
+        local: Named,
+        origin: Named,
+    },
+}
+
 impl Refs {
     /// What to ask `git for-each-ref` for, about `refs/heads/` and `refs/remotes/`.
     pub const FORMAT: &str = "%(refname)%00%(symref)%00%(upstream)%00%(upstream:remoteref)%00%(upstream:track,nobracket)";
@@ -103,6 +121,39 @@ impl Refs {
             branch: branch.to_owned(),
             reference,
         })
+    }
+
+    /// What commits are compared with if somebody names `branch`. `None` if no branch has that name.
+    pub fn compared(&self, branch: &str) -> Option<Compared> {
+        let known = |reference: String, name: String| {
+            let is_known = self.known.contains(&reference);
+            is_known.then_some(Named { reference, name })
+        };
+        let itself = |reference: String| {
+            Compared::With(Named {
+                name: reference.clone(),
+                reference,
+            })
+        };
+        let of_origin = format!("{REMOTES}origin/{branch}");
+        if let Some(twin) = self.twin(branch).filter(|twin| *twin != of_origin) {
+            return Some(itself(twin.to_owned()));
+        }
+        let local = known(format!("{HEADS}{branch}"), branch.to_owned());
+        let origin = known(of_origin, format!("origin/{branch}"));
+        match (local, origin) {
+            (Some(local), Some(origin)) => Some(Compared::Newest { local, origin }),
+            (Some(only), None) | (None, Some(only)) => Some(Compared::With(only)),
+            (None, None) => {
+                let mut remotes = self.remotes.iter();
+                let is_full = remotes.any(|remote| branch.starts_with(&format!("{remote}/")));
+                let full = format!("{REMOTES}{branch}");
+                match is_full && self.known.contains(&full) {
+                    true => Some(itself(full)),
+                    false => self.remote(branch).map(itself),
+                }
+            }
+        }
     }
 
     fn main_branch(&self, current: Option<&str>) -> Option<String> {
@@ -304,6 +355,40 @@ mod tests {
         assert_eq!(base(&refs(&two, ""), Some("b")), "refs/heads/b");
         assert_eq!(base(&refs(&two, ""), None), "none");
         assert_eq!(base(&refs(&[], ""), Some("b")), "none");
+    }
+
+    #[test]
+    fn commits_are_compared_with_the_branch_that_is_meant() {
+        let with = |reference: &str, name: &str| {
+            Some(Compared::With(Named {
+                reference: reference.into(),
+                name: name.into(),
+            }))
+        };
+        let lines = [
+            ("refs/heads/both", "", "refs/remotes/origin/both"),
+            ("refs/remotes/origin/both", "", ""),
+            ("refs/heads/local", "", ""),
+            ("refs/remotes/origin/there", "", ""),
+            ("refs/heads/fork", "", "refs/remotes/up/fork"),
+            ("refs/remotes/up/fork", "", ""),
+            ("refs/remotes/origin/fork", "", ""),
+            ("refs/remotes/up/only", "", ""),
+        ];
+        let refs = refs(&lines, "origin\nup");
+        assert!(matches!(
+            refs.compared("both"),
+            Some(Compared::Newest { .. })
+        ));
+        assert_eq!(refs.compared("local"), with("refs/heads/local", "local"));
+        let there = with("refs/remotes/origin/there", "origin/there");
+        assert_eq!(refs.compared("there"), there);
+        let fork = "refs/remotes/up/fork";
+        assert_eq!(refs.compared("fork"), with(fork, fork));
+        assert_eq!(refs.compared("up/fork"), with(fork, fork));
+        let only = "refs/remotes/up/only";
+        assert_eq!(refs.compared("only"), with(only, only));
+        assert_eq!(refs.compared("nowhere"), None);
     }
 
     #[test]

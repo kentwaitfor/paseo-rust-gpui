@@ -1,0 +1,13 @@
+// A comment
+syntax = "proto3";
+package example.v1;
+import public "google/protobuf/timestamp.proto";
+option java_package = 'com.example';
+message Point {
+  reserved 2, 15, 9 to 11; reserved "foo", "ba""r";
+  required int32 x = 1 [default = -5, packed=true]; optional string name = 0x1F;
+  repeated double values = 3; map<string, uint64> counts = 4; /* no block comment */
+  enum Kind { UNKNOWN = 0; A = 1.5e-3; B = .5D2; C = +7; } oneof o { bytes b = 5; } "open
+  Messages string_value = 6; é ü1 = 7;
+}
+service Greeter { rpc Greet (stream Point) returns (Reply) {} }

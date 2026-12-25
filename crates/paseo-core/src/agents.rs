@@ -115,6 +115,24 @@ pub struct Capabilities {
     pub added_instructions: Option<bool>,
 }
 
+impl Capabilities {
+    /// What Paseo says about any agent whose provider is not open.
+    pub const CLOSED: Self = Self {
+        streaming: false,
+        saved_sessions: true,
+        session_list: false,
+        changing_modes: false,
+        mcp_servers: false,
+        reasoning: false,
+        tools: true,
+        rewind_conversation: false,
+        rewind_files: false,
+        rewind_both: false,
+        web_servers: None,
+        added_instructions: None,
+    };
+}
+
 /// Tokens and money, as far as the provider says.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -353,6 +371,23 @@ impl Agent {
         self.updated_at = now.into();
     }
 
+    /// The same in the middle of a turn, which goes on.
+    pub fn reconnect(&mut self, session: Session) {
+        self.session = session;
+        self.keep_mode();
+    }
+
+    /// Leaves the agent as after a restart of the daemon, because its conversation could not be
+    /// opened again. `false` if it was like that already.
+    pub fn lose(&mut self) -> bool {
+        let before = (self.status, self.session.capabilities);
+        self.close();
+        self.usage = None;
+        self.session.modes.clear();
+        self.session.capabilities = Capabilities::CLOSED;
+        before != (self.status, self.session.capabilities)
+    }
+
     /// Notes where the provider keeps the conversation, now that it can go back to it.
     pub fn saved_as(&mut self, saved: Saved) {
         self.session.id = saved.id;
@@ -409,12 +444,16 @@ impl Agent {
     }
 
     pub fn ready(&mut self, now: &str) {
-        // It has to be the same one when the conversation is opened again.
+        self.keep_mode();
+        self.status = Status::Idle;
+        self.updated_at = now.into();
+    }
+
+    /// It has to be the same one when the conversation is opened again.
+    fn keep_mode(&mut self) {
         if let Some(mode) = &self.session.mode {
             self.config.mode = Some(mode.clone());
         }
-        self.status = Status::Idle;
-        self.updated_at = now.into();
     }
 
     /// Starts a turn for a message from the user, who has then seen the last result.
@@ -530,6 +569,11 @@ impl Agent {
             since: now.into(),
         });
         self.updated_at = now.into();
+    }
+
+    /// Leaves it to the user whether they still want to look at an earlier result.
+    pub fn attend_as_before(&mut self, before: Option<Attention>) {
+        self.attention = before;
     }
 
     /// Notes that the user has seen the result. `false` if there was nothing to see.

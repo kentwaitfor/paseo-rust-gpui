@@ -40,11 +40,19 @@ enum ArchiveError {
 }
 
 /// One workspace, as in the list. `null` if it is unknown or archived.
-pub async fn fetch(daemon: &Daemon, request: FetchWorkspaceRequestMessage) -> Answer {
+pub async fn fetch(
+    daemon: &Daemon,
+    request: FetchWorkspaceRequestMessage,
+    outbox: &Outbox,
+) -> Answer {
     let id = request.workspace_id.trim();
     let (workspace, error) = match id {
         "" => (None, Some("workspaceId is required".into())),
-        id => (daemon.lists.workspace(daemon, id).await.0, None),
+        id => {
+            let lists = &daemon.lists;
+            let (workspace, _) = lists.workspace(daemon, id, &outbox.session.standings).await;
+            (workspace, None)
+        }
     };
     let payload = FetchWorkspaceResponseMessagePayload {
         request_id: request.request_id,

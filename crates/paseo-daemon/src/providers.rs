@@ -265,6 +265,18 @@ pub trait Provider: Send + Sync {
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>>;
 
+    /// Whether a program that ended is started again as a part of the next turn. If that fails, the
+    /// message is in the conversation next to the error. Otherwise nothing is left of it.
+    fn reopens_in_turn(&self) -> bool {
+        false
+    }
+
+    /// Whether clients hear of a conversation as soon as it is open. They hear of it once more, as of
+    /// others, when its first turn starts.
+    fn tells_of_opening(&self) -> bool {
+        false
+    }
+
     /// The settings that a conversation would have. `None` if one has to be opened to know this.
     fn settings_before<'a>(
         &'a self,

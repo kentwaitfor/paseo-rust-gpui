@@ -51,7 +51,9 @@ Copyright (c) 2017-2019, The xterm.js authors\
 Copyright (c) 2014-2016, SourceLair Private Company\
 Copyright (c) 2012-2013, Christopher Jeffrey
 
-Parts of `clients/paseo-terminal/src/keyboard.rs`, `mouse.rs`, `paste.rs` and `size.rs` were written in Rust after it.
+Parts of these files in `clients/paseo-terminal/src` were written in Rust after it: `colors.rs`, `drawing.rs`, `drawn.rs`,
+`keyboard.rs`, `mouse.rs`, `paste.rs` and `size.rs`. The shapes in `drawn-characters.txt` there are those of its package
+`@xterm/addon-webgl`, version 0.20.0-beta.329, Copyright (c) 2018, The xterm.js authors.
 It is available under the MIT License:
 
 > Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -234,6 +236,15 @@ the icons that come from Feather:
 > DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 > FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 > OTHER DEALINGS IN THE FONT SOFTWARE.
+
+## CodeMirror
+
+<https://codemirror.net>\
+Copyright (C) 2018-2021 by Marijn Haverbeke and others
+
+`crates/paseo-highlight/src/stream` was written in Rust after `@codemirror/language` 6.12.4, and the languages that use it
+in `crates/paseo-highlight/src/languages` after `@codemirror/legacy-modes` 6.5.3. Both are available under the MIT
+License, with the same text as above.
 
 ## Packages in the plugin for OpenCode
 

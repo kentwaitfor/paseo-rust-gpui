@@ -151,6 +151,10 @@ impl Provider for Acp {
         true
     }
 
+    fn tells_of_opening(&self) -> bool {
+        true
+    }
+
     fn is_slow_to_ask(&self) -> bool {
         true
     }

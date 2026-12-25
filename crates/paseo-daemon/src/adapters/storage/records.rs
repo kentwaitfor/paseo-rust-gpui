@@ -108,22 +108,6 @@ struct Persistence {
     metadata: Map<String, Value>,
 }
 
-/// What Paseo says about any agent whose provider is not open.
-const CLOSED: Capabilities = Capabilities {
-    streaming: false,
-    saved_sessions: true,
-    session_list: false,
-    changing_modes: false,
-    mcp_servers: false,
-    reasoning: false,
-    tools: true,
-    rewind_conversation: false,
-    rewind_files: false,
-    rewind_both: false,
-    web_servers: None,
-    added_instructions: None,
-};
-
 impl Records {
     pub fn new(folder: PathBuf) -> Self {
         Self {
@@ -254,7 +238,7 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
         mode: record.last_mode_id,
         mode_left_out,
         modes: vec![],
-        capabilities: CLOSED,
+        capabilities: Capabilities::CLOSED,
         usage_scope: None,
         native_handle: saved.as_ref().and_then(|saved| saved.native_handle.clone()),
         metadata: saved.map(|saved| saved.metadata).unwrap_or_default(),

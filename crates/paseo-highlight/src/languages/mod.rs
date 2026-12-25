@@ -4,38 +4,67 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use crate::Language;
-use crate::lezer::{Grammar, Parse, Tree, spec::Spec};
+use crate::lezer::{Grammar, Parse, spec::Spec};
+use crate::parsed::Parsed;
+use crate::stream::{Mode, Reader};
 
 mod characters;
+mod clike;
+mod cmake;
 mod cpp;
 mod css;
+mod diff;
+mod dockerfile;
 mod go;
+mod groovy;
 mod java;
 mod javascript;
 mod json;
+mod lua;
 mod nesting;
+mod perl;
 mod php;
+mod powershell;
+mod properties;
+mod protobuf;
 mod python;
+mod r;
+mod ruby;
 mod rust;
+mod shell;
+mod sql;
+mod stex;
+mod swift;
+mod toml;
 mod xml;
 mod yaml;
 
 /// Reads code a step at a time.
 pub trait Reading {
-    /// Reads one more token. Returns the tree at the end.
-    fn advance(&mut self) -> Option<Tree>;
+    /// Reads one more token. Returns everything at the end.
+    fn advance(&mut self) -> Option<Parsed>;
 
     /// Reads only as far as this place and a little more.
     fn stop_at(&mut self, pos: usize);
 }
 
 impl<C: Clone> Reading for Parse<C> {
-    fn advance(&mut self) -> Option<Tree> {
-        Parse::advance(self)
+    fn advance(&mut self) -> Option<Parsed> {
+        Parse::advance(self).map(Parsed::Tree)
     }
 
     fn stop_at(&mut self, pos: usize) {
         Parse::stop_at(self, pos);
+    }
+}
+
+impl<M: Mode> Reading for Reader<M> {
+    fn advance(&mut self) -> Option<Parsed> {
+        Reader::advance(self).map(Parsed::Tokens)
+    }
+
+    fn stop_at(&mut self, pos: usize) {
+        Reader::stop_at(self, pos);
     }
 }
 
@@ -60,6 +89,11 @@ pub fn start(language: Language, code: Rc<[u16]>) -> Option<Box<dyn Reading>> {
             read(&TABLES, &$language::SPEC, &[$($dialect),*], code)
         }};
     }
+    macro_rules! lines {
+        ($mode:ty) => {
+            Box::new(Reader::<$mode>::new(code))
+        };
+    }
     Some(match language {
         Language::JavaScript => read!(javascript),
         Language::Jsx => read!(javascript, "jsx"),
@@ -75,6 +109,25 @@ pub fn start(language: Language, code: Rc<[u16]>) -> Option<Box<dyn Reading>> {
         Language::Yaml => read!(yaml),
         Language::Xml => read!(xml),
         Language::Php => read!(php),
+        Language::Shell => lines!(shell::Shell),
+        Language::Dockerfile => lines!(dockerfile::Dockerfile),
+        Language::Swift => lines!(swift::Swift),
+        Language::Dart => lines!(clike::Clike<clike::Dart>),
+        Language::Diff => lines!(diff::Diff),
+        Language::Ruby => lines!(ruby::Ruby),
+        Language::Kotlin => lines!(clike::Clike<clike::Kotlin>),
+        Language::Scala => lines!(clike::Clike<clike::Scala>),
+        Language::Toml => lines!(toml::Toml),
+        Language::Sql => lines!(sql::Sql),
+        Language::Lua => lines!(lua::Lua),
+        Language::Protobuf => lines!(protobuf::Protobuf),
+        Language::PowerShell => lines!(powershell::PowerShell),
+        Language::Groovy => lines!(groovy::Groovy),
+        Language::CMake => lines!(cmake::CMake),
+        Language::Properties => lines!(properties::Properties),
+        Language::R => lines!(r::R),
+        Language::Perl => lines!(perl::Perl),
+        Language::Latex => lines!(stex::Stex),
         _ => return None,
     })
 }
