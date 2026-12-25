@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use gpui::{Bounds, Context, Keystroke, Pixels};
 use paseo_content::source::Text;
-use paseo_content::source::buffer::Selection;
+use paseo_content::source::buffer::{Selection, Way};
 use paseo_content::source::search::{self, Query};
 
 use super::keys::{Command, command};
@@ -168,7 +168,7 @@ impl Source {
         }
         let text = self.buffer.text().clone();
         if let Some(selection) = next(query, &text, self.buffer.selection()) {
-            self.buffer.select(selection);
+            self.select_by(Way::Search, selection, cx);
             self.moved(false, cx);
             self.follows = Some(Follows::Selection);
         }

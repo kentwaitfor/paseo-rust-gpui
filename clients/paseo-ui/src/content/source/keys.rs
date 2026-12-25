@@ -84,6 +84,9 @@ pub(super) enum Command {
     Paste,
     Undo,
     Redo,
+    /// Selects what was selected before, or takes back the change that was after that.
+    UndoSelection,
+    RedoSelection,
     Save,
     /// Goes to the next match, or to the one before.
     Find(Direction),
@@ -225,6 +228,7 @@ fn anywhere(key: &str, held: Held, shift: bool) -> Option<Command> {
         (Held::Main, "v", _) => Command::Paste,
         (Held::Main, "z", false) => Command::Undo,
         (Held::Main, "z", true) => Command::Redo,
+        (Held::Main, "u", false) => Command::UndoSelection,
         _ => return None,
     })
 }
@@ -232,6 +236,9 @@ fn anywhere(key: &str, held: Held, shift: bool) -> Option<Command> {
 fn mac(key: &str, held: Held, shift: bool) -> Option<Command> {
     if (held, key, shift) == (Held::Alt, "m", true) {
         return Some(Command::SwitchTab);
+    }
+    if (held, key, shift) == (Held::Main, "u", true) {
+        return Some(Command::RedoSelection);
     }
     if shift {
         return None;
@@ -265,6 +272,7 @@ fn other(key: &str, held: Held, shift: bool) -> Option<Command> {
         (Held::Main, "y", false) => Command::Redo,
         (Held::Alt, "l", false) => Command::SelectLine,
         (Held::Main, "m", false) => Command::SwitchTab,
+        (Held::Alt, "u", false) => Command::RedoSelection,
         // The browser does these.
         (Held::Nothing, "delete", true) => Command::Cut,
         (Held::Nothing, "insert", true) => Command::Paste,
@@ -335,6 +343,10 @@ mod tests {
             ("cmd-s", Some(Command::Save), None),
             ("ctrl-s", None, Some(Command::Save)),
             ("ctrl-y", None, Some(Command::Redo)),
+            ("cmd-u", Some(Command::UndoSelection), None),
+            ("ctrl-u", None, Some(Command::UndoSelection)),
+            ("cmd-shift-u", Some(Command::RedoSelection), None),
+            ("alt-u", None, Some(Command::RedoSelection)),
             // The window's own action for it is asked instead.
             ("tab", None, None),
             (

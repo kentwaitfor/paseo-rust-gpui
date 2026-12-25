@@ -632,6 +632,33 @@ fn tab_leaves_the_editor_only_after_escape() {
 }
 
 #[test]
+fn what_was_selected_before_comes_back() {
+    let mut person = Person::writes("one two");
+    person.driver.wait(PAUSE);
+    person.presses("ctrl-home ctrl-d");
+    person.driver.wait(PAUSE);
+    // Keys that follow each other are one step.
+    person.presses("end left left");
+    assert_eq!(person.cursor(), "1:6");
+    person.presses("ctrl-u");
+    assert_eq!(person.cursor(), "1:8");
+    person.presses("ctrl-u");
+    assert_eq!(person.selected(), "one");
+    person.presses("ctrl-u");
+    assert_eq!(person.cursor(), "1:1");
+    person.presses("alt-u");
+    assert_eq!(person.selected(), "one");
+    person.types("1");
+    person.presses("ctrl-end ctrl-u");
+    assert_eq!(person.cursor(), "1:2");
+    // There it goes on with what was typed.
+    person.presses("ctrl-u");
+    assert_eq!(person.selected(), "one");
+    person.presses("alt-u");
+    assert_eq!(person.text(), "1 two");
+}
+
+#[test]
 fn a_key_lets_tab_leave_the_editor() {
     let mut person = Person::writes("one");
     person.presses("ctrl-m shift-tab");

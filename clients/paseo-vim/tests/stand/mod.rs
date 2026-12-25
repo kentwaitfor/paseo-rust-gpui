@@ -205,7 +205,6 @@ impl Stand {
         self.side = None;
         self.wanted = None;
         self.buffer.select(selection(selected));
-        self.buffer.part();
         Update {
             changes: Vec::new(),
             selects: true,
@@ -288,7 +287,6 @@ impl Editor for Stand {
         self.side = Some(Direction::Ahead);
         self.wanted = None;
         self.buffer.select(selection(selected));
-        self.buffer.part();
     }
 
     fn change(&mut self, changes: &[Change], selected: Option<Selected>, joins: Joins) {
