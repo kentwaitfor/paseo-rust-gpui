@@ -1,21 +1,33 @@
 //! The addresses of repositories on other machines.
 
-use percent_encoding::percent_decode_str;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use url::Url;
 
 mod cloning;
 
 pub use cloning::{BadSource, Protocol, Source, is_github_name};
 
+/// What `encodeURIComponent` changes in JavaScript.
+const UNPLAIN: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'!')
+    .remove(b'~')
+    .remove(b'*')
+    .remove(b'\'')
+    .remove(b'(')
+    .remove(b')');
+
 /// How Git reaches a repository.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Transport {
     Ssh,
     Web,
 }
 
 /// An address that Git can clone from.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Address {
     pub transport: Transport,
     /// In lower case.
@@ -50,6 +62,12 @@ impl Repository {
     pub fn is(&self, other: &Self) -> bool {
         self.owner.eq_ignore_ascii_case(&other.owner) && self.name.eq_ignore_ascii_case(&other.name)
     }
+
+    /// As two parts of an address.
+    pub fn encoded(&self) -> String {
+        let part = |text| utf8_percent_encode(text, UNPLAIN);
+        format!("{}/{}", part(&self.owner), part(&self.name))
+    }
 }
 
 impl std::fmt::Display for Repository {
@@ -79,6 +97,11 @@ impl ProjectPath {
         self.parts().next_back().unwrap_or_default()
     }
 
+    /// As one part of an address.
+    pub fn encoded(&self) -> String {
+        utf8_percent_encode(&self.0, UNPLAIN).to_string()
+    }
+
     fn parts(&self) -> impl DoubleEndedIterator<Item = &str> {
         self.0.split('/').filter(|part| !part.is_empty())
     }
@@ -100,15 +123,22 @@ impl std::fmt::Display for ProjectPath {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HostKind {
     GitHub,
+    GitLab,
+    Gitea,
+    /// A copy of Gitea that has gone its own way since.
+    Forgejo,
+    /// A Forgejo that everybody can use.
+    Codeberg,
 }
 
 impl HostKind {
-    pub const ALL: [Self; 1] = [Self::GitHub];
-
     /// The kind of a host that everybody can use. Companies can run others of their own.
     pub fn of(host: &str) -> Option<Self> {
         match host {
             "github.com" | "ssh.github.com" => Some(Self::GitHub),
+            "gitlab.com" => Some(Self::GitLab),
+            "gitea.com" => Some(Self::Gitea),
+            "codeberg.org" => Some(Self::Codeberg),
             _ => None,
         }
     }
@@ -117,6 +147,10 @@ impl HostKind {
     pub fn id(self) -> &'static str {
         match self {
             Self::GitHub => "github",
+            Self::GitLab => "gitlab",
+            Self::Gitea => "gitea",
+            Self::Forgejo => "forgejo",
+            Self::Codeberg => "codeberg",
         }
     }
 
@@ -124,6 +158,10 @@ impl HostKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::GitHub => "GitHub",
+            Self::GitLab => "GitLab",
+            Self::Gitea => "Gitea",
+            Self::Forgejo => "Forgejo",
+            Self::Codeberg => "Codeberg",
         }
     }
 }
@@ -230,6 +268,7 @@ mod tests {
         let path = ProjectPath::read("group/below/n").unwrap();
         assert_eq!((path.owner(), path.name()), ("group", "n"));
         assert_eq!(path.to_string(), "group/below/n");
+        assert_eq!(path.encoded(), "group%2Fbelow%2Fn");
         assert_eq!(ProjectPath::read("/"), None);
     }
 }

@@ -6,6 +6,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use indexmap::IndexMap;
+use paseo_core::git::Limits;
 use serde_json::{Map, Value, json};
 
 use super::{ProviderSettings, RESUME, open_file, profiles, providers};
@@ -132,6 +133,16 @@ impl Settings {
             }
             chosen.insert("relay".into(), relay);
         }
+        self
+    }
+
+    /// How many Git commands there may be. Clients see it.
+    pub fn with_git(self, limits: Limits) -> Self {
+        let git = json!({
+            "maxProcessesPerSecond": limits.per_second,
+            "maxProcessConcurrency": limits.at_once,
+        });
+        self.lock().insert("git".into(), git);
         self
     }
 

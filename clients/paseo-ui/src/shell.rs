@@ -46,6 +46,7 @@ actions!(
         ToggleSidebar,
         ToggleExplorer,
         ToggleSidebars,
+        AddProject,
         ToggleSettings,
         FocusNext,
         FocusPrevious
@@ -73,6 +74,11 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
         KeyBinding::new(sidebar, ToggleSidebar, None),
         KeyBinding::new(explorer, ToggleExplorer, None),
         KeyBinding::new("ctrl-`", ToggleExplorer, None),
+        match keyboard {
+            Keyboard::Mac => KeyBinding::new("cmd-o", AddProject, None),
+            // In a terminal it belongs to the program.
+            Keyboard::Other => KeyBinding::new("ctrl-o", AddProject, Some("!Terminal")),
+        },
         KeyBinding::new(both, ToggleSidebars, None),
     ]);
     cx.bind_keys([
@@ -127,6 +133,7 @@ pub struct Shell {
     toasts: Entity<Toasts>,
     /// Below the header there is a row of tabs.
     has_tabs: bool,
+    has_usage: bool,
     /// None to ask the window.
     window_buttons: Option<WindowButtons>,
     scrollers_keep_fingers: bool,
@@ -160,6 +167,7 @@ struct OpenSheet {
 pub enum Asked {
     /// To type where a daemon is.
     DirectConnection,
+    AddProject,
     /// Not in a certain project.
     NewWorkspace,
     OpenSettings,
@@ -222,6 +230,7 @@ impl Shell {
             sheet: None,
             toasts: Toasts::of(cx),
             has_tabs: false,
+            has_usage: true,
             window_buttons: None,
             scrollers_keep_fingers: MOBILE_APP,
             intent: Intent {
@@ -284,6 +293,14 @@ impl Shell {
             self.stage = Stage::Welcome;
             cx.notify();
         }
+    }
+
+    /// Shows the ways to connect again, because the app knows no daemon any more.
+    pub fn forget(&mut self, cx: &mut Context<Self>) {
+        self.stage = Stage::Welcome;
+        self.screen = None;
+        self.workspaces = None;
+        cx.notify();
     }
 
     /// Fills the main area, in place of what was there.
@@ -367,6 +384,14 @@ impl Shell {
     pub fn list_workspaces(&mut self, list: AnyView, cx: &mut Context<Self>) {
         self.workspaces = Some(list);
         cx.notify();
+    }
+
+    /// Whether the sidebar has a row for the usage. Without it a wide one has a button.
+    pub fn show_usage(&mut self, has_usage: bool, cx: &mut Context<Self>) {
+        if self.has_usage != has_usage {
+            self.has_usage = has_usage;
+            cx.notify();
+        }
     }
 
     /// What scrolls away with the list of workspaces: on a phone the logo, its buttons and the usage,
@@ -736,6 +761,7 @@ impl Shell {
         let content = sidebar::wide(
             layout,
             self.workspaces.clone(),
+            self.has_usage,
             Self::press_toggle(cx),
             Self::press(Asked::NewWorkspace, cx),
             Self::press(Asked::OpenSettings, cx),
@@ -887,7 +913,7 @@ impl Shell {
                 above,
                 || {
                     let close = Self::press_close(cx.weak_entity());
-                    sidebar::top_of_list(layout, !self.intent.touch, close, theme)
+                    sidebar::top_of_list(layout, self.has_usage, !self.intent.touch, close, theme)
                 },
                 Self::press(Asked::NewWorkspace, cx),
                 Self::press(Asked::OpenSettings, cx),
@@ -897,6 +923,7 @@ impl Shell {
             sidebar::wide(
                 layout,
                 self.workspaces.clone(),
+                self.has_usage,
                 Self::press_toggle(cx),
                 Self::press(Asked::NewWorkspace, cx),
                 Self::press(Asked::OpenSettings, cx),
@@ -1024,6 +1051,20 @@ impl Shell {
     }
 }
 
+/// The header that the main area of this window has room for.
+pub fn header_in(window: &Window, cx: &App) -> Header {
+    match window.root::<Shell>().flatten() {
+        Some(shell) => {
+            arrange(&viewport(window), &shell.read(cx).intent)
+                .center
+                .header
+        }
+        // A screen that stands alone, as in a test of only this screen.
+        None if viewport(window).is_compact() => Header::Compact,
+        None => Header::Full,
+    }
+}
+
 /// GPUI lets a fast finger scroll on after it lifted, and until that is over it takes the next tap
 /// for a stop. There is nothing left to scroll after a swipe, so a finger beside the window stops
 /// it.
@@ -1046,16 +1087,18 @@ struct TopOfList {
 
 impl Render for TopOfList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let intent = self
-            .shell
-            .upgrade()
-            .map(|shell| shell.read(cx).intent.clone());
-        let intent = intent.unwrap_or_default();
+        let shell = self.shell.upgrade();
+        let known = shell.map(|shell| {
+            let shell = shell.read(cx);
+            (shell.intent.clone(), shell.has_usage)
+        });
+        let (intent, has_usage) = known.unwrap_or_default();
         let layout = arrange(&viewport(window), &intent);
         div().w_full().flex_none().when(layout.compact, |top| {
             let close = Shell::press_close(self.shell.clone());
             top.child(sidebar::top_of_list(
                 &layout,
+                has_usage,
                 !intent.touch,
                 close,
                 cx.theme(),
@@ -1097,12 +1140,14 @@ impl Render for Shell {
         let has_grips = drawn && !window.is_maximized();
         let theme = cx.theme();
         let root = div()
+            // A shortcut that leaves out the terminal needs some context to be heard in.
+            .key_context("Shell")
             .track_focus(&self.focus)
             .relative()
             .size_full()
             .bg(theme.colors.surface0)
             .text_color(theme.colors.foreground)
-            .font_family(font::family())
+            .font_family(font::interface(cx))
             .text_size(theme.font_sizes.base)
             .child(follow_mouse());
         let sheet = self.sheet.as_ref().map(|sheet| sheet.view.clone());
@@ -1156,6 +1201,7 @@ impl Render for Shell {
         .on_action(cx.listener(|shell, _: &ToggleSidebars, window, cx| {
             shell.toggle_sidebars(window, cx);
         }))
+        .on_action(cx.listener(|_, _: &AddProject, _, cx| cx.emit(Asked::AddProject)))
         .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
         .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
         .on_action(cx.listener(|_, _: &ToggleSettings, _, cx| cx.emit(Asked::ToggleSettings)))
