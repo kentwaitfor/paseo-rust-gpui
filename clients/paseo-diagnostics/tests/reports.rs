@@ -145,3 +145,17 @@ fn kept_secrets_do_not_show() {
         .collect();
     assert_eq!(format!("{secrets:?}"), "Secrets(1 hidden)");
 }
+
+/// As `formatLogTailSection` of Paseo writes it.
+#[test]
+fn the_log_of_the_app_is_a_part_of_its_own() {
+    let part = |lines| {
+        let mut report = Report::default();
+        report.app_log(lines);
+        report.finish(&std::iter::empty::<String>().collect())
+    };
+    let title = "Desktop app log tail";
+    assert_eq!(part(Ok("one\ntwo")), format!("{title}\n  one\n  two"));
+    assert_eq!(part(Ok("")), format!("{title}\n  No log lines found"));
+    assert_eq!(part(Err("denied")), format!("{title}\n  Error: denied"));
+}

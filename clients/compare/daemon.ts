@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { Daemon, originalDaemon } from "../../parity/src/daemon.ts";
+import { PROVIDERS_OFF } from "../../parity/src/programs.ts";
 import { isInSandbox } from "../../parity/src/sandbox.ts";
 
 if (process.platform === "darwin" && !isInSandbox()) {
@@ -32,9 +33,7 @@ const standIn = path.join(import.meta.dirname, "../../parity/daemon-tests/stand-
 const echo = { extends: "acp", label: "Echo", command: [process.execPath, standIn, path.join(home, "echo-pids")] };
 const agent = path.join(import.meta.dirname, "patient-agent.cjs");
 const patient = { extends: "acp", label: "Patient", command: [process.execPath, agent] };
-const real = ["claude", "codex", "copilot", "opencode", "pi", "omp", "antigravity", "mistral-vibe", "muse"];
-const off = Object.fromEntries(real.map((id) => [id, { enabled: false }]));
-const providers = { ...off, echo, patient };
+const providers = { ...PROVIDERS_OFF, echo, patient };
 await mkdir(path.join(home, ".paseo"));
 await writeFile(path.join(home, ".paseo/config.json"), JSON.stringify({ version: 1, agents: { providers } }));
 const password = process.argv[2];
