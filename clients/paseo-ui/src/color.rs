@@ -32,6 +32,13 @@ impl Color {
         Self { alpha, ..self }
     }
 
+    /// How it looks half as strong on this one. A whole button with an opacity would show its
+    /// background through its label, because GPUI makes each part of it pale by itself.
+    #[must_use]
+    pub fn half_on(self, surface: Self) -> Self {
+        self.blend(surface, f64::midpoint)
+    }
+
     /// This color at 0, `goal` at 1.
     pub(crate) fn mix(self, goal: Self, part: f32) -> Self {
         self.blend(goal, |from, to| from + (to - from) * f64::from(part))

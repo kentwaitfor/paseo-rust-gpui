@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle,
-    Pixels, Role, Stateful, Subscription, Task, Window, div, px,
+    Pixels, Role, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
 
 use crate::floating::{Side, beside};
@@ -28,9 +28,9 @@ pub(crate) const PALE: f32 = 0.5;
 const MOST: Pixels = px(280.);
 
 /// What a tooltip says and where.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Tooltip {
-    pub label: &'static str,
+    pub label: SharedString,
     pub shortcut: Option<Shortcut>,
     pub side: Side,
     pub delay: Duration,
@@ -39,9 +39,9 @@ pub struct Tooltip {
 }
 
 impl Tooltip {
-    pub const fn new(label: &'static str, side: Side) -> Self {
+    pub fn new(label: impl Into<SharedString>, side: Side) -> Self {
         Self {
-            label,
+            label: label.into(),
             shortcut: None,
             side,
             delay: DELAY,
@@ -50,21 +50,21 @@ impl Tooltip {
     }
 
     #[must_use]
-    pub const fn small(self) -> Self {
+    pub fn small(self) -> Self {
         Self {
             is_small: true,
             ..self
         }
     }
 
-    pub const fn shortcut(self, shortcut: Shortcut) -> Self {
+    pub fn shortcut(self, shortcut: Shortcut) -> Self {
         Self {
             shortcut: Some(shortcut),
             ..self
         }
     }
 
-    pub const fn at_once(self) -> Self {
+    pub fn at_once(self) -> Self {
         Self {
             delay: Duration::ZERO,
             ..self
@@ -295,7 +295,7 @@ impl Control {
     }
 
     /// Like [`Self::disabled`], for one that is drawn pale already.
-    pub(crate) const fn inert(mut self, is_disabled: bool) -> Self {
+    pub const fn inert(mut self, is_disabled: bool) -> Self {
         self.is_disabled = is_disabled;
         self
     }

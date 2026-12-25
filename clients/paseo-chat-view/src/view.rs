@@ -1,6 +1,6 @@
 //! A chat that a person can read.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,16 +10,22 @@ use gpui::{
     Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, Context, Entity,
     EventEmitter, FocusHandle, Focusable, FollowMode, KeyDownEvent, ListAlignment, ListOffset,
     ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role,
-    ScrollEvent, Task, Window, canvas, container_query, div, list, point, px,
+    ScrollEvent, SharedString, Subscription, Task, Window, canvas, container_query, div, list,
+    point, px,
 };
 use jiff::Zoned;
 use paseo_chat::{
-    Around, Display, Item, LiveTurn, Older, Placed, Reach, Seen, Shown, Status, show,
+    Approval, Around, Asks, Display, Item, LiveTurn, Older, Placed, Reach, Seen, Shown, Status,
+    show,
 };
 use paseo_client::chat::{Content, Place, Time};
 use paseo_client::chats::{Activity, Load, OpenChat};
 use paseo_client::directory::OpenTurn;
 use paseo_client::time::Moment;
+use paseo_content::links::{self, Address, Link};
+use paseo_content::markdown::prepare::Growth;
+use paseo_protocol::AgentPermissionResponse;
+use paseo_ui::content::{Followed, Press, selectable};
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::{Sizing, Viewport};
@@ -28,11 +34,14 @@ use paseo_ui::names::Named;
 use paseo_ui::scrollbar::{Bar, track};
 use paseo_ui::theme::{ActiveTheme, radius};
 
+use crate::approval::{Card, Move, Progress};
 use crate::edits::edits;
 use crate::footer::{self, Clock};
 use crate::known::Known;
 use crate::message::{self, Prompt};
 use crate::opened::{Fold, Opened};
+use crate::question_form::QuestionForm;
+use crate::texts::{Shelf, Texts, TextsEvent};
 use crate::when::when;
 use crate::work::{Wish, Work};
 use crate::{names, notes, row, tasks};
@@ -42,6 +51,8 @@ const NEAR_END: Pixels = px(64.);
 /// The space above the first row, where older ones are announced.
 const START_SLOT: Pixels = px(32.);
 const PADDING: Pixels = px(16.);
+/// Over the end of the chat, the message box shows what else goes on. This stays free for it, also while there is nothing.
+const PILL: Pixels = px(32.);
 /// How far beyond the view rows are measured.
 const OVERDRAW: Pixels = px(400.);
 const FADE: Duration = Duration::from_millis(200);
@@ -54,16 +65,25 @@ pub struct Feed {
     /// Of the rows, see [`Activity::in_chat`].
     pub activity: Activity,
     pub waits_for_permission: bool,
+    /// What the agent asks the user.
+    pub approvals: Vec<Approval>,
     pub known: Arc<Known>,
 }
 
 /// What the user wants.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ChatEvent {
     /// The rows before the first one are needed.
     LoadOlder,
     /// A file beside the chat. Its path is as the agent wrote it.
     OpenFile(String),
+    /// A page on the web.
+    OpenPage(String),
+    /// The user answered an approval. Tell the result with [`ChatView::answered`].
+    Answer {
+        request: String,
+        response: AgentPermissionResponse,
+    },
 }
 
 pub struct ChatView {
@@ -90,6 +110,10 @@ pub struct ChatView {
     to_end: ToEnd,
     /// How wide the rows were when they were last drawn.
     width: Pixels,
+    /// By the approvals.
+    progress: HashMap<String, Progress>,
+    forms: HashMap<String, (Entity<QuestionForm>, [Subscription; 2])>,
+    texts: Entity<Texts>,
     clock: Clock,
     steady: Box<dyn Fn(&App) -> Duration>,
     focus: FocusHandle,
@@ -158,6 +182,8 @@ impl ChatView {
         let list = ListState::new(2, ListAlignment::Top, OVERDRAW).measure_all();
         list.set_follow_mode(FollowMode::Tail);
         let opened = cx.background_executor().now();
+        let texts = cx.new(Texts::new);
+        cx.subscribe(&texts, Self::hear_texts).detach();
         let rows = &feed.open.chat.rows;
         let has_rows = !rows.settled.is_empty() || !rows.live.is_empty();
         let mut view = Self {
@@ -178,6 +204,9 @@ impl ChatView {
             kept_down: None,
             to_end: ToEnd::Hidden,
             width: px(0.),
+            progress: HashMap::new(),
+            forms: HashMap::new(),
+            texts,
             clock: Rc::new(clock),
             steady: Box::new(move |cx| cx.background_executor().now() - opened),
             focus: cx.focus_handle(),
@@ -191,6 +220,7 @@ impl ChatView {
     pub fn show(&mut self, feed: Feed, cx: &mut Context<Self>) {
         let had = self.reach().first;
         self.feed = feed;
+        self.forget_approvals();
         self.look_again();
         self.keep_open();
         let came = match (&self.feed.open.older, self.asked) {
@@ -209,6 +239,144 @@ impl ChatView {
             self.follow_older(asks, cx);
         }
         cx.notify();
+    }
+
+    /// The daemon took an answer, or it did not get there.
+    pub fn answered(&mut self, request: &str, is_ok: bool, cx: &mut Context<Self>) {
+        if let Some(progress) = self.progress.get_mut(request) {
+            progress.is_answering = false;
+        }
+        if let Some((form, _)) = self.forms.get(request) {
+            form.update(cx, |form, cx| form.answered(is_ok, cx));
+        }
+        self.end_changed(cx);
+    }
+
+    /// Tells the texts which rows there are, each of them once.
+    fn arrange_texts(&self, cx: &mut Context<Self>) {
+        let rows = self.rows().iter().flat_map(|row| match &row.item {
+            Item::Group(group) => group.calls.iter().map(|call| call.id.as_str()).collect(),
+            Item::Row(row) => vec![row.id.as_str()],
+            Item::Folded(_) | Item::Message(_) => vec![],
+        });
+        let approvals = self.feed.approvals.iter().map(|own| own.id.as_str());
+        let mut seen = HashSet::new();
+        let ids: Vec<_> = rows
+            .chain(approvals)
+            .filter(|id| seen.insert(*id))
+            .collect();
+        let folder = self.feed.known.folder.as_deref();
+        self.texts.update(cx, |texts, _| {
+            texts.set_folder(folder);
+            texts.arrange(ids.into_iter());
+        });
+    }
+
+    fn hear_texts(&mut self, _: Entity<Texts>, event: &TextsEvent, cx: &mut Context<Self>) {
+        match event {
+            TextsEvent::Resized(id) => {
+                let has = |row: &Placed| match &row.item {
+                    Item::Group(group) => group.calls.iter().any(|call| *call.id == **id),
+                    item => item.id() == id.as_str(),
+                };
+                if let Some(at) = self.rows().iter().position(has) {
+                    self.list.remeasure_items(at + 1..at + 2);
+                    cx.notify();
+                }
+            }
+            TextsEvent::Followed(followed, Press::Click { .. }) => self.follow(followed, cx),
+            // There is no menu yet.
+            TextsEvent::Followed(_, Press::Menu(_)) => {}
+        }
+    }
+
+    fn follow(&self, followed: &Followed, cx: &mut Context<Self>) {
+        let around = links::Context {
+            workspace: self.feed.known.folder.as_deref(),
+            folder: None,
+            is_written_link: !followed.is_found,
+            is_address: !followed.is_found,
+        };
+        match links::classify(&followed.url, around) {
+            Some(Link::File(file) | Link::MaybeFile(file)) => {
+                cx.emit(ChatEvent::OpenFile(file.path));
+            }
+            // Before another program opens something, the user has to be asked.
+            Some(Link::External) => {
+                if let Address::Web(url) = Address::of(&followed.url) {
+                    cx.emit(ChatEvent::OpenPage(url));
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn forget_approvals(&mut self) {
+        let approvals = &self.feed.approvals;
+        let waits = |id: &String| approvals.iter().any(|own| own.id == *id);
+        self.progress.retain(|id, _| waits(id));
+        self.forms.retain(|id, _| waits(id));
+    }
+
+    /// What is below the last row has another height now.
+    fn end_changed(&self, cx: &mut Context<Self>) {
+        let end = self.rows().len() + 1;
+        self.list.remeasure_items(end..end + 1);
+        cx.notify();
+    }
+
+    fn make_forms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for Approval { id, asks } in &self.feed.approvals {
+            let Asks::Answers(questions) = asks else {
+                continue;
+            };
+            let own = self.forms.get(id);
+            if own.is_some_and(|(form, _)| form.read(cx).asks(questions)) {
+                continue;
+            }
+            let shelf = self.shelf(id);
+            let form =
+                cx.new(|cx| QuestionForm::new(id.clone(), shelf, questions.clone(), window, cx));
+            let request = id.clone();
+            let heard = [
+                cx.observe(&form, |view, _, cx| view.end_changed(cx)),
+                cx.subscribe(&form, move |_, _, response, cx| {
+                    cx.emit(ChatEvent::Answer {
+                        request: request.clone(),
+                        response: response.clone(),
+                    });
+                }),
+            ];
+            self.forms.insert(id.clone(), (form, heard));
+        }
+    }
+
+    fn shelf(&self, id: &str) -> Shelf {
+        Shelf {
+            texts: self.texts.clone(),
+            row: SharedString::from(id),
+        }
+    }
+
+    fn answer(&mut self, request: &str, what: Move, cx: &mut Context<Self>) {
+        let progress = self.progress.entry(request.to_owned()).or_default();
+        match what {
+            Move::Toggle => {
+                progress.is_closed = !progress.is_closed;
+                self.list.pause_following_tail();
+            }
+            Move::Choose(_) if progress.is_answering => return,
+            Move::Choose(action) => {
+                let response = action.response();
+                progress.chosen = Some(action.id);
+                progress.is_answering = true;
+                cx.emit(ChatEvent::Answer {
+                    request: request.to_owned(),
+                    response,
+                });
+            }
+        }
+        self.end_changed(cx);
     }
 
     /// Goes to the end and stays there while more comes in.
@@ -445,11 +613,21 @@ impl ChatView {
         }
     }
 
+    /// The keys belong to a field in one of the cards.
+    fn is_writing(&self, window: &Window, cx: &App) -> bool {
+        let mut forms = self.forms.values();
+        forms.any(|(form, _)| form.read(cx).is_writing(window, cx))
+    }
+
     /// As far as a browser goes with these keys.
-    fn press_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn press_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         const LINE: Pixels = px(40.);
         let modifiers = event.keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
+            return;
+        }
+        let is_for_pages = matches!(&*event.keystroke.key, "pageup" | "pagedown");
+        if !is_for_pages && self.is_writing(window, cx) {
             return;
         }
         let page = self.list.viewport_bounds().size.height * 0.875;
@@ -586,9 +764,15 @@ impl ChatView {
             return self.draw_start(view, cx);
         };
         let Some(placed) = self.rows().get(at) else {
-            return self.draw_end(is_compact, cx);
+            return self.draw_end(view, is_compact, window, cx);
         };
-        let content = self.draw_item(placed, view, window, cx);
+        let is_live = self.first + at >= self.shown.settled && self.feed.activity.is_working;
+        let growth = if is_live {
+            Growth::Growing
+        } else {
+            Growth::Complete
+        };
+        let content = self.draw_item(placed, growth, view, window, cx);
         let footer = placed.footer.as_ref();
         let footer = footer
             .map(|footer| footer::completed(footer, &(self.clock)(cx), cx).into_any_element());
@@ -598,6 +782,7 @@ impl ChatView {
     fn draw_item(
         &self,
         placed: &Placed,
+        growth: Growth,
         view: &Entity<Self>,
         window: &Window,
         cx: &App,
@@ -623,6 +808,7 @@ impl ChatView {
             opened: &self.opened,
             known: &self.feed.known,
             wish: Rc::new(move |wish, cx| view.update(cx, |view, cx| view.grant(wish, cx))),
+            texts: self.texts.clone(),
         };
         let row = match &placed.item {
             Item::Row(row) => row,
@@ -633,7 +819,11 @@ impl ChatView {
         let fold = Fold::Row(id.to_owned());
         let is_open = self.opened.has(&fold);
         match &row.content {
-            Content::Reply(reply) => message::reply(id, &reply.text, placed, cx).into_any_element(),
+            Content::Reply(reply) => {
+                let shelf = self.shelf(id);
+                message::reply(id, &reply.text, growth, placed, &shelf, window, cx)
+                    .into_any_element()
+            }
             Content::ToolCall(_) | Content::Thought(_) => work
                 .call(row, true, window, cx)
                 .unwrap_or_else(|| div().into_any_element()),
@@ -690,7 +880,48 @@ impl ChatView {
             .into_any_element()
     }
 
-    fn draw_end(&self, is_compact: bool, cx: &App) -> AnyElement {
+    /// What waits for the user.
+    fn draw_approvals(
+        &self,
+        view: &Entity<Self>,
+        is_compact: bool,
+        window: &Window,
+        cx: &App,
+    ) -> Option<impl IntoElement> {
+        let none = Progress::default();
+        let cards = self.feed.approvals.iter().filter_map(|own| {
+            let leave = match &own.asks {
+                Asks::Leave(leave) => leave,
+                Asks::Answers(_) => {
+                    let (form, _) = self.forms.get(&own.id)?;
+                    return Some(form.clone().into_any_element());
+                }
+            };
+            let (view, request) = (view.clone(), own.id.clone());
+            let card = Card {
+                id: &own.id,
+                leave,
+                progress: self.progress.get(&own.id).unwrap_or(&none),
+                act: Rc::new(move |what, cx| {
+                    view.update(cx, |view, cx| view.answer(&request, what, cx));
+                }),
+                shelf: self.shelf(&own.id),
+                is_compact,
+            };
+            Some(card.draw(window, cx))
+        });
+        let cards: Vec<_> = cards.collect();
+        let has_any = !cards.is_empty();
+        has_any.then(|| div().flex().flex_col().gap_2().children(cards))
+    }
+
+    fn draw_end(
+        &self,
+        view: &Entity<Self>,
+        is_compact: bool,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
         let footer = if self.feed.activity.is_working {
             Some(footer::working(
                 self.shown.running_since,
@@ -701,12 +932,24 @@ impl ChatView {
             let footer = self.shown.footer.as_ref();
             footer.map(|footer| footer::completed(footer, &(self.clock)(cx), cx))
         };
-        match footer {
-            Some(footer) => row::place_plain(footer.into_any_element(), is_compact)
-                .pb(PADDING)
-                .into_any_element(),
-            None => div().h(PADDING).into_any_element(),
-        }
+        let footer = footer.map(|footer| row::place_plain(footer.into_any_element(), is_compact));
+        // The footer has some of the space below it already.
+        let below = if footer.is_some() && self.feed.approvals.is_empty() {
+            footer::SPACE_BELOW
+        } else {
+            px(0.)
+        };
+        let approvals = self.draw_approvals(view, is_compact, window, cx);
+        let approvals =
+            approvals.map(|cards| row::place_plain(cards.into_any_element(), is_compact));
+        div()
+            .w_full()
+            .pb(PADDING + space_for_pills(is_compact) - below)
+            .flex()
+            .flex_col()
+            .children(footer)
+            .children(approvals)
+            .into_any_element()
     }
 
     fn draw_list(view: Entity<Self>, is_compact: bool, state: ListState) -> impl IntoElement {
@@ -759,7 +1002,7 @@ impl ChatView {
                 .relative()
                 .size_full()
                 .children(bar)
-                .children(own.draw_to_end(&view, cx))
+                .children(own.draw_to_end(&view, is_compact, cx))
                 .when(is_held, |over| over.child(Self::follow_mouse(view.clone())))
         })
         .absolute()
@@ -787,7 +1030,7 @@ impl ChatView {
         .size_0()
     }
 
-    fn draw_to_end(&self, view: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+    fn draw_to_end(&self, view: &Entity<Self>, is_compact: bool, cx: &App) -> Option<AnyElement> {
         let leaving = match self.to_end {
             ToEnd::Hidden => return None,
             ToEnd::Shown => false,
@@ -829,7 +1072,7 @@ impl ChatView {
             .absolute()
             .left_0()
             .right_0()
-            .bottom(PADDING)
+            .bottom(below_button(is_compact))
             .flex()
             .justify_center()
             .child(button);
@@ -837,8 +1080,10 @@ impl ChatView {
     }
 
     fn draw_empty(&self, cx: &App) -> Option<AnyElement> {
-        let is_empty =
-            self.rows().is_empty() && !self.feed.activity.is_working && self.shown.footer.is_none();
+        let is_empty = self.rows().is_empty()
+            && self.feed.approvals.is_empty()
+            && !self.feed.activity.is_working
+            && self.shown.footer.is_none();
         let theme = cx.theme();
         is_empty.then(|| {
             div()
@@ -857,6 +1102,22 @@ impl ChatView {
                 .into_any_element()
         })
     }
+}
+
+/// Between the last row and the message box.
+fn space_for_pills(is_compact: bool) -> Pixels {
+    let (above, below) = if is_compact {
+        (px(24.), px(8.))
+    } else {
+        (px(20.), px(10.))
+    };
+    above + PILL + below
+}
+
+/// From the button that goes to the end to the message box.
+fn below_button(is_compact: bool) -> Pixels {
+    let around = if is_compact { px(8.) } else { px(10.) };
+    around + PILL + around
 }
 
 /// Whether this is the row where it opens.
@@ -899,6 +1160,8 @@ fn strs(ids: &[String]) -> Vec<&str> {
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.make_forms(window, cx);
+        self.arrange_texts(cx);
         let size = window.viewport_size();
         let is_compact = Viewport::new(size.width.into(), size.height.into()).is_compact();
         let theme = cx.theme();
@@ -913,10 +1176,11 @@ impl Render for ChatView {
                 .justify_center()
                 .child(spinner(names::FIRST_FILL, SpinnerSize::Small, color))
         });
+        let rows = Self::draw_list(cx.entity(), is_compact, self.list.clone());
         let list = div()
             .size_full()
             .when(!is_visible, |list| list.opacity(0.))
-            .child(Self::draw_list(cx.entity(), is_compact, self.list.clone()));
+            .child(selectable(self.texts.read(cx).selection(), rows, cx));
         div()
             .relative()
             .size_full()

@@ -311,7 +311,7 @@ impl Directory {
             let folder = Folder {
                 path: &one.cwd,
                 real_path: real,
-                checkout: &git::checkout(&one.cwd).await,
+                checkout: &git::checkout(&one.cwd, &self.worktrees).await,
                 managed: Managed::Outside,
             };
             next.place(&folder, since, until, &self.around());

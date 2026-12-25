@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use paseo_core::git::branch_name;
 use paseo_protocol::{
     CheckoutDiffGetResponsePayloadError as WireError, CheckoutDiscardChangesRequest,
     CheckoutDiscardChangesResponse, CheckoutDiscardChangesResponsePayload,
@@ -81,7 +82,8 @@ async fn pull(daemon: &Arc<Daemon>, request: CheckoutPullRequest) -> CheckoutPul
 
 async fn send(daemon: &Arc<Daemon>, request: CheckoutPushRequest) -> CheckoutPushResponse {
     let folder = request.cwd.clone();
-    let work = async move { git::send(&folder).await };
+    let all = daemon.workspaces.all_worktrees().to_owned();
+    let work = async move { git::send(&folder, &all).await };
     let error = act(daemon, &request.cwd, work).await.err();
     if error.is_none() {
         ask_again(daemon, &request.cwd);
@@ -144,7 +146,7 @@ async fn try_merge_into(
     if request.require_clean_target == Some(true) && state.dirty {
         return Err(unknown(&NotDone::Dirty));
     }
-    let base = state.base.map(|base| base.branch);
+    let base = state.base.map(|base| branch_name(&base.name).to_owned());
     let base = request.base_ref.clone().or(base);
     let base = base.filter(|base| !base.is_empty());
     let base = base.ok_or_else(|| unknown(&"Base branch is required for merge"))?;
