@@ -3,11 +3,15 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use paseo_command_center::Tab;
+use paseo_command_center_view::names as center;
 use paseo_protocol::{WorkspaceLabelColor, WorkspaceLabelDefinition};
 use paseo_screens::Themes;
 use paseo_settings::ThemeChoice;
+use paseo_ui::names::Name;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::toast::TOAST;
+use paseo_workspaces::Subject;
 use paseo_workspaces_view::names as list;
 use paseo_workspaces_view::new_workspace::names as fields;
 
@@ -142,4 +146,53 @@ fn a_theme_is_chosen_in_it_and_with_the_key() {
     open_settings(&mut app);
     app.driver.press(key);
     assert_eq!(now.get(), ThemeChoice::Dark);
+}
+
+#[test]
+fn a_file_that_is_chosen_opens_in_a_tab_and_gives_its_path() {
+    let copy_path = "workspace:tab:copy-file-path";
+    let mut app = App::with_archive();
+    app.driver.click(&row("one"));
+    app.look_for("copy file path");
+    assert!(!app.is_there(&entry(copy_path)), "no file is open");
+    app.driver.press("escape");
+
+    with(&mut app.driver, "p");
+    app.settle();
+    let file = Name::of("command-center-file-row", "src/main.rs");
+    app.asked.take();
+    app.driver.click(&file);
+    app.settle();
+    assert!(!app.is_open());
+    let tab = list::tab(&Subject::File("src/main.rs".into()));
+    assert!(app.is_there(&tab));
+    let told = app.asked.take();
+    assert!(told.contains(&"open src/main.rs in /".into()), "{told:?}");
+
+    app.look_for("copy file path");
+    app.take_entry(copy_path);
+    let copied = app.driver.update(|_, cx| cx.read_from_clipboard()?.text());
+    assert_eq!(copied.as_deref(), Some("/src/main.rs"));
+}
+
+/// It has a tab again, and stays in the archive.
+#[test]
+fn an_archived_agent_that_is_chosen_opens() {
+    let mut app = App::with_archive();
+    app.driver.click(&row("one"));
+    app.settle();
+    let tab = list::tab(&Subject::Agent("gone".into()));
+    assert!(!app.is_there(&tab));
+    with(&mut app.driver, "y");
+    app.settle();
+    assert!(app.is_there(&center::tab(Tab::Archived)));
+    app.asked.take();
+    app.driver
+        .click(&Name::of("command-center-archived-agent", "gone"));
+    app.settle();
+    assert!(!app.is_open());
+    assert!(app.is_there(&tab));
+    let told = app.asked.take();
+    assert!(told.iter().any(|told| told.contains("gone")), "{told:?}");
+    assert!(!told.iter().any(|told| told.starts_with("bring back")));
 }

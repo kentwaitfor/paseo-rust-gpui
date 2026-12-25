@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{App as Gpui, Task};
-use paseo_archive::{Before, Latest, LatestWorkspace, Place, Workspace};
+use paseo_archive::{ArchivedAgent, Before, Latest, LatestWorkspace, Place, Workspace};
 use paseo_client::questions::Failure;
 use paseo_command_center::Tab;
 use paseo_command_center_contents::{Answer as Found, Ask, Can};
@@ -91,11 +91,22 @@ impl SearchesArchive for Asked {
     fn follow_archived_agents(
         &self,
         place: Place<HostId>,
-        _: Hear<LatestAgents>,
-        _: &mut Gpui,
+        mut hear: Hear<LatestAgents>,
+        cx: &mut Gpui,
     ) -> Task<()> {
         self.note(format!("follow the archive of {}", place.workspace));
-        Task::ready(())
+        let agent = ArchivedAgent {
+            place,
+            id: "gone".into(),
+            title: Some("Long gone".into()),
+            provider: "claude".into(),
+            archived_at: 0,
+        };
+        let latest = Latest {
+            rows: vec![Rc::new(agent)],
+            is_all: true,
+        };
+        cx.spawn(async move |cx| cx.update(|cx| hear(Rc::new(latest), cx)))
     }
 
     fn follow_plainness(&self, folder: &str, mut hear: Hear<bool>, cx: &mut Gpui) -> Task<()> {
@@ -128,7 +139,7 @@ fn found(workspace: &str) -> Name {
 
 impl App {
     /// The daemon can search its archive.
-    fn with_archive() -> Self {
+    pub(super) fn with_archive() -> Self {
         let mut app = Self::open(WIDE);
         app.follow(Told {
             host: Some("host".into()),

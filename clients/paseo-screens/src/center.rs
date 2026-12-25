@@ -16,18 +16,19 @@ use paseo_command_center_contents::{
 use paseo_command_center_entries::{Do, OpenTab, Paseo, Root, TabDo, TabKind, Workspace};
 use paseo_command_center_entries::{root, workspace};
 use paseo_command_center_view::{CenterEvent, CenterView};
+use paseo_content::links::full_path;
 use paseo_settings::ThemeChoice;
 use paseo_shortcuts::Action;
 use paseo_ui::shell::Asked;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::shortcuts::{Answers, ShortcutStore, platform, run};
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::{Action as OfWorkspace, Closing, HostId, Subject, WorkspaceKey};
+use paseo_workspaces::{Action as OfWorkspace, Closing, FileSpot, HostId, Subject, WorkspaceKey};
 
 use crate::archiving::DIVERGED;
 use crate::daemon::{Answer, Hear, History};
 use crate::screens::{Clock, Screens};
-use crate::terminals::copy_id;
+use crate::terminals::{copy, copy_id};
 use crate::themes::Themes;
 
 pub type LatestWorkspaces = Rc<Latest<LatestWorkspace<HostId>>>;
@@ -392,6 +393,7 @@ impl Screens {
             | Do::Tab(TabDo::CopyId | TabDo::CloseLeft | TabDo::CloseRight | TabDo::CloseOthers) => {
                 true
             }
+            Do::Tab(TabDo::CopyPath) => matches!(self.shown_tab(), Some(Subject::File(_))),
             Do::Tab(TabDo::Rename) => matches!(self.shown_tab(), Some(Subject::Terminal(_))),
             _ => false,
         }
@@ -412,9 +414,23 @@ impl Screens {
                     self.do_entry(what, window, cx);
                 }
             }
-            // There is no view of a file or of something archived yet. The rest leaves the command
-            // center open.
-            Row::File(_) | Row::Archived(_) | Row::ShowAll(_) => {}
+            Row::File(path) => {
+                let open = self.open_one(cx).cloned();
+                if let Some((key, file)) = open.zip(FileSpot::new(path, None, None)) {
+                    self.open_file(key, file, cx);
+                }
+            }
+            // It stays archived.
+            Row::Archived(Archived::Agent(agent)) => {
+                self.visit(agent.workspace.clone(), window, cx);
+                if let Some(tabs) = self.open_tabs() {
+                    tabs.go_to(Subject::Agent(agent.id.clone()));
+                }
+                self.show(window, cx);
+            }
+            // There is no page for an archived workspace yet. The last leaves the command center
+            // open.
+            Row::Archived(Archived::Workspace(_)) | Row::ShowAll(_) => {}
         }
     }
 
@@ -468,6 +484,13 @@ impl Screens {
             TabDo::CloseRight => Closing::Right,
             TabDo::CloseOthers => Closing::Others,
             TabDo::CopyId => return copy_id(&tab, cx),
+            TabDo::CopyPath => {
+                if let Subject::File(path) = &tab {
+                    let folder = self.folder().unwrap_or_default();
+                    copy(&full_path(path, folder), "Path", cx);
+                }
+                return;
+            }
             TabDo::Rename => {
                 if let Subject::Terminal(id) = &tab {
                     self.rename_terminal(id, window, cx);

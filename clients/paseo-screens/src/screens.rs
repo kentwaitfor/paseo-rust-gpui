@@ -567,7 +567,7 @@ impl Screens {
     }
 
     /// Where the open workspace is.
-    fn folder(&self) -> Option<&str> {
+    pub(crate) fn folder(&self) -> Option<&str> {
         self.workspace()?.workspace_directory.as_deref()
     }
 
@@ -693,7 +693,7 @@ impl Screens {
     }
 
     /// Goes to a file of a workspace, unless the user has gone elsewhere meanwhile.
-    fn open_file(&mut self, key: WorkspaceKey, file: FileSpot, cx: &mut Context<Self>) {
+    pub(crate) fn open_file(&mut self, key: WorkspaceKey, file: FileSpot, cx: &mut Context<Self>) {
         if self.selected.as_ref() != Some(&key) {
             return;
         }
