@@ -1,11 +1,14 @@
 //! The conversation as numbered rows. A reader that was away asks for what came after a number,
 //! so no number is ever used twice.
+//!
+//! Only an outline of the conversation is in memory. The entries lie on a [`Shelf`].
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Item, append_text, same_text};
+use super::shelf::Kind;
+use super::{Item, Outline, Shelf, Unsaved, append_text, same_text};
 
 /// Numbers from `start_seq` to `end_seq`, both included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,12 +66,6 @@ pub struct Entry {
     pub rejected: bool,
 }
 
-impl Entry {
-    fn is_message(&self) -> bool {
-        matches!(self.item, Item::UserMessage { .. })
-    }
-}
-
 /// The user went back to an earlier message, so the entries that began in the rows from
 /// `retire_from_seq` up to `seq` left the conversation. It has a number of its own, `seq`, so that
 /// readers learn of it in order.
@@ -99,8 +96,8 @@ pub enum Part {
 
 /// A part of a conversation. It covers every row from `start_seq` to `end_seq`.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Page<'a> {
-    pub entries: Vec<&'a Entry>,
+pub struct Page {
+    pub entries: Vec<Entry>,
     pub start_seq: Option<u64>,
     pub end_seq: Option<u64>,
     pub has_older: bool,
@@ -120,11 +117,16 @@ pub struct Appended<'a> {
 }
 
 /// The conversation of one agent.
-#[derive(Debug, Clone, PartialEq)]
-pub struct History {
+#[derive(Debug)]
+pub struct History<S = Unsaved> {
     /// Changes when the numbering starts again, so that a reader knows its numbers are old.
     pub epoch: String,
-    entries: Vec<Entry>,
+    shelf: S,
+    /// Every entry, in order.
+    outlines: Vec<Outline>,
+    /// The entries that are in memory, by their first row: the last one, and those that the shelf
+    /// does not have as they are now.
+    held: BTreeMap<u64, Held>,
     next_seq: u64,
     retired: Retired,
     /// The number of the last move to another provider, or 0. What came before it belongs to
@@ -132,31 +134,212 @@ pub struct History {
     segment_start: u64,
 }
 
+#[derive(Debug)]
+struct Held {
+    entry: Entry,
+    state: State,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    /// The shelf does not have it yet.
+    Changed,
+    Shelved,
+    /// The shelf missed a change, so only memory has it as it is.
+    Lost,
+}
+
 impl History {
+    /// A conversation that nobody saves.
     pub fn new(epoch: String) -> Self {
-        Self {
-            epoch,
-            entries: vec![],
-            next_seq: 1,
-            retired: Retired::default(),
-            segment_start: 0,
-        }
+        Self::on(Unsaved, epoch)
+    }
+}
+
+impl<S: Shelf> History<S> {
+    /// A new conversation, whose entries will lie on this shelf.
+    pub fn on(shelf: S, epoch: String) -> Self {
+        Self::restore(shelf, epoch, vec![], 1, Retired::default())
     }
 
     /// A conversation that was saved. `next_seq` can be past the last entry.
-    pub fn restore(epoch: String, entries: Vec<Entry>, next_seq: u64, retired: Retired) -> Self {
-        let moves = entries.iter().rfind(|entry| entry.item.is_move());
+    pub fn restore(
+        shelf: S,
+        epoch: String,
+        mut outlines: Vec<Outline>,
+        next_seq: u64,
+        retired: Retired,
+    ) -> Self {
+        for index in 1..outlines.len() {
+            let (before, rest) = outlines.split_at_mut(index);
+            share_turn(before, &mut rest[0]);
+        }
+        let moves = outlines.iter().rfind(|entry| entry.kind == Kind::Move);
         Self {
             segment_start: moves.map_or(0, |entry| entry.seq_start),
             epoch,
-            entries,
+            shelf,
+            outlines,
+            held: BTreeMap::new(),
             next_seq,
             retired,
         }
     }
 
-    pub fn entries(&self) -> &[Entry] {
-        &self.entries
+    pub fn shelf_mut(&mut self) -> &mut S {
+        &mut self.shelf
+    }
+
+    /// The shelf has the entry that begins here as it is now, or it missed a change of it.
+    pub fn shelved(&mut self, seq_start: u64, has_it: bool) {
+        let last = self.outlines.last().map(|entry| entry.seq_start);
+        let Some(held) = self.held.get_mut(&seq_start) else {
+            return;
+        };
+        held.state = match held.state {
+            State::Lost => State::Lost,
+            _ if has_it => State::Shelved,
+            _ => State::Lost,
+        };
+        // The next piece of a message joins the last entry.
+        if held.state == State::Shelved && last != Some(seq_start) {
+            self.held.remove(&seq_start);
+        }
+    }
+
+    /// How many entries it has.
+    pub fn len(&self) -> usize {
+        self.outlines.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.outlines.is_empty()
+    }
+
+    /// The whole conversation.
+    pub fn entries(&self) -> Result<Vec<Entry>, S::Error> {
+        self.read(0..self.len())
+    }
+
+    /// The last entries.
+    pub fn latest(&self, count: usize) -> Result<Vec<Entry>, S::Error> {
+        self.read(self.len().saturating_sub(count)..self.len())
+    }
+
+    /// The messages of the user and the agent that go on after this row.
+    pub fn messages_after(&self, seq: u64) -> Result<Vec<Entry>, S::Error> {
+        self.select(|entry| {
+            matches!(entry.kind, Kind::User(_) | Kind::Assistant) && entry.seq_end > seq
+        })
+    }
+
+    /// The first entry for which `read` has an answer, and that answer.
+    pub fn find_map<T>(
+        &self,
+        mut read: impl FnMut(&Entry) -> Option<T>,
+    ) -> Result<Option<T>, S::Error> {
+        const AT_ONCE: usize = 256;
+        for start in (0..self.len()).step_by(AT_ONCE) {
+            let entries = self.read(start..self.len().min(start + AT_ONCE))?;
+            if let Some(found) = entries.iter().find_map(&mut read) {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn outlines(&self) -> &[Outline] {
+        &self.outlines
+    }
+
+    /// The entries whose outline is wanted, in order.
+    pub(super) fn select(&self, wanted: impl Fn(&Outline) -> bool) -> Result<Vec<Entry>, S::Error> {
+        let places = (0..self.len()).filter(|&index| wanted(&self.outlines[index]));
+        self.read_all(places)
+    }
+
+    /// Reads these entries, those next to each other together.
+    fn read_all(&self, places: impl Iterator<Item = usize>) -> Result<Vec<Entry>, S::Error> {
+        let mut entries = vec![];
+        let mut run = 0..0;
+        for index in places {
+            if index != run.end {
+                entries.append(&mut self.read(run)?);
+                run = index..index;
+            }
+            run.end = index + 1;
+        }
+        entries.append(&mut self.read(run)?);
+        Ok(entries)
+    }
+
+    pub(super) fn read_one(&self, index: usize) -> Result<Option<Entry>, S::Error> {
+        Ok(self.read(index..index + 1)?.pop())
+    }
+
+    fn read(&self, places: std::ops::Range<usize>) -> Result<Vec<Entry>, S::Error> {
+        let outlines = &self.outlines[places];
+        let is_away = |entry: &&Outline| !self.held.contains_key(&entry.seq_start);
+        let first = outlines.iter().find(is_away);
+        let last = outlines.iter().rfind(is_away);
+        let shelved = match (first, last) {
+            (Some(first), Some(last)) => self.shelf.read(first.seq_start, last.seq_start)?,
+            _ => vec![],
+        };
+        let mut shelved = shelved.into_iter().peekable();
+        let mut entries = Vec::with_capacity(outlines.len());
+        for Outline { seq_start, .. } in outlines {
+            while shelved
+                .next_if(|entry| entry.seq_start < *seq_start)
+                .is_some()
+            {}
+            match self.held.get(seq_start) {
+                Some(held) => entries.push(held.entry.clone()),
+                None => entries.extend(shelved.next_if(|entry| entry.seq_start == *seq_start)),
+            }
+        }
+        Ok(entries)
+    }
+
+    /// Takes an entry into memory to change it.
+    fn hold(&mut self, index: usize) -> Result<Option<&mut Held>, S::Error> {
+        let seq = self.outlines[index].seq_start;
+        if !self.held.contains_key(&seq) {
+            let Some(entry) = self.read_one(index)? else {
+                return Ok(None);
+            };
+            let state = State::Shelved;
+            self.held.insert(seq, Held { entry, state });
+        }
+        Ok(self.held.get_mut(&seq))
+    }
+
+    /// Changes an entry without a new row. `None` if `change` says that it did nothing.
+    fn change(
+        &mut self,
+        index: usize,
+        change: impl FnOnce(&mut Entry) -> bool,
+    ) -> Result<Option<&Entry>, S::Error> {
+        let is_last = index + 1 == self.len();
+        let seq = self.outlines[index].seq_start;
+        let changed = match self.hold(index)? {
+            Some(held) => {
+                let changed = change(&mut held.entry);
+                if changed && held.state == State::Shelved {
+                    held.state = State::Changed;
+                }
+                changed
+            }
+            None => false,
+        };
+        if !changed {
+            let is_shelved = |held: &Held| held.state == State::Shelved;
+            if !is_last && self.held.get(&seq).is_some_and(is_shelved) {
+                self.held.remove(&seq);
+            }
+            return Ok(None);
+        }
+        Ok(self.held.get(&seq).map(|held| &held.entry))
     }
 
     /// The number that the next row gets.
@@ -169,35 +352,66 @@ impl History {
         self.segment_start
     }
 
+    /// The last move to another provider.
+    pub(super) fn last_move(&self) -> Result<Option<Entry>, S::Error> {
+        if self.segment_start == 0 {
+            return Ok(None);
+        }
+        self.read_one(self.first_from(self.segment_start))
+    }
+
     /// The entries since the last move to another provider.
-    pub fn segment(&self) -> &[Entry] {
-        &self.entries[self.first_from(self.segment_start + 1)..]
+    fn segment(&self) -> &[Outline] {
+        &self.outlines[self.first_from(self.segment_start + 1)..]
     }
 
     /// Whether the agent moved to its provider and the user said nothing since.
     pub fn is_segment_empty(&self) -> bool {
-        self.segment_start > 0 && !self.segment().iter().any(Entry::is_message)
+        self.segment_start > 0 && !self.segment().iter().any(Outline::is_message)
     }
 
     /// Whether the agent moved to its provider, and the provider has heard nothing yet.
-    pub fn is_new_to_provider(&self) -> bool {
-        let heard = |entry: &Entry| {
-            entry.is_message() && (!entry.rejected || entry.provider_message_id.is_some())
-        };
-        self.segment_start > 0 && !self.segment().iter().any(heard)
+    pub fn is_new_to_provider(&self) -> Result<bool, S::Error> {
+        if self.segment_start == 0 {
+            return Ok(false);
+        }
+        for index in self.first_from(self.segment_start + 1)..self.len() {
+            if self.outlines[index].is_message()
+                && let Some(entry) = self.read_one(index)?
+                && (!entry.rejected || entry.provider_message_id.is_some())
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The user's messages that the agent's provider got.
+    pub(super) fn messages(&self) -> Result<Vec<Entry>, S::Error> {
+        let start = self.segment_start;
+        self.select(|entry| entry.is_message() && entry.seq_start > start)
+    }
+
+    /// The tool calls of the agent's provider that did not end.
+    pub fn open_calls(&self) -> Result<Vec<Entry>, S::Error> {
+        let start = self.segment_start;
+        self.select(|entry| {
+            matches!(entry.kind, Kind::Call { runs: true, .. }) && entry.seq_start > start
+        })
     }
 
     /// Notes that the provider did not take the messages of a turn. Returns their entries.
-    pub fn reject(&mut self, turn: &str) -> Vec<&Entry> {
-        let of_turn = |entry: &&mut Entry| {
-            entry.is_message() && entry.turn_id.as_deref() == Some(turn) && !entry.rejected
-        };
-        let rejected = self.entries.iter_mut().filter(of_turn);
-        let rejected = rejected.map(|entry| {
-            entry.rejected = true;
-            &*entry
-        });
-        rejected.collect()
+    pub fn reject(&mut self, turn: &str) -> Result<Vec<Entry>, S::Error> {
+        let mut rejected = vec![];
+        for index in 0..self.len() {
+            let entry = &self.outlines[index];
+            if !entry.is_message() || !entry.is_of(turn) {
+                continue;
+            }
+            let reject = |entry: &mut Entry| !std::mem::replace(&mut entry.rejected, true);
+            rejected.extend(self.change(index, reject)?.cloned());
+        }
+        Ok(rejected)
     }
 
     /// The numbering as a reader knows it. For one who does not know that the user can go back, a
@@ -212,28 +426,30 @@ impl History {
     }
 
     /// Takes the entries that begin at `from` or later out of the conversation, and returns them.
-    pub fn retire(&mut self, from: u64) -> (Retirement, Vec<Entry>) {
+    pub fn retire(&mut self, from: u64) -> Result<(Retirement, Vec<Entry>), S::Error> {
+        let first = self.first_from(from);
+        let left = self.read(first..self.len())?;
         let retirement = Retirement {
             seq: self.next_seq,
             retire_from_seq: from,
         };
         self.next_seq += 1;
-        let left = self.entries.split_off(self.first_from(from));
+        self.outlines.truncate(first);
+        self.held.split_off(&from);
+        let kept = self.outlines.iter();
+        let kept: HashSet<_> = kept.filter_map(|entry| entry.turn.as_deref()).collect();
         for entry in &left {
             if let Item::ToolCall(call) = &entry.item {
                 self.retired.tool_calls.insert(call.call_id.clone());
             }
             if let Some(turn) = &entry.turn_id
-                && !self
-                    .entries
-                    .iter()
-                    .any(|kept| kept.turn_id.as_ref() == Some(turn))
+                && !kept.contains(&**turn)
             {
                 self.retired.turns.insert(turn.clone());
             }
         }
         self.retired.retirements.push(retirement);
-        (retirement, left)
+        Ok((retirement, left))
     }
 
     /// Whether a new row comes too late, because its turn or its tool call left the conversation.
@@ -260,37 +476,46 @@ impl History {
         turn: Option<&str>,
         name: &str,
         text: &str,
-    ) -> Option<&Entry> {
-        let known = self.entries.iter().rposition(|entry| {
-            matches!(&entry.item, Item::UserMessage { client_message_id: Some(id), .. } if id == message)
-        });
-        let place = known.or_else(|| {
-            self.entries.iter().position(|entry| {
-                let without_id = matches!(
-                    &entry.item,
-                    Item::UserMessage {
-                        client_message_id: None,
-                        ..
-                    }
-                );
-                without_id
-                    && entry.provider_message_id.is_none()
-                    && turn.is_some()
-                    && entry.turn_id.as_deref() == turn
-            })
-        });
-        let entry = &mut self.entries[place?];
+    ) -> Result<Option<&Entry>, S::Error> {
+        let known = self
+            .outlines
+            .iter()
+            .rposition(|entry| matches!(&entry.kind, Kind::User(Some(id)) if **id == *message));
+        let place = match (known, turn) {
+            (Some(known), _) => Some(known),
+            (None, Some(turn)) => self.nameless(turn)?,
+            (None, None) => None,
+        };
+        let Some(place) = place else {
+            return Ok(None);
+        };
         let (name, text) = (Some(name.to_owned()), Some(text.to_owned()));
-        if (&entry.provider_message_id, &entry.provider_prompt_text) == (&name, &text) {
-            return None;
+        self.change(place, |entry| {
+            if (&entry.provider_message_id, &entry.provider_prompt_text) == (&name, &text) {
+                return false;
+            }
+            (entry.provider_message_id, entry.provider_prompt_text) = (name, text);
+            true
+        })
+    }
+
+    /// The first message of a turn that has neither an id from the client nor a name.
+    fn nameless(&self, turn: &str) -> Result<Option<usize>, S::Error> {
+        for (index, entry) in self.outlines.iter().enumerate() {
+            if entry.kind == Kind::User(None)
+                && entry.is_of(turn)
+                && let Some(entry) = self.read_one(index)?
+                && entry.provider_message_id.is_none()
+            {
+                return Ok(Some(index));
+            }
         }
-        (entry.provider_message_id, entry.provider_prompt_text) = (name, text);
-        Some(entry)
+        Ok(None)
     }
 
     /// The first entry that begins at this number or later.
     fn first_from(&self, seq: u64) -> usize {
-        self.entries.partition_point(|entry| entry.seq_start < seq)
+        self.outlines.partition_point(|entry| entry.seq_start < seq)
     }
 
     /// The retirements in a part of the conversation.
@@ -299,7 +524,7 @@ impl History {
         let all = self.retired.retirements.iter();
         for next in all.filter(|retirement| (start..=end).contains(&retirement.seq)) {
             let last = found.last_mut().filter(|last| {
-                let between = self.entries.get(self.first_from(last.seq));
+                let between = self.outlines.get(self.first_from(last.seq));
                 between.is_none_or(|entry| entry.seq_start >= next.retire_from_seq)
             });
             match last {
@@ -321,8 +546,9 @@ impl History {
         item: Item,
         turn: Option<&str>,
         now: &str,
-    ) -> Appended<'_> {
+    ) -> Result<Appended<'_>, S::Error> {
         let seq = self.next_seq;
+        let joins = self.joins(&item, turn, seq)?;
         self.next_seq += 1;
         if item.is_move() {
             // Another provider can use the same names for its turns and tool calls.
@@ -330,10 +556,14 @@ impl History {
             self.retired.turns.clear();
             self.retired.tool_calls.clear();
         }
-        let joins = self.joins(&item, turn, seq);
-        let index = joins.map_or(self.entries.len(), |(index, _)| index);
-        if let Some((_, how)) = joins {
-            let entry = &mut self.entries[index];
+        let row = Range {
+            start_seq: seq,
+            end_seq: seq,
+        };
+        let start = joins.map_or(seq, |(index, _)| self.outlines[index].seq_start);
+        if let Some((index, how)) = joins
+            && let Some(Held { entry, state }) = self.held.get_mut(&start)
+        {
             match (&mut entry.item, item) {
                 (Item::ToolCall(call), Item::ToolCall(later)) => call.update(*later),
                 (text, later) => append_text(text, &later),
@@ -342,14 +572,17 @@ impl History {
             entry.seq_end = seq;
             match entry.source_seq_ranges.last_mut() {
                 Some(last) if last.end_seq + 1 == seq => last.end_seq = seq,
-                _ => entry.source_seq_ranges.push(Range {
-                    start_seq: seq,
-                    end_seq: seq,
-                }),
+                _ => entry.source_seq_ranges.push(row),
             }
             if !entry.collapsed.iter().any(|known| known == how) {
                 entry.collapsed.push(how.into());
             }
+            if *state == State::Shelved {
+                *state = State::Changed;
+            }
+            let turn = self.outlines[index].turn.take();
+            self.outlines[index] = Outline::of(entry);
+            self.outlines[index].turn = turn;
         } else {
             let prompt = match &item {
                 Item::UserMessage {
@@ -359,86 +592,105 @@ impl History {
                 } => Some(text.clone()),
                 _ => None,
             };
-            self.entries.push(Entry {
+            let entry = Entry {
                 provider: provider.into(),
                 item,
                 timestamp: now.into(),
                 seq_start: seq,
                 seq_end: seq,
-                source_seq_ranges: vec![Range {
-                    start_seq: seq,
-                    end_seq: seq,
-                }],
+                source_seq_ranges: vec![row],
                 turn_metrics: None,
                 turn_id: turn.map(Into::into),
                 collapsed: vec![],
                 provider_message_id: None,
                 provider_prompt_text: prompt,
                 rejected: false,
-            });
+            };
+            // Nothing joins the entry that was the last one, unless it is a tool call.
+            if let Some(before) = self.outlines.last().map(|entry| entry.seq_start)
+                && self
+                    .held
+                    .get(&before)
+                    .is_some_and(|held| held.state == State::Shelved)
+            {
+                self.held.remove(&before);
+            }
+            let mut outline = Outline::of(&entry);
+            share_turn(&self.outlines, &mut outline);
+            self.outlines.push(outline);
+            let state = State::Changed;
+            self.held.insert(seq, Held { entry, state });
         }
-        Appended {
+        Ok(Appended {
             seq,
-            entry: &self.entries[index],
+            entry: &self.held[&start].entry,
             joined: joins.is_some(),
-        }
+        })
     }
 
     /// Puts a turn's facts on its last message from the agent. Without one, they go on its last row
     /// that is not the user's. Returns the entry that has them now.
-    pub fn set_metrics(&mut self, turn: &str, metrics: Vec<Metric>) -> Option<&Entry> {
+    pub fn set_metrics(
+        &mut self,
+        turn: &str,
+        metrics: Vec<Metric>,
+    ) -> Result<Option<&Entry>, S::Error> {
         let mut footer = None;
-        for entry in self.entries.iter_mut().rev() {
-            if entry.turn_id.as_deref() != Some(turn) {
+        for (index, entry) in self.outlines.iter().enumerate().rev() {
+            if !entry.is_of(turn) {
                 continue;
             }
-            match entry.item {
-                Item::AssistantMessage { .. } => {
-                    footer = Some(entry);
+            match entry.kind {
+                Kind::Assistant => {
+                    footer = Some(index);
                     break;
                 }
-                Item::UserMessage { .. } => {}
-                _ if footer.is_none() => footer = Some(entry),
+                Kind::User(_) => {}
+                _ if footer.is_none() => footer = Some(index),
                 _ => {}
             }
         }
-        let entry = footer?;
-        entry.turn_metrics = Some(metrics);
-        Some(entry)
-    }
-
-    /// The text of the agent's last message.
-    pub fn last_message(&self) -> Option<&str> {
-        self.entries
-            .iter()
-            .rev()
-            .find_map(|entry| match &entry.item {
-                Item::AssistantMessage { text, .. } => Some(text.as_str()),
-                _ => None,
-            })
-    }
-
-    /// The text of the agent's last message in this turn.
-    pub fn last_message_of(&self, turn: &str) -> Option<&str> {
-        let mut entries = self.entries.iter().rev();
-        entries.find_map(|entry| match &entry.item {
-            Item::AssistantMessage { text, .. } if entry.turn_id.as_deref() == Some(turn) => {
-                Some(text.as_str())
-            }
-            _ => None,
+        let Some(footer) = footer else {
+            return Ok(None);
+        };
+        self.change(footer, |entry| {
+            entry.turn_metrics = Some(metrics);
+            true
         })
     }
 
+    /// The text of the agent's last message.
+    pub fn last_message(&self) -> Result<Option<String>, S::Error> {
+        self.last_text(|_| true)
+    }
+
+    /// The text of the agent's last message in this turn.
+    pub fn last_message_of(&self, turn: &str) -> Result<Option<String>, S::Error> {
+        self.last_text(|entry| entry.is_of(turn))
+    }
+
+    fn last_text(&self, wanted: impl Fn(&Outline) -> bool) -> Result<Option<String>, S::Error> {
+        let is_it = |entry: &Outline| entry.kind == Kind::Assistant && wanted(entry);
+        let Some(place) = self.outlines.iter().rposition(is_it) else {
+            return Ok(None);
+        };
+        Ok(self.read_one(place)?.and_then(|entry| match entry.item {
+            Item::AssistantMessage { text, .. } => Some(text),
+            _ => None,
+        }))
+    }
+
     /// The user's messages with their numbers and times, for a list to jump from.
-    pub fn prompts(&self) -> Vec<(u64, &str, String)> {
-        let prompt = |entry: &'_ Entry| match &entry.item {
-            Item::UserMessage { text, .. } => Some(preview(text)),
+    pub fn prompts(&self) -> Result<Vec<(u64, String, String)>, S::Error> {
+        let prompts = self.select(Outline::is_message)?.into_iter();
+        let prompt = |entry: Entry| match &entry.item {
+            Item::UserMessage { text, .. } => {
+                let shown = preview(text);
+                Some((entry.seq_start, entry.timestamp, shown))
+            }
             _ => None,
         };
-        self.entries
-            .iter()
-            .filter_map(|entry| Some((entry.seq_start, &*entry.timestamp, prompt(entry)?)))
-            .collect()
+        Ok(prompts.filter_map(prompt).collect())
     }
 
     /// At most `limit` entries, or all with 0. The latest part can hold more, because it must
@@ -446,10 +698,10 @@ impl History {
     ///
     /// With `whole_turns` the latest and earlier parts hold more, so that they do not begin or end
     /// in the middle of a turn.
-    pub fn page(&self, part: Part, limit: usize, whole_turns: bool) -> Page<'_> {
+    pub fn page(&self, part: Part, limit: usize, whole_turns: bool) -> Result<Page, S::Error> {
         let max = self.next_seq - 1;
         let limit = if limit == 0 { usize::MAX } else { limit };
-        let count = self.entries.len();
+        let count = self.outlines.len();
         let empty = |has_older, has_newer| Page {
             entries: vec![],
             start_seq: None,
@@ -458,7 +710,7 @@ impl History {
             has_newer,
             retirements: vec![],
         };
-        match part {
+        Ok(match part {
             Part::Latest if max == 0 => empty(false, false),
             Part::Latest if count == 0 => Page {
                 start_seq: Some(1),
@@ -472,9 +724,9 @@ impl History {
                 if whole_turns {
                     start = self.turn_from(start);
                 }
-                let start_seq = self.entries[start].seq_start;
+                let start_seq = self.outlines[start].seq_start;
                 Page {
-                    entries: self.entries[start..].iter().collect(),
+                    entries: self.read(start..count)?,
                     start_seq: Some(start_seq),
                     end_seq: Some(max),
                     has_older: start > 0,
@@ -486,10 +738,7 @@ impl History {
             Part::After(seq) => {
                 let (shown, end) = self.after(seq, max, limit);
                 Page {
-                    entries: shown
-                        .into_iter()
-                        .map(|index| &self.entries[index])
-                        .collect(),
+                    entries: self.read_all(shown.into_iter())?,
                     start_seq: Some(seq + 1),
                     end_seq: Some(end),
                     has_older: seq > 0,
@@ -499,9 +748,11 @@ impl History {
             }
             Part::Before(seq) => {
                 let end = seq.saturating_sub(1).min(max);
-                let mut after = self.entries.partition_point(|entry| entry.seq_start <= end);
+                let mut after = self
+                    .outlines
+                    .partition_point(|entry| entry.seq_start <= end);
                 if after == 0 {
-                    return empty(false, true);
+                    return Ok(empty(false, true));
                 }
                 let mut start = after.saturating_sub(limit);
                 let mut end = end;
@@ -511,13 +762,13 @@ impl History {
                         after += 1;
                     }
                     end = self
-                        .entries
+                        .outlines
                         .get(after)
                         .map_or(max, |next| next.seq_start - 1);
                 }
-                let start_seq = self.entries[start].seq_start;
+                let start_seq = self.outlines[start].seq_start;
                 Page {
-                    entries: self.entries[start..after].iter().collect(),
+                    entries: self.read(start..after)?,
                     start_seq: Some(start_seq),
                     end_seq: Some(end),
                     has_older: start > 0,
@@ -525,7 +776,7 @@ impl History {
                     retirements: self.retirements_in(start_seq, end),
                 }
             }
-        }
+        })
     }
 
     /// The entries with rows after `seq`, and the last row that they cover without a gap. Rows that
@@ -533,12 +784,9 @@ impl History {
     /// stays small however many it passes.
     fn after(&self, seq: u64, max: u64, limit: usize) -> (BTreeSet<usize>, u64) {
         let mut pieces: Vec<(Range, usize)> = vec![];
-        for (index, entry) in self.entries.iter().enumerate() {
-            let newer = entry
-                .source_seq_ranges
-                .iter()
-                .filter(|range| range.end_seq > seq);
-            pieces.extend(newer.map(|range| (*range, index)));
+        for (index, entry) in self.outlines.iter().enumerate() {
+            let newer = entry.ranges().filter(|range| range.end_seq > seq);
+            pieces.extend(newer.map(|range| (range, index)));
         }
         pieces.sort_unstable_by_key(|(range, _)| range.start_seq);
         let retired = self.retired.retirements.iter().map(|own| own.seq);
@@ -576,7 +824,7 @@ impl History {
     /// between the ones of later entries.
     fn covered_from(&self, mut start: usize) -> usize {
         while let Some(up) =
-            (0..start).find(|&index| self.entries[index].seq_end > self.entries[start].seq_start)
+            (0..start).find(|&index| self.outlines[index].seq_end > self.outlines[start].seq_start)
         {
             start = up;
         }
@@ -598,37 +846,63 @@ impl History {
 
     /// Whether an entry goes on with the turn of the one before it.
     fn same_turn(&self, index: usize) -> bool {
-        let (before, entry) = (&self.entries[index - 1], &self.entries[index]);
-        match (&before.turn_id, &entry.turn_id) {
+        let (before, entry) = (&self.outlines[index - 1], &self.outlines[index]);
+        match (&before.turn, &entry.turn) {
             (Some(before), Some(turn)) => before == turn,
-            _ => !entry.item.begins_turn(),
+            _ => !entry.begins_turn,
         }
     }
 
     /// The latest entry of a tool call of the agent's provider.
     fn tool_call(&self, id: &str) -> Option<usize> {
-        let is_it =
-            |entry: &Entry| matches!(&entry.item, Item::ToolCall(call) if call.call_id == id);
-        let place = self.segment().iter().rposition(is_it)?;
-        Some(self.entries.len() - self.segment().len() + place)
+        let place = self.segment().iter().rposition(|entry| entry.is_call(id))?;
+        Some(self.len() - self.segment().len() + place)
     }
 
-    fn joins(&self, item: &Item, turn: Option<&str>, seq: u64) -> Option<(usize, &'static str)> {
+    /// The entry that a new row becomes a part of, and how. That entry is in memory then.
+    fn joins(
+        &mut self,
+        item: &Item,
+        turn: Option<&str>,
+        seq: u64,
+    ) -> Result<Option<(usize, &'static str)>, S::Error> {
         if let Item::ToolCall(later) = item {
-            let earlier = self.tool_call(&later.call_id)?;
-            let same_turn = self.entries[earlier].turn_id.as_deref() == turn;
-            return same_turn.then_some((earlier, "tool_lifecycle"));
+            let earlier = self.tool_call(&later.call_id);
+            let Some(earlier) =
+                earlier.filter(|&index| self.outlines[index].turn.as_deref() == turn)
+            else {
+                return Ok(None);
+            };
+            let is_there = self.hold(earlier)?.is_some();
+            return Ok(is_there.then_some((earlier, "tool_lifecycle")));
         }
-        let index = self.entries.len().checked_sub(1)?;
-        let last = &self.entries[index];
         let how = match item {
             Item::AssistantMessage { .. } => "assistant_merge",
             _ => "reasoning_merge",
         };
         // A tool call can have ended after it, in an entry further up.
-        let next = last.seq_end + 1 == seq;
-        (next && last.turn_id.as_deref() == turn && same_text(&last.item, item))
-            .then_some((index, how))
+        let is_next = |last: &Outline| last.seq_end + 1 == seq && last.turn.as_deref() == turn;
+        let is_text = |last: &Outline| matches!(last.kind, Kind::Assistant | Kind::Reasoning);
+        if !self
+            .outlines
+            .last()
+            .is_some_and(|last| is_next(last) && is_text(last))
+        {
+            return Ok(None);
+        }
+        let index = self.len() - 1;
+        let last = self.hold(index)?;
+        let same = last.is_some_and(|last| same_text(&last.entry.item, item));
+        Ok(same.then_some((index, how)))
+    }
+}
+
+/// Entries of one turn share its name, because there can be very many of them.
+fn share_turn(before: &[Outline], entry: &mut Outline) {
+    if let Some(last) = before.last()
+        && last.turn == entry.turn
+    {
+        entry.turn.clone_from(&last.turn);
     }
 }
 
@@ -654,6 +928,10 @@ const PREVIEW: usize = 120;
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::convert::Infallible;
+    use std::rc::Rc;
+
     use serde_json::json;
 
     use super::*;
@@ -682,9 +960,192 @@ mod tests {
     fn history(items: Vec<Item>) -> History {
         let mut history = History::new("e".into());
         for item in items {
-            history.append("mock", item, Some("t"), "now");
+            history.append("mock", item, Some("t"), "now").unwrap();
         }
         history
+    }
+
+    /// Stands in for a database.
+    #[derive(Clone, Default)]
+    struct Drawer(Rc<RefCell<BTreeMap<u64, Entry>>>);
+
+    impl Shelf for Drawer {
+        type Error = Infallible;
+
+        fn read(&self, first: u64, last: u64) -> Result<Vec<Entry>, Infallible> {
+            let entries = self.0.borrow();
+            Ok(entries
+                .range(first..=last)
+                .map(|(_, one)| one.clone())
+                .collect())
+        }
+    }
+
+    /// Two copies of one conversation: all of it in memory, and with a drawer for the entries.
+    struct Twins {
+        whole: History,
+        saved: History<Drawer>,
+        drawer: Drawer,
+        /// The state of a simple random generator, the same in each run.
+        dice: u64,
+    }
+
+    impl Twins {
+        fn throw(&mut self, sides: u64) -> u64 {
+            self.dice = self
+                .dice
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963);
+            (self.dice >> 33) % sides
+        }
+
+        fn save(&mut self, entry: Entry) {
+            let seq = entry.seq_start;
+            // Now and then the disk fails.
+            let works = self.throw(20) > 0;
+            if works {
+                self.drawer.0.borrow_mut().insert(seq, entry);
+            }
+            self.saved.shelved(seq, works);
+        }
+
+        fn step(&mut self) {
+            let turn = format!("t{}", self.whole.next_seq() / 9);
+            let turn = (self.throw(6) > 0).then_some(&*turn);
+            let number = self.throw(4);
+            let item = match self.throw(12) {
+                0 | 1 => Item::UserMessage {
+                    text: "u".into(),
+                    message_id: Some(format!("m{number}")),
+                    client_message_id: (number > 1).then(|| format!("m{number}")),
+                    images: vec![],
+                },
+                2..5 => text(&number.to_string()),
+                5 => Item::Reasoning { text: "r".into() },
+                6..10 => {
+                    let Item::ToolCall(mut call) = tool(match number {
+                        0 => ToolStatus::Completed,
+                        _ => ToolStatus::Running,
+                    }) else {
+                        unreachable!()
+                    };
+                    call.call_id = format!("c{number}");
+                    Item::ToolCall(call)
+                }
+                _ => return self.change(turn, number),
+            };
+            assert_eq!(
+                self.whole.is_retired(&item, turn),
+                self.saved.is_retired(&item, turn)
+            );
+            let one = self.whole.append("p", item.clone(), turn, "now").unwrap();
+            let two = self.saved.append("p", item, turn, "now").unwrap();
+            assert_eq!(one, two);
+            let entry = two.entry.clone();
+            self.save(entry);
+        }
+
+        fn change(&mut self, turn: Option<&str>, number: u64) {
+            let of = turn.unwrap_or("t0");
+            let changed = match self.throw(5) {
+                0 | 1 => {
+                    let facts = vec![Metric::new("n", number.to_string())];
+                    let one = self.whole.set_metrics(of, facts.clone()).unwrap().cloned();
+                    let two = self.saved.set_metrics(of, facts).unwrap().cloned();
+                    assert_eq!(one, two);
+                    Vec::from_iter(two)
+                }
+                2 => {
+                    let (id, name) = (format!("m{number}"), format!("n{number}"));
+                    let one = self.whole.name_message(&id, turn, &name, "N").unwrap();
+                    let two = self.saved.name_message(&id, turn, &name, "N").unwrap();
+                    assert_eq!(one, two);
+                    Vec::from_iter(two.cloned())
+                }
+                3 => {
+                    let two = self.saved.reject(of).unwrap();
+                    assert_eq!(self.whole.reject(of).unwrap(), two);
+                    two
+                }
+                _ => {
+                    let from = self.whole.next_seq().saturating_sub(number * 3).max(1);
+                    let two = self.saved.retire(from).unwrap();
+                    assert_eq!(self.whole.retire(from).unwrap(), two);
+                    self.drawer.0.borrow_mut().split_off(&from);
+                    vec![]
+                }
+            };
+            for entry in changed {
+                self.save(entry);
+            }
+        }
+
+        fn compare(&self) {
+            let (one, two) = (&self.whole, &self.saved);
+            assert_eq!(one.outlines, two.outlines);
+            assert_eq!(one.retired, two.retired);
+            assert_eq!(one.entries(), two.entries());
+            assert_eq!(one.prompts(), two.prompts());
+            assert_eq!(one.last_message(), two.last_message());
+            let max = one.next_seq();
+            let parts = (0..=max).flat_map(|seq| [Part::After(seq), Part::Before(seq)]);
+            for part in parts.chain([Part::Latest]) {
+                for limit in [0, 1, 3, 10] {
+                    for whole_turns in [false, true] {
+                        let asked = |it: Result<Page, Infallible>| it.unwrap();
+                        assert_eq!(
+                            asked(one.page(part, limit, whole_turns)),
+                            asked(two.page(part, limit, whole_turns)),
+                            "{part:?}, {limit}, {whole_turns}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_saved_conversation_reads_like_one_that_is_all_in_memory() {
+        for dice in 0..40 {
+            let drawer = Drawer::default();
+            let mut twins = Twins {
+                whole: History::new("e".into()),
+                saved: History::on(drawer.clone(), "e".into()),
+                drawer,
+                dice,
+            };
+            for _ in 0..60 {
+                twins.step();
+            }
+            twins.compare();
+        }
+    }
+
+    #[test]
+    fn only_the_last_entry_of_a_saved_conversation_stays_in_memory() {
+        let drawer = Drawer::default();
+        let mut history = History::on(drawer.clone(), "e".into());
+        let call = |status| tool(status);
+        let mut items = vec![call(ToolStatus::Running)];
+        items.extend((0..50).flat_map(|_| [text("a"), Item::Reasoning { text: "b".into() }]));
+        items.push(call(ToolStatus::Completed));
+        for item in items {
+            let added = history.append("p", item, Some("t"), "now").unwrap();
+            let (seq, entry) = (added.entry.seq_start, added.entry.clone());
+            drawer.0.borrow_mut().insert(seq, entry);
+            history.shelved(seq, true);
+            assert_eq!(
+                history.held.len(),
+                1,
+                "after row {}",
+                history.next_seq() - 1
+            );
+        }
+        let facts = vec![Metric::new("Model", "x")];
+        let entry = history.set_metrics("t", facts).unwrap().unwrap().clone();
+        assert_eq!(history.held.len(), 2, "it is not saved yet");
+        history.shelved(entry.seq_start, true);
+        assert_eq!(history.held.len(), 1);
     }
 
     #[test]
@@ -697,16 +1158,37 @@ mod tests {
             images: vec![],
         };
         for id in [Some("a"), None, None] {
-            history.append("p", said(id), Some("t"), "now");
+            history.append("p", said(id), Some("t"), "now").unwrap();
         }
-        assert!(history.name_message("a", Some("t"), "A", "Hi!").is_some());
-        assert!(history.name_message("a", Some("t"), "A", "Hi!").is_none());
+        assert!(
+            history
+                .name_message("a", Some("t"), "A", "Hi!")
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            history
+                .name_message("a", Some("t"), "A", "Hi!")
+                .unwrap()
+                .is_none()
+        );
         // Nobody knows the ids of the others, but they went in this order.
         for (id, name) in [("b", "B"), ("c", "C")] {
-            assert!(history.name_message(id, Some("t"), name, "Hi").is_some());
+            assert!(
+                history
+                    .name_message(id, Some("t"), name, "Hi")
+                    .unwrap()
+                    .is_some()
+            );
         }
-        assert!(history.name_message("d", Some("t"), "D", "Hi").is_none());
-        let names = history.entries().iter().map(|entry| {
+        assert!(
+            history
+                .name_message("d", Some("t"), "D", "Hi")
+                .unwrap()
+                .is_none()
+        );
+        let entries = history.entries().unwrap();
+        let names = entries.iter().map(|entry| {
             let name = entry.provider_message_id.as_deref();
             (
                 name.unwrap_or_default(),
@@ -723,9 +1205,9 @@ mod tests {
     #[test]
     fn what_a_rewind_took_away_stays_away() {
         let mut history = history(vec![text("a"), tool(ToolStatus::Running), text("b")]);
-        let (retirement, left) = history.retire(2);
+        let (retirement, left) = history.retire(2).unwrap();
         assert_eq!((retirement.seq, retirement.retire_from_seq), (4, 2));
-        assert_eq!((left.len(), history.entries().len()), (2, 1));
+        assert_eq!((left.len(), history.len()), (2, 1));
         assert_eq!(history.next_seq(), 5);
         // Its end arrives late, and must not bring it back.
         assert!(history.is_retired(&tool(ToolStatus::Completed), None));
@@ -733,12 +1215,15 @@ mod tests {
         assert!(!history.is_retired(&text("c"), Some("t")));
 
         // A reader who saw everything hears what went away, and one from later does not.
-        let page = history.page(Part::After(3), 0, false);
+        let page = history.page(Part::After(3), 0, false).unwrap();
         assert_eq!(
             (page.retirements, page.entries.len()),
             (vec![retirement], 0)
         );
-        assert_eq!(history.page(Part::After(4), 0, false).retirements, []);
+        assert_eq!(
+            history.page(Part::After(4), 0, false).unwrap().retirements,
+            []
+        );
         assert_eq!(history.epoch_for(true), "e");
         assert_eq!(history.epoch_for(false), "e.r1");
     }
@@ -746,7 +1231,7 @@ mod tests {
     #[test]
     fn pieces_of_a_message_become_one_entry() {
         let history = history(vec![text("a"), text("b"), text("c")]);
-        let [entry] = history.entries() else {
+        let [entry] = &history.entries().unwrap()[..] else {
             panic!("{history:?}")
         };
         assert_eq!(
@@ -761,7 +1246,7 @@ mod tests {
             }]
         );
         assert_eq!(entry.collapsed, ["assistant_merge"]);
-        assert_eq!(history.last_message(), Some("abc"));
+        assert_eq!(history.last_message().unwrap().as_deref(), Some("abc"));
     }
 
     #[test]
@@ -773,7 +1258,7 @@ mod tests {
             text("b"),
         ];
         let history = history(items);
-        let [call, before, after] = history.entries() else {
+        let [call, before, after] = &history.entries().unwrap()[..] else {
             panic!("{history:?}")
         };
         assert_eq!(call.item, tool(ToolStatus::Completed));
@@ -788,8 +1273,8 @@ mod tests {
             items.extend([text("a"), tool(ToolStatus::Running), text("b"), text("c")]);
         }
         let history = history(items);
-        let mut rows: Vec<u64> = history
-            .entries()
+        let entries = history.entries().unwrap();
+        let mut rows: Vec<u64> = entries
             .iter()
             .flat_map(|entry| &entry.source_seq_ranges)
             .flat_map(|range| range.start_seq..=range.end_seq)
@@ -811,10 +1296,10 @@ mod tests {
             for start in 0..max {
                 let mut seq = start;
                 while seq < max {
-                    let page = history.page(Part::After(seq), limit, false);
+                    let page = history.page(Part::After(seq), limit, false).unwrap();
                     let end = page.end_seq.unwrap();
                     for row in seq + 1..=end {
-                        let has = |e: &&Entry| {
+                        let has = |e: &Entry| {
                             e.source_seq_ranges
                                 .iter()
                                 .any(|r| r.start_seq <= row && row <= r.end_seq)
@@ -826,7 +1311,13 @@ mod tests {
                 }
             }
         }
-        assert!(history.page(Part::After(max), 0, false).entries.is_empty());
+        assert!(
+            history
+                .page(Part::After(max), 0, false)
+                .unwrap()
+                .entries
+                .is_empty()
+        );
     }
 
     #[test]
@@ -839,14 +1330,14 @@ mod tests {
             text("c"),
         ];
         let history = history(items);
-        let page = history.page(Part::Latest, 2, false);
+        let page = history.page(Part::Latest, 2, false).unwrap();
         assert_eq!(
             (page.start_seq, page.entries.len(), page.has_older),
             (Some(2), 3, true)
         );
-        let page = history.page(Part::Latest, 1, false);
+        let page = history.page(Part::Latest, 1, false).unwrap();
         assert_eq!((page.start_seq, page.has_older), (Some(5), true));
-        let older = history.page(Part::Before(5), 1, false);
+        let older = history.page(Part::Before(5), 1, false).unwrap();
         assert_eq!((older.start_seq, older.end_seq), (Some(3), Some(4)));
     }
 
@@ -880,10 +1371,10 @@ mod tests {
         let place = |items: Vec<Item>| {
             let mut history = History::new("e".into());
             for item in items {
-                history.append("p", item, Some("t"), "0");
+                history.append("p", item, Some("t"), "0").unwrap();
             }
-            history.set_metrics("t", vec![]);
-            let mut entries = history.entries().iter();
+            history.set_metrics("t", vec![]).unwrap();
+            let mut entries = history.entries().unwrap().into_iter();
             entries.position(|entry| entry.turn_metrics.is_some())
         };
         assert_eq!(place(vec![user("a"), reply, todo.clone()]), Some(1));
@@ -909,18 +1400,18 @@ mod tests {
             (user("three"), None),
             (text("c"), None),
         ] {
-            history.append("mock", item, turn, "now");
+            history.append("mock", item, turn, "now").unwrap();
         }
         let range = |part, limit| {
-            let page = history.page(part, limit, true);
+            let page = history.page(part, limit, true).unwrap();
             (page.start_seq, page.end_seq, page.has_older, page.has_newer)
         };
         assert_eq!(range(Part::Latest, 1), (Some(6), Some(7), true, false));
         assert_eq!(range(Part::Latest, 3), (Some(3), Some(7), true, false));
         assert_eq!(range(Part::Before(5), 1), (Some(3), Some(5), true, true));
         assert_eq!(range(Part::Before(6), 4), (Some(1), Some(5), false, true));
-        let prompts = history.prompts();
-        assert_eq!(prompts[1], (3, "now", "two".into()));
+        let prompts = history.prompts().unwrap();
+        assert_eq!(prompts[1], (3, "now".into(), "two".into()));
         assert_eq!(prompts.len(), 3);
     }
 

@@ -1215,15 +1215,15 @@ pub async fn prompts(
     rewinds: bool,
 ) -> SessionOutboundMessage {
     let found = daemon.agents.look(&request.agent_id, |_, history| {
-        let prompts = history.prompts().into_iter();
+        let prompts = history.prompts()?.into_iter();
         let prompts = prompts.map(|(seq, at, preview)| {
             AgentTimelineListPromptsResponseMessagePayloadPromptsItem {
                 seq: i64::try_from(seq).unwrap_or(i64::MAX),
-                timestamp: at.to_owned(),
+                timestamp: at,
                 preview,
             }
         });
-        (history.epoch_for(rewinds), prompts.collect())
+        Ok((history.epoch_for(rewinds), prompts.collect()))
     });
     let ((epoch, prompts), error) = match found.await {
         Ok(found) => (found, None),
@@ -1255,15 +1255,12 @@ pub async fn search(
     let after = request.cursor.unwrap_or(0);
     // Copied, so that the agent can go on during a long search.
     let messages = daemon.agents.look(&request.agent_id, |_, history| {
-        let messages = history.entries().iter().filter_map(|entry| {
+        let messages = history.messages_after(u64::try_from(after).unwrap_or(0))?;
+        let messages = messages.into_iter().filter_map(|entry| {
             let seq = i64::try_from(entry.seq_end).ok()?;
-            let is_message = matches!(
-                entry.item,
-                Item::UserMessage { .. } | Item::AssistantMessage { .. }
-            );
-            (is_message && seq > after).then(|| (seq, entry.item.clone()))
+            Some((seq, entry.item))
         });
-        (history.epoch_for(rewinds), messages.collect::<Vec<_>>())
+        Ok((history.epoch_for(rewinds), messages.collect::<Vec<_>>()))
     });
     let found = match (messages.await, Finder::new(&request.query)) {
         (Ok((epoch, messages)), Some(finder)) => {
@@ -1309,21 +1306,25 @@ pub async fn copy_history(
         const GONE: &str = "Selected timeline position is no longer available.";
         let (end, missing) = match (cursor, message) {
             (Some(cursor), _) if cursor.epoch != history.epoch_for(rewinds) => {
-                return Err(GONE.into());
+                return Ok(Err(GONE.to_owned()));
             }
-            (Some(cursor), _) => (
-                End::Row(u64::try_from(cursor.seq).map_err(|_| GONE.to_owned())?),
-                GONE,
-            ),
+            (Some(cursor), _) => match u64::try_from(cursor.seq) {
+                Ok(seq) => (End::Row(seq), GONE),
+                Err(_) => return Ok(Err(GONE.to_owned())),
+            },
             (None, Some(id)) => (
                 End::Message(id),
                 "Selected assistant message is no longer available.",
             ),
             (None, None) => (End::Now, GONE),
         };
-        let items = items_until(history, end).ok_or(missing)?;
-        let text = retell(&items, agent.title.as_deref(), &agent.cwd);
-        Ok::<_, String>((text, items.len()))
+        Ok(match items_until(history, end)? {
+            Some(items) => {
+                let text = retell(&items, agent.title.as_deref(), &agent.cwd);
+                Ok((text, items.len()))
+            }
+            None => Err(missing.to_owned()),
+        })
     });
     let copied = copied.await.unwrap_or_else(|error| Err(error.to_string()));
     let (attachment, item_count, message, error) = match copied {

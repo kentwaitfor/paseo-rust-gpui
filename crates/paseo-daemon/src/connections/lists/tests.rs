@@ -369,7 +369,9 @@ async fn a_client_learns_which_conversations_went_on_without_it() {
         .unwrap();
     let mut cursors = json!({});
     for id in ["a", "b"] {
-        let epoch = daemon.agents.look(id, |_, history| history.epoch.clone());
+        let epoch = daemon
+            .agents
+            .look(id, |_, history| Ok(history.epoch.clone()));
         cursors[id] = json!({ "epoch": epoch.await.unwrap(), "seq": 0 });
     }
     let ask = json!({ "type": "agent.timeline.set_subscription.request", "requestId": "r",

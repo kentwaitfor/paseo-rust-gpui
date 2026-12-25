@@ -138,12 +138,13 @@ async fn answer(
         }
         match what {
             What::Item(item) => {
-                history.append("", item, Some(&turn), &now());
+                let Ok(_) = history.append("", item, Some(&turn), &now());
             }
             // Nobody is there to answer.
             What::Asked(_) => return Err(ProviderError("it asks the user something".into())),
             What::Ended(Outcome::Completed { .. }) => {
-                return Ok(history.last_message().unwrap_or_default().into());
+                let Ok(message) = history.last_message();
+                return Ok(message.unwrap_or_default());
             }
             What::Ended(Outcome::Failed { error, .. } | Outcome::Canceled { reason: error }) => {
                 return Err(ProviderError(error));
