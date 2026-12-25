@@ -24,11 +24,11 @@ pub use self::reload::Variables;
 pub use self::settings::{Settings, SettingsError, catalog_limit};
 use crate::adapters::files;
 
-/// Paseo's web app. A new `config.json` lists it, so that the user can take it out.
 /// The option that turns the tools of the daemon off.
 pub const NO_TOOLS: &str = "--no-mcp";
 /// The option that keeps them from agents.
 pub const NO_TOOLS_FOR_AGENTS: &str = "--no-inject-mcp";
+/// Paseo's web app. A new `config.json` lists it, so that the user can take it out.
 const WEB_APP: &str = "https://app.paseo.sh";
 /// What agents are told to go on with after a restart, unless the user chose other words.
 const RESUME: &str = "Resume working.";
