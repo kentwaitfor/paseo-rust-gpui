@@ -1,0 +1,167 @@
+//! What an agent did: its tool calls and thoughts, one by one, in groups, or a whole turn.
+
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{AnyElement, App, Pixels, SharedString, Window, div, px};
+use paseo_chat::{Folded, Group, Place, Sign, Told, spoken, target, tell, thinking};
+use paseo_client::chat::{Content, Row};
+use paseo_ui::icon::Icon;
+
+use crate::badge::{Act, Badge, Shape};
+use crate::known::Known;
+use crate::opened::{Fold, Opened};
+use crate::scroll::Capped;
+use crate::{details, names, notes, row};
+
+/// How high the calls of a group get.
+const MOST: Pixels = px(460.);
+
+/// What a click does.
+pub(crate) enum Wish {
+    Toggle(Fold),
+    OpenFile(String),
+}
+
+pub(crate) type Grant = Rc<dyn Fn(Wish, &mut App)>;
+
+/// Draws the work in a chat.
+pub(crate) struct Work<'a> {
+    pub(crate) opened: &'a Opened,
+    pub(crate) known: &'a Known,
+    pub(crate) wish: Grant,
+}
+
+fn icon(sign: Sign) -> Icon {
+    match sign {
+        Sign::Wrench => Icon::Wrench,
+        Sign::Terminal => Icon::SquareTerminal,
+        Sign::Eye => Icon::Eye,
+        Sign::Pencil => Icon::Pencil,
+        Sign::Magnifier => Icon::Search,
+        Sign::Robot => Icon::Bot,
+        Sign::Sparkles => Icon::Sparkles,
+        Sign::Brain => Icon::Brain,
+        Sign::Microphone => Icon::MicVocal,
+        Sign::Paseo => Icon::Paseo,
+    }
+}
+
+impl Work<'_> {
+    pub(crate) fn toggle(&self, fold: Fold) -> Act {
+        let wish = self.wish.clone();
+        Rc::new(move |_, cx| wish(Wish::Toggle(fold.clone()), cx))
+    }
+
+    /// A tool call or a thought.
+    pub(crate) fn call(
+        &self,
+        row: &Row,
+        is_alone: bool,
+        window: &Window,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let told = match &row.content {
+            Content::Thought(thought) => thinking(thought),
+            Content::ToolCall(call) => {
+                if let Some(said) = spoken(call) {
+                    return Some(notes::spoken(&row.id, &said, window, cx));
+                }
+                let agent = target(call).and_then(|id| self.known.agents.get(&id));
+                let place = Place {
+                    folder: self.known.folder.as_deref(),
+                    agent: agent.map(String::as_str),
+                };
+                tell(call, place)
+            }
+            _ => return None,
+        };
+        Some(self.told(&row.id, &told, is_alone, window, cx))
+    }
+
+    fn told(&self, id: &str, told: &Told, is_alone: bool, window: &Window, cx: &App) -> AnyElement {
+        let name = names::call(id);
+        let id = id.to_owned();
+        let fold = Fold::Call { id, is_alone };
+        let is_open = told.opens && self.opened.has(&fold);
+        let open_file = told.file.clone().map(|file| -> Act {
+            let wish = self.wish.clone();
+            Rc::new(move |_, cx| wish(Wish::OpenFile(file.clone()), cx))
+        });
+        Badge {
+            details: is_open.then(|| details::details(&name, told, window, cx)),
+            name,
+            label: SharedString::from(&told.label),
+            about: told.about.as_ref().map(SharedString::from),
+            icon: icon(told.sign),
+            is_running: told.is_running,
+            has_failed: told.has_failed,
+            is_open,
+            shape: Shape::Card,
+            toggle: told.opens.then(|| self.toggle(fold)),
+            open_file,
+        }
+        .into_any_element()
+    }
+
+    pub(crate) fn group(&self, group: &Group, window: &Window, cx: &App) -> AnyElement {
+        let name = names::group(&group.id);
+        let fold = Fold::Group(group.id.clone());
+        let is_open = self.opened.has(&fold);
+        let calls = is_open.then(|| {
+            let calls = group.calls.iter();
+            let calls = calls.filter_map(|call| self.call(call, false, window, cx));
+            let content = div()
+                .pt_1()
+                .px(px(13.))
+                .child(row::rail(cx).children(calls));
+            // Who reads an earlier call stays there.
+            let (latest, earlier) = group.calls.split_last().expect("a group has calls");
+            let reads = earlier.iter().any(|call| self.opened.has_call(&call.id));
+            Capped {
+                name: names::details(&name),
+                most: MOST,
+                latest: (!reads).then(|| SharedString::from(&latest.id)),
+                content: content.into_any_element(),
+            }
+            .into_any_element()
+        });
+        Badge {
+            name,
+            label: group.work.sentence().into(),
+            about: None,
+            icon: Icon::Wrench,
+            is_running: group.is_running,
+            has_failed: false,
+            is_open,
+            shape: Shape::Pill,
+            toggle: Some(self.toggle(fold)),
+            open_file: None,
+            details: calls,
+        }
+        .into_any_element()
+    }
+
+    /// The line that stands for a turn. The rows of the turn follow it when it is open.
+    pub(crate) fn turn(&self, turn: &Folded) -> AnyElement {
+        let label = turn.work.sentence();
+        Badge {
+            name: names::turn(&turn.host),
+            label: if label.is_empty() {
+                "View turn details".into()
+            } else {
+                label.into()
+            },
+            about: None,
+            icon: Icon::Summary,
+            is_running: false,
+            has_failed: false,
+            is_open: turn.is_open,
+            shape: Shape::Pill,
+            toggle: Some(self.toggle(Fold::Turn(turn.host.clone()))),
+            open_file: None,
+            details: None,
+        }
+        .into_any_element()
+    }
+}

@@ -192,6 +192,9 @@ async fn put_away_now(
     }
     daemon.workspaces.show_archiving(&ids, None);
     saved?;
+    if !canceled {
+        daemon.scripts.put_away(id);
+    }
     // The last chance to keep its folder.
     if canceled || cancel.is_wanted() {
         return Ok(Ended::Canceled(at));

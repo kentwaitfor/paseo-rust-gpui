@@ -8,6 +8,7 @@ use paseo_core::workspaces::Checkout;
 mod branches;
 mod command;
 mod commits;
+mod committed;
 pub mod diffs;
 mod discarding;
 mod files;
@@ -25,6 +26,7 @@ pub use branches::{
 pub use command::Failure;
 use command::run;
 pub use commits::commits;
+pub use committed::committed;
 pub use discarding::discard;
 pub use files::rename_file;
 pub use making::{Made, NotMade, made_worktrees, make, undo};
