@@ -25,6 +25,7 @@ mod popup;
 pub mod rail;
 pub mod scrollbar;
 pub mod scroller;
+pub mod search_field;
 pub mod sheet;
 pub mod shell;
 pub mod shortcut;

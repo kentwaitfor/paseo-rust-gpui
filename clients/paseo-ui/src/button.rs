@@ -26,6 +26,8 @@ pub enum Place {
     Sheet,
     /// In the corner of a block of text, or in the bar over a panel.
     Block,
+    /// As [`Self::Block`], where an icon has less room than others on phones.
+    Narrow,
 }
 
 impl Place {
@@ -35,8 +37,9 @@ impl Place {
             (Self::Header | Self::Sheet, Sizing::Pointer) => (px(26.), icon::MD),
             (Self::Footer, Sizing::Pointer) => (px(28.), icon::MD),
             (Self::Section, Sizing::Pointer) => (px(28.), icon::SM),
-            (Self::Block, Sizing::Pointer) => (px(20.), icon::SM),
+            (Self::Block | Self::Narrow, Sizing::Pointer) => (px(20.), icon::SM),
             (Self::Capsule, _) => (px(40.), icon::TOUCH_LG),
+            (Self::Narrow, Sizing::Touch) => (px(44.), icon::MD),
             (_, Sizing::Touch) => (px(44.), icon::TOUCH_MD),
         }
     }
@@ -66,7 +69,7 @@ pub fn icon_button(
         _ => glyph,
     };
     let drawing = drawing.draw(glyph, sizing).text_color(color).when(
-        !matches!(place, Place::Block | Place::Sheet),
+        !matches!(place, Place::Block | Place::Narrow | Place::Sheet),
         |drawing| {
             drawing.group_hover(name.as_str().to_owned(), |style| {
                 style.text_color(theme.colors.foreground)
@@ -74,7 +77,7 @@ pub fn icon_button(
         },
     );
     let ring = match place {
-        Place::Header | Place::Block => Ring::Inside(radius::MD),
+        Place::Header | Place::Block | Place::Narrow => Ring::Inside(radius::MD),
         Place::Footer => Ring::Around(px(0.)),
         Place::Section => Ring::Missing,
         Place::Capsule | Place::Sheet => Ring::Inside(radius::FULL),
@@ -171,7 +174,7 @@ fn frame(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .active(move |style| style.bg(highlight));
     match place {
-        Place::Header | Place::Section | Place::Block => button
+        Place::Header | Place::Section | Place::Block | Place::Narrow => button
             .rounded(radius::MD)
             .hover(move |style| style.bg(highlight)),
         Place::Footer => button.rounded(radius::FULL),
