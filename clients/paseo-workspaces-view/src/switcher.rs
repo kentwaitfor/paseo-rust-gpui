@@ -17,7 +17,7 @@ use paseo_workspaces::Tab;
 use crate::mark::{self, Backdrop};
 use crate::names;
 use crate::sizes::Sizes;
-use crate::tabs::{TabsEvent, icon_of, one_line};
+use crate::tabs::{TabsEvent, draw_unsaved, icon_of, one_line};
 
 pub struct SwitcherView {
     count: usize,
@@ -175,6 +175,7 @@ fn draw_row(choice: &Choice<Tab>, look: Look, window: &Window, cx: &App) -> AnyE
         .mb_1()
         .when(look.is_active, |row| row.bg(highlight))
         .child(main)
+        .children(tab.is_unsaved.then(|| draw_unsaved(tab, theme)))
         .children(check)
         .into_any_element()
 }

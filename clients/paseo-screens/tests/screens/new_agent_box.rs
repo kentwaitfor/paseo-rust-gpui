@@ -106,3 +106,18 @@ fn a_profile_fills_in_the_choices_of_a_new_agent() {
     app.driver.press("enter");
     assert_eq!(app.asked.take(), ["start mock small plan in one /: Go"]);
 }
+
+#[test]
+fn a_dot_tells_that_a_new_agent_has_something_unsent() {
+    let (mut app, draft) = App::with_new_agent();
+    let dot = list::tab_unsaved(&draft);
+    assert!(!app.is_there(&dot));
+    let before = app.driver.find(&list::tab(&draft)).unwrap();
+    app.driver.type_text("a");
+    let (tab, dot_place) = (list::tab(&draft), app.driver.find(&dot).unwrap());
+    let after = app.driver.find(&tab).unwrap();
+    assert_eq!(after.size.width, before.size.width + px(12.));
+    assert_eq!(dot_place.size, size(px(8.), px(8.)));
+    app.driver.press("backspace");
+    assert!(!app.is_there(&dot));
+}

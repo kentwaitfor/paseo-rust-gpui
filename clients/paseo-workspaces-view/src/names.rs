@@ -103,6 +103,13 @@ pub fn close_tab(subject: &Subject) -> Name {
     }
 }
 
+/// The dot of one with something that the user wrote and did not send.
+pub fn tab_unsaved(subject: &Subject) -> Name {
+    let own = tab(subject);
+    let own = own.as_str().trim_start_matches("workspace-tab-");
+    Name::of("workspace-tab-modified", own)
+}
+
 /// What a right click on it opens.
 pub fn tab_menu(subject: &Subject) -> Name {
     match subject {

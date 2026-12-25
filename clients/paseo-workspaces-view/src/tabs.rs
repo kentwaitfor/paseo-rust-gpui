@@ -45,6 +45,9 @@ const OVER_TITLE: Pixels = px(48.);
 const FADE: f32 = 0.55;
 /// What a title gets beyond what its letters need.
 const SPARE: f32 = 4.;
+const UNSAVED: Pixels = px(8.);
+/// What the dot takes, with the space before it.
+const FOR_UNSAVED: f32 = 8. + 4.;
 const DELAY: Duration = Duration::from_millis(400);
 /// Of what a tab tells while a mouse rests on it.
 const DETAILS: Pixels = px(720.);
@@ -382,7 +385,8 @@ impl TabsView {
         let theme = cx.theme();
         let titles = self.tabs.iter().map(|tab| {
             let letters = text_width(title(tab), theme.font_sizes.base, window);
-            f32::from(letters.ceil()) + SPARE
+            let dot = if tab.is_unsaved { FOR_UNSAVED } else { 0. };
+            f32::from(letters.ceil()) + SPARE + dot
         });
         let room = f32::from(room) - FOR_BUTTONS;
         let is_scrolling = row_scrolls(room, self.tabs.len());
@@ -514,6 +518,18 @@ pub(crate) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Tells that the tab holds something that is lost with it.
+pub(crate) fn draw_unsaved(tab: &Tab, theme: &Theme) -> impl IntoElement + use<> {
+    div()
+        .named(names::tab_unsaved(&tab.subject))
+        .role(Role::Image)
+        .aria_label("Unsaved changes")
+        .flex_none()
+        .size(UNSAVED)
+        .rounded(radius::FULL)
+        .bg(theme.colors.foreground_muted)
+}
+
 fn draw_tab(
     tab: &Tab,
     is_lit: bool,
@@ -579,7 +595,8 @@ fn draw_tab(
             &backdrop,
             theme,
         ))
-        .child(label);
+        .child(label)
+        .children(tab.is_unsaved.then(|| draw_unsaved(tab, theme)));
     let details = match &tab.subject {
         Subject::Agent(id) => details_of_agent(id, tab, whole, now, window, theme),
         Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) => div()
