@@ -293,7 +293,7 @@ fn together(messages: &[Message]) -> (Prompt, Vec<Item>) {
 }
 
 /// The name of a message without one, as Paseo makes it.
-fn text_digest(text: &str) -> String {
+pub fn text_digest(text: &str) -> String {
     let hash = Sha256::digest(text);
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }

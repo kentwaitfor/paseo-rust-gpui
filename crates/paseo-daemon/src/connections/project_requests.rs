@@ -1,5 +1,6 @@
 //! Answers to requests that add, make, rename and suggest projects.
 
+use paseo_core::workspaces::Project;
 use paseo_protocol::{
     ProjectAddRequest, ProjectAddResponse, ProjectAddResponsePayload,
     ProjectAddResponsePayloadErrorCode, ProjectCreateDirectoryRequest,
@@ -8,19 +9,20 @@ use paseo_protocol::{
 };
 
 use super::Daemon;
-use super::lists::project as describe;
 use super::outbox::Outbox;
 use crate::agents::now;
 use crate::workspaces::OpenError;
 
+mod icons;
 mod suggestions;
 
+pub use icons::{choose_icon, icon, icon_in};
 pub use suggestions::{SuggestError, suggest};
 
-pub async fn add(daemon: &Daemon, request: ProjectAddRequest) -> Answer {
+pub async fn add(daemon: &Daemon, request: ProjectAddRequest, outbox: &Outbox) -> Answer {
     let added = daemon.workspaces.add_project(&request.cwd).await;
     let (project, error, error_code) = match added {
-        Ok(project) => (Some(describe(&project)), None, None),
+        Ok(project) => (Some(outbox.describe(daemon, &project).await), None, None),
         Err(error) => {
             tracing::error!(%error, "a project was not added");
             let missing = matches!(error, OpenError::NotFound(_));
@@ -39,14 +41,18 @@ pub async fn add(daemon: &Daemon, request: ProjectAddRequest) -> Answer {
     }))
 }
 
-pub async fn make(daemon: &Daemon, request: ProjectCreateDirectoryRequest) -> Answer {
+pub async fn make(
+    daemon: &Daemon,
+    request: ProjectCreateDirectoryRequest,
+    outbox: &Outbox,
+) -> Answer {
     let workspaces = &daemon.workspaces;
     let made = workspaces.make_project(&request.parent_path, &request.name);
     let payload = match made.await {
         Ok(project) => ProjectCreateDirectoryResponsePayload {
             request_id: request.request_id,
             directory_path: Some(project.root_path.clone()),
-            project: Some(describe(&project)),
+            project: Some(outbox.describe(daemon, &project).await),
             error: None,
             error_code: None,
         },
@@ -72,7 +78,8 @@ pub async fn rename(daemon: &Daemon, request: ProjectRenameRequest, outbox: &Out
     let name = name.filter(|name| !name.is_empty()).map(str::to_owned);
     let id = request.project_id;
     let at = now();
-    let renamed = daemon.workspaces.rename_project(&id, name.clone(), &at);
+    let set = |project: &mut Project| project.custom_name.clone_from(&name);
+    let renamed = daemon.workspaces.change_project(&id, &at, set);
     let error = match renamed.await {
         Ok(true) => None,
         Ok(false) => Some("Project not found".into()),

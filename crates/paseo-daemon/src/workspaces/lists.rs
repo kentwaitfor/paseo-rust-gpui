@@ -130,6 +130,10 @@ impl Directory {
         project.filter(|one| one.archived_at.is_none()).cloned()
     }
 
+    pub async fn project_or_archived(&self, id: &str) -> Option<Project> {
+        self.known.lock().await.project(id).cloned()
+    }
+
     /// The projects that have no workspace which passes the filter's rule about the background.
     pub async fn empty_projects(&self, filter: &Filter) -> Vec<Project> {
         let known = self.known.lock().await;

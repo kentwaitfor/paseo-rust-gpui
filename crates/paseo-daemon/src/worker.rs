@@ -25,6 +25,7 @@ use crate::connections::{
     self, Creations, Daemon, Lists, Peer, Screens, ServerIdentity, Sessions, WebApp, agent_door,
     settings,
 };
+use crate::icons::Icons;
 use crate::installations::Installations;
 use crate::lifecycle::{Notice, Stopping, begun};
 use crate::older_agents;
@@ -115,6 +116,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let daemon = Arc::new(Daemon {
         agents,
         followers,
+        icons: Icons::new(&config.home),
         installations: Installations::default(),
         creations: Creations::new(config.home.join("creations"), Arc::clone(&updates)),
         lists: Lists::default(),

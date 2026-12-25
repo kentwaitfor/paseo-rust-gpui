@@ -309,7 +309,9 @@ async fn clear(
         removed.push(workspace.workspace_id.clone());
     }
     let removed = removed.clone();
-    Ok(daemon.workspaces.remove_project(id, removed).await?)
+    daemon.workspaces.remove_project(id, removed).await?;
+    daemon.icons.remove(id).await;
+    Ok(())
 }
 
 /// The user has seen what the agents of these workspaces did. Open questions stay.

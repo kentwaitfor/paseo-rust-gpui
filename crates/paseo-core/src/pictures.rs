@@ -42,13 +42,13 @@ fn size(bytes: &[u8]) -> Option<(u32, u32)> {
     (found.0 > 0 && found.1 > 0).then_some(found)
 }
 
-fn big(bytes: &[u8], at: usize, length: usize) -> Option<u32> {
+pub(crate) fn big(bytes: &[u8], at: usize, length: usize) -> Option<u32> {
     let bytes = bytes.get(at..at + length)?;
     let add = |sum: u32, byte: &u8| sum << 8 | u32::from(*byte);
     Some(bytes.iter().fold(0, add))
 }
 
-fn little(bytes: &[u8], at: usize, length: usize) -> Option<u32> {
+pub(crate) fn little(bytes: &[u8], at: usize, length: usize) -> Option<u32> {
     let bytes = bytes.get(at..at + length)?;
     let add = |sum: u32, byte: &u8| sum << 8 | u32::from(*byte);
     Some(bytes.iter().rev().fold(0, add))

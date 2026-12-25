@@ -1,7 +1,7 @@
 //! The one queue of messages to a client. Answers and updates share it, so that they arrive in
 //! the order in which they happened.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -25,6 +25,7 @@ mod agents;
 mod conversations;
 mod creations;
 mod host;
+mod icons;
 mod notices;
 mod terminals;
 mod workspaces;
@@ -92,6 +93,7 @@ pub struct Outbox {
     pub form: Form,
     queue: mpsc::Sender<Outgoing>,
     wanted: Arc<Mutex<Wanted>>,
+    icons: Arc<Mutex<HashMap<String, icons::Told>>>,
 }
 
 /// What the client asked to hear about.
@@ -152,6 +154,7 @@ impl Outbox {
             waiting: Arc::default(),
             behind: Arc::clone(&behind),
             wanted: Arc::default(),
+            icons: Arc::default(),
         };
         (
             outbox,
