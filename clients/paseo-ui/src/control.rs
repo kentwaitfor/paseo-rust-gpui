@@ -25,7 +25,7 @@ pub(crate) const FADE: Duration = Duration::from_millis(80);
 /// How opaque a disabled button is.
 pub(crate) const PALE: f32 = 0.5;
 /// How wide most tooltips can get.
-const MOST: Pixels = px(280.);
+pub const MOST: Pixels = px(280.);
 
 /// What a tooltip says and where.
 #[derive(Debug, Clone, Copy)]
@@ -299,7 +299,7 @@ impl Control {
     }
 
     /// Like [`Self::disabled`], for one that is drawn pale already.
-    pub(crate) const fn inert(mut self, is_disabled: bool) -> Self {
+    pub const fn inert(mut self, is_disabled: bool) -> Self {
         self.is_disabled = is_disabled;
         self
     }

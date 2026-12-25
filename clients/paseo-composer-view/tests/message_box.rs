@@ -1,0 +1,338 @@
+//! Writes in the box as a person would. Its places are those of Paseo's web app, as the pictures of
+//! `parity/screens` show them.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{Bounds, Context, Entity, Pixels, Size, Window, div, px, size};
+use paseo_client::prompts::When;
+use paseo_composer::{Queue, Situation, Waiting};
+use paseo_composer_view::{BoxEvent, Feed, MessageBox, names};
+use paseo_protocol::ActiveTurnBehavior;
+use paseo_ui::device::Device;
+use paseo_ui::driver::Driver;
+use paseo_ui::names::Name;
+use paseo_ui::pointer::Pointer;
+use paseo_ui::theme::Preference;
+
+const WIDE: Size<Pixels> = size(px(1440.), px(900.));
+const PHONE: Size<Pixels> = size(px(390.), px(844.));
+const NOW: When = When::Now(ActiveTurnBehavior::Steer);
+
+/// The box where a chat has it.
+struct Place(Entity<MessageBox>);
+
+impl Render for Place {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let is_wide = window.viewport_size().width > px(500.);
+        let sidebar = if is_wide { px(320.) } else { px(0.) };
+        let own = div().w_full().max_w(px(820.)).child(self.0.clone());
+        let dock = div().px_4().pb_4().flex().justify_center().child(own);
+        let screen = div().size_full().pl(sidebar).flex().flex_col();
+        screen.justify_end().child(dock)
+    }
+}
+
+struct Writer {
+    driver: Driver,
+    own: Entity<MessageBox>,
+    heard: Rc<RefCell<Vec<BoxEvent>>>,
+}
+
+impl Writer {
+    fn open(size: Size<Pixels>, pointer: Pointer, feed: Feed) -> Self {
+        let made = Rc::new(RefCell::new(None));
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let (out, events) = (made.clone(), heard.clone());
+        let device = Device {
+            pointer,
+            ..Device::forgetful()
+        };
+        let driver = Driver::open_on(device, size, Preference::Auto, move |window, cx| {
+            let own = cx.new(|cx| MessageBox::new(feed, "", window, cx));
+            cx.subscribe(&own, move |_, _, event: &BoxEvent, _| {
+                if *event != BoxEvent::Changed {
+                    events.borrow_mut().push(event.clone());
+                }
+            })
+            .detach();
+            out.replace(Some(own.clone()));
+            Place(own)
+        });
+        let own = made.take().expect("it was opened");
+        Self { driver, own, heard }
+    }
+
+    /// With a mouse in a wide window, and the caret in the box.
+    fn at_desk(feed: Feed) -> Self {
+        let mut writer = Self::open(WIDE, Pointer::Mouse, feed);
+        writer.driver.click(&names::TEXT);
+        writer
+    }
+
+    fn text(&mut self) -> String {
+        let own = self.own.clone();
+        self.driver.update(|_, cx| own.read(cx).text(cx).to_owned())
+    }
+
+    fn heard(&self) -> Vec<BoxEvent> {
+        self.heard.take()
+    }
+
+    fn sent(&mut self, result: Result<(), &str>) {
+        let own = self.own.clone();
+        let result = result.map_err(Into::into);
+        self.driver.update(|window, cx| {
+            own.update(cx, |own, cx| own.sent(result, window, cx));
+        });
+    }
+
+    fn label(&mut self, name: &Name) -> Option<String> {
+        self.driver.heard(name)?.label
+    }
+
+    fn is_there(&mut self, name: &Name) -> bool {
+        self.driver.find(name).is_some()
+    }
+
+    fn at(&mut self, name: &Name) -> [f32; 4] {
+        let Bounds { origin, size } = self.driver.find(name).expect("it is there");
+        [origin.x, origin.y, size.width, size.height].map(Into::into)
+    }
+}
+
+fn feed() -> Feed {
+    Feed {
+        is_connected: true,
+        situation: Situation {
+            has_queue: true,
+            ..Situation::default()
+        },
+        sent: Rc::from(["second".to_owned(), "first".to_owned()]),
+        ..Feed::default()
+    }
+}
+
+fn working() -> Feed {
+    let mut feed = feed();
+    feed.situation.is_working = true;
+    feed
+}
+
+fn waiting(id: &str) -> Waiting {
+    Waiting {
+        id: id.into(),
+        sender: None,
+        text: format!("Text of {id}"),
+        attachments: None,
+        switch: None,
+        can_edit: true,
+        is_busy: false,
+    }
+}
+
+fn send(text: &str, when: When) -> BoxEvent {
+    BoxEvent::Send {
+        text: text.into(),
+        when,
+    }
+}
+
+#[test]
+fn it_is_where_paseo_has_it() {
+    let mut wide = Writer::open(WIDE, Pointer::Mouse, feed());
+    assert_eq!(wide.at(&names::BOX), [470., 768., 820., 116.]);
+    assert_eq!(wide.at(&names::SEND), [1251., 843., 28., 28.]);
+    let mut phone = Writer::open(PHONE, Pointer::Finger, feed());
+    assert_eq!(phone.at(&names::BOX), [16., 708., 358., 120.]);
+    assert_eq!(phone.at(&names::SEND), [329., 783., 36., 36.]);
+    assert!(!phone.is_there(&names::FOCUS_HINT));
+}
+
+#[test]
+fn it_grows_with_the_text_up_to_half_of_the_window() {
+    let mut writer = Writer::at_desk(feed());
+    writer.driver.press("shift-enter shift-enter shift-enter");
+    let [_, top, _, height] = writer.at(&names::BOX);
+    assert!(height > 116., "{height}");
+    assert_eq!(top + height, 884., "it grows upwards");
+    for _ in 0..40 {
+        writer.driver.press("shift-enter");
+    }
+    let [.., height] = writer.at(&names::BOX);
+    assert_eq!(height, 116. - 46. + 450.);
+}
+
+#[test]
+fn return_sends_and_shift_makes_a_new_line() {
+    let mut writer = Writer::at_desk(feed());
+    writer.driver.press("enter");
+    writer.driver.type_text("  ");
+    writer.driver.press("enter");
+    assert!(writer.heard().is_empty(), "there is nothing to send");
+
+    writer.driver.type_text("one");
+    writer.driver.press("shift-enter");
+    writer.driver.type_text("two");
+    writer.driver.press("enter");
+    assert_eq!(writer.heard(), [send("one\ntwo", NOW)]);
+    assert_eq!(writer.text(), "");
+
+    // As long as it is on its way, nothing else goes.
+    writer.driver.type_text("three");
+    writer.driver.press("enter");
+    assert!(writer.heard().is_empty());
+    assert_eq!(writer.text(), "three\n");
+    writer.sent(Ok(()));
+    assert_eq!(writer.text(), "three\n");
+    writer.driver.press("enter");
+    assert_eq!(writer.heard(), [send("three", NOW)]);
+}
+
+#[test]
+fn control_with_return_lets_a_message_wait_for_a_working_agent() {
+    let mut writer = Writer::at_desk(working());
+    writer.driver.type_text("now");
+    writer.driver.press("enter");
+    writer.sent(Ok(()));
+    writer.driver.type_text("later");
+    writer.driver.press("ctrl-enter");
+    assert_eq!(
+        writer.heard(),
+        [send("now", NOW), send("later", When::Later)]
+    );
+}
+
+#[test]
+fn a_finger_sends_only_with_the_button() {
+    let mut writer = Writer::open(PHONE, Pointer::Finger, feed());
+    writer.driver.click(&names::TEXT);
+    writer.driver.type_text("one");
+    writer.driver.press("enter");
+    writer.driver.type_text("two");
+    assert!(writer.heard().is_empty());
+    writer.driver.click(&names::SEND);
+    assert_eq!(writer.heard(), [send("one\ntwo", NOW)]);
+}
+
+#[test]
+fn a_message_that_failed_comes_back() {
+    let mut writer = Writer::at_desk(feed());
+    writer.driver.type_text("one");
+    writer.driver.click(&names::SEND);
+    assert!(writer.driver.has_focus(&names::TEXT));
+    writer.sent(Err("It broke"));
+    assert_eq!(writer.text(), "one");
+    assert_eq!(writer.label(&names::ERROR).as_deref(), Some("It broke"));
+
+    // The next one takes away what went wrong.
+    writer.driver.press("enter");
+    assert!(!writer.is_there(&names::ERROR));
+    // What is written by now is worth more than what failed.
+    writer.driver.type_text("two");
+    writer.sent(Err("It broke"));
+    assert_eq!(writer.text(), "two");
+    assert!(writer.is_there(&names::ERROR));
+}
+
+#[test]
+fn a_working_agent_can_be_stopped_while_nothing_is_written() {
+    let mut writer = Writer::at_desk(working());
+    assert_eq!(writer.label(&names::STOP).as_deref(), Some("Stop agent"));
+    writer.driver.click(&names::STOP);
+    assert_eq!(writer.heard(), [BoxEvent::Stop]);
+    writer.driver.type_text("one");
+    assert!(!writer.is_there(&names::STOP));
+    let label = writer.label(&names::SEND);
+    assert_eq!(label.as_deref(), Some("Send and steer"));
+
+    // While a message is on its way, a press stops the agent too.
+    writer.driver.press("enter");
+    writer.heard();
+    writer.driver.type_text("two");
+    let label = writer.label(&names::SEND);
+    assert_eq!(label.as_deref(), Some("Interrupt agent"));
+    writer.driver.click(&names::SEND);
+    assert_eq!(writer.heard(), [BoxEvent::Stop]);
+
+    let mut writer = Writer::at_desk(Feed {
+        is_connected: false,
+        ..working()
+    });
+    writer.driver.click(&names::STOP);
+    assert!(writer.heard().is_empty());
+}
+
+#[test]
+fn the_arrows_bring_back_what_was_sent() {
+    let mut writer = Writer::at_desk(feed());
+    writer.driver.press("up");
+    assert_eq!(writer.text(), "second");
+    writer.driver.press("up");
+    assert_eq!(writer.text(), "first");
+    writer.driver.press("down down");
+    assert_eq!(writer.text(), "");
+    writer.driver.type_text("own");
+    writer.driver.press("up");
+    assert_eq!(writer.text(), "own");
+}
+
+#[test]
+fn something_can_be_done_with_each_message_that_waits() {
+    let taken = Waiting {
+        can_edit: false,
+        ..waiting("b")
+    };
+    let busy = Waiting {
+        is_busy: true,
+        ..waiting("c")
+    };
+    let mut writer = Writer::at_desk(Feed {
+        queue: Queue {
+            waiting: vec![waiting("a"), taken, busy],
+            is_paused: true,
+            has_failed: false,
+        },
+        ..working()
+    });
+    writer.driver.click(&names::edit("a"));
+    writer.driver.click(&names::send_now("a"));
+    writer.driver.click(&names::cancel("b"));
+    writer.driver.click(&names::cancel("c"));
+    assert!(!writer.is_there(&names::edit("b")));
+    assert_eq!(
+        writer.heard(),
+        [
+            BoxEvent::Edit("a".into()),
+            BoxEvent::SendNow("a".into()),
+            BoxEvent::Cancel("b".into()),
+        ]
+    );
+}
+
+#[test]
+fn many_messages_that_wait_leave_the_box_its_place() {
+    let feed = Feed {
+        queue: Queue {
+            waiting: (0..30).map(|at| waiting(&at.to_string())).collect(),
+            ..Queue::default()
+        },
+        ..feed()
+    };
+    for (size, pointer, highest) in [(WIDE, Pointer::Mouse, 240.), (PHONE, Pointer::Finger, 140.)] {
+        let mut writer = Writer::open(size, pointer, feed.clone());
+        let [_, top, _, height] = writer.at(&names::QUEUE);
+        assert_eq!(height, highest);
+        let [_, below, ..] = writer.at(&names::BOX);
+        assert_eq!(top + height + 12., below);
+    }
+}
+
+#[test]
+fn the_hint_goes_when_the_caret_comes() {
+    let mut writer = Writer::open(WIDE, Pointer::Mouse, feed());
+    assert!(writer.is_there(&names::FOCUS_HINT));
+    writer.driver.click(&names::TEXT);
+    assert!(!writer.is_there(&names::FOCUS_HINT));
+}
