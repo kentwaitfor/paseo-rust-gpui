@@ -6,7 +6,8 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle,
-    Pixels, Role, SharedString, Stateful, Subscription, Task, Window, div, px,
+    Global, MouseButton, Pixels, Role, SharedString, Stateful, Subscription, Task, WeakFocusHandle,
+    Window, div, px,
 };
 
 use crate::floating::{Side, beside};
@@ -205,6 +206,19 @@ impl Stage {
     }
 }
 
+/// The control that got the focus last.
+struct Latest(WeakFocusHandle);
+
+impl Global for Latest {}
+
+/// Whether the focus is on a control, and not on something to read or to type in. Ask this only
+/// after everything has heard that the focus moved.
+pub fn has_focus(window: &Window, cx: &App) -> bool {
+    let latest = cx.try_global::<Latest>();
+    let latest = latest.and_then(|latest| latest.0.upgrade());
+    latest.is_some_and(|control| control.is_focused(window))
+}
+
 struct State {
     focus: FocusHandle,
     /// The keyboard went here, and not the mouse.
@@ -222,7 +236,8 @@ impl State {
         Self {
             // They run while the window draws, when a change would not be noticed.
             _focused: [
-                cx.on_focus(&focus, window, move |_, window, cx| {
+                cx.on_focus(&focus, window, move |state: &mut Self, window, cx| {
+                    cx.set_global(Latest(state.focus.downgrade()));
                     cx.defer_in(window, move |state, window, cx| {
                         state.has_keyboard = window.last_input_was_keyboard();
                         if state.has_keyboard && has_tooltip {
@@ -374,7 +389,15 @@ impl RenderOnce for Control {
         let button = if is_disabled {
             button
         } else {
-            button.track_focus(focus).cursor_pointer().children(ring)
+            let latest = focus.downgrade();
+            button
+                .track_focus(focus)
+                .cursor_pointer()
+                .children(ring)
+                // A press gives it the focus at once, but `on_focus` comes only when the window draws.
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    cx.set_global(Latest(latest.clone()));
+                })
         };
         let Some(hint) = hint else {
             return button;

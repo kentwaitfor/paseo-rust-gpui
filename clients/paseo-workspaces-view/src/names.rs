@@ -1,7 +1,7 @@
 //! The names of what is drawn here. They are Paseo's test IDs.
 
 use paseo_ui::names::Name;
-use paseo_workspaces::{GroupKey, ProjectKey, State, Subject, WorkspaceKey};
+use paseo_workspaces::{GroupId, GroupKey, PaneId, ProjectKey, State, Subject, WorkspaceKey};
 
 /// Not Paseo's. There, the grouping decides what it is called.
 pub const LIST: Name = Name::new("sidebar-workspace-list-scroll");
@@ -51,7 +51,27 @@ pub const NEW_TAB: Name = Name::new("workspace-new-tab-button");
 pub const NEW_TAB_MENU: Name = Name::new("workspace-new-tab-menu");
 pub const NEW_TERMINAL: Name = Name::new("workspace-new-tab-menu-terminal");
 
-/// The cross on it.
+pub fn pane(pane: &PaneId) -> Name {
+    Name::of("workspace-pane", &pane.0)
+}
+
+/// Moves the line behind a part of a group. In Paseo they all have the same name.
+pub fn pane_divider(group: &GroupId, at: usize) -> Name {
+    Name::of(
+        "workspace-split-resize-handle",
+        format_args!("{}-{at}", group.0),
+    )
+}
+
+/// Shows that the line can be moved.
+pub fn pane_divider_highlight(group: &GroupId, at: usize) -> Name {
+    Name::of(
+        "workspace-split-resize-handle-highlight",
+        format_args!("{}-{at}", group.0),
+    )
+}
+
+/// The cross on a tab.
 pub fn close_tab(subject: &Subject) -> Name {
     match subject {
         Subject::Agent(id) => Name::of("workspace-agent-close", id),
