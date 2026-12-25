@@ -2,7 +2,7 @@
 
 use super::*;
 
-const REOPEN: &str = if cfg!(target_os = "macos") {
+pub(crate) const REOPEN: &str = if cfg!(target_os = "macos") {
     "cmd-shift-t"
 } else {
     "ctrl-shift-t"
@@ -17,7 +17,7 @@ pub(crate) fn with_agents(all: Vec<Agent>) -> App {
     app
 }
 
-fn close_agent(app: &mut App, id: &str) {
+pub(crate) fn close_agent(app: &mut App, id: &str) {
     app.driver.hover(&agent_tab(id));
     app.driver
         .click(&list::close_tab(&Subject::Agent(id.into())));
@@ -35,11 +35,11 @@ fn archive_message(app: &mut App) -> String {
     heard.and_then(|heard| heard.label).expect("a message")
 }
 
-fn gone(id: &str) -> Agent {
+pub(crate) fn gone(id: &str) -> Agent {
     agent(id, "one", &json!({ "archivedAt": TIME }))
 }
 
-fn there(id: &str) -> Agent {
+pub(crate) fn there(id: &str) -> Agent {
     agent(id, "one", &json!({}))
 }
 

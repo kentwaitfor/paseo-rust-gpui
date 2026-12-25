@@ -41,7 +41,7 @@ impl State {
 }
 
 /// Of a field and of everything that stands beside one.
-pub(crate) fn height(sizing: Sizing) -> Pixels {
+pub fn height(sizing: Sizing) -> Pixels {
     match sizing {
         Sizing::Pointer => px(32.),
         Sizing::Touch => px(44.),

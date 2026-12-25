@@ -39,6 +39,7 @@ use paseo_workspaces_view::{
 };
 
 use crate::adding::Projects;
+use crate::archived::Failures;
 use crate::archiving::Undo;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
@@ -114,6 +115,7 @@ pub struct Screens {
     pub(crate) closed: ClosedTabs,
     /// What the button of the last message about archived agents brings back.
     pub(crate) undo: Option<Undo>,
+    pub(crate) failures: Failures,
     pub(crate) attention: Attention,
     pub(crate) projects: Projects,
     pub(crate) window: AnyWindowHandle,
@@ -225,6 +227,7 @@ impl Screens {
                 profiles: Profiles::default(),
                 closed: ClosedTabs::default(),
                 undo: None,
+                failures: Failures::new(),
                 attention: Attention::default(),
                 projects: Projects::default(),
                 list,
@@ -885,7 +888,11 @@ impl Screens {
                 )
                 .children(self.draw_not_updated(&agent, window, cx))
                 .children(self.draw_box(&agent, window, cx));
-            let own = self.boxes.of(&agent).cloned();
+            let own = self
+                .boxes
+                .of(&agent)
+                .filter(|_| self.has_box(&agent))
+                .cloned();
             return self.with_drops(&agent, own, whole, cx).into_any_element();
         }
         match self.loaded.get(&agent).map(|chat| &chat.status) {
