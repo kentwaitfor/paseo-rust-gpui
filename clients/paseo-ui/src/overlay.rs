@@ -1,0 +1,32 @@
+//! Whether something is open over the window: a menu, a picker, a dialog, a sheet or a question.
+//!
+//! While it is, the keys are for it, and not for what lies below.
+
+use std::rc::Rc;
+
+use gpui::{App, Global};
+
+/// Each [`Overlay`] has a share of it.
+#[derive(Default)]
+struct Shares(Rc<()>);
+
+impl Global for Shares {}
+
+/// Whatever is open keeps it until it closes.
+pub(crate) struct Overlay {
+    _share: Rc<()>,
+}
+
+impl Overlay {
+    pub(crate) fn new(cx: &mut App) -> Self {
+        Self {
+            _share: cx.default_global::<Shares>().0.clone(),
+        }
+    }
+}
+
+/// Ask it before a key that works everywhere does something below, such as the one for searching.
+pub fn is_open(cx: &App) -> bool {
+    cx.try_global::<Shares>()
+        .is_some_and(|shares| Rc::strong_count(&shares.0) > 1)
+}

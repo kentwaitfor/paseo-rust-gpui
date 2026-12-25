@@ -69,8 +69,8 @@ fn request(found: PullRequest) -> Request {
             Review::ChangesRequested => Decision::ChangesRequested,
             Review::Pending => Decision::Pending,
         })),
-        repo_owner: found.repository.as_ref().map(|it| it.owner.clone()),
-        repo_name: found.repository.map(|it| it.name),
+        repo_owner: found.repository.as_ref().map(|it| it.owner().to_owned()),
+        repo_name: found.repository.map(|it| it.name().to_owned()),
         github: None,
     }
 }

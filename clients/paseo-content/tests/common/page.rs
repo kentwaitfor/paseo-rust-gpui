@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paseo_content::changes::Kind;
 use paseo_content::diff::{
@@ -44,8 +44,8 @@ impl Ruler for Font {
 }
 
 struct Person {
-    all: Vec<Rc<File>>,
-    files: Vec<Rc<File>>,
+    all: Vec<Arc<File>>,
+    files: Vec<Arc<File>>,
     collapsed: HashSet<String>,
     setting: Setting,
     view: f64,
@@ -57,7 +57,7 @@ struct Person {
 pub fn run(case: &Value) -> Value {
     let number = |name: &str| case[name].as_f64().expect("a number");
     let all: Vec<_> = list(&case["files"])
-        .map(|value| Rc::new(file(value)))
+        .map(|value| Arc::new(file(value)))
         .collect();
     let mut person = Person {
         files: all.clone(),
@@ -130,6 +130,7 @@ fn file(value: &Value) -> File {
     };
     File {
         path: value[0].as_str().expect("a path").to_owned(),
+        old_path: None,
         change: Change::Modified,
         additions: 0,
         deletions: 0,
@@ -210,7 +211,7 @@ impl Person {
                     if self.files.len() < self.all.len() {
                         self.files.clone_from(&self.all);
                     } else {
-                        self.files.retain(|other| !Rc::ptr_eq(other, &file));
+                        self.files.retain(|other| !Arc::ptr_eq(other, &file));
                     }
                 }
             }

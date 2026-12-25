@@ -21,7 +21,7 @@ use super::Daemon;
 use super::guard::{self, Peer, bearer};
 use super::terminal_reports;
 use super::tool_requests::Tools;
-use crate::agent_tools::{Body, Reply, Rules, answer, are_served, refuse};
+use crate::agent_tools::{Body, Reply, Rules, Switches, answer, refuse};
 
 pub const PATH: &str = "/_internal/mcp/agents";
 /// The longest request that Paseo reads here.
@@ -97,7 +97,7 @@ async fn serve(
     };
     // Nobody hears what the daemon does here before they may.
     let settings = daemon.settings.chosen();
-    if !are_served(&settings) {
+    if !Switches::read(&settings).are_served {
         return guard::refuse(StatusCode::NOT_FOUND, "Agent MCP endpoint disabled");
     }
     if method != Method::POST {
