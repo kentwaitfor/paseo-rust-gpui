@@ -35,10 +35,39 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes and startup screen |
 | `clients/paseo-ui/assets` | Paseo's logo, copied from its app without changes to the shapes |
 | `clients/paseo-ui/tests/original-themes.json` | The colors and sizes that Paseo's app computes, recorded from its source |
+| `clients/paseo-terminal/src` | Written in Rust after the terminals of Paseo's app and the part of its protocol package about their input, with their texts |
 | `docs/process-contract.md` | A description of the behavior of Paseo's daemon |
 | `parity/daemon-tests/tests`, `parity/daemon-tests/support`, `parity/daemon-tests/stand-ins/replies.ts` | Paseo's own tests of its daemon and their helpers, changed so that the daemon is a separate program |
 
 "Paseo" is used here only to say what this project is compatible with.
+
+## xterm.js
+
+<https://github.com/xtermjs/xterm.js>, version 6.1.0-beta.336\
+Copyright (c) 2017-2019, The xterm.js authors\
+Copyright (c) 2014-2016, SourceLair Private Company\
+Copyright (c) 2012-2013, Christopher Jeffrey
+
+Parts of `clients/paseo-terminal/src/keyboard.rs`, `mouse.rs`, `paste.rs` and `size.rs` were written in Rust after it.
+It is available under the MIT License:
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in
+> all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+> THE SOFTWARE.
 
 ## Packages in the plugin for OpenCode
 

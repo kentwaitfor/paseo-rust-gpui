@@ -1,0 +1,14 @@
+//! What a terminal of the clients does, without drawing it: how it follows the daemon, what keys
+//! and the mouse send, and who decides its size.
+//!
+//! The rules are those of Paseo's app on a computer, which draws its terminals with xterm.js. No
+//! time passes here by itself, as in `paseo-client`.
+
+pub mod attachment;
+pub mod claims;
+pub mod keyboard;
+pub mod modes;
+pub mod mouse;
+pub mod paste;
+pub mod size;
+pub mod stream;

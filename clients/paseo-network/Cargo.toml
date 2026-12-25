@@ -30,5 +30,6 @@ wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["BinaryType", "CloseEvent", "MessageEvent", "WebSocket"] }
 
 [dev-dependencies]
+paseo-terminal = { path = "../paseo-terminal" }
 serde_json = "1"
 tokio = { version = "1", features = ["io-util", "process", "rt-multi-thread", "time"] }

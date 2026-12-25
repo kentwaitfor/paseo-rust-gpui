@@ -19,6 +19,7 @@ Early. There is nothing to install or use yet. So far the repository holds:
 | `clients/paseo-network` | The same connection over real WebSockets, on Mac, Linux, iOS and in the browser |
 | `clients/paseo-ui` | The interface, drawn with GPUI: themes, names for elements, screens, and a driver for its tests |
 | `clients/paseo-app` | The app for Mac, Linux, iOS and the browser |
+| `clients/paseo-terminal` | What a terminal of the clients does, without drawing it: keys, mouse reports, its size, and following the daemon |
 | `tools/protocol-gen` | Generates those types from Paseo's published package, and compares the two |
 | `parity` | Recorded sessions of the original Paseo 0.22.4 daemon, and the tool that compares another daemon with them |
 | `docs` | The [plan](docs/port-plan.md), [test design](docs/test-design.md), [scope](docs/scope/README.md), [process contract](docs/process-contract.md), [trial findings](docs/findings.md) and [checks](docs/checks.md) |
