@@ -27,16 +27,16 @@ use paseo_client::directory::OpenTurn;
 use paseo_client::time::Moment;
 use paseo_content::links::{self, Address, Link};
 use paseo_content::markdown::prepare::Growth;
-use paseo_protocol::{AgentPermissionResponse, AgentRewindMode};
+use paseo_protocol::{AgentMessageSender, AgentPermissionResponse, AgentRewindMode};
 use paseo_ui::content::{Bitmap, Followed, Press, selectable};
-use paseo_ui::control::{Control, Ring};
+use paseo_ui::control::{self, Control, Ring};
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::{Sizing, Viewport};
 use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::Named;
 use paseo_ui::pill;
 use paseo_ui::scrollbar::{Bar, track};
-use paseo_ui::theme::{ActiveTheme, radius};
+use paseo_ui::theme::{self, ActiveTheme, FontSizes, radius};
 use paseo_ui::toast::{self, Toast};
 
 use crate::approval::{Card, Move, Progress};
@@ -54,6 +54,7 @@ use crate::question_form::QuestionForm;
 use crate::reveal::Reveal;
 use crate::rewind::Rewind;
 use crate::row::Sides;
+use crate::sender::Line;
 use crate::texts::{Shelf, Texts, TextsEvent};
 use crate::when::when;
 use crate::work::{Wish, Work};
@@ -97,6 +98,8 @@ pub enum ChatEvent {
     OpenFile(String),
     /// A page on the web.
     OpenPage(String),
+    /// The agent that wrote a message to this one.
+    OpenAgent(AgentMessageSender),
     /// A picture, larger than it is in the chat.
     Enlarge(Arc<Bitmap>),
     /// The user answered an approval. Tell the result with [`ChatView::answered`].
@@ -162,6 +165,8 @@ pub struct ChatView {
     width: Pixels,
     /// What was beside them.
     sides: Sides,
+    /// What the heights of the rows depend on.
+    look: (FontSizes, Pixels),
     /// By the approvals.
     progress: HashMap<String, Progress>,
     forms: HashMap<String, (Entity<QuestionForm>, [Subscription; 2])>,
@@ -240,6 +245,9 @@ impl ChatView {
         let opened = cx.background_executor().now();
         let texts = cx.new(|cx| Texts::new(album.clone(), cx));
         cx.subscribe(&texts, Self::hear_texts).detach();
+        theme::on_change(cx, Self::follow_look).detach();
+        let theme = cx.theme();
+        let look = (theme.font_sizes, theme.content_width);
         let rows = &feed.open.chat.rows;
         let has_rows = !rows.settled.is_empty() || !rows.live.is_empty();
         let mut view = Self {
@@ -268,7 +276,8 @@ impl ChatView {
             returns: None,
             is_compact: false,
             width: px(0.),
-            sides: Sides::of(px(0.), false, false),
+            sides: Sides::PLAIN,
+            look,
             progress: HashMap::new(),
             forms: HashMap::new(),
             texts,
@@ -281,6 +290,16 @@ impl ChatView {
         view.look_again();
         view.live = view.shown.live_turn.clone();
         view
+    }
+
+    /// Rows that are out of view have other heights now, too.
+    fn follow_look(&mut self, cx: &mut Context<Self>) {
+        let theme = cx.theme();
+        let look = (theme.font_sizes, theme.content_width);
+        if self.look != look {
+            self.look = look;
+            self.list.remeasure();
+        }
     }
 
     /// Leaves room for what floats over the end of the chat, as high as one [pill].
@@ -342,7 +361,8 @@ impl ChatView {
         let rows = self.rows().iter().flat_map(|row| match &row.item {
             Item::Group(group) => group.calls.iter().map(|call| call.id.as_str()).collect(),
             Item::Row(row) => vec![row.id.as_str()],
-            Item::Folded(_) | Item::Message(_) => vec![],
+            Item::Message(message) => vec![message.id.as_str()],
+            Item::Folded(_) => vec![],
         });
         let approvals = self.feed.approvals.iter().map(|own| own.id.as_str());
         let mut seen = HashSet::new();
@@ -921,12 +941,14 @@ impl ChatView {
                 view: view.clone(),
             });
             let rewind = self.rewind_button(&placed.item, view, cx);
+            let sender = self.draw_sender(&placed.item, view, window, cx);
             let (view, own) = (view.clone(), id.to_owned());
             let prompt = Prompt {
                 id,
                 text,
                 letters: self.shelf(id).letters(0, text, text::of_message(cx)),
                 attached,
+                sender,
                 when: when(time_of(&placed.item), &(self.clock)(cx)),
                 is_sending: self.feed.open.sending.iter().any(|sent| sent == id),
                 rewind,
@@ -967,6 +989,33 @@ impl ChatView {
             // Plugins draw their own rows.
             Content::Prompt(_) | Content::Plugin(_) => div().into_any_element(),
         }
+    }
+
+    fn draw_sender(
+        &self,
+        item: &Item,
+        view: &Entity<Self>,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Control> {
+        let Item::Message(message) = item else {
+            return None;
+        };
+        let sizing = match row::is_compact(window) {
+            true => Sizing::Touch,
+            false => Sizing::Pointer,
+        };
+        let (view, from) = (view.clone(), message.sender.clone());
+        let open: control::Press = Box::new(move |_, _, cx| {
+            view.update(cx, |_, cx| cx.emit(ChatEvent::OpenAgent(from.clone())));
+        });
+        let known = &self.feed.known;
+        let line = Line {
+            id: &message.id,
+            sender: &message.sender,
+            known,
+        };
+        Some(line.draw(open, sizing, window, cx.theme()))
     }
 
     /// Draws what the agent did.
@@ -1080,7 +1129,8 @@ impl ChatView {
             let footer = self.shown.footer.as_ref();
             footer.map(|footer| self.draw_footer(footer, view, cx))
         };
-        let footer = footer.map(|footer| row::place_plain(footer.into_any_element(), self.sides));
+        let footer =
+            footer.map(|footer| row::place_plain(footer.into_any_element(), self.sides, cx));
         // The footer has some of the space below it already.
         let below = if footer.is_some() && self.feed.approvals.is_empty() {
             footer::SPACE_BELOW
@@ -1089,7 +1139,7 @@ impl ChatView {
         };
         let approvals = self.draw_approvals(view, is_compact, window, cx);
         let approvals =
-            approvals.map(|cards| row::place_plain(cards.into_any_element(), self.sides));
+            approvals.map(|cards| row::place_plain(cards.into_any_element(), self.sides, cx));
         let above = if is_compact { px(24.) } else { px(20.) };
         let bar = above + pill::HEIGHT + pill::below(is_compact) - below;
         div()
@@ -1104,9 +1154,10 @@ impl ChatView {
 
     fn draw_list(view: Entity<Self>, is_compact: bool, state: ListState) -> impl IntoElement {
         container_query(move |size, window, cx| {
+            let widest = cx.theme().content_width;
             let kept_down = view.update(cx, |view, _| {
-                view.sides = Sides::of(size.width, view.feed.has_outline, is_compact);
-                view.width = view.sides.content_width(size.width);
+                view.sides = Sides::of(size.width, view.feed.has_outline, is_compact, widest);
+                view.width = view.sides.content_width(size.width, widest);
                 view.kept_down.take()
             });
             if let Some(kept_down) = kept_down {

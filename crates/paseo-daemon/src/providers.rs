@@ -483,6 +483,18 @@ pub trait Handle: Send + Sync {
         Box::pin(async { Err(ProviderError("Background work cannot be stopped".into())) })
     }
 
+    /// Whether nothing goes on in the provider's program that ends with it. An error if nobody
+    /// knows.
+    fn can_stop(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async { Ok(true) })
+    }
+
+    /// As in Paseo, some agents never count as idle after their conversation ended by itself. They
+    /// stay as they are until the next message.
+    fn stays_after_end(&self) -> bool {
+        false
+    }
+
     /// Whether the conversation has ended, so that nothing can be sent any more. The end of its
     /// events may still be on the way.
     fn is_over(&self) -> bool {

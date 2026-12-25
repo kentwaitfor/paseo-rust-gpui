@@ -33,8 +33,6 @@ use crate::{mark, names};
 
 pub use background::Background;
 
-/// As the chat and the message box.
-const WIDEST: Pixels = px(820.);
 const BESIDE: Pixels = px(16.);
 const SHADE: Pixels = px(24.);
 
@@ -319,7 +317,7 @@ impl Render for TrackView {
                 div()
                     .relative()
                     .w_full()
-                    .max_w(WIDEST)
+                    .max_w(cx.theme().content_width)
                     .flex()
                     .child(row)
                     .children(self.draw_shade(true, cx))

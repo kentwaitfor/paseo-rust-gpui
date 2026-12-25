@@ -145,6 +145,7 @@ impl Found {
             is_draft,
             base: self.base.r#ref,
             head: self.head.r#ref,
+            commit: Some(self.head.sha),
             mergeable: match self.mergeable {
                 Some(true) => Mergeable::Yes,
                 // Gitea also says it about drafts, without any conflict.

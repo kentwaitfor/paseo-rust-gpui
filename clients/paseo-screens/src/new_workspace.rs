@@ -34,7 +34,7 @@ use paseo_workspaces_view::new_workspace::{
 };
 
 use crate::answers::Answers;
-use crate::boxes::{SPACE, WIDEST, dock, is_compact};
+use crate::boxes::{SPACE, dock, is_compact};
 use crate::daemon::Answer;
 use crate::names;
 use crate::screens::Screens;
@@ -787,7 +787,7 @@ impl Screens {
                 div()
                     .w_full()
                     .min_h_0()
-                    .max_w(WIDEST)
+                    .max_w(theme.content_width)
                     .flex()
                     .flex_col()
                     .child(title)
