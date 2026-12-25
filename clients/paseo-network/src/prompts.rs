@@ -17,7 +17,8 @@ use paseo_protocol::{
     AgentTimelineListPromptsRequestMessage, AgentTimelineListPromptsRequestMessageType,
     AgentTimelineListPromptsResponseMessagePayload, AgentTimelineSearchRequestMessage,
     AgentTimelineSearchRequestMessageType, AgentTimelineSearchResponseMessagePayload,
-    CancelAgentRequestMessage, CancelAgentRequestMessageType, ListCommandsRequest,
+    CancelAgentRequestMessage, CancelAgentRequestMessageType, ClearAgentAttentionMessage,
+    ClearAgentAttentionMessageAgentId, ClearAgentAttentionMessageType, ListCommandsRequest,
     ListCommandsRequestType, ListCommandsResponsePayloadCommandsItem,
     ListProviderFeaturesRequestMessageDraftConfig, QueuedAgentMessagePayload,
     QueuedAgentMessagePayloadState, SendAgentMessageRequest,
@@ -190,6 +191,16 @@ impl Client {
             Some(error) => Err(refused::<CancelAgentRequestMessage>(error)),
             None => Ok(()),
         }
+    }
+
+    /// The user has seen that an agent is done or has failed.
+    pub async fn clear_attention(&self, agent: &str) -> Result<(), Failure> {
+        let seen = ClearAgentAttentionMessage {
+            r#type: ClearAgentAttentionMessageType::default(),
+            agent_id: ClearAgentAttentionMessageAgentId::Text(agent.into()),
+            request_id: None,
+        };
+        self.ask(seen).await.map(|_| ())
     }
 
     /// Lets an agent go back to before a message that the provider knows. What the chat loses comes
