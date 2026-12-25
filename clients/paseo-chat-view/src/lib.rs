@@ -20,7 +20,6 @@ mod question_form;
 mod rewind;
 mod row;
 mod scroll;
-mod scrollbar;
 mod shimmer;
 mod stats;
 mod tasks;

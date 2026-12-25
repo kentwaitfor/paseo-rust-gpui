@@ -1,12 +1,13 @@
 // The way Paseo prepares markdown before its reader sees it, from a checkout of Paseo 0.22.4 whose packages are
 // installed with `npm ci`. `packages` names another folder with them, for a checkout without.
 
-import { existsSync } from "node:fs";
-import { registerHooks } from "node:module";
+import { existsSync, readFileSync } from "node:fs";
+import { registerHooks, stripTypeScriptTypes } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { originalReader, short } from "./original.mjs";
+import { originalPage } from "./page-original.mjs";
 
 /** Finds the files that Paseo's bundler finds, without the part of its app that draws, and `package:` names. */
 function findSources(checkout, packages) {
@@ -33,6 +34,12 @@ function findSources(checkout, packages) {
       const url = find(name, parent);
       if (url) return { url, format: "module-typescript", shortCircuit: true };
       return next(name, { ...context, parentURL: outside });
+    },
+    load(url, context, next) {
+      if (!url.startsWith("file:") || !url.endsWith(".ts")) return next(url, context);
+      // Node leaves out types, but does not know enums.
+      const source = stripTypeScriptTypes(readFileSync(fileURLToPath(url), "utf8"), { mode: "transform" });
+      return { format: "module", source, shortCircuit: true };
     },
   });
   return (name) => import(file(path.join(inPaseo, name)));
@@ -98,6 +105,7 @@ export async function originalPreparation(checkout, packages = checkout) {
     import("package:mdast-util-gfm-table"),
   ]);
   const read = await originalReader(checkout, (tree) => tree);
+  const page = await originalPage(load);
 
   const places = (ranges) => ranges.map(({ start, end }) => [start, end === Infinity ? null : end]);
   const target = ({ raw, path, lineStart, lineEnd }) => [raw, path, none(lineStart), none(lineEnd)];
@@ -185,6 +193,7 @@ export async function originalPreparation(checkout, packages = checkout) {
       }
       return [...shown, text];
     },
+    page: (_, options) => page(options),
     unified: (text) => changes.parseUnifiedDiff(text).map(changedLine),
     compared: (text) => changes.buildLineDiff(...text.split("\0")).map(changedLine),
     stream(text) {

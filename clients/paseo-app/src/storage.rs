@@ -42,6 +42,7 @@ pub(crate) use files::storage;
 
 #[cfg(not(target_family = "wasm"))]
 mod files {
+    use std::io::Write;
     use std::path::PathBuf;
     use std::{env, fs, io};
 
@@ -94,7 +95,17 @@ mod files {
             let new = self
                 .folder
                 .join(format!("{name}.{}.new", std::process::id()));
-            fs::write(&new, text)?;
+            // One that was left over could still have other rights.
+            match fs::remove_file(&new) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+            // Passwords can be in it, so nobody else may read it, from the start.
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            options.open(&new)?.write_all(text.as_bytes())?;
             fs::rename(new, self.file(name))
         }
     }
@@ -126,6 +137,13 @@ mod files {
             files.write("panel-state", "two");
             assert_eq!(files.read("panel-state").as_deref(), Some("two"));
             assert_eq!(fs::read_dir(&files.folder).unwrap().count(), 1);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+
+                let file = fs::metadata(files.file("panel-state")).unwrap();
+                assert_eq!(file.permissions().mode() & 0o777, 0o600);
+            }
             fs::remove_dir_all(folder).unwrap();
         }
     }

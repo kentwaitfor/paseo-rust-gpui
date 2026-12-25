@@ -12,10 +12,13 @@ use paseo_client::chat::Place;
 use paseo_client::chats::{self, Around, Chats};
 use paseo_client::checkouts::{self, Checkouts};
 use paseo_client::connection::{Effect, MeasurementId, QuestionId, SocketId, SubscriptionId};
-use paseo_client::directory::{self, Directory, Intent, IntentId, StopId};
+use paseo_client::daemon_config::{self, DaemonConfig};
+use paseo_client::directory::{self, Directory, Intent, IntentId, StopId, WishId, WishNews};
+use paseo_client::files::open::OpenFiles;
 use paseo_client::files::{self, Folder, Read, ReadFile};
 use paseo_client::hello::{Introduction, ServerInfo};
 use paseo_client::prompts::{Draft, check_size};
+use paseo_client::subagents::{self, Subagents};
 use paseo_client::synced::{Collection, Lists, Overlay, OverlayId, Resource, Shown, WatchId};
 use paseo_client::terminals::{self, Terminals};
 use paseo_client::time::Moment;
@@ -31,6 +34,7 @@ use tokio::sync::mpsc::{
 use tokio::sync::{oneshot, watch};
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
+use crate::archiving::Wishes;
 use crate::network::{Network, Report, Reports, Socket};
 use crate::prompts::refused;
 use crate::providers::Held;
@@ -51,6 +55,8 @@ pub struct Client {
     pub(crate) held: Arc<Held>,
     pub(crate) checkouts: watch::Receiver<checkouts::Shown>,
     pub(crate) terminals: watch::Receiver<terminals::Shown>,
+    pub(crate) subagents: watch::Receiver<subagents::Shown>,
+    config: watch::Receiver<daemon_config::Shown>,
 }
 
 /// How the connection is right now.
@@ -77,8 +83,10 @@ pub enum News {
 type ListWork = Box<dyn FnOnce(&mut Lists, &mut Connection, Moment) + Send>;
 type DirectoryWork = Box<dyn FnOnce(&mut Directory, &mut Connection, Moment) + Send>;
 type ChatWork = Box<dyn FnOnce(&mut Chats, &mut Around<'_>) + Send>;
+type FileWork = Box<dyn FnOnce(&mut OpenFiles, &mut Connection, Moment) + Send>;
 type CheckoutWork = Box<dyn FnOnce(&mut Checkouts, &mut Connection, Moment) + Send>;
 type TerminalWork = Box<dyn FnOnce(&mut Terminals, &mut Connection, Moment) + Send>;
+type SubagentWork = Box<dyn FnOnce(&mut Subagents, &mut Connection, Moment) + Send>;
 type Answered = oneshot::Sender<Result<Arc<SessionOutboundMessage>, Failure>>;
 
 pub(crate) enum Order {
@@ -102,9 +110,14 @@ pub(crate) enum Order {
     /// Somebody wants the directory, or does not any more.
     WantDirectory(bool),
     WithDirectory(DirectoryWork),
+    Archive(Wishes),
+    HurryArchiving,
     WithChats(ChatWork),
     WithCheckouts(CheckoutWork),
+    WithFiles(FileWork),
     WithTerminals(TerminalWork),
+    WithSubagents(SubagentWork),
+    FollowConfig,
 }
 
 /// Names a subscription before the connection knows of it.
@@ -188,9 +201,15 @@ impl Client {
     }
 
     pub async fn ask<A: Ask>(&self, asked: A) -> Result<Reply<A>, Failure> {
-        let question = asked.into();
-        let answer = self.order(|answered| Order::Ask(question, answered)).await;
-        answer.map(Reply::new)
+        self.ask_any(asked.into()).await.map(Reply::new)
+    }
+
+    /// For questions whose kind is only known when the program runs.
+    pub(crate) async fn ask_any(
+        &self,
+        question: Question,
+    ) -> Result<Arc<SessionOutboundMessage>, Failure> {
+        self.order(|answered| Order::Ask(question, answered)).await
     }
 
     /// Tells the daemon something that has no answer.
@@ -302,6 +321,15 @@ impl Client {
         }
     }
 
+    /// The settings of the daemon. The first call makes the client keep them up to date, over all
+    /// connections to come.
+    pub fn daemon_config(&self) -> FollowedConfig {
+        let _ = self.orders.send(Order::FollowConfig);
+        FollowedConfig {
+            shown: self.config.clone(),
+        }
+    }
+
     /// For a part of the interface that shows chats.
     pub fn viewer(&self) -> Viewer {
         Viewer {
@@ -319,6 +347,9 @@ impl Client {
     /// Whether the user can see the app. Until this is called, it counts as seen.
     pub fn set_in_front(&self, is_in_front: bool) {
         self.with_chats(move |chats, around| chats.set_in_front(around, is_in_front));
+        if !is_in_front {
+            self.hurry_archiving();
+        }
     }
 
     /// Tries again to bring a chat up to date, after it failed.
@@ -429,6 +460,13 @@ impl Client {
         let _ = self.orders.send(Order::WithTerminals(Box::new(act)));
     }
 
+    pub(crate) fn with_subagents(
+        &self,
+        act: impl FnOnce(&mut Subagents, &mut Connection, Moment) + Send + 'static,
+    ) {
+        let _ = self.orders.send(Order::WithSubagents(Box::new(act)));
+    }
+
     fn with_lists(&self, act: impl FnOnce(&mut Lists, &mut Connection, Moment) + Send + 'static) {
         let _ = self.orders.send(Order::WithLists(Box::new(act)));
     }
@@ -456,7 +494,7 @@ pub struct Reply<A> {
 }
 
 impl<A: Ask> Reply<A> {
-    fn new(message: Arc<SessionOutboundMessage>) -> Self {
+    pub(crate) fn new(message: Arc<SessionOutboundMessage>) -> Self {
         debug_assert!(A::answer(&message).is_some());
         Self {
             message,
@@ -649,6 +687,23 @@ impl FollowedChats {
     }
 }
 
+/// The settings of a daemon.
+pub struct FollowedConfig {
+    shown: watch::Receiver<daemon_config::Shown>,
+}
+
+impl FollowedConfig {
+    pub fn shown(&self) -> daemon_config::Shown {
+        self.shown.borrow().clone()
+    }
+
+    /// Waits until there is something else to see. `None` if the client is closed.
+    pub async fn changed(&mut self) -> Option<daemon_config::Shown> {
+        self.shown.changed().await.ok()?;
+        Some(self.shown.borrow_and_update().clone())
+    }
+}
+
 /// A part of the interface that shows chats. Dropping it hides them. They stay up to date until
 /// [`Client::keep_open`] closes them.
 pub struct Viewer {
@@ -753,13 +808,20 @@ struct Driver<N: Network> {
     directory: Directory,
     chats: Chats,
     checkouts: Checkouts,
+    files: OpenFiles,
     terminals: Terminals,
+    subagents: Subagents,
+    config: DaemonConfig,
     /// How many want the directory.
     wanting: usize,
+    /// Who hears what becomes of agents to archive.
+    wishing: HashMap<WishId, UnboundedSender<WishNews>>,
     shown: watch::Sender<directory::Shown>,
     shown_chats: watch::Sender<chats::Shown>,
     shown_checkouts: watch::Sender<checkouts::Shown>,
     shown_terminals: watch::Sender<terminals::Shown>,
+    shown_subagents: watch::Sender<subagents::Shown>,
+    shown_config: watch::Sender<daemon_config::Shown>,
     network: N,
     started: Instant,
     socket: Option<(SocketId, N::Socket)>,
@@ -796,6 +858,8 @@ impl<N: Network> Driver<N> {
         let (shown_chats, chats) = watch::channel(chats::Shown::default());
         let (shown_checkouts, checkouts) = watch::channel(checkouts::Shown::default());
         let (shown_terminals, terminals) = watch::channel(terminals::Shown::default());
+        let (shown_subagents, subagents) = watch::channel(subagents::Shown::default());
+        let (shown_config, config) = watch::channel(daemon_config::Shown::default());
         let (answers, answered) = unbounded_channel();
         let mut driver = Self {
             connection: Connection::new(settings),
@@ -803,12 +867,18 @@ impl<N: Network> Driver<N> {
             directory: Directory::default(),
             chats: Chats::default(),
             checkouts: Checkouts::default(),
+            files: OpenFiles::default(),
             wanting: 0,
+            wishing: HashMap::new(),
             shown,
             shown_chats,
             shown_checkouts,
             terminals: Terminals::default(),
             shown_terminals,
+            subagents: Subagents::default(),
+            shown_subagents,
+            config: DaemonConfig::default(),
+            shown_config,
             network,
             started: Instant::now(),
             socket: None,
@@ -841,6 +911,8 @@ impl<N: Network> Driver<N> {
             held: Arc::default(),
             checkouts,
             terminals,
+            subagents,
+            config,
         };
         (client, driver)
     }
@@ -855,9 +927,9 @@ impl<N: Network> Driver<N> {
     async fn run(mut self) {
         while self.connection.state() != &State::Closed {
             let (own, lists) = (self.connection.wake_at(), self.lists.wake_at());
-            let directory = self.directory.wake_at();
             let checkouts = self.checkouts.wake_at();
-            let wake = [own, lists, directory, checkouts, self.chats.wake_at()]
+            let (directory, chats) = (self.directory.wake_at(), self.chats.wake_at());
+            let wake = [own, lists, checkouts, directory, chats]
                 .into_iter()
                 .flatten()
                 .min();
@@ -897,10 +969,10 @@ impl<N: Network> Driver<N> {
                         self.connection.tick(now);
                     } else if wake == lists {
                         self.lists.tick(now, &mut self.connection);
-                    } else if wake == directory {
-                        self.directory.tick(now);
                     } else if wake == checkouts {
                         self.checkouts.tick(now, &mut self.connection);
+                    } else if wake == directory {
+                        self.directory.tick(now, &mut self.connection);
                     } else {
                         self.chats.tick(now);
                     }
@@ -974,8 +1046,28 @@ impl<N: Network> Driver<N> {
                 self.directory.set_wanted(now, &mut self.connection, wanted);
             }
             Order::WithCheckouts(act) => act(&mut self.checkouts, &mut self.connection, now),
+            Order::WithFiles(act) => act(&mut self.files, &mut self.connection, now),
             Order::WithDirectory(act) => act(&mut self.directory, &mut self.connection, now),
+            Order::Archive(wishes) => {
+                let (directory, connection) = (&mut self.directory, &mut self.connection);
+                match wishes {
+                    Wishes::One(wish, tell) => {
+                        let id = directory.archive(now, connection, wish);
+                        self.wishing.insert(id, tell);
+                    }
+                    Wishes::Several(all) => {
+                        let (wishes, tell): (_, Vec<_>) = all.into_iter().unzip();
+                        let ids = directory.archive_all(now, connection, wishes);
+                        self.wishing.extend(ids.into_iter().zip(tell));
+                    }
+                }
+            }
+            Order::HurryArchiving => {
+                self.directory.hurry_archiving(now, &mut self.connection);
+            }
+            Order::FollowConfig => self.config.follow(now, &mut self.connection),
             Order::WithTerminals(act) => act(&mut self.terminals, &mut self.connection, now),
+            Order::WithSubagents(act) => act(&mut self.subagents, &mut self.connection, now),
             Order::WithChats(act) => {
                 let mut around = Around {
                     now,
@@ -1005,7 +1097,10 @@ impl<N: Network> Driver<N> {
                 .lists
                 .hear(now, connection, effect)
                 .and_then(|effect| self.checkouts.hear(now, connection, effect))
+                .and_then(|effect| self.files.hear(now, connection, effect))
                 .and_then(|effect| self.terminals.hear(now, connection, effect))
+                .and_then(|effect| self.subagents.hear(now, connection, effect))
+                .and_then(|effect| self.config.hear(now, connection, effect))
                 .and_then(|effect| self.directory.hear(now, connection, effect));
             let mut around = Around {
                 now,
@@ -1095,6 +1190,16 @@ impl<N: Network> Driver<N> {
         if self.directory.take_changed() {
             self.shown.send_replace(self.directory.shown().clone());
         }
+        // The directory shows it before anybody hears of it.
+        for (wish, news) in self.directory.take_wish_news() {
+            let is_over = news == WishNews::Over;
+            if let Some(tell) = self.wishing.get(&wish) {
+                let _ = tell.send(news);
+            }
+            if is_over {
+                self.wishing.remove(&wish);
+            }
+        }
         if self.chats.take_changed() {
             self.shown_chats
                 .send_replace(self.chats.shown(&self.connection));
@@ -1106,6 +1211,13 @@ impl<N: Network> Driver<N> {
         if self.terminals.take_changed() {
             self.shown_terminals
                 .send_replace(self.terminals.shown().clone());
+        }
+        if self.subagents.take_changed() {
+            self.shown_subagents
+                .send_replace(self.subagents.shown().clone());
+        }
+        if self.config.take_changed() {
+            self.shown_config.send_replace(self.config.shown().clone());
         }
     }
 

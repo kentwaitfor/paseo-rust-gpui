@@ -17,7 +17,7 @@ use paseo_workspaces::Tab;
 use crate::mark::{self, Backdrop};
 use crate::names;
 use crate::sizes::Sizes;
-use crate::tabs::{TabsEvent, icon_of};
+use crate::tabs::{TabsEvent, icon_of, one_line};
 
 pub struct SwitcherView {
     count: usize,
@@ -109,9 +109,7 @@ impl Render for SwitcherView {
 }
 
 fn title(tab: &Tab) -> SharedString {
-    let title = tab.title.as_deref().unwrap_or("Loading...");
-    let words: Vec<_> = title.split_whitespace().collect();
-    words.join(" ").into()
+    one_line(tab.title.as_deref().unwrap_or("Loading...")).into()
 }
 
 /// The original also has a button for a menu at the end of each row.
@@ -126,8 +124,8 @@ fn draw_row(choice: &Choice<Tab>, look: Look, window: &Window, cx: &App) -> AnyE
         true => colors.foreground,
         false => colors.foreground_muted,
     };
-    let backdrop = Backdrop::of_choice(group.clone(), look.is_active);
     let icon = icon_of(&tab.subject);
+    let backdrop = Backdrop::of_choice(group.clone(), look.is_active);
     let slot = || {
         div()
             .flex_none()

@@ -451,13 +451,6 @@ fn title(tab: &Tab) -> &str {
     tab.title.as_deref().unwrap_or(unnamed)
 }
 
-pub(crate) const fn icon_of(subject: &Subject) -> Icon {
-    match subject {
-        Subject::Agent(_) => Icon::Bot,
-        Subject::Terminal(_) => Icon::Terminal,
-    }
-}
-
 fn text_width(text: &str, size: Pixels, window: &Window) -> Pixels {
     let text = one_line(text);
     let run = window.text_style().to_run(text.len());
@@ -465,7 +458,14 @@ fn text_width(text: &str, size: Pixels, window: &Window) -> Pixels {
     texts.shape_line(text.into(), size, &[run], None).width()
 }
 
-fn one_line(text: &str) -> String {
+pub(crate) const fn icon_of(subject: &Subject) -> Icon {
+    match subject {
+        Subject::Agent(_) => Icon::Bot,
+        Subject::Terminal(_) => Icon::Terminal,
+    }
+}
+
+pub(crate) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

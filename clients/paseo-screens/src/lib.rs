@@ -18,6 +18,7 @@ mod waiting;
 mod web;
 
 pub use daemon::{Answer, Daemon, Delivery, FromTerminal, Hear, Switched, Told, Waited, Withdrawn};
+pub use last::last_host;
 pub use paseo_attachments::There;
 pub use paseo_attachments_view::Fetched;
 pub use paseo_composer::{Available, Setup};

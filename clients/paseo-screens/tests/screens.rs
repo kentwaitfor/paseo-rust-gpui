@@ -34,15 +34,14 @@ use paseo_screens::{
     Told, Waited, Web, Withdrawn, names,
 };
 use paseo_terminal::session::Abilities;
-use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
 use paseo_ui::question::{NO, YES};
 use paseo_ui::shell::Shell;
 use paseo_ui::shortcut::Keyboard;
-use paseo_ui::storage::Memory;
 use paseo_ui::storage::storage;
 use paseo_ui::theme::Preference;
+
 use paseo_ui::toast::{self, TOAST};
 use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::{HostId, Subject, WorkspaceKey};
@@ -59,13 +58,13 @@ const TIME: &str = "2026-01-01T00:00:00.000Z";
 struct Asked {
     notes: RefCell<Vec<String>>,
     folders: RefCell<Vec<Option<String>>>,
+    lists: Heard<List>,
+    terminals: Heard<FromTerminal>,
     is_broken: Cell<bool>,
     /// What a provider says about the next choice.
     notice: Cell<Option<Notice>>,
     /// Its answers do not come.
     is_slow: Cell<bool>,
-    lists: Heard<List>,
-    terminals: Heard<FromTerminal>,
     /// It makes no terminals and gives none a name, for this reason.
     refuses: RefCell<Option<String>>,
 }
@@ -156,6 +155,63 @@ impl Daemon for Asked {
 
     fn clear_attention(&self, agent: &str) {
         self.note(format!("seen {agent}"));
+    }
+
+    fn list_terminals(&self, place: Place, hear: Hear<List>, cx: &mut gpui::App) -> Task<()> {
+        listen(&self.lists, place.workspace, hear, cx)
+    }
+
+    fn create_terminal(
+        &self,
+        place: Place,
+        _: TerminalDefaultColors,
+        cx: &mut gpui::App,
+    ) -> Task<Result<Option<Terminal>, String>> {
+        self.note(format!("create in {}", place.workspace));
+        self.answer_later(Some(named("new")), cx)
+    }
+
+    fn rename_terminal(
+        &self,
+        id: &str,
+        title: &str,
+        cx: &mut gpui::App,
+    ) -> Task<Result<(), String>> {
+        self.note(format!("rename {id} {title}"));
+        self.answer_later((), cx)
+    }
+
+    fn close_terminal(&self, id: &str) {
+        self.note(format!("close {id}"));
+    }
+
+    fn close_terminals(&self, ids: Vec<String>) {
+        self.note(format!("close all {}", ids.join(" ")));
+    }
+
+    fn attach(
+        &self,
+        asked: SubscribeTerminalRequest,
+        hear: Hear<FromTerminal>,
+        cx: &mut gpui::App,
+    ) -> Task<()> {
+        self.note(format!("attach {}", asked.terminal_id));
+        listen(&self.terminals, asked.terminal_id, hear, cx)
+    }
+
+    fn tell_terminal(&self, message: SessionInboundMessage) {
+        let SessionInboundMessage::TerminalInput(told) = message else {
+            panic!("{message:?} is not for a terminal");
+        };
+        let id = &told.terminal_id;
+        self.note(match &told.message {
+            TerminalInputMessage::Input(input) => format!("type {id} {}", input.data),
+            TerminalInputMessage::Resize(size) => {
+                format!("resize {id} {:?}", size.intent.expect("an intent"))
+            }
+            TerminalInputMessage::Palette(_) => format!("colors {id}"),
+            other => panic!("{other:?}"),
+        });
     }
 
     fn send(
@@ -283,63 +339,6 @@ impl Daemon for Asked {
     fn retry_queue(&self, agent: &str) {
         self.note(format!("retry the queue of {agent}"));
     }
-
-    fn list_terminals(&self, place: Place, hear: Hear<List>, cx: &mut gpui::App) -> Task<()> {
-        listen(&self.lists, place.workspace, hear, cx)
-    }
-
-    fn create_terminal(
-        &self,
-        place: Place,
-        _: TerminalDefaultColors,
-        cx: &mut gpui::App,
-    ) -> Task<Result<Option<Terminal>, String>> {
-        self.note(format!("create in {}", place.workspace));
-        self.answer_later(Some(named("new")), cx)
-    }
-
-    fn rename_terminal(
-        &self,
-        id: &str,
-        title: &str,
-        cx: &mut gpui::App,
-    ) -> Task<Result<(), String>> {
-        self.note(format!("rename {id} {title}"));
-        self.answer_later((), cx)
-    }
-
-    fn close_terminal(&self, id: &str) {
-        self.note(format!("close {id}"));
-    }
-
-    fn close_terminals(&self, ids: Vec<String>) {
-        self.note(format!("close all {}", ids.join(" ")));
-    }
-
-    fn attach(
-        &self,
-        asked: SubscribeTerminalRequest,
-        hear: Hear<FromTerminal>,
-        cx: &mut gpui::App,
-    ) -> Task<()> {
-        self.note(format!("attach {}", asked.terminal_id));
-        listen(&self.terminals, asked.terminal_id, hear, cx)
-    }
-
-    fn tell_terminal(&self, message: SessionInboundMessage) {
-        let SessionInboundMessage::TerminalInput(told) = message else {
-            panic!("{message:?} is not for a terminal");
-        };
-        let id = &told.terminal_id;
-        self.note(match &told.message {
-            TerminalInputMessage::Input(input) => format!("type {id} {}", input.data),
-            TerminalInputMessage::Resize(size) => {
-                format!("resize {id} {:?}", size.intent.expect("an intent"))
-            }
-            TerminalInputMessage::Palette(_) => format!("colors {id}"),
-            other => panic!("{other:?}"),
-        });
-    }
 }
 
 impl Web for Asked {
@@ -357,19 +356,10 @@ struct App {
 
 impl App {
     fn open(size: Size<Pixels>) -> Self {
-        Self::open_again(size, &Rc::new(Memory::default()))
-    }
-
-    /// With what the app kept when it ran before.
-    fn open_again(size: Size<Pixels>, kept: &Rc<Memory>) -> Self {
-        let device = Device {
-            storage: kept.clone(),
-            ..Device::forgetful()
-        };
         let asked = Rc::new(Asked::default());
         let handle = Rc::new(RefCell::new(None));
         let (daemon, out) = (asked.clone(), handle.clone());
-        let driver = Driver::open_on(device, size, Preference::Auto, move |window, cx| {
+        let driver = Driver::open(size, Preference::Auto, move |window, cx| {
             paseo_screens::init(cx);
             let mut shell = Shell::new(window, cx);
             shell.set_window_buttons(WindowButtons::Outside, cx);
@@ -396,13 +386,13 @@ impl App {
             host: Some("host".into()),
             is_connected,
             has_times: true,
-            has_queue: true,
-            switches_providers: true,
             terminals: Abilities {
                 restores: true,
                 owns_sizes: true,
                 owns_colors: true,
             },
+            has_queue: true,
+            switches_providers: true,
             directory: directory(agents),
             ..Told::default()
         });
@@ -431,6 +421,28 @@ impl App {
         self.driver.update(|window, cx| {
             screens.update(cx, |screens, cx| screens.follow_chats(chats, window, cx));
         });
+    }
+
+    /// The daemon names the terminals of a workspace.
+    fn list(&mut self, workspace: &str, terminals: &[&str]) {
+        let list = List {
+            progress: Progress::Ready,
+            terminals: terminals.iter().map(|id| named(id)).collect(),
+        };
+        let (lists, workspace) = (self.asked.lists.clone(), workspace.to_owned());
+        // Nobody holds the window when a daemon tells something.
+        self.driver
+            .update(|_, cx| cx.defer(move |cx| tell(&lists, &workspace, list, cx)));
+    }
+
+    fn show(&mut self, terminal: &str, what: FromTerminal) {
+        let terminals = self.asked.terminals.clone();
+        self.driver
+            .update(|_, cx| tell(&terminals, terminal, what, cx));
+    }
+
+    fn attached(&self) -> Vec<String> {
+        self.asked.terminals.borrow().keys().cloned().collect()
     }
 
     fn open_chat(turn: Turn) -> Self {
@@ -479,28 +491,6 @@ impl App {
         heard.and_then(|heard| heard.label).expect("a message")
     }
 
-    /// The daemon names the terminals of a workspace.
-    fn list(&mut self, workspace: &str, terminals: &[&str]) {
-        let list = List {
-            progress: Progress::Ready,
-            terminals: terminals.iter().map(|id| named(id)).collect(),
-        };
-        let (lists, workspace) = (self.asked.lists.clone(), workspace.to_owned());
-        // Nobody holds the window when a daemon tells something.
-        self.driver
-            .update(|_, cx| cx.defer(move |cx| tell(&lists, &workspace, list, cx)));
-    }
-
-    fn show(&mut self, terminal: &str, what: FromTerminal) {
-        let terminals = self.asked.terminals.clone();
-        self.driver
-            .update(|_, cx| tell(&terminals, terminal, what, cx));
-    }
-
-    fn attached(&self) -> Vec<String> {
-        self.asked.terminals.borrow().keys().cloned().collect()
-    }
-
     fn is_there(&mut self, name: &Name) -> bool {
         self.driver.find(name).is_some()
     }
@@ -520,14 +510,6 @@ fn from<T: serde::de::DeserializeOwned>(said: Value) -> T {
     serde_json::from_value(said).expect("what a daemon says")
 }
 
-/// A file that the daemon has.
-fn kept(name: &str) -> UploadedFileAttachment {
-    from(json!({
-        "type": "uploaded_file", "id": name, "fileName": name, "mimeType": "text/csv", "size": 1,
-        "path": format!("/there/{name}"),
-    }))
-}
-
 fn directory(agents: Vec<Agent>) -> Shown {
     let project = |id: &str| {
         from(json!({
@@ -545,12 +527,21 @@ fn directory(agents: Vec<Agent>) -> Shown {
         }))
     };
     Shown {
+        archiving: Arc::default(),
         agents: agents.into_iter().collect::<Agents>(),
         workspaces: Workspaces::new([project("repo")], ["one", "two"].map(workspace)),
         agents_progress: Progress::Ready,
         workspaces_progress: Progress::Ready,
         ..Shown::default()
     }
+}
+
+/// A file that the daemon has.
+fn kept(name: &str) -> UploadedFileAttachment {
+    from(json!({
+        "type": "uploaded_file", "id": name, "fileName": name, "mimeType": "text/csv", "size": 1,
+        "path": format!("/there/{name}"),
+    }))
 }
 
 fn agent(id: &str, workspace: &str, more: &Value) -> Agent {
@@ -601,13 +592,13 @@ fn a_press_on_a_workspace_opens_the_chat_of_its_first_agent() {
     app.driver.click(&row("one"));
     assert_eq!(app.asked.take(), ["view a", "keep a b"]);
     assert!(app.is_there(&list::HEADER_TITLE));
-    assert!(app.is_there(&list::tab(&Subject::Agent("b".into()))));
+    assert!(app.is_there(&agent_tab("b")));
     assert!(app.is_there(&names::CHAT_LOADING));
 
     app.load("a", Status::Ready, true);
     assert!(!app.is_there(&names::CHAT_LOADING));
 
-    app.driver.click(&list::tab(&Subject::Agent("b".into())));
+    app.driver.click(&agent_tab("b"));
     assert_eq!(app.asked.take(), ["view b"]);
     app.driver.click(&row("two"));
     assert_eq!(app.asked.take(), ["view c", "keep a b c"]);
@@ -699,6 +690,275 @@ fn a_workspace_that_is_gone_closes() {
     assert_eq!(app.asked.take(), ["view nothing", "keep "]);
     assert!(!app.is_there(&list::HEADER_TITLE));
     assert!(!app.is_there(&list::HEADER_LOADING));
+}
+
+fn terminal(id: &str) -> Name {
+    list::tab(&Subject::Terminal(id.into()))
+}
+
+fn granted(id: &str) -> FromTerminal {
+    FromTerminal::Answer(from(
+        json!({ "terminalId": id, "slot": 7, "error": null, "requestId": "1" }),
+    ))
+}
+
+#[test]
+fn a_terminal_is_followed_while_its_workspace_is_open() {
+    let mut app = App::open(WIDE);
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.list("one", &["t", "u"]);
+    assert_eq!(app.asked.take(), ["view a", "keep a b"]);
+
+    app.driver.click(&terminal("t"));
+    app.driver.wait(Duration::from_millis(150));
+    let told = app.asked.take();
+    assert!(told.contains(&"view nothing".into()), "{told:?}");
+    assert!(told.contains(&"attach t".into()), "{told:?}");
+    assert!(told.contains(&"resize t Claim".into()), "{told:?}");
+    assert!(told.contains(&"colors t".into()), "{told:?}");
+    assert!(app.is_there(&names::TERMINAL_LOADING));
+    app.show("t", granted("t"));
+    assert!(!app.is_there(&names::TERMINAL_LOADING));
+
+    // It has the keyboard without a press.
+    app.driver.type_text("ls");
+    app.driver.press("enter");
+    assert_eq!(app.asked.take(), ["type t l", "type t s", "type t \r"]);
+
+    // Behind another tab it goes on.
+    app.driver.click(&terminal("u"));
+    assert_eq!(app.attached(), ["t", "u"]);
+    app.driver.click(&row("two"));
+    app.driver.wait(Duration::from_millis(150));
+    assert_eq!(app.attached(), [""; 0]);
+    app.asked.take();
+    app.driver.click(&row("one"));
+    assert_eq!(app.attached(), ["t", "u"]);
+}
+
+#[test]
+fn a_terminal_says_what_is_wrong() {
+    let mut app = App::open(WIDE);
+    app.tell(vec![]);
+    app.driver.click(&row("one"));
+    assert!(app.is_there(&names::WORKSPACE_LOADING));
+    app.list("one", &["t"]);
+    app.driver.wait(Duration::from_millis(150));
+    app.show("t", granted("t"));
+    app.tell_while(vec![], false);
+    assert!(app.is_there(&names::TERMINAL_DISCONNECTED));
+    assert_eq!(app.attached(), [""; 0]);
+    app.tell(vec![]);
+    app.driver.wait(Duration::from_millis(150));
+    assert_eq!(app.attached(), ["t"]);
+    assert!(app.is_there(&names::TERMINAL_LOADING));
+    let end = json!({ "terminalId": "t" });
+    app.show("t", granted("t"));
+    assert!(!app.is_there(&names::TERMINAL_PROBLEM));
+    app.show("t", FromTerminal::Ended(from(end)));
+    assert!(app.is_there(&names::TERMINAL_PROBLEM));
+    // The daemon does not have it any more.
+    app.list("one", &[]);
+    assert!(!app.is_there(&terminal("t")));
+    assert!(!app.is_there(&names::TERMINAL_PROBLEM));
+}
+
+fn agent_tab(id: &str) -> Name {
+    list::tab(&Subject::Agent(id.into()))
+}
+
+/// Workspace "one" with these terminals and no agents.
+fn with_terminals(terminals: &[&str]) -> App {
+    let mut app = App::open(WIDE);
+    app.tell(vec![]);
+    app.driver.click(&row("one"));
+    app.list("one", terminals);
+    app.driver.wait(Duration::from_millis(150));
+    app.asked.take();
+    app
+}
+
+/// Without what the terminal on the screen is told.
+fn wanted(app: &App) -> Vec<String> {
+    let mut told = app.asked.take();
+    told.retain(|told| {
+        ["create", "rename", "close"]
+            .iter()
+            .any(|start| told.starts_with(start))
+    });
+    told
+}
+
+#[test]
+fn a_new_terminal_is_to_see_at_once() {
+    let mut app = App::open(WIDE);
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.list("one", &["t"]);
+    app.driver.click(&list::NEW_TAB);
+    app.driver.click(&list::NEW_TERMINAL);
+    // A second press before it is there does nothing.
+    app.driver.press("ctrl-shift-`");
+    // Nor does its tab come before it is to see.
+    app.list("one", &["t", "new"]);
+    assert!(!app.is_there(&terminal("new")));
+    assert_eq!(wanted(&app), ["create in one"]);
+    app.driver.wait(WHILE);
+    app.driver.wait(Duration::from_millis(150));
+    assert!(app.is_there(&terminal("new")));
+    assert_eq!(app.attached(), ["new"]);
+    app.show("new", granted("new"));
+    app.asked.take();
+    app.driver.type_text("l");
+    assert_eq!(app.asked.take(), ["type new l"]);
+}
+
+#[test]
+fn a_terminal_that_can_t_be_made_says_why() {
+    let mut app = with_terminals(&[]);
+    app.asked.refuses.replace(Some("no such program".into()));
+    app.driver.press("ctrl-shift-`");
+    app.driver.wait(WHILE);
+    app.driver.wait(Duration::ZERO);
+    assert!(app.is_there(&TOAST));
+    // It can be tried again.
+    app.asked.refuses.take();
+    app.driver.press("ctrl-shift-`");
+    app.driver.wait(WHILE);
+    assert!(app.is_there(&terminal("new")));
+}
+
+#[test]
+fn a_new_terminal_waits_for_the_daemon() {
+    let mut app = with_terminals(&["t"]);
+    app.tell_while(vec![], false);
+    app.driver.press("ctrl-shift-`");
+    app.driver.wait(Duration::ZERO);
+    assert!(app.is_there(&TOAST));
+    assert!(wanted(&app).is_empty());
+    app.tell(vec![]);
+    assert_eq!(wanted(&app), ["create in one"]);
+}
+
+#[test]
+fn a_terminal_closes_after_a_question() {
+    let mut app = with_terminals(&["t", "u", "v"]);
+    let cross = list::close_tab(&Subject::Terminal("u".into()));
+    app.driver.hover(&terminal("u"));
+    app.driver.click(&cross);
+    assert_eq!(app.attached(), ["t"], "the press was not for the tab");
+    app.driver.click(&NO);
+    assert!(wanted(&app).is_empty());
+    assert!(app.is_there(&terminal("u")));
+
+    app.driver.click(&terminal("u"));
+    app.driver.click(&cross);
+    app.driver.press("enter");
+    assert_eq!(wanted(&app), ["close u"]);
+    assert!(!app.is_there(&terminal("u")));
+    assert_eq!(app.attached(), ["t", "v"], "the one to the right is next");
+    // The daemon could not close it.
+    app.list("one", &["t", "u", "v"]);
+    assert!(app.is_there(&terminal("u")));
+}
+
+#[test]
+fn a_program_gets_keys_that_do_something_elsewhere() {
+    let mut app = with_terminals(&["t"]);
+    app.show("t", granted("t"));
+    app.driver.press("tab shift-tab ctrl-b ctrl-w");
+    let sent = ["\t", "\x1b[Z", "\x02", "\x17"].map(|keys| format!("type t {keys}"));
+    assert_eq!(app.asked.take(), sent);
+}
+
+#[test]
+fn the_keys_close_a_tab_but_not_while_a_terminal_has_the_keyboard() {
+    if cfg!(target_os = "macos") {
+        // Command is never for a terminal.
+        return;
+    }
+    let mut app = with_terminals(&["t"]);
+    app.show("t", granted("t"));
+    app.driver.press("ctrl-w");
+    assert!(!app.is_there(&YES));
+    assert_eq!(app.asked.take(), ["type t \u{17}"]);
+    app.driver.update(|window, cx| window.blur(cx));
+    app.driver.press("ctrl-w");
+    app.driver.click(&YES);
+    assert_eq!(wanted(&app), ["close t"]);
+}
+
+#[test]
+fn several_terminals_close_together() {
+    let mut app = with_terminals(&["t", "u", "v"]);
+    let own = Subject::Terminal("u".into());
+    app.driver.right_click(&terminal("u"));
+    app.driver.click(&list::tab_menu_item(&own, "close-others"));
+    app.driver.click(&YES);
+    assert_eq!(wanted(&app), ["close all t v"]);
+    assert!(!app.is_there(&terminal("t")));
+    assert!(app.is_there(&terminal("u")));
+}
+
+#[test]
+fn an_agent_can_t_be_closed_yet() {
+    let mut app = App::open(WIDE);
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.list("one", &["t", "u"]);
+    app.asked.take();
+    let own = Subject::Terminal("t".into());
+    for item in ["close-left", "close-others"] {
+        app.driver.right_click(&terminal("t"));
+        app.driver.click(&list::tab_menu_item(&own, item));
+        assert!(!app.is_there(&YES), "{item}");
+        app.driver.press("escape");
+    }
+    assert!(!app.is_there(&list::close_tab(&Subject::Agent("a".into()))));
+    app.driver.right_click(&agent_tab("b"));
+    let own = Subject::Agent("b".into());
+    app.driver.click(&list::tab_menu_item(&own, "close-right"));
+    app.driver.click(&YES);
+    assert_eq!(wanted(&app), ["close all t u"]);
+}
+
+#[test]
+fn a_terminal_gets_another_name() {
+    let mut app = with_terminals(&["t"]);
+    let own = Subject::Terminal("t".into());
+    let dialog = names::rename_terminal("t");
+    let part = |part: &str| Name::of(dialog.as_str(), part);
+    app.driver.right_click(&terminal("t"));
+    app.driver.click(&list::tab_menu_item(&own, "rename"));
+    app.driver.wait(Duration::from_millis(50));
+    app.driver.wait(Duration::ZERO);
+    // The old name is selected, so that this replaces it.
+    app.asked.refuses.replace(Some("not now".into()));
+    app.driver.type_text(" Tests ");
+    app.driver.press("enter");
+    app.driver.wait(WHILE);
+    app.driver.wait(Duration::ZERO);
+    assert_eq!(wanted(&app), ["rename t Tests"]);
+    assert!(app.is_there(&part("error")));
+    app.asked.refuses.take();
+    app.driver.click(&part("submit"));
+    app.driver.wait(WHILE);
+    app.driver.wait(Duration::from_secs(1));
+    assert_eq!(wanted(&app), ["rename t Tests"]);
+    assert!(!app.is_there(&dialog));
+}
+
+#[test]
+fn nothing_has_the_keyboard_after_the_menu_of_a_tab() {
+    let mut app = with_terminals(&["t"]);
+    app.show("t", granted("t"));
+    app.asked.take();
+    app.driver.right_click(&terminal("t"));
+    app.driver.press("escape");
+    app.driver.type_text("x");
+    assert!(app.asked.take().is_empty());
+    assert!(!app.driver.has_focus(&terminal("t")));
 }
 
 #[test]
@@ -1217,286 +1477,4 @@ fn it_says_why_the_agent_could_not_go_back() {
     assert_eq!(app.said(), "It took too long");
     assert_eq!(app.written(), "");
     assert!(!app.is_there(&chat::REWIND_MENU));
-}
-
-fn terminal(id: &str) -> Name {
-    list::tab(&Subject::Terminal(id.into()))
-}
-
-fn granted(id: &str) -> FromTerminal {
-    FromTerminal::Answer(from(
-        json!({ "terminalId": id, "slot": 7, "error": null, "requestId": "1" }),
-    ))
-}
-
-#[test]
-fn a_terminal_is_followed_while_its_workspace_is_open() {
-    let mut app = App::open(WIDE);
-    app.tell(agents());
-    app.driver.click(&row("one"));
-    app.list("one", &["t", "u"]);
-    assert_eq!(app.asked.take(), ["view a", "keep a b"]);
-
-    app.driver.click(&terminal("t"));
-    app.driver.wait(Duration::from_millis(150));
-    let told = app.asked.take();
-    assert!(told.contains(&"view nothing".into()), "{told:?}");
-    assert!(told.contains(&"attach t".into()), "{told:?}");
-    assert!(told.contains(&"resize t Claim".into()), "{told:?}");
-    assert!(told.contains(&"colors t".into()), "{told:?}");
-    assert!(app.is_there(&names::TERMINAL_LOADING));
-    app.show("t", granted("t"));
-    assert!(!app.is_there(&names::TERMINAL_LOADING));
-
-    // It has the keyboard without a press.
-    app.driver.type_text("ls");
-    app.driver.press("enter");
-    assert_eq!(app.asked.take(), ["type t l", "type t s", "type t \r"]);
-
-    // Behind another tab it goes on.
-    app.driver.click(&terminal("u"));
-    assert_eq!(app.attached(), ["t", "u"]);
-    app.driver.click(&row("two"));
-    app.driver.wait(Duration::from_millis(150));
-    assert_eq!(app.attached(), [""; 0]);
-    app.asked.take();
-    app.driver.click(&row("one"));
-    assert_eq!(app.attached(), ["t", "u"]);
-}
-
-#[test]
-fn a_terminal_says_what_is_wrong() {
-    let mut app = App::open(WIDE);
-    app.tell(vec![]);
-    app.driver.click(&row("one"));
-    assert!(app.is_there(&names::WORKSPACE_LOADING));
-    app.list("one", &["t"]);
-    app.driver.wait(Duration::from_millis(150));
-    app.show("t", granted("t"));
-    app.tell_while(vec![], false);
-    assert!(app.is_there(&names::TERMINAL_DISCONNECTED));
-    assert_eq!(app.attached(), [""; 0]);
-    app.tell(vec![]);
-    app.driver.wait(Duration::from_millis(150));
-    assert_eq!(app.attached(), ["t"]);
-    assert!(app.is_there(&names::TERMINAL_LOADING));
-    let end = json!({ "terminalId": "t" });
-    app.show("t", granted("t"));
-    assert!(!app.is_there(&names::TERMINAL_PROBLEM));
-    app.show("t", FromTerminal::Ended(from(end)));
-    assert!(app.is_there(&names::TERMINAL_PROBLEM));
-    // The daemon does not have it any more.
-    app.list("one", &[]);
-    assert!(!app.is_there(&terminal("t")));
-    assert!(!app.is_there(&names::TERMINAL_PROBLEM));
-}
-
-fn agent_tab(id: &str) -> Name {
-    list::tab(&Subject::Agent(id.into()))
-}
-
-/// Workspace "one" with these terminals and no agents.
-fn with_terminals(terminals: &[&str]) -> App {
-    let mut app = App::open(WIDE);
-    app.tell(vec![]);
-    app.driver.click(&row("one"));
-    app.list("one", terminals);
-    app.driver.wait(Duration::from_millis(150));
-    app.asked.take();
-    app
-}
-
-/// Without what the terminal on the screen is told.
-fn wanted(app: &App) -> Vec<String> {
-    let mut told = app.asked.take();
-    told.retain(|told| {
-        ["create", "rename", "close"]
-            .iter()
-            .any(|start| told.starts_with(start))
-    });
-    told
-}
-
-#[test]
-fn a_new_terminal_is_to_see_at_once() {
-    let mut app = App::open(WIDE);
-    app.tell(agents());
-    app.driver.click(&row("one"));
-    app.list("one", &["t"]);
-    app.driver.click(&list::NEW_TAB);
-    app.driver.click(&list::NEW_TERMINAL);
-    // A second press before it is there does nothing.
-    app.driver.press("ctrl-shift-`");
-    // Nor does its tab come before it is to see.
-    app.list("one", &["t", "new"]);
-    assert!(!app.is_there(&terminal("new")));
-    assert_eq!(wanted(&app), ["create in one"]);
-    app.driver.wait(WHILE);
-    app.driver.wait(Duration::from_millis(150));
-    assert!(app.is_there(&terminal("new")));
-    assert_eq!(app.attached(), ["new"]);
-    app.show("new", granted("new"));
-    app.asked.take();
-    app.driver.type_text("l");
-    assert_eq!(app.asked.take(), ["type new l"]);
-}
-
-#[test]
-fn a_terminal_that_can_t_be_made_says_why() {
-    let mut app = with_terminals(&[]);
-    app.asked.refuses.replace(Some("no such program".into()));
-    app.driver.press("ctrl-shift-`");
-    app.driver.wait(WHILE);
-    app.driver.wait(Duration::ZERO);
-    assert!(app.is_there(&TOAST));
-    // It can be tried again.
-    app.asked.refuses.take();
-    app.driver.press("ctrl-shift-`");
-    app.driver.wait(WHILE);
-    assert!(app.is_there(&terminal("new")));
-}
-
-#[test]
-fn a_new_terminal_waits_for_the_daemon() {
-    let mut app = with_terminals(&["t"]);
-    app.tell_while(vec![], false);
-    app.driver.press("ctrl-shift-`");
-    app.driver.wait(Duration::ZERO);
-    assert!(app.is_there(&TOAST));
-    assert!(wanted(&app).is_empty());
-    app.tell(vec![]);
-    assert_eq!(wanted(&app), ["create in one"]);
-}
-
-#[test]
-fn a_terminal_closes_after_a_question() {
-    let mut app = with_terminals(&["t", "u", "v"]);
-    let cross = list::close_tab(&Subject::Terminal("u".into()));
-    app.driver.hover(&terminal("u"));
-    app.driver.click(&cross);
-    assert_eq!(app.attached(), ["t"], "the press was not for the tab");
-    app.driver.click(&NO);
-    assert!(wanted(&app).is_empty());
-    assert!(app.is_there(&terminal("u")));
-
-    app.driver.click(&terminal("u"));
-    app.driver.click(&cross);
-    app.driver.press("enter");
-    assert_eq!(wanted(&app), ["close u"]);
-    assert!(!app.is_there(&terminal("u")));
-    assert_eq!(app.attached(), ["t", "v"], "the one to the right is next");
-    // The daemon could not close it.
-    app.list("one", &["t", "u", "v"]);
-    assert!(app.is_there(&terminal("u")));
-}
-
-#[test]
-fn the_keys_close_a_tab_but_not_while_a_terminal_has_the_keyboard() {
-    if cfg!(target_os = "macos") {
-        // Command is never for a terminal.
-        return;
-    }
-    let mut app = with_terminals(&["t"]);
-    app.show("t", granted("t"));
-    app.driver.press("ctrl-w");
-    assert!(!app.is_there(&YES));
-    assert_eq!(app.asked.take(), ["type t \u{17}"]);
-    app.driver.update(|window, cx| window.blur(cx));
-    app.driver.press("ctrl-w");
-    app.driver.click(&YES);
-    assert_eq!(wanted(&app), ["close t"]);
-}
-
-#[test]
-fn several_terminals_close_together() {
-    let mut app = with_terminals(&["t", "u", "v"]);
-    let own = Subject::Terminal("u".into());
-    app.driver.right_click(&terminal("u"));
-    app.driver.click(&list::tab_menu_item(&own, "close-others"));
-    app.driver.click(&YES);
-    assert_eq!(wanted(&app), ["close all t v"]);
-    assert!(!app.is_there(&terminal("t")));
-    assert!(app.is_there(&terminal("u")));
-}
-
-#[test]
-fn an_agent_can_t_be_closed_yet() {
-    let mut app = App::open(WIDE);
-    app.tell(agents());
-    app.driver.click(&row("one"));
-    app.list("one", &["t", "u"]);
-    app.asked.take();
-    let own = Subject::Terminal("t".into());
-    for item in ["close-left", "close-others"] {
-        app.driver.right_click(&terminal("t"));
-        app.driver.click(&list::tab_menu_item(&own, item));
-        assert!(!app.is_there(&YES), "{item}");
-        app.driver.press("escape");
-    }
-    assert!(!app.is_there(&list::close_tab(&Subject::Agent("a".into()))));
-    app.driver.right_click(&agent_tab("b"));
-    let own = Subject::Agent("b".into());
-    app.driver.click(&list::tab_menu_item(&own, "close-right"));
-    app.driver.click(&YES);
-    assert_eq!(wanted(&app), ["close all t u"]);
-}
-
-#[test]
-fn a_terminal_gets_another_name() {
-    let mut app = with_terminals(&["t"]);
-    let own = Subject::Terminal("t".into());
-    let dialog = names::rename_terminal("t");
-    let part = |part: &str| Name::of(dialog.as_str(), part);
-    app.driver.right_click(&terminal("t"));
-    app.driver.click(&list::tab_menu_item(&own, "rename"));
-    app.driver.wait(Duration::from_millis(50));
-    app.driver.wait(Duration::ZERO);
-    // The old name is selected, so that this replaces it.
-    app.asked.refuses.replace(Some("not now".into()));
-    app.driver.type_text(" Tests ");
-    app.driver.press("enter");
-    app.driver.wait(WHILE);
-    app.driver.wait(Duration::ZERO);
-    assert_eq!(wanted(&app), ["rename t Tests"]);
-    assert!(app.is_there(&part("error")));
-    app.asked.refuses.take();
-    app.driver.click(&part("submit"));
-    app.driver.wait(WHILE);
-    app.driver.wait(Duration::from_secs(1));
-    assert_eq!(wanted(&app), ["rename t Tests"]);
-    assert!(!app.is_there(&dialog));
-}
-
-#[test]
-fn nothing_has_the_keyboard_after_the_menu_of_a_tab() {
-    let mut app = with_terminals(&["t"]);
-    app.show("t", granted("t"));
-    app.asked.take();
-    app.driver.right_click(&terminal("t"));
-    app.driver.press("escape");
-    app.driver.type_text("x");
-    assert!(app.asked.take().is_empty());
-    assert!(!app.driver.has_focus(&terminal("t")));
-}
-
-#[test]
-fn the_tabs_are_there_again_after_a_restart() {
-    let kept = Rc::new(Memory::default());
-    let mut app = App::open_again(WIDE, &kept);
-    app.tell(agents());
-    app.driver.click(&row("one"));
-    app.list("one", &["t", "u"]);
-    app.driver.click(&terminal("t"));
-    drop(app);
-
-    let mut app = App::open_again(WIDE, &kept);
-    // Before the daemon says anything.
-    assert!(app.is_there(&agent_tab("a")));
-    assert!(app.is_there(&terminal("u")));
-    app.tell(agents());
-    // Somebody closed the other terminal in the meantime.
-    app.list("one", &["t"]);
-    assert!(app.is_there(&terminal("t")));
-    assert!(!app.is_there(&terminal("u")));
-    assert_eq!(app.attached(), ["t"]);
 }

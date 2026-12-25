@@ -5,14 +5,21 @@
 
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use paseo_client::chat::{Content, Picture};
 use paseo_client::chats::{self, Activity, OpenChat};
+use paseo_client::checkouts::branches::NotSwitched;
 use paseo_client::checkouts::{Action, ActionKind, CheckoutStatus, Fetched, Progress as Done};
 use paseo_client::connection::State;
 use paseo_client::creation::{Boundary, NewAgent, made_at_once};
-use paseo_client::directory::{self, Choice, Intent, Placement, Progress};
+use paseo_client::daemon_config::Shown as DaemonSettings;
+use paseo_client::directory::{
+    self, ArchiveWish, Choice, Intent, Placement, Progress, Wanted, WishNews,
+};
+use paseo_client::files::folders::{Change, EntryKind, Listed, NotChanged};
+use paseo_client::files::open::{News as FileEvent, Shown as ShownFile, Trouble};
 use paseo_client::files::{FileKind, Read, ReadFile};
 use paseo_client::hello::{ClientId, Introduction, Password};
 use paseo_client::prompts::Draft;
@@ -21,14 +28,15 @@ use paseo_client::terminals::{List, Place};
 use paseo_client::upload::File;
 use paseo_client::{Failure, Settings};
 use paseo_network::{
-    Client, Event, Followed, FollowedChats, NewTerminal, Providers, Queue, Shelf, Shows,
-    Subscription, Synced, Watched, WorkspaceTerminals,
+    Client, Event, FileNews, Followed, FollowedChats, FollowedConfig, NewTerminal, Providers,
+    Queue, Shelf, Shows, Subscription, Synced, Watched, WorkspaceTerminals,
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentSnapshotPayload, AgentStatus, ArchiveWorkspaceRequest,
     CreateAgentRequestMessage, FetchWorkspacesRequestMessage, OpenProjectRequest,
     ProviderSnapshotEntry, ProviderSnapshotEntryStatus, SendAgentMessageRequest,
-    SessionOutboundMessage, SubscribeTerminalRequest, WSClientType, WorkspaceUpdateMessagePayload,
+    SessionOutboundMessage, SetDaemonConfigRequestMessage, SubscribeTerminalRequest, WSClientType,
+    WorkspaceUpdateMessagePayload,
 };
 use paseo_terminal::attachment::{self, TerminalId};
 use paseo_terminal::claims::Intent as SizeIntent;
@@ -241,60 +249,6 @@ async fn a_list_stays_the_same_as_the_daemons() {
     daemon.end().await;
 }
 
-#[tokio::test]
-#[ignore = "needs the original daemon"]
-async fn files_come_as_they_are() {
-    let daemon = Daemon::start(None).await;
-    let folder = std::env::temp_dir().canonicalize().unwrap();
-    let folder = folder.join(format!("paseo-client-files-{}", std::process::id()));
-    std::fs::create_dir_all(folder.join("src")).unwrap();
-    // More than one piece.
-    let bytes: Vec<_> = (0..700_000_u32).flat_map(u32::to_le_bytes).collect();
-    std::fs::write(folder.join("src/data.bin"), &bytes).unwrap();
-    std::fs::write(folder.join("a.txt"), "é\n").unwrap();
-
-    let client = daemon.client("reader", None);
-    client.connect().await.unwrap();
-    open_project(&client, &folder).await;
-    let root = folder.to_str().unwrap();
-
-    let listed = client.list_folder(root, ".").await.unwrap();
-    let mut names: Vec<_> = listed.entries.iter().map(|entry| &*entry.name).collect();
-    names.sort_unstable();
-    assert_eq!(names, ["a.txt", "src"]);
-    let missing = client.list_folder(root, "gone").await.unwrap_err();
-    assert!(matches!(missing, Failure::Refused { .. }), "{missing}");
-
-    let wanted = ReadFile::new(root, "src/data.bin");
-    let Read::File(file) = client.read_file(wanted.clone()).await.unwrap() else {
-        panic!("a file that nobody has yet");
-    };
-    assert!(*file.bytes == *bytes);
-    assert_eq!(file.about.kind, FileKind::Binary);
-
-    let mut again = wanted.clone();
-    again.unless.clone_from(&file.about.revision);
-    let same = client.read_file(again).await.unwrap();
-    assert_eq!(same, Read::Same(file.about));
-    let mut small = wanted;
-    small.at_most = Some(1000);
-    let too_large = client.read_file(small).await.unwrap_err();
-    assert_eq!(too_large.to_string(), "File is too large to display");
-
-    let text = client.read_file(ReadFile::new(root, "a.txt")).await;
-    let Read::File(text) = text.unwrap() else {
-        panic!("a file that nobody has yet");
-    };
-    assert_eq!(
-        (&*text.bytes, text.about.kind),
-        ("é\n".as_bytes(), FileKind::Text)
-    );
-
-    drop(client);
-    std::fs::remove_dir_all(folder).unwrap();
-    daemon.end().await;
-}
-
 /// Waits until this is known and looks like this.
 async fn knows<T: Clone + PartialEq + std::fmt::Debug>(
     watched: &mut Watched<T>,
@@ -375,6 +329,267 @@ async fn a_checkout_follows_the_daemon() {
     daemon.end().await;
 }
 
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn files_come_as_they_are() {
+    let daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-files-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    // More than one piece.
+    let bytes: Vec<_> = (0..700_000_u32).flat_map(u32::to_le_bytes).collect();
+    std::fs::write(folder.join("src/data.bin"), &bytes).unwrap();
+    std::fs::write(folder.join("a.txt"), "é\n").unwrap();
+
+    let client = daemon.client("reader", None);
+    client.connect().await.unwrap();
+    open_project(&client, &folder).await;
+    let root = folder.to_str().unwrap();
+
+    let listed = client.list_folder(root, ".").await.unwrap();
+    let mut names: Vec<_> = listed.entries.iter().map(|entry| &*entry.name).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["a.txt", "src"]);
+    let missing = client.list_folder(root, "gone").await.unwrap_err();
+    assert!(matches!(missing, Failure::Refused { .. }), "{missing}");
+
+    let wanted = ReadFile::new(root, "src/data.bin");
+    let Read::File(file) = client.read_file(wanted.clone()).await.unwrap() else {
+        panic!("a file that nobody has yet");
+    };
+    assert!(*file.bytes == *bytes);
+    assert_eq!(file.about.kind, FileKind::Binary);
+
+    let mut again = wanted.clone();
+    again.unless.clone_from(&file.about.revision);
+    let same = client.read_file(again).await.unwrap();
+    assert_eq!(same, Read::Same(file.about));
+    let mut small = wanted;
+    small.at_most = Some(1000);
+    let too_large = client.read_file(small).await.unwrap_err();
+    assert_eq!(too_large.to_string(), "File is too large to display");
+
+    let text = client.read_file(ReadFile::new(root, "a.txt")).await;
+    let Read::File(text) = text.unwrap() else {
+        panic!("a file that nobody has yet");
+    };
+    assert_eq!(
+        (&*text.bytes, text.about.kind),
+        ("é\n".as_bytes(), FileKind::Text)
+    );
+
+    drop(client);
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+/// Waits for the next thing that happens to a file.
+async fn happens(news: &mut FileNews) -> FileEvent {
+    let next = tokio::time::timeout(PATIENCE, news.next()).await;
+    next.expect("something happens").expect("an open file")
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn open_files_follow_the_disk() {
+    let mut daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-open-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let on_disk = folder.join("a.txt");
+    std::fs::write(&on_disk, "\u{feff}one").unwrap();
+
+    let client = daemon.client("editor", None);
+    client.connect().await.unwrap();
+    open_project(&client, &folder).await;
+    let (file, mut news) = client.open_file(folder.to_str().unwrap(), "a.txt");
+    file.look(true);
+    let FileEvent::Shown(ShownFile::Ready(about)) = happens(&mut news).await else {
+        panic!("a file that is there");
+    };
+    assert_eq!((about.kind, about.size), (FileKind::Text, 6));
+    assert_eq!(file.read_text().await.unwrap(), "one");
+
+    // Its own version is shown, but it is no change by somebody else.
+    file.write_text("two".into(), false).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "\u{feff}two");
+    let shown = happens(&mut news).await;
+    assert!(matches!(shown, FileEvent::Shown(_)), "{shown:?}");
+
+    std::fs::write(&on_disk, "from outside").unwrap();
+    while happens(&mut news).await != FileEvent::Changed {}
+    let refused = file.write_text("three".into(), false).await;
+    assert_eq!(refused, Err(Trouble::Changed));
+    assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "from outside");
+
+    // Writes wait while somebody holds them.
+    let held = file.hold_writes();
+    let write = file.write_text("four".into(), true);
+    assert_eq!(std::fs::read(&on_disk).unwrap(), b"from outside");
+    drop(held);
+    write.await.unwrap();
+
+    // What happens while nobody listens comes with the next connection.
+    let lost = client.until(|status| status.state != State::Connected);
+    tokio::join!(daemon.order("restart"), lost);
+    std::fs::remove_file(&on_disk).unwrap();
+    while happens(&mut news).await != FileEvent::Deleted {}
+
+    drop(file);
+    while tokio::time::timeout(PATIENCE, news.next())
+        .await
+        .unwrap()
+        .is_some()
+    {}
+    drop(client);
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn folders_are_listed_and_changed() {
+    let daemon = Daemon::start(None).await;
+    let root = std::env::temp_dir().canonicalize().unwrap();
+    let root = root.join(format!("paseo-client-folders-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/a.txt"), "one").unwrap();
+
+    let client = daemon.client("explorer", None);
+    client.connect().await.unwrap();
+    open_project(&client, &root).await;
+    let folders = client.folders(root.to_str().unwrap());
+    let names = |path: &str| -> Vec<String> {
+        let shown = folders.shown();
+        let entries = &shown.get(path).expect("a listed folder").entries;
+        let mut names: Vec<_> = entries.iter().map(|entry| entry.name.clone()).collect();
+        names.sort();
+        names
+    };
+    assert!(matches!(folders.list("").await, Listed::Folder(_)));
+    assert_eq!(names("."), ["docs"]);
+    folders.list("docs").await;
+    assert_eq!(names("docs"), ["a.txt"]);
+
+    let create = |name: &str, kind| Change::Create {
+        folder: "docs".into(),
+        name: name.into(),
+        kind,
+    };
+    let created = folders.change(&create("b.txt", EntryKind::File)).await;
+    assert_eq!(created.unwrap(), "docs/b.txt");
+    let created = folders.change(&create("more", EntryKind::Folder)).await;
+    assert_eq!(created.unwrap(), "docs/more");
+    assert!(root.join("docs/more").is_dir());
+    let again = folders.change(&create("b.txt", EntryKind::File)).await;
+    assert!(
+        matches!(again, Err(NotChanged::Refused(Some(_)))),
+        "{again:?}"
+    );
+
+    let rename = Change::Rename {
+        path: "docs/b.txt".into(),
+        name: "c.txt".into(),
+    };
+    assert_eq!(folders.change(&rename).await.unwrap(), "docs/c.txt");
+    let copy = Change::Duplicate("docs/a.txt".into());
+    let copy = folders.change(&copy).await.unwrap();
+    assert_eq!(std::fs::read_to_string(root.join(&copy)).unwrap(), "one");
+    let delete = Change::Delete("docs/a.txt".into());
+    assert_eq!(folders.change(&delete).await.unwrap(), "docs/a.txt");
+    let copy = copy.strip_prefix("docs/").unwrap();
+    let mut left = [copy, "c.txt", "more"];
+    left.sort_unstable();
+    assert_eq!(names("docs"), left);
+
+    let found = folders.search("c.txt", 100).await.unwrap();
+    assert!(
+        found.iter().any(|found| found.path == "docs/c.txt"),
+        "{found:?}"
+    );
+
+    let gone = folders.list("gone").await;
+    assert!(matches!(gone, Listed::Failed(_)), "{gone:?}");
+    assert!(folders.shown().problem().is_some());
+    let (old, ()) = tokio::join!(folders.list("docs"), async {
+        folders.forget_all_but([".".to_owned()]);
+    });
+    assert_eq!(old, Listed::Outdated);
+    assert_eq!(folders.shown().get("docs"), None);
+
+    drop(client);
+    std::fs::remove_dir_all(root).unwrap();
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn changes_are_put_aside_for_another_branch() {
+    let daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-branches-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let on_disk = folder.join("a.txt");
+    git(&folder, &["init", "-q", "-b", "main"]);
+    std::fs::write(&on_disk, "one\n").unwrap();
+    git(&folder, &["add", "."]);
+    git(&folder, &["commit", "-q", "-m", "first"]);
+    git(&folder, &["checkout", "-q", "-b", "other"]);
+    std::fs::write(&on_disk, "two\n").unwrap();
+    git(&folder, &["commit", "-q", "-a", "-m", "second"]);
+
+    let client = daemon.client("reader", None);
+    client.connect().await.unwrap();
+    let workspace = open_project(&client, &folder).await;
+    let checkout = client.checkout(folder.to_str().unwrap());
+    let mut status = checkout.status();
+    let is_on = |branch: &'static str| {
+        move |status: &CheckoutStatus| {
+            let git = status.git.as_ref();
+            git.is_some_and(|git| git.branch.as_deref() == Some(branch))
+        }
+    };
+    knows(&mut status, is_on("other")).await;
+    let mut branches = checkout.branches().await.unwrap();
+    branches.sort_unstable();
+    assert_eq!(branches, ["main", "other"]);
+    let bases = checkout.bases("mai").await.unwrap();
+    assert_eq!(bases, ["refs/heads/main"]);
+
+    std::fs::write(&on_disk, "three\n").unwrap();
+    // The daemon goes by what it knew of the folder last.
+    let is_dirty = |status: &CheckoutStatus| status.git.as_ref().is_some_and(|git| git.is_dirty);
+    knows(&mut status, is_dirty).await;
+    let refused = checkout.switch("main").await;
+    assert!(
+        matches!(refused, Err(NotSwitched::Uncommitted(_))),
+        "{refused:?}"
+    );
+    checkout.put_aside(Some("other")).await.unwrap();
+    checkout.switch("main").await.unwrap();
+    knows(&mut status, is_on("main")).await;
+    assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "one\n");
+    assert_eq!(checkout.stash_of("main").await.unwrap(), None);
+
+    checkout.switch("other").await.unwrap();
+    let stash = checkout.stash_of("other").await.unwrap();
+    checkout.bring_back(stash.unwrap()).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "three\n");
+    let missing = checkout.switch("missing").await;
+    assert!(
+        matches!(missing, Err(NotSwitched::Failed(_))),
+        "{missing:?}"
+    );
+
+    // Only worktrees that Paseo made can have another base.
+    let refused = checkout.set_base(&workspace, "refs/heads/main").await;
+    assert_ne!(refused.unwrap_err().to_string(), "");
+
+    drop((client, status));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
 /// Waits until the directory is up to date and looks like this.
 async fn looks(directory: &mut Followed, looks: impl Fn(&directory::Shown) -> bool) {
     let is_ready = |shown: &directory::Shown| {
@@ -440,6 +655,81 @@ async fn the_directory_follows_the_daemon() {
     hidden.agreed();
 
     drop((client, writer));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn agents_are_archived_and_brought_back() {
+    let daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-agents-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let client = daemon.client("reader", None);
+    let mut directory = client.directory();
+    client.connect().await.unwrap();
+    let workspace = open_project(&client, &folder).await;
+    for _ in 0..2 {
+        create_agent(&client, &workspace, "echo", &folder).await;
+    }
+    looks(&mut directory, |shown| shown.agents.iter().count() == 2).await;
+    let agents: Vec<_> = (directory.shown().agents.iter())
+        .map(|agent| agent.said.id.clone())
+        .collect();
+    let is_archived = |shown: &directory::Shown, id: &str| {
+        let agent = shown.agents.get(id);
+        agent.is_none_or(|agent| agent.said.archived_at.iter().flatten().next().is_some())
+    };
+    let wish = |id: &String, wanted| ArchiveWish::new(id, wanted);
+
+    // It shows long before the daemon hears of it.
+    let first = &agents[0];
+    let was = directory.shown().agents.get(first).cloned().map(Arc::new);
+    let archiving = client.archive(wish(first, Wanted::Archived));
+    looks(&mut directory, |shown| {
+        is_archived(shown, first) && shown.archiving.get(first) == Some(&Wanted::Archived)
+    })
+    .await;
+    archiving.settled().await.unwrap();
+    let shown = directory.shown();
+    assert!(is_archived(&shown, first) && shown.archiving.is_empty());
+
+    let back = ArchiveWish {
+        was,
+        ..wish(first, Wanted::Active)
+    };
+    client.archive(back).settled().await.unwrap();
+    looks(&mut directory, |shown| {
+        agents.iter().all(|id| !is_archived(shown, id))
+    })
+    .await;
+
+    // A change of mind at once never gets to the daemon.
+    let first_word = client.archive(wish(first, Wanted::Archived));
+    let last_word = client.archive(wish(first, Wanted::Active));
+    first_word.settled().await.unwrap();
+    last_word.settled().await.unwrap();
+    assert!(!is_archived(&directory.shown(), first));
+
+    let all = agents.iter().map(|id| wish(id, Wanted::Archived));
+    for archiving in client.archive_all(all) {
+        archiving.settled().await.unwrap();
+    }
+    looks(&mut directory, |shown| {
+        agents.iter().all(|id| is_archived(shown, id))
+    })
+    .await;
+
+    let mut unknown = client.archive(wish(&"nobody".into(), Wanted::Active));
+    let refused = unknown.next().await;
+    assert!(
+        matches!(refused, Some(WishNews::Refused(Failure::Refused { .. }))),
+        "{refused:?}"
+    );
+    assert_eq!(unknown.next().await, None);
+
+    drop((client, directory));
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
 }
@@ -1178,6 +1468,47 @@ async fn the_terminals_of_a_workspace_follow_the_daemon() {
     drop((terminals, client, writer));
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn the_settings_of_the_daemon_follow_each_change() {
+    let mut daemon = Daemon::start(None).await;
+    let client = daemon.client("reader", None);
+    let writer = daemon.client("writer", None);
+    client.connect().await.unwrap();
+    writer.connect().await.unwrap();
+    let mut settings = client.daemon_config();
+    let archives = |shown: &DaemonSettings| shown.config.as_ref()?.auto_archive_after_merge;
+    until(&mut settings, |shown| archives(shown) == Some(false)).await;
+
+    let change = |archives: bool| SetDaemonConfigRequestMessage {
+        r#type: Default::default(),
+        request_id: String::new(),
+        config: serde_json::from_value(json!({ "autoArchiveAfterMerge": archives })).unwrap(),
+    };
+    writer.ask(change(true)).await.unwrap();
+    until(&mut settings, |shown| archives(shown) == Some(true)).await;
+
+    let lost = client.until(|status| status.state != State::Connected);
+    tokio::join!(daemon.order("restart"), lost);
+    assert_eq!(archives(&settings.shown()), Some(true), "it stays to see");
+    writer.connect().await.unwrap();
+    writer.ask(change(false)).await.unwrap();
+    until(&mut settings, |shown| archives(shown) == Some(false)).await;
+
+    drop((settings, client, writer));
+    daemon.end().await;
+}
+
+async fn until(settings: &mut FollowedConfig, looks: impl Fn(&DaemonSettings) -> bool) {
+    let done = async {
+        while !looks(&settings.shown()) {
+            settings.changed().await.expect("an open client");
+        }
+    };
+    let done = tokio::time::timeout(PATIENCE, done).await;
+    done.unwrap_or_else(|_| panic!("{:?}", settings.shown()));
 }
 
 /// A connection to the daemon that breaks when the test wants it.

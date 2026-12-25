@@ -204,7 +204,7 @@ fn draw(name: Name, is_open: bool, cx: &App) -> Stateful<Div> {
         colors.foreground_muted
     };
     let group = name.as_str().to_owned();
-    let drawing = Icon::Undo2
+    let drawing = Icon::Undo
         .draw(icon::MD, Sizing::Pointer)
         .text_color(color)
         .group_hover(group.clone(), move |style| style.text_color(near));

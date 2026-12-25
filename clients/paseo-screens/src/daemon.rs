@@ -67,6 +67,35 @@ pub trait Daemon {
     fn retry(&self, agent: &str);
     /// The user has seen that the agent is done or has failed.
     fn clear_attention(&self, agent: &str);
+    /// Tells which terminals a workspace has, now and after each change, until the task is dropped.
+    fn list_terminals(
+        &self,
+        place: terminals::Place,
+        hear: Hear<terminals::List>,
+        cx: &mut App,
+    ) -> Task<()>;
+    /// Starts the user's shell in a new terminal. `None` if the daemon made none and does not say
+    /// why. An error is for the user to read, here and below.
+    fn create_terminal(
+        &self,
+        place: terminals::Place,
+        colors: TerminalDefaultColors,
+        cx: &mut App,
+    ) -> Task<Result<Option<terminals::Terminal>, String>>;
+    fn rename_terminal(&self, id: &str, title: &str, cx: &mut App) -> Task<Result<(), String>>;
+    /// Ends the program in it. The terminal comes back if that fails.
+    fn close_terminal(&self, id: &str);
+    /// As above, but if it fails they come back only with the next change.
+    fn close_terminals(&self, ids: Vec<String>);
+    /// Follows what a terminal shows, until the task is dropped.
+    fn attach(
+        &self,
+        terminal: SubscribeTerminalRequest,
+        hear: Hear<FromTerminal>,
+        cx: &mut App,
+    ) -> Task<()>;
+    /// Something for a terminal. It keeps its place among these and what [`Self::attach`] asks.
+    fn tell_terminal(&self, message: SessionInboundMessage);
     fn send(
         &self,
         agent: &str,
@@ -100,35 +129,6 @@ pub trait Daemon {
     fn read_file(&self, file: ReadFile) -> Answer<Read>;
     /// Tries again to load the messages that wait.
     fn retry_queue(&self, agent: &str);
-    /// Tells which terminals a workspace has, now and after each change, until the task is dropped.
-    fn list_terminals(
-        &self,
-        place: terminals::Place,
-        hear: Hear<terminals::List>,
-        cx: &mut App,
-    ) -> Task<()>;
-    /// Starts the user's shell in a new terminal. `None` if the daemon made none and does not say
-    /// why. An error is for the user to read, here and below.
-    fn create_terminal(
-        &self,
-        place: terminals::Place,
-        colors: TerminalDefaultColors,
-        cx: &mut App,
-    ) -> Task<Result<Option<terminals::Terminal>, String>>;
-    fn rename_terminal(&self, id: &str, title: &str, cx: &mut App) -> Task<Result<(), String>>;
-    /// Ends the program in it. The terminal comes back if that fails.
-    fn close_terminal(&self, id: &str);
-    /// As above, but if it fails they come back only with the next change.
-    fn close_terminals(&self, ids: Vec<String>);
-    /// Follows what a terminal shows, until the task is dropped.
-    fn attach(
-        &self,
-        terminal: SubscribeTerminalRequest,
-        hear: Hear<FromTerminal>,
-        cx: &mut App,
-    ) -> Task<()>;
-    /// Something for a terminal. It keeps its place among these and what [`Self::attach`] asks.
-    fn tell_terminal(&self, message: SessionInboundMessage);
 }
 
 /// Gets what comes later.

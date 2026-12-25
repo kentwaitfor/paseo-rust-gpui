@@ -58,32 +58,6 @@ impl Tabs {
         }
     }
 
-    /// As they were when the app ran last.
-    pub(crate) fn kept(
-        workspace: WorkspaceKey,
-        open: Vec<Subject>,
-        selected: Option<Subject>,
-        asked: BTreeSet<String>,
-    ) -> Self {
-        Self {
-            workspace,
-            open,
-            recent: selected.iter().cloned().collect(),
-            selected,
-            asked,
-        }
-    }
-
-    /// Whether there is no difference that lasts until the next start.
-    pub(crate) fn is_kept_as(&self, other: &Self) -> bool {
-        (&self.open, &self.selected, &self.asked) == (&other.open, &other.selected, &other.asked)
-    }
-
-    /// The agents that the user asked for.
-    pub(crate) fn asked(&self) -> impl Iterator<Item = &String> {
-        self.asked.iter()
-    }
-
     pub fn workspace(&self) -> &WorkspaceKey {
         &self.workspace
     }
@@ -274,7 +248,7 @@ fn workspace_id(agent: &Agent) -> Option<&str> {
 }
 
 /// The original starts agents with a name that says nothing.
-fn own_title(title: &str) -> Option<String> {
+pub(crate) fn own_title(title: &str) -> Option<String> {
     let title = title.trim();
     let says_nothing = title.is_empty() || title.to_lowercase() == "new agent";
     (!says_nothing).then(|| title.into())
@@ -318,34 +292,11 @@ pub fn tab_widths(room: f32, titles: &[f32]) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
-    use paseo_client::directory::{Placement, Turn};
     use serde_json::{Value, json};
 
     use super::*;
     use crate::key::HostId;
-
-    fn agent(id: &str, workspace: &str, minute: u32, more: &Value) -> Agent {
-        let time = format!("2026-01-01T00:{minute:02}:00.000Z");
-        let mut said = json!({
-            "id": id, "provider": "mock", "cwd": "/", "workspaceId": workspace, "model": null,
-            "createdAt": time, "updatedAt": time, "lastUserMessageAt": null, "status": "idle",
-            "capabilities": {
-                "supportsStreaming": true, "supportsSessionPersistence": true,
-                "supportsDynamicModes": true, "supportsMcpServers": true,
-                "supportsReasoningStream": true, "supportsToolInvocations": true,
-            },
-            "currentModeId": null, "availableModes": [], "pendingPermissions": [],
-            "persistence": null, "title": null, "labels": {},
-        });
-        let more = more.as_object().unwrap().clone();
-        said.as_object_mut().unwrap().extend(more);
-        Agent {
-            said: serde_json::from_value(said).unwrap(),
-            placement: Placement::Unsaid,
-            turn: Turn::default(),
-            stopping: None,
-        }
-    }
+    use crate::testing::agent;
 
     fn own(ids: &[&str]) -> Vec<Subject> {
         let agent = |id: &&str| Subject::Agent((*id).into());

@@ -10,11 +10,13 @@ mod change;
 mod closing;
 mod collation;
 mod key;
-mod layouts;
 mod list;
 mod project;
 mod state;
+pub mod subagents;
 mod tabs;
+#[cfg(test)]
+mod testing;
 mod workspace;
 
 pub use activity::{Activities, Activity};
@@ -22,7 +24,6 @@ pub use arrangement::{Arrangement, Fold, Grouping, Order, Sort};
 pub use change::{ChangeRequest, ChangeState, Checks};
 pub use closing::{Closing, Loss, Question, can_close};
 pub use key::{HostId, ProjectKey, WorkspaceKey};
-pub use layouts::Layouts;
 pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
 pub use project::{Host, Told};
 pub use state::State;
