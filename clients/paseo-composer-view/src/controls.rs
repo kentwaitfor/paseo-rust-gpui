@@ -2,6 +2,7 @@
 //! and the options of its provider.
 
 mod button;
+mod gathered;
 mod models;
 mod sheet;
 
@@ -13,7 +14,8 @@ use gpui::{
 };
 use paseo_client::directory::Choice;
 use paseo_composer::controls::{
-    Controls, Density, Presentation, Room, Shape, density, short_model_label, thinking_fits,
+    Controls, Density, Presentation, Room, SelectOption, Shape, density, short_model_label,
+    thinking_fits,
 };
 use paseo_composer::models::Offer;
 use paseo_ui::control::Press;
@@ -28,6 +30,7 @@ use paseo_ui::shortcut::Shortcut;
 use paseo_ui::theme::ActiveTheme;
 
 use self::button::{Button, mode_icon, option_icon, tooltip};
+use self::gathered::Gathered;
 pub(crate) use self::models::is_toggle;
 use self::models::{ModelList, size_for};
 use self::sheet::Sheet;
@@ -89,6 +92,8 @@ pub(crate) struct Row {
     model_list: WeakEntity<ModelList>,
     /// What is open while the buttons are folded.
     sheet: Option<WeakEntity<Sheet>>,
+    /// The options that have no room of their own, while they are open.
+    gathered: Option<WeakEntity<Gathered>>,
     /// The daemon looks at a provider again.
     is_retrying: bool,
     levels: List,
@@ -119,6 +124,7 @@ impl Row {
             models: Self::models(cx),
             model_list: WeakEntity::new_invalid(),
             sheet: None,
+            gathered: None,
             is_retrying: false,
             levels: list((names::LEVELS, "Thinking"), levels, Choice::Thinking, cx),
             modes: list((names::MODES, "Mode"), modes, Choice::Mode, cx),
@@ -222,6 +228,36 @@ impl Row {
         cx.notify();
     }
 
+    /// Opens the sheet with the options that have no room in the row.
+    fn open_gathered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shell = window.root::<Shell>().flatten();
+        let (Some(shell), Some(controls), None) = (shell, &self.controls, &self.gathered) else {
+            return;
+        };
+        let row = cx.entity();
+        let sheet = cx.new(|cx| Gathered::new(controls, &row, cx));
+        self.gathered = Some(sheet.downgrade());
+        if Pointer::of(cx).is_finger() {
+            window.blur(cx);
+        }
+        shell.update(cx, |shell, cx| {
+            shell.open_sheet(names::GATHERED, sheet, window, cx);
+        });
+        cx.notify();
+    }
+
+    fn close_gathered(&self, cx: &mut Context<Self>) {
+        if let Some(gathered) = &self.gathered {
+            let _ = gathered.update(cx, |_, cx| cx.emit(Done));
+        }
+    }
+
+    fn gathered_left(&mut self, cx: &mut Context<Self>) {
+        self.gathered = None;
+        cx.emit(RowEvent::Done);
+        cx.notify();
+    }
+
     fn choose_model(provider: &str, model: &str, cx: &mut Context<Self>) {
         cx.emit(RowEvent::Pick {
             provider: provider.into(),
@@ -251,6 +287,9 @@ impl Row {
                 sheet.show(controls.clone(), is_connected, is_retrying, cx);
             });
         }
+        if let Some(gathered) = &self.gathered {
+            let _ = gathered.update(cx, |gathered, cx| gathered.show(controls, is_connected, cx));
+        }
     }
 
     pub(crate) fn show(
@@ -271,6 +310,7 @@ impl Row {
             self.show_sheet(controls, cx);
         } else {
             self.close_sheet(cx);
+            self.close_gathered(cx);
         }
         self.controls = controls;
         cx.notify();
@@ -333,15 +373,8 @@ impl Row {
                 self.options.insert(option.key.clone(), own.clone());
                 own
             };
-            let choices = option.choices.iter().map(|choice| {
-                let own = picker::Choice::new(choice.value.clone(), choice.label.clone());
-                match &choice.description {
-                    Some(description) => own.description(description.clone()),
-                    None => own,
-                }
-            });
             own.update(cx, |list, cx| {
-                list.show(choices.collect(), option.chosen.clone(), cx);
+                list.show(choices_of(option), option.chosen.clone(), cx);
             });
         }
     }
@@ -368,7 +401,8 @@ impl Row {
             }
             self.close_sheet(cx);
         }
-        if before.gathers_options != after.gathers_options {
+        if before.gathers_options != after.gathers_options || after.folds {
+            self.close_gathered(cx);
             for list in self.options.values() {
                 list.update(cx, |list, cx| list.close(window, cx));
             }
@@ -393,7 +427,6 @@ impl Row {
             let press = cx.listener(|own, _, window, cx| own.toggle_sheet(window, cx));
             return vec![(model, Some(Box::new(press)))];
         }
-        // The sheet for the options is not there yet.
         let model = Button {
             is_open: self.models.read(cx).is_open(),
             opens: Some(self.models.clone().into_any_element()),
@@ -421,7 +454,8 @@ impl Row {
                 Shape::Select(select) => opening(option(shape), &self.options[&select.key], cx),
             }));
         } else if !controls.options.is_empty() {
-            buttons.push((options(), None));
+            let press = cx.listener(|own, _, window, cx| own.open_gathered(window, cx));
+            buttons.push((options(), Some(Box::new(press))));
         }
         buttons
     }
@@ -471,6 +505,17 @@ impl Render for Row {
             .child(Self::measure(cx))
             .child(row)
     }
+}
+
+fn choices_of(option: &SelectOption) -> Vec<picker::Choice<String>> {
+    let choices = option.choices.iter().map(|choice| {
+        let own = picker::Choice::new(choice.value.clone(), choice.label.clone());
+        match &choice.description {
+            Some(description) => own.description(description.clone()),
+            None => own,
+        }
+    });
+    choices.collect()
 }
 
 fn room(sizes: Sizes) -> Room {

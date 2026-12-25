@@ -19,6 +19,7 @@ pub const MODEL_RAIL: Name = Name::new("model-picker-rail");
 pub const MODEL_ROWS: Name = Name::new("model-picker-model-list");
 pub const NO_MODELS_FOUND: Name = Name::new("model-search-empty");
 pub const SHEET: Name = Name::new("agent-controls-model-sheet");
+pub const GATHERED: Name = Name::new("agent-features-sheet");
 pub const SHEET_HOME: Name = Name::new("agent-controls-settings-list");
 pub const SHEET_MODEL: Name = Name::new("agent-controls-model");
 pub const SHEET_THINKING: Name = Name::new("agent-controls-thinking");
