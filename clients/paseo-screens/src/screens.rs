@@ -12,6 +12,7 @@ use paseo_chat::approval;
 use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, Provider};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
 use paseo_client::directory::{Agent, Progress};
+use paseo_client::files::{Read, ReadFile};
 use paseo_client::providers::Catalog;
 use paseo_protocol::AgentSnapshotPayloadAttentionReason as Reason;
 use paseo_ui::control::Press;
@@ -87,9 +88,15 @@ impl Screens {
             let row = cx.new(|_| TabsView::new(move |cx| time(cx)));
             let switcher = cx.new(SwitcherView::new);
             let files = daemon.clone();
-            let fetch = move |path| -> Fetched {
-                let file = files.read_file(path);
-                Box::pin(async move { Some(file.await.ok()?.bytes) })
+            let fetch = move |path: String| -> Fetched {
+                let wanted = ReadFile::named(&path, None);
+                let read = wanted.map(|wanted| files.read_file(wanted));
+                Box::pin(async move {
+                    match read?.await {
+                        Ok(Read::File(file)) => Some(file.bytes),
+                        _ => None,
+                    }
+                })
             };
             let mut screens = Self {
                 _subscriptions: [

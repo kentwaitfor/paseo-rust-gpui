@@ -14,10 +14,10 @@ use paseo_client::chats::{self, OpenChat, ShownChat, Status};
 use paseo_client::directory::{
     Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
 };
+use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
 use paseo_client::prompts::{Switch, When};
 use paseo_client::questions::Failure;
 use paseo_client::synced::{self, AgentQueue, Collection};
-use paseo_client::upload::File;
 use paseo_composer_view::names as composer;
 use paseo_protocol::{ActiveTurnBehavior, AgentPermissionResponse};
 use paseo_screens::{
@@ -120,13 +120,19 @@ impl Daemon for Asked {
         })
     }
 
-    fn read_file(&self, path: String) -> Answer<File> {
+    fn read_file(&self, file: ReadFile) -> Answer<Read> {
+        let path = file.path;
         self.note(format!("read {path}"));
-        self.answer(File {
-            name: path,
+        let about = AboutFile {
+            path,
+            kind: FileKind::Image,
             mime: "image/svg+xml".into(),
-            bytes: Arc::from(PICTURE),
-        })
+            size: PICTURE.len() as u64,
+            modified_at: String::new(),
+            revision: None,
+        };
+        let bytes = Arc::from(PICTURE);
+        self.answer(Read::File(FileRead { about, bytes }))
     }
 
     fn stop(&self, agent: &str) -> Answer<()> {

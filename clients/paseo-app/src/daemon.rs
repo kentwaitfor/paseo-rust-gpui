@@ -9,9 +9,9 @@ use jiff::Zoned;
 use paseo_client::address::Address;
 use paseo_client::connection::State;
 use paseo_client::directory::{self, Choice, Notice};
+use paseo_client::files::{Read, ReadFile};
 use paseo_client::hello::{ClientId, Introduction};
 use paseo_client::prompts::{Draft, Switch, When};
-use paseo_client::upload::File;
 use paseo_network::{Client, Delivered, News, Queue, Shows, Viewer};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
@@ -306,9 +306,9 @@ impl Daemon for Shared {
         })
     }
 
-    fn read_file(&self, path: String) -> Answer<File> {
+    fn read_file(&self, file: ReadFile) -> Answer<Read> {
         let client = self.client.clone();
-        Box::pin(async move { client.read_file(None, &path).await })
+        Box::pin(async move { client.read_file(file).await })
     }
 
     fn retry_queue(&self, agent: &str) {
