@@ -23,6 +23,7 @@ pub mod loader;
 pub mod menu;
 pub mod metrics;
 pub mod names;
+pub mod overlay;
 pub mod picker;
 pub mod pointer;
 pub mod popover;
