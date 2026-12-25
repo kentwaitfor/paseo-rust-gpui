@@ -33,6 +33,14 @@ pub async fn worktrees(folder: &str) -> Result<Vec<Place>, Failure> {
     Ok(places.collect())
 }
 
+/// Whether a folder is in one of the worktrees that Paseo keeps in `all`.
+pub(super) fn is_within(folder: &str, all: &Path) -> bool {
+    let all = real(&all.to_string_lossy());
+    let real = real(folder);
+    let below = Path::new(&real).strip_prefix(&all);
+    below.is_ok_and(|below| below.components().count() > 1)
+}
+
 pub(super) fn real(path: &str) -> String {
     let real = std::fs::canonicalize(path);
     real.map_or_else(|_| path.into(), |path| path.to_string_lossy().into_owned())
