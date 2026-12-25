@@ -153,7 +153,8 @@ impl OpenCode {
         match service::choose(&self.surroundings()).await {
             Ok(Choice::Own) => {}
             Ok(Choice::Named(place) | Choice::Found(place)) => {
-                return format!("OpenCode server: {}", place.url);
+                let url = place.url.as_str().trim_end_matches('/');
+                return format!("OpenCode server: {url}");
             }
             Err(error) => return format!("OpenCode\n  Error: {error}"),
         }
@@ -174,7 +175,7 @@ impl OpenCode {
                         text => format!("\n    {}", text.replace('\n', "\n    ")),
                     }
                 }
-                Err(failure) => format!("Error - {}", failure.message),
+                Err(failure) => format!("Error - {}", failure.described()),
             }
         };
         report.push_str(&format!("\n  Auth: {signed_in}"));
@@ -324,6 +325,7 @@ impl OpenCode {
         let talk = Arc::new(talk);
         let mut follower = Follower::new(Arc::clone(&talk)).await?;
         let connection = follower.begin().await?;
+        lock(&talk.state).is_open = true;
         // OpenCode can say more about the model by now.
         let session = describe(&lock(&talk.state), modes);
         let following = tokio::spawn(follower.follow(connection, server.watch()));
@@ -1116,6 +1118,10 @@ mod tests {
     #[tokio::test]
     async fn an_earlier_conversation_goes_on_and_its_old_rows_are_not_told_again() {
         let mut scene = Scene::open(json!({})).await;
+        scene.server.start_helper("ses_helper1", "ses_1");
+        scene.server.helper_says("ses_helper1", &["One"]);
+        scene.server.finish_helper("ses_helper1", "One");
+        scene.until(is_done).await;
         scene.say("1", "hello").await;
         scene.end().await;
         let session = scene.opened.session.clone();
@@ -1130,7 +1136,9 @@ mod tests {
         };
         scene.opened = scene.opencode.open(opening).await.unwrap();
         scene.say("2", "again").await;
-        assert_eq!(said(&scene.until(is_end).await), "HEARD: again");
+        let events = scene.until(is_end).await;
+        assert_eq!(said(&events), "HEARD: again");
+        assert!(helpers(&events).is_empty());
         assert_eq!(scene.server.asked_for("POST /api/session").len(), 1);
         // The conversation stays in OpenCode's list.
         scene.opened.handle.close().await;

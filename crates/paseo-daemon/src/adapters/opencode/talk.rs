@@ -69,6 +69,9 @@ pub struct State {
     /// How the turn ended, as an event said.
     pub ending: Option<Ending>,
     pub requests: Requests,
+    /// The conversation was opened. What its helpers did before that is not told, because the
+    /// daemon knows it.
+    pub is_open: bool,
     /// The messages behind the names that OpenCode keeps for us.
     sent: HashMap<String, Vec<String>>,
     /// The turns in which these began. They end there, too.
@@ -115,6 +118,7 @@ impl State {
             revision: 0,
             ending: None,
             requests: Requests::default(),
+            is_open: false,
             sent: HashMap::new(),
             turns: IndexMap::new(),
         }
