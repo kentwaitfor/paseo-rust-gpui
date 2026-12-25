@@ -7,13 +7,12 @@
 // Nobody publishes the app as a package, so this needs its source. It builds what it needs from
 // there, on top of the published client.
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import os from "node:os";
-import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
+import { buildApp } from "./original-app.mjs";
 import { clock, playTheClock, randomFrom, settle } from "./played.mjs";
 
 const { positionals, values } = parseArgs({
@@ -23,81 +22,11 @@ const { positionals, values } = parseArgs({
 const [source, file] = positionals;
 const require = createRequire(new URL("../../parity/package.json", import.meta.url));
 
-/** As much of zustand, which holds the state of the app, as the original uses here. */
-const STORE = `
-  const make = (init) => {
-    let state;
-    const listeners = new Set();
-    const api = {
-      getState: () => state,
-      setState(change, replaces) {
-        const next = typeof change === "function" ? change(state) : change;
-        if (Object.is(next, state)) return;
-        const before = state;
-        state = replaces || typeof next !== "object" ? next : { ...state, ...next };
-        for (const listener of [...listeners]) listener(state, before);
-      },
-      subscribe(listener) {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-    };
-    state = init(api.setState, api.getState, api);
-    return Object.assign(() => state, api);
-  };
-  export const create = (init) => (init ? make(init) : make);
-  export const persist = (init) => init;
-  export const subscribeWithSelector = persist;
-  export const createJSONStorage = () => undefined;
-  export const useShallow = (select) => select;
-  export const shallow = Object.is;
-`;
-
-/** Builds the parts of the app. What has to do with a screen or a disk is left out. */
-async function build() {
-  const app = path.resolve(source, "packages/app/src");
-  const plugin = {
-    name: "paseo",
-    setup(build) {
-      build.onResolve({ filter: /^[^./]/ }, ({ path: name, kind }) => {
-        if (kind === "entry-point") return;
-        if (name.startsWith("@/")) return build.resolve(`./${name.slice(2)}`, { resolveDir: app, kind });
-        if (name.startsWith("zustand")) return { path: name, namespace: "store" };
-        if (!/^(@getpaseo\/|fast-deep-equal$|zod$)/.test(name)) return { path: name, namespace: "nothing" };
-        return { path: pathToFileURL(require.resolve(name)).href, external: true };
-      });
-      build.onLoad({ filter: /.*/, namespace: "store" }, () => ({ contents: STORE }));
-      build.onLoad({ filter: /.*/, namespace: "nothing" }, () => ({
-        contents: `const nothing = new Proxy(function () {}, {
-          get: (_, name) => (name === "__esModule" ? false : name === Symbol.toPrimitive ? () => "" : nothing),
-          apply: () => nothing, construct: () => nothing, getPrototypeOf: () => nothing,
-        }); module.exports = nothing;`,
-        loader: "js",
-      }));
-    },
-  };
-  const folder = mkdtempSync(path.join(os.tmpdir(), "paseo-app-"));
-  const outfile = path.join(folder, "app.mjs");
-  await require("esbuild").build({
-    stdin: {
-      contents: `
-        export { DirectorySync } from "@/runtime/directory-sync";
-        export { useSessionStore } from "@/stores/session-store";
-        export * from "@/contexts/session-workspace-upserts";
-      `,
-      resolveDir: app,
-    },
-    bundle: true, format: "esm", platform: "node", outfile, plugins: [plugin], logLevel: "error",
-    define: { __DEV__: "false" },
-  });
-  try {
-    return await import(pathToFileURL(outfile));
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-  }
-}
-
-const { DirectorySync, useSessionStore, ...intents } = await build();
+const { DirectorySync, useSessionStore, ...intents } = await buildApp(source, `
+  export { DirectorySync } from "@/runtime/directory-sync";
+  export { useSessionStore } from "@/stores/session-store";
+  export * from "@/contexts/session-workspace-upserts";
+`);
 const { DaemonClient } = await import(pathToFileURL(require.resolve("@getpaseo/client/internal/daemon-client")));
 playTheClock();
 

@@ -1,5 +1,5 @@
 // Not from Paseo, except for what the comments say. Paseo's own tests of `create_agent` look into the daemon.
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
@@ -245,6 +245,33 @@ describe("create_agent", { timeout: 60_000 }, () => {
     expect((await now()).currentModeId).toBe("auto-review");
     await expect.poll(said, { timeout: 10_000 }).toMatch(/In auto[^-]/);
     expect((await now()).currentModeId).toBe("auto");
+  });
+
+  // Paseo makes the workspace first. The person has to put it away.
+  test("a new agent whose folder is missing does not start, but leaves its workspace", async () => {
+    const context = await start();
+    const { client, daemon } = context;
+    const { tools } = await agent(context);
+    const user = await owner(daemon);
+    const named = async () => {
+      const { entries } = await client.fetchWorkspaces();
+      return entries.filter(({ name }) => name === "Say hello").map((entry) => entry.workspaceDirectory);
+    };
+    const gone = path.join(daemon.workDir, "gone");
+    const file = path.join(daemon.workDir, "file");
+    await writeFile(file, "");
+
+    const missing = `Working directory does not exist: ${gone}`;
+    expect(text(await user.call("create_agent", { ...CHILD, cwd: gone }))).toBe(missing);
+    expect(await named()).toEqual([gone]);
+    const source = { kind: "directory", path: "gone" };
+    const place = { relationship: { kind: "detached" }, workspace: { kind: "create", source } };
+    expect(text(await tools.call("create_agent", { ...CHILD, ...place }))).toBe(missing);
+    expect(await named()).toEqual([gone, gone]);
+    const no = `Working directory is not a directory: ${file}`;
+    expect(text(await user.call("create_agent", { ...CHILD, cwd: file }))).toBe(no);
+    expect((await named()).sort()).toEqual([file, gone, gone]);
+    expect((await client.fetchAgents()).entries).toHaveLength(1);
   });
 
   test("a request that cannot be met says why, and makes no agent", async () => {

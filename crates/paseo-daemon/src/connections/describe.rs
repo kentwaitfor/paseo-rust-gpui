@@ -1,13 +1,14 @@
 //! Workspaces in the form that clients read.
 
 use paseo_core::agents::{Agent, Standing, Visibility};
+use paseo_core::git::Upstream;
 use paseo_core::workspaces::{Project, ProjectKind, Workspace, WorkspaceKind};
 use paseo_protocol::{
     CreationSnapshotWorkspace, CreationSnapshotWorkspaceGitRuntime,
-    CreationSnapshotWorkspaceGithubRuntime, CreationSnapshotWorkspaceProjectKind,
-    CreationSnapshotWorkspaceStatus, CreationSnapshotWorkspaceWorkspaceKind,
-    ProjectCheckoutLitePayload, ProjectCheckoutLitePayloadOption,
-    ProjectCheckoutLitePayloadOption2, ProjectPlacementPayload,
+    CreationSnapshotWorkspaceGitRuntimeAheadBehind, CreationSnapshotWorkspaceGithubRuntime,
+    CreationSnapshotWorkspaceProjectKind, CreationSnapshotWorkspaceStatus,
+    CreationSnapshotWorkspaceWorkspaceKind, ProjectCheckoutLitePayload,
+    ProjectCheckoutLitePayloadOption, ProjectCheckoutLitePayloadOption2, ProjectPlacementPayload,
 };
 
 use crate::adapters::git;
@@ -178,16 +179,28 @@ fn checkout(workspace: &Workspace) -> ProjectCheckoutLitePayload {
     }))
 }
 
-fn git_runtime(git: git::State) -> CreationSnapshotWorkspaceGitRuntime {
+fn git_runtime(git: git::Report) -> CreationSnapshotWorkspaceGitRuntime {
+    let count = |count: u32| f64::from(count).into();
+    let (ahead_of_origin, behind_of_origin) = match &git.upstream {
+        Upstream::Tracked { distance, .. } => {
+            (Some(count(distance.ahead)), Some(count(distance.behind)))
+        }
+        _ => (None, None),
+    };
     CreationSnapshotWorkspaceGitRuntime {
+        ahead_behind: Some(
+            git.apart
+                .map(|apart| CreationSnapshotWorkspaceGitRuntimeAheadBehind {
+                    ahead: count(apart.ahead),
+                    behind: count(apart.behind),
+                }),
+        ),
         current_branch: Some(git.branch),
         remote_url: Some(git.remote),
         is_paseo_owned_worktree: Some(false),
         is_dirty: Some(Some(git.dirty)),
-        // The distance to the base branch comes with the diff view.
-        ahead_behind: Some(None),
-        ahead_of_origin: Some(git.ahead_behind.map(|(ahead, _)| f64::from(ahead).into())),
-        behind_of_origin: Some(git.ahead_behind.map(|(_, behind)| f64::from(behind).into())),
+        ahead_of_origin: Some(ahead_of_origin),
+        behind_of_origin: Some(behind_of_origin),
     }
 }
 

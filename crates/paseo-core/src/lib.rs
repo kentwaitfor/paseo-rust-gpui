@@ -6,6 +6,7 @@ pub mod access;
 pub mod agents;
 pub mod copies;
 pub mod files;
+pub mod git;
 pub mod pictures;
 pub mod search;
 pub mod suggestions;

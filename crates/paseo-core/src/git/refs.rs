@@ -1,0 +1,317 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{HEADS, REMOTES, Tracking, branch_name, sorted_remotes};
+
+/// Branch names that projects commonly use for their main branch, most common first.
+const USUAL: [&str; 4] = ["main", "master", "trunk", "develop"];
+
+/// Remotes that Paseo adds for a single pull request.
+const OF_PULL_REQUESTS: &str = "paseo-pr-";
+
+/// The branches that a copy of a repository knows, its own and those of its remotes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Refs {
+    known: BTreeSet<String>,
+    /// The remote branch that a local one stands for, because both have the same name.
+    twins: BTreeMap<String, String>,
+    follows: BTreeMap<String, Tracking>,
+    /// The main branch of each remote that has said which one it is.
+    main: BTreeMap<String, String>,
+    remotes: Vec<String>,
+}
+
+/// What a checkout is compared with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Base {
+    /// The full name, such as `refs/remotes/origin/main`.
+    pub reference: String,
+    pub branch: String,
+}
+
+/// The branch that a base stands for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseBranch {
+    pub remote: Option<String>,
+    pub branch: String,
+    /// The checkout is on this branch itself.
+    pub is_current: bool,
+}
+
+impl Refs {
+    /// What to ask `git for-each-ref` for, about `refs/heads/` and `refs/remotes/`.
+    pub const FORMAT: &str = "%(refname)%00%(symref)%00%(upstream)%00%(upstream:remoteref)%00%(upstream:track,nobracket)";
+
+    pub fn read(printed: &str, remotes: &str) -> Self {
+        let mut refs = Self {
+            remotes: sorted_remotes(remotes.lines().filter(|name| !name.is_empty())),
+            ..Self::default()
+        };
+        let mut stand_ins = Vec::new();
+        for line in printed.lines() {
+            let mut parts = line.split('\0');
+            let mut next = || parts.next().unwrap_or_default();
+            let (name, stands_for, upstream, there, distance) =
+                (next(), next(), next(), next(), next());
+            if name.is_empty() {
+                continue;
+            }
+            refs.known.insert(name.to_owned());
+            if !stands_for.is_empty() {
+                stand_ins.push((name, stands_for));
+            }
+            // Git also tracks where a branch started, which says nothing about what it stands for.
+            if !upstream.is_empty() && there == name {
+                refs.twins.insert(name.to_owned(), upstream.to_owned());
+            }
+            if name.starts_with(HEADS) {
+                let tracking = Tracking {
+                    reference: upstream.to_owned(),
+                    distance: distance.to_owned(),
+                };
+                refs.follows.insert(name.to_owned(), tracking);
+            }
+        }
+        for (name, main) in stand_ins {
+            let remote = name.strip_prefix(REMOTES);
+            let remote = remote.and_then(|name| name.strip_suffix("/HEAD"));
+            let remote = remote.filter(|remote| !remote.starts_with(OF_PULL_REQUESTS));
+            if let Some(remote) = remote
+                && main.starts_with(REMOTES)
+                && refs.known.contains(main)
+            {
+                refs.main.insert(remote.to_owned(), main.to_owned());
+            }
+        }
+        refs
+    }
+
+    /// What Git says about the branch that a local one follows.
+    pub fn tracking(&self, branch: &str) -> Tracking {
+        let known = self.follows.get(&format!("{HEADS}{branch}"));
+        known.cloned().unwrap_or_default()
+    }
+
+    /// The repository's main branch, as well as it can be told. `current` is the branch that is
+    /// checked out.
+    pub fn base(&self, current: Option<&str>) -> Option<Base> {
+        let reference = self.main_branch(current)?;
+        let branch = match self.on_remote(&reference) {
+            Some((_, branch)) => branch,
+            None => branch_name(&reference),
+        };
+        Some(Base {
+            branch: branch.to_owned(),
+            reference,
+        })
+    }
+
+    fn main_branch(&self, current: Option<&str>) -> Option<String> {
+        if let Some(main) = self.main.get("origin") {
+            let twin = main
+                .strip_prefix("refs/remotes/origin/")
+                .and_then(|branch| self.twin(branch));
+            return Some(twin.unwrap_or(main).to_owned());
+        }
+        if let Some(main) = self.main_of_other_remotes(current) {
+            return Some(main.to_owned());
+        }
+        let usual = USUAL.iter().find_map(|branch| {
+            let twin = self.twin(branch).map(str::to_owned);
+            twin.or_else(|| self.remote(branch))
+        });
+        if usual.is_some() {
+            return usual;
+        }
+        let branch = self.main_local(current)?;
+        let twin = self.twin(branch).map(str::to_owned);
+        Some(twin.unwrap_or_else(|| format!("{HEADS}{branch}")))
+    }
+
+    fn main_of_other_remotes(&self, current: Option<&str>) -> Option<&str> {
+        if self.main.len() > 1 {
+            // The remote that the user's own main branch follows, if that is only one.
+            let twins = USUAL.into_iter().chain(current);
+            let twins = twins.filter_map(|branch| self.twin(branch));
+            let followed: BTreeSet<&str> = twins
+                .filter_map(|twin| {
+                    let mut mains = self.main.iter();
+                    mains.find(|(remote, _)| twin.starts_with(&format!("{REMOTES}{remote}/")))
+                })
+                .map(|(_, main)| main.as_str())
+                .collect();
+            if let (1, Some(main)) = (followed.len(), followed.first()) {
+                return Some(main);
+            }
+            if let Some(main) = self.main.get("upstream") {
+                return Some(main);
+            }
+        }
+        self.main.values().next().map(String::as_str)
+    }
+
+    fn main_local<'a>(&'a self, current: Option<&'a str>) -> Option<&'a str> {
+        let is_known = |branch: &&str| self.known.contains(&format!("{HEADS}{branch}"));
+        if let Some(usual) = USUAL.into_iter().find(is_known) {
+            return Some(usual);
+        }
+        let mut local = self
+            .known
+            .iter()
+            .filter_map(|name| name.strip_prefix(HEADS));
+        match (local.next(), local.next()) {
+            (Some(only), None) => Some(only),
+            _ => current.filter(is_known),
+        }
+    }
+
+    fn twin(&self, branch: &str) -> Option<&str> {
+        let twin = self.twins.get(&format!("{HEADS}{branch}"))?;
+        let is_there = twin.starts_with(REMOTES) && self.known.contains(twin);
+        is_there.then_some(twin)
+    }
+
+    /// The branch of this name on `origin`, or on the only other remote that has it.
+    fn remote(&self, branch: &str) -> Option<String> {
+        let on = |remote: &str| {
+            let name = format!("{REMOTES}{remote}/{branch}");
+            self.known.contains(&name).then_some(name)
+        };
+        on("origin").or_else(|| {
+            let remotes = self.remotes.iter();
+            let mut found = remotes
+                .filter(|remote| !remote.starts_with(OF_PULL_REQUESTS))
+                .filter_map(|remote| on(remote));
+            found.next().filter(|_| found.next().is_none())
+        })
+    }
+
+    /// The remote and the branch in a full name.
+    fn on_remote<'a>(&self, reference: &'a str) -> Option<(&str, &'a str)> {
+        let name = reference.strip_prefix(REMOTES)?;
+        self.remotes.iter().find_map(|remote| {
+            let branch = name.strip_prefix(remote.as_str())?.strip_prefix('/')?;
+            Some((remote.as_str(), branch))
+        })
+    }
+}
+
+impl Base {
+    /// The branch that this stands for in a checkout with `current` checked out. Only the name
+    /// counts, whichever remote the base was found on.
+    pub fn branch(&self, current: Option<&str>) -> BaseBranch {
+        BaseBranch {
+            remote: None,
+            branch: self.branch.clone(),
+            is_current: current == Some(self.branch.as_str()),
+        }
+    }
+
+    /// Whether to count how far `current` is from this. The base branch itself is not counted.
+    pub fn is_apart_from(&self, current: &str) -> bool {
+        let name = branch_name(&self.branch);
+        !name.is_empty() && name != current
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Lines of a name, what it stands for, and what it follows. A branch stands for the
+    /// one it follows if both have the same name.
+    fn refs(lines: &[(&str, &str, &str)], remotes: &str) -> Refs {
+        let line = |(name, stands_for, follows): &(&str, &str, &str)| {
+            let there = match follows.rsplit('/').next() == name.rsplit('/').next() {
+                true => name,
+                false => "refs/heads/other",
+            };
+            format!("{name}\0{stands_for}\0{follows}\0{there}\0ahead 1")
+        };
+        let lines: Vec<String> = lines.iter().map(line).collect();
+        Refs::read(&lines.join("\n"), remotes)
+    }
+
+    fn base(refs: &Refs, current: Option<&str>) -> String {
+        refs.base(current)
+            .map_or("none".into(), |base| base.reference)
+    }
+
+    #[test]
+    fn origin_says_which_branch_is_the_main_one() {
+        let origin = [
+            ("refs/heads/a", "", ""),
+            ("refs/remotes/origin/HEAD", "refs/remotes/origin/next", ""),
+            ("refs/remotes/origin/main", "", ""),
+            ("refs/remotes/origin/next", "", ""),
+        ];
+        let found = refs(&origin, "origin").base(Some("a")).unwrap();
+        assert_eq!(found.reference, "refs/remotes/origin/next");
+        assert_eq!(found.branch, "next");
+        assert!(found.is_apart_from("a"));
+        assert!(!found.is_apart_from("next"));
+        assert!(found.branch(Some("next")).is_current);
+    }
+
+    #[test]
+    fn a_fork_is_compared_with_what_its_own_branch_follows() {
+        let fork = [
+            ("refs/heads/main", "", "refs/remotes/upstream/main"),
+            ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", ""),
+            ("refs/remotes/origin/main", "", ""),
+            ("refs/remotes/upstream/main", "", ""),
+        ];
+        let refs = refs(&fork, "origin\nupstream");
+        assert_eq!(base(&refs, None), "refs/remotes/upstream/main");
+    }
+
+    #[test]
+    fn without_origin_other_remotes_say_it() {
+        let two = [
+            ("refs/heads/work", "", "refs/remotes/b/work"),
+            ("refs/remotes/a/HEAD", "refs/remotes/a/main", ""),
+            ("refs/remotes/a/main", "", ""),
+            ("refs/remotes/b/HEAD", "refs/remotes/b/main", ""),
+            ("refs/remotes/b/main", "", ""),
+            ("refs/remotes/b/work", "", ""),
+        ];
+        let known = refs(&two, "a\nb");
+        assert_eq!(base(&known, Some("work")), "refs/remotes/b/main");
+        assert_eq!(base(&known, None), "refs/remotes/a/main");
+        let one = refs(&two[..3], "a");
+        assert_eq!(base(&one, None), "refs/remotes/a/main");
+    }
+
+    #[test]
+    fn a_usual_name_is_the_next_best_guess() {
+        let remote = [
+            ("refs/heads/a", "", ""),
+            ("refs/remotes/team/company/master", "", ""),
+        ];
+        let known = refs(&remote, "team\nteam/company");
+        let found = known.base(Some("a")).unwrap();
+        assert_eq!(found.reference, "refs/remotes/team/company/master");
+        assert_eq!(found.branch, "master");
+        let local = [("refs/heads/a", "", ""), ("refs/heads/trunk", "", "")];
+        assert_eq!(base(&refs(&local, ""), Some("a")), "refs/heads/trunk");
+        let of_pull_request = [("refs/remotes/paseo-pr-1/main", "", "")];
+        assert_eq!(base(&refs(&of_pull_request, "paseo-pr-1"), None), "none");
+    }
+
+    #[test]
+    fn otherwise_it_is_the_only_branch_or_the_current_one() {
+        let two = [("refs/heads/a", "", ""), ("refs/heads/b", "", "")];
+        assert_eq!(base(&refs(&two[..1], ""), None), "refs/heads/a");
+        assert_eq!(base(&refs(&two, ""), Some("b")), "refs/heads/b");
+        assert_eq!(base(&refs(&two, ""), None), "none");
+        assert_eq!(base(&refs(&[], ""), Some("b")), "none");
+    }
+
+    #[test]
+    fn knows_what_a_branch_follows() {
+        let known = refs(&[("refs/heads/a", "", "refs/remotes/o/b")], "o");
+        let tracking = known.tracking("a");
+        assert_eq!(tracking.reference, "refs/remotes/o/b");
+        assert_eq!(tracking.distance, "ahead 1");
+        assert_eq!(known.tracking("b"), Tracking::default());
+    }
+}

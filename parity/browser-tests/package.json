@@ -1,0 +1,14 @@
+{
+  "name": "paseo-browser-tests",
+  "private": true,
+  "type": "module",
+  "description": "Runs Paseo's browser tests against the original daemon and another one.",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "prepare-paseo": "node prepare.ts",
+    "test": "node run.ts",
+    "test:self": "node --test *.test.ts"
+  }
+}

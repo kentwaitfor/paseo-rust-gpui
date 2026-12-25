@@ -19,6 +19,7 @@ use crate::agents::AgentError;
 mod agents;
 mod daemon;
 mod files;
+mod git;
 mod providers;
 mod workspaces;
 
@@ -80,6 +81,7 @@ async fn reply(
     let request = ask!(request, workspaces);
     let request = ask!(request, providers);
     let request = ask!(request, files);
+    let request = ask!(request, git);
     daemon::answer(daemon, request, text, outbox).await
 }
 

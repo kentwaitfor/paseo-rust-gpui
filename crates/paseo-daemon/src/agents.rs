@@ -72,6 +72,8 @@ pub enum AgentError {
     Disabled(String),
     #[error("Working directory does not exist: {0}")]
     NoFolder(String),
+    #[error("Working directory is not a directory: {0}")]
+    NotAFolder(String),
     #[error("Provider '{0}' does not support importing sessions")]
     NoImport(String),
     #[error("Provider session is already imported: {0}")]
@@ -977,11 +979,10 @@ impl Agents {
 }
 
 async fn check_folder(path: &str) -> Result<(), AgentError> {
-    let folder = tokio::fs::metadata(path).await;
-    if folder.is_ok_and(|found| found.is_dir()) {
-        Ok(())
-    } else {
-        Err(AgentError::NoFolder(path.into()))
+    match tokio::fs::metadata(path).await {
+        Ok(found) if found.is_dir() => Ok(()),
+        Ok(_) => Err(AgentError::NotAFolder(path.into())),
+        Err(_) => Err(AgentError::NoFolder(path.into())),
     }
 }
 
