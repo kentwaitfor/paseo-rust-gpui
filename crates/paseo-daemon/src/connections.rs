@@ -5,6 +5,7 @@ mod agent_making;
 mod agent_requests;
 mod archives;
 mod change_requests;
+mod clearing;
 mod config_requests;
 mod creations;
 mod describe;
@@ -24,6 +25,7 @@ mod lists;
 mod naming;
 mod order;
 mod outbox;
+mod pairing;
 mod password_requests;
 mod project_requests;
 mod projectless;
@@ -45,12 +47,14 @@ mod subscription_id;
 pub mod terminal_reports;
 mod terminal_streams;
 mod terminal_tools;
+mod timeline_requests;
 mod tool_requests;
 mod voice;
 pub mod watching;
 pub mod web_app;
 mod wire;
 mod workspace_requests;
+mod worktree_archives;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -79,6 +83,7 @@ use self::provider_requests::{Form, Old, Rows, SubagentForm};
 use self::receiving::Receiving;
 use self::rights::Rights;
 use self::wire::{Incoming, Malformed, Wire};
+use crate::adapters::agent_hooks::AgentHooks;
 use crate::agent_keys::AgentKeys;
 use crate::agents::Agents;
 use crate::catalogs::Known;
@@ -103,6 +108,7 @@ pub type Lanes = lanes::Lanes<workspace_requests::Put>;
 
 pub use guard::Peer;
 pub use lists::Lists;
+pub use pairing::Pairing;
 pub use screens::Screens;
 pub use server_info::ServerIdentity;
 pub use sessions::Sessions;
@@ -144,6 +150,7 @@ pub struct Daemon {
     pub diffs: Arc<LiveDiffs>,
     pub lists: Lists,
     pub terminals: Terminals,
+    pub agent_hooks: AgentHooks,
     pub scripts: Scripts,
     pub updates: Arc<Updates>,
     pub screens: Screens,
@@ -153,6 +160,7 @@ pub struct Daemon {
     /// The address that clients reach.
     pub listen: String,
     pub stopping: Stopping,
+    pub pairing: Pairing,
     pub web_app: WebApp,
 }
 

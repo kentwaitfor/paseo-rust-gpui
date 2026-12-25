@@ -43,6 +43,12 @@ const GROWING = [
   "e.g. **a _b c_ d** e", "[**b** `c`](u)", "[a][b]", "\\*", "é**é**", "“**q**”",
 ];
 
+/** Characters of several parts, and code that ends. */
+const REVEALED = [
+  "```js\n", "```\n", "```", "``", "`", "~~~\n", "~~~~\n", "~", "    ```\n", "- ```\n", "  ```\n", "1. ~~~\n", "   ~~~\n", "> ```\n> a\n",
+  "code\n", "\n", "\n\n", "\r\n", "\r", "text ", "🇯🇵", "🇯", "👨‍👩‍👧", "👍🏽", "❤️", "\u200d", "e\u0301", "가", "कः", "क्ष", "ก็", "😀", " ",
+];
+
 /** What the addresses of pictures are made of. */
 const IN_PATHS = [
   "a.png", "b", "docs", "/", "/", "\\", "\\\\srv\\x", "\\\\SRV/X\\", "//srv/x/", "\\\\?\\UNC\\srv\\x\\", "\\\\?\\C:\\", "\\\\.\\", "C:\\",
@@ -50,7 +56,16 @@ const IN_PATHS = [
   "file:///", "FILE:///", "file:///C:/", "http://a.b/", "data:image/png;base64,xx", "blob:x", "/w/p", "/w/p/", "é", "日本", "%E3%81%82",
 ];
 
-export const STEPS = ["outline", "math", "blocks", "html", "find", "classify", "source", "show", "stream", "picture"];
+/** What stands in changes, and what looks like it. */
+const IN_CHANGES = [
+  "diff --git a/x b/x", "diff --git a/y b/y", "diff --cc x", "index 12..34", "--- a/x", "+++ b/x", "---", "+++", "--", "++", "-", "+", " ",
+  "", "@@ -1,2 +1,3 @@", "@@", "\\ No newline at end of file", "\\ no", "+added", "-gone", " same", "new file mode 100644", "\tx", "é", "+😀",
+];
+const IN_CODE = [
+  "let", "x", "total_1", "f(a, b)", "=", "+", ";", " ", " ", "  ", "\t", "{", "}", "return", "0", "é", "日本", "😀", "\r", "\"a b\"", "// why",
+];
+
+export const STEPS = ["outline", "math", "blocks", "html", "find", "classify", "source", "show", "stream", "picture", "reveal", "unified", "compared"];
 
 /**
  * What a step reads must be the same for both, so it is without broken characters. A byte order mark at the start
@@ -61,6 +76,10 @@ const clean = (text) => text.replace(/^\ufeff/, "").toWellFormed();
 export function randomOptions(step, random) {
   const pick = (list) => list[random(list.length)];
   if (step === "outline") return pick([{ html: true }, { html: true, tables: true }, { html: false }]);
+  if (step === "reveal") {
+    const wait = () => pick([4, 8, 16, 17, 17, 33, 60, 200, 400]);
+    return { lumps: Array.from({ length: 1 + random(8) }, () => [random(60), Array.from({ length: random(5) }, wait)]) };
+  }
   if (["math", "blocks", "html", "stream"].includes(step)) return {};
   return {
     workspace: pick([null, "/w/p", "/w/p/", "/", "C:\\w\\p", "c:/w", "", "~/x", "/w//p", "\\\\srv\\x"]),
@@ -97,6 +116,31 @@ export function randomText(step, random) {
       const characters = [...markdown()];
       for (let count = 1 + random(4); count > 0; count--) characters.splice(random(characters.length + 1), 0, pick(SHOWN));
       return clean(characters.join(""));
+    }
+    case "reveal":
+      return clean(Array.from({ length: 1 + random(30) }, () => pick(random(3) ? REVEALED : PIECES)).join(""));
+    case "unified":
+      return clean(Array.from({ length: random(16) }, () => pick(IN_CHANGES)).join(random(5) ? "\n" : "\r\n"));
+    // Two texts with a character between them that is in neither.
+    case "compared": {
+      const word = () => pick(IN_CODE);
+      const line = () => (random(4) ? some(IN_CODE, random(12)) : pick(["", "}", "  return x;"]));
+      const lines = Array.from({ length: random(random(3) ? 12 : 400) }, line);
+      const changed = [...lines];
+      const count = random(4) ? random(6) : random(400);
+      for (let at = 0; at < count; at++) {
+        const place = random(changed.length + 1);
+        const kind = random(4);
+        if (kind === 0) changed.splice(place, random(4));
+        else if (kind === 1) changed.splice(place, 0, random(2) ? line() : (pick(changed) ?? ""));
+        else if (place < changed.length) {
+          const words = changed[place].split(/\b/);
+          words.splice(random(words.length + 1), random(3), ...Array.from({ length: random(random(20) ? 3 : 300) }, word));
+          changed[place] = words.join("");
+        }
+      }
+      const end = () => pick(["\n", "\n", "\n", "\r\n"]);
+      return clean(`${lines.join(end())}\0${changed.join(end())}`);
     }
     case "stream": {
       let text = random(3) ? "" : markdown().slice(0, 120);

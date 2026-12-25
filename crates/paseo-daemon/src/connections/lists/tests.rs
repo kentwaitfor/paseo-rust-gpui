@@ -6,18 +6,20 @@ use paseo_protocol::SessionInboundMessage as Request;
 use serde_json::{Map, Value, json};
 
 use super::*;
+use crate::adapters::agent_hooks::AgentHooks;
 use crate::adapters::files::TestFolder;
+use crate::adapters::identity::PublicKey;
 use crate::adapters::mock::Mock;
 use crate::adapters::storage::Storage;
 use crate::agents::{Agents, When};
 use crate::catalogs::{Catalogs, Known, Providers};
-use crate::config::{Password, Proxies, Settings};
+use crate::config::{Password, Proxies, RelayPlace, Settings};
 use crate::connections::outbox::{Inbox, Outgoing};
 use crate::connections::provider_requests::{self, Form, Old};
 use crate::connections::sessions::Session;
 use crate::connections::workspace_requests::remove_project;
 use crate::connections::{
-    Creations, Screens, ServerIdentity, Sessions, WebApp, agent_requests, requests,
+    Creations, Pairing, Screens, ServerIdentity, Sessions, WebApp, agent_requests, requests,
 };
 use crate::icons::Icons;
 use crate::installations::Installations;
@@ -77,6 +79,7 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         diffs: Arc::default(),
         lists: Lists::default(),
         terminals,
+        agent_hooks: AgentHooks::new(&folder.0, |_| None),
         scripts: Scripts::new(Arc::clone(&updates)),
         updates,
         screens: Screens::default(),
@@ -85,6 +88,13 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         sessions: Sessions::new(Arc::default()),
         listen: String::new(),
         stopping: Stopping::new(),
+        pairing: Pairing {
+            public_key: PublicKey("key".into()),
+            relay: RelayPlace {
+                endpoint: "relay.example:443".into(),
+                use_tls: true,
+            },
+        },
         web_app: WebApp {
             folder: None,
             proxies: Proxies::All,

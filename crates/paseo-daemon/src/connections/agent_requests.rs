@@ -14,7 +14,7 @@ use paseo_core::agents::{
     title_from,
 };
 use paseo_core::search::{Closeness, Search};
-use paseo_core::timeline::{End, Finder, Item, Part, items_until, retell};
+use paseo_core::timeline::{End, Finder, Item, items_until, retell};
 use paseo_core::workspaces::{Project, Wishes, Workspace};
 use paseo_protocol::{
     AgentActiveTurnBehavior, AgentAttachment, AgentAttachmentText,
@@ -28,7 +28,7 @@ use paseo_protocol::{
     AgentProviderSwitchRequest, AgentProviderSwitchRequestActiveTurnBehavior,
     AgentProviderSwitchResponseMessage, AgentProviderSwitchResponseMessagePayload, AgentRewindMode,
     AgentRewindRequestMessage, AgentRewindResponseMessage, AgentRewindResponseMessagePayload,
-    AgentSnapshotPayload, AgentTimelineCursor, AgentTimelineListPromptsRequestMessage,
+    AgentSnapshotPayload, AgentTimelineListPromptsRequestMessage,
     AgentTimelineListPromptsResponseMessage, AgentTimelineListPromptsResponseMessagePayload,
     AgentTimelineListPromptsResponseMessagePayloadPromptsItem, AgentTimelineSearchRequestMessage,
     AgentTimelineSearchResponseMessage, AgentTimelineSearchResponseMessagePayload,
@@ -40,16 +40,11 @@ use paseo_protocol::{
     CreateAgentRequestMessage, CreationSnapshot, CreationSnapshotKind, CreationSnapshotPhase,
     FetchAgentHistoryRequestMessage, FetchAgentHistoryResponseMessage,
     FetchAgentHistoryResponseMessagePayload, FetchAgentRequestMessage, FetchAgentResponseMessage,
-    FetchAgentResponseMessagePayload, FetchAgentTimelineRequestMessage,
-    FetchAgentTimelineRequestMessageDirection as Asked, FetchAgentTimelineResponseMessage,
-    FetchAgentTimelineResponseMessagePayload,
-    FetchAgentTimelineResponseMessagePayloadDirection as Direction,
-    FetchAgentTimelineResponseMessagePayloadProjection,
-    FetchAgentTimelineResponseMessagePayloadWindow, FetchAgentsRequestMessage,
-    FetchAgentsRequestMessageFilter, FetchAgentsRequestMessageOrder,
-    FetchAgentsRequestMessageSortItemKey, FetchAgentsResponseMessagePayload,
-    FetchAgentsResponseMessagePayloadEntriesItem, FetchAgentsResponseMessagePayloadPageInfo,
-    SendAgentMessageRequest, SendAgentMessageRequestImagesItem, SendAgentMessageResponseMessage,
+    FetchAgentResponseMessagePayload, FetchAgentsRequestMessage, FetchAgentsRequestMessageFilter,
+    FetchAgentsRequestMessageOrder, FetchAgentsRequestMessageSortItemKey,
+    FetchAgentsResponseMessagePayload, FetchAgentsResponseMessagePayloadEntriesItem,
+    FetchAgentsResponseMessagePayloadPageInfo, SendAgentMessageRequest,
+    SendAgentMessageRequestImagesItem, SendAgentMessageResponseMessage,
     SendAgentMessageResponseMessagePayload, SessionOutboundMessage, WaitForFinishRequest,
     WaitForFinishResponseMessage, WaitForFinishResponseMessagePayload,
     WaitForFinishResponseMessagePayloadStatus, WorkspaceCreateRequest,
@@ -68,7 +63,7 @@ use super::outbox::{Outbox, placement};
 use super::provider_requests::Form;
 use super::server_info::status;
 use super::{Daemon, describe_agent as describe};
-use crate::agents::{AgentError, Reading, SwitchError, When, failure};
+use crate::agents::{AgentError, SwitchError, When, failure};
 use crate::providers::Extent;
 use crate::terminal_worker::Newer;
 use crate::workspaces::Entry;
@@ -1406,110 +1401,6 @@ pub async fn seen(
     };
     Some(SessionOutboundMessage::ClearAgentAttentionResponse(
         Box::new(ClearAgentAttentionResponseMessage {
-            r#type: Default::default(),
-            payload,
-        }),
-    ))
-}
-
-pub async fn timeline(
-    daemon: &Daemon,
-    request: FetchAgentTimelineRequestMessage,
-    rewinds: bool,
-) -> Result<SessionOutboundMessage, Missing> {
-    let seq = request
-        .cursor
-        .as_ref()
-        .map(|cursor| u64::try_from(cursor.seq).unwrap_or(0));
-    let asked = request.direction.unwrap_or(if seq.is_some() {
-        Asked::After
-    } else {
-        Asked::Tail
-    });
-    let (direction, part) = match asked {
-        Asked::Tail => (Direction::Tail, Part::Latest),
-        Asked::After => (Direction::After, Part::After(seq.unwrap_or(0))),
-        Asked::Before => (Direction::Before, Part::Before(seq.unwrap_or(u64::MAX))),
-    };
-    let epoch = request.cursor.as_ref().map(|cursor| cursor.epoch.as_str());
-    let limit = request
-        .limit
-        .map_or(PAGE, |limit| usize::try_from(limit).unwrap_or(0));
-    let mut payload = FetchAgentTimelineResponseMessagePayload {
-        request_id: request.request_id,
-        agent_id: request.agent_id.clone(),
-        agent: None,
-        direction,
-        projection: FetchAgentTimelineResponseMessagePayloadProjection::Projected,
-        epoch: String::new(),
-        reset: false,
-        stale_cursor: false,
-        gap: false,
-        window: FetchAgentTimelineResponseMessagePayloadWindow {
-            min_seq: 0,
-            max_seq: 0,
-            next_seq: 0,
-        },
-        start_cursor: None,
-        end_cursor: None,
-        has_older: false,
-        has_newer: false,
-        merge_window: request.merge_window.filter(|merge| *merge),
-        entries: vec![],
-        retirements: None,
-        active_segment_start_seq: None,
-        error: None,
-    };
-    match daemon
-        .agents
-        .read(
-            &request.agent_id,
-            part,
-            epoch,
-            limit,
-            request.whole_turns == Some(true),
-            rewinds,
-        )
-        .await
-    {
-        Err(error) => payload.error = Some(error.to_string()),
-        Ok(Reading { agent, page: found }) => {
-            // Conversations are far shorter than the largest number.
-            let number = |seq: u64| i64::try_from(seq).unwrap_or(i64::MAX);
-            let cursor = |seq: Option<u64>| {
-                seq.map(|seq| AgentTimelineCursor {
-                    epoch: found.epoch.clone(),
-                    seq: number(seq),
-                })
-            };
-            payload.agent = Some(describe_agent::agent(&agent));
-            payload.reset = found.stale || found.gap;
-            payload.stale_cursor = found.stale;
-            payload.gap = found.gap;
-            payload.window = FetchAgentTimelineResponseMessagePayloadWindow {
-                min_seq: i64::from(found.next_seq > 1),
-                max_seq: number(found.next_seq - 1),
-                next_seq: number(found.next_seq),
-            };
-            payload.start_cursor = cursor(found.start_seq);
-            payload.end_cursor = cursor(found.end_seq);
-            payload.has_older = found.has_older;
-            payload.has_newer = found.has_newer;
-            let retirements = found.retirements.iter().map(describe_agent::same_form);
-            payload.retirements = rewinds.then(|| retirements.filter_map(Result::ok).collect());
-            payload.active_segment_start_seq = Some(number(found.segment_start));
-            match found.entries.iter().map(describe_agent::entry).collect() {
-                Ok(entries) => payload.entries = entries,
-                Err(error) => {
-                    tracing::error!(%error, "a conversation does not fit the protocol");
-                    payload.error = Some("The conversation cannot be read".into());
-                }
-            }
-            payload.epoch = found.epoch;
-        }
-    }
-    Ok(SessionOutboundMessage::FetchAgentTimelineResponse(
-        Box::new(FetchAgentTimelineResponseMessage {
             r#type: Default::default(),
             payload,
         }),
