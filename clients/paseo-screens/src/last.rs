@@ -18,6 +18,11 @@ pub(crate) fn read(storage: &dyn Storage) -> Option<WorkspaceKey> {
     })
 }
 
+/// The host of the workspace that was open last.
+pub fn last_host(storage: &dyn Storage) -> Option<String> {
+    read(storage).map(|key| key.host.0)
+}
+
 pub(crate) fn write(storage: &dyn Storage, key: &WorkspaceKey) {
     let kept = json!({ "serverId": key.host.0, "workspaceId": key.id });
     storage.write(NAME, &kept.to_string());

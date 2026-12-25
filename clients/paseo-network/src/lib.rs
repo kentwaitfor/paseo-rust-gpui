@@ -7,6 +7,7 @@ mod archiving;
 mod checkouts;
 mod client;
 mod creation;
+mod files;
 mod network;
 mod prompts;
 mod shelf;
@@ -24,9 +25,10 @@ mod native;
 pub use archiving::Archiving;
 pub use checkouts::{Checkout, Progresses, Watched};
 pub use client::{
-    Client, Early, Event, Followed, FollowedChats, Intended, News, Reply, Status, Subscription,
-    Synced, Viewer,
+    Client, Early, Event, Followed, FollowedChats, FollowedConfig, Intended, News, Reply, Status,
+    Subscription, Synced, Viewer,
 };
+pub use files::{FileNews, OpenFile, WritesHeld};
 pub use prompts::{Delivered, Missed, Queue, Shows, Undelivered};
 pub use shelf::{Kept, Shelf, StoreError};
 pub use terminals::{NewTerminal, WorkspaceTerminals};
