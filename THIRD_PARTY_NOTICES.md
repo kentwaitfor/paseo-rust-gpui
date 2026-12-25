@@ -85,6 +85,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-text-match/tests/original-matches.jsonl` | How Paseo rated and marked random searches in random texts, in 150 random stories recorded from its source |
 | `clients/paseo-command-center/src` | Written in Rust after the part of Paseo's app that decides what its command center lists and what its keys do, with its texts |
 | `clients/paseo-command-center/tests/original-lists.jsonl` | What the command center of Paseo's app listed and marked in 25 random runs recorded from its source |
+| `clients/paseo-editors/src` | Written in Rust after the part of Paseo's desktop app that looks for editors and starts them, and its app's choice of one for a project, with their texts |
+| `clients/paseo-editors/tests/original-stories.jsonl` | Which editors Paseo found on 80 random made-up devices and how it would have started them, recorded from its source |
 | `clients/paseo-hosts/src` | Written in Rust after the rules of Paseo's app and its protocol package for addresses, links for pairing, the form for a direct connection and the list of kept hosts, with their texts |
 | `clients/paseo-hosts/tests/original-forms.jsonl` | What Paseo's form for a direct connection made of 400 random stories, recorded from its source |
 | `clients/paseo-diagnostics/src`, `clients/paseo-app/src/daemon/report.rs` | Written in Rust after the report of Paseo's app about itself, with its texts |
