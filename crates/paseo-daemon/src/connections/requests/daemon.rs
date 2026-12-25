@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use paseo_protocol::{DaemonFrame, SessionInboundMessage as Request, SessionOutboundMessage};
+use paseo_protocol::{
+    DaemonFrame, PushUnregisterResponse, PushUnregisterResponsePayload,
+    SessionInboundMessage as Request, SessionOutboundMessage,
+};
 use paseo_terminals::Id;
 use serde_json::json;
 
@@ -45,7 +48,32 @@ pub async fn answer(
             if let Some(terminal) = looks_at {
                 daemon.terminals.seen(&Id::new(&terminal));
             }
-            Reply::Nothing
+            let phone = outbox.phone();
+            noted_phone(
+                text,
+                phone.map_or(Ok(()), |phone| daemon.pushes.renew(&phone, None)),
+            )
+        }
+        Request::RegisterPushToken(request) => {
+            outbox.on_phone(Some(request.token.clone()));
+            let preferences = request.preferences.map(serde_json::to_value).transpose();
+            let renew = |chosen: Option<_>| daemon.pushes.renew(&request.token, chosen.as_ref());
+            noted_phone(text, preferences.map_err(Into::into).and_then(renew))
+        }
+        Request::PushUnregisterRequest(request) => {
+            if let Err(error) = daemon.pushes.forget(&request.token) {
+                return Ok(not_done(text, &error.to_string()).into());
+            }
+            let phone = outbox.phone();
+            if phone.is_some_and(|phone| phone.trim() == request.token.trim()) {
+                outbox.on_phone(None);
+            }
+            let request_id = request.request_id;
+            SessionOutboundMessage::PushUnregisterResponse(Box::new(PushUnregisterResponse {
+                r#type: Default::default(),
+                payload: PushUnregisterResponsePayload { request_id },
+            }))
+            .into()
         }
         Request::SetVoiceMode(request) => voice::switch(*request).into(),
         Request::Ping(request) => server_info::pong(*request).into(),
@@ -86,6 +114,14 @@ pub async fn answer(
         }
         other => return Err(other),
     })
+}
+
+/// Nothing to say if a phone was noted.
+fn noted_phone(text: &str, noted: anyhow::Result<()>) -> Reply {
+    match noted {
+        Ok(()) => Reply::Nothing,
+        Err(error) => not_done(text, &error.to_string()).into(),
+    }
 }
 
 /// Writes to the log itself, because the supervisor may be busy.

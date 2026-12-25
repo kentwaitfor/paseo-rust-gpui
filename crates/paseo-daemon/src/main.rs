@@ -20,6 +20,7 @@ mod older_agents;
 mod passwords;
 mod project_configs;
 mod providers;
+mod pushes;
 mod scripts;
 mod setups;
 mod supervisor;

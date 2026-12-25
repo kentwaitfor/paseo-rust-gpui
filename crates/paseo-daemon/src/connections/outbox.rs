@@ -133,6 +133,8 @@ struct Wanted {
     notifying: Vec<(String, Event)>,
     /// Where the user is, once the client has said it.
     presence: Option<Presence>,
+    /// The address for messages, if the client is on a phone.
+    phone: Option<String>,
     /// Creations, by kind and by the key that the client gave them.
     creations: Vec<(String, CreationSnapshotKind, String)>,
     setups: Vec<setups::WantedSetup>,

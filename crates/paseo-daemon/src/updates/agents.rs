@@ -7,7 +7,8 @@ use paseo_core::agents::letters::Sender;
 use paseo_core::agents::news::End;
 use paseo_core::agents::subagents::Subagent;
 use paseo_core::timeline::Item;
-use uuid::Uuid;
+
+use super::Told;
 
 /// An agent that was archived or deleted.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,9 +31,8 @@ pub struct Notice {
     pub reason: Reason,
     pub text: String,
     pub at: String,
-    /// The connection that notifies the user. The first one that handles the notice decides, and
-    /// the others go by that.
-    pub notifies: OnceLock<Option<Uuid>>,
+    /// Who tells the user. The first one that handles the notice decides, and the others go by that.
+    pub told: OnceLock<Told>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

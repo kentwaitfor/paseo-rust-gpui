@@ -2154,7 +2154,7 @@ impl State {
             reason,
             text: notices::body(reason, message.as_deref(), request),
             at: now(),
-            notifies: OnceLock::new(),
+            told: OnceLock::new(),
         })));
     }
 

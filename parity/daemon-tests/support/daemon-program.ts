@@ -108,6 +108,9 @@ export class TestDaemon {
           PASEO_SERVER_ID: `srv_${createHash("sha256").update(userHome).digest("hex").slice(0, 12)}`,
           // Git reaches no other machine, whatever the address of a remote is.
           GIT_ALLOW_PROTOCOL: "file",
+          // No message for a phone leaves this machine. The original does not know this variable, so a test that
+          // registers a phone needs a PushRecorder.
+          PASEO_PUSH_URL: "http://127.0.0.1:9/",
           ...(model && claudeEnv(model, path.join(userHome, ".claude"))),
           ...options.env,
         }),

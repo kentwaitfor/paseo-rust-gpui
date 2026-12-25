@@ -39,13 +39,23 @@ impl Subject<'_> {
     }
 }
 
-/// Picks the client that notifies the user, which is the one they used last. `None` if they look
-/// at the subject already, or if they are at none of the clients.
+/// Who notifies the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recipient {
+    /// They look at the subject already.
+    Nobody,
+    /// The client in this place.
+    Client(usize),
+    /// They are at none of the clients.
+    Away,
+}
+
+/// Picks the client that notifies the user, which is the one they used last.
 pub fn recipient<'a>(
     clients: impl IntoIterator<Item = Option<&'a Presence>>,
     subject: Subject,
     now: i64,
-) -> Option<usize> {
+) -> Recipient {
     let mut best: Option<(usize, i64)> = None;
     for (index, presence) in clients.into_iter().enumerate() {
         let Some(presence) = presence else { continue };
@@ -57,13 +67,13 @@ pub fn recipient<'a>(
             continue;
         }
         if subject.is_on_screen(presence) {
-            return None;
+            return Recipient::Nobody;
         }
         if best.is_none_or(|(_, before)| at > before) {
             best = Some((index, at));
         }
     }
-    best.map(|(index, _)| index)
+    best.map_or(Recipient::Away, |(index, _)| Recipient::Client(index))
 }
 
 pub fn title(reason: Reason) -> &'static str {
@@ -153,7 +163,7 @@ mod tests {
         })
     }
 
-    fn pick(clients: &[Option<Presence>]) -> Option<usize> {
+    fn pick(clients: &[Option<Presence>]) -> Recipient {
         recipient(clients.iter().map(Option::as_ref), Subject::Agent("a"), NOW)
     }
 
@@ -161,25 +171,40 @@ mod tests {
     fn the_client_that_was_used_last_notifies_the_user() {
         let older = at(5_000, true, Some("b"));
         let newer = at(1_000, false, None);
-        assert_eq!(pick(&[None, older.clone(), newer.clone()]), Some(2));
-        assert_eq!(pick(&[newer.clone(), newer.clone()]), Some(0));
+        assert_eq!(
+            pick(&[None, older.clone(), newer.clone()]),
+            Recipient::Client(2)
+        );
+        assert_eq!(pick(&[newer.clone(), newer.clone()]), Recipient::Client(0));
         // A clock that runs ahead counts as now.
-        assert_eq!(pick(&[at(0, true, None), at(-9_000, true, None)]), Some(0));
-        assert_eq!(pick(&[at(PRESENT_MS, true, None)]), Some(0));
-        assert_eq!(pick(&[at(PRESENT_MS + 1, true, None)]), None);
-        assert_eq!(pick(&[]), None);
+        assert_eq!(
+            pick(&[at(0, true, None), at(-9_000, true, None)]),
+            Recipient::Client(0)
+        );
+        assert_eq!(pick(&[at(PRESENT_MS, true, None)]), Recipient::Client(0));
+        assert_eq!(pick(&[at(PRESENT_MS + 1, true, None)]), Recipient::Away);
+        assert_eq!(pick(&[]), Recipient::Away);
     }
 
     #[test]
     fn nobody_is_told_while_the_user_looks_at_the_agent() {
         let other = at(0, true, None);
-        assert_eq!(pick(&[other.clone(), at(9_000, true, Some("a"))]), None);
+        assert_eq!(
+            pick(&[other.clone(), at(9_000, true, Some("a"))]),
+            Recipient::Nobody
+        );
         // Behind another window, or long ago, they do not see it.
-        assert_eq!(pick(&[other.clone(), at(9_000, false, Some("a"))]), Some(0));
+        assert_eq!(
+            pick(&[other.clone(), at(9_000, false, Some("a"))]),
+            Recipient::Client(0)
+        );
         let gone = at(PRESENT_MS + 1, true, Some("a"));
-        assert_eq!(pick(&[other.clone(), gone]), Some(0));
+        assert_eq!(pick(&[other.clone(), gone]), Recipient::Client(0));
         let terminal = |id| recipient([other.as_ref()], Subject::Terminal(id), NOW);
-        assert_eq!((terminal("t"), terminal("a")), (None, Some(0)));
+        assert_eq!(
+            (terminal("t"), terminal("a")),
+            (Recipient::Nobody, Recipient::Client(0))
+        );
     }
 
     #[test]
