@@ -52,7 +52,7 @@ pub(crate) enum ObjectKind {
     Checkbox {
         is_checked: bool,
     },
-    /// Which picture of the document it is.
+    /// Which figure of the document it is.
     Picture(usize),
 }
 

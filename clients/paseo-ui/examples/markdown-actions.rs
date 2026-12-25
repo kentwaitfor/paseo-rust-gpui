@@ -3,21 +3,22 @@
 //!
 //!   cargo run -p paseo-ui --features driver --example markdown-actions -- <folder> [light,dark] [sample]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use std::{env, fs};
 
 use gpui::prelude::*;
 use gpui::{Context, Entity, Window, div, point, px, size};
-use paseo_content::markdown::prepare::Options;
-use paseo_ui::content::{Choices, Density, Markdown, Place, Selection, selectable};
+use paseo_ui::content::{Density, Markdown, Place, Selection, selectable};
 use paseo_ui::driver::{Step, picture_after};
 use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
 
 const WIDTH: f32 = 804.;
 /// Around the text.
 const EDGE: f32 = 80.;
+
+mod samples;
 
 struct Page {
     selection: Entity<Selection>,
@@ -44,7 +45,7 @@ enum Action {
     PressButton(&'static str),
 }
 
-const ACTIONS: [(&str, &str, Action); 13] = [
+const ACTIONS: [(&str, &str, Action); 14] = [
     (
         "text",
         "select",
@@ -55,6 +56,7 @@ const ACTIONS: [(&str, &str, Action); 13] = [
     ("tables", "select", Action::SelectAll),
     ("quotes", "select", Action::SelectAll),
     ("code", "select", Action::SelectAll),
+    ("pictures-in-lists", "select", Action::SelectAll),
     ("links", "hover", Action::Hover("documentation")),
     ("links", "hover-long", Action::Hover("file,")),
     (
@@ -74,7 +76,7 @@ fn main() {
     let themes = arguments.next().unwrap_or_else(|| "light".to_owned());
     let only = arguments.next();
     fs::create_dir_all(&folder).expect("a folder to write to");
-    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/markdown");
+    let folder_of_samples = samples::folder();
     for theme in themes.split(',') {
         let preference = ThemeName::ALL
             .into_iter()
@@ -84,24 +86,9 @@ fn main() {
             if only.as_ref().is_some_and(|only| only != sample) {
                 continue;
             }
-            let source =
-                fs::read_to_string(samples.join(format!("{sample}.md"))).expect("a sample");
-            let markdown = || {
-                let choices = Choices {
-                    ui: "Liberation Sans".into(),
-                    mono: "Liberation Mono".into(),
-                    syntax: paseo_highlight::Theme::One,
-                };
-                Markdown::new(
-                    &source,
-                    Options {
-                        workspace: Some("/w"),
-                        ..Options::default()
-                    },
-                    choices,
-                    Density::default(),
-                )
-            };
+            let source = fs::read_to_string(folder_of_samples.join(format!("{sample}.md")))
+                .expect("a sample");
+            let markdown = || samples::markdown(&source, Density::default());
             // The steps need the places of the texts, which only a window can tell.
             let (mut steps, mut height) = (Vec::new(), 0.);
             let nowhere = folder.join("places.png");
@@ -111,7 +98,12 @@ fn main() {
                 size(px(WIDTH), px(100.)),
                 preference,
                 |window, cx| {
-                    let markdown = markdown();
+                    let markdown = cx.new(|cx| {
+                        let mut markdown = markdown();
+                        samples::show_pictures(&mut markdown, cx);
+                        markdown
+                    });
+                    let markdown = markdown.read(cx);
                     height = markdown.places(WIDTH, window, cx).0;
                     let place = |text| {
                         let place = markdown
@@ -152,7 +144,11 @@ fn main() {
                     (!link.url.contains("://")).then(|| link.url.clone())
                 }));
                 Page {
-                    markdown: cx.new(|cx| markdown.selected_in(&selection, Place::default(), cx)),
+                    markdown: cx.new(|cx| {
+                        let mut markdown = markdown.selected_in(&selection, Place::default(), cx);
+                        samples::show_pictures(&mut markdown, cx);
+                        markdown
+                    }),
                     selection,
                 }
             });

@@ -79,6 +79,7 @@ async function takeAll(theme: Theme): Promise<Map<string, Shot>> {
     let seeded: Seeded | undefined;
     for (const screen of chosen) {
       if (screen.needs === "seeded") seeded ??= await seed(world, client);
+      if (seeded) await screen.prepare?.(world, client, seeded);
       const page = await app.newPage(theme);
       try {
         shots.set(screen.name, await take(page, app.origin, screen, seeded, world));
