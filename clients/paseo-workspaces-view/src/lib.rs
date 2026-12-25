@@ -4,6 +4,7 @@
 //! [`ListEvent`] what the user wants. It does not know the connection to the daemons.
 
 mod ago;
+mod drop_preview;
 mod empty;
 mod group;
 mod header;
@@ -17,6 +18,7 @@ mod sizes;
 mod tabs;
 mod view;
 
+pub use drop_preview::drop_preview;
 pub use header::HeaderView;
 pub use panes::{PanesEvent, PanesView};
 pub use tabs::{NewTab, TabsEvent, TabsView};

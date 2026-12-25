@@ -71,6 +71,9 @@ pub fn pane_divider_highlight(group: &GroupId, at: usize) -> Name {
     )
 }
 
+/// Where a dragged tab would go if the user let it go now.
+pub const DROP_PREVIEW: Name = Name::new("split-drop-preview");
+
 /// The cross on a tab.
 pub fn close_tab(subject: &Subject) -> Name {
     match subject {
