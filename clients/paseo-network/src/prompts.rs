@@ -12,7 +12,8 @@ use paseo_protocol::{
     AgentPermissionResponseMessageType, AgentProviderSwitchRequest,
     AgentProviderSwitchResponseMessagePayloadDeliveryStatus, AgentQueueMissReason,
     AgentQueuePromoteRequestMessage, AgentQueuePromoteRequestMessageType,
-    AgentQueueWithdrawRequestMessage, AgentQueueWithdrawRequestMessageType, AgentSnapshotPayload,
+    AgentQueueWithdrawRequestMessage, AgentQueueWithdrawRequestMessageType, AgentRewindMode,
+    AgentRewindRequestMessage, AgentRewindRequestMessageType, AgentSnapshotPayload,
     CancelAgentRequestMessage, CancelAgentRequestMessageType, QueuedAgentMessagePayload,
     QueuedAgentMessagePayloadState, SendAgentMessageRequest,
     SendAgentMessageResponseMessagePayloadDeliveryStatus, UploadedFileAttachment,
@@ -184,6 +185,31 @@ impl Client {
             Some(error) => Err(refused::<CancelAgentRequestMessage>(error)),
             None => Ok(()),
         }
+    }
+
+    /// Lets an agent go back to before a message that the provider knows. What the chat loses comes
+    /// as news of the chat.
+    pub async fn rewind(
+        &self,
+        agent: &str,
+        message: &str,
+        mode: AgentRewindMode,
+    ) -> Result<(), Failure> {
+        let answer = self
+            .ask(AgentRewindRequestMessage {
+                r#type: AgentRewindRequestMessageType::default(),
+                agent_id: agent.into(),
+                message_id: message.into(),
+                mode,
+                request_id: new_id(),
+            })
+            .await?;
+        if answer.payload.ok {
+            return Ok(());
+        }
+        let why = answer.payload.error.clone();
+        let why = why.unwrap_or_else(|| "Agent rewind failed".into());
+        Err(refused::<AgentRewindRequestMessage>(why))
     }
 
     /// Answers what an agent asked the user. The agent's next update no longer has the question.

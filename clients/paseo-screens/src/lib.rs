@@ -9,6 +9,7 @@ mod boxes;
 mod daemon;
 mod last;
 pub mod names;
+mod rewind;
 mod screens;
 mod waiting;
 

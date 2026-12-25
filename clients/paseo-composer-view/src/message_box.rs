@@ -250,6 +250,24 @@ impl MessageBox {
         self.replace(text, window, cx);
     }
 
+    /// As [`MessageBox::put_back`], but only if nothing is written and added. False if there was
+    /// something, or if there is nothing to put.
+    pub fn put_back_if_empty(
+        &mut self,
+        text: &str,
+        items: Vec<Item>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let has_any = |text: &str, has_items| !text.trim().is_empty() || has_items;
+        let is_empty = !has_any(self.text(cx), self.basket.has_items());
+        let is_free = is_empty && !self.is_busy() && has_any(text, !items.is_empty());
+        if is_free {
+            self.put_back(text, items, window, cx);
+        }
+        is_free
+    }
+
     /// Adds these to the message.
     pub fn add(&mut self, items: Vec<Item>, cx: &mut Context<Self>) {
         if !items.is_empty() {

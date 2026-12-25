@@ -11,6 +11,7 @@ use gpui::{Entity, Pixels, Point, Size, point, px, size};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use paseo_chat_view::names as chat;
+use paseo_client::chat::{Content, Image, Position, Prompt, Row, Time};
 use paseo_client::chats::{self, OpenChat, ShownChat, Status};
 use paseo_client::directory::{
     Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Tone, Turn, Workspaces,
@@ -22,7 +23,8 @@ use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::upload::File;
 use paseo_composer_view::names as composer;
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, UploadedFileAttachment,
+    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentRewindMode,
+    UploadedFileAttachment,
 };
 use paseo_screens::{
     Answer, Available, Daemon, Delivery, Screens, Setup, Switched, Told, Waited, Withdrawn, names,
@@ -183,6 +185,11 @@ impl Daemon for Asked {
         self.answer(())
     }
 
+    fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()> {
+        self.note(format!("rewind {agent} to {message} with {mode:?}"));
+        self.answer(())
+    }
+
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
         let how = if at_once { "cancel" } else { "edit" };
         self.note(format!("{how} {agent} {message}"));
@@ -291,6 +298,10 @@ impl App {
     fn load(&mut self, agent: &str, status: Status, is_synced: bool) {
         let mut open = OpenChat::default();
         open.is_synced = is_synced;
+        self.follow_open(agent, status, open);
+    }
+
+    fn follow_open(&mut self, agent: &str, status: Status, open: OpenChat) {
         let chat = ShownChat {
             status,
             open: Some(Arc::new(open)),
@@ -906,4 +917,94 @@ fn a_large_picture_goes_with_its_chat() {
     assert!(app.is_there(&shell::LIGHTBOX), "the chat is still there");
     app.tell(vec![agent("b", "one", &json!({}))]);
     assert!(!app.is_there(&shell::LIGHTBOX));
+}
+
+const REWIND: &str = "row";
+
+/// A chat with a message that came with a picture and a file, and an agent that can go back.
+fn open_rewindable() -> App {
+    let mut app = App::open(WIDE);
+    let mut own = agent("a", "one", &json!({}));
+    own.said.capabilities.supports_rewind_conversation = Some(true);
+    own.said.capabilities.supports_rewind_files = Some(true);
+    app.tell(vec![own]);
+    app.driver.click(&row("one"));
+    let picture = json!({
+        "id": "p", "fileName": "shot.svg", "mimeType": "image/svg+xml", "size": 1,
+        "path": "/there/shot.svg",
+    });
+    let prompt = Prompt {
+        text: "Before".into(),
+        message_id: Some("m".into()),
+        images: vec![Image::Uploaded(from(picture))],
+        attachments: vec![AgentAttachment::UploadedFile(Box::new(kept("a.csv")))],
+        ..Prompt::default()
+    };
+    let said = Row {
+        id: REWIND.into(),
+        position: Some(Position {
+            epoch: "epoch".into(),
+            start: 1,
+            seq: 1,
+        }),
+        turn: None,
+        time: Time(0),
+        metrics: vec![],
+        content: Content::Prompt(prompt),
+    };
+    let mut open = OpenChat::default();
+    open.is_synced = true;
+    open.chat.rows.settled = [Arc::new(said)].into_iter().collect();
+    app.follow_open("a", Status::Ready, open);
+    app.driver.wait(Duration::from_millis(16));
+    app.asked.take();
+    app
+}
+
+fn rewind(app: &mut App, with: &Name) {
+    app.driver.click(&chat::rewind(REWIND));
+    app.driver.click(with);
+    app.driver.wait(Duration::from_millis(16));
+}
+
+#[test]
+fn a_message_that_the_agent_goes_back_to_comes_into_the_box() {
+    let mut app = open_rewindable();
+    rewind(&mut app, &chat::REWIND_CONVERSATION);
+    let asked = app.asked.take();
+    assert_eq!(
+        asked,
+        ["read /there/shot.svg", "rewind a to m with Conversation"],
+    );
+    assert!(!app.is_there(&chat::REWIND_MENU));
+    assert_eq!(app.written(), "Before");
+    assert!(app.driver.has_focus(&composer::TEXT));
+    app.driver.press("enter");
+    assert_eq!(app.asked.take(), ["send a: Before + shot.svg + a.csv"]);
+}
+
+#[test]
+fn what_is_written_stays_when_the_agent_goes_back() {
+    let mut app = open_rewindable();
+    app.driver.type_text("Mine");
+    rewind(&mut app, &chat::REWIND_CONVERSATION);
+    assert_eq!(app.written(), "Mine");
+}
+
+#[test]
+fn the_message_stays_in_the_chat_when_only_files_go_back() {
+    let mut app = open_rewindable();
+    rewind(&mut app, &chat::REWIND_FILES);
+    assert_eq!(app.asked.take(), ["rewind a to m with Files"]);
+    assert_eq!(app.written(), "");
+}
+
+#[test]
+fn it_says_why_the_agent_could_not_go_back() {
+    let mut app = open_rewindable();
+    app.asked.is_broken.set(true);
+    rewind(&mut app, &chat::REWIND_CONVERSATION);
+    assert_eq!(app.said(), "It took too long");
+    assert_eq!(app.written(), "");
+    assert!(!app.is_there(&chat::REWIND_MENU));
 }

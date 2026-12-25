@@ -31,6 +31,7 @@ pub struct Item<A> {
     pub(super) does: Does<A>,
     pub(super) description: Option<SharedString>,
     pub(super) icon: Option<(Icon, Pixels)>,
+    pub(super) has_bright_icon: bool,
     pub(super) mark: Mark,
     pub(super) shortcut: Option<Shortcut>,
     pub(super) status: Status,
@@ -105,6 +106,7 @@ impl<A> Item<A> {
             does,
             description: None,
             icon: None,
+            has_bright_icon: false,
             mark: Mark::None,
             shortcut: None,
             status: Status::Idle,
@@ -129,6 +131,13 @@ impl<A> Item<A> {
     #[must_use]
     pub const fn icon_of(mut self, icon: Icon, size: Pixels) -> Self {
         self.icon = Some((icon, size));
+        self
+    }
+
+    /// The icon has the color of the text, and not a paler one.
+    #[must_use]
+    pub const fn bright_icon(mut self) -> Self {
+        self.has_bright_icon = true;
         self
     }
 
