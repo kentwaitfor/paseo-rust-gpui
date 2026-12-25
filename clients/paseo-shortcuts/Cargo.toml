@@ -1,0 +1,10 @@
+[package]
+name = "paseo-shortcuts"
+description = "The keyboard shortcuts of the app, and which one a key runs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"

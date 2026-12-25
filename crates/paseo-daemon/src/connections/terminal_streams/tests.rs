@@ -174,6 +174,7 @@ impl Client {
                 self.got.push_back(Got::Message(frame["message"].take()));
             }
             Outgoing::Frame(mut frame) => self.frame(frame.take()),
+            Outgoing::Page(_) => panic!("no conversation was asked for"),
             Outgoing::Update(update) => {
                 let frames = self.outbox.messages(&update, &self.daemon).await;
                 self.got.extend(frames.into_iter().map(message));
