@@ -22,8 +22,8 @@ use crate::agents::Agents;
 use crate::catalogs::{self, Catalogs, Known};
 use crate::config::{Config, Settings, catalog_limit};
 use crate::connections::{
-    self, Creations, Daemon, Lists, Peer, Screens, ServerIdentity, Sessions, WebApp, agent_door,
-    settings, terminal_reports,
+    self, Creations, Daemon, Downloads, Lists, Peer, Screens, ServerIdentity, Sessions, WebApp,
+    agent_door, settings, terminal_reports,
 };
 use crate::icons::Icons;
 use crate::installations::Installations;
@@ -125,6 +125,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         sessions: Sessions::new(Arc::clone(&updates)),
         updates,
         screens: Screens::default(),
+        downloads: Downloads::default(),
         identity,
         passwords,
         agent_keys,
