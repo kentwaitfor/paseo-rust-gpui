@@ -1,4 +1,4 @@
-//! Menus that open from a button or from a right click, with menus in them.
+//! Menus that open from a button, a right click or a finger that rests somewhere, with menus in them.
 //!
 //! ```ignore
 //! let menu = cx.new(|cx| Menu::new(names::OPTIONS, Opens::BelowAtEnd, cx).width(px(240.)));
@@ -7,11 +7,12 @@
 //! cx.subscribe(&menu, |own, _, event, cx| match event { MenuEvent::Chosen(action) => …, _ => … });
 //! // To draw it. The button stays highlighted while `menu.read(cx).is_open()`.
 //! button.relative().on_click(…menu.toggle(window, cx)…).child(menu.clone())
-//! // For a right click, it can be anywhere in the window.
-//! .on_mouse_down(MouseButton::Right, …menu.open_at(event.position, window, cx)…)
+//! // For a right click or a finger that rests there, it can be anywhere in the window.
+//! .on_menu(…menu.open_at(at, window, cx)…)
 //! ```
 
 mod entries;
+mod opening;
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -25,6 +26,8 @@ use gpui::{
 
 use self::entries::{Does, Mark, Path, Status};
 pub use self::entries::{Entry, Item};
+pub use self::opening::AsksForMenu;
+pub(crate) use self::opening::on_long_press;
 use crate::color::Color;
 use crate::floating::{Align, Side, Spot, beside_at, over};
 use crate::font::lines;
@@ -32,12 +35,13 @@ use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::loader::spinner_of;
 use crate::names::{Name, Named};
-use crate::pointer::Pointer;
+use crate::pointer::{Pointer, sizing};
 pub use crate::popup::Opens;
 use crate::popup::{IS_NATIVE, Opening, backdrop, frame, is_compact};
 use crate::sheet::{Gone, Leave, Panel, Stops, panel};
 use crate::shortcut::Keyboard;
 use crate::theme::{ActiveTheme, icon, radius};
+use crate::tight::tight;
 
 pub const BACK: Name = Name::new("menu-sheet-back");
 
@@ -146,6 +150,11 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     pub fn sheet_on_phones(mut self, title: Option<SharedString>) -> Self {
         self.title = Some(title);
         self
+    }
+
+    /// For a menu that is about another row each time it opens.
+    pub fn rename(&mut self, name: Name) {
+        self.name = name;
     }
 
     /// What is in it. It can be called while it is open.
@@ -438,7 +447,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             Status::Idle => item.icon.map(|(drawing, size)| {
                 let drawing = drawing.draw(size, sizing);
                 drawing
-                    .text_color(colors.foreground_muted)
+                    .text_color(item.icon_color.unwrap_or(colors.foreground_muted))
                     .into_any_element()
             }),
         };
@@ -457,11 +466,11 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             .min_w_0()
             .child(
                 div()
-                    .truncate()
+                    .flex()
                     .text_size(theme.font_sizes.base)
                     .line_height(LINE)
                     .text_color(color)
-                    .child(label.clone()),
+                    .child(tight(label.clone()).shortens()),
             )
             .children(description.map(|description| {
                 div()
@@ -795,14 +804,6 @@ impl Step {
             (Self::On, Some(place)) => (place + 1) % count,
             (Self::Back, Some(place)) => (place + count - 1) % count,
         })
-    }
-}
-
-fn sizing(window: &Window, cx: &App) -> Sizing {
-    if is_compact(window) || Pointer::of(cx).is_finger() {
-        Sizing::Touch
-    } else {
-        Sizing::Pointer
     }
 }
 

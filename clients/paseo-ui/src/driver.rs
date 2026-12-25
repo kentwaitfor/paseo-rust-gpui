@@ -78,6 +78,17 @@ impl Driver {
         self.window.simulate_click(place, Modifiers::default());
     }
 
+    /// Clicks with the right button in the middle of an element.
+    pub fn right_click(&mut self, name: &Name) {
+        let place = self
+            .find(name)
+            .unwrap_or_else(|| panic!("there is no {name:?} to click on"))
+            .center();
+        let (button, none) = (MouseButton::Right, Modifiers::default());
+        self.window.simulate_mouse_down(place, button, none);
+        self.window.simulate_mouse_up(place, button, none);
+    }
+
     /// Moves the mouse to the middle of an element.
     pub fn hover(&mut self, name: &Name) {
         let Some(place) = self.find(name) else {
@@ -134,6 +145,18 @@ impl Driver {
             self.finger(TouchPhase::Moved, position);
         }
         self.finger_at = position;
+    }
+
+    /// Rests a finger on something for longer than a press takes, and lifts it.
+    pub fn rest(&mut self, name: &Name) {
+        let place = self.find(name).expect("nothing has this name").center();
+        self.rest_at(place);
+    }
+
+    pub fn rest_at(&mut self, place: Point<Pixels>) {
+        self.touch(place, &[], Duration::ZERO);
+        self.wait(Duration::from_millis(501));
+        self.lift(false);
     }
 
     /// Lifts the finger, or lets the system take it away.
@@ -217,6 +240,17 @@ impl Driver {
         focused.is_some_and(|node| tree["nodes"][node]["element_id"] == id)
     }
 
+    /// Whether the system asks something.
+    pub fn is_asked(&self) -> bool {
+        self.window.has_pending_prompt()
+    }
+
+    /// Presses the button with this label in what the system asks.
+    pub fn answer(&mut self, label: &str) {
+        self.window.simulate_prompt_answer(label);
+        self.window.run_until_parked();
+    }
+
     /// For what the other methods can't do.
     pub fn update<R>(&mut self, change: impl FnOnce(&mut Window, &mut App) -> R) -> R {
         let result = self.window.update(change);
@@ -240,8 +274,12 @@ pub enum Step {
     Drag(Point<Pixels>, Point<Pixels>),
     /// The left button is pressed quickly so many times.
     Click(Point<Pixels>, usize),
+    /// The right button is pressed once.
+    RightClick(Point<Pixels>),
     /// Goes on by so much to the right and down.
     Scroll(Point<Pixels>, Point<Pixels>),
+    /// Written into what has the focus.
+    Write(&'static str),
     Wait(Duration),
 }
 
@@ -256,7 +294,7 @@ impl Step {
             })
         };
         match self {
-            Self::Wait(_) => Vec::new(),
+            Self::Wait(_) | Self::Write(_) => Vec::new(),
             Self::MoveTo(position) => vec![moved(position, None)],
             Self::Click(position, count) => {
                 let clicks = (1..=count).flat_map(|click_count| {
@@ -276,6 +314,21 @@ impl Step {
                 });
                 [moved(position, None)].into_iter().chain(clicks).collect()
             }
+            Self::RightClick(position) => vec![
+                moved(position, None),
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Right,
+                    position,
+                    click_count: 1,
+                    ..MouseDownEvent::default()
+                }),
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Right,
+                    position,
+                    click_count: 1,
+                    ..MouseUpEvent::default()
+                }),
+            ],
             Self::Scroll(position, by) => vec![
                 moved(position, None),
                 PlatformInput::Scroll(ScrollEvent {
@@ -346,8 +399,24 @@ pub fn picture_after<V: Render + 'static>(
             .expect("the window is still there");
             app.run_until_parked();
         }
-        if let Step::Wait(time) = step {
-            app.advance_clock(*time);
+        match step {
+            Step::Wait(time) => app.advance_clock(*time),
+            Step::Write(text) => {
+                for letter in text.chars() {
+                    let key = Keystroke {
+                        key: letter.to_string(),
+                        key_char: Some(letter.to_string()),
+                        ..Keystroke::default()
+                    };
+                    let write = |_, window: &mut Window, cx: &mut App| {
+                        window.dispatch_keystroke(key, cx);
+                    };
+                    app.update_window(window.into(), write)
+                        .expect("the window is still there");
+                    app.run_until_parked();
+                }
+            }
+            _ => {}
         }
         app.update_window(window.into(), |_, window, _| window.refresh())
             .expect("the window is still there");

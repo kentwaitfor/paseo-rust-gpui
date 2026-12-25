@@ -6,11 +6,11 @@
 mod anchor;
 mod clusters;
 mod counts;
-mod document;
-mod fragments;
+pub(crate) mod document;
+pub(crate) mod fragments;
 mod lines;
 mod selection;
-mod shaping;
+pub(crate) mod shaping;
 
 pub use anchor::{Anchor, Held};
 pub use clusters::word_at;
@@ -30,6 +30,8 @@ use crate::changes::Kind;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
     pub path: String,
+    /// Where it was before, if it was moved.
+    pub old_path: Option<String>,
     pub change: Change,
     pub additions: u64,
     pub deletions: u64,

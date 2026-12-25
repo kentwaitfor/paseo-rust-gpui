@@ -4,7 +4,6 @@ use std::ops::Range;
 
 use super::clusters::word_at;
 use super::document::{Arrangement, Cell, Document, HEADER, PADDING};
-use super::fragments::Fragment;
 use crate::changes::Kind;
 
 /// A place between two letters. They are in the order in which they are copied.
@@ -100,7 +99,7 @@ impl Document {
         let line = ((y - rows[row].top) / self.setting.line_height).floor() as usize;
         let fragments = cell.fragments();
         let fragment = fragments.get(line).or(fragments.last());
-        let (at_letter, letter) = fragment.map_or((0, 0), |fragment| closest(fragment, x.max(0.)));
+        let (at_letter, letter) = fragment.map_or((0, 0), |fragment| fragment.closest(x.max(0.)));
         Some(Hit::Text {
             position: Position {
                 section: at,
@@ -247,25 +246,4 @@ impl Document {
             })
         })
     }
-}
-
-/// The place between letters that is closest to `x`, and where the letter starts that is there.
-fn closest(fragment: &Fragment, x: f64) -> (usize, usize) {
-    let mut end = 0.;
-    let letters = fragment.letters.iter().map(|letter| {
-        end += letter.width;
-        (letter, end - letter.width)
-    });
-    let letters: Vec<_> = letters.collect();
-    let closest = letters
-        .iter()
-        .find(|(letter, start)| x <= start + letter.width / 2.);
-    let on = letters
-        .iter()
-        .find(|(letter, start)| x < start + letter.width)
-        .or(letters.last());
-    (
-        closest.map_or(fragment.range.end, |(letter, _)| letter.start),
-        on.map_or(fragment.range.start, |(letter, _)| letter.start),
-    )
 }

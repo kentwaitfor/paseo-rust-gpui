@@ -1,10 +1,11 @@
 //! Buttons that are only an icon.
 
 use gpui::prelude::*;
-use gpui::{Div, MouseButton, Pixels, Role, Stateful, div, px};
+use gpui::{Div, FontWeight, MouseButton, Pixels, Role, SharedString, Stateful, Window, div, px};
 
 use crate::color::Color;
 use crate::control::{Control, Ring};
+use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
@@ -23,8 +24,12 @@ pub enum Place {
     Capsule,
     /// At the top of a sheet. Its icon keeps its color.
     Sheet,
-    /// In the corner of a block of text.
+    /// In the corner of a block of text, or in the bar over a panel.
     Block,
+    /// As [`Self::Block`], where an icon has less room than others on phones.
+    Narrow,
+    /// Over a picture.
+    Picture,
 }
 
 impl Place {
@@ -34,8 +39,9 @@ impl Place {
             (Self::Header | Self::Sheet, Sizing::Pointer) => (px(26.), icon::MD),
             (Self::Footer, Sizing::Pointer) => (px(28.), icon::MD),
             (Self::Section, Sizing::Pointer) => (px(28.), icon::SM),
-            (Self::Block, Sizing::Pointer) => (px(20.), icon::SM),
+            (Self::Block | Self::Narrow | Self::Picture, Sizing::Pointer) => (px(20.), icon::SM),
             (Self::Capsule, _) => (px(40.), icon::TOUCH_LG),
+            (Self::Narrow, Sizing::Touch) => (px(44.), icon::MD),
             (_, Sizing::Touch) => (px(44.), icon::TOUCH_MD),
         }
     }
@@ -51,7 +57,7 @@ impl Place {
 
 /// A button and its icon, whose `color` turns into the foreground's under a mouse.
 pub fn icon_button(
-    (name, label): (Name, &'static str),
+    (name, label): (Name, impl Into<SharedString>),
     drawing: Icon,
     color: Color,
     place: Place,
@@ -65,7 +71,7 @@ pub fn icon_button(
         _ => glyph,
     };
     let drawing = drawing.draw(glyph, sizing).text_color(color).when(
-        !matches!(place, Place::Block | Place::Sheet),
+        !matches!(place, Place::Block | Place::Narrow | Place::Sheet),
         |drawing| {
             drawing.group_hover(name.as_str().to_owned(), |style| {
                 style.text_color(theme.colors.foreground)
@@ -73,7 +79,7 @@ pub fn icon_button(
         },
     );
     let ring = match place {
-        Place::Header | Place::Block => Ring::Inside(radius::MD),
+        Place::Header | Place::Block | Place::Narrow | Place::Picture => Ring::Inside(radius::MD),
         Place::Footer => Ring::Around(px(0.)),
         Place::Section => Ring::Missing,
         Place::Capsule | Place::Sheet => Ring::Inside(radius::FULL),
@@ -82,13 +88,75 @@ pub fn icon_button(
     Control::new(name, button, ring)
 }
 
+/// The height of what floats over something that scrolls.
+pub const FLOATING: Pixels = px(48.);
+
+/// A round button that floats in the corner of something.
+pub fn floating_button(
+    (name, label): (Name, impl Into<SharedString>),
+    drawing: Icon,
+    theme: &Theme,
+) -> Control {
+    let pressed = theme.colors.surface3;
+    let drawing = drawing.draw(icon::TOUCH_LG, Sizing::Touch);
+    let button = div()
+        .named(name.clone())
+        .role(Role::Button)
+        .aria_label(label.into())
+        .occlude()
+        .size(FLOATING)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius::FULL)
+        .border_1()
+        .border_color(theme.colors.border_accent)
+        .bg(theme.colors.surface2)
+        .active(move |button| button.bg(pressed))
+        .child(drawing.text_color(theme.colors.foreground));
+    Control::new(name, button, Ring::Around(radius::FULL))
+}
+
+/// A small text that can be pressed, without a frame.
+pub fn text_button(
+    (name, label): (Name, impl Into<SharedString>),
+    sizing: Sizing,
+    window: &Window,
+    theme: &Theme,
+) -> Control {
+    let label = label.into();
+    let size = theme.font_sizes.sm;
+    let bright = theme.colors.foreground;
+    let button = div()
+        .named(name.clone())
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .h(match sizing {
+            Sizing::Pointer => px(28.),
+            Sizing::Touch => px(32.),
+        })
+        .px(px(13.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .rounded(radius::FULL)
+        .text_size(size)
+        .line_height(line_height(size, window))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.colors.foreground_muted)
+        .hover(move |button| button.text_color(bright))
+        .active(|button| button.opacity(0.85))
+        .child(label);
+    Control::new(name, button, Ring::Around(radius::FULL))
+}
+
 /// A button in a header, for something that is not an icon of Lucide.
 pub fn header_button(named: (Name, &'static str), sizing: Sizing, theme: &Theme) -> Stateful<Div> {
     frame(named, Place::Header, Place::Header.size(sizing), theme)
 }
 
 fn frame(
-    (name, label): (Name, &'static str),
+    (name, label): (Name, impl Into<SharedString>),
     place: Place,
     size: Pixels,
     theme: &Theme,
@@ -108,10 +176,17 @@ fn frame(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .active(move |style| style.bg(highlight));
     match place {
-        Place::Header | Place::Section | Place::Block => button
+        Place::Header | Place::Section | Place::Block | Place::Narrow => button
             .rounded(radius::MD)
             .hover(move |style| style.bg(highlight)),
         Place::Footer => button.rounded(radius::FULL),
+        Place::Picture => {
+            let color = theme.colors.surface2;
+            button
+                .rounded(radius::MD)
+                .bg(color)
+                .active(move |style| style.bg(color))
+        }
         Place::Capsule | Place::Sheet => button
             .rounded(radius::FULL)
             .hover(move |style| style.bg(highlight)),

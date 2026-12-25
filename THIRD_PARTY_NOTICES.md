@@ -57,6 +57,12 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
 | `clients/paseo-workspaces-view/tests/original-places.json` | Where Paseo's app draws made-up workspaces in 12 looks of its list, measured in its web app |
+| `clients/paseo-changes/src` | Written in Rust after the parts of Paseo's app, client library and protocol package that follow changed files, with their texts |
+| `clients/paseo-changes-view/src` | Written in Rust after the panel of changes, the Git button and the list of commits in Paseo's app, with its texts, sizes and test IDs |
+| `clients/paseo-files/src`, `clients/paseo-files-view/src` | Written in Rust after the tree and the search of files and the view of one file in Paseo's app, with their texts, sizes and test IDs |
+| `clients/paseo-git-actions/src` | Written in Rust after the part of Paseo's app that decides which Git actions it offers, with its texts |
+| `clients/paseo-git-actions/tests/original-offers.jsonl` | Which Git actions Paseo's app offered in 250 random repositories, recorded from its source |
+| `clients/paseo-changes/tests/original-changes.jsonl` | What Paseo's client made of 30 random stories of changed files, recorded from its source |
 | `clients/paseo-content/src` | Written in Rust after the way Paseo's app prepares, reads and copies markdown, finds links in it and tells what changed in a file |
 | `clients/paseo-content/tests/original-markdown.json` | What Paseo's reader of markdown made of the samples there and of random texts, recorded for tests |
 | `clients/paseo-content/tests/original-preparation.jsonl` | How Paseo's app prepared the same samples and random texts, recorded for tests |
@@ -64,8 +70,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-hosts/src` | Written in Rust after the rules of Paseo's app and its protocol package for addresses, links for pairing, the form for a direct connection and the list of kept hosts, with their texts |
 | `clients/paseo-hosts/tests/original-forms.jsonl` | What Paseo's form for a direct connection made of 400 random stories, recorded from its source |
 | `clients/paseo-hosts/tests/original-registry.jsonl` | How Paseo's app kept 300 random lists of hosts, recorded from its source |
-| `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen, sidebar and the way it shows markdown |
-| `clients/paseo-ui/assets`, except its `fonts` and `icons` folders | Paseo's logo, copied from its app without changes to the shapes |
+| `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen, sidebar, pickers, menus, sheets and the way it shows markdown |
+| `clients/paseo-ui/assets`, except its `fonts`, `icons` and `file-icons` folders | Paseo's logo, copied from its app without changes to the shapes |
 | `clients/paseo-ui/tests/original-themes.json` | The colors and sizes that Paseo's app computes, recorded from its source |
 | `clients/paseo-ui/tests/original-layouts.jsonl` | How Paseo's app divides 300 windows, recorded from its source |
 | `clients/paseo-terminal/src` | Written in Rust after the terminals of Paseo's app and the part of its protocol package about their input, with their texts |
@@ -142,7 +148,8 @@ It is available under the MIT License:
 
 <https://lucide.dev>, version 1.50.0
 
-The files in `clients/paseo-ui/assets/icons`, except its `admonitions` folder, are icons of Lucide, copied without
+The files in `clients/paseo-ui/assets/icons`, except its `admonitions` and `forges`
+folders, are icons of Lucide, copied without
 changes. `pending-picture.svg` is one of them in a large empty square, as Paseo sets it. The license of Lucide, which
 also covers the icons that come from Feather:
 
@@ -189,6 +196,23 @@ also covers the icons that come from Feather:
 > LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
+
+## Material Icon Theme
+
+<https://github.com/material-extensions/vscode-material-icon-theme>, version 5.32.0
+
+`clients/paseo-ui/assets/file-icons` has 54 of its icons, without changes.
+
+```text
+The MIT License (MIT)
+Copyright (c) 2025 Material Extensions
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
 
 ## Inter
 
@@ -509,6 +533,13 @@ same text as above, Copyright (c) 2012 Ryan Day.
 The files in `clients/paseo-ui/assets/icons/admonitions` are icons of <https://github.com/primer/octicons>, copied
 without changes to the shapes. They are available under the MIT License, with the same text as above, Copyright (c)
 GitHub Inc.
+
+## Marks of hosts of repositories
+
+The files in `clients/paseo-ui/assets/icons/forges` are the marks of GitHub, GitLab, Gitea, Forgejo and Codeberg, copied
+from Paseo's app without changes to the shapes. The clients show them only next to what is done at that host. The marks
+belong to their owners: GitHub, GitLab, the Gitea project, the Forgejo project and Codeberg. None of them has a part in
+this project or endorses it. The license of this repository gives no right to the marks.
 
 ## Packages in the plugins for OpenCode
 

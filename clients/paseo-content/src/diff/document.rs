@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::anchor::{Anchor, Held};
 use super::fragments::{self, Fragment};
@@ -172,7 +172,7 @@ impl Cell {
     }
 }
 
-fn guessed_letters(text: &str) -> usize {
+pub(crate) fn guessed_letters(text: &str) -> usize {
     text.chars().map(guessed_width).sum()
 }
 
@@ -221,7 +221,7 @@ impl Row {
 /// A file on the page.
 #[derive(Debug, Clone)]
 pub struct Section {
-    pub file: Rc<File>,
+    pub file: Arc<File>,
     pub is_collapsed: bool,
     pub top: f64,
     /// Up to the line after the numbers.
@@ -233,7 +233,7 @@ pub struct Section {
 }
 
 impl Section {
-    fn new(file: Rc<File>, setting: &Setting, ruler: &impl Ruler) -> Self {
+    fn new(file: Arc<File>, setting: &Setting, ruler: &impl Ruler) -> Self {
         let hunks: &[Hunk] = match &file.body {
             Body::Hunks(hunks) => hunks,
             Body::Binary | Body::TooLarge => &[],
@@ -383,7 +383,7 @@ pub struct Document {
 impl Document {
     /// `collapsed` has the paths of files whose lines are hidden. What did not change since `before` is taken from it.
     pub fn new(
-        files: &[Rc<File>],
+        files: &[Arc<File>],
         collapsed: &HashSet<String>,
         setting: Setting,
         ruler: &impl Ruler,
@@ -398,9 +398,9 @@ impl Document {
         let mut top = 0.;
         let sections = files.iter().enumerate().map(|(at, file)| {
             let is_same = |section: &Option<Section>| {
-                section
-                    .as_ref()
-                    .is_some_and(|section| Rc::ptr_eq(&section.file, file) || section.file == *file)
+                section.as_ref().is_some_and(|section| {
+                    Arc::ptr_eq(&section.file, file) || section.file == *file
+                })
             };
             // Most files stay where they are.
             let same = if before.get(at).is_some_and(is_same) {
