@@ -270,12 +270,21 @@ impl Checkouts {
         };
         self.watch_piece(now, connection, &folder, piece);
         if part == Part::Activity {
-            if let Some(known) = self.known.get_mut(&folder) {
+            let before = self.known.get_mut(&folder).and_then(|known| {
                 known.activity_watchers += 1;
                 // Whoever comes to see it gets it anew if it is old or failed.
-                known.followed = None;
-            }
+                known.followed.take()
+            });
             self.follow_activity(now, connection, &folder);
+            // Like the original, those who watched before do not notice yet if the daemon turned
+            // the question down.
+            if let Some(before) = before
+                && let Some(known) = self.known.get_mut(&folder)
+                && let Some(followed) = &mut known.followed
+                && followed.number == before.number
+            {
+                followed.can_ask |= before.can_ask;
+            }
         }
         self.show(&folder);
     }

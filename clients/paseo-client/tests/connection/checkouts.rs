@@ -417,7 +417,7 @@ fn the_activity_of_the_last_pull_request_stays_until_the_next_one_came() {
     answer(&mut rig, "pull_request_timeline", items(2));
     assert_eq!(shown(&rig), Some(2));
 
-    rig.does_with_checkouts(|all, connection, now| all.renew(now, connection, "/repo"));
+    rig.does_with_checkouts(|all, connection, now| all.renew(now, connection, "/repo", || {}));
     answer(&mut rig, "checkout_pr_status", pull(2));
     assert_eq!(shown(&rig), Some(2));
     answer(&mut rig, "pull_request_timeline", items(1));
