@@ -100,6 +100,19 @@ pub(crate) fn lines(window: &Window) -> (Pixels, Pixels) {
     }
 }
 
+/// How far a browser's line of this size reaches above and below the line that letters stand on.
+/// It rounds both to whole pixels of the screen.
+pub(crate) fn reach(size: Pixels, window: &Window) -> (Pixels, Pixels) {
+    let texts = window.text_system();
+    let font = texts.resolve_font(&window.text_style().font());
+    let scale = window.scale_factor();
+    let round = |part: Pixels| px((f32::from(part) * scale).round() / scale);
+    (
+        round(texts.ascent(font, size)),
+        round(texts.descent(font, size).abs()),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,7 +1,8 @@
 //! A finger that pulls the sidebar over the main area, or pushes it away again.
 
-use std::collections::VecDeque;
 use std::time::Duration;
+
+use crate::speed::Movements;
 
 /// How far a finger goes before the sidebar follows it.
 const FOLLOW_AFTER: f32 = 15.;
@@ -12,11 +13,6 @@ const FLING: f32 = 500.;
 /// Where a finger must start in the app for phones on the web.
 pub(crate) const EDGE: f32 = 32.;
 
-/// How long the finger's speed looks back.
-const SPEED_WINDOW: Duration = Duration::from_millis(100);
-/// A finger that rests this long before it lifts has no speed.
-const RESTED: Duration = Duration::from_millis(40);
-
 /// Goes from the first movement of a finger to its last. It looks only at sideways movement.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Swipe {
@@ -25,8 +21,7 @@ pub(crate) struct Swipe {
     /// Since the finger came down, and then since the sidebar began to follow.
     moved: f32,
     follow: Option<Follow>,
-    /// How far the finger moved, and when.
-    recent: VecDeque<(Duration, f32)>,
+    recent: Movements,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -51,7 +46,7 @@ impl Swipe {
             first: None,
             moved: 0.,
             follow: None,
-            recent: VecDeque::new(),
+            recent: Movements::new(),
         }
     }
 
@@ -74,14 +69,7 @@ impl Swipe {
     /// The finger moved. `place` is where the sidebar is, and `width` how wide it is.
     pub(crate) fn step(&mut self, by: f32, now: Duration, place: f32, width: f32) -> Step {
         self.moved += by;
-        self.recent.push_back((now, by));
-        while self
-            .recent
-            .front()
-            .is_some_and(|(at, _)| now.saturating_sub(*at) > SPEED_WINDOW)
-        {
-            self.recent.pop_front();
-        }
+        self.recent.add(by, now);
         if self.follow.is_some() {
             return Step::Follow(self.place(place));
         }
@@ -107,26 +95,12 @@ impl Swipe {
         })
     }
 
-    /// In points per second, and to the right.
-    fn speed(&self, now: Duration) -> f32 {
-        let (Some((first, by)), Some((last, _))) = (self.recent.front(), self.recent.back()) else {
-            return 0.;
-        };
-        let time = last.saturating_sub(*first);
-        if time.is_zero() || now.saturating_sub(*last) > RESTED {
-            return 0.;
-        }
-        // The first movement was over when the time began.
-        let way: f32 = self.recent.iter().map(|(_, by)| by).sum::<f32>() - by;
-        way / time.as_secs_f32()
-    }
-
     /// The finger lifted. Whether the sidebar ends up over the main area.
     pub(crate) fn opens(&self, now: Duration) -> bool {
         let Some(Follow { width, .. }) = self.follow else {
             return !self.opening;
         };
-        let speed = self.speed(now);
+        let speed = self.recent.speed(now);
         if speed.abs() > FLING {
             return speed > 0.;
         }

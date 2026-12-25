@@ -23,6 +23,7 @@ use crate::workspaces::Directory;
 
 mod agents;
 mod archives;
+mod checkouts;
 mod conversations;
 mod creations;
 mod host;
@@ -355,6 +356,7 @@ impl Outbox {
                 }
                 messages
             }
+            Update::Checkout(folder) => self.checkout(folder, daemon),
             Update::Workspace(id) => self.workspace(id, daemon).await,
             Update::Project(id) => self.project(id, daemon).await,
             Update::ProjectRemoved {
@@ -423,8 +425,9 @@ impl Old {
             | Event::AgentPermissionResolved
             | Event::ProvidersSnapshotUpdate => !self.asks_for_events,
             Event::AgentProviderSubagentsUpdate => self.knows_subagents,
-            Event::ScriptStatusUpdate
-            | Event::ActivityLog
+            Event::ActivityLog
+            | Event::CheckoutStatusUpdate
+            | Event::ScriptStatusUpdate
             | Event::StatusDaemonConfigChanged
             | Event::StatusServerInfo => true,
             // The daemon has no other events yet that such clients get unasked.
