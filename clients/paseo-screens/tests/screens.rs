@@ -29,8 +29,8 @@ use paseo_client::upload::File;
 use paseo_composer_view::names as composer;
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentRewindMode,
-    ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SubscribeTerminalRequest, TerminalDefaultColors, TerminalInputMessage,
-    UploadedFileAttachment,
+    ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SubscribeTerminalRequest,
+    TerminalDefaultColors, TerminalInputMessage, UploadedFileAttachment,
 };
 use paseo_screens::{
     Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, Page, Prompts, Screens,
@@ -1673,7 +1673,7 @@ fn it_says_why_the_agent_could_not_go_back() {
 #[test]
 fn a_command_is_offered_as_soon_as_the_chat_is_open() {
     let mut app = App::open(WIDE);
-    app.asked.commands.replace(Ok(vec!["fast".into(), "fast".into()]));
+    *app.asked.commands.borrow_mut() = Ok(vec!["fast".into(), "fast".into()]);
     app.tell(vec![agent("a", "one", &json!({}))]);
     app.driver.click(&row("one"));
     app.load("a", Status::Ready, true);
@@ -1690,7 +1690,7 @@ fn a_command_is_offered_as_soon_as_the_chat_is_open() {
 #[test]
 fn commands_that_do_not_come_are_asked_for_again() {
     let mut app = App::open(WIDE);
-    app.asked.commands.replace(Err("It took too long".into()));
+    *app.asked.commands.borrow_mut() = Err("It took too long".into());
     app.tell(vec![agent("a", "one", &json!({}))]);
     app.driver.click(&row("one"));
     app.load("a", Status::Ready, true);
@@ -1700,7 +1700,7 @@ fn commands_that_do_not_come_are_asked_for_again() {
     app.driver.wait(Duration::from_secs(7));
     assert_eq!(app.asked.asked_commands.take().len(), 4);
     assert!(app.is_there(&composer::COMPLETION_ERROR));
-    app.asked.commands.replace(Ok(vec!["fast".into()]));
+    *app.asked.commands.borrow_mut() = Ok(vec!["fast".into()]);
     app.driver.click(&composer::COMPLETION_RETRY);
     assert!(app.is_there(&composer::completion("/fast")));
     assert!(app.driver.has_focus(&composer::TEXT));
@@ -1711,7 +1711,7 @@ fn a_file_of_the_workspace_can_be_named() {
     let mut app = App::open_chat(Turn::default());
     app.driver.type_text("See @be");
     app.driver.wait(Duration::from_millis(200));
-    assert_eq!(app.asked.take(), ["search / for be"]);
+    assert_eq!(app.asked.take(), ["search / for ", "search / for be"]);
     app.driver.press("up enter");
     assert_eq!(app.written(), "See \"docs\"");
 }

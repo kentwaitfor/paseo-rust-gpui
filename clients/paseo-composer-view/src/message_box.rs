@@ -800,7 +800,7 @@ impl MessageBox {
     }
 
     /// Whether the key is for the list.
-    fn press_completion(&self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn press_completion(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let clears = self.completion.read(cx).clears();
         match key {
             // While the agent works, Escape is there to stop it.

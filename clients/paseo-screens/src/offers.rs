@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::prelude::*;
 use gpui::{Context, Window};
 use paseo_client::Failure;
 use paseo_client::files::folders::Found;
@@ -28,7 +27,7 @@ const FIRST_PAUSE: Duration = Duration::from_secs(1);
 
 /// The commands of one agent. What came before stays while they are asked for again.
 #[derive(Default)]
-pub(crate) struct Catalog {
+pub(crate) struct Known {
     shown: Commands,
     since: Option<Instant>,
     /// Which question is the last one. Answers to others do not count.
@@ -61,7 +60,7 @@ fn matters(
     })
 }
 
-impl Catalog {
+impl Known {
     /// Whether to ask the daemon now. `has_come` if the user just came to the chat.
     fn follow(
         &mut self,
@@ -126,9 +125,9 @@ impl Screens {
     /// What the box of an agent can offer now.
     pub(crate) fn offers(&self, id: &str) -> Offers {
         let agent = self.agent(id).map(|agent| &agent.said);
-        let catalog = self.boxes.commands.get(id);
+        let known = self.boxes.commands.get(id);
         Offers {
-            commands: catalog.map_or_else(Commands::default, |own| own.shown.clone()),
+            commands: known.map_or_else(Commands::default, |own| own.shown.clone()),
             provider: agent
                 .map(|agent| provider_label(self.providers_of(id), &agent.provider).to_owned()),
             // Nothing can archive the agent from here yet.
@@ -153,24 +152,24 @@ impl Screens {
         let entry = providers.iter().find(|entry| entry.provider == *provider);
         let entry = entry.cloned();
         let now = cx.background_executor().now();
-        let catalog = self.boxes.commands.entry(id.to_owned()).or_default();
-        if catalog.follow(entry.as_ref(), self.told.is_connected, has_come, now) {
+        let known = self.boxes.commands.entry(id.to_owned()).or_default();
+        if known.follow(entry.as_ref(), self.told.is_connected, has_come, now) {
             self.ask_for_commands(id, window, cx);
         }
     }
 
     /// Asks for them as if it was the first time.
     pub(crate) fn retry_commands(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let catalog = self.boxes.commands.entry(id.to_owned()).or_default();
-        catalog.shown = Commands::Loading;
-        catalog.since = None;
+        let known = self.boxes.commands.entry(id.to_owned()).or_default();
+        known.shown = Commands::Loading;
+        known.since = None;
         self.ask_for_commands(id, window, cx);
         self.refresh_box(id, window, cx);
     }
 
     fn ask_for_commands(&mut self, id: &str, window: &Window, cx: &Context<Self>) {
-        let catalog = self.boxes.commands.entry(id.to_owned()).or_default();
-        let round = catalog.ask();
+        let known = self.boxes.commands.entry(id.to_owned()).or_default();
+        let round = known.ask();
         let id = id.to_owned();
         cx.spawn_in(window, async move |screens, cx| {
             let mut pause = FIRST_PAUSE;
@@ -193,9 +192,9 @@ impl Screens {
             // As above.
             let _ = screens.update_in(cx, |screens, window, cx| {
                 let now = cx.background_executor().now();
-                let catalog = screens.boxes.commands.get_mut(&id);
-                if let Some(catalog) = catalog.filter(|own| own.round == round) {
-                    catalog.told(result, now);
+                let known = screens.boxes.commands.get_mut(&id);
+                if let Some(known) = known.filter(|own| own.round == round) {
+                    known.told(result, now);
                     screens.refresh_box(&id, window, cx);
                 }
             });
@@ -245,7 +244,7 @@ mod tests {
 
     #[test]
     fn they_are_asked_for_again_when_they_may_be_others() {
-        let mut own = Catalog::default();
+        let mut own = Known::default();
         let start = Instant::now();
         let ready = provider("ready", "ask");
         assert!(!own.follow(Some(&ready), false, true, start));
@@ -263,7 +262,7 @@ mod tests {
 
     #[test]
     fn a_failure_only_shows_without_commands_and_goes_when_the_provider_is_ready() {
-        let mut own = Catalog::default();
+        let mut own = Known::default();
         let now = Instant::now();
         let loading = provider("loading", "ask");
         assert!(own.follow(Some(&loading), true, true, now));

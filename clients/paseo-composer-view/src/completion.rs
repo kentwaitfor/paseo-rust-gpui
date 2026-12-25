@@ -16,7 +16,7 @@ use paseo_completion::{
 };
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::floating::above;
-use paseo_ui::font::{code, line_height};
+use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::loader::{SpinnerSize, spinner};
@@ -24,7 +24,7 @@ use paseo_ui::names::Named;
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 
 use crate::names;
-use crate::sizes::is_compact;
+use crate::sizes::{Sizes, is_compact};
 
 const ROW: Pixels = px(36.);
 const STATUS: Pixels = px(44.);
@@ -399,17 +399,17 @@ impl Completion {
                 row.named(names::COMPLETION_ERROR)
                     .child(cell().child(glyph(Icon::CircleAlert, theme)))
                     .child(words)
-                    .children(can_retry.then(|| Self::draw_retry(cx)))
+                    .children(can_retry.then(|| Self::draw_retry(window, cx)))
                     .into_any_element()
             }
         }
     }
 
     /// Its text takes the size of what is around it.
-    fn draw_retry(cx: &Context<Self>) -> Control {
+    fn draw_retry(window: &Window, cx: &Context<Self>) -> Control {
         let theme = cx.theme();
         let front = theme.colors.foreground;
-        let sizing = Sizing::of(cx);
+        let sizing = Sizes::now(window, cx).sizing;
         let height = match sizing {
             Sizing::Pointer => px(28.),
             Sizing::Touch => px(32.),
@@ -483,7 +483,6 @@ fn draw_entry(entry: &Entry, window: &Window, cx: &App) -> Div {
             .flex_none()
             .max_w(relative(0.3))
             .truncate()
-            .font_family(code(cx))
             .child(entry.hint.clone())
     });
     let description = div()

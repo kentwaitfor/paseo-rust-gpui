@@ -31,7 +31,7 @@ use paseo_ui::toast::{self, Toast};
 
 use crate::attach::FAILED_TO_PASTE;
 use crate::daemon::{Answer, Delivery, Switched, Waited, Withdrawn};
-use crate::offers::Catalog;
+use crate::offers::Known;
 use crate::screens::Screens;
 
 /// The box is as wide as the chat above it.
@@ -47,7 +47,7 @@ pub(crate) struct Boxes {
     all: BTreeMap<String, Entity<MessageBox>>,
     drafts: Drafts,
     /// The commands that they offer, by the agents too.
-    pub(crate) commands: BTreeMap<String, Catalog>,
+    pub(crate) commands: BTreeMap<String, Known>,
     _save: Option<Task<()>>,
     /// The other providers that agents go on with. They stay for as long as the app runs.
     switching: BTreeMap<String, Switching>,
@@ -91,7 +91,7 @@ struct Titles<'a> {
 
 /// What is to do once the box heard what the daemon said.
 #[derive(Default)]
-struct After {
+pub(crate) struct After {
     /// The chat goes to its end, where a message has come.
     came: bool,
     /// The next message goes on with this provider.

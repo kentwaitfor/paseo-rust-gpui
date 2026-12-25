@@ -13,10 +13,10 @@ use paseo_attachments::Item;
 use paseo_attachments_view::{Album, names as attached};
 use paseo_client::directory::Choice;
 use paseo_client::prompts::When;
+use paseo_completion::{File, Own, Provided};
 use paseo_composer::controls::{Chosen, Controls, Level, Mode, ModeSign, Shape, ToggleOption};
 use paseo_composer::models::{Models, Offer, Provider, Row as Model};
 use paseo_composer::{Context as Held, Queue, Situation, Waiting};
-use paseo_completion::{File, Own, Provided};
 use paseo_composer_view::{BoxEvent, Commands, Feed, MessageBox, Offers, Wanted, names};
 use paseo_protocol::ActiveTurnBehavior;
 use paseo_ui::device::Device;
@@ -931,7 +931,9 @@ fn files_are_looked_for_after_a_moment() {
     let mut writer = Writer::at_desk(offering());
     writer.driver.type_text("See @rea");
     writer.driver.wait(Duration::from_millis(200));
-    assert_eq!(writer.heard(), [BoxEvent::SearchFiles("rea".into())]);
+    // As in Paseo, all files are looked for as soon as there is an `@`.
+    let searches = ["", "rea"].map(|text| BoxEvent::SearchFiles(text.into()));
+    assert_eq!(writer.heard(), searches);
     assert!(writer.is_there(&names::COMPLETION_LOADING));
     writer.found("other", &["wrong.md"]);
     assert!(!writer.is_there(&names::completion("wrong.md")));
