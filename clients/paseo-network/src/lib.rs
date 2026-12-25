@@ -10,6 +10,7 @@ mod creation;
 mod files;
 mod folders;
 mod network;
+mod projects;
 mod prompts;
 mod shelf;
 #[cfg(not(target_family = "wasm"))]

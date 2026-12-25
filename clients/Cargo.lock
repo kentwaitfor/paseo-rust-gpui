@@ -3946,6 +3946,7 @@ dependencies = [
  "paseo-screens",
  "paseo-terminal",
  "paseo-ui",
+ "paseo-workspaces",
  "tokio",
  "uuid",
  "web-sys",

@@ -7,8 +7,8 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Empty, Entity, EventEmitter, FocusHandle, KeyBinding,
-    Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription, Window, actions, canvas, div,
-    px, relative,
+    KeyDownEvent, Keystroke, Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription,
+    Window, actions, canvas, div, px, relative,
 };
 
 use super::{Gone, Leave, Panel, Stops, header, panel};
@@ -18,7 +18,7 @@ use crate::names::{Name, Named};
 use crate::overlay::Overlay;
 use crate::pointer::sizing;
 use crate::popup::{focus_beside, is_compact};
-use crate::shell::{FocusNext, FocusPrevious, ToggleSidebar};
+use crate::shell::{AddProject, FocusNext, FocusPrevious, ToggleSidebar};
 use crate::slide::{ease, ease_out};
 use crate::theme::{ActiveTheme, radius};
 
@@ -38,8 +38,9 @@ pub(crate) fn init(cx: &mut App) {
 pub trait Filling: EventEmitter<Done> + Sized + 'static {
     /// How much of a phone the sheet covers at first, and at most.
     const COVERS: [f32; 2] = [0.65, 0.9];
-    /// Whether there is something at the bottom, below a line.
-    const HAS_FOOTER: bool = true;
+    /// How high the dialog is if that does not depend on what is in it. Then the body fills it, and
+    /// scrolls by itself.
+    const HEIGHT: Option<Pixels> = None;
 
     fn title(&self) -> SharedString;
 
@@ -51,6 +52,11 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
         cx: &mut Context<Self>,
     ) -> impl IntoElement;
 
+    /// Whether there is something at the bottom, below a line.
+    fn has_footer(&self) -> bool {
+        true
+    }
+
     /// The row of buttons at the bottom.
     fn footer(&mut self, _: Sizing, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Empty
@@ -59,6 +65,16 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
     /// Whether the user may close it now.
     fn may_close(&self) -> bool {
         true
+    }
+
+    /// Escape was pressed. False if the sheet should close.
+    fn escape(&mut self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        false
+    }
+
+    /// Hears the keys that nothing in the sheet took. True if this one was for it.
+    fn hear_key(&mut self, _: &Keystroke, _: &mut Window, _: &mut Context<Self>) -> bool {
+        false
     }
 }
 
@@ -232,30 +248,45 @@ impl<F: Filling> Form<F> {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let sizing = sizing(window, cx);
-        let title = self.filling.read(cx).title();
+        let filling = self.filling.read(cx);
+        let (title, has_footer) = (filling.title(), filling.has_footer());
         let header = header(title, Self::press_close(cx), sizing, window, cx);
         let (body, footer) = self.filling.update(cx, |filling, cx| {
             let body = filling.body(sizing, window, cx).into_any_element();
-            let footer = filling.footer(sizing, window, cx).into_any_element();
+            let footer = has_footer.then(|| filling.footer(sizing, window, cx).into_any_element());
             (body, footer)
         });
         let theme = cx.theme();
+        let is_filled = F::HEIGHT.is_some();
+        let content = div()
+            .id("sheet-body")
+            .flex_grow(if shape == Shape::Sheet || is_filled {
+                1.
+            } else {
+                0.
+            })
+            .flex_shrink(1.)
+            .min_h_0();
+        let room = div().p_6().flex().flex_col().gap_4().child(body);
+        let content = if is_filled {
+            content
+                .flex_basis(px(0.))
+                .flex()
+                .flex_col()
+                .child(room.flex_1().min_h_0())
+        } else {
+            content
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(room)
+        };
         card.flex()
             .flex_col()
             .overflow_hidden()
             .bg(theme.colors.surface0)
             .child(header)
-            .child(
-                div()
-                    .id("sheet-body")
-                    .flex_grow(if shape == Shape::Sheet { 1. } else { 0. })
-                    .flex_shrink(1.)
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(div().p_6().flex().flex_col().gap_4().child(body)),
-            )
-            .children(F::HAS_FOOTER.then(|| {
+            .child(content)
+            .children(footer.map(|footer| {
                 div()
                     .flex_none()
                     .px_6()
@@ -286,6 +317,7 @@ impl<F: Filling> Form<F> {
             .w_full()
             .max_w(WIDTH)
             .max_h(relative(HEIGHT))
+            .when_some(F::HEIGHT, Styled::h)
             .flex_shrink(1.)
             .min_h_0()
             .occlude()
@@ -357,7 +389,18 @@ impl<F: Filling> Render for Form<F> {
             .size_full()
             .occlude()
             .on_action(cx.listener(|sheet, _: &CloseSheet, window, cx| {
-                sheet.close(window, cx);
+                let filling = sheet.filling.clone();
+                if !filling.update(cx, |filling, cx| filling.escape(window, cx)) {
+                    sheet.close(window, cx);
+                }
+            }))
+            .on_key_down(cx.listener(|sheet, event: &KeyDownEvent, window, cx| {
+                let filling = sheet.filling.clone();
+                if filling.update(cx, |filling, cx| {
+                    filling.hear_key(&event.keystroke, window, cx)
+                }) {
+                    cx.stop_propagation();
+                }
             }))
             .on_action(cx.listener(|sheet, _: &FocusNext, window, cx| {
                 focus_beside(&sheet.focus, false, window, cx);
@@ -367,6 +410,7 @@ impl<F: Filling> Render for Form<F> {
             }))
             // What is behind it stays as it is.
             .on_action(|_: &ToggleSidebar, _, _| {})
+            .on_action(|_: &AddProject, _, _| {})
             .children(self.is_new.then(|| Self::after_first_picture(cx)))
             .child(content)
     }

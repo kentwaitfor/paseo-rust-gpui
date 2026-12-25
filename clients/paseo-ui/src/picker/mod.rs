@@ -102,6 +102,8 @@ pub struct Picker<T> {
     stays_open: bool,
     /// Nothing can be picked meanwhile.
     is_busy: bool,
+    /// What it shows answers an earlier search.
+    is_waiting: bool,
     /// Below the list.
     footer: Option<AnyView>,
     _sheet: [Subscription; 2],
@@ -132,6 +134,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             has_header: false,
             stays_open: false,
             is_busy: false,
+            is_waiting: false,
             footer: None,
             name,
             title: title.into(),
@@ -191,6 +194,14 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
     pub fn set_busy(&mut self, is_busy: bool, cx: &mut Context<Self>) {
         self.is_busy = is_busy;
         cx.notify();
+    }
+
+    /// While what is searched for has not been found yet, Return picks nothing by itself.
+    pub fn set_waiting(&mut self, is_waiting: bool, cx: &mut Context<Self>) {
+        if self.is_waiting != is_waiting {
+            self.is_waiting = is_waiting;
+            self.find(cx);
+        }
     }
 
     pub fn set_nothing_found(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -303,10 +314,11 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             .as_ref()
             .map_or(Finds::InOrder, |search| search.finds);
         self.shown = finds.among(&self.choices, text);
-        let is_ranked = finds == Finds::BestFirst && !text.trim().is_empty();
+        let is_ranked = finds != Finds::InOrder && !text.trim().is_empty();
         let chosen = self.shown.iter().position(|index| self.is_chosen(*index));
         let first = (!self.shown.is_empty()).then_some(0);
-        self.go(chosen.filter(|_| !is_ranked).or(first));
+        let to = chosen.filter(|_| !is_ranked).or(first);
+        self.go(to.filter(|_| !self.is_waiting));
         cx.notify();
     }
 
@@ -375,13 +387,10 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         };
         // Paseo has two of them.
         let row = match self.search.as_ref()?.finds {
-            Finds::BestFirst => div().px_3().bg(theme.colors.surface1).child(search_field(
-                field,
-                glyph,
-                px(12.),
-                window,
-                cx,
-            )),
+            Finds::BestFirst | Finds::Elsewhere => div()
+                .px_3()
+                .bg(theme.colors.surface1)
+                .child(search_field(field, glyph, px(12.), window, cx)),
             Finds::InOrder => {
                 div()
                     .px_3()
@@ -493,6 +502,8 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             .children(choice.icon.map(|drawing| {
                 let (size, color) = if choice.has_quiet_icon {
                     (icon::SM, colors.foreground_muted)
+                } else if choice.has_muted_icon {
+                    (glyph, colors.foreground_muted)
                 } else {
                     (glyph, colors.foreground)
                 };

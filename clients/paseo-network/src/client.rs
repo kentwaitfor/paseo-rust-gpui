@@ -26,6 +26,7 @@ use paseo_client::{Ask, Connection, Failure, Question, Settings, State};
 use paseo_protocol::{
     AgentSnapshotPayload, FileUploadRequest, FileUploadResponsePayload, SessionInboundMessage,
     SessionOutboundMessage, SubscribeTerminalResponsePayload, UploadedFileAttachment,
+    WorkspaceProjectDescriptorPayload,
 };
 use tokio::sync::mpsc::{
     UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel,
@@ -394,6 +395,10 @@ impl Client {
 
     pub(crate) fn accept_agent(&self, said: AgentSnapshotPayload) {
         self.with_directory(move |directory| directory.accept_agent(said));
+    }
+
+    pub(crate) fn accept_project(&self, said: WorkspaceProjectDescriptorPayload) {
+        self.with_directory(move |directory| directory.accept_project(said));
     }
 
     /// Sends a file, which the daemon keeps for a prompt. Fails if it is too large.

@@ -27,6 +27,7 @@ use paseo_workspaces::{
 };
 use paseo_workspaces_view::{HeaderView, ListEvent, ListView, TabsEvent, TabsView};
 
+use crate::adding::Projects;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
@@ -39,7 +40,7 @@ type Clock = Rc<dyn Fn(&App) -> Zoned>;
 pub struct Screens {
     pub(crate) daemon: Rc<dyn Daemon>,
     clock: Clock,
-    shell: WeakEntity<Shell>,
+    pub(crate) shell: WeakEntity<Shell>,
     pub(crate) told: Told,
     pub(crate) loaded: chats::Shown,
     activities: Activities,
@@ -58,6 +59,7 @@ pub struct Screens {
     terminals: BTreeMap<String, Entity<TerminalPane>>,
     pub(crate) boxes: Boxes,
     attention: Attention,
+    pub(crate) projects: Projects,
     window: AnyWindowHandle,
     list: Entity<ListView>,
     header: Entity<HeaderView>,
@@ -65,7 +67,7 @@ pub struct Screens {
     /// What the daemon knows of this.
     viewed: Option<String>,
     kept_open: BTreeSet<String>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl Screens {
@@ -80,7 +82,7 @@ impl Screens {
     ) -> Entity<Self> {
         let clock: Clock = Rc::new(clock);
         let top = Shell::top_of_list(cx);
-        let weak = cx.weak_entity();
+        let (weak, own_shell) = (cx.weak_entity(), cx.entity());
         let selected = last::read(&*storage(cx));
         let screens = cx.new(|cx| {
             let nothing = nothing();
@@ -94,6 +96,7 @@ impl Screens {
                     cx.subscribe_in(&row, window, Self::hear_tabs),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
+                    cx.subscribe_in(&own_shell, window, Self::hear_shell),
                 ],
                 daemon,
                 clock,
@@ -111,6 +114,7 @@ impl Screens {
                 window: window.window_handle(),
                 boxes: Boxes::new(&*storage(cx)),
                 attention: Attention::default(),
+                projects: Projects::default(),
                 list,
                 header: cx.new(|_| HeaderView::default()),
                 row,
@@ -147,6 +151,7 @@ impl Screens {
             self.selected = None;
             self.show_in_shell(None, cx);
         }
+        self.follow_sheet(window, cx);
         self.show(window, cx);
     }
 
@@ -174,7 +179,7 @@ impl Screens {
         self.told.host.is_some() && (!self.is_here() || is_missing)
     }
 
-    fn host(&self) -> Option<HostId> {
+    pub(crate) fn host(&self) -> Option<HostId> {
         self.told.host.clone().map(HostId)
     }
 
@@ -477,11 +482,11 @@ impl Screens {
             ListEvent::Fold(fold) => self.arrangement.toggle(fold.clone()),
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
             ListEvent::OpenPage(page) => cx.open_url(page),
+            ListEvent::AddProject => self.ask_for_project(window, cx),
             // These have no screens yet.
-            ListEvent::NewWorkspace(_)
-            | ListEvent::AddProject
-            | ListEvent::ImportSession
-            | ListEvent::ClearFilters => return,
+            ListEvent::NewWorkspace(_) | ListEvent::ImportSession | ListEvent::ClearFilters => {
+                return;
+            }
         }
         self.show(window, cx);
     }

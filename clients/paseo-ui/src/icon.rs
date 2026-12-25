@@ -65,6 +65,7 @@ pub enum Icon {
     GitPullRequestClosed,
     Gitea,
     Globe,
+    HardDrive,
     HeartPulse,
     Import,
     Info,
@@ -180,6 +181,7 @@ impl Icon {
             }
             Self::Gitea => include_str!("../assets/icons/forges/gitea.svg"),
             Self::Globe => include_str!("../assets/icons/globe.svg"),
+            Self::HardDrive => include_str!("../assets/icons/hard-drive.svg"),
             Self::HeartPulse => include_str!("../assets/icons/heart-pulse.svg"),
             Self::Import => include_str!("../assets/icons/import.svg"),
             Self::Info => include_str!("../assets/icons/info.svg"),

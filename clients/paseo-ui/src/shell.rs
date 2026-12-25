@@ -45,6 +45,7 @@ actions!(
         ToggleSidebar,
         ToggleExplorer,
         ToggleSidebars,
+        AddProject,
         FocusNext,
         FocusPrevious
     ]
@@ -70,6 +71,11 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
         KeyBinding::new(sidebar, ToggleSidebar, None),
         KeyBinding::new(explorer, ToggleExplorer, None),
         KeyBinding::new("ctrl-`", ToggleExplorer, None),
+        match keyboard {
+            Keyboard::Mac => KeyBinding::new("cmd-o", AddProject, None),
+            // In a terminal it belongs to the program.
+            Keyboard::Other => KeyBinding::new("ctrl-o", AddProject, Some("!Terminal")),
+        },
         KeyBinding::new(both, ToggleSidebars, None),
     ]);
     cx.bind_keys([
@@ -139,6 +145,7 @@ struct OpenSheet {
 pub enum Asked {
     /// To type where a daemon is.
     DirectConnection,
+    AddProject,
 }
 
 impl EventEmitter<Asked> for Shell {}
@@ -1010,6 +1017,8 @@ impl Render for Shell {
         let has_grips = drawn && !window.is_maximized();
         let theme = cx.theme();
         let root = div()
+            // A shortcut that leaves out the terminal needs some context to be heard in.
+            .key_context("Shell")
             .track_focus(&self.focus)
             .relative()
             .size_full()
@@ -1061,6 +1070,7 @@ impl Render for Shell {
         .on_action(cx.listener(|shell, _: &ToggleSidebars, window, cx| {
             shell.toggle_sidebars(window, cx);
         }))
+        .on_action(cx.listener(|_, _: &AddProject, _, cx| cx.emit(Asked::AddProject)))
         .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
         .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
         .when(can_swipe, |root| root.child(Self::follow_finger(cx)))

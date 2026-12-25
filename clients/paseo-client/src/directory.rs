@@ -31,7 +31,7 @@ use paseo_protocol::{
     FetchWorkspacesRequestMessagePage, FetchWorkspacesRequestMessageSortItem,
     FetchWorkspacesRequestMessageSortItemDirection, FetchWorkspacesRequestMessageSortItemKey,
     FetchWorkspacesRequestMessageSubscribe, ProjectListRequestMessage, SessionEventSubscription,
-    SessionEventsSetSubscriptionRequest, SessionOutboundMessage,
+    SessionEventsSetSubscriptionRequest, SessionOutboundMessage, WorkspaceProjectDescriptorPayload,
 };
 
 use serde::{Deserialize, Serialize};
@@ -482,6 +482,12 @@ impl Directory {
         self.known.accept(said, None, false);
         self.agent_changed(&id);
         self.show();
+    }
+
+    /// Takes a project that the daemon just added.
+    pub fn accept_project(&mut self, said: WorkspaceProjectDescriptorPayload) {
+        self.has_changed = true;
+        self.shown.workspaces.put_project(said);
     }
 
     /// Takes what is for the directory, and gives back everything else.

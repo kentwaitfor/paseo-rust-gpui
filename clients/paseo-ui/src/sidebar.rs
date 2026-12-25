@@ -13,6 +13,7 @@ use crate::grab::moves_window;
 use crate::icon::Icon;
 use crate::layout::{Layout, Sizing, ToggleOwner};
 use crate::names::{self, Name, Named};
+use crate::shell::AddProject;
 use crate::shortcut::Shortcut;
 use crate::theme::{Theme, icon, radius};
 
@@ -312,7 +313,15 @@ fn footer(layout: &Layout, theme: &Theme) -> Div {
             shortcut: key.map(Shortcut::same),
             ..Tooltip::new(label, Side::Top)
         };
-        icon_button((name, label), icon, color, Place::Footer, sizing, theme).tooltip(tooltip)
+        let is_adding = name == names::SIDEBAR_ADD_PROJECT;
+        let button = icon_button((name, label), icon, color, Place::Footer, sizing, theme);
+        let button = button.tooltip(tooltip);
+        if !is_adding {
+            return button;
+        }
+        button.on_click(Box::new(|_, window, cx| {
+            window.dispatch_action(Box::new(AddProject), cx);
+        }))
     });
     let line = div()
         .flex()

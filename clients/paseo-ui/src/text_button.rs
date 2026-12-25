@@ -1,13 +1,14 @@
 //! Buttons with a text, as at the end of a form.
 
 use gpui::prelude::*;
-use gpui::{App, FontWeight, Role, SharedString, Window, div, px};
+use gpui::{App, FontWeight, Pixels, Role, SharedString, Window, div, px};
 
 use crate::control::{Control, PALE, Ring};
 use crate::font::lines;
 use crate::form;
 use crate::icon::Icon;
 use crate::layout::Sizing;
+use crate::loader::spinner_of;
 use crate::names::{Name, Named};
 use crate::theme::{ActiveTheme, icon, radius};
 
@@ -19,6 +20,9 @@ pub enum Look {
     Second,
 }
 
+/// Of what turns in a button without an icon.
+const SPINNER: Pixels = px(20.);
+
 /// A button on a dialog or a sheet.
 pub struct TextButton {
     name: Name,
@@ -26,6 +30,7 @@ pub struct TextButton {
     icon: Option<Icon>,
     look: Look,
     is_disabled: bool,
+    is_running: bool,
 }
 
 impl TextButton {
@@ -36,6 +41,7 @@ impl TextButton {
             icon: None,
             look,
             is_disabled: false,
+            is_running: false,
         }
     }
 
@@ -52,6 +58,13 @@ impl TextButton {
         self
     }
 
+    /// Something turns in it until what it began is done. Meanwhile it is disabled.
+    #[must_use]
+    pub const fn running(mut self, is_running: bool) -> Self {
+        self.is_running = is_running;
+        self
+    }
+
     pub fn draw(self, sizing: Sizing, window: &Window, cx: &App) -> Control {
         let Self {
             name,
@@ -59,7 +72,9 @@ impl TextButton {
             icon,
             look,
             is_disabled,
+            is_running,
         } = self;
+        let is_disabled = is_disabled || is_running;
         let theme = cx.theme();
         let (back, front) = match look {
             Look::Main => (theme.colors.accent, theme.colors.accent_foreground),
@@ -93,7 +108,14 @@ impl TextButton {
             .when(!is_disabled, |button| {
                 button.active(|style| style.opacity(0.85))
             })
-            .children(icon.map(|icon| icon.draw(icon::MD, sizing).text_color(front)))
+            .map(|button| match (is_running, icon) {
+                (true, icon) => {
+                    let size = icon.map_or(SPINNER, |_| icon::MD);
+                    button.child(spinner_of(Name::of(name.as_str(), "spinner"), size, front))
+                }
+                (false, Some(icon)) => button.child(icon.draw(icon::MD, sizing).text_color(front)),
+                (false, None) => button,
+            })
             .child(label);
         Control::new(name, button, Ring::Around(radius::FULL)).inert(is_disabled)
     }
