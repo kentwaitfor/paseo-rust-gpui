@@ -8,6 +8,7 @@ mod agent_keys;
 mod agent_tools;
 mod agents;
 mod catalogs;
+mod code_hosts;
 mod config;
 mod connections;
 mod followers;
