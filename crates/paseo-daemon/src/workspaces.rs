@@ -29,7 +29,7 @@ pub use labels::{LabelNews, LabelsError};
 pub use managed::Cleared;
 pub use repositories::Reading;
 use repositories::Repositories;
-pub use worktrees::{Source, folder_name};
+pub use worktrees::{Own, Source, folder_name, own};
 
 pub struct Directory {
     known: Mutex<Workspaces>,
@@ -46,6 +46,7 @@ pub struct Directory {
     repositories: Repositories,
     /// The workspaces that are being put away, by id, and since when.
     archiving: StdMutex<HashMap<String, String>>,
+    turns: worktrees::Turns,
 }
 
 /// A workspace with its project, as they are now.
@@ -143,6 +144,7 @@ impl Directory {
             user_home,
             repositories: Repositories::new(updates),
             archiving: StdMutex::default(),
+            turns: worktrees::Turns::default(),
         })
     }
 

@@ -23,7 +23,7 @@ use crate::layout::{
 use crate::names::{self, Name, Named};
 use crate::pointer::Pointer;
 use crate::scroller;
-use crate::sheet::{self, Filling, Gone, Sheet};
+use crate::sheet::{self, Filling, Form, Gone};
 use crate::shortcut::Keyboard;
 use crate::sidebar;
 use crate::slide::Slide;
@@ -218,7 +218,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let sheet = cx.new(|cx| Sheet::new(name, filling, window, cx));
+        let sheet = cx.new(|cx| Form::new(name, filling, window, cx));
         self.sheet = Some(OpenSheet {
             focus: sheet.read(cx).focus().clone(),
             _gone: cx.subscribe(&sheet, |shell, _, Gone, cx| {
@@ -297,7 +297,7 @@ impl Shell {
                 && f32::from(event.position.y) >= viewport.height - system;
             self.swipe = (!opening || in_reach && !at_bottom).then(|| Swipe::new(opening));
             scroller::forget(cx);
-        } else if self.scrollers_keep_fingers && scroller::is_kept(cx) {
+        } else if scroller::is_kept(self.scrollers_keep_fingers, cx) {
             self.swipe = None;
         }
         let Some(mut swipe) = self.swipe.take() else {
