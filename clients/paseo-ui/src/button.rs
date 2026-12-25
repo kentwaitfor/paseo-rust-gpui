@@ -21,6 +21,8 @@ pub enum Place {
     Section,
     /// Among others in a round bar that floats over a list.
     Capsule,
+    /// At the top of a sheet. Its icon keeps its color.
+    Sheet,
     /// In the corner of a block of text.
     Block,
 }
@@ -29,14 +31,12 @@ impl Place {
     /// The size of the button and of its icon.
     fn sizes(self, sizing: Sizing) -> (Pixels, Pixels) {
         match (self, sizing) {
-            (Self::Header, Sizing::Pointer) => (px(26.), icon::MD),
+            (Self::Header | Self::Sheet, Sizing::Pointer) => (px(26.), icon::MD),
             (Self::Footer, Sizing::Pointer) => (px(28.), icon::MD),
             (Self::Section, Sizing::Pointer) => (px(28.), icon::SM),
             (Self::Block, Sizing::Pointer) => (px(20.), icon::SM),
-            (Self::Header | Self::Footer | Self::Section | Self::Block, Sizing::Touch) => {
-                (px(44.), icon::TOUCH_MD)
-            }
             (Self::Capsule, _) => (px(40.), icon::TOUCH_LG),
+            (_, Sizing::Touch) => (px(44.), icon::TOUCH_MD),
         }
     }
 
@@ -64,20 +64,19 @@ pub fn icon_button(
         (Icon::Server, Place::Footer) => glyph - px(1.),
         _ => glyph,
     };
-    let drawing =
-        drawing
-            .draw(glyph, sizing)
-            .text_color(color)
-            .when(place != Place::Block, |drawing| {
-                drawing.group_hover(name.as_str().to_owned(), |style| {
-                    style.text_color(theme.colors.foreground)
-                })
-            });
+    let drawing = drawing.draw(glyph, sizing).text_color(color).when(
+        !matches!(place, Place::Block | Place::Sheet),
+        |drawing| {
+            drawing.group_hover(name.as_str().to_owned(), |style| {
+                style.text_color(theme.colors.foreground)
+            })
+        },
+    );
     let ring = match place {
         Place::Header | Place::Block => Ring::Inside(radius::MD),
         Place::Footer => Ring::Around(px(0.)),
         Place::Section => Ring::Missing,
-        Place::Capsule => Ring::Inside(radius::FULL),
+        Place::Capsule | Place::Sheet => Ring::Inside(radius::FULL),
     };
     let button = frame((name.clone(), label), place, size, theme).child(drawing);
     Control::new(name, button, ring)
@@ -113,7 +112,7 @@ fn frame(
             .rounded(radius::MD)
             .hover(move |style| style.bg(highlight)),
         Place::Footer => button.rounded(radius::FULL),
-        Place::Capsule => button
+        Place::Capsule | Place::Sheet => button
             .rounded(radius::FULL)
             .hover(move |style| style.bg(highlight)),
     }
