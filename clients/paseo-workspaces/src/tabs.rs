@@ -58,6 +58,32 @@ impl Tabs {
         }
     }
 
+    /// As they were when the app ran last.
+    pub(crate) fn kept(
+        workspace: WorkspaceKey,
+        open: Vec<Subject>,
+        selected: Option<Subject>,
+        asked: BTreeSet<String>,
+    ) -> Self {
+        Self {
+            workspace,
+            open,
+            recent: selected.iter().cloned().collect(),
+            selected,
+            asked,
+        }
+    }
+
+    /// Whether there is no difference that lasts until the next start.
+    pub(crate) fn is_kept_as(&self, other: &Self) -> bool {
+        (&self.open, &self.selected, &self.asked) == (&other.open, &other.selected, &other.asked)
+    }
+
+    /// The agents that the user asked for.
+    pub(crate) fn asked(&self) -> impl Iterator<Item = &String> {
+        self.asked.iter()
+    }
+
     pub fn workspace(&self) -> &WorkspaceKey {
         &self.workspace
     }
