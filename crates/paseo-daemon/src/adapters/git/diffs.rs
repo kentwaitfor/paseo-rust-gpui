@@ -5,7 +5,7 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
-use paseo_core::git::{Change, Entry, Hunk, NotCounted, path_of, sections};
+use paseo_core::git::{Change, Entry, Hunk, NotCounted, OtherBase, path_of, sections};
 use paseo_core::names::by_language;
 
 use super::command::{Call, Failure, LONGEST, Printed, run};
@@ -65,6 +65,8 @@ pub enum Unread {
     NoBase(String),
     #[error("Base branch not found: {0}")]
     NoBaseBranch(String),
+    #[error(transparent)]
+    OtherBase(#[from] OtherBase),
     #[error(transparent)]
     NotCounted(#[from] NotCounted),
     #[error(transparent)]
