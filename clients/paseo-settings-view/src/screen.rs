@@ -73,7 +73,11 @@ pub enum HostChange {
 
 /// The person is done with the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Leave;
+pub enum Leave {
+    ToWorkspace,
+    /// On a phone. The settings stay behind the list of workspaces.
+    ToList,
+}
 
 /// Fills the window, by [`Shell::show_in_front`].
 pub struct SettingsScreen {
@@ -465,7 +469,7 @@ impl SettingsScreen {
             cx.notify();
         } else {
             self.shortcuts.update(cx, |page, cx| page.stop(cx));
-            cx.emit(Leave);
+            cx.emit(Leave::ToWorkspace);
         }
     }
 
@@ -480,6 +484,22 @@ impl SettingsScreen {
         if is_escape && event.action.is_none() && covers {
             self.go_back(window, cx);
         }
+    }
+
+    /// Whether a phone shows the list of all pages.
+    pub const fn is_at_list(&self) -> bool {
+        self.page.is_none()
+    }
+
+    /// The button of a phone. The key for the settings goes to the workspace from the list, too.
+    fn press_compact_back(cx: &Context<Self>) -> Press {
+        Box::new(cx.listener(|this, _, window, cx| {
+            if this.is_at_list() {
+                cx.emit(Leave::ToList);
+            } else {
+                this.go_back(window, cx);
+            }
+        }))
     }
 
     fn press_back(cx: &Context<Self>) -> Press {
@@ -523,7 +543,7 @@ impl SettingsScreen {
                     .text_color(muted),
             );
         let back = Control::new(names::BACK, back, Ring::Inside(radius::FULL))
-            .on_click(Self::press_back(cx))
+            .on_click(Self::press_compact_back(cx))
             .tooltip(Tooltip::new("Back", Side::Right));
         let add = self.shows_profiles().then(|| {
             let page = &self.profiles;

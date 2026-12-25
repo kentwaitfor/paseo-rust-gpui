@@ -6,7 +6,7 @@ mod sample;
 use std::time::Duration;
 
 use gpui::{Pixels, Size, px, size};
-use paseo_settings_view::{AppPage, HostPage, Page, names};
+use paseo_settings_view::{AppPage, HostPage, Leave, Page, names};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
 use paseo_ui::theme::Preference;
@@ -92,10 +92,17 @@ fn a_phone_goes_from_the_list_to_a_page_and_back() {
         assert!(driver.find(&page).is_none(), "{}", page.as_str());
         click(&mut driver, &names::BACK);
         assert!(driver.find(&page).is_some(), "{}", page.as_str());
-        assert!(!app.has_left.get());
+        assert_eq!(app.left.get(), None);
     }
     click(&mut driver, &names::BACK);
-    assert!(app.has_left.get());
+    assert_eq!(app.left.get(), Some(Leave::ToList));
+}
+
+#[test]
+fn a_wide_window_goes_back_to_the_workspace() {
+    let (mut driver, app) = open(HIGH, None);
+    click(&mut driver, &names::BACK_TO_WORKSPACE);
+    assert_eq!(app.left.get(), Some(Leave::ToWorkspace));
 }
 
 #[test]
