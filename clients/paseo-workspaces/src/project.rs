@@ -55,6 +55,8 @@ pub struct Host<'a> {
 pub(crate) struct Project {
     pub(crate) key: ProjectKey,
     pub(crate) name: String,
+    /// The one that it has by itself, also if the user gave it another.
+    pub(crate) first_name: String,
     pub(crate) adds_workspaces: bool,
     pub(crate) workspaces: Vec<Arc<Workspace>>,
     has_own_name: bool,
@@ -148,6 +150,7 @@ fn add(
         let project = Project {
             key: key.clone(),
             name: own_name.unwrap_or_else(|| said.project_display_name.clone()),
+            first_name: said.project_display_name.clone(),
             adds_workspaces: adds,
             workspaces: vec![],
             has_own_name,
@@ -161,6 +164,7 @@ fn add(
         && !known.has_own_name
     {
         known.name = name;
+        known.first_name.clone_from(&said.project_display_name);
         known.has_own_name = true;
     }
 }

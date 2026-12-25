@@ -13,8 +13,10 @@ mod collation;
 mod key;
 mod list;
 mod project;
+mod recent;
 mod renaming;
 mod state;
+pub mod switcher;
 mod tabs;
 mod workspace;
 
@@ -25,6 +27,7 @@ pub use change::{ChangeRequest, ChangeState, Checks};
 pub use key::{HostId, ProjectKey, WorkspaceKey};
 pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
 pub use project::{Host, Told};
+pub use recent::{RECENT, Recent};
 pub use renaming::{Renaming, Written};
 pub use state::State;
 pub use tabs::{Subject, Tab, Tabs, tab_widths};
