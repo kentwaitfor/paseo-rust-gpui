@@ -16,7 +16,7 @@ use crate::control::Press;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
 use crate::overlay::Overlay;
-use crate::pointer::Pointer;
+use crate::pointer::sizing;
 use crate::popup::{focus_beside, is_compact};
 use crate::shell::{FocusNext, FocusPrevious, ToggleSidebar};
 use crate::slide::{ease, ease_out};
@@ -335,14 +335,6 @@ impl<F: Filling> Form<F> {
         panel(self.panel.clone(), self.card(), leave, make)
             .in_place(self.backdrop())
             .into_any_element()
-    }
-}
-
-fn sizing(window: &Window, cx: &App) -> Sizing {
-    if is_compact(window) || Pointer::of(cx).is_finger() {
-        Sizing::Touch
-    } else {
-        Sizing::Pointer
     }
 }
 

@@ -3,6 +3,7 @@
 import { cpSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { withoutProviders } from "../../parity/src/programs.ts";
 
 import { originalDaemon } from "../../parity/src/daemon.ts";
 import { World } from "../../parity/src/world.ts";
@@ -48,18 +49,24 @@ export async function resize(page: any, size: Look["size"]) {
   await (await page.context().newCDPSession(page)).send("Emulation.setDeviceMetricsOverride", metrics);
 }
 
-/** Calls `use` with a function that opens one of the texts or calls, by name, on a page of its own. */
+/**
+ * Calls `use` with a function that opens one of the texts or calls, by name, on a page of its own. `fill` puts more
+ * into the repository first, and `seen` can ask the daemon about it.
+ */
 export async function withChats(
   texts: Record<string, string | Call>,
   use: (open: (name: string, look: Look) => Promise<any>) => Promise<void>,
   port = 47_630,
+  fill: (repo: string) => void = () => {},
+  seen?: (client: any, repo: string) => Promise<void>,
 ) {
-  const settings = { PASEO_WEB_UI_ENABLED: "1", PATH: "/usr/bin:/bin" };
+  const settings = { PASEO_WEB_UI_ENABLED: "1", PATH: withoutProviders("/usr/bin:/bin") };
   const world = await World.create(originalDaemon(), "markdown", settings, port);
   const browser = await openBrowser();
   try {
     // What the texts show.
     cpSync(path.join(import.meta.dirname, "../paseo-ui/tests/pictures"), world.repo, { recursive: true });
+    fill(world.repo);
     const command = [process.execPath, path.join(import.meta.dirname, "calling-agent.cjs")];
     const calling = { extends: "acp", label: "Calling", command };
     writeFileSync(
@@ -92,6 +99,7 @@ export async function withChats(
         }),
       ),
     );
+    await seen?.(client, world.repo);
     const contexts = new Map<string, Promise<any>>();
     const contextFor = (theme: string) => {
       const context = contexts.get(theme) ?? makeContext(theme);

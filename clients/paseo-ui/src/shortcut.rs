@@ -4,6 +4,7 @@ use gpui::prelude::*;
 use gpui::{App, Div, Global, Pixels, SharedString, div, px};
 
 use crate::theme::{Theme, radius};
+use crate::tight::tight;
 
 /// Which keys a keyboard has. In a browser, only the page can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +74,7 @@ impl Shortcut {
             .text_size(theme.font_sizes.sm)
             .line_height(line)
             .text_color(theme.colors.foreground_muted)
-            .child(self.written(keyboard))
+            .child(tight(self.written(keyboard)))
     }
 }
 
