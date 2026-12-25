@@ -17,6 +17,7 @@ use paseo_client::directory::{
 use paseo_client::prompts::{Switch, When};
 use paseo_client::questions::Failure;
 use paseo_client::synced::{self, AgentQueue, Collection};
+use paseo_client::upload::File;
 use paseo_composer_view::names as composer;
 use paseo_protocol::{ActiveTurnBehavior, AgentPermissionResponse};
 use paseo_screens::{
@@ -35,6 +36,7 @@ use serde_json::{Value, json};
 
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
+const PICTURE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>"#;
 const TIME: &str = "2026-01-01T00:00:00.000Z";
 
 /// Writes down what is asked of it, and says yes to everything unless it is `broken`.
@@ -115,6 +117,15 @@ impl Daemon for Asked {
         self.answer(Available {
             controls: from(fast),
             options: setup.provider_options.into_iter().flatten().collect(),
+        })
+    }
+
+    fn read_file(&self, path: String) -> Answer<File> {
+        self.note(format!("read {path}"));
+        self.answer(File {
+            name: path,
+            mime: "image/svg+xml".into(),
+            bytes: Arc::from(PICTURE),
         })
     }
 

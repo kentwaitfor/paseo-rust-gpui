@@ -4,6 +4,7 @@ use std::pin::Pin;
 
 use paseo_client::directory::{Choice, Notice};
 use paseo_client::prompts::{Switch, When};
+use paseo_client::upload::File;
 use paseo_client::{Failure, directory};
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{ActiveTurnBehavior, AgentPermissionResponse, QueuedProviderSwitch};
@@ -79,6 +80,8 @@ pub trait Daemon {
     fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()>;
     /// Asks which options an agent would have.
     fn options(&self, setup: Setup) -> Answer<Available>;
+    /// Gets a file that somebody attached to a message.
+    fn read_file(&self, path: String) -> Answer<File>;
     /// Tries again to load the messages that wait.
     fn retry_queue(&self, agent: &str);
 }

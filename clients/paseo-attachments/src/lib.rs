@@ -1,0 +1,10 @@
+//! What there is to see of the pictures, files and links that go with a message, before and after
+//! it is sent. How that is drawn is not known here.
+
+mod entry;
+mod files;
+mod sent;
+
+pub use entry::{Entry, Glyph, Kind, Lead, Source, count, kinds, names};
+pub use files::file_type;
+pub use sent::sent;
