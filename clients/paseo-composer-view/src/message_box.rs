@@ -1,9 +1,11 @@
 //! The box where people write to an agent.
 
 mod creating;
+mod holding;
 mod large;
 mod linked;
 
+use std::mem;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -47,6 +49,7 @@ use crate::references::{References, Repository};
 use crate::sizes::{Sizes, is_compact, is_narrow};
 use crate::waiting::{self, Tell};
 use crate::{disc, meter, names, quiet};
+use holding::Hold;
 
 /// Browsers and desktops leave room for two lines, and an iPhone for one.
 const LEAST: Pixels = if cfg!(target_os = "ios") {
@@ -200,6 +203,7 @@ pub struct MessageBox {
     /// How many lines the text had then.
     rows: usize,
     is_large: bool,
+    hold: Hold,
     _heard: [Subscription; 8],
 }
 
@@ -287,6 +291,7 @@ impl MessageBox {
             width: None,
             rows: 1,
             is_large: false,
+            hold: Hold::None,
         };
         own.show_repository(&repository, cx);
         own.follow_links(cx);
@@ -681,9 +686,10 @@ impl MessageBox {
 
     fn press(&self, cx: &Context<Self>) -> Press {
         let own = cx.weak_entity();
-        Box::new(move |_, window, cx| {
+        Box::new(move |click, window, cx| {
             // The box may be gone by then.
             let _ = own.update(cx, |own, cx| match own.button(cx) {
+                _ if own.hold.end() && !click.is_keyboard() => {}
                 Button::Send => {
                     let when = own.feed.situation.send();
                     own.submit(when, window, cx);
@@ -761,7 +767,7 @@ impl MessageBox {
     fn draw_disc(&self, sizes: Sizes, cx: &Context<Self>) -> Control {
         let feed = &self.feed;
         let (button, press) = (self.button(cx), self.press(cx));
-        match feed.purpose {
+        let button = match feed.purpose {
             Purpose::Create => disc::create(button, press, sizes, cx),
             Purpose::Send => disc::draw(
                 button,
@@ -772,7 +778,8 @@ impl MessageBox {
                 sizes,
                 cx,
             ),
-        }
+        };
+        button.child(self.draw_hold(cx))
     }
 
     fn draw_buttons(&self, sizes: Sizes, window: &Window, cx: &Context<Self>) -> impl IntoElement {

@@ -34,6 +34,8 @@ use serde_json::json;
 
 #[path = "message_box/creating.rs"]
 mod creating;
+#[path = "message_box/holding.rs"]
+mod holding;
 #[path = "message_box/large.rs"]
 mod large;
 #[path = "message_box/writing.rs"]
