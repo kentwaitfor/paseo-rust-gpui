@@ -1,11 +1,10 @@
 //! Prompts and files, up to the messages that take them to the daemon.
 
+use paseo_client::Failure;
 use paseo_client::chat::Picture;
 use paseo_client::connection::QuestionId;
-use paseo_client::frames::Frame;
 use paseo_client::prompts::{self, Draft, Message, Pictures, Switch, When};
 use paseo_client::upload::File;
-use paseo_client::{Effect, Failure, download};
 use paseo_protocol::ActiveTurnBehavior;
 use serde_json::{Value, json};
 
@@ -232,64 +231,4 @@ fn times_go_out_as_the_daemon_writes_them() {
     let said = rig.asked(0)["modifiedAt"].as_str().unwrap();
     let time = paseo_client::chat::Time::parse(said).unwrap();
     assert_eq!(time, paseo_client::chat::Time::from(wall));
-}
-
-/// Asks for a file, and gives the ID of the request and how the daemon would begin to send it.
-fn download(rig: &mut Rig, size: usize) -> (QuestionId, String) {
-    let asked = download::request(None, "/a.png").unwrap();
-    let mut id = None;
-    rig.does(|connection, now| id = Some(connection.ask(now, asked)));
-    let request = rig.asked(0)["requestId"].as_str().unwrap().to_owned();
-    let about =
-        json!({ "mime": "image/png", "size": size, "encoding": "binary", "modifiedAt": "" });
-    let about = about.to_string();
-    let length = u16::try_from(about.len()).unwrap().to_be_bytes();
-    say_piece(rig, 0x10, &request, &[&length, about.as_bytes()].concat());
-    (id.unwrap(), request)
-}
-
-fn say_piece(rig: &mut Rig, kind: u8, request: &str, content: &[u8]) {
-    let length = u8::try_from(request.len()).unwrap();
-    let bytes = [&[kind, length], request.as_bytes(), content].concat();
-    rig.receive(0, Frame::Binary(bytes));
-}
-
-fn file(rig: &Rig, id: QuestionId) -> Option<&File> {
-    rig.effects.iter().find_map(|effect| match effect {
-        Effect::File(own, file) if *own == id => Some(file),
-        _ => None,
-    })
-}
-
-#[test]
-fn a_file_comes_in_pieces_and_is_its_own_answer() {
-    let mut rig = Rig::connected();
-    let (first, one) = download(&mut rig, 5);
-    let (second, two) = download(&mut rig, 1);
-    say_piece(&mut rig, 0x11, &one, b"hel");
-    say_piece(&mut rig, 0x11, &two, b"2");
-    say_piece(&mut rig, 0x11, &one, b"lo");
-    assert!(file(&rig, first).is_none());
-    say_piece(&mut rig, 0x12, &one, b"");
-    say_piece(&mut rig, 0x12, &two, b"");
-    let read = file(&rig, first).unwrap();
-    assert_eq!((&*read.mime, &*read.bytes), ("image/png", &b"hello"[..]));
-    assert_eq!(&*file(&rig, second).unwrap().bytes, b"2");
-    // Nobody else hears of the pieces, except of those that nobody asked for.
-    let is_bytes = |effect: &&Effect| matches!(effect, Effect::Bytes(_));
-    assert_eq!(rig.effects.iter().filter(is_bytes).count(), 0);
-    say_piece(&mut rig, 0x11, "other", b"?");
-    assert_eq!(rig.effects.iter().filter(is_bytes).count(), 1);
-}
-
-#[test]
-fn a_file_with_a_missing_piece_is_none() {
-    let mut rig = Rig::connected();
-    let (id, request) = download(&mut rig, 5);
-    say_piece(&mut rig, 0x11, &request, b"hel");
-    say_piece(&mut rig, 0x12, &request, b"");
-    assert_eq!(
-        why(rig.answer(id)),
-        "Response validation failed for file_explorer_response"
-    );
 }

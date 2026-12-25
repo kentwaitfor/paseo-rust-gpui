@@ -12,7 +12,6 @@ use paseo_client::chat::Place;
 use paseo_client::chats::{self, Around, Chats};
 use paseo_client::connection::{Effect, MeasurementId, QuestionId, SocketId, SubscriptionId};
 use paseo_client::directory::{self, Directory, Intent, IntentId, StopId};
-use paseo_client::download;
 use paseo_client::hello::{Introduction, ServerInfo};
 use paseo_client::prompts::{Draft, check_size};
 use paseo_client::synced::{Collection, Lists, Overlay, OverlayId, Resource, Shown, WatchId};
@@ -20,8 +19,8 @@ use paseo_client::time::Moment;
 use paseo_client::upload::File;
 use paseo_client::{Ask, Connection, Failure, Question, Settings, State};
 use paseo_protocol::{
-    AgentSnapshotPayload, FileExplorerRequest, FileUploadRequest, FileUploadResponsePayload,
-    SessionInboundMessage, SessionOutboundMessage, UploadedFileAttachment,
+    AgentSnapshotPayload, FileUploadRequest, FileUploadResponsePayload, SessionInboundMessage,
+    SessionOutboundMessage, UploadedFileAttachment,
 };
 use tokio::sync::mpsc::{
     UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel,
@@ -82,7 +81,6 @@ enum Order {
     Close,
     Ask(Question, Answered),
     Upload(File, Answered),
-    Read(FileExplorerRequest, oneshot::Sender<Result<File, Failure>>),
     Tell(
         Box<SessionInboundMessage>,
         oneshot::Sender<Result<(), Failure>>,
@@ -369,16 +367,6 @@ impl Client {
                 Err(refused::<FileUploadRequest>(error))
             }
         }
-    }
-
-    /// Reads a file on the daemon's machine. The path is a full one, or one in `folder`.
-    pub async fn read_file(&self, folder: Option<&str>, path: &str) -> Result<File, Failure> {
-        let Some(asked) = download::request(folder, path) else {
-            return Err(Failure::NotAsked(format!("{path} is not a full path")));
-        };
-        let file = self.order(|read| Order::Read(asked, read)).await?;
-        let name = path.into();
-        Ok(File { name, ..file })
     }
 
     fn with_directory(&self, act: impl FnOnce(&mut Directory) + Send + 'static) {
@@ -729,7 +717,6 @@ struct Driver<N: Network> {
     status: watch::Sender<Status>,
     connecting: Vec<oneshot::Sender<Result<(), Failure>>>,
     asked: HashMap<QuestionId, Answered>,
-    reading: HashMap<QuestionId, oneshot::Sender<Result<File, Failure>>>,
     measuring: HashMap<MeasurementId, oneshot::Sender<Result<Duration, Failure>>>,
     tickets: HashMap<Ticket, SubscriptionId>,
     subscribed: HashMap<SubscriptionId, UnboundedSender<Heard>>,
@@ -770,7 +757,6 @@ impl<N: Network> Driver<N> {
             status,
             connecting: vec![],
             asked: HashMap::new(),
-            reading: HashMap::new(),
             measuring: HashMap::new(),
             tickets: HashMap::new(),
             subscribed: HashMap::new(),
@@ -878,10 +864,6 @@ impl<N: Network> Driver<N> {
             Order::Upload(file, answered) => {
                 let id = self.connection.upload(now, &file);
                 self.asked.insert(id, answered);
-            }
-            Order::Read(asked, read) => {
-                let id = self.connection.ask(now, asked);
-                self.reading.insert(id, read);
             }
             Order::Tell(message, done) => {
                 let _ = done.send(self.connection.tell(*message));
@@ -999,13 +981,6 @@ impl<N: Network> Driver<N> {
                 Effect::Answer(id, answer) => {
                     if let Some(answered) = self.asked.remove(&id) {
                         let _ = answered.send(answer);
-                    } else if let Some(read) = self.reading.remove(&id) {
-                        let _ = read.send(answer.and_then(|answer| download::read_answer(&answer)));
-                    }
-                }
-                Effect::File(id, file) => {
-                    if let Some(read) = self.reading.remove(&id) {
-                        let _ = read.send(Ok(file));
                     }
                 }
                 Effect::Measured(id, took) => {
