@@ -37,6 +37,15 @@ impl Endpoint {
         })
     }
 
+    /// Whether it leads to this machine itself.
+    pub fn is_loopback(&self) -> bool {
+        self.clone().with_loopback_named().host == "localhost"
+    }
+
+    pub(crate) fn host(&self) -> &str {
+        &self.host
+    }
+
     /// Every address of this machine itself becomes `localhost`.
     pub(crate) fn with_loopback_named(self) -> Self {
         let names: &[&str] = if self.is_ipv6 {

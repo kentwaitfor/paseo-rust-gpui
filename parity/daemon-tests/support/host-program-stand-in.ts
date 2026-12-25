@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-export interface GhAnswer {
-  /** The first words of the command, after `gh`. The last answer that fits counts. */
+export interface HostAnswer {
+  /** The first words of the command, after the name of the program. The last answer that fits counts. */
   to: string;
   json?: unknown;
   text?: string;
@@ -14,10 +14,10 @@ export interface GhAnswer {
   runs?: string;
 }
 
-/** Tells the stand-in for `gh` what to answer, and what the daemon asked it. */
-export class GhStandIn {
+/** Tells the stand-in for the program of a code host, such as `gh`, what to answer, and what the daemon asked it. */
+export class HostProgramStandIn {
   readonly #folder: string;
-  #answers: GhAnswer[] = [];
+  #answers: HostAnswer[] = [];
 
   constructor(folder: string) {
     this.#folder = folder;
@@ -25,14 +25,14 @@ export class GhStandIn {
   }
 
   /** Adds answers. A later one counts more than an earlier one. */
-  answer(...answers: GhAnswer[]): void {
+  answer(...answers: HostAnswer[]): void {
     this.#answers = [...this.#answers, ...answers];
     const file = path.join(this.#folder, "answers.json");
     writeFileSync(`${file}.new`, JSON.stringify(this.#answers));
     renameSync(`${file}.new`, file);
   }
 
-  /** Every command so far, with the host that it was meant for if that is not github.com. */
+  /** Every command so far, with what `GH_HOST` was. Only `gh` gets that, for hosts other than github.com. */
   calls(): { args: string[]; host: string | null }[] {
     const file = path.join(this.#folder, "calls.jsonl");
     if (!existsSync(file)) return [];

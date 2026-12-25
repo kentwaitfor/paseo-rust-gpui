@@ -83,7 +83,7 @@ impl Noted {
         is_below(&folder.to_string_lossy(), &self.root)
     }
 
-    pub fn keep(&self, note: &Note) -> io::Result<()> {
+    fn keep(&self, note: &Note) -> io::Result<()> {
         files::write_private(&self.path, note.to_string())
     }
 }

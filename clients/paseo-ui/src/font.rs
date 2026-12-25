@@ -45,15 +45,70 @@ const CODE_FAMILIES: [&str; 9] = [
     "JetBrains Mono NL",
 ];
 
-struct Code(SharedString);
+/// Names that stand for whatever the system has.
+const OF_THE_INTERFACE: [&str; 5] = [
+    "system-ui",
+    "-apple-system",
+    "BlinkMacSystemFont",
+    "ui-sans-serif",
+    "sans-serif",
+];
+const OF_CODE: [&str; 2] = ["ui-monospace", "monospace"];
 
-impl Global for Code {}
+struct Families {
+    installed: Vec<String>,
+    interface: SharedString,
+    code: SharedString,
+}
+
+impl Global for Families {}
 
 pub(crate) fn init(cx: &mut App) {
     add_files(cx);
     let installed = cx.text_system().all_font_names();
-    let family = code_family(&installed).map_or_else(family, SharedString::from);
-    cx.set_global(Code(family));
+    let families = Families {
+        interface: family(),
+        code: own_code(&installed),
+        installed,
+    };
+    cx.set_global(families);
+}
+
+/// Takes the first family of each list that the device has, and the app's own if it has none. Text
+/// in a family that is missing would stop the app.
+pub fn choose(interface: &[String], code: &[String], cx: &mut App) {
+    let interface = first(interface, cx).unwrap_or_else(family);
+    let code = code_of(code, cx);
+    let families = cx.global::<Families>();
+    if families.interface != interface || families.code != code {
+        let families = cx.global_mut::<Families>();
+        (families.interface, families.code) = (interface, code);
+        cx.refresh_windows();
+    }
+}
+
+/// The family that code would have with this list.
+pub fn code_of(wanted: &[String], cx: &App) -> SharedString {
+    first(wanted, cx).unwrap_or_else(|| own_code(&cx.global::<Families>().installed))
+}
+
+fn first(wanted: &[String], cx: &App) -> Option<SharedString> {
+    let families = cx.global::<Families>();
+    wanted.iter().find_map(|wanted| {
+        let is_it = |name: &&str| name.eq_ignore_ascii_case(wanted);
+        if OF_THE_INTERFACE.iter().any(&is_it) {
+            return Some(family());
+        }
+        if OF_CODE.iter().any(is_it) {
+            return Some(own_code(&families.installed));
+        }
+        let mut installed = families.installed.iter().map(String::as_str);
+        installed.find(is_it).map(|name| name.to_owned().into())
+    })
+}
+
+fn own_code(installed: &[String]) -> SharedString {
+    code_family(installed).map_or_else(family, SharedString::from)
 }
 
 fn code_family(installed: &[String]) -> Option<&'static str> {
@@ -61,9 +116,14 @@ fn code_family(installed: &[String]) -> Option<&'static str> {
     CODE_FAMILIES.into_iter().find(is_there)
 }
 
+/// The family of everything that names no other.
+pub fn interface(cx: &App) -> SharedString {
+    cx.global::<Families>().interface.clone()
+}
+
 /// The family of code, whose letters are all equally wide.
 pub fn code(cx: &App) -> SharedString {
-    cx.global::<Code>().0.clone()
+    cx.global::<Families>().code.clone()
 }
 
 /// The height that a browser gives to a line of the interface that asks for none.

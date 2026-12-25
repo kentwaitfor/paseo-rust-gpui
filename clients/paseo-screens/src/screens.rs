@@ -29,12 +29,14 @@ use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::{
-    Activities, Arrangement, Heading, Host, HostId, List, Subject, Tabs, WorkspaceKey, list,
+    Activities, Arrangement, Heading, Host, HostId, Layouts, List, Subject, Tabs, WorkspaceKey,
+    list,
 };
 use paseo_workspaces_view::{
     HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
 };
 
+use crate::adding::Projects;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
@@ -62,6 +64,8 @@ pub struct Screens {
     pub(crate) selected: Option<WorkspaceKey>,
     /// Of every workspace that was open since the app started.
     pub(crate) tabs: BTreeMap<WorkspaceKey, Tabs>,
+    /// The tabs as they are kept for the next start.
+    layouts: Layouts,
     /// By the agents. Each one stays where the user scrolled it, as long as it has a tab.
     pub(crate) chats: BTreeMap<String, Entity<ChatView>>,
     /// The terminals of each workspace that was open, as they were when it was last.
@@ -88,6 +92,7 @@ pub struct Screens {
     pub(crate) profiles: Profiles,
     pub(crate) subagents: Subagents,
     attention: Attention,
+    pub(crate) projects: Projects,
     pub(crate) window: AnyWindowHandle,
     list: Entity<ListView>,
     header: Entity<HeaderView>,
@@ -97,7 +102,7 @@ pub struct Screens {
     viewed: Option<String>,
     folder: Option<String>,
     kept_open: BTreeSet<String>,
-    _subscriptions: [Subscription; 7],
+    _subscriptions: [Subscription; 8],
 }
 
 impl Screens {
@@ -113,8 +118,9 @@ impl Screens {
     ) -> Entity<Self> {
         let clock: Clock = Rc::new(clock);
         let top = Shell::top_of_list(cx);
-        let weak = cx.weak_entity();
+        let (weak, own_shell) = (cx.weak_entity(), cx.entity());
         let selected = last::read(&*storage(cx));
+        let layouts = Layouts::read(storage(cx).read(Layouts::NAME).as_deref());
         let screens = cx.new(|cx| {
             let nothing = nothing();
             let time = clock.clone();
@@ -144,6 +150,7 @@ impl Screens {
                     cx.subscribe_in(&subagents.view, window, Self::hear_track),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
+                    cx.subscribe_in(&own_shell, window, Self::hear_shell),
                     cx.observe_global_in::<Sending>(window, |screens, window, cx| {
                         screens.sending = Sending::of(cx);
                         if let Some(agent) = screens.shown_agent() {
@@ -161,6 +168,7 @@ impl Screens {
                 arrangement: Arrangement::default(),
                 selected: None,
                 tabs: BTreeMap::new(),
+                layouts,
                 chats: BTreeMap::new(),
                 lists: BTreeMap::new(),
                 listed: None,
@@ -177,6 +185,7 @@ impl Screens {
                 profiles: Profiles::default(),
                 subagents,
                 attention: Attention::default(),
+                projects: Projects::default(),
                 list,
                 header: cx.new(|_| HeaderView::new(switcher.clone())),
                 row,
@@ -217,6 +226,7 @@ impl Screens {
             self.selected = None;
             self.show_in_shell(None, cx);
         }
+        self.follow_sheet(window, cx);
         self.show(window, cx);
     }
 
@@ -281,7 +291,7 @@ impl Screens {
 
     fn select(&mut self, key: WorkspaceKey) {
         let tabs = self.tabs.entry(key.clone());
-        tabs.or_insert_with(|| Tabs::new(key.clone()));
+        tabs.or_insert_with(|| self.layouts.tabs(&key));
         self.selected = Some(key);
     }
 
@@ -307,6 +317,7 @@ impl Screens {
         self.list_terminals(cx);
         self.follow_agents();
         self.follow_terminals();
+        self.keep_tabs(cx);
         let list = self.list();
         let selected = self.selected.clone();
         self.list
@@ -343,6 +354,17 @@ impl Screens {
             if Some(&*key.host.0) == self.told.host.as_deref() {
                 tabs.follow(directory.agents.iter(), is_complete);
             }
+        }
+    }
+
+    fn keep_tabs(&mut self, cx: &App) {
+        let now = (self.clock)(cx).timestamp().as_millisecond();
+        let mut has_news = false;
+        for tabs in self.tabs.values() {
+            has_news |= self.layouts.keep(tabs, now);
+        }
+        if has_news {
+            storage(cx).write(Layouts::NAME, &self.layouts.text());
         }
     }
 
@@ -635,11 +657,11 @@ impl Screens {
             ListEvent::Fold(fold) => self.arrangement.toggle(fold.clone()),
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
             ListEvent::OpenPage(page) => cx.open_url(page),
+            ListEvent::AddProject => self.ask_for_project(window, cx),
             // These have no screens yet.
-            ListEvent::NewWorkspace(_)
-            | ListEvent::AddProject
-            | ListEvent::ImportSession
-            | ListEvent::ClearFilters => return,
+            ListEvent::NewWorkspace(_) | ListEvent::ImportSession | ListEvent::ClearFilters => {
+                return;
+            }
         }
         self.show(window, cx);
     }

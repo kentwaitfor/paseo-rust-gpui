@@ -188,7 +188,7 @@ impl Render for Dialog {
         div()
             .size_full()
             // It is drawn beside the shell, not in it, and a browser has no font for the system.
-            .font_family(font::family())
+            .font_family(font::interface(cx))
             .occlude()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::hear_key))
