@@ -1,0 +1,330 @@
+//! Lists random workspaces, which has to give the list of the original app.
+//!
+//! `clients/compare/record-workspaces.mjs` made them.
+
+use std::collections::BTreeMap;
+
+use paseo_client::chat::Time;
+use paseo_client::directory::{Agent, OpenTurn, Placement, Turn};
+use paseo_protocol::{
+    AgentSnapshotPayload, CreationSnapshotWorkspace, WorkspaceProjectDescriptorPayload,
+};
+use paseo_workspaces::{
+    Activities, Arrangement, Body, ChangeState, Checks, Empty, Fold, Group, GroupKey, Grouping,
+    Host, HostId, List, Order, ProjectKey, Row, Rows, Sort, State, Told, Workspace, WorkspaceKey,
+    list,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Deserialize)]
+struct Story {
+    seed: u64,
+    hosts: Vec<HostSaid>,
+    /// Of each workspace.
+    facts: Vec<Value>,
+    looks: Vec<Look>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HostSaid {
+    id: String,
+    projects: Vec<WorkspaceProjectDescriptorPayload>,
+    workspaces: Vec<CreationSnapshotWorkspace>,
+    /// One after the other.
+    agents: Vec<Vec<AgentSnapshotPayload>>,
+    has_told: bool,
+    is_connected: bool,
+    has_times: bool,
+    adds_workspaces: bool,
+    adds_loose: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Look {
+    group_mode: String,
+    workspace_sort: String,
+    show_background: bool,
+    folded: Folded,
+    whole: Vec<String>,
+    selected: Option<String>,
+    order: OrderSaid,
+    shown: Value,
+}
+
+#[derive(Deserialize)]
+struct Folded {
+    pinned: bool,
+    workspaces: bool,
+    projects: Vec<String>,
+    groups: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct OrderSaid {
+    projects: Vec<String>,
+    pinned: Vec<String>,
+    workspaces: BTreeMap<String, Vec<String>>,
+}
+
+fn activities(host: &HostSaid) -> Activities {
+    let mut activities = Activities::default();
+    for agents in &host.agents {
+        let agent = |said: &AgentSnapshotPayload| Agent {
+            turn: match said.active_turn {
+                Some(Some(_)) => Turn::Open(OpenTurn::default()),
+                _ => Turn::default(),
+            },
+            said: said.clone(),
+            placement: Placement::Unsaid,
+            stopping: None,
+        };
+        let agents: Vec<_> = agents.iter().map(agent).collect();
+        activities.follow(agents.iter(), &HostId(host.id.clone()));
+    }
+    activities
+}
+
+fn key(text: &str) -> WorkspaceKey {
+    let (host, id) = text.split_once(':').unwrap();
+    WorkspaceKey {
+        host: HostId(host.into()),
+        id: id.into(),
+    }
+}
+
+fn keys(texts: &[String]) -> Vec<WorkspaceKey> {
+    texts.iter().map(|text| key(text)).collect()
+}
+
+/// A group of the original, by its name there.
+fn fold(name: &str) -> Fold {
+    let state = State::ALL.into_iter().find(|state| state.word() == name);
+    Fold::Group(match (name, state) {
+        ("pinned", _) => return Fold::Pinned,
+        ("no-project", _) => GroupKey::NoProject,
+        ("all", _) => GroupKey::All,
+        (_, Some(state)) => GroupKey::State(state),
+        _ => GroupKey::Project(ProjectKey(name.into())),
+    })
+}
+
+fn arrangement(look: &Look) -> Arrangement {
+    let mut own = Arrangement::default();
+    own.group_by(match &*look.group_mode {
+        "project" => Grouping::Project,
+        "status" => Grouping::State,
+        _ => Grouping::None,
+    });
+    own.sort = match &*look.workspace_sort {
+        "manual" => Sort::Manual,
+        "created" => Sort::Created,
+        "lastPrompt" => Sort::LastPrompt,
+        "status" => Sort::State,
+        _ => Sort::StateChange,
+    };
+    own.shows_background = look.show_background;
+    let Folded {
+        pinned,
+        workspaces,
+        projects,
+        groups,
+    } = &look.folded;
+    own.folded.extend(pinned.then_some(Fold::Pinned));
+    own.folded.extend(workspaces.then_some(Fold::Workspaces));
+    own.folded
+        .extend(projects.iter().chain(groups).map(|name| fold(name)));
+    for name in &look.whole {
+        own.toggle_whole(fold(name));
+    }
+    let projects = |order: &[String]| order.iter().cloned().map(ProjectKey).collect();
+    let workspaces = look.order.workspaces.iter();
+    own.order = Order {
+        projects: projects(&look.order.projects),
+        pinned: keys(&look.order.pinned),
+        workspaces: workspaces
+            .map(|(project, own)| (ProjectKey(project.clone()), keys(own)))
+            .collect(),
+    };
+    own
+}
+
+fn row(row: &Row) -> Value {
+    json!({ "key": row.workspace.key.to_string(), "project": row.project })
+}
+
+/// What is the same for a section and a group.
+fn part(title: Option<&str>, is_folded: bool, rows: &Rows) -> Value {
+    let more = rows
+        .more
+        .map(|more| json!({ "isOpen": more.is_open, "hidden": more.hidden }));
+    json!({
+        "title": title, "isFolded": is_folded, "state": null, "canAdd": false, "offersFirst": false,
+        "empty": null, "leading": rows.leading.as_ref().map(row),
+        "rows": rows.shown.iter().map(row).collect::<Vec<_>>(), "more": more, "groups": [],
+    })
+}
+
+fn group(group: &Group) -> Value {
+    let mut own = part(group.title.as_deref(), group.is_folded, &group.rows);
+    own["state"] = json!(group.state.map(State::word));
+    own["canAdd"] = json!(group.can_add);
+    own["offersFirst"] = json!(group.offers_first());
+    own
+}
+
+fn sections(list: &List) -> Value {
+    let pinned = list.pinned.iter();
+    let pinned = pinned.map(|own| part(Some("Pinned"), own.is_folded, &own.rows));
+    let is_folded = list.workspaces.is_folded;
+    let section = |rows| part(Some("Workspaces"), is_folded, rows);
+    let none = Rows::default();
+    let workspaces = match &list.workspaces.body {
+        Body::Folded(rows) => section(rows),
+        Body::Empty(empty) => {
+            let mut own = section(&none);
+            own["empty"] = json!(match empty {
+                Empty::Loading => "loading",
+                Empty::NoProjects => "addOrImport",
+                Empty::Hidden => "clearFilters",
+            });
+            own
+        }
+        Body::Groups(groups) => {
+            let mut own = section(&none);
+            own["groups"] = groups.iter().map(group).collect();
+            own
+        }
+    };
+    pinned.chain([workspaces]).collect()
+}
+
+fn facts(own: &Workspace) -> Value {
+    let change = own.change.as_ref().map(|change| {
+        let checks = change.checks.map(|checks| match checks {
+            Checks::Passed => json!("passed"),
+            Checks::Failed => json!("failed"),
+            Checks::Running { done, of } => json!([done, of]),
+        });
+        let state = match change.state {
+            ChangeState::Open => "open",
+            ChangeState::Merged => "merged",
+            ChangeState::Closed => "closed",
+        };
+        json!({ "number": change.number, "state": state, "checks": checks })
+    });
+    let service = own.service.as_ref();
+    let service = service.map(|service| json!([service.name, service.is_healthy]));
+    json!({
+        "key": own.key.to_string(), "name": own.name, "state": own.state.word(),
+        "since": own.since.map(|Time(time)| time), "branch": own.branch, "waits": own.waits_for,
+        "heartbeats": own.heartbeats, "service": service, "change": change,
+    })
+}
+
+fn rows(list: &List) -> Vec<&Row> {
+    let pinned = list.pinned.iter().map(|pinned| &pinned.rows);
+    let others: Vec<&Rows> = match &list.workspaces.body {
+        Body::Folded(rows) => vec![rows],
+        Body::Empty(_) => vec![],
+        Body::Groups(groups) => groups.iter().map(|group| &group.rows).collect(),
+    };
+    let rows = pinned.chain(others);
+    let rows = rows.flat_map(|rows| rows.leading.iter().chain(&rows.shown));
+    rows.collect()
+}
+
+fn play_all(stories: &str) {
+    let mut wrong = vec![];
+    let mut count = 0;
+    for story in stories.lines() {
+        let Story {
+            seed,
+            hosts,
+            facts: known,
+            looks,
+        } = serde_json::from_str(story).unwrap();
+        let kept: Vec<_> = hosts
+            .iter()
+            .map(|host| (HostId(host.id.clone()), activities(host)))
+            .collect();
+        let shown = hosts
+            .iter()
+            .zip(&kept)
+            .map(|(host, (id, activities))| Host {
+                id,
+                told: host.has_told.then(|| Told {
+                    projects: host.projects.iter().collect(),
+                    workspaces: host.workspaces.iter().collect(),
+                }),
+                activities,
+                is_connected: host.is_connected,
+                // Until a daemon has told of its workspaces, it does not count.
+                has_times: host.has_times || !host.has_told,
+                adds_workspaces: host.adds_workspaces,
+                adds_loose_workspaces: host.adds_loose,
+            });
+        let shown: Vec<_> = shown.collect();
+        for (at, look) in looks.iter().enumerate() {
+            count += 1;
+            let mut arrangement = arrangement(look);
+            let selected = look.selected.as_deref().map(key);
+            let list = list(&shown, &mut arrangement, selected.as_ref());
+            let mut compare = |what: &str, ours: &Value, theirs: &Value| {
+                if ours != theirs {
+                    wrong.push(format!(
+                        "{seed}/{at} {what}\n   ours {ours}\n theirs {theirs}"
+                    ));
+                }
+            };
+            let theirs = &look.shown;
+            compare("list", &sections(&list), &theirs["sections"]);
+            for row in rows(&list) {
+                let ours = facts(&row.workspace);
+                let theirs = known.iter().find(|own| own["key"] == ours["key"]);
+                compare("row", &ours, theirs.unwrap_or(&Value::Null));
+            }
+            let order = &arrangement.order;
+            let texts = |keys: &[WorkspaceKey]| {
+                json!(keys.iter().map(ToString::to_string).collect::<Vec<_>>())
+            };
+            let own = json!(
+                order
+                    .projects
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+            );
+            compare("order of projects", &own, &theirs["projects"]);
+            let own = order.workspaces.iter().filter(|(_, own)| !own.is_empty());
+            let own: serde_json::Map<_, _> = own
+                .map(|(key, own)| (key.to_string(), texts(own)))
+                .collect();
+            let mut others = theirs["workspaces"].as_object().unwrap().clone();
+            others.retain(|_, own| own != &json!([]));
+            compare("order of workspaces", &own.into(), &others.into());
+        }
+    }
+    assert!(count > 0);
+    let first = wrong.iter().take(4).cloned().collect::<Vec<_>>();
+    assert!(
+        wrong.is_empty(),
+        "{} of {count} differ:\n{}",
+        wrong.len(),
+        first.join("\n")
+    );
+}
+
+#[test]
+fn lists_what_the_original_lists() {
+    play_all(include_str!("original-lists.jsonl"));
+}
+
+/// `PASEO_LISTS=<file from record-workspaces.mjs> cargo test -p paseo-workspaces -- --ignored`
+#[test]
+#[ignore = "needs a recording"]
+fn lists_what_the_original_lists_in_more_stories() {
+    play_all(&std::fs::read_to_string(std::env::var("PASEO_LISTS").unwrap()).unwrap());
+}

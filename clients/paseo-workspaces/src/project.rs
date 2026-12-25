@@ -1,0 +1,230 @@
+//! The projects of all daemons, and what is in them.
+
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use paseo_client::chat::Time;
+use paseo_client::directory::Workspaces;
+use paseo_protocol::{
+    CreationSnapshotWorkspace, WorkspaceProjectDescriptorPayload,
+    WorkspaceProjectDescriptorPayloadProjectKind as Kind,
+};
+
+use crate::activity::Activities;
+use crate::arrangement::Sort;
+use crate::collation::{by_name, by_text};
+use crate::key::{HostId, ProjectKey};
+use crate::workspace::Workspace;
+
+/// The projects and workspaces of a daemon.
+#[derive(Debug, Clone, Default)]
+pub struct Told<'a> {
+    pub projects: Vec<&'a WorkspaceProjectDescriptorPayload>,
+    pub workspaces: Vec<&'a CreationSnapshotWorkspace>,
+}
+
+impl<'a> From<&'a Workspaces> for Told<'a> {
+    fn from(all: &'a Workspaces) -> Self {
+        Self {
+            projects: all.projects().collect(),
+            workspaces: all.iter().collect(),
+        }
+    }
+}
+
+/// A daemon, with what is known of it.
+#[derive(Debug, Clone)]
+pub struct Host<'a> {
+    pub id: &'a HostId,
+    /// `None` until it has told of them.
+    pub told: Option<Told<'a>>,
+    pub activities: &'a Activities,
+    pub is_connected: bool,
+    /// Whether it says when a workspace was made and last used. Assume it until it is known.
+    pub has_times: bool,
+    /// Whether it can add a workspace to any project. To one with Git, all of them can.
+    pub adds_workspaces: bool,
+    /// Whether it can make a workspace that belongs to no project.
+    pub adds_loose_workspaces: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Project {
+    pub(crate) key: ProjectKey,
+    pub(crate) name: String,
+    pub(crate) adds_workspaces: bool,
+    pub(crate) workspaces: Vec<Arc<Workspace>>,
+    has_own_name: bool,
+}
+
+/// Everything that there is, in order.
+#[derive(Debug, Default)]
+pub(crate) struct Everything {
+    pub(crate) projects: Vec<Project>,
+    /// What belongs to no project.
+    pub(crate) loose: Vec<Arc<Workspace>>,
+}
+
+impl Everything {
+    pub(crate) fn of(hosts: &[Host<'_>], sort: Option<Sort>) -> Self {
+        let known = hosts
+            .iter()
+            .filter_map(|host| Some((host, host.told.as_ref()?)));
+        let known: Vec<_> = known.collect();
+        let mut keys = Keys::new(
+            known
+                .iter()
+                .flat_map(|(_, all)| all.projects.iter().copied()),
+        );
+        let mut projects = BTreeMap::new();
+        // Projects of later daemons can have the same key, so all of them come first.
+        let keys = known.iter().map(|(host, all)| {
+            let own = keys.of_host(host.id, all);
+            for project in &all.projects {
+                add(&mut projects, &own[&*project.project_id], project, host);
+            }
+            own
+        });
+        let keys: Vec<_> = keys.collect();
+        let mut loose = vec![];
+        for ((host, all), keys) in known.iter().zip(&keys) {
+            for said in &all.workspaces {
+                let activity = host.activities.get(said.id.trim());
+                let own = |key| Arc::new(Workspace::new(said, host.id, key, activity));
+                let Some(id) = said.project_id.as_deref() else {
+                    loose.push(own(None));
+                    continue;
+                };
+                // Without its project, it waits until the daemon tells of that.
+                let key = keys.get(id);
+                if let Some(project) = key.and_then(|key| projects.get_mut(key)) {
+                    project.workspaces.push(own(key.cloned()));
+                }
+            }
+        }
+        let mut projects: Vec<Project> = projects.into_values().collect();
+        projects
+            .sort_by(|a, b| by_name(&a.name, &b.name).then_with(|| by_text(&a.key.0, &b.key.0)));
+        for project in &mut projects {
+            order(&mut project.workspaces, sort);
+        }
+        order(&mut loose, sort);
+        Self { projects, loose }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.projects.is_empty() && self.loose.is_empty()
+    }
+
+    pub(crate) fn workspaces(&self) -> impl Iterator<Item = &Arc<Workspace>> {
+        let in_projects = self.projects.iter().flat_map(|project| &project.workspaces);
+        in_projects.chain(&self.loose)
+    }
+
+    /// Leaves out other workspaces, and projects that have only such.
+    pub(crate) fn keep(&mut self, wanted: impl Fn(&Workspace) -> bool) {
+        self.projects.retain_mut(|project| {
+            let was_empty = project.workspaces.is_empty();
+            project.workspaces.retain(|workspace| wanted(workspace));
+            was_empty || !project.workspaces.is_empty()
+        });
+        self.loose.retain(|workspace| wanted(workspace));
+    }
+}
+
+fn add(
+    projects: &mut BTreeMap<ProjectKey, Project>,
+    key: &ProjectKey,
+    said: &WorkspaceProjectDescriptorPayload,
+    host: &Host<'_>,
+) {
+    let adds = host.adds_workspaces || said.project_kind == Kind::Git;
+    let own_name = said.project_custom_name.clone().flatten();
+    let has_own_name = own_name.as_ref().is_some_and(|name| !name.is_empty());
+    let Some(known) = projects.get_mut(key) else {
+        let project = Project {
+            key: key.clone(),
+            name: own_name.unwrap_or_else(|| said.project_display_name.clone()),
+            adds_workspaces: adds,
+            workspaces: vec![],
+            has_own_name,
+        };
+        projects.insert(key.clone(), project);
+        return;
+    };
+    known.adds_workspaces |= adds;
+    if let Some(name) = own_name
+        && has_own_name
+        && !known.has_own_name
+    {
+        known.name = name;
+        known.has_own_name = true;
+    }
+}
+
+/// Finds a key for each project. The same repository on two daemons gets the same.
+struct Keys {
+    taken: BTreeSet<String>,
+}
+
+impl Keys {
+    fn new<'a>(all: impl Iterator<Item = &'a WorkspaceProjectDescriptorPayload>) -> Self {
+        let shared = all.filter_map(shared_key).map(Into::into);
+        Self {
+            taken: shared.collect(),
+        }
+    }
+
+    fn of_host<'a>(&mut self, host: &HostId, all: &Told<'a>) -> BTreeMap<&'a str, ProjectKey> {
+        let mut counts = BTreeMap::new();
+        for key in all.projects.iter().copied().filter_map(shared_key) {
+            *counts.entry(key).or_insert(0) += 1;
+        }
+        let keys = all.projects.iter().map(|project| {
+            let id = &*project.project_id;
+            // Two copies of a repository on one daemon are two projects.
+            let shared = shared_key(project).filter(|key| counts[key] == 1);
+            let key = shared.map_or_else(|| self.own(host, id), Into::into);
+            (id, ProjectKey(key))
+        });
+        keys.collect()
+    }
+
+    fn own(&mut self, host: &HostId, id: &str) -> String {
+        let first = serde_json::json!([host.0, id]).to_string();
+        let others = (0..).map(|n| serde_json::json!(["placement", host.0, id, n]).to_string());
+        let mut keys = std::iter::once(first).chain(others);
+        let key = keys.find(|key| !self.taken.contains(key));
+        let key = key.expect("there is always one more");
+        self.taken.insert(key.clone());
+        key
+    }
+}
+
+fn shared_key(project: &WorkspaceProjectDescriptorPayload) -> Option<&str> {
+    project.project_key.as_deref().filter(|key| !key.is_empty())
+}
+
+fn order(workspaces: &mut [Arc<Workspace>], sort: Option<Sort>) {
+    match sort {
+        Some(sort) => workspaces.sort_by(|a, b| by_time(a, b, sort)),
+        None => workspaces.sort_by(|a, b| by_name(&a.name, &b.name).then_with(|| by_key(a, b))),
+    }
+}
+
+/// The latest first.
+pub(crate) fn by_time(a: &Workspace, b: &Workspace, sort: Sort) -> Ordering {
+    let time = |own: &Workspace| {
+        let time = match sort {
+            Sort::LastPrompt => own.last_prompt.or(own.created),
+            _ => own.created,
+        };
+        time.unwrap_or(Time(0))
+    };
+    time(b).cmp(&time(a)).then_with(|| by_key(a, b))
+}
+
+pub(crate) fn by_key(a: &Workspace, b: &Workspace) -> Ordering {
+    by_text(&a.key.to_string(), &b.key.to_string())
+}
