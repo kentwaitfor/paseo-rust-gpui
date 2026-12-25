@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::EventKind;
 
 use super::follower::Follower;
+use super::together::{Identity, Member};
 use super::{ChangeKind, Shared, WatchError, failed, is_missing, only_updates};
 
 /// The system allows only so many, for all programs of a user together.
@@ -28,9 +29,6 @@ const STARTS_OVER: bool = cfg!(target_os = "macos");
 /// How long after such a start something can be missing.
 const UNSURE: Duration = Duration::from_secs(4);
 
-/// What stays the same if a folder is renamed.
-type Identity = (u64, u64);
-
 /// When a file was last changed in any way. `None` if it is gone.
 type Changed = Option<(i64, i64)>;
 
@@ -41,7 +39,7 @@ fn changed(file: &Path) -> Changed {
 
 pub struct Folders {
     shared: Arc<Shared>,
-    watcher: RecommendedWatcher,
+    watcher: Member,
     limit: usize,
     watched: HashMap<PathBuf, Identity>,
     /// The folders that were made since the first look, with the files in them as they were told.
@@ -55,7 +53,7 @@ pub struct Folders {
 }
 
 impl Folders {
-    pub fn new(shared: Arc<Shared>, watcher: RecommendedWatcher, limit: usize) -> Self {
+    pub fn new(shared: Arc<Shared>, watcher: Member, limit: usize) -> Self {
         Self {
             shared,
             watcher,
@@ -113,8 +111,7 @@ impl Folders {
         self.made.remove(folder);
         if self.watched.remove(folder).is_some() {
             self.has_started_over();
-            // The system stops by itself if the folder is gone.
-            let _ = self.watcher.unwatch(folder);
+            self.watcher.unwatch(folder);
         }
     }
 
@@ -134,7 +131,7 @@ impl Folders {
                 return Err(self.too_many());
             }
             self.has_started_over();
-            if let Err(error) = self.watcher.watch(folder, RecursiveMode::NonRecursive) {
+            if let Err(error) = self.watcher.watch(folder, identity) {
                 if self.identity(folder)?.is_none() {
                     return Ok(None);
                 }
