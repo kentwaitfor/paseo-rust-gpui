@@ -9,6 +9,8 @@ mod hosts;
 #[cfg(target_os = "macos")]
 mod menus;
 mod motion;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod placement;
 mod project_config;
 mod settings;
 mod setup;
@@ -18,8 +20,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Entity, Global, TitlebarOptions, WeakEntity, Window, WindowBounds,
-    WindowDecorations, WindowOptions, point, px, size,
+    App, Entity, Global, TitlebarOptions, WeakEntity, Window, WindowDecorations, WindowOptions,
+    point, px,
 };
 use paseo_hosts::Direct;
 use paseo_settings_view::Choices;
@@ -85,12 +87,16 @@ struct Kept {
 impl Global for Kept {}
 
 fn open(kept: Kept, cx: &mut App) {
-    let options = window_options(cx);
+    let options = window_options(&*kept.storage, cx);
     cx.open_window(options, move |window, cx| {
         #[cfg(target_os = "ios")]
         status_bar(window);
         let (shell, _) = fill(&kept, daemon::nearest(), window, cx);
-        shell.update(cx, |_, cx| motion::follow(window, cx));
+        shell.update(cx, |_, cx| {
+            motion::follow(window, cx);
+            #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+            placement::follow(kept.storage.clone(), window, cx);
+        });
         shell
     })
     .detach_and_log_err(cx);
@@ -174,10 +180,21 @@ fn pointer() -> Pointer {
 }
 
 /// As the original's desktop app opens a window. Phones and browsers choose the size themselves.
-fn window_options(cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
+#[cfg_attr(
+    any(target_family = "wasm", target_os = "ios"),
+    expect(unused_variables, reason = "there is one place for the window")
+)]
+fn window_options(storage: &dyn Storage, cx: &App) -> WindowOptions {
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    let (bounds, display_id) = placement::find(storage, cx);
+    #[cfg(any(target_family = "wasm", target_os = "ios"))]
+    let (bounds, display_id) = (
+        gpui::WindowBounds::centered(None, gpui::size(px(1200.), px(800.)), cx),
+        None,
+    );
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(bounds),
+        display_id,
         titlebar: Some(TitlebarOptions {
             title: Some("Paseo".into()),
             appears_transparent: true,
