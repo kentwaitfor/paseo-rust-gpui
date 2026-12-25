@@ -11,7 +11,7 @@ use futures_util::future::join_all;
 use indexmap::IndexMap;
 use paseo_core::agents::Standing;
 use paseo_core::suggestions::holds;
-use paseo_screen::{Palette, Size};
+use paseo_screen::{InputModes, Palette, Size};
 use paseo_terminals::{
     Activity, Attention, Cut, Environment, Id, Lines, Listed, News, Opened, Reported,
     Request as Opening, Revision, Start, Working,
@@ -241,6 +241,13 @@ impl Terminals {
 
     pub fn has(&self, id: &Id) -> bool {
         find(&mut self.known(), id).is_some()
+    }
+
+    /// What the program in the terminal asked for about its input.
+    pub fn input_modes(&self, id: &Id) -> Option<InputModes> {
+        let mut known = self.known();
+        let entry = find(&mut known, id)?;
+        Some(InputModes::from_preamble(&entry.preamble))
     }
 
     pub fn all(&self) -> Vec<Shown> {

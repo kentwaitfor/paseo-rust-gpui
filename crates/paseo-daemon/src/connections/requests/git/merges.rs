@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use paseo_core::git::branch_name;
 use paseo_protocol::{
     CheckoutDiffGetResponsePayloadError as WireError, CheckoutDiscardChangesRequest,
     CheckoutDiscardChangesResponse, CheckoutDiscardChangesResponsePayload,
@@ -14,6 +15,7 @@ use paseo_protocol::{
 };
 
 use super::actions::act;
+use super::pull_requests::ask_again;
 use super::{Reply, unknown};
 use crate::adapters::git::{self, Merge, NotDone};
 use crate::connections::Daemon;
@@ -64,6 +66,9 @@ async fn pull(daemon: &Arc<Daemon>, request: CheckoutPullRequest) -> CheckoutPul
     let folder = request.cwd.clone();
     let work = async move { git::pull(&folder).await };
     let error = act(daemon, &request.cwd, work).await.err();
+    if error.is_none() {
+        ask_again(daemon, &request.cwd);
+    }
     CheckoutPullResponse {
         r#type: Default::default(),
         payload: CheckoutPullResponsePayload {
@@ -77,8 +82,12 @@ async fn pull(daemon: &Arc<Daemon>, request: CheckoutPullRequest) -> CheckoutPul
 
 async fn send(daemon: &Arc<Daemon>, request: CheckoutPushRequest) -> CheckoutPushResponse {
     let folder = request.cwd.clone();
-    let work = async move { git::send(&folder).await };
+    let all = daemon.workspaces.all_worktrees().to_owned();
+    let work = async move { git::send(&folder, &all).await };
     let error = act(daemon, &request.cwd, work).await.err();
+    if error.is_none() {
+        ask_again(daemon, &request.cwd);
+    }
     CheckoutPushResponse {
         r#type: Default::default(),
         payload: CheckoutPushResponsePayload {
@@ -99,6 +108,9 @@ async fn merge_from(
     let only_clean = request.require_clean_target != Some(false);
     let work = async move { git::merge_from(&folder, base.as_deref(), only_clean).await };
     let error = act(daemon, &request.cwd, work).await.err();
+    if error.is_none() {
+        ask_again(daemon, &request.cwd);
+    }
     CheckoutMergeFromBaseResponse {
         r#type: Default::default(),
         payload: CheckoutMergeFromBaseResponsePayload {
@@ -134,7 +146,7 @@ async fn try_merge_into(
     if request.require_clean_target == Some(true) && state.dirty {
         return Err(unknown(&NotDone::Dirty));
     }
-    let base = state.base.map(|base| base.branch);
+    let base = state.base.map(|base| branch_name(&base.name).to_owned());
     let base = request.base_ref.clone().or(base);
     let base = base.filter(|base| !base.is_empty());
     let base = base.ok_or_else(|| unknown(&"Base branch is required for merge"))?;
@@ -145,6 +157,7 @@ async fn try_merge_into(
     };
     let work = async move { git::merge_into(&folder, &base, how).await };
     let place = act(daemon, &request.cwd, work).await?;
+    ask_again(daemon, &place);
     if place != request.cwd {
         daemon.workspaces.read_again(&place).await;
     }

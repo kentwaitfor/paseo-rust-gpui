@@ -12,6 +12,7 @@ import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { originalDaemon } from "./daemon.ts";
+import { withoutProviders } from "./programs.ts";
 
 const PASSWORD = "parity-password";
 const program = originalDaemon();
@@ -34,7 +35,7 @@ function start(extra: Record<string, string> = {}): ChildProcess {
     detached: true,
     stdio: ["ignore", "ignore", "pipe"],
     env: {
-      PATH: process.env.PATH,
+      PATH: withoutProviders(process.env.PATH ?? ""),
       HOME: home,
       TMPDIR: os.tmpdir(),
       SHELL: "/bin/sh",

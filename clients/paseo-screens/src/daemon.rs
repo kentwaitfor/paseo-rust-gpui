@@ -54,7 +54,8 @@ pub trait Daemon {
 /// All that is known of a daemon, but for the chats.
 #[derive(Debug, Clone, Default)]
 pub struct Told {
-    /// The id that it gives itself. `None` until it was there for the first time.
+    /// The id that it gives itself. `None` as long as it is away. What it said about itself before
+    /// still counts then.
     pub host: Option<String>,
     pub is_connected: bool,
     /// Whether it says when a workspace was made and last used.

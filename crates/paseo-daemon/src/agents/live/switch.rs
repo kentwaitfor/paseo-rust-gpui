@@ -14,7 +14,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use super::{Given, Live, Place, State};
-use crate::adapters::storage::Moving;
+use crate::adapters::storage::{Conversation, Moving};
 use crate::agents::{AgentError, Message, Queued, When, check_enabled, now, prepare};
 use crate::catalogs::Offered;
 use crate::providers::{Opened, Opening, Provider};
@@ -351,7 +351,7 @@ impl State {
 
     fn handover(&mut self, to: &str) -> Result<Handover, AgentError> {
         let title = self.agent.title.clone();
-        let tell = |agent: &super::Agent, history: &super::History| {
+        let tell = |agent: &super::Agent, history: &Conversation| {
             hand_over(history, &agent.provider, to, title.as_deref(), &agent.cwd)
         };
         self.look(tell)
@@ -360,7 +360,7 @@ impl State {
     /// Puts the conversation before a message if the provider has heard nothing of it yet.
     pub(super) fn introduce(&mut self, prompt: &mut Prompt) -> Result<(), AgentError> {
         let is_chat = |block: &Block| matches!(block, Block::Attached(one) if one["contextKind"] == "chat_history");
-        if !self.history()?.is_new_to_provider() || prompt.blocks.iter().any(is_chat) {
+        if !self.history()?.is_new_to_provider()? || prompt.blocks.iter().any(is_chat) {
             return Ok(());
         }
         let provider = self.agent.provider.clone();
@@ -374,8 +374,12 @@ impl State {
     pub(super) fn reject(&mut self, turn: &str) {
         let (agent, storage) = (self.agent.id.clone(), Arc::clone(&self.storage));
         let Ok(history) = self.history() else { return };
-        for entry in history.reject(turn) {
-            if let Err(error) = storage.conversations.update(&agent, entry) {
+        let rejected = history.reject(turn).unwrap_or_else(|error| {
+            tracing::error!(%error, agent, "refused messages were not noted");
+            vec![]
+        });
+        for entry in rejected {
+            if let Err(error) = super::save_change(&storage, &agent, history, [entry]) {
                 tracing::error!(%error, agent, "a refused message was not noted");
             }
         }
@@ -400,12 +404,14 @@ impl State {
 
         let storage = Arc::clone(&self.storage);
         let history = self.history()?;
-        let added = history.append(&moving.to_provider, item.clone(), None, &at);
+        let added = history.append(&moving.to_provider, item.clone(), None, &at)?;
         moving.marker = Some(added.seq);
         let saved = storage
             .conversations
             .move_over(&agent.id, &added, &item, moving);
-        let (seq, epoch) = (added.seq, history.epoch.clone());
+        let seq = added.seq;
+        history.shelved(seq, saved.is_ok());
+        let epoch = history.epoch.clone();
         let retirements = history.retirements();
         if let Err(error) = saved {
             // It is read again, as it is on the disk.
