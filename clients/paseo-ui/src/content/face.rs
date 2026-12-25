@@ -123,6 +123,19 @@ impl Fonts<'_> {
         }
     }
 
+    /// How far below the middle of a line letters stand, if what "Mg" fills is centered.
+    pub fn below_middle(&self, face: Face) -> f32 {
+        let (font, size) = (self.id(face), px(face.size));
+        // GPUI tells only on a Mac how far a letter reaches down. For the others, that is close to what the font says.
+        let below = if cfg!(any(target_os = "macos", target_os = "ios")) {
+            let bounds = self.system.typographic_bounds(font, size, 'g');
+            bounds.map_or(px(0.), |bounds| -bounds.origin.y)
+        } else {
+            self.system.descent(font, size).abs()
+        };
+        f32::from(self.system.cap_height(font, size) - below) / 2.
+    }
+
     pub fn x_height(&self, face: Face) -> f32 {
         f32::from(self.system.x_height(self.id(face), px(face.size)))
     }

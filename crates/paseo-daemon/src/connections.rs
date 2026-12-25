@@ -17,6 +17,7 @@ mod file_requests;
 mod frames;
 mod guard;
 mod handshake;
+pub mod host_looks;
 mod import_requests;
 mod keeping_requests;
 mod label_requests;
@@ -104,7 +105,6 @@ pub use config_requests::follow_projects;
 pub use creations::Creations;
 use creations::Makers;
 pub use downloads::Downloads;
-pub use requests::follow_code_hosts;
 
 /// The turns of workspaces that are put away or brought back.
 pub type Lanes = lanes::Lanes<workspace_requests::Put>;
@@ -174,6 +174,7 @@ impl Daemon {
             agents: &self.agents,
             workspaces: &self.workspaces,
             scripts: &self.scripts,
+            hosts: &self.code_hosts,
         }
     }
 }

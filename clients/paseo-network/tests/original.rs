@@ -5,6 +5,7 @@
 
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use paseo_client::chat::{Content, Picture};
@@ -12,7 +13,8 @@ use paseo_client::chats::{self, Activity, OpenChat};
 use paseo_client::checkouts::branches::NotSwitched;
 use paseo_client::checkouts::{Action, ActionKind, CheckoutStatus, Fetched, Progress as Done};
 use paseo_client::connection::State;
-use paseo_client::directory::{self, Intent, Placement, Progress};
+use paseo_client::directory::{self, ArchiveWish, Intent, Placement, Progress, Wanted, WishNews};
+use paseo_client::files::{FileKind, Read, ReadFile};
 use paseo_client::hello::{ClientId, Introduction, Password};
 use paseo_client::prompts::Draft;
 use paseo_client::synced::{Shown, Status, WorkspaceArchive};
@@ -318,6 +320,60 @@ async fn a_checkout_follows_the_daemon() {
 
 #[tokio::test]
 #[ignore = "needs the original daemon"]
+async fn files_come_as_they_are() {
+    let daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-files-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    // More than one piece.
+    let bytes: Vec<_> = (0..700_000_u32).flat_map(u32::to_le_bytes).collect();
+    std::fs::write(folder.join("src/data.bin"), &bytes).unwrap();
+    std::fs::write(folder.join("a.txt"), "é\n").unwrap();
+
+    let client = daemon.client("reader", None);
+    client.connect().await.unwrap();
+    open_project(&client, &folder).await;
+    let root = folder.to_str().unwrap();
+
+    let listed = client.list_folder(root, ".").await.unwrap();
+    let mut names: Vec<_> = listed.entries.iter().map(|entry| &*entry.name).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["a.txt", "src"]);
+    let missing = client.list_folder(root, "gone").await.unwrap_err();
+    assert!(matches!(missing, Failure::Refused { .. }), "{missing}");
+
+    let wanted = ReadFile::new(root, "src/data.bin");
+    let Read::File(file) = client.read_file(wanted.clone()).await.unwrap() else {
+        panic!("a file that nobody has yet");
+    };
+    assert!(*file.bytes == *bytes);
+    assert_eq!(file.about.kind, FileKind::Binary);
+
+    let mut again = wanted.clone();
+    again.unless.clone_from(&file.about.revision);
+    let same = client.read_file(again).await.unwrap();
+    assert_eq!(same, Read::Same(file.about));
+    let mut small = wanted;
+    small.at_most = Some(1000);
+    let too_large = client.read_file(small).await.unwrap_err();
+    assert_eq!(too_large.to_string(), "File is too large to display");
+
+    let text = client.read_file(ReadFile::new(root, "a.txt")).await;
+    let Read::File(text) = text.unwrap() else {
+        panic!("a file that nobody has yet");
+    };
+    assert_eq!(
+        (&*text.bytes, text.about.kind),
+        ("é\n".as_bytes(), FileKind::Text)
+    );
+
+    drop(client);
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
 async fn changes_are_put_aside_for_another_branch() {
     let daemon = Daemon::start(None).await;
     let folder = std::env::temp_dir().canonicalize().unwrap();
@@ -449,6 +505,81 @@ async fn the_directory_follows_the_daemon() {
     hidden.agreed();
 
     drop((client, writer));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn agents_are_archived_and_brought_back() {
+    let daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-agents-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let client = daemon.client("reader", None);
+    let mut directory = client.directory();
+    client.connect().await.unwrap();
+    let workspace = open_project(&client, &folder).await;
+    for _ in 0..2 {
+        create_agent(&client, &workspace, "echo", &folder).await;
+    }
+    looks(&mut directory, |shown| shown.agents.iter().count() == 2).await;
+    let agents: Vec<_> = (directory.shown().agents.iter())
+        .map(|agent| agent.said.id.clone())
+        .collect();
+    let is_archived = |shown: &directory::Shown, id: &str| {
+        let agent = shown.agents.get(id);
+        agent.is_none_or(|agent| agent.said.archived_at.iter().flatten().next().is_some())
+    };
+    let wish = |id: &String, wanted| ArchiveWish::new(id, wanted);
+
+    // It shows long before the daemon hears of it.
+    let first = &agents[0];
+    let was = directory.shown().agents.get(first).cloned().map(Arc::new);
+    let archiving = client.archive(wish(first, Wanted::Archived));
+    looks(&mut directory, |shown| {
+        is_archived(shown, first) && shown.archiving.get(first) == Some(&Wanted::Archived)
+    })
+    .await;
+    archiving.settled().await.unwrap();
+    let shown = directory.shown();
+    assert!(is_archived(&shown, first) && shown.archiving.is_empty());
+
+    let back = ArchiveWish {
+        was,
+        ..wish(first, Wanted::Active)
+    };
+    client.archive(back).settled().await.unwrap();
+    looks(&mut directory, |shown| {
+        agents.iter().all(|id| !is_archived(shown, id))
+    })
+    .await;
+
+    // A change of mind at once never gets to the daemon.
+    let first_word = client.archive(wish(first, Wanted::Archived));
+    let last_word = client.archive(wish(first, Wanted::Active));
+    first_word.settled().await.unwrap();
+    last_word.settled().await.unwrap();
+    assert!(!is_archived(&directory.shown(), first));
+
+    let all = agents.iter().map(|id| wish(id, Wanted::Archived));
+    for archiving in client.archive_all(all) {
+        archiving.settled().await.unwrap();
+    }
+    looks(&mut directory, |shown| {
+        agents.iter().all(|id| is_archived(shown, id))
+    })
+    .await;
+
+    let mut unknown = client.archive(wish(&"nobody".into(), Wanted::Active));
+    let refused = unknown.next().await;
+    assert!(
+        matches!(refused, Some(WishNews::Refused(Failure::Refused { .. }))),
+        "{refused:?}"
+    );
+    assert_eq!(unknown.next().await, None);
+
+    drop((client, directory));
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
 }
