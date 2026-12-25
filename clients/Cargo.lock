@@ -4028,6 +4028,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-completion"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-text-match",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-composer"
 version = "0.22.4-alpha.1"
 dependencies = [
