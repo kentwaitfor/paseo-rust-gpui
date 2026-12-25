@@ -14,7 +14,7 @@ use super::rewind::{FRAME, show_row};
 use super::{App, WHILE, agent, agent_tab};
 
 /// The key that looks for a text.
-fn find(app: &mut App) {
+pub(crate) fn find(app: &mut App) {
     app.driver.press(match Keyboard::NATIVE {
         Keyboard::Mac => "cmd-f",
         Keyboard::Other => "ctrl-f",
