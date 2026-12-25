@@ -17,6 +17,7 @@ pub mod modes;
 pub mod mouse;
 pub mod moving;
 pub mod paste;
+pub mod profiles;
 pub mod screen;
 pub mod scrolling;
 pub mod search;

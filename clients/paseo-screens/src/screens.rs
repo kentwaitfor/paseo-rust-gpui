@@ -504,6 +504,7 @@ impl Screens {
             view.show(tabs, cx);
             view.can_reopen(can_reopen, cx);
         });
+        self.offer_new_tabs(cx);
     }
 
     fn follow_agents(&mut self) {
@@ -903,7 +904,8 @@ impl Screens {
                 self.show(window, cx);
             }
             TabsEvent::New(NewTab::Agent) => self.new_agent(window, cx),
-            TabsEvent::New(NewTab::Terminal) => self.new_terminal(window, cx),
+            TabsEvent::New(NewTab::Terminal) => self.new_terminal(None, window, cx),
+            TabsEvent::New(NewTab::Profile(id)) => self.start_profile(id, window, cx),
             TabsEvent::Reopen => self.reopen_last(window, cx),
             TabsEvent::Close(closing, tab) => self.close_tabs(*closing, tab, window, cx),
             TabsEvent::CopyId(tab) => copy_id(tab, cx),

@@ -576,24 +576,24 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                     .text_color(DONE)
                     .into_any_element(),
             ),
-            Status::Idle => item.front.map(|front| match front {
-                Front::Icon(drawing, size, color) => {
+            Status::Idle => match item.front {
+                Some(Front::Icon(drawing, size, color)) => {
                     let usual = if item.has_bright_icon {
                         colors.foreground
                     } else {
                         colors.foreground_muted
                     };
                     let drawing = drawing.draw(size, sizing);
-                    drawing
-                        .text_color(color.unwrap_or(usual))
-                        .into_any_element()
+                    let color = color.unwrap_or(usual);
+                    Some(drawing.text_color(color).into_any_element())
                 }
-                Front::Swatch(color) => swatch(color, theme).into_any_element(),
-                Front::Dot(color) => {
+                Some(Front::Swatch(color)) => Some(swatch(color, theme).into_any_element()),
+                Some(Front::Dot(color)) => {
                     let dot = div().size(px(10.)).rounded(radius::FULL).bg(color);
-                    dot.into_any_element()
+                    Some(dot.into_any_element())
                 }
-            }),
+                None => item.has_room_for_icon.then(|| div().into_any_element()),
+            },
         };
         let (label, is_idle) = match &item.status {
             Status::Pending(label) | Status::Done(label) => (label, false),

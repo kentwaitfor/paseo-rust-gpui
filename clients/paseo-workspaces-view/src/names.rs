@@ -110,6 +110,10 @@ pub const NEW_AGENT: Name = Name::new("workspace-new-tab-menu-agent");
 pub const NEW_TERMINAL: Name = Name::new("workspace-new-tab-menu-terminal");
 pub const REOPEN_CLOSED: Name = Name::new("workspace-new-tab-menu-reopen-closed");
 
+pub fn terminal_profile(id: &str) -> Name {
+    Name::of("workspace-new-tab-menu-terminal-profile", id)
+}
+
 /// The cross on it.
 pub fn close_tab(subject: &Subject) -> Name {
     match subject {

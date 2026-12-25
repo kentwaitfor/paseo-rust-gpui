@@ -182,6 +182,21 @@ try {
   x("xdotool", "windowsize", window, String(1000 * SCALE), String(600 * SCALE));
   await page.setViewportSize({ width: 1000, height: 600 });
   await look("smaller");
+  await client.patchDaemonConfig({
+    terminalProfiles: [
+      { id: "guessed", name: "Guessed by its command", command: "/usr/local/bin/cursor-agent" },
+      { id: "chosen", name: "Chosen", command: "sh", icon: "gemini" },
+      { id: "unknown", name: "Unknown icon", command: "sh", icon: "nobody" },
+      { id: "plain", name: "Without an icon", command: "/bin/sh", args: ["-c", "echo started {{{prompt}}}; exec sleep 1000"] },
+    ],
+  });
+  await delay(500);
+  await point("workspace-new-tab-button", "left");
+  await look("profiles");
+  // The menu of the original has more in it, so its items are in other places.
+  await page.getByTestId("workspace-new-tab-menu-terminal-profile:plain").click();
+  x("xdotool", "key", "Up", "Return");
+  await look("profile-started");
   await client.killTerminal(ids[1]);
   await look("closed");
   await world.daemon.stop();

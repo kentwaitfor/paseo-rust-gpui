@@ -73,10 +73,28 @@ pub enum TabsEvent {
 }
 
 /// What a new tab can be about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NewTab {
     Agent,
+    /// With the user's shell.
     Terminal,
+    /// With what the profile with this ID starts.
+    Profile(String),
+}
+
+/// What the menu for new tabs offers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewTabs {
+    pub profiles: Vec<TerminalProfile>,
+    /// Another terminal is still being made.
+    pub is_making_terminal: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalProfile {
+    pub id: String,
+    pub name: String,
+    pub icon: Option<Icon>,
 }
 
 pub struct TabsView {
@@ -87,6 +105,7 @@ pub struct TabsView {
     clock: Rc<dyn Fn(&App) -> Zoned>,
     new_tab: Entity<Menu<TabsEvent>>,
     can_reopen: bool,
+    new: NewTabs,
     /// Of the tab that had the last right click.
     of_tab: Option<(Entity<Menu<TabsEvent>>, Subscription)>,
     /// It looks as if the mouse were on it since its menu opened, until the mouse leaves it.
@@ -97,7 +116,7 @@ pub struct TabsView {
 impl EventEmitter<TabsEvent> for TabsView {}
 
 /// What the button for a new tab offers.
-fn new_tabs(can_reopen: bool) -> Vec<Entry<TabsEvent>> {
+fn new_tabs(can_reopen: bool, new: &NewTabs) -> Vec<Entry<TabsEvent>> {
     let item = |name: Name, label: &'static str, icon: Icon, event: TabsEvent| {
         Item::new(name, label, event).icon_of(icon, icon::SM)
     };
@@ -110,14 +129,29 @@ fn new_tabs(can_reopen: bool) -> Vec<Entry<TabsEvent>> {
         Icon::SquareTerminal,
         terminal,
     );
+    let terminal = terminal.shortcut(NEW_TERMINAL);
     let (label, event) = ("Reopen closed tab", TabsEvent::Reopen);
     let reopen = item(names::REOPEN_CLOSED, label, Icon::RotateCcw, event);
-    vec![
+    let mut entries = vec![
         agent.into(),
-        terminal.shortcut(NEW_TERMINAL).into(),
+        terminal.disabled(new.is_making_terminal).into(),
         Entry::Separator,
         reopen.shortcut(REOPEN_CLOSED).disabled(!can_reopen).into(),
-    ]
+    ];
+    if !new.profiles.is_empty() {
+        entries.extend([Entry::Separator, Entry::Label("Terminal profiles".into())]);
+    }
+    entries.extend(new.profiles.iter().map(|profile| {
+        let event = TabsEvent::New(NewTab::Profile(profile.id.clone()));
+        let name = names::terminal_profile(&profile.id);
+        let item = Item::new(name, profile.name.clone(), event).disabled(new.is_making_terminal);
+        let item = match profile.icon {
+            Some(own) => item.icon_of(own, icon::SM),
+            None => item.room_for_icon(),
+        };
+        item.into()
+    }));
+    entries
 }
 
 impl TabsView {
@@ -125,13 +159,14 @@ impl TabsView {
     pub fn new(clock: impl Fn(&App) -> Zoned + 'static, cx: &mut Context<Self>) -> Self {
         let new_tab = cx.new(|cx| {
             let mut menu = Menu::new(names::NEW_TAB_MENU, Opens::Below, cx).least_width(px(200.));
-            menu.show(new_tabs(false), cx);
+            menu.show(new_tabs(false, &NewTabs::default()), cx);
             menu
         });
         Self {
             _new_tab: cx.subscribe(&new_tab, Self::hear_menu),
             new_tab,
             can_reopen: false,
+            new: NewTabs::default(),
             of_tab: None,
             lit: None,
             tabs: vec![],
@@ -160,9 +195,20 @@ impl TabsView {
     pub fn can_reopen(&mut self, can_reopen: bool, cx: &mut Context<Self>) {
         if self.can_reopen != can_reopen {
             self.can_reopen = can_reopen;
-            self.new_tab
-                .update(cx, |menu, cx| menu.show(new_tabs(can_reopen), cx));
+            self.show_new_tabs(cx);
         }
+    }
+
+    pub fn offer(&mut self, new: NewTabs, cx: &mut Context<Self>) {
+        if self.new != new {
+            self.new = new;
+            self.show_new_tabs(cx);
+        }
+    }
+
+    fn show_new_tabs(&self, cx: &mut Context<Self>) {
+        let entries = new_tabs(self.can_reopen, &self.new);
+        self.new_tab.update(cx, |menu, cx| menu.show(entries, cx));
     }
 
     /// These have a spinner in place of their cross.
