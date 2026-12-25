@@ -19,7 +19,7 @@ use crate::agents::{AgentError, When, ambiguous};
 use crate::followers::Follow;
 
 /// The tools that work so far.
-const READY: [&str; 15] = [
+const READY: [&str; 18] = [
     "create_agent",
     "send_agent_prompt",
     "subscribe_agent",
@@ -33,6 +33,9 @@ const READY: [&str; 15] = [
     "update_agent",
     "get_agent_activity",
     "set_agent_mode",
+    "list_providers",
+    "list_models",
+    "inspect_provider",
     "list_pending_permissions",
     "respond_to_permission",
 ];
@@ -175,6 +178,9 @@ impl Toolbox for Tools {
                 "update_agent" => self.update(read(arguments)?).await,
                 "get_agent_activity" => self.activity(read(arguments)?).await,
                 "set_agent_mode" => self.set_mode(read(arguments)?).await,
+                "list_providers" => self.providers().await,
+                "list_models" => self.models(arguments).await,
+                "inspect_provider" => self.inspect(arguments).await,
                 "list_pending_permissions" => Ok(self.permissions().await),
                 "respond_to_permission" => self.respond(read(arguments)?).await,
                 _ => Err(format!("This daemon does not have the tool {tool} yet")),
@@ -184,6 +190,16 @@ impl Toolbox for Tools {
 }
 
 impl Tools {
+    /// The agent that uses the tool. `None` is the user.
+    pub(super) async fn calling(&self) -> Result<Option<Agent>, String> {
+        let Some(id) = &self.caller else {
+            return Ok(None);
+        };
+        let caller = self.daemon.agents.get(id).await;
+        let caller = caller.map_err(|_| format!("Parent agent {id} not found"))?;
+        Ok(Some(caller))
+    }
+
     async fn meant(&self, id: &str) -> Result<String, String> {
         self.daemon.agents.meant(id).await
     }
@@ -198,8 +214,9 @@ impl Tools {
             true => format!("Agent {id} not found"),
             false => format!("Agent not found: {id}"),
         })?;
-        if letter.session_mode.is_some() {
-            return Err("This daemon cannot change an agent's mode with a prompt yet".into());
+        let mode = letter.session_mode;
+        if mode.is_some() {
+            self.check_itself(&id, mode.as_deref(), None).await?;
         }
         let when = match letter.active_turn_behavior {
             Some(AgentActiveTurnBehavior::Queue) => When::Next,
@@ -214,8 +231,18 @@ impl Tools {
         };
         let message = waits.then(|| Uuid::new_v4().to_string());
         let text = letter.prompt;
-        let sent = agents.send_from(&id, &*text, sender, message.as_deref(), when);
-        let queued = sent.await.map_err(plain)?;
+        let sent = match mode {
+            Some(mode) => {
+                agents
+                    .send_in_mode(&id, &text, sender, when, Some(mode))
+                    .await
+            }
+            None => {
+                let message = message.as_deref();
+                agents.send_from(&id, &*text, sender, message, when).await
+            }
+        };
+        let queued = sent.map_err(plain)?;
         let after = agents.get(&id).await.map_err(plain)?;
         let (subscribed, more) = match &self.caller {
             Some(caller) => self.about_news(caller, &id).await,
@@ -541,6 +568,6 @@ fn plain(error: AgentError) -> String {
     error.to_string()
 }
 
-fn read<T: serde::de::DeserializeOwned>(arguments: impl Into<Value>) -> Result<T, String> {
+pub fn read<T: serde::de::DeserializeOwned>(arguments: impl Into<Value>) -> Result<T, String> {
     serde_json::from_value(arguments.into()).map_err(|error| error.to_string())
 }

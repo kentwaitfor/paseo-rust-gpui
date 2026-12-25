@@ -445,7 +445,7 @@ fn entry(entry: Entry) -> ProviderSnapshotEntry {
     }
 }
 
-fn model(provider: &str, model: Model) -> ProviderSnapshotEntryModelsItem {
+pub fn model(provider: &str, model: Model) -> ProviderSnapshotEntryModelsItem {
     let default = model.default_thinking.clone();
     let level = |level: Thinking| AgentFeatureSelectOptionsItem {
         is_default: (Some(&level.id) == default.as_ref()).then_some(true),

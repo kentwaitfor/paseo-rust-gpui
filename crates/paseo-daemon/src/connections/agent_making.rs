@@ -34,13 +34,7 @@ struct Seat {
 impl Tools {
     pub(super) async fn create(&self, arguments: Arguments) -> Outcome {
         let asked = creation::read(arguments, self.caller.is_some())?;
-        let caller = match &self.caller {
-            Some(id) => {
-                let caller = self.daemon.agents.get(id).await;
-                Some(caller.map_err(|_| format!("Parent agent {id} not found"))?)
-            }
-            None => None,
-        };
+        let caller = self.calling().await?;
         let caller = caller.as_ref();
         let seat = self.seat(&asked, caller).await?;
         if caller.is_some() {
@@ -152,7 +146,12 @@ impl Tools {
         }
     }
 
-    fn folder(&self, asked: Option<&str>, caller: Option<&Agent>) -> Result<String, String> {
+    /// The user has to name one.
+    pub(super) fn folder(
+        &self,
+        asked: Option<&str>,
+        caller: Option<&Agent>,
+    ) -> Result<String, String> {
         let asked = asked.map(str::trim).filter(|asked| !asked.is_empty());
         let base = caller.map_or(".", |caller| &*caller.cwd);
         match (asked, caller) {

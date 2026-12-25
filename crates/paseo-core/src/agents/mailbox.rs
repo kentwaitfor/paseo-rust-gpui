@@ -19,6 +19,11 @@ pub trait Mail {
     /// Whether it begins with a command, which a provider only finds at the start.
     fn is_command(&self) -> bool;
 
+    /// The mode that the agent changes to for it.
+    fn mode(&self) -> Option<&str> {
+        None
+    }
+
     /// A command of the user cannot share a turn. Others cannot send one.
     fn goes_alone(&self) -> bool {
         self.sender().is_none() && self.is_command()
@@ -295,7 +300,16 @@ impl<M: Mail> Mailbox<M> {
             Some(count) => count,
             None => places.len(),
         };
-        &places[..count]
+        // Those before a change of the mode were not meant for the new one.
+        let mut mode = None;
+        let changes = |(index, &at): (usize, &usize)| {
+            let new = self.slots[at].mail.mode();
+            let changes = index > 0 && new.is_some() && new != mode;
+            mode = mode.or(new);
+            changes
+        };
+        let same = places[..count].iter().enumerate().position(changes);
+        &places[..same.unwrap_or(count)]
     }
 
     fn release(&self, places: &[usize], way: Way) -> Release {
@@ -444,6 +458,7 @@ mod tests {
     use super::super::letters::{Event, From};
     use super::*;
 
+    /// `a+plan` changes the agent to the mode `plan`.
     struct Text(&'static str, Option<Sender>);
 
     impl Mail for Text {
@@ -457,6 +472,10 @@ mod tests {
 
         fn is_command(&self) -> bool {
             self.0.starts_with('/')
+        }
+
+        fn mode(&self) -> Option<&str> {
+            Some(self.0.split_once('+')?.1)
         }
     }
 
@@ -550,6 +569,19 @@ mod tests {
             groups.extend(goes(&mut mailbox, Now::Idle).map(|(_, ids)| ids));
         }
         assert_eq!(groups, ["a", "/b", "/c d"]);
+    }
+
+    #[test]
+    fn messages_before_a_change_of_the_mode_go_first() {
+        let mut mailbox = Mailbox::default();
+        for id in ["a", "b+x", "c", "d+x", "e+y", "f+x"] {
+            mailbox.add(user(id), None, Instant::now(), BUSY);
+        }
+        let mut groups = vec![];
+        while mailbox.turn_ended() {
+            groups.extend(goes(&mut mailbox, Now::Idle).map(|(_, ids)| ids));
+        }
+        assert_eq!(groups, ["a", "b+x c d+x", "e+y", "f+x"]);
     }
 
     #[test]

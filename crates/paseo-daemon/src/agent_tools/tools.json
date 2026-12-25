@@ -400,6 +400,83 @@
     }
   },
   {
+    "name": "list_providers",
+    "title": "List providers",
+    "description": "List configured agent providers, availability, and their modes.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {}
+    }
+  },
+  {
+    "name": "list_models",
+    "title": "List models",
+    "description": "List models for an agent provider.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider"
+      ]
+    }
+  },
+  {
+    "name": "inspect_provider",
+    "title": "Inspect provider",
+    "description": "Inspect compact provider capabilities for orchestration, including modes and draft feature settings. Use list_models for the full model list.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Provider ID, optionally with a model ID (for example codex or codex/gpt-5.4)."
+        },
+        "cwd": {
+          "description": "Working directory used to resolve provider feature availability.",
+          "type": "string"
+        },
+        "settings": {
+          "description": "Draft provider settings used to compute available features.",
+          "type": "object",
+          "properties": {
+            "modeId": {
+              "description": "Draft session mode ID.",
+              "type": "string"
+            },
+            "model": {
+              "description": "Draft model ID.",
+              "type": "string"
+            },
+            "thinkingOptionId": {
+              "description": "Draft thinking option ID.",
+              "type": "string"
+            },
+            "features": {
+              "description": "Draft provider feature values.",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "provider"
+      ]
+    }
+  },
+  {
     "name": "get_agent_activity",
     "title": "Get agent activity",
     "description": "Return recent agent timeline entries as a curated summary.",

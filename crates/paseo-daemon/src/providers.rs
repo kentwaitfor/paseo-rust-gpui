@@ -263,6 +263,14 @@ pub trait Provider: Send + Sync {
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>>;
 
+    /// The settings that a conversation would have. `None` if one has to be opened to know this.
+    fn settings_before<'a>(
+        &'a self,
+        _config: &'a Config,
+    ) -> BoxFuture<'a, Result<Option<Vec<Setting>>, ProviderError>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The options that an agent runs with: the user's usual ones, with its own over them.
     fn options(&self, own: Map<String, Value>) -> Map<String, Value> {
         own

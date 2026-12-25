@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use indexmap::IndexMap;
-use paseo_core::agents::{About, Catalog, Earlier, OwnModel, Session, Thinking};
+use paseo_core::agents::{About, Catalog, Config, Earlier, OwnModel, Session, Setting, Thinking};
 use serde_json::{Map, Value};
 
 use super::program::Launch;
@@ -211,6 +211,13 @@ impl Provider for Configured {
         let own = opening.config.provider_options.take().unwrap_or_default();
         opening.config.provider_options = Some(self.options(own));
         self.provider.open(opening)
+    }
+
+    fn settings_before<'a>(
+        &'a self,
+        config: &'a Config,
+    ) -> BoxFuture<'a, Result<Option<Vec<Setting>>, ProviderError>> {
+        self.provider.settings_before(config)
     }
 
     fn options(&self, own: Map<String, Value>) -> Map<String, Value> {
