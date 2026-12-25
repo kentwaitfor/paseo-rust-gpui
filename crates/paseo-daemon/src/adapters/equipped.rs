@@ -99,6 +99,10 @@ impl Provider for Equipped {
         self.provider.reopens_in_turn()
     }
 
+    fn gives_up_calls(&self) -> bool {
+        self.provider.gives_up_calls()
+    }
+
     fn tells_of_opening(&self) -> bool {
         self.provider.tells_of_opening()
     }

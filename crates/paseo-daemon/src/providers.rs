@@ -277,6 +277,12 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Whether tool calls without a result count as canceled once the conversation closes. This
+    /// holds also for those that somebody outside Paseo may still wait for.
+    fn gives_up_calls(&self) -> bool {
+        false
+    }
+
     /// The settings that a conversation would have. `None` if one has to be opened to know this.
     fn settings_before<'a>(
         &'a self,
