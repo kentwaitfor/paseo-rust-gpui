@@ -18,14 +18,14 @@ use paseo_protocol::{
     SetAgentTimelineSubscriptionRequestMessage, SubscribeTerminalsRequest,
     SubscriptionReleaseRequest, SubscriptionReleaseResponse, SubscriptionReleaseResponsePayload,
     SyncResponseMeta, SyncResponseMetaMode, SyncResponseMetaReason, UnsubscribeTerminalsRequest,
-    WorkspaceLabelListRequest, WorkspaceProjectDescriptorPayload,
+    WorkspaceLabelListRequest, WorkspaceProjectDescriptorPayload, WorkspaceSetupSubscribeRequest,
 };
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use super::Daemon;
 use super::agent_requests::ListError;
 use super::outbox::{Outbox, TerminalFilter};
+use super::{Daemon, setup_requests};
 
 mod agents;
 mod clients;
@@ -52,6 +52,7 @@ pub enum List {
     ArchivedAgents(Box<ArchivedAgentHeadSyncRequestMessage>),
     Timelines(Box<SetAgentTimelineSubscriptionRequestMessage>),
     Creation(Box<CreationSubscribeRequest>),
+    Setup(Box<WorkspaceSetupSubscribeRequest>),
     Labels(Box<WorkspaceLabelListRequest>),
     Clients(Box<DaemonClientsListRequest>),
     Terminals(Box<SubscribeTerminalsRequest>),
@@ -191,6 +192,7 @@ pub async fn answer(
         List::ArchivedAgents(request) => heads::agents(daemon, *request, outbox).await,
         List::Timelines(request) => timelines::answer(daemon, *request, outbox).await,
         List::Creation(request) => creation::answer(daemon, *request, outbox).await,
+        List::Setup(request) => setup_requests::subscribe(daemon, *request, outbox).await?,
         List::Labels(request) => labels::answer(daemon, *request, outbox).await,
         List::Clients(request) => clients::answer(daemon, *request, outbox),
         List::Terminals(request) => terminals::answer(daemon, *request, outbox).await?,

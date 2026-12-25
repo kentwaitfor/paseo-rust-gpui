@@ -7,6 +7,8 @@ mod archiving;
 mod checkouts;
 mod client;
 mod creation;
+mod files;
+mod folders;
 mod network;
 mod prompts;
 mod providers;
@@ -28,6 +30,8 @@ pub use client::{
     Client, Early, Event, Followed, FollowedChats, FollowedConfig, Intended, News, Reply, Status,
     Subscription, Synced, Viewer,
 };
+pub use files::{FileNews, OpenFile, WritesHeld};
+pub use folders::WorkspaceFolders;
 pub use prompts::{Delivered, Missed, Queue, Shows, Undelivered};
 pub use providers::Providers;
 pub use shelf::{Kept, Shelf, StoreError};
