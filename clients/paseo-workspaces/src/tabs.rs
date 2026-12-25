@@ -59,6 +59,8 @@ pub struct Tab {
     /// Of an agent or a subagent that is known.
     pub provider: Option<String>,
     pub is_selected: bool,
+    /// Holds something that the user wrote and that is lost with the tab.
+    pub is_unsaved: bool,
     /// Only of an agent.
     pub last_activity: Option<Time>,
 }
@@ -354,6 +356,7 @@ impl Tabs {
                         provider: said.map(|said| said.provider.clone()),
                         last_activity: said.and_then(|said| Time::parse(&said.updated_at)),
                         is_selected,
+                        is_unsaved: false,
                         subject,
                     }
                 }
@@ -367,6 +370,7 @@ impl Tabs {
                         provider: None,
                         last_activity: None,
                         is_selected,
+                        is_unsaved: false,
                         subject,
                     }
                 }
@@ -382,6 +386,7 @@ impl Tabs {
                         title: known.map(|known| title_of(known).into()),
                         last_activity: None,
                         is_selected,
+                        is_unsaved: false,
                         subject,
                     }
                 }
@@ -394,6 +399,7 @@ impl Tabs {
                         state: prompt.map(|_| State::Running),
                         last_activity: None,
                         is_selected,
+                        is_unsaved: false,
                         subject,
                     }
                 }

@@ -231,6 +231,7 @@ impl Screens {
             BoxEvent::Changed => {
                 let host = new.workspace.host.0.clone();
                 self.keep_draft(&host, For::New(draft), &own, cx);
+                self.show_tabs(cx);
                 self.follow_repository(cx);
             }
             BoxEvent::Attach(wanted) => Self::choose_attachments(own, *wanted, window, cx),
