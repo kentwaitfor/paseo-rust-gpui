@@ -16,6 +16,7 @@ mod daemon;
 mod files;
 mod fork;
 mod last;
+mod live_choices;
 pub mod names;
 mod new_agent;
 mod new_workspace;

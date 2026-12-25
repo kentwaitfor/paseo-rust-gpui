@@ -110,7 +110,7 @@ impl Screens {
         let providers = self.providers.get(&said.cwd).map(|all| &**all);
         let own = self.boxes.switching(agent);
         if let Some(choice) = own.pick_profile(&wanted, providers, profile) {
-            self.choose(agent, choice, window, cx);
+            self.choose_and_keep(agent, choice, window, cx);
         }
         self.refresh_box(agent, window, cx);
     }
