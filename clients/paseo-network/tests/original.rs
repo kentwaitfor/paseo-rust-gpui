@@ -601,11 +601,19 @@ async fn prompts_go_now_or_later() {
     daemon.end().await;
 }
 
-/// Waits until this provider is ready.
+/// Waits until this provider is ready. No real provider may be on, or its program would start.
 async fn ready(providers: &mut Providers, id: &str) -> ProviderSnapshotEntry {
     let ready = async {
         loop {
             let catalog = providers.changed().await.expect("an open client").unwrap();
+            for entry in catalog.iter().filter(|entry| entry.enabled != Some(false)) {
+                let stand_ins = ["mock", "mock-slow", "echo", "patient"];
+                assert!(
+                    stand_ins.contains(&&*entry.provider),
+                    "{} is on",
+                    entry.provider
+                );
+            }
             let own = catalog.iter().find(|entry| entry.provider == id);
             if let Some(own) = own.filter(|own| own.status == ProviderSnapshotEntryStatus::Ready) {
                 return own.clone();
