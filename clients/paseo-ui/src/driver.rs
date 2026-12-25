@@ -8,7 +8,8 @@ use std::time::Duration;
 use gpui::{
     App, Bounds, Context, ElementId, HeadlessAppContext, KeyUpEvent, Keystroke, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
-    Render, Size, TestAppContext, TouchEvent, TouchId, TouchPhase, VisualTestContext, Window, px,
+    Render, ScrollDelta, ScrollEvent, Size, TestAppContext, TouchEvent, TouchId, TouchPhase,
+    VisualTestContext, Window, px,
 };
 use serde_json::Value;
 
@@ -219,6 +220,10 @@ pub enum Step {
     MoveTo(Point<Pixels>),
     /// The left button goes down, moves on to the second place, and comes up.
     Drag(Point<Pixels>, Point<Pixels>),
+    /// The left button is pressed quickly so many times.
+    Click(Point<Pixels>, usize),
+    /// Goes on by so much to the right and down.
+    Scroll(Point<Pixels>, Point<Pixels>),
     Wait(Duration),
 }
 
@@ -235,6 +240,32 @@ impl Step {
         match self {
             Self::Wait(_) => Vec::new(),
             Self::MoveTo(position) => vec![moved(position, None)],
+            Self::Click(position, count) => {
+                let clicks = (1..=count).flat_map(|click_count| {
+                    let down = MouseDownEvent {
+                        button,
+                        position,
+                        click_count,
+                        ..MouseDownEvent::default()
+                    };
+                    let up = MouseUpEvent {
+                        button,
+                        position,
+                        click_count,
+                        ..MouseUpEvent::default()
+                    };
+                    [PlatformInput::MouseDown(down), PlatformInput::MouseUp(up)]
+                });
+                [moved(position, None)].into_iter().chain(clicks).collect()
+            }
+            Self::Scroll(position, by) => vec![
+                moved(position, None),
+                PlatformInput::Scroll(ScrollEvent {
+                    position,
+                    delta: ScrollDelta::Pixels(-by),
+                    ..ScrollEvent::default()
+                }),
+            ],
             Self::Drag(from, to) => vec![
                 moved(from, None),
                 PlatformInput::MouseDown(MouseDownEvent {
