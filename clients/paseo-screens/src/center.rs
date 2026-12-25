@@ -292,7 +292,7 @@ impl Screens {
             has_keyboard: cfg!(not(target_os = "ios")) || Keyboard::of(cx) == Keyboard::Other,
         });
         if let Some(key) = self.open_one(cx) {
-            let own = self.list.read(cx).workspace(key);
+            let own = self.known_workspace(key);
             let tabs = self.tabs.get(key).map_or(&[][..], |tabs| tabs.open());
             let place = tabs.iter().position(|tab| Some(tab) == self.shown_tab());
             let open = place.map(|place| OpenTab {
@@ -304,11 +304,9 @@ impl Screens {
                 },
                 place,
             });
-            let pinned = self.workspace().and_then(|said| said.pinned_at.as_ref());
-            let is_pinned = pinned.is_some_and(Option::is_some);
             all.extend(workspace(&Workspace {
-                is_pinned: self.told.workspaces.pins.then_some(is_pinned),
-                branch: own.and_then(|own| own.branch.as_deref()),
+                branch: own.as_ref().and_then(|own| own.branch.as_deref()),
+                is_pinned: own.as_ref().and_then(|own| own.is_pinned()),
                 tabs: tabs.len(),
                 open,
                 ..Workspace::default()

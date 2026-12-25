@@ -80,7 +80,10 @@ impl Answers for Screens {
                 self.is_selecting(window, cx) || self.open_one(cx).is_some()
             }
             Action::UndoArchiveWorkspace => self.offers_undo(),
-            Action::PinWorkspace => self.told.workspaces.pins && self.open_one(cx).is_some(),
+            Action::PinWorkspace => {
+                let own = self.open_one(cx).and_then(|key| self.known_workspace(key));
+                own.is_some_and(|own| own.is_pinned().is_some())
+            }
             Action::FocusMessage | Action::InterruptAgent => {
                 self.is_in_front(cx) && self.shown_box().is_some()
             }
@@ -135,7 +138,10 @@ impl Answers for Screens {
                 }
             }
             Action::UndoArchiveWorkspace => self.undo_last_archive(cx),
-            Action::PinWorkspace => return self.toggle_pin(cx),
+            Action::PinWorkspace => {
+                let open = self.open_one(cx).cloned();
+                return open.is_some_and(|key| self.toggle_pin(&key, cx));
+            }
             Action::FocusMessage | Action::InterruptAgent => {
                 let Some(own) = self.shown_box() else {
                     return false;
@@ -215,15 +221,6 @@ impl Screens {
         if let Some(tab) = place.map(|place| tabs[place].clone()) {
             self.go_to_tab(&tab, window, cx);
         }
-    }
-
-    fn toggle_pin(&mut self, cx: &Context<Self>) -> bool {
-        let Some((key, said)) = self.selected.clone().zip(self.workspace()) else {
-            return false;
-        };
-        let is_pinned = said.pinned_at.as_ref().is_some_and(|at| at.is_some());
-        self.pin(&key, !is_pinned, cx);
-        true
     }
 
     /// False if there is none.
