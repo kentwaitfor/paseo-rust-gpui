@@ -1,5 +1,6 @@
 //! The clients that are connected, to decide which of them notifies the user.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use paseo_core::agents::notices::{self, Presence, Subject};
@@ -9,9 +10,13 @@ use super::outbox::{Looks, Outbox};
 use crate::terminals::Places;
 use crate::updates::{Notice, TerminalNotice};
 
-/// Every open connection, the oldest first.
 #[derive(Default)]
-pub struct Screens(Arc<Mutex<Vec<Outbox>>>);
+pub struct Screens {
+    /// Every open connection, the oldest first.
+    open: Arc<Mutex<Vec<Outbox>>>,
+    /// The last unread result of each agent that the user was notified of, by its time.
+    heard: Mutex<HashMap<String, String>>,
+}
 
 /// A connection counts until this is dropped.
 pub struct Screen {
@@ -21,17 +26,17 @@ pub struct Screen {
 
 impl Screens {
     pub fn open(&self, outbox: &Outbox) -> Screen {
-        lock(&self.0).push(outbox.clone());
+        lock(&self.open).push(outbox.clone());
         Screen {
             id: outbox.id,
-            all: Arc::clone(&self.0),
+            all: Arc::clone(&self.open),
         }
     }
 
     /// What all clients show together.
     pub fn looks(&self) -> Looks {
         let mut looks = Looks::default();
-        for outbox in lock(&self.0).iter() {
+        for outbox in lock(&self.open).iter() {
             outbox.add_looks(&mut looks);
         }
         looks
@@ -40,8 +45,18 @@ impl Screens {
     /// The connection that notifies the user, which is decided once.
     pub fn notifies(&self, notice: &Notice) -> Option<Uuid> {
         let subject = Subject::Agent(&notice.agent);
-        let pick = || self.pick(subject, Outbox::presence);
-        *notice.notifies.get_or_init(pick)
+        *notice.notifies.get_or_init(|| {
+            let mut heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+            let since = notice.unread_since.as_ref();
+            if since.is_some() && heard.get(&notice.agent) == since {
+                return None;
+            }
+            let picked = self.pick(subject, Outbox::presence)?;
+            if let Some(since) = since {
+                heard.insert(notice.agent.clone(), since.clone());
+            }
+            Some(picked)
+        })
     }
 
     /// The same for a terminal.
@@ -56,7 +71,7 @@ impl Screens {
         subject: Subject,
         presence: impl Fn(&Outbox) -> Option<Presence>,
     ) -> Option<Uuid> {
-        let open = lock(&self.0);
+        let open = lock(&self.open);
         let presences: Vec<_> = open.iter().map(presence).collect();
         let presences = presences.iter().map(Option::as_ref);
         let now = jiff::Timestamp::now().as_millisecond();

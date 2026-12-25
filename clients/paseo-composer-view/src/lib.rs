@@ -13,3 +13,4 @@ mod sizes;
 mod waiting;
 
 pub use message_box::{BoxEvent, FOCUS_KEY, Feed, MessageBox};
+pub use sizes::BESIDE_BOX;
