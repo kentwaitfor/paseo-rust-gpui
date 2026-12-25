@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use super::{Facts, GitHubFacts, MergeRules, Mergeable, PullRequest};
+use super::{Facts, GitHubFacts, GitLabFacts, MergeRules, Mergeable, PullRequest, is_running};
 
 /// How the commits get into the base branch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +66,14 @@ pub enum NotAllowed {
     IsNotEnabled,
     #[error("GitHub does not allow this viewer to disable auto-merge")]
     MayNotDisable,
+    #[error("GitLab does not report this merge request as ready for direct merge")]
+    NotReadyOnGitLab,
+    #[error("Auto-merge is already enabled for this merge request")]
+    IsEnabledOnGitLab,
+    #[error(
+        "GitLab auto-merge requires an in-progress pipeline; without one the merge would run immediately"
+    )]
+    NothingRuns,
 }
 
 /// The pull request of a checkout, with the number that its host knows it by.
@@ -103,14 +111,20 @@ impl Current {
 
     pub fn allow(&self, action: Action) -> Result<Allowed, NotAllowed> {
         let facts = self.request.facts.as_ref();
-        let facts = facts.map(|Facts::GitHub(facts)| facts);
-        match action {
-            Action::Merge(method) => merge(facts.ok_or(NotAllowed::NoMergeFacts)?, method),
-            Action::MergeWhenReady(method) => {
-                let facts = facts.ok_or(NotAllowed::NoAutoMergeFacts)?;
+        match (facts, action) {
+            (Some(Facts::GitHub(facts)), Action::Merge(method)) => merge(facts, method),
+            (Some(Facts::GitHub(facts)), Action::MergeWhenReady(method)) => {
                 merge_when_ready(facts, method, self.request.mergeable)
             }
-            Action::DoNotMerge => do_not_merge(facts.ok_or(NotAllowed::NoAutoMergeFacts)?),
+            (Some(Facts::GitHub(facts)), Action::DoNotMerge) => do_not_merge(facts),
+            (Some(Facts::GitLab(facts)), Action::Merge(_)) => merge_on_gitlab(facts),
+            (Some(Facts::GitLab(facts)), Action::MergeWhenReady(_)) => {
+                merge_when_ready_on_gitlab(facts)
+            }
+            // Only GitLab itself says no to this.
+            (Some(Facts::GitLab(_)), Action::DoNotMerge) => Ok(()),
+            (None, Action::Merge(_)) => Err(NotAllowed::NoMergeFacts),
+            (None, _) => Err(NotAllowed::NoAutoMergeFacts),
         }?;
         Ok(Allowed {
             number: self.number,
@@ -151,6 +165,18 @@ fn do_not_merge(facts: &GitHubFacts) -> Result<(), NotAllowed> {
     check(!facts.uses_queue(), NotAllowed::HasQueueForLater)
 }
 
+fn merge_on_gitlab(facts: &GitLabFacts) -> Result<(), NotAllowed> {
+    check(!facts.will_be_merged, NotAllowed::WillBeMerged)?;
+    check(facts.is_ready(), NotAllowed::NotReadyOnGitLab)
+}
+
+/// Without a pipeline that runs, `glab` would merge it at once.
+fn merge_when_ready_on_gitlab(facts: &GitLabFacts) -> Result<(), NotAllowed> {
+    check(!facts.will_be_merged, NotAllowed::IsEnabledOnGitLab)?;
+    let runs = facts.pipeline.state.as_deref().is_some_and(is_running);
+    check(runs, NotAllowed::NothingRuns)
+}
+
 fn check(is_fine: bool, reason: NotAllowed) -> Result<(), NotAllowed> {
     is_fine.then_some(()).ok_or(reason)
 }
@@ -173,7 +199,7 @@ impl MergeRules {
 
 #[cfg(test)]
 mod tests {
-    use super::super::AutoMerge;
+    use super::super::{AutoMerge, PipelineFacts};
     use super::*;
 
     const AUTO: AutoMerge = AutoMerge {
@@ -217,6 +243,7 @@ mod tests {
             repository: None,
             mergeable: Mergeable::Yes,
             checks: vec![],
+            said_of_checks: None,
             review: None,
             facts: None,
         };
@@ -269,6 +296,37 @@ mod tests {
         for (change, reason) in cases {
             assert_eq!(try_it(later, "BLOCKED", change), Err(reason));
         }
+    }
+
+    #[test]
+    fn gitlab_merges_later_only_while_a_pipeline_runs() {
+        use NotAllowed::*;
+        let facts = GitLabFacts {
+            detailed_merge_state: None,
+            merge_state: Some("can_be_merged".into()),
+            has_conflicts: false,
+            are_discussions_resolved: true,
+            approvals_required: 0,
+            approvals_given: 0,
+            pipeline: PipelineFacts::default(),
+            will_be_merged: false,
+        };
+        assert_eq!(merge_on_gitlab(&facts), Ok(()));
+        assert_eq!(merge_when_ready_on_gitlab(&facts), Err(NothingRuns));
+        let state = |state: &str| Some(state.to_owned());
+        let mut runs = facts.clone();
+        runs.detailed_merge_state = state("ci_still_running");
+        runs.pipeline.state = state("preparing");
+        assert_eq!(merge_on_gitlab(&runs), Err(NotReadyOnGitLab));
+        assert_eq!(merge_when_ready_on_gitlab(&runs), Ok(()));
+        runs.will_be_merged = true;
+        assert_eq!(merge_on_gitlab(&runs), Err(WillBeMerged));
+        assert_eq!(merge_when_ready_on_gitlab(&runs), Err(IsEnabledOnGitLab));
+        let conflicts = GitLabFacts {
+            has_conflicts: true,
+            ..facts
+        };
+        assert_eq!(merge_on_gitlab(&conflicts), Err(NotReadyOnGitLab));
     }
 
     #[test]

@@ -160,11 +160,12 @@ pub(crate) fn group(
     div().mb_8().child(header).child(content)
 }
 
-/// Opens a page of Paseo's site, for the end of a title.
-pub(crate) fn docs(
+/// Opens a page of Paseo's site, for the end of a title. `more` tells about it.
+pub(crate) fn link(
     name: Name,
+    label: &'static str,
     page: &'static str,
-    more: &'static str,
+    more: Option<&'static str>,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
@@ -180,7 +181,7 @@ pub(crate) fn docs(
         .named(name.clone())
         .group(DOCS)
         .role(Role::Link)
-        .aria_label("Docs")
+        .aria_label(label)
         .flex()
         .items_center()
         .gap_1()
@@ -188,13 +189,15 @@ pub(crate) fn docs(
         .line_height(line(size, window))
         .text_color(muted)
         .hover(move |link| link.text_color(foreground))
-        .child("Docs")
+        .child(label)
         .child(arrow);
-    let mut tip = Tooltip::new(more, Side::Top);
-    tip.delay = Duration::ZERO;
-    let link = Control::new(name, link, Ring::Around(radius::BASE))
-        .tooltip(tip)
+    let mut link = Control::new(name, link, Ring::Around(radius::BASE))
         .on_click(Box::new(move |_, _, cx| cx.open_url(page)));
+    if let Some(more) = more {
+        let mut tip = Tooltip::new(more, Side::Top);
+        tip.delay = Duration::ZERO;
+        link = link.tooltip(tip);
+    }
     // As far from the edge as the title is on the other side.
     div().mr_1().child(link).into_any_element()
 }

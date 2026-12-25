@@ -5,8 +5,9 @@ use paseo_core::git::{Fork, Offered, OfferedAt, Source};
 use paseo_core::remotes::{Address, HostKind};
 use serde::Deserialize;
 
-use super::reading::{RepositoryView, lenient};
+use super::reading::RepositoryView;
 use super::{Failure, GitHub, Place};
+use crate::adapters::host_program::lenient;
 
 /// Paseo's question.
 const QUESTION: &str = "
@@ -134,6 +135,7 @@ impl Found {
                     source: source.ok_or_else(not_found)?,
                     address: ssh.or(url),
                     owner,
+                    keeps_name: false,
                 })
             }
             false => None,

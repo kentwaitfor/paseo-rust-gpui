@@ -4,10 +4,11 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use gpui::{Context, Entity, PathPromptOptions, Window};
+use gpui::{Context, Entity, IntoElement, PathPromptOptions, Window};
 use paseo_attachments::{Item, picture_type};
 use paseo_client::upload::File;
 use paseo_composer_view::{MessageBox, Wanted};
+use paseo_ui::drop_zone::DropZone;
 
 use crate::screens::Screens;
 
@@ -124,6 +125,68 @@ impl Screens {
                 if let Some(why) = why {
                     own.fail(why, cx);
                 }
+            });
+        })
+        .detach();
+    }
+
+    /// Takes files that are dropped anywhere on this chat into its box.
+    pub(crate) fn with_drops(
+        &self,
+        agent: &str,
+        chat: impl IntoElement,
+        cx: &Context<Self>,
+    ) -> DropZone {
+        let own = self.boxes.of(agent).cloned();
+        let is_refusing = own.as_ref().is_none_or(|own| own.read(cx).is_busy());
+        let screens = cx.weak_entity();
+        let zone = DropZone::new(format!("drop-{agent}"), chat, move |paths, window, cx| {
+            let Some(own) = own.clone() else { return };
+            // The app is closing if they are gone.
+            let _ = screens.update(cx, |screens, cx| screens.take_drop(own, paths, window, cx));
+        });
+        zone.refusing(is_refusing)
+    }
+
+    fn take_drop(
+        &self,
+        own: Entity<MessageBox>,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (pictures, files): (Vec<_>, Vec<_>) =
+            paths.into_iter().partition(|path| type_of(path).is_some());
+        if !pictures.is_empty() {
+            Self::take_dropped_pictures(own.clone(), pictures, window, cx);
+        }
+        if files.is_empty() {
+            return;
+        }
+        if !own.read(cx).is_connected() {
+            let why = "Daemon client is disconnected";
+            own.update(cx, |own, cx| own.fail(why.into(), cx));
+            return;
+        }
+        own.update(cx, |own, cx| own.focus(window, cx));
+        self.attach_files(own, files, window, cx);
+    }
+
+    /// As in Paseo, nothing is said about those that can't be read.
+    fn take_dropped_pictures(
+        own: Entity<MessageBox>,
+        paths: Vec<PathBuf>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) {
+        let executor = cx.background_executor();
+        let read = executor.spawn(async move { read_pictures(&paths) });
+        cx.spawn_in(window, async move |_, cx| {
+            let Ok(pictures) = read.await else { return };
+            // The app is closing if there is no window.
+            let _ = own.update_in(cx, |own, window, cx| {
+                own.add(pictures, cx);
+                own.focus(window, cx);
             });
         })
         .detach();
