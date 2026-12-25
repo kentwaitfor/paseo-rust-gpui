@@ -1,12 +1,10 @@
 use std::path::Path;
 
-use paseo_core::git::{Named, Update};
-
 use super::branches::{NotDone, need_repository};
 use super::command::{Call, Failure, run};
-use super::commits::newest;
-use super::diffs::{Unread, named_commit};
-use super::{Places, branch, git, read_refs};
+use super::commits::found;
+use super::diffs::Unread;
+use super::{Places, branch, git, refs_of_checkout};
 
 /// How the commits of a branch get into another one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,9 +19,11 @@ pub enum Merge {
 pub async fn merge_into(folder: &str, base: &str, how: Merge) -> Result<String, NotDone> {
     let missing = || NotDone::NoRepository(folder.to_owned());
     let places = Places::of(folder).await.ok_or_else(missing)?;
+    let refs = refs_of_checkout(folder).await?;
+    let base = refs.asked(Some(base)).map_err(Unread::from)?;
+    let base = base.ok_or(NotDone::NoBase)?;
     let current = branch(folder, &places.own).await;
     let current = current.ok_or(NotDone::NoCurrentBranch("merge"))?;
-    let refs = read_refs(folder).await?;
     let target = refs.target(base);
     let target = target.ok_or_else(|| NotDone::NoTarget(base.to_owned()))?;
     if target == current {
@@ -62,17 +62,14 @@ async fn merge(place: &str, from: &str, into: &str, how: Merge) -> Result<(), Fa
     }
 }
 
-/// Merges `base`, or else the main branch, into the current branch.
+/// Merges `base`, or else what the branch is compared with, into the current branch.
 pub async fn merge_from(folder: &str, base: Option<&str>, only_clean: bool) -> Result<(), NotDone> {
     need_repository(folder).await?;
     let own = git(folder, &["rev-parse", "--absolute-git-dir"]).await;
     let current = branch(folder, &own.unwrap_or_default()).await;
     let current = current.ok_or(NotDone::NoCurrentBranch("merge"))?;
-    let refs = read_refs(folder).await?;
-    let from = match base {
-        Some("") => None,
-        base => refs.update_from(base),
-    };
+    let refs = refs_of_checkout(folder).await?;
+    let from = refs.update_from(base).map_err(Unread::from)?;
     let from = from.ok_or(NotDone::NoBase)?;
     if only_clean {
         let status = run(folder, &["status", "--porcelain"]).await?;
@@ -80,17 +77,7 @@ pub async fn merge_from(folder: &str, base: Option<&str>, only_clean: bool) -> R
             return Err(NotDone::Dirty);
         }
     }
-    let from = match from {
-        Update::Branch(branch) => newest(folder, branch).await?,
-        Update::Missing(name) => return Err(Unread::NoBase(name).into()),
-        Update::Commit(name) => {
-            let reference = named_commit(folder, name).await?;
-            Named {
-                name: reference.clone(),
-                reference,
-            }
-        }
-    };
+    let from = found(folder, from).await?;
     if from.reference == format!("refs/heads/{current}") {
         return Ok(());
     }

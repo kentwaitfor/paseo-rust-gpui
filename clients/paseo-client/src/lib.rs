@@ -10,6 +10,7 @@ pub mod chat;
 pub mod chats;
 pub mod checkouts;
 pub mod connection;
+pub mod creation;
 pub mod daemon_config;
 pub mod directory;
 pub mod files;

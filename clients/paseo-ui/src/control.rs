@@ -22,6 +22,8 @@ pub type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// How long the mouse rests on most buttons before their tooltip comes.
 pub const DELAY: Duration = Duration::from_millis(300);
 pub(crate) const FADE: Duration = Duration::from_millis(80);
+/// How opaque a disabled button is.
+pub(crate) const PALE: f32 = 0.5;
 /// How wide most tooltips can get.
 const MOST: Pixels = px(280.);
 
@@ -284,10 +286,16 @@ impl Control {
     }
 
     /// It is pale, and a press does nothing. Set this before what a press does.
-    pub fn disabled(mut self, is_disabled: bool) -> Self {
+    pub fn disabled(self, is_disabled: bool) -> Self {
+        let mut control = self.inert(is_disabled);
         if is_disabled {
-            self.button = self.button.opacity(0.5);
+            control.button = control.button.opacity(PALE);
         }
+        control
+    }
+
+    /// Like [`Self::disabled`], for one that is drawn pale already.
+    pub(crate) const fn inert(mut self, is_disabled: bool) -> Self {
         self.is_disabled = is_disabled;
         self
     }
