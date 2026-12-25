@@ -380,6 +380,8 @@ fn offer(models: Models) -> Offer {
         }],
         provider: "somebody".into(),
         model: "fast".into(),
+        profiles: None,
+        can_edit_profiles: true,
     }
 }
 
