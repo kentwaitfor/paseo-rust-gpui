@@ -310,6 +310,11 @@ impl Screens {
         let Some(own) = self.shown_box().filter(|_| stops || focuses) else {
             return;
         };
+        // The settings cover it, and Escape is for them.
+        let shell = self.shell.upgrade();
+        if shell.is_some_and(|shell| shell.read(cx).has_front()) {
+            return;
+        }
         own.update(cx, |own, cx| {
             if stops {
                 own.stop(window, cx);
