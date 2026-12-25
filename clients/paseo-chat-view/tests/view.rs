@@ -1,5 +1,7 @@
 //! The chat, used without a window.
 
+#[path = "view/paging.rs"]
+mod paging;
 mod sample;
 #[path = "view/senders.rs"]
 mod senders;

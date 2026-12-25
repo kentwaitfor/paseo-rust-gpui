@@ -6,7 +6,7 @@ use super::*;
 
 fn creating(feed: Feed) -> Feed {
     Feed {
-        purpose: Purpose::Create { is_blocked: false },
+        purpose: Purpose::Create,
         ..feed
     }
 }
@@ -72,7 +72,8 @@ fn a_workspace_waits_for_what_its_text_links_to() {
 #[test]
 fn nothing_is_made_while_another_one_is_on_its_way() {
     let mut feed = feed();
-    feed.purpose = Purpose::Create { is_blocked: true };
+    feed.purpose = Purpose::Create;
+    feed.is_blocked = true;
     let mut writer = Writer::at_desk(feed);
     writer.driver.type_text("Go");
     writer.driver.press("enter");

@@ -199,11 +199,12 @@ impl Screens {
         let is_locked = is_pending || self.new_agents.all.get(draft).is_some_and(starts);
         let feed = Feed {
             purpose: match &page {
-                Some(page) => Purpose::Create {
-                    is_blocked: self.is_ordered(page.whom()),
-                },
+                Some(_) => Purpose::Create,
                 None => Purpose::Send,
             },
+            is_blocked: page
+                .as_ref()
+                .is_some_and(|page| self.is_ordered(page.whom())),
             controls: Some(controls),
             is_connected: self.told.is_connected,
             offers: self.offers_of_new(&folder, commanded.as_ref()),

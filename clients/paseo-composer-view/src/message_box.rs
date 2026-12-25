@@ -69,10 +69,7 @@ pub enum Purpose {
     #[default]
     Send,
     /// Makes a workspace, also without a message. What is written stays until it is there.
-    Create {
-        /// The message is on its way already, from a page that the user left.
-        is_blocked: bool,
-    },
+    Create,
 }
 
 /// All that the box shows of an agent.
@@ -84,6 +81,9 @@ pub struct Feed {
     pub is_connected: bool,
     /// Nothing can be written, added or chosen now, because an agent is starting.
     pub is_locked: bool,
+    /// Nothing can be sent now: the agent goes back to an earlier message, or the message is on its way already, from a
+    /// page that the user left.
+    pub is_blocked: bool,
     /// The user has stopped the agent, but it still works.
     pub is_stopping: bool,
     pub situation: Situation,
@@ -634,7 +634,7 @@ impl MessageBox {
 
     fn send(&mut self, when: When, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.text(cx).trim().to_owned();
-        if text.is_empty() && !self.basket.has_items() || self.is_busy() {
+        if text.is_empty() && !self.basket.has_items() || self.is_blocked(cx) {
             return;
         }
         self.set_large(false, cx);
@@ -656,7 +656,7 @@ impl MessageBox {
     }
 
     fn button(&self, cx: &App) -> Button {
-        if let Purpose::Create { .. } = self.feed.purpose {
+        if self.feed.purpose == Purpose::Create {
             return self.create_button(cx);
         }
         let has_any = !self.text(cx).trim().is_empty() || self.basket.has_items();
@@ -664,6 +664,7 @@ impl MessageBox {
         match situation.button(has_any, self.is_busy()) {
             // The large box is only there to write.
             Button::Stop if self.is_large => Button::Nothing,
+            Button::Send if self.feed.is_blocked => Button::Nothing,
             button => button,
         }
     }
@@ -751,7 +752,7 @@ impl MessageBox {
         let feed = &self.feed;
         let (button, press) = (self.button(cx), self.press(cx));
         match feed.purpose {
-            Purpose::Create { .. } => disc::create(button, press, sizes, cx),
+            Purpose::Create => disc::create(button, press, sizes, cx),
             Purpose::Send => disc::draw(
                 button,
                 feed.situation,
