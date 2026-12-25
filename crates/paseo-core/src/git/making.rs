@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{BadName, NewName};
+use super::{BadName, NewName, Offered};
 
 mod words;
 
@@ -23,6 +23,14 @@ pub enum Wanted {
     },
     /// A branch that is there already.
     Known(String),
+    /// The branch of a pull request.
+    Offered(Offered),
+    /// A new branch on top of a pull request.
+    After {
+        /// Without one, the name of the worktree.
+        name: Option<String>,
+        offered: Offered,
+    },
 }
 
 impl NewName {

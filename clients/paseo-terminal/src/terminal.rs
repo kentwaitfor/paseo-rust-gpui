@@ -8,6 +8,7 @@ use crate::blinking::Blinking;
 use crate::drawing;
 use crate::engine::{Engine, Modes};
 use crate::keyboard::{self, Held, Modifiers, Press, Reaction, System};
+use crate::links::Link;
 use crate::modes::{InputModes, ModeTracker};
 use crate::mouse::{Action, Button, Event, Place, Reporter, Tracking, Wheel, wheel_as_arrow};
 use crate::moving;
@@ -31,6 +32,7 @@ pub struct Terminal<E> {
     pressed: Option<Pressed>,
     wheel: Wheel,
     reporter: Reporter,
+    link: LinkUnderMouse,
     /// When the selection scrolls again, while the button is down.
     scrolls_at: Duration,
     blinking: Blinking,
@@ -51,6 +53,16 @@ enum Pressed {
     },
     /// The scrollbar, with the slider and the mouse as they were at first.
     Sliding(Slider, f64),
+}
+
+/// It is looked for when the mouse gets to another cell.
+#[derive(Debug, Default)]
+struct LinkUnderMouse {
+    /// The last place of the mouse in the terminal, and the row and the column there.
+    mouse: Option<(Mouse, (usize, usize))>,
+    link: Option<Link>,
+    /// The one on which a button went down.
+    pressed: Option<Link>,
 }
 
 /// The mouse. It counts in points from the top left of the first cell, and can be outside.
@@ -98,6 +110,7 @@ impl<E: Engine> Terminal<E> {
             pressed: None,
             wheel: Wheel::default(),
             reporter: Reporter::default(),
+            link: LinkUnderMouse::default(),
             scrolls_at: Duration::ZERO,
             blinking: Blinking::default(),
             focused: false,
@@ -204,6 +217,9 @@ impl<E: Engine> Terminal<E> {
             self.selection.forget(forgotten);
             self.scroll.resized(before, forgotten, self.extent());
         }
+        // It comes back when the mouse moves.
+        self.link.link = None;
+        self.link.mouse = None;
         if size.rows() != earlier.rows() {
             self.selection.clear();
         }
@@ -268,6 +284,9 @@ impl<E: Engine> Terminal<E> {
         drawing::Situation {
             focused: self.focused,
             cursor_out: self.blinks() && self.blinking.is_out(now),
+            link: self.link.link.as_ref().map_or(vec![], |link| {
+                link.in_view(view.clone(), self.engine.size().columns() as usize)
+            }),
             selected: self.selection.in_view(&self.engine, view),
         }
     }
@@ -376,9 +395,18 @@ impl<E: Engine> Terminal<E> {
         text
     }
 
+    pub fn select_all(&mut self) {
+        self.selection.select_all();
+    }
+
     pub fn paste(&mut self, text: &str, now: Duration) -> String {
-        let text = paste::encode(text, self.input_modes());
+        let text = self.as_pasted(text);
         self.typed(text, now)
+    }
+
+    /// The same, but nothing changes in the view.
+    pub fn as_pasted(&self, text: &str) -> String {
+        paste::encode(text, self.input_modes())
     }
 
     fn turn_page(&mut self, rows: isize, now: Duration) -> Wish {
@@ -410,6 +438,55 @@ impl<E: Engine> Terminal<E> {
 
     pub fn selected_text(&self) -> String {
         self.selection.text(&self.engine)
+    }
+
+    // Links
+
+    pub fn is_on_link(&self) -> bool {
+        self.link.link.is_some()
+    }
+
+    /// The mouse is over the terminal, or it has left.
+    fn look_for_link(&mut self, mouse: Option<Mouse>) {
+        let mouse = mouse.map(|mouse| (mouse, self.cell_under(mouse)));
+        let is_same = matches!((self.link.mouse, mouse), (Some((_, a)), Some((_, b))) if a == b);
+        self.link.mouse = mouse;
+        if !is_same {
+            let found = mouse.and_then(|(_, (row, column))| Link::at(&self.engine, row, column));
+            self.link.link = found;
+        }
+    }
+
+    /// To be called after everything that can change what is in view. A link may be gone then.
+    pub fn check_link(&mut self) {
+        if self.link.link.is_some() {
+            let mouse = self.link.mouse.take().map(|(mouse, _)| mouse);
+            self.look_for_link(mouse);
+        }
+    }
+
+    /// To be called when a button goes down over the terminal.
+    pub fn press_link(&mut self) {
+        self.link.pressed = self.link.link.clone();
+    }
+
+    /// The address to open, now that the button went up over the terminal.
+    pub fn release_link(&mut self, mouse: Mouse) -> Option<String> {
+        let link = self.link.link.as_ref()?;
+        let (row, column) = self.cell_under(mouse);
+        let is_click = self.link.pressed.as_ref() == Some(link) && link.covers(row, column);
+        is_click.then(|| link.address.clone())
+    }
+
+    /// Its row, counted as by the engine, and its column. On the line between two cells, this is the
+    /// first one.
+    fn cell_under(&self, mouse: Mouse) -> (usize, usize) {
+        let (size, (width, height)) = (self.engine.size(), self.cell);
+        let nearest = |place: f64, cell: f64, count: u32| {
+            ((place / cell).ceil() - 1.).clamp(0., f64::from(count - 1)) as usize
+        };
+        let row = self.scroll.row() + nearest(mouse.y, height, size.rows());
+        (row, nearest(mouse.x, width, size.columns()))
     }
 
     // The mouse
@@ -488,6 +565,7 @@ impl<E: Engine> Terminal<E> {
         now: Duration,
     ) -> Option<String> {
         self.scrollbar.mouse(over, now);
+        self.look_for_link(over.then_some(mouse));
         match self.pressed {
             Some(Pressed::Selecting { .. }) => {
                 let speed = scrolling::speed_outside(mouse.y, self.extent());
@@ -537,13 +615,8 @@ impl<E: Engine> Terminal<E> {
         if !is_click || self.scroll.row() != self.engine.history() {
             return None;
         }
-        let (size, (width, height)) = (self.engine.size(), self.cell);
-        // On the line between two cells, this is the first one.
-        let nearest = |place: f64, cell: f64, count: u32| {
-            ((place / cell).ceil() - 1.).clamp(0., f64::from(count - 1)) as usize
-        };
-        let row = nearest(mouse.y, height, size.rows());
-        let column = nearest(mouse.x, width, size.columns());
+        let (row, column) = self.cell_under(mouse);
+        let row = row - self.scroll.row();
         let keys = moving::keys_to(&self.engine, row, column);
         let keys = self.typed(keys, now);
         (!keys.is_empty()).then_some(keys)

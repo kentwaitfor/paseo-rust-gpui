@@ -24,7 +24,9 @@ pub(crate) struct Confirm {
 impl EventEmitter<Done> for Confirm {}
 
 impl Filling for Confirm {
-    const HAS_FOOTER: bool = false;
+    fn has_footer(&self) -> bool {
+        false
+    }
 
     fn title(&self) -> SharedString {
         self.title.clone()
