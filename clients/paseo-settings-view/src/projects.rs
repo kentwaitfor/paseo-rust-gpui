@@ -11,7 +11,9 @@ use gpui::{
 };
 use paseo_settings::project::{File, ReadProblem, Revision, SaveProblem};
 use paseo_ui::alert::{Alert, Kind as AlertKind, Size};
-use paseo_ui::card::{Density, Detail, Room, detail_row, line, row, rows, section, text_name};
+use paseo_ui::card::{
+    Density, Detail, Room, detail_row, line, round, row, rows, section, text_name,
+};
 use paseo_ui::control::{Control, Press, Ring};
 use paseo_ui::form::WRONG;
 use paseo_ui::icon::Icon;
@@ -316,7 +318,8 @@ impl ProjectPages {
                 .text_color(WRONG)
                 .child(problem)
         });
-        let own = self.projects.all.iter().map(|project| {
+        let last = self.projects.all.len().saturating_sub(1);
+        let own = self.projects.all.iter().enumerate().map(|(at, project)| {
             let tile = project_tile(&project.key, initial_or_mark(&project.name), icon::MD)
                 .text_size(theme.font_sizes.sm)
                 .line_height(line(theme.font_sizes.sm, window));
@@ -325,14 +328,15 @@ impl ProjectPages {
                 icon: Some(tile.into_any_element()),
                 ..Detail::default()
             };
-            detail_row(
+            let row = detail_row(
                 names::project(&project.key),
                 detail,
                 Some(Self::press_open(Some(project.id.clone()), cx)),
                 Density::Page(self.sizing),
                 theme,
                 window,
-            )
+            );
+            round(row, (at == 0, at == last))
         });
         div().children(problem).child(rows(own, theme))
     }
