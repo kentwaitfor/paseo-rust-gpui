@@ -1,6 +1,6 @@
 //! Worktrees with the branch of a pull request.
 
-use paseo_core::git::{Fork, Offered, OfferedAt, branch_name, free_name};
+use paseo_core::git::{Offered, OfferedAt, Source, branch_name, free_name};
 use sha2::{Digest, Sha256};
 
 use super::super::command::{Call, Failure, run};
@@ -20,8 +20,9 @@ pub(super) struct Links {
 struct Target {
     name: String,
     address: String,
-    /// The fork that it belongs to.
-    fork: Option<Fork>,
+    is_fork: bool,
+    /// Of a fork, until the user says that they trust it.
+    untrusted: Option<Source>,
 }
 
 /// Gets the branch of a pull request under a name that is free here.
@@ -59,7 +60,7 @@ async fn finish_plan(
         args: vec![branch.to_owned()],
         fetched: None,
         offer: Some((offered.clone(), known, links)),
-        untrusted: offered.fork.as_ref().map(|fork| fork.source.clone()),
+        untrusted: offered.untrusted.clone(),
     })
 }
 
@@ -139,6 +140,7 @@ async fn links(
     let mut follows = None;
     let address = match &offered.fork {
         Some(fork) => fork.address.clone(),
+        None if !offered.has_branch => None,
         None => {
             if track(repository, from, head).await? {
                 follows = Some(from.to_owned());
@@ -156,7 +158,8 @@ async fn links(
     let push = address.map(|address| Target {
         name: name_for(offered, &address),
         address,
-        fork: offered.fork.clone(),
+        is_fork: offered.fork.is_some(),
+        untrusted: offered.untrusted.clone().filter(|_| offered.fork.is_some()),
     });
     Ok(Links {
         push,
@@ -205,7 +208,8 @@ pub(super) async fn link(repository: &str, branch: &str, links: &Links) -> Resul
     if let Some(Target {
         name,
         address,
-        fork,
+        is_fork,
+        untrusted,
     }) = &links.push
     {
         let of_remote = |setting: &str| format!("remote.{name}.{setting}");
@@ -214,8 +218,10 @@ pub(super) async fn link(repository: &str, branch: &str, links: &Links) -> Resul
         change(repository, &["config", &of_remote("push"), &push]).await?;
         let key = format!("branch.{branch}.pushRemote");
         change(repository, &["config", &key, name]).await?;
-        if let Some(fork) = fork {
-            super::distrust(repository, &super::remote_key(name), &fork.source).await?;
+        if let Some(source) = untrusted {
+            super::distrust(repository, &super::remote_key(name), source).await?;
+        }
+        if *is_fork {
             let fetch = format!("+refs/heads/{head}:refs/remotes/{name}/{head}");
             change(repository, &["config", &of_remote("fetch"), &fetch]).await?;
             if track(repository, name, head).await? {

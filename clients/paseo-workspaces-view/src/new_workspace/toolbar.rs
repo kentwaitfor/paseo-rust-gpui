@@ -44,7 +44,7 @@ fn segment(
         icon: None,
         is_selected,
         why_not: None,
-        hint: None,
+        tooltip: None,
         is_disabled: false,
         on_choose,
     }
@@ -79,7 +79,7 @@ impl Render for Toolbar {
         let of_action = |name, label: &'static str, hint: &'static str, own: Action| {
             let press = self.press(move |_, cx| cx.emit(FieldsEvent::Action(kind, own)));
             Segment {
-                hint: Some(Tooltip::new(hint, Side::Bottom)),
+                tooltip: Some(Tooltip::new(hint, Side::Bottom)),
                 ..segment(name, label, own == action, press)
             }
         };

@@ -1,7 +1,7 @@
 //! Searches a code host.
 
 use paseo_core::pull_requests::Access;
-use paseo_core::tickets::{Kind, Ticket, sorted};
+use paseo_core::tickets::{Kind, Ticket, number, sorted};
 
 use super::acting::There;
 use super::{CodeHosts, Failure};
@@ -28,8 +28,8 @@ impl CodeHosts {
         }
         // Only what is left out in silence is missing now.
         let found = |found: Option<Result<_, _>>| found.and_then(Result::ok).unwrap_or_default();
-        let number = asked.trim().parse().ok().filter(|_| rules.number_first);
-        Ok(sorted(found(issues), found(pull_requests), number))
+        let first = number(asked).filter(|_| rules.number_first);
+        Ok(sorted(found(issues), found(pull_requests), first))
     }
 
     /// The repositories on github.com that match, or the user's own.

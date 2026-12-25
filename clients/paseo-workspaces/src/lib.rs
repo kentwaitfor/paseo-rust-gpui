@@ -5,6 +5,7 @@
 //! chose for it.
 
 mod activity;
+pub mod adding;
 mod arrangement;
 mod change;
 mod closed;
@@ -35,7 +36,7 @@ pub use elsewhere::Elsewhere;
 pub use key::{HostId, ProjectKey, WorkspaceKey};
 pub use layouts::Layouts;
 pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
-pub use project::{Host, Told};
+pub use project::{Host, Placed, Told, placed};
 pub use retry::Retry;
 pub use state::State;
 pub use tabs::{Subject, Tab, Tabs, row_scrolls, tab_widths};

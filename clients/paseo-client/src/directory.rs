@@ -35,7 +35,7 @@ use paseo_protocol::{
     FetchWorkspacesRequestMessageSortItem, FetchWorkspacesRequestMessageSortItemDirection,
     FetchWorkspacesRequestMessageSortItemKey, FetchWorkspacesRequestMessageSubscribe,
     ProjectListRequestMessage, SessionEventSubscription, SessionEventsSetSubscriptionRequest,
-    SessionOutboundMessage,
+    SessionOutboundMessage, WorkspaceProjectDescriptorPayload,
 };
 
 use serde::{Deserialize, Serialize};
@@ -527,6 +527,12 @@ impl Directory {
         self.known.accept(said, None, false);
         self.agent_changed(&id);
         self.show();
+    }
+
+    /// Takes a project that the daemon just added.
+    pub fn accept_project(&mut self, said: WorkspaceProjectDescriptorPayload) {
+        self.has_changed = true;
+        self.shown.workspaces.put_project(said);
     }
 
     /// Takes a workspace that the daemon just made. `will_work` if an agent starts in it.

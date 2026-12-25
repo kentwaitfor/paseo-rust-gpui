@@ -3,6 +3,7 @@
 //!
 //! What the user wants of the daemon goes to a [`Daemon`]. The app has one with a connection.
 
+mod adding;
 mod archiving;
 mod attach;
 mod attention;
@@ -27,6 +28,7 @@ mod terminals;
 mod waiting;
 mod web;
 
+pub use adding::{Added, AddsProjects, Matches};
 pub use daemon::{
     Answer, Daemon, Delivery, FromTerminal, Hear, History, Switched, Told, Waited, Withdrawn,
 };
