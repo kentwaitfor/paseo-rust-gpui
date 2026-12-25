@@ -41,7 +41,7 @@ use uuid::Uuid;
 
 use self::changes::Effect;
 use self::conversation::{Conversation, Start, written_by_user};
-use self::helper::{Helper, Incoming};
+use self::helper::{Helper, Incoming, Unopened};
 use self::instructions::Instructions;
 use self::replay::Replayed;
 use self::requests::Ask;
@@ -578,7 +578,19 @@ impl Talk {
 
     /// Only called with the lane held.
     async fn helper(&self) -> Result<Arc<Helper>, ProviderError> {
-        let (mut options, flags);
+        match self.start_helper().await {
+            Ok(helper) => Ok(helper),
+            Err(Unopened::Other(error)) => Err(error),
+            Err(Unopened::Ended { error, words }) => {
+                let state = self.state.lock().await;
+                Err(ProviderError(state.conversation.explain(&error, &words)))
+            }
+        }
+    }
+
+    /// Only called with the lane held.
+    async fn start_helper(&self) -> Result<Arc<Helper>, Unopened> {
+        let (mut options, flags, warning);
         {
             let mut state = self.state.lock().await;
             if let Some(helper) = &state.helper {
@@ -589,11 +601,9 @@ impl Talk {
             options["systemPrompt"] = prompt;
             self.publish(events).await;
             let skipped = own_tools::add(&mut options, &state.config, self.version);
-            if let Some(skipped) = skipped.filter(|_| !state.warned) {
-                let warning = skipped.to_string();
-                state.warned = true;
-                self.publish(vec![state.conversation.warn(warning)]).await;
-            }
+            warning = skipped
+                .filter(|_| !state.warned)
+                .map(|skipped| skipped.to_string());
             flags = setup::flags(&state.config, self.version);
             options["pathToClaudeCodeExecutable"] = json!(self.program);
             if self.passing {
@@ -620,15 +630,25 @@ impl Talk {
         let opened = Helper::open(&self.cwd, &self.launch, &options, &flags).await;
         let (helper, incoming) = match opened {
             Ok(opened) => opened,
-            Err(ProviderError(why)) => {
-                let state = self.state.lock().await;
-                return Err(ProviderError(state.conversation.explain(&why, "")));
+            Err(Unopened::Ended { error, words }) => {
+                let mut state = self.state.lock().await;
+                // Whoever sent a message fails the turn.
+                if !state.conversation.has_turn() {
+                    let events = state.conversation.lost(Some(&error), &words);
+                    self.publish(events).await;
+                }
+                return Err(Unopened::Ended { error, words });
             }
+            Err(other) => return Err(other),
         };
         let helper = Arc::new(helper);
         let mut state = self.state.lock().await;
         state.helpers += 1;
         state.helper = Some(Arc::clone(&helper));
+        if let Some(warning) = warning {
+            state.warned = true;
+            self.publish(vec![state.conversation.warn(warning)]).await;
+        }
         tokio::spawn(listen(self.own.clone(), state.helpers, incoming));
         Ok(helper)
     }
@@ -649,7 +669,19 @@ impl Talk {
         }
         let given = async {
             self.renew().await;
-            let helper = self.helper().await?;
+            let helper = match self.start_helper().await {
+                Ok(helper) => helper,
+                Err(Unopened::Other(error)) => return Err(error),
+                Err(Unopened::Ended { error, words }) => {
+                    // The user's message counts as sent, and its turn fails.
+                    let mut state = self.state.lock().await;
+                    if state.conversation.runs(turn) {
+                        let events = state.conversation.lost(Some(&error), &words);
+                        self.publish(events).await;
+                    }
+                    return Ok(());
+                }
+            };
             if !self.runs(turn).await {
                 // It was stopped while Claude was starting.
                 return Ok(());

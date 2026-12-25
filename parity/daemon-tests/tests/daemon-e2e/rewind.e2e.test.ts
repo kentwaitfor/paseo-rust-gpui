@@ -51,6 +51,21 @@ async function said(id: string) {
 const texts = async (id: string) => (await said(id)).map(({ text }) => text);
 
 describe("rewinding", () => {
+  test("after a restart, something else has to open the agent first", async () => {
+    const id = await create();
+    await say(id, "One", "Two");
+    const [, two] = await said(id);
+    await ctx.cleanup();
+    ctx = await createDaemonTestContext({ paseoHomeRoot });
+    // Reading it does not count.
+    expect(await texts(id)).toEqual(["One", "Two"]);
+    await expect(ctx.client.rewindAgent(id, two!.id, "conversation")).rejects.toThrow(`Unknown agent '${id}'`);
+    await say(id, "Three");
+    const three = (await said(id)).at(-1)!;
+    await ctx.client.rewindAgent(id, three.id, "conversation");
+    expect(await texts(id)).toEqual(["One", "Two"]);
+  }, 60_000);
+
   test("the conversation ends before the message, also after a restart, and goes on from there", async () => {
     const id = await create();
     await say(id, "One", "Two", "Three");

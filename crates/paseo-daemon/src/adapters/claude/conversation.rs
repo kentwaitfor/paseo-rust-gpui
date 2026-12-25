@@ -399,10 +399,14 @@ impl Conversation {
         let why = Some(why.trim())
             .filter(|why| !why.is_empty())
             .unwrap_or(FAILED);
-        if let Some(sign) = self.missing_sign(why).or_else(|| self.missing_sign(words)) {
-            return format!("{sign} (Claude config dir: {})", self.folder.display());
+        let said = match self.missing_sign(why) {
+            Some(_) => Some(why.to_owned()),
+            None => self.missing_sign(words),
+        };
+        match said {
+            Some(said) => format!("{said} (Claude config dir: {})", self.folder.display()),
+            None => why.into(),
         }
-        why.into()
     }
 
     /// What Claude Code says if it does not have the conversation.
