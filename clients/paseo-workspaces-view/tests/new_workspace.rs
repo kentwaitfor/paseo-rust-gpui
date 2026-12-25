@@ -54,7 +54,7 @@ struct Person {
 }
 
 fn project(id: &str) -> Candidate {
-    Candidate::untold("host", id, id, &format!("/home/somebody/{id}"))
+    Candidate::untold("host", id, id, &format!("/work/{id}"))
 }
 
 fn worktree(branch: &str, created: &str, contains_cwd: bool) -> CheckoutWorktree {
