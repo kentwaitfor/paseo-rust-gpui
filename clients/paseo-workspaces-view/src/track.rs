@@ -1,16 +1,21 @@
-//! What floats above the message box of an agent: the way back to the agent that started it, and the
-//! tasks and the subagents that it has itself.
+//! What floats above the message box of an agent: what it runs in the background, the way back to
+//! the agent that started it, and the tasks and the subagents that it has itself.
 //!
-//! The original has more there, such as what runs in the background.
+//! The original has more there, such as heartbeats.
 
+mod background;
 mod rows;
 mod tasks;
+
+use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Div, Entity, EventEmitter, Pixels, ScrollHandle, SharedString,
     Stateful, Subscription, Window, div, linear_color_stop, linear_gradient, px, size,
 };
+use jiff::Zoned;
+use paseo_client::background_work::Wish;
 use paseo_client::chat::Task;
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::icon::Icon;
@@ -26,14 +31,21 @@ use paseo_workspaces::{Elsewhere, State};
 use crate::sizes::Sizes;
 use crate::{mark, names};
 
+pub use background::Background;
+
 /// As the chat and the message box.
 const WIDEST: Pixels = px(820.);
 const BESIDE: Pixels = px(16.);
 const SHADE: Pixels = px(24.);
 
+/// Tells the time where the user is.
+type Clock = Rc<dyn Fn(&App) -> Zoned>;
+
 /// What there is to see.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Track {
+    /// `None` if nothing runs there.
+    pub background: Option<Background>,
     /// The agent that started this one.
     pub starter: Option<Starter>,
     /// What it has set itself to do.
@@ -65,6 +77,7 @@ pub struct TrackRow {
 /// What the user wants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrackEvent {
+    Background(Wish),
     OpenStarter,
     Open(Child),
     Detach(Child),
@@ -76,20 +89,23 @@ pub enum TrackEvent {
 
 pub struct TrackView {
     track: Track,
+    clock: Clock,
+    background: Entity<Menu<TrackEvent>>,
     tasks: Entity<Menu<TrackEvent>>,
     subagents: Entity<Menu<TrackEvent>>,
     scroll: ScrollHandle,
-    _menus: [[Subscription; 2]; 2],
+    _menus: [[Subscription; 2]; 3],
 }
 
 impl EventEmitter<TrackEvent> for TrackView {}
 
 impl TrackView {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(clock: impl Fn(&App) -> Zoned + 'static, cx: &mut Context<Self>) -> Self {
+        let background = panel(names::BACKGROUND_PANEL, background::TITLE, cx);
         let tasks = panel(names::TASKS_PANEL, "Tasks", cx);
         let subagents = panel(names::SUBAGENTS_PANEL, "Subagents", cx);
         Self {
-            _menus: [&tasks, &subagents].map(|menu| {
+            _menus: [&background, &tasks, &subagents].map(|menu| {
                 [
                     cx.subscribe(menu, |_, _, event: &MenuEvent<TrackEvent>, cx| {
                         if let MenuEvent::Chosen(what) = event {
@@ -100,6 +116,8 @@ impl TrackView {
                 ]
             }),
             track: Track::default(),
+            clock: Rc::new(clock),
+            background,
             tasks,
             subagents,
             scroll: ScrollHandle::new(),
@@ -108,7 +126,7 @@ impl TrackView {
 
     /// Closes the list that is open.
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for menu in [&self.tasks, &self.subagents] {
+        for menu in [&self.background, &self.tasks, &self.subagents] {
             menu.update(cx, |menu, cx| menu.close(window, cx));
         }
     }
@@ -118,9 +136,15 @@ impl TrackView {
             return;
         }
         self.track = track;
+        let background = self.track.background.as_ref();
+        let background = background.map_or(vec![], |own| background::entries(own, &self.clock, cx));
         let tasks = tasks::entries(&self.track.tasks);
         let subagents = rows::entries(&self.track, cx);
-        for (menu, entries) in [(&self.tasks, tasks), (&self.subagents, subagents)] {
+        for (menu, entries) in [
+            (&self.background, background),
+            (&self.tasks, tasks),
+            (&self.subagents, subagents),
+        ] {
             menu.update(cx, |menu, cx| {
                 let is_empty = entries.is_empty();
                 menu.show(entries, cx);
@@ -211,6 +235,26 @@ impl TrackView {
         ))
     }
 
+    fn draw_background(&self, window: &Window, cx: &Context<Self>) -> Option<Div> {
+        let background = self.track.background.as_ref()?;
+        let label = background.summary();
+        let mark = background.state.map(|state| mark::plain(state, cx.theme()));
+        let part = div()
+            .named(names::BACKGROUND_PART)
+            .flex()
+            .items_center()
+            .gap_2()
+            .children(mark)
+            .child(tight(label.clone()));
+        Some(opener(
+            (names::BACKGROUND, label),
+            vec![part],
+            &self.background,
+            window,
+            cx,
+        ))
+    }
+
     /// It shows that there is more on this side.
     fn draw_shade(&self, is_left: bool, cx: &App) -> Option<AnyElement> {
         let (at, most) = (-self.scroll.offset().x, self.scroll.max_offset().x);
@@ -240,11 +284,13 @@ impl TrackView {
 impl Render for TrackView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_touch = Sizes::new(window, cx).is_touch();
+        let background = self.draw_background(window, cx);
         let starter = self.track.starter.as_ref();
         let starter = starter.map(|starter| self.draw_starter(starter, window, cx));
         let subagents = self.draw_subagents(window, cx);
         let tasks = self.draw_tasks(window, cx);
-        if starter.is_none() && tasks.is_none() && subagents.is_none() {
+        let is_empty = self.track.background.is_none() && starter.is_none();
+        if is_empty && tasks.is_none() && subagents.is_none() {
             return div().into_any_element();
         }
         // It is only as wide as what is in it, so that the chat can be reached beside it.
@@ -256,6 +302,7 @@ impl Render for TrackView {
             .flex()
             .items_center()
             .gap_1()
+            .children(background)
             .children(starter)
             .children(tasks)
             .children(subagents);

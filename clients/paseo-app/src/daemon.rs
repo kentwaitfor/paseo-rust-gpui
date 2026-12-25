@@ -55,7 +55,6 @@ use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 use paseo_workspaces::adding;
 
-use crate::Kept;
 use crate::host_config::{providers as host_providers, settings as host_settings};
 use crate::hosts::Hosts;
 use crate::profiles;
@@ -63,6 +62,7 @@ use crate::project_config::{Remote, projects};
 use crate::say;
 use crate::setup::Guide;
 use crate::workspaces::describe;
+use crate::{Kept, background_work};
 
 /// A page connects to the daemon that it came from.
 #[cfg(target_family = "wasm")]
@@ -228,6 +228,7 @@ impl std::ops::Deref for Shared {
 impl Daemon for Shared {
     fn view(&self, agent: Option<&str>) {
         self.viewer.show(agent.map(Into::into));
+        self.client.follow_background_work(agent);
         match agent {
             Some(agent) => {
                 self.0.follow_queue(agent);
@@ -733,7 +734,7 @@ fn show_screens(
     machine: paseo_screens::Machine,
     window: &mut Window,
     cx: &mut App,
-) -> [Task<()>; 6] {
+) -> [Task<()>; 7] {
     let connected = Rc::new(Connected {
         client: client.clone(),
         viewer: client.viewer(),
@@ -779,6 +780,7 @@ fn show_screens(
 
     let kept = profiles::follow(client, &screens, window, cx);
     let providers = profiles::follow_providers(client, &screens, window, cx);
+    let background_work = background_work::follow(client, &screens, window, cx);
     let (mut subagents, view) = (client.subagents(), screens.clone());
     let subagents = window.spawn(cx, async move |cx| {
         while let Some(shown) = subagents.changed().await {
@@ -794,7 +796,15 @@ fn show_screens(
             let _ = screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
         }
     });
-    [directories, states, kept, providers, subagents, chats]
+    [
+        directories,
+        states,
+        kept,
+        providers,
+        background_work,
+        subagents,
+        chats,
+    ]
 }
 
 /// A daemon that the app is connected to, or tries to reach.
@@ -837,7 +847,7 @@ pub(crate) struct Daemons {
     last: Option<ServerId>,
     links: BTreeMap<LinkId, Link>,
     next: LinkId,
-    shown: Option<(LinkId, [Task<()>; 6])>,
+    shown: Option<(LinkId, [Task<()>; 7])>,
     /// Whose projects and own settings the settings show, and what follows them.
     pages: Option<(LinkId, [Task<()>; 3])>,
 }

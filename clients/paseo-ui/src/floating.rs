@@ -269,7 +269,11 @@ impl Element for Beside {
         }
         let mut content = make(bounds, window, cx);
         let any = AvailableSpace::MaxContent;
-        let size = content.layout_as_root(gpui::size(any, any), window, cx);
+        let natural = content.layout_as_root(gpui::size(any, any), window, cx);
+        // Texts that wrap because it can't get wider are only as high as they are if the width is
+        // known.
+        let width = AvailableSpace::Definite(natural.width);
+        let size = content.layout_as_root(gpui::size(width, any), window, cx);
         let place = self.spot.place(bounds, size, area);
         window.defer_draw(content, place, 1, None);
     }
