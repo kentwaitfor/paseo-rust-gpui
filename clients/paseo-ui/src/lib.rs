@@ -5,6 +5,7 @@
 
 pub mod alert;
 pub mod button;
+pub mod card;
 pub mod color;
 pub mod content;
 pub mod control;
@@ -39,10 +40,12 @@ pub mod shortcut;
 pub mod shortcuts;
 mod sidebar;
 mod slide;
+pub mod slider;
 mod speed;
 mod startup;
 pub mod storage;
 mod swipe;
+pub mod switch;
 pub mod text_button;
 pub mod text_field;
 pub mod theme;
