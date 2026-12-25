@@ -8,7 +8,9 @@ mod disc;
 mod message_box;
 mod meter;
 pub mod names;
+mod references;
 mod sizes;
 mod waiting;
 
 pub use message_box::{BoxEvent, FOCUS_KEY, Feed, MessageBox};
+pub use references::{ReferenceEvent, References, Repository};

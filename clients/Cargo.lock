@@ -4029,8 +4029,11 @@ dependencies = [
  "gpui",
  "paseo-client",
  "paseo-composer",
+ "paseo-git-actions",
  "paseo-protocol",
+ "paseo-references",
  "paseo-ui",
+ "serde_json",
 ]
 
 [[package]]

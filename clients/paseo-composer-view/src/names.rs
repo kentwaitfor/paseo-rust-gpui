@@ -13,6 +13,8 @@ pub const MODE: Name = Name::new("mode-control");
 pub const OPTIONS: Name = Name::new("agent-controls-features");
 
 // Not in Paseo, where they have no names.
+/// The list of issues and pull requests.
+pub const REFERENCES: Name = Name::new("composer-reference-list");
 pub const TEXT: Name = Name::new("message-input-text");
 pub const FOCUS_HINT: Name = Name::new("message-input-focus-hint");
 pub const SEND: Name = Name::new("message-input-send");
