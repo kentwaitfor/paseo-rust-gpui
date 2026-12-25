@@ -4,10 +4,10 @@
 //! What the user wants of the daemon goes to a [`Daemon`]. The app has one with a connection.
 
 mod adding;
-mod archiving;
 mod attach;
 mod attention;
 mod boxes;
+mod changing;
 mod closing;
 mod daemon;
 mod files;
@@ -21,10 +21,10 @@ mod terminal;
 mod terminals;
 mod waiting;
 mod web;
-mod workspaces;
+mod workspace_archives;
 
 pub use adding::{Added, AddsProjects, Matches};
-pub use archiving::ArchivesWorkspaces;
+pub use changing::ChangesWorkspaces;
 pub use daemon::{
     Answer, Daemon, Delivery, FromTerminal, Hear, History, Switched, Told, Waited, Withdrawn,
 };
@@ -37,4 +37,4 @@ pub use paseo_composer::{Available, Setup};
 pub use screens::Screens;
 pub use terminals::{CloseTab, Find, NewTerminal, init};
 pub use web::Web;
-pub use workspaces::ChangesWorkspaces;
+pub use workspace_archives::ArchivesWorkspaces;

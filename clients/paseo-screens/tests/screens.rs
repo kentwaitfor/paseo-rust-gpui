@@ -50,8 +50,6 @@ use serde_json::{Value, json};
 
 #[path = "screens/adding.rs"]
 mod adding;
-#[path = "screens/archiving.rs"]
-mod archiving;
 #[path = "screens/changing.rs"]
 mod changing;
 #[path = "screens/find.rs"]
@@ -66,6 +64,8 @@ mod rewind;
 mod subagents;
 #[path = "screens/web.rs"]
 mod web;
+#[path = "screens/workspace_archives.rs"]
+mod workspace_archives;
 
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
