@@ -95,6 +95,10 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
                 use_tls: true,
             },
         },
+        relay: crate::connections::Relay::new(
+            crate::config::RelaySettings::read(&Value::Null, |_| None).unwrap(),
+            paseo_relay::DaemonKeys::read(&format!("{}=", "A".repeat(43))).unwrap(),
+        ),
         web_app: WebApp {
             folder: None,
             proxies: Proxies::All,
