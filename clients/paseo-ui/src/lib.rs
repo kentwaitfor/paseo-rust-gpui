@@ -9,6 +9,7 @@ pub mod control;
 pub mod device;
 pub mod floating;
 mod font;
+mod grab;
 pub mod icon;
 pub mod layout;
 pub mod names;

@@ -3,13 +3,13 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyView, Background, Div, MouseButton, Role, Stateful, div, linear_color_stop, linear_gradient,
-    px, svg,
+    AnyView, Background, Div, Role, Stateful, div, linear_color_stop, linear_gradient, px, svg,
 };
 
 use crate::button::{Place, header_button, icon_button};
 use crate::control::{Control, Press, Ring, Tooltip};
 use crate::floating::Side;
+use crate::grab::moves_window;
 use crate::icon::Icon;
 use crate::layout::{Layout, Sizing, ToggleOwner};
 use crate::names::{self, Name, Named};
@@ -154,20 +154,6 @@ pub(crate) fn compact_toggle(open: bool, press: Press, theme: &Theme) -> Control
 
 const fn menu_label(open: bool) -> &'static str {
     if open { "Close menu" } else { "Open menu" }
-}
-
-/// Lets a person move the window by an empty part of its top.
-pub(crate) fn moves_window(part: Div) -> Div {
-    part.on_mouse_down(MouseButton::Left, |event, window, _| {
-        if event.click_count == 2 && cfg!(target_os = "linux") {
-            // GPUI does nothing there by itself.
-            window.zoom_window();
-        } else if event.click_count == 2 {
-            window.titlebar_double_click();
-        } else {
-            window.start_window_move();
-        }
-    })
 }
 
 fn top_line(layout: &Layout, press: Press, theme: &Theme) -> Div {
