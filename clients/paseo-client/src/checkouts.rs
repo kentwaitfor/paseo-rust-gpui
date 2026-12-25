@@ -6,6 +6,7 @@
 
 mod actions;
 pub mod branches;
+pub mod commit_files;
 mod fetched;
 mod folder;
 mod status;

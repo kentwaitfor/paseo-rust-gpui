@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
+use paseo_changes::File;
 use paseo_client::checkouts::branches::{self, NotSwitched, Stash};
+use paseo_client::checkouts::commit_files;
 use paseo_client::checkouts::{
     self, Action, ActionKind, Activity, CheckoutStatus, Checkouts, Commits, Fetched, Part,
     Progress, PullRequestStatus, ShownCheckout,
@@ -101,6 +103,15 @@ impl Checkout {
         // Git may have changed files all the same.
         self.renewed().await;
         branches::was_brought_back(&answer.payload)
+    }
+
+    /// What a commit changed in a file. `None` if the daemon has no text to show, and
+    /// [`file_without_text`](paseo_changes::file_without_text) is what to show then. This stays the
+    /// same for good, but a failure and `None` may not.
+    pub async fn file_in_commit(&self, sha: &str, path: &str) -> Result<Option<File>, Failure> {
+        let question = commit_files::file(&self.folder, sha, path);
+        let answer = self.ask(question).await?;
+        Ok(commit_files::changed(&answer.payload)?.map(paseo_changes::file))
     }
 
     /// Whole references that fit a text, and can be the base of its workspace. Only for a daemon

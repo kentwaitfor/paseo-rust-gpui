@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle,
-    Pixels, Role, Stateful, Subscription, Task, Window, div, px,
+    Pixels, Role, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
 
 use crate::floating::{Side, beside};
@@ -26,9 +26,9 @@ pub(crate) const FADE: Duration = Duration::from_millis(80);
 const MOST: Pixels = px(280.);
 
 /// What a tooltip says and where.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Tooltip {
-    pub label: &'static str,
+    pub label: SharedString,
     pub shortcut: Option<Shortcut>,
     pub side: Side,
     pub delay: Duration,
@@ -37,9 +37,9 @@ pub struct Tooltip {
 }
 
 impl Tooltip {
-    pub const fn new(label: &'static str, side: Side) -> Self {
+    pub fn new(label: impl Into<SharedString>, side: Side) -> Self {
         Self {
-            label,
+            label: label.into(),
             shortcut: None,
             side,
             delay: DELAY,
@@ -48,21 +48,21 @@ impl Tooltip {
     }
 
     #[must_use]
-    pub const fn small(self) -> Self {
+    pub fn small(self) -> Self {
         Self {
             is_small: true,
             ..self
         }
     }
 
-    pub const fn shortcut(self, shortcut: Shortcut) -> Self {
+    pub fn shortcut(self, shortcut: Shortcut) -> Self {
         Self {
             shortcut: Some(shortcut),
             ..self
         }
     }
 
-    pub const fn at_once(self) -> Self {
+    pub fn at_once(self) -> Self {
         Self {
             delay: Duration::ZERO,
             ..self
@@ -302,6 +302,15 @@ impl Control {
         self
     }
 
+    /// As under a mouse, for what is on or open.
+    #[must_use]
+    pub fn highlighted(mut self, is_highlighted: bool, theme: &Theme) -> Self {
+        if is_highlighted {
+            self.button = self.button.bg(theme.colors.interaction_highlight);
+        }
+        self
+    }
+
     /// Can't be seen, except while it has the focus.
     pub(crate) fn hidden(mut self) -> Self {
         self.button = self.button.opacity(0.).focus(|style| style.opacity(1.));
@@ -313,6 +322,12 @@ impl Control {
             self.button = self.button.on_click(press);
         }
         self
+    }
+}
+
+impl ParentElement for Control {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.button.extend(elements);
     }
 }
 

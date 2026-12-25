@@ -4,6 +4,7 @@
 //! something to call from any task, whatever executor it runs on.
 
 mod archiving;
+mod changes;
 mod checkouts;
 mod client;
 mod files;
@@ -23,6 +24,7 @@ mod indexed;
 mod native;
 
 pub use archiving::Archiving;
+pub use changes::Changes;
 pub use checkouts::{Checkout, Progresses, Watched};
 pub use client::{
     Client, Early, Event, Followed, FollowedChats, Intended, News, Reply, Status, Subscription,

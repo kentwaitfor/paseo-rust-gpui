@@ -3947,6 +3947,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-changes"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-client",
+ "paseo-content",
+ "paseo-protocol",
+ "serde_json",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "paseo-changes-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "jiff",
+ "paseo-changes",
+ "paseo-client",
+ "paseo-content",
+ "paseo-git-actions",
+ "paseo-highlight",
+ "paseo-protocol",
+ "paseo-ui",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-chat"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -3990,6 +4018,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-git-actions"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-highlight"
 version = "0.22.4-alpha.1"
 
@@ -4018,6 +4055,7 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "futures-util",
  "js-sys",
+ "paseo-changes",
  "paseo-client",
  "paseo-protocol",
  "paseo-terminal",
