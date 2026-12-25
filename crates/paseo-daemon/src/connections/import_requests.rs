@@ -24,6 +24,12 @@ const PAGE: usize = 20;
 /// Paseo's own question for the title of a conversation begins like this.
 const TITLE_QUESTION: &str = "Generate metadata for a coding agent based on the user prompt.";
 
+/// Whether Paseo itself had this conversation to find a title for another one.
+pub fn is_title_question(found: &Earlier) -> bool {
+    let question = found.first_prompt.as_deref().unwrap_or_default();
+    question.trim_start().starts_with(TITLE_QUESTION)
+}
+
 /// The conversations that a client can import. Fails if it asks for an impossible time.
 pub async fn earlier(
     daemon: &Daemon,
@@ -40,12 +46,11 @@ pub async fn earlier(
     let query = query.filter(|query| !query.is_empty());
     let limit = request.limit.and_then(|limit| usize::try_from(limit).ok());
     let fits = |found: &Earlier| {
-        let question = found.first_prompt.as_deref().unwrap_or_default();
         cwd.is_none_or(|cwd| same_folder(cwd, &found.cwd))
             && since
                 .as_ref()
                 .is_none_or(|since| found.changed_at >= *since)
-            && !question.starts_with(TITLE_QUESTION)
+            && !is_title_question(found)
     };
     let providers = request.providers.as_deref();
     let limit = limit.unwrap_or(PAGE);
