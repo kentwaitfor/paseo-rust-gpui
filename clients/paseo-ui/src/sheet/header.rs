@@ -28,7 +28,9 @@ pub(crate) fn header(
         title,
         ..Heading::default()
     };
-    heading(words, back, (names::SHEET_CLOSE, close), sizing, window, cx)
+    let back = back.map(|back| ("Back", back));
+    let close = Some((names::SHEET_CLOSE, close));
+    heading(words, back, close, sizing, window, cx)
 }
 
 /// What a header says.
@@ -60,8 +62,8 @@ pub(super) fn close_button((name, close): (Name, Press), sizing: Sizing, theme: 
 
 pub(super) fn heading(
     words: Heading,
-    back: Option<Press>,
-    close: (Name, Press),
+    back: Option<(&'static str, Press)>,
+    close: Option<(Name, Press)>,
     sizing: Sizing,
     window: &Window,
     cx: &App,
@@ -75,11 +77,11 @@ pub(super) fn heading(
         actions,
     } = words;
     let (hang, muted) = (hang(sizing), theme.colors.foreground_muted);
-    let close = close_button(close, sizing, theme);
-    let back = back.map(|back| {
-        let named = (names::SHEET_BACK, "Back");
+    let close = close.map(|close| close_button(close, sizing, theme));
+    let back = back.map(|(label, back)| {
+        let named = (names::SHEET_BACK, label);
         let button = icon_button(named, Icon::ArrowLeft, muted, Place::Sheet, sizing, theme);
-        let button = button.tooltip(Tooltip::new("Back", Side::Bottom));
+        let button = button.tooltip(Tooltip::new(label, Side::Bottom));
         let button = button.on_click(back);
         div().flex_none().my(hang).ml(hang).child(button)
     });
@@ -118,9 +120,9 @@ pub(super) fn heading(
         .flex()
         .items_center()
         .gap_2()
+        .children(back)
         .children(icon.map(|(icon, color)| icon.draw(icon::MD, sizing).text_color(color)))
         .children(has_logo.then(|| logo(px(20.), theme)))
-        .children(back)
         .child(title)
         .child(
             div()
@@ -131,7 +133,7 @@ pub(super) fn heading(
                 .items_center()
                 .gap_2()
                 .children(actions)
-                .child(close),
+                .children(close),
         );
     div()
         .flex_none()

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Context, Window, px, size};
+use gpui::{Context, Empty, Window, px, size};
 use paseo_settings::Device;
 use paseo_settings_view::Choices;
 use paseo_setup::Step;
@@ -36,7 +36,8 @@ fn main() {
                     let choices =
                         cx.new(|_| Choices::load(Device::Desk, Rc::new(Memory::default())));
                     let setup = cx.new(|cx| {
-                        let mut own = FirstSetup::new(false, choices);
+                        let list = cx.new(|_| Empty).into();
+                        let mut own = FirstSetup::new(false, choices, list);
                         own.reopen(cx);
                         own.go_to(step, cx);
                         if has_projects {
