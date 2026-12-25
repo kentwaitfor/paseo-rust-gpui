@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Div, Entity, KeystrokeEvent, Pixels, Task, Window, canvas, div, px};
+use gpui::{
+    App, Context, Div, Entity, KeystrokeEvent, Pixels, Task, WeakEntity, Window, canvas, div, px,
+};
 use jiff::Timestamp;
 use paseo_attachments::{Item, split};
 use paseo_chat_view::{Provider, Sides, reported};
@@ -64,6 +66,8 @@ pub(crate) struct Boxes {
     sides: Sides,
     /// The header has gone for the box that is to see.
     hides_header: bool,
+    /// The sidebar lies over it.
+    covered: Option<WeakEntity<MessageBox>>,
 }
 
 impl Boxes {
@@ -79,6 +83,7 @@ impl Boxes {
             greeted: None,
             sides: Sides::PLAIN,
             hides_header: false,
+            covered: None,
         }
     }
 
@@ -362,6 +367,20 @@ impl Screens {
         own.cloned()
     }
 
+    /// What the box offers would lie over the sidebar of a phone.
+    pub(crate) fn cover_box(&mut self, is_covered: bool, cx: &mut Context<Self>) {
+        if is_covered == self.boxes.covered.is_some() {
+            return;
+        }
+        let shown = self.shown_box().filter(|_| is_covered);
+        if let Some(own) = &shown {
+            own.update(cx, |own, cx| own.set_covered(true, cx));
+        }
+        let before = std::mem::replace(&mut self.boxes.covered, shown.map(|own| own.downgrade()));
+        // It may be gone by then.
+        let _ = before.map(|own| own.update(cx, |own, cx| own.set_covered(false, cx)));
+    }
+
     /// The keys that work wherever the caret is, unless something there needs them.
     pub(crate) fn hear_key(
         &mut self,
@@ -382,6 +401,11 @@ impl Screens {
         let Some(own) = self.shown_box().filter(|_| stops || focuses) else {
             return;
         };
+        // The settings cover it, and Escape is for them.
+        let shell = self.shell.upgrade();
+        if shell.is_some_and(|shell| shell.read(cx).has_front()) {
+            return;
+        }
         own.update(cx, |own, cx| {
             if stops {
                 own.escape(window, cx);
