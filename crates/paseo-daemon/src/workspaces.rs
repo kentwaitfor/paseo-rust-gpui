@@ -20,6 +20,7 @@ mod lists;
 mod managed;
 mod projects;
 mod repositories;
+mod roots;
 mod worktrees;
 
 pub use filter::{Filter, Query};
@@ -57,6 +58,8 @@ pub struct Entry {
     pub active: bool,
     /// Since when it is being put away.
     pub archiving_at: Option<String>,
+    /// Since when it was archived, if this change brought it back. Its agents were not told yet.
+    pub back_since: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -288,6 +291,7 @@ mod tests {
         let (again, mut heard) = load(&base);
         assert_eq!(again.list(&Filter::default()).await[0].git, None);
         assert_eq!(again.read_folder(&repo).await, Reading::New);
+        assert_eq!(heard.recv().await, Some(Update::Checkout(repo.clone())));
         assert_eq!(heard.recv().await, Some(Update::Workspace(id.clone())));
         assert_eq!(again.read_folder(&repo).await, Reading::Same);
         assert!(heard.try_recv().is_err());

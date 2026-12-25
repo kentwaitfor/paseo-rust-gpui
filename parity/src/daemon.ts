@@ -6,6 +6,7 @@ import { createServer, type AddressInfo } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
+import { withoutProviders } from "./programs.ts";
 
 /** How to launch a daemon. Any program that honours the PASEO_* variables below fits. */
 export interface DaemonProgram {
@@ -100,7 +101,7 @@ export class Daemon {
       detached: true,
       stdio: ["ignore", log, log],
       env: {
-        PATH: process.env.PATH,
+        PATH: withoutProviders(process.env.PATH ?? ""),
         HOME: userHome,
         SHELL: "/bin/sh",
         LANG: "C.UTF-8",
@@ -150,7 +151,7 @@ export class Daemon {
   }
 }
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   const server = createServer().listen(0, "127.0.0.1");
   await once(server, "listening");
   const { port } = server.address() as AddressInfo;

@@ -36,6 +36,8 @@ pub enum Update {
     Subagent(Box<SubagentUpdate>),
     /// The workspace with this id was opened or put away, or its repository changed.
     Workspace(String),
+    /// What Git says about this folder is not as before.
+    Checkout(String),
     /// The project with this id is new, not as before, or gone.
     Project(String),
     /// A project was removed, after its workspaces were put away.
@@ -79,6 +81,12 @@ pub enum Update {
     Terminals {
         cwd: String,
     },
+    /// The scripts of the workspace with this id are not as before.
+    Scripts(String),
+    /// Another terminal belongs to a script now.
+    ScriptTerminals,
+    /// The `paseo.json` in this folder is not as before.
+    ProjectConfig(String),
     /// The user should look at a terminal.
     TerminalNotice(Box<TerminalNotice>),
     /// No news. It only shows how far each connection came.

@@ -5,6 +5,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
 
 use paseo_screen::{Lines, output_lines};
+use serde::{Deserialize, Serialize};
 
 use crate::title::is_space;
 
@@ -13,7 +14,8 @@ const LINES: usize = 12;
 /// How much output to keep for when the screen is empty at the end, in UTF-16 units.
 const RECENT: usize = 16_000;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Exit {
     /// `None` if the terminal was closed before its program ended. As in Paseo, it is 0 if a signal
     /// ended the program.

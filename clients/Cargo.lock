@@ -3965,6 +3965,7 @@ dependencies = [
  "paseo-chat",
  "paseo-client",
  "paseo-ui",
+ "serde_json",
 ]
 
 [[package]]
@@ -3991,6 +3992,15 @@ dependencies = [
 [[package]]
 name = "paseo-highlight"
 version = "0.22.4-alpha.1"
+
+[[package]]
+name = "paseo-hosts"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.24",
+ "url",
+]
 
 [[package]]
 name = "paseo-network"
@@ -4068,6 +4078,16 @@ dependencies = [
  "serde",
  "serde_json",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "paseo-workspaces"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-client",
+ "paseo-protocol",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

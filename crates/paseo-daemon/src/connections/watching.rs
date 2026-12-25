@@ -348,8 +348,13 @@ mod tests {
         let mut told = HashMap::new();
         for id in &ids {
             let entry = daemon.workspaces.find(id).await.unwrap();
-            let row =
-                super::super::describe::listed(entry, &agents, &[], &client.session.standings);
+            let row = super::super::describe::listed(
+                entry,
+                vec![],
+                &agents,
+                &[],
+                &client.session.standings,
+            );
             told.insert(id.clone(), row);
         }
         client.follow_workspaces("w".into(), Filter::default(), None, told);

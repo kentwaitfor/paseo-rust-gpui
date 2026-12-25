@@ -3,10 +3,10 @@ use std::sync::Arc;
 use paseo_core::agents::{Plan, Reason, Visibility};
 use paseo_core::workspaces::{Wishes, Workspace};
 use paseo_protocol::SessionInboundMessage as Request;
-use paseo_terminals::Starter;
 use serde_json::{Map, Value, json};
 
 use super::*;
+use crate::adapters::agent_hooks::AgentHooks;
 use crate::adapters::files::TestFolder;
 use crate::adapters::mock::Mock;
 use crate::adapters::storage::Storage;
@@ -25,6 +25,8 @@ use crate::installations::Installations;
 use crate::lifecycle::Stopping;
 use crate::passwords::Passwords;
 use crate::providers::Provider;
+use crate::scripts::Scripts;
+use crate::terminal_worker::launch_inside;
 use crate::terminals::{self, Terminals};
 use crate::updates::{Notice, Updates};
 use crate::workspaces::Directory;
@@ -48,12 +50,13 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
     let home = folder.0.clone();
     let workspaces = Directory::load(&folder.0, "s".into(), home, Arc::clone(&updates));
     let agents = Arc::new(agents.await.unwrap());
-    // The daemon's own program is not there for unit tests.
-    let starter = Starter {
-        program: "/bin/sh".into(),
-        arguments: vec!["-c".into(), "cd \"$0\" && exec \"$@\"".into()],
-    };
+    let home = folder.0.clone();
+    let launch = launch_inside(&home);
+    let start = terminals::start(None);
+    let terminals = Terminals::load(home, launch, start, None, Arc::clone(&updates));
+    let terminals = terminals.await;
     Daemon {
+        home: folder.0.clone(),
         followers: agents.tell_followers("s".into()).await.unwrap(),
         identity: ServerIdentity {
             server_id: "s".into(),
@@ -74,10 +77,13 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         creations: Creations::new(folder.0.join("creations"), Arc::default()),
         diffs: Arc::default(),
         lists: Lists::default(),
-        terminals: Terminals::new(starter, terminals::start(None), None, Arc::clone(&updates)),
+        terminals,
+        agent_hooks: AgentHooks::new(&folder.0, |_| None),
+        scripts: Scripts::new(Arc::clone(&updates)),
         updates,
         screens: Screens::default(),
         downloads: crate::connections::Downloads::default(),
+        lanes: crate::connections::Lanes::default(),
         sessions: Sessions::new(Arc::default()),
         listen: String::new(),
         stopping: Stopping::new(),
@@ -421,7 +427,7 @@ async fn an_old_client_hears_when_an_agent_in_its_list_needs_the_user() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_goes_with_its_workspaces_after_a_warning() {
     let folder = TestFolder::new();
-    let daemon = daemon(&folder).await;
+    let daemon = Arc::new(daemon(&folder).await);
     agent(&daemon, &folder, "a").await;
     let entry = daemon.agents.get("a").await.unwrap();
     let workspace = entry.workspace_id.unwrap();

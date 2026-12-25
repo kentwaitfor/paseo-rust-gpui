@@ -1,8 +1,8 @@
-//! The font of the interface.
+//! The fonts of the interface.
 
 use std::borrow::Cow;
 
-use gpui::{App, Pixels, SharedString, Window, px};
+use gpui::{App, Font, Global, Pixels, SharedString, Window, font, px};
 
 /// The system's own, as in the original.
 #[cfg(not(target_family = "wasm"))]
@@ -10,18 +10,74 @@ const FAMILY: &str = ".SystemUIFont";
 
 /// GPUI can't draw with the fonts that a browser has, so the page brings one.
 #[cfg(target_family = "wasm")]
-const FAMILY: &str = "Inter";
+const FAMILY: &str = PAGE_FAMILY;
+
+#[cfg(any(target_family = "wasm", test))]
+const PAGE_FAMILY: &str = "Inter";
 
 #[cfg(not(target_family = "wasm"))]
 const FILES: [&[u8]; 0] = [];
 
 #[cfg(target_family = "wasm")]
-const FILES: [&[u8]; 2] = [
+const FILES: [&[u8]; 3] = PAGE_FILES;
+
+/// All that the page has to draw with. A test sees whether every family is among them.
+#[cfg(any(target_family = "wasm", test))]
+const PAGE_FILES: [&[u8]; 3] = [
     include_bytes!("../assets/fonts/Inter-Regular.ttf"),
     include_bytes!("../assets/fonts/Inter-Medium.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMonoNL-Regular.ttf"),
 ];
 
-pub(crate) fn init(cx: &App) {
+/// What Paseo asks a browser for, and then what a browser takes if none of them is there. The page
+/// brings the last one, because text in a family that is missing would stop the app.
+const CODE_FAMILIES: [&str; 9] = [
+    "SFMono-Regular",
+    "Menlo",
+    "Monaco",
+    "Consolas",
+    "Liberation Mono",
+    "Courier New",
+    "DejaVu Sans Mono",
+    "Noto Sans Mono",
+    "JetBrains Mono NL",
+];
+
+struct Code(SharedString);
+
+impl Global for Code {}
+
+pub(crate) fn init(cx: &mut App) {
+    add_files(cx);
+    let installed = cx.text_system().all_font_names();
+    let family = code_family(&installed).map_or_else(family, SharedString::from);
+    cx.set_global(Code(family));
+}
+
+fn code_family(installed: &[String]) -> Option<&'static str> {
+    let is_there = |family: &&str| installed.iter().any(|name| name == family);
+    CODE_FAMILIES.into_iter().find(is_there)
+}
+
+/// The family of code, whose letters are all equally wide.
+pub fn code(cx: &App) -> SharedString {
+    cx.global::<Code>().0.clone()
+}
+
+/// The height that a browser gives to a line of the interface that asks for none.
+pub fn line_height(size: Pixels, window: &Window) -> Pixels {
+    let texts = window.text_system();
+    let font: Font = font(family());
+    let font = texts.resolve_font(&font);
+    let above = texts.ascent(font, size);
+    let below = texts.descent(font, size).abs();
+    // It rounds both to whole pixels of the screen.
+    let scale = window.scale_factor();
+    let round = |part: Pixels| px((f32::from(part) * scale).round() / scale);
+    round(above) + round(below)
+}
+
+fn add_files(cx: &App) {
     if FILES.is_empty() {
         return;
     }
@@ -41,5 +97,58 @@ pub(crate) fn lines(window: &Window) -> (Pixels, Pixels) {
         (px(17.), px(15.))
     } else {
         (px(16.5), px(14.))
+    }
+}
+
+/// How far a browser's line of this size reaches above and below the line that letters stand on.
+/// It rounds both to whole pixels of the screen.
+pub(crate) fn reach(size: Pixels, window: &Window) -> (Pixels, Pixels) {
+    let texts = window.text_system();
+    let font = texts.resolve_font(&window.text_style().font());
+    let scale = window.scale_factor();
+    let round = |part: Pixels| px((f32::from(part) * scale).round() / scale);
+    (
+        round(texts.ascent(font, size)),
+        round(texts.descent(font, size).abs()),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The names of the families in a font file, from its `name` table.
+    fn families(file: &[u8]) -> Vec<String> {
+        let number = |at: usize| usize::from(u16::from_be_bytes([file[at], file[at + 1]]));
+        let long = |at: usize| (number(at) << 16) + number(at + 2);
+        let table = (0..number(4))
+            .map(|at| 12 + 16 * at)
+            .find(|at| &file[*at..at + 4] == b"name")
+            .map(|at| long(at + 8))
+            .expect("a font has names");
+        let texts = table + number(table + 4);
+        (0..number(table + 2))
+            .map(|at| table + 6 + 12 * at)
+            // The family, in the encoding of Windows.
+            .filter(|at| number(*at) == 3 && matches!(number(at + 6), 1 | 16))
+            .map(|at| {
+                let start = texts + number(at + 10);
+                let units: Vec<u16> = file[start..start + number(at + 8)]
+                    .as_chunks()
+                    .0
+                    .iter()
+                    .map(|unit| u16::from_be_bytes(*unit))
+                    .collect();
+                String::from_utf16_lossy(&units)
+            })
+            .collect()
+    }
+
+    /// GPUI stops the app at the first text in a family that it can't find.
+    #[test]
+    fn the_page_brings_every_family_it_draws_with() {
+        let brought: Vec<String> = PAGE_FILES.into_iter().flat_map(families).collect();
+        assert!(brought.iter().any(|name| name == PAGE_FAMILY));
+        assert_eq!(code_family(&brought), Some("JetBrains Mono NL"));
     }
 }

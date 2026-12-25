@@ -101,6 +101,7 @@ pub struct TextField {
     help: Help,
     is_disabled: bool,
     selects_all_on_focus: bool,
+    has_pale_placeholder: bool,
     on_key: Option<OnKey>,
     edited: Edited,
     /// What is drawn of the text.
@@ -158,6 +159,7 @@ impl TextField {
             help: Help::default(),
             is_disabled: false,
             selects_all_on_focus: false,
+            has_pale_placeholder: true,
             on_key: None,
             edited: Edited::default(),
             shown: SharedString::default(),
@@ -185,6 +187,14 @@ impl TextField {
     #[must_use]
     pub fn select_all_on_focus(mut self) -> Self {
         self.selects_all_on_focus = true;
+        self
+    }
+
+    /// Makes what it says while it is empty easier to read, as Paseo does everywhere but in the box
+    /// for messages.
+    #[must_use]
+    pub fn clear_placeholder(mut self) -> Self {
+        self.has_pale_placeholder = false;
         self
     }
 
@@ -586,7 +596,7 @@ impl TextField {
     }
 }
 
-/// What stands for a character of a secret.
+/// What stands for a character of a secret. It is one unit of UTF-16, in which systems count.
 const DOT: &str = "•";
 /// The width of the caret.
 const CARET: Pixels = px(1.);
