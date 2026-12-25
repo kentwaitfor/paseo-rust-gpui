@@ -1,0 +1,268 @@
+//! Opens, changes and puts away workspaces and projects.
+
+use std::io;
+use std::path::Path;
+use std::sync::PoisonError;
+
+use indexmap::IndexMap;
+use paseo_core::workspaces::{Folder, Managed, Resident, Surroundings, Wishes, Workspaces};
+
+use super::{Directory, Entry, OpenError, real_path};
+use crate::adapters::git;
+use crate::updates::Update;
+
+impl Directory {
+    pub async fn open(&self, asked: &str) -> Result<Entry, OpenError> {
+        self.change(
+            asked,
+            |known, folder, around| Ok(known.open(folder, around)),
+        )
+        .await
+    }
+
+    /// Opens a folder. `title` is for the workspace if the folder had none.
+    pub async fn open_titled(
+        &self,
+        asked: &str,
+        title: Option<String>,
+    ) -> Result<Entry, OpenError> {
+        self.change(asked, |known, folder, around| {
+            let before = known.workspaces.len();
+            let id = known.open(folder, around);
+            if known.workspaces.len() > before
+                && let Some(new) = known
+                    .workspaces
+                    .iter_mut()
+                    .find(|new| new.workspace_id == id)
+            {
+                new.title = title;
+            }
+            Ok(id)
+        })
+        .await
+    }
+
+    /// Makes a new workspace, also if the folder has one already.
+    pub async fn create(&self, asked: &str, wishes: Wishes) -> Result<Entry, OpenError> {
+        self.change(asked, |known, folder, around| {
+            Ok(known.create(folder, around, wishes)?)
+        })
+        .await
+    }
+
+    /// Looks at a folder, changes what is known, and saves it.
+    pub(super) async fn change(
+        &self,
+        asked: &str,
+        change: impl FnOnce(&mut Workspaces, &Folder, &Surroundings) -> Result<String, OpenError>,
+    ) -> Result<Entry, OpenError> {
+        let path = self.absolute(asked);
+        let is_folder = tokio::fs::metadata(&path)
+            .await
+            .is_ok_and(|found| found.is_dir());
+        if !is_folder {
+            return Err(OpenError::NotFound(path));
+        }
+        let checkout = self.checkout(&path).await;
+        let real = real_path(&path);
+        let mut known = self.known.lock().await;
+        let mut next = known.clone();
+        let id = change(
+            &mut next,
+            &Folder {
+                path: &path,
+                real_path: &real,
+                checkout: &checkout,
+                managed: self.managed(&path, &real),
+            },
+            &Surroundings {
+                now: &format!("{:.3}", jiff::Timestamp::now()),
+                ..self.around()
+            },
+        )?;
+        let projects = changed_projects(&known, &next);
+        self.save(&mut known, next)?;
+        let entry = self.entry(&known, &id).ok_or(OpenError::NotFound(path))?;
+        drop(known);
+        self.repositories.read(&entry.workspace).await;
+        let updates = &self.repositories.updates;
+        for project in projects {
+            updates.publish(Update::Project(project));
+        }
+        updates.publish(Update::Workspace(id));
+        // The answer has only what is saved, like Paseo's. Lists and updates have the rest.
+        Ok(Entry { git: None, ..entry })
+    }
+
+    /// Saves what is known if it changed. The lock is held meanwhile, so that saves cannot overtake
+    /// each other.
+    fn save(&self, known: &mut Workspaces, next: Workspaces) -> io::Result<()> {
+        if next != *known {
+            tokio::task::block_in_place(|| self.registry.save(&next))?;
+            *known = next;
+        }
+        Ok(())
+    }
+
+    /// Gives a workspace a title of its own, or takes that away. `false` if there is no such
+    /// workspace.
+    pub async fn rename(&self, id: &str, title: Option<String>, at: &str) -> io::Result<bool> {
+        let mut known = self.known.lock().await;
+        let mut next = known.clone();
+        let mut workspaces = next.workspaces.iter_mut();
+        let Some(workspace) = workspaces.find(|one| one.workspace_id == id) else {
+            return Ok(false);
+        };
+        workspace.title = title;
+        workspace.updated_at = at.into();
+        self.save(&mut known, next)?;
+        drop(known);
+        self.publish(Update::Workspace(id.into()));
+        Ok(true)
+    }
+
+    /// Gives a workspace a better title than the start of its first message, which is `first`. Does
+    /// nothing if the user chose another one.
+    pub async fn name_better(
+        &self,
+        id: &str,
+        title: String,
+        first: Option<&str>,
+        at: &str,
+    ) -> io::Result<()> {
+        let found = self.find(id).await;
+        let now = found.as_ref().map(|entry| entry.workspace.title.as_deref());
+        if now.is_some_and(|now| now.is_none_or(|now| now.is_empty() || Some(now) == first)) {
+            self.rename(id, Some(title), at).await?;
+        }
+        Ok(())
+    }
+
+    /// Puts a workspace away. Its folder stays as it is.
+    pub async fn archive(&self, id: &str, at: &str) -> io::Result<()> {
+        let mut known = self.known.lock().await;
+        let mut next = known.clone();
+        if next.archive(id, at) {
+            self.save(&mut known, next)?;
+            drop(known);
+            self.publish(Update::Workspace(id.into()));
+        }
+        Ok(())
+    }
+
+    /// Brings an archived workspace back if its folder is still there. Returns since when it was
+    /// away, or `None` if nothing changed.
+    pub async fn bring_back(&self, id: &str) -> Result<Option<String>, OpenError> {
+        let folder = {
+            let known = self.known.lock().await;
+            let mut workspaces = known.workspaces.iter();
+            let found = workspaces.find(|one| one.workspace_id == id);
+            match found.filter(|one| one.archived_at.is_some()) {
+                Some(workspace) => workspace.cwd.clone(),
+                None => return Ok(None),
+            }
+        };
+        let mut since = None;
+        let changed = self.change(&folder, |known, folder, around| {
+            since = known.bring_back(id, folder, around);
+            Ok(id.into())
+        });
+        match changed.await {
+            Ok(_) => Ok(since),
+            Err(OpenError::NotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Shows to clients that these workspaces are being put away, since `at`, or no longer.
+    pub fn show_archiving(&self, ids: &[String], at: Option<&str>) {
+        {
+            // Every change is a single step, so the map is whole after a panic.
+            let archiving = self.archiving.lock();
+            let mut archiving = archiving.unwrap_or_else(PoisonError::into_inner);
+            for id in ids {
+                match at {
+                    Some(at) => archiving.insert(id.clone(), at.into()),
+                    None => archiving.remove(id),
+                };
+            }
+        }
+        for id in ids {
+            self.publish(Update::Workspace(id.clone()));
+        }
+    }
+
+    /// Forgets a project. `workspaces` were in it, and clients hear that they are gone with it.
+    pub async fn remove_project(&self, id: &str, workspaces: Vec<String>) -> io::Result<()> {
+        let mut known = self.known.lock().await;
+        let mut next = known.clone();
+        next.remove_project(id);
+        let was_known = next != *known;
+        self.save(&mut known, next)?;
+        drop(known);
+        if was_known {
+            self.publish(Update::Project(id.into()));
+        }
+        self.publish(Update::ProjectRemoved {
+            project: id.into(),
+            workspaces,
+        });
+        Ok(())
+    }
+
+    /// Makes workspaces and projects for the folders of agents, if the files with those are not
+    /// there yet. Folders that are gone get none.
+    pub async fn make_first(&self, residents: &[Resident]) -> Result<(), OpenError> {
+        if self.registry.is_complete() {
+            return Ok(());
+        }
+        let mut known = self.known.lock().await;
+        let mut next = known.clone();
+        // From when to when agents worked in each folder.
+        let mut folders: IndexMap<String, (&Resident, &str, &str)> = IndexMap::new();
+        for one in residents {
+            let real = real_path(&one.cwd);
+            if !known.wants_place(one)
+                || self.managed(&one.cwd, &real) != Managed::Outside
+                || !Path::new(&real).is_dir()
+            {
+                continue;
+            }
+            let (created, updated) = (one.created_at.as_str(), one.updated_at.as_str());
+            let (_, since, until) = folders.entry(real).or_insert((one, created, updated));
+            *since = created.min(since);
+            *until = updated.max(until);
+        }
+        for (real, (one, since, until)) in &folders {
+            let folder = Folder {
+                path: &one.cwd,
+                real_path: real,
+                checkout: &git::checkout(&one.cwd).await,
+                managed: Managed::Outside,
+            };
+            next.place(&folder, since, until, &self.around());
+        }
+        self.save(&mut known, next)?;
+        Ok(())
+    }
+
+    fn publish(&self, update: Update) {
+        self.repositories.updates.publish(update);
+    }
+
+    pub(super) fn around(&self) -> Surroundings<'_> {
+        Surroundings {
+            server_id: &self.server_id,
+            now: "",
+            real_path: &real_path,
+            random_id: &|| format!("{:016x}", rand::random::<u64>()),
+        }
+    }
+}
+
+/// The ids of projects that are new or not as before.
+fn changed_projects(known: &Workspaces, next: &Workspaces) -> Vec<String> {
+    let changed = next.projects.iter();
+    let changed = changed.filter(|one| known.project(&one.project_id) != Some(one));
+    changed.map(|one| one.project_id.clone()).collect()
+}

@@ -1,0 +1,169 @@
+//! Projects and workspaces.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use paseo_protocol::{
+    FetchWorkspacesRequestMessage, FetchWorkspacesResponseMessage,
+    FetchWorkspacesResponseMessagePayload, FetchWorkspacesResponseMessagePayloadPageInfo,
+    OpenProjectRequest, OpenProjectResponseMessage, OpenProjectResponseMessagePayload,
+    OpenProjectResponseMessagePayloadErrorCode, SessionInboundMessage as Request,
+    SessionOutboundMessage,
+};
+
+use super::{Reply, unless_missing};
+use crate::connections::order::{self, Basis, By, CursorError, Rank, Sorting};
+use crate::connections::outbox::Outbox;
+use crate::connections::{Daemon, agent_requests, describe, lists, workspace_requests};
+use crate::workspaces::{Filter, OpenError, Query};
+
+/// Gives the request back if it is about something else.
+pub async fn answer(
+    daemon: &Arc<Daemon>,
+    request: Request,
+    text: &str,
+    outbox: &Outbox,
+) -> Result<Reply, Request> {
+    let answer = match request {
+        Request::OpenProjectRequest(request) => {
+            let opened = open_project(daemon, *request, outbox).await;
+            SessionOutboundMessage::OpenProjectResponse(Box::new(opened))
+        }
+        Request::WorkspaceCreateRequest(request) => {
+            let created = agent_requests::create_workspace(daemon, *request, outbox).await;
+            return Ok(unless_missing(text, created));
+        }
+        Request::FetchWorkspaceRequest(request) => {
+            workspace_requests::fetch(daemon, *request).await
+        }
+        Request::ArchiveWorkspaceRequest(request) => {
+            workspace_requests::archive(daemon, *request, outbox).await
+        }
+        Request::WorkspaceArchiveInspectRequest(request) => {
+            workspace_requests::inspect(daemon, *request).await
+        }
+        Request::ProjectRemoveRequest(request) => {
+            workspace_requests::remove_project(daemon, *request, outbox).await
+        }
+        Request::WorkspaceClearAttentionRequest(request) => {
+            workspace_requests::seen(daemon, *request).await
+        }
+        Request::WorkspaceTitleSetRequest(request) => {
+            workspace_requests::rename(daemon, *request, outbox).await
+        }
+        Request::WorkspaceMarkUnreadRequest(request) => {
+            workspace_requests::unread(daemon, *request).await
+        }
+        other => return Err(other),
+    };
+    Ok(answer.into())
+}
+
+async fn open_project(
+    daemon: &Daemon,
+    request: OpenProjectRequest,
+    outbox: &Outbox,
+) -> OpenProjectResponseMessage {
+    let workspaces = &daemon.workspaces;
+    let opened = match !outbox.form.projectless && workspaces.is_managed_there(&request.cwd) {
+        true => Err(OpenError::NeedsNewer),
+        false => workspaces.open(&request.cwd).await,
+    };
+    let (workspace, error, error_code) = match opened {
+        Ok(entry) => (Some(describe::workspace(entry)), None, None),
+        Err(error) => {
+            let code = matches!(error, OpenError::NotFound(_)).then_some(Some(
+                OpenProjectResponseMessagePayloadErrorCode::DirectoryNotFound,
+            ));
+            (None, Some(error.to_string()), code)
+        }
+    };
+    OpenProjectResponseMessage {
+        r#type: Default::default(),
+        payload: OpenProjectResponseMessagePayload {
+            request_id: request.request_id,
+            workspace,
+            error,
+            error_code,
+        },
+    }
+}
+
+pub fn wanted(daemon: &Daemon, request: &FetchWorkspacesRequestMessage, outbox: &Outbox) -> Filter {
+    let filter = request.filter.as_ref();
+    let named = |text: Option<&String>| {
+        let text = text.map(|text| text.trim().to_owned());
+        text.filter(|text| !text.is_empty())
+    };
+    let background = request
+        .include_background
+        .or(filter.and_then(|filter| filter.include_background));
+    Filter {
+        project: named(filter.and_then(|filter| filter.project_id.as_ref())),
+        within: named(filter.and_then(|filter| filter.cwd.as_ref()))
+            .map(|folder| daemon.workspaces.absolute(&folder)),
+        query: filter.and_then(|filter| Query::new(filter.query.as_deref()?)),
+        prefix: filter
+            .and_then(|filter| filter.id_prefix.clone())
+            .unwrap_or_default(),
+        background: background == Some(true),
+        needs_project: !outbox.form.projectless,
+    }
+}
+
+pub async fn fetch_workspaces(
+    daemon: &Daemon,
+    request: FetchWorkspacesRequestMessage,
+    subscription: Option<String>,
+    outbox: &Outbox,
+) -> Result<FetchWorkspacesResponseMessage, CursorError> {
+    let wanted = wanted(daemon, &request, outbox);
+    let window = agent_requests::window(request.page.map(|page| (page.limit, page.cursor)));
+    let agents = daemon.agents.all(true).await;
+    let mut places = HashMap::new();
+    let mut rows = vec![];
+    for entry in daemon.workspaces.list(&wanted).await {
+        let Some(closeness) = wanted.closeness(&entry) else {
+            continue;
+        };
+        let id = entry.workspace.workspace_id.clone();
+        places.insert(id, entry.workspace.clone());
+        let row = describe::listed(entry, &agents);
+        rows.push((Rank::of_workspace(&row, closeness), row));
+    }
+    let sort = request.sort.unwrap_or_default();
+    let page = if sort.is_empty() {
+        let reading = match &wanted.query {
+            // Another search may go on from here, as long as it is one.
+            Some(_) => Basis::Search(String::new()),
+            None => Basis::Newest,
+        };
+        order::page(&reading, rows, &window)?
+    } else {
+        let sorting = Sorting::new(sort.iter().map(By::from));
+        sorting.page(rows.into_iter().map(|(_, row)| row).collect(), &window)?
+    };
+    let shown = page.rows.iter();
+    let shown = shown.filter_map(|row| places.remove(&row.id));
+    daemon.workspaces.look_at(shown.collect());
+    let empty = match window.cursor {
+        None => daemon.workspaces.empty_projects(&wanted).await,
+        Some(_) => vec![],
+    };
+    Ok(FetchWorkspacesResponseMessage {
+        r#type: Default::default(),
+        payload: FetchWorkspacesResponseMessagePayload {
+            request_id: request.request_id,
+            subscription_id: subscription.map(Some),
+            page_info: FetchWorkspacesResponseMessagePayloadPageInfo {
+                next_cursor: page.next,
+                prev_cursor: window.cursor,
+                has_more: page.has_more,
+                total_count: i64::try_from(page.total).ok(),
+            },
+            entries: page.rows,
+            empty_projects: Some(empty.iter().map(lists::project).collect()),
+            sync: None,
+        },
+    })
+}
