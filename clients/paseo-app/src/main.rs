@@ -1,15 +1,18 @@
 //! The app for macOS, Linux, iOS and browsers.
 
 mod adding;
+mod background_work;
 mod changing;
 mod daemon;
 mod host_config;
 mod host_lifecycle;
 mod hosts;
+mod profiles;
 mod project_config;
 mod settings;
 mod setup;
 mod storage;
+mod workspaces;
 
 use gpui::prelude::*;
 use gpui::{
@@ -46,6 +49,7 @@ fn main() {
         shell::init(choices.read(cx).preference(), device, cx);
         choices.update(cx, |choices, cx| choices.set_fonts(cx));
         paseo_screens::init(cx);
+        settings::tell_screens(&choices, cx);
         let options = window_options(cx);
         cx.open_window(options, move |window, cx| {
             #[cfg(target_os = "ios")]

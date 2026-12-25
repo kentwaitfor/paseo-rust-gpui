@@ -137,6 +137,32 @@ fn its_button_works_until_it_goes() {
 }
 
 #[test]
+fn it_can_have_two_buttons() {
+    const EDIT: Name = Name::new("edit");
+    let mut driver = open(DESKTOP, false);
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    let button = |name: Name| {
+        let (pressed, own) = (pressed.clone(), name.clone());
+        Button::new(name, "Do it", move |_, _, _| {
+            pressed.borrow_mut().push(own.clone());
+        })
+    };
+    let text = "Saved a profile with a name ".repeat(9);
+    let toast = Toast::success(text).button(button(EDIT));
+    show(&mut driver, toast.button(button(UNDO).outlined()));
+    settle(&mut driver);
+    let (card, edit) = (driver.find(&TOAST).unwrap(), driver.find(&EDIT).unwrap());
+    let undo = driver.find(&UNDO).unwrap();
+    // The text is cut off instead of the buttons.
+    assert_eq!(card.size, size(px(480.), px(28. + 2. * 9.)));
+    assert_eq!(undo.left() - edit.right(), px(6.));
+    assert_eq!(card.right() - undo.right(), px(13.));
+    driver.click(&EDIT);
+    driver.click(&UNDO);
+    assert_eq!(*pressed.borrow(), [EDIT, UNDO]);
+}
+
+#[test]
 fn it_is_below_the_header_in_the_middle() {
     let place = |window, has_tabs| {
         let mut driver = open(window, has_tabs);

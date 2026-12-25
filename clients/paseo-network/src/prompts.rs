@@ -17,7 +17,9 @@ use paseo_protocol::{
     AgentTimelineListPromptsRequestMessage, AgentTimelineListPromptsRequestMessageType,
     AgentTimelineListPromptsResponseMessagePayload, AgentTimelineSearchRequestMessage,
     AgentTimelineSearchRequestMessageType, AgentTimelineSearchResponseMessagePayload,
-    CancelAgentRequestMessage, CancelAgentRequestMessageType, QueuedAgentMessagePayload,
+    CancelAgentRequestMessage, CancelAgentRequestMessageType, ListCommandsRequest,
+    ListCommandsRequestType, ListCommandsResponsePayloadCommandsItem,
+    ListProviderFeaturesRequestMessageDraftConfig, QueuedAgentMessagePayload,
     QueuedAgentMessagePayloadState, SendAgentMessageRequest,
     SendAgentMessageResponseMessagePayloadDeliveryStatus, UploadedFileAttachment,
     UploadedFileAttachmentRole,
@@ -213,6 +215,26 @@ impl Client {
         let why = answer.payload.error.clone();
         let why = why.unwrap_or_else(|| "Agent rewind failed".into());
         Err(refused::<AgentRewindRequestMessage>(why))
+    }
+
+    /// The commands that the provider of an agent knows. One that does not exist yet has a `setup`.
+    pub async fn list_commands(
+        &self,
+        agent: &str,
+        setup: Option<ListProviderFeaturesRequestMessageDraftConfig>,
+    ) -> Result<Vec<ListCommandsResponsePayloadCommandsItem>, Failure> {
+        let answer = self
+            .ask(ListCommandsRequest {
+                r#type: ListCommandsRequestType::default(),
+                agent_id: agent.into(),
+                draft_config: setup,
+                request_id: new_id(),
+            })
+            .await?;
+        match answer.payload.error.as_deref() {
+            None | Some("") => Ok(answer.payload.commands.clone()),
+            Some(why) => Err(refused::<ListCommandsRequest>(why.into())),
+        }
     }
 
     /// Looks for a text in all messages of an agent's chat. `cursor` is where the last page ended.

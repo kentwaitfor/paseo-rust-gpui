@@ -3,9 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, Task, Window};
+use gpui::{Context, Entity, Window};
 use paseo_chat_view::ChatView;
 use paseo_client::Failure;
+use paseo_client::background_work;
+use paseo_client::chat::Task;
 use paseo_client::directory::{ArchiveWish, Wanted};
 use paseo_client::subagents::{self, SubagentKey};
 use paseo_composer::controls::facts;
@@ -17,12 +19,14 @@ use paseo_workspaces::subagents::{
 use paseo_workspaces::{Elsewhere, Retry, State, Subject, WorkspaceKey};
 use paseo_workspaces_view::{Starter, Track, TrackEvent, TrackRow, TrackView};
 
-use crate::screens::Screens;
+use crate::screens::{Clock, Screens};
 
 pub(crate) struct Subagents {
     /// Of the agent or the subagent whose chat is to see.
     pub(crate) view: Entity<TrackView>,
     of: Option<Parent>,
+    /// What the agent runs in the background whose chat is to see.
+    pub(crate) background: background_work::Shown,
     /// Those that providers started.
     pub(crate) shown: subagents::Shown,
     /// By who started those which could not be archived.
@@ -34,9 +38,10 @@ pub(crate) struct Subagents {
 }
 
 impl Subagents {
-    pub(crate) fn new(cx: &mut Context<Screens>) -> Self {
+    pub(crate) fn new(clock: Clock, cx: &mut Context<Screens>) -> Self {
         Self {
-            view: cx.new(TrackView::new),
+            view: cx.new(|cx| TrackView::new(move |cx| clock(cx), cx)),
+            background: background_work::Shown::default(),
             of: None,
             shown: subagents::Shown::default(),
             retries: BTreeMap::new(),
@@ -68,7 +73,7 @@ impl Screens {
         match self.shown_tab()?.clone() {
             Subject::Agent(id) => Some(Parent::Agent(id)),
             Subject::Subagent(SubagentKey { agent, id }) => Some(Parent::Subagent { agent, id }),
-            Subject::Terminal(_) => None,
+            Subject::Terminal(_) | Subject::Draft(_) => None,
         }
     }
 
@@ -100,15 +105,29 @@ impl Screens {
             self.subagents.retries.remove(parent);
         }
         Track {
+            background: match parent {
+                Parent::Agent(agent) => self.background(agent),
+                Parent::Subagent { .. } => None,
+            },
             // A subagent has the way back in place of its message box.
             starter: match parent {
                 Parent::Agent(agent) => self.starter(agent),
                 Parent::Subagent { .. } => None,
             },
+            tasks: match parent {
+                Parent::Agent(agent) => self.tasks(agent),
+                Parent::Subagent { .. } => vec![],
+            },
             rows: rows.into_iter().map(|row| self.track_row(row)).collect(),
             detaches: self.told.detaches,
             failed: self.subagents.retries.get(parent).map(Retry::count),
         }
+    }
+
+    fn tasks(&self, agent: &str) -> Vec<Task> {
+        let chat = self.loaded.get(agent);
+        let open = chat.and_then(|chat| chat.open.as_ref());
+        open.map(|open| open.tasks.clone()).unwrap_or_default()
     }
 
     fn track_row(&self, row: Row) -> TrackRow {
@@ -155,6 +174,7 @@ impl Screens {
         };
         let agent = parent.agent();
         match event {
+            TrackEvent::Background(wish) => self.daemon.act_on_background_work(wish.clone()),
             TrackEvent::OpenStarter => {
                 if let Some(starter) = self.starter_id(agent) {
                     self.open_agent(&starter, window, cx);
@@ -197,7 +217,7 @@ impl Screens {
             })
         });
         if let Some(place) = place.filter(|place| self.selected.as_ref() != Some(place)) {
-            self.go_to(place, window, cx);
+            self.go_to(place, cx);
         }
         if let Some(tabs) = self.open_tabs() {
             tabs.go_to(Subject::Agent(id.into()));
@@ -320,7 +340,7 @@ fn doubt(
     yes: &'static str,
     window: &mut Window,
     cx: &mut Context<Screens>,
-) -> Task<bool> {
+) -> gpui::Task<bool> {
     question::ask(Question::new(doubt.title, doubt.message, yes), window, cx)
 }
 
