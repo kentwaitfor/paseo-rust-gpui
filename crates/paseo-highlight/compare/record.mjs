@@ -63,9 +63,9 @@ function hash(text) {
   return value.toString(16);
 }
 const hashOf = (code, file) => hash(JSON.stringify(compact(original.highlightCode(code, file))));
-const breakCode = codeBreaker(1);
 const colors = readdirSync(SAMPLES).map((file) => {
   const code = readFileSync(path.join(SAMPLES, file), "utf8");
+  const breakCode = codeBreaker(1);
   const steps = original.highlightCodeInSteps(code, file, { firstLines: 3 });
   let firstLines = steps.next();
   while (!firstLines.value) firstLines = steps.next();
@@ -100,6 +100,12 @@ const long = [
   ["a.rb", "", '"#{', 5000, "a"],
   ["a.kt", "", "/* ", 5000, "a"],
   ["a.sql", "", "a ", 5010, "b"],
+  ["a.cs", "", '$"{', 3000, "a"],
+  ["a.nix", "", '"${', 3000, "a"],
+  ["a.tf", "a = ", '"${', 700, "b"],
+  ["a.ex", "", '"#{', 3000, "a"],
+  // At the end of the code there are several ways to go on, with nearly the same score.
+  ["a.ex", "b]a~r//['''\n'''~U\"\"}\"e-x\"~s||b:1}\n\"a\" é\"\"\"", "he", 1, ""],
 ];
 write("original-long.json", long.map(([file, start, piece, count, end]) =>
   [file, start, piece, count, end, hashOf(start + piece.repeat(count) + end, file)]));

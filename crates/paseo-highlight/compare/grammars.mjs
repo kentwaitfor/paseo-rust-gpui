@@ -30,6 +30,10 @@ const GRAMMARS = [
   ["yaml", module("@lezer/yaml"), "@lezer/yaml"],
   ["xml", module("@lezer/xml"), "@lezer/xml"],
   ["php", module("@lezer/php"), "@lezer/php"],
+  ["csharp", path.join(path.dirname(highlight), "csharp/parser.js"), "@replit/codemirror-lang-csharp"],
+  ["nix", path.join(path.dirname(highlight), "nix/parser.js"), "@replit/codemirror-lang-nix"],
+  ["hcl", path.join(path.dirname(highlight), "hcl/parser.js"), "codemirror-lang-hcl"],
+  ["elixir", module("lezer-elixir"), "lezer-elixir"],
 ];
 
 const { LRParser } = await load(module("@lezer/lr"));
@@ -102,14 +106,16 @@ for (const [folder, file, origin] of GRAMMARS) {
     if (external) {
       return `(${term}, Specializer::External { find: tokens::${snake(external.name)}, extend: ${!!extend} })`;
     }
-    const name = /=> (\w+)\[/.exec(get.toString())[1];
-    const words = new Function(`return ${new RegExp(`const ${name} = (\\{.*\\});`).exec(source)[1]}`)();
+    const name = /=> (\w+)(?:\[|\.get\()/.exec(get.toString())[1];
+    const found = new RegExp(`const ${name} = ((?:new Map\\()?[[{][^]*?[\\]}]\\)?);\\n`).exec(source)[1];
+    const written = new Function(`return ${found}`)();
+    const words = written instanceof Map ? Object.fromEntries(written) : written;
     const sorted = Object.keys(words).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
     return `(${term}, Words(${list(sorted.map((word) => `(${text(word)}, ${words[word]})`))}))`;
   });
   const { minRepeatTerm: count, nodeSet } = parser;
   const nodes = nodeSet.types.slice(0, count).map((type) => `node(${text(type.name)}, ${list(rules(type))})`);
-  const [, tracker] = /^ {2}context: (\w+),$/m.exec(source) ?? [];
+  const [, tracker] = /^ {2,4}context: (\w+),$/m.exec(source) ?? [];
   const usesTokens = tracker || [...tokenizers, ...specializers].some((item) => item.includes("tokens::"));
   const imports = usesTokens ? "\nuse super::tokens;\n" : "";
   const body = `//! Written by \`compare/grammars.mjs\` from \`${origin}\`. Don't edit it.
