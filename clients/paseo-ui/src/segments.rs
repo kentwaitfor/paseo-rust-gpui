@@ -1,7 +1,7 @@
 //! A row of choices of which one is taken.
 
 use gpui::prelude::*;
-use gpui::{App, Div, Role, Stateful, Window, div, point, px};
+use gpui::{App, Div, Role, SharedString, Stateful, Window, div, point, px};
 
 use crate::control::{Control, Press, Ring, Tooltip};
 use crate::font::lines;
@@ -16,11 +16,13 @@ const INSET: gpui::Pixels = px(2.);
 /// One of the choices.
 pub struct Segment {
     pub name: Name,
-    pub label: &'static str,
+    pub label: SharedString,
     pub icon: Option<Icon>,
     pub is_selected: bool,
     /// It can't be taken now, and a mouse that rests on it learns why.
     pub why_not: Option<Tooltip>,
+    /// It can't be taken now, for a reason that all of them share.
+    pub is_disabled: bool,
     /// Only for one that is not selected yet.
     pub on_choose: Press,
 }
@@ -81,9 +83,10 @@ fn segment(choice: Segment, sizing: Sizing, window: &Window, cx: &App) -> Contro
         icon,
         is_selected,
         why_not,
+        is_disabled,
         on_choose,
     } = choice;
-    let is_disabled = why_not.is_some();
+    let is_disabled = is_disabled || why_not.is_some();
     let color = if is_selected {
         colors.foreground
     } else {
@@ -95,7 +98,7 @@ fn segment(choice: Segment, sizing: Sizing, window: &Window, cx: &App) -> Contro
     let button = div()
         .named(name.clone())
         .role(Role::Button)
-        .aria_label(label)
+        .aria_label(label.clone())
         .aria_selected(is_selected)
         .h_full()
         .px_3()

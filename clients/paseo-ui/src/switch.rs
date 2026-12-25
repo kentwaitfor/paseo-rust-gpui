@@ -18,6 +18,18 @@ use crate::theme::{ActiveTheme, radius};
 const TURNING: Duration = Duration::from_millis(180);
 const AROUND_THUMB: f32 = 2.;
 
+/// The shadow of something round that is moved along a track.
+pub(crate) fn below_thumb() -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: Color::hex(0).alpha(0.25).into(),
+        offset: point(px(0.), px(1.)),
+        // GPUI's is how far half of it reaches.
+        blur_radius: px(1.),
+        spread_radius: px(0.),
+        inset: false,
+    }]
+}
+
 /// `label` is what a screen reader calls it. A press asks for the other state. Without
 /// `turn` it is pale and stays as it is.
 pub fn switch(
@@ -54,14 +66,7 @@ pub fn switch(
             .ml(px(part * most))
             .rounded(radius::FULL)
             .bg(thumb_off.mix(thumb_on, part))
-            .shadow(vec![BoxShadow {
-                color: Color::hex(0).alpha(0.25).into(),
-                offset: point(px(0.), px(1.)),
-                // GPUI's is how far half of it reaches.
-                blur_radius: px(1.),
-                spread_radius: px(0.),
-                inset: false,
-            }]);
+            .shadow(below_thumb());
         div()
             .w(px(width))
             .h(px(height))
