@@ -96,7 +96,7 @@ impl Secret {
 
 /// Makes a field: which one, its name, what a screen reader calls it, what it says while it is
 /// empty, and its text.
-fn text_field(
+pub(crate) fn text_field(
     (name, label, placeholder): (Name, &'static str, &'static str),
     kind: Kind,
     action: TextInputAction,
@@ -118,7 +118,7 @@ fn text_field(
     })
 }
 
-fn secret(
+pub(crate) fn secret(
     texts: (Name, &'static str, &'static str),
     text: &str,
     window: &mut Window,
@@ -361,7 +361,7 @@ pub(crate) fn draw_uri(
 }
 
 /// A label with room for its field below.
-fn labelled(label: SharedString, window: &Window, cx: &App) -> Div {
+pub(crate) fn labelled(label: SharedString, window: &Window, cx: &App) -> Div {
     div()
         .flex()
         .flex_col()
@@ -369,7 +369,7 @@ fn labelled(label: SharedString, window: &Window, cx: &App) -> Div {
         .child(text(window, cx).child(label))
 }
 
-fn text(window: &Window, cx: &App) -> Div {
+pub(crate) fn text(window: &Window, cx: &App) -> Div {
     let theme = cx.theme();
     let size = theme.font_sizes.base;
     div()
@@ -379,7 +379,7 @@ fn text(window: &Window, cx: &App) -> Div {
 }
 
 /// A field with an eye that shows what it hides.
-fn draw_secret(
+pub(crate) fn draw_secret(
     (name, eye): (Name, Name),
     secret: &Secret,
     on_eye: Press,
