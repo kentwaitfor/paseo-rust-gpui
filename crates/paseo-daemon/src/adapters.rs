@@ -11,6 +11,7 @@ pub mod equipped;
 pub mod files;
 pub mod folder;
 pub mod git;
+pub mod icons;
 pub mod identity;
 mod installed;
 pub mod lock_file;

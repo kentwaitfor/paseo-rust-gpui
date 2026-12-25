@@ -159,7 +159,7 @@ impl Outbox {
         if subscriptions.is_empty() {
             return vec![];
         }
-        let (project, seq) = daemon.lists.project(daemon, id).await;
+        let (project, seq) = daemon.lists.project(daemon, id, self).await;
         let generation = Some(daemon.lists.count(Reach::Nothing));
         let message = |subscription_id: Option<String>| {
             let payload = match &project {

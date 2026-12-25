@@ -1,5 +1,6 @@
 //! The list of projects.
 
+use futures_util::future::join_all;
 use paseo_core::agents::Reach;
 use paseo_core::workspaces::ProjectKind;
 use paseo_protocol::{
@@ -9,25 +10,51 @@ use paseo_protocol::{
 
 use super::{Lists, Project, number};
 use crate::connections::Daemon;
+use crate::connections::outbox::Outbox;
 
 impl Lists {
     /// A project as it is now, and the number of its last change.
-    pub async fn project(&self, daemon: &Daemon, id: &str) -> (Option<Project>, i64) {
-        let mut projects = self.projects.lock().await;
-        let Some(found) = daemon.workspaces.project(id).await else {
-            return (None, number(projects.remove(id)));
-        };
-        let described = project(&found);
-        let seq = projects.set(id, described.clone());
-        (Some(described), number(seq))
+    pub async fn project(
+        &self,
+        daemon: &Daemon,
+        id: &str,
+        outbox: &Outbox,
+    ) -> (Option<Project>, i64) {
+        loop {
+            // Looking for its picture takes time, and others need the list meanwhile.
+            let found = daemon.workspaces.project(id).await;
+            let described = match &found {
+                Some(project) => Some(outbox.describe(daemon, project).await),
+                None => None,
+            };
+            let mut projects = self.projects.lock().await;
+            if daemon.workspaces.project(id).await != found {
+                continue;
+            }
+            let seq = match &described {
+                Some(described) => projects.set(id, described.clone()),
+                None => projects.remove(id),
+            };
+            return (described, number(seq));
+        }
     }
 }
 
-pub async fn answer(daemon: &Daemon, request: ProjectListRequestMessage) -> SessionOutboundMessage {
+pub async fn answer(
+    daemon: &Daemon,
+    request: ProjectListRequestMessage,
+    outbox: &Outbox,
+) -> SessionOutboundMessage {
     let lists = &daemon.lists;
-    let mut tracked = lists.projects.lock().await;
-    let found = daemon.workspaces.projects().await;
-    let found: Vec<_> = found.iter().map(project).collect();
+    let (found, mut tracked) = loop {
+        let found = daemon.workspaces.projects().await;
+        let described = found.iter().map(|project| outbox.describe(daemon, project));
+        let described = join_all(described).await;
+        let tracked = lists.projects.lock().await;
+        if daemon.workspaces.projects().await == found {
+            break (described, tracked);
+        }
+    };
     let (projects, sync) = match request.sync {
         None => (found, None),
         Some(sync) => {
@@ -55,7 +82,7 @@ pub async fn answer(daemon: &Daemon, request: ProjectListRequestMessage) -> Sess
     }))
 }
 
-/// A project in a list.
+/// A project without the name of its picture, see [`Outbox::describe`].
 pub fn project(project: &paseo_core::workspaces::Project) -> Project {
     Project {
         project_id: project.project_id.clone(),
@@ -63,7 +90,6 @@ pub fn project(project: &paseo_core::workspaces::Project) -> Project {
         project_display_name: project.name().into(),
         project_custom_name: Some(project.custom_name.clone()),
         project_custom_icon_revision: Some(project.custom_icon_revision.clone()),
-        // Looking for a picture in the project's files comes later.
         project_icon_revision: None,
         project_root_path: project.root_path.clone(),
         project_kind: match project.kind {

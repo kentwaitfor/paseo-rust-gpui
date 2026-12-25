@@ -299,13 +299,18 @@ impl Workspaces {
         true
     }
 
-    /// Gives a project a name of its own, or takes that away. `false` if there is no such project.
-    pub fn rename_project(&mut self, id: &str, name: Option<String>, now: &str) -> bool {
+    /// Changes what the user chose for a project. `false` if there is no such project.
+    pub fn change_project(
+        &mut self,
+        id: &str,
+        now: &str,
+        change: impl FnOnce(&mut Project),
+    ) -> bool {
         let mut projects = self.projects.iter_mut();
         let Some(project) = projects.find(|project| project.project_id == id) else {
             return false;
         };
-        project.custom_name = name;
+        change(project);
         project.updated_at = now.into();
         true
     }

@@ -44,12 +44,23 @@ pub async fn answer(
         Request::WorkspaceArchiveInspectRequest(request) => {
             workspace_requests::inspect(daemon, *request).await
         }
-        Request::ProjectAddRequest(request) => project_requests::add(daemon, *request).await,
+        Request::ProjectAddRequest(request) => {
+            project_requests::add(daemon, *request, outbox).await
+        }
         Request::ProjectCreateDirectoryRequest(request) => {
-            project_requests::make(daemon, *request).await
+            project_requests::make(daemon, *request, outbox).await
         }
         Request::ProjectRenameRequest(request) => {
             project_requests::rename(daemon, *request, outbox).await
+        }
+        Request::ProjectIconSetRequest(request) => {
+            project_requests::choose_icon(daemon, *request).await
+        }
+        Request::ProjectIconGetRequest(request) => {
+            project_requests::icon(daemon, *request, outbox).await
+        }
+        Request::ProjectIconRequest(request) => {
+            project_requests::icon_in(daemon, *request, outbox).await
         }
         Request::ProjectSuggestionsRequest(request) => {
             let suggested = project_requests::suggest(daemon, *request).await;

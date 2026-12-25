@@ -149,7 +149,7 @@ pub async fn answer(
     Ok(match list {
         List::Agents(request) => agents::answer(daemon, *request, outbox).await?,
         List::Workspaces(request) => workspaces::answer(daemon, *request, outbox).await?,
-        List::Projects(request) => projects::answer(daemon, *request).await,
+        List::Projects(request) => projects::answer(daemon, *request, outbox).await,
         List::Queue(request) => queue::answer(daemon, *request, outbox).await,
         List::Timelines(request) => timelines::answer(daemon, *request, outbox).await,
         List::Creation(request) => creation::answer(daemon, *request, outbox).await,

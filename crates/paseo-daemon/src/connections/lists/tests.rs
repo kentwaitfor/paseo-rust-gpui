@@ -19,6 +19,7 @@ use crate::connections::workspace_requests::remove_project;
 use crate::connections::{
     Creations, Screens, ServerIdentity, Sessions, WebApp, agent_requests, requests,
 };
+use crate::icons::Icons;
 use crate::installations::Installations;
 use crate::lifecycle::Stopping;
 use crate::passwords::Passwords;
@@ -61,6 +62,7 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         providers: Box::new(|_| Ok(Known::new(Providers::new()))),
         workspaces: workspaces.unwrap(),
         agents,
+        icons: Icons::new(&folder.0),
         installations: Installations::default(),
         creations: Creations::new(folder.0.join("creations"), Arc::default()),
         lists: Lists::default(),
