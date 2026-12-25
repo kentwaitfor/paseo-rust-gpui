@@ -181,7 +181,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
-    use crate::adapters::files::TestFolder;
+    use crate::adapters::files::{TestFolder, real_path};
 
     fn port_of(listener: &TcpListener) -> u16 {
         listener.local_addr().unwrap().port()
@@ -192,11 +192,13 @@ mod tests {
         let program = folder.0.join("port");
         fs::write(&program, format!("#!/bin/sh\n{text}\n")).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        // The shell follows links before it says where it is.
+        let real = real_path(folder.0.to_str().unwrap());
         let place = Place {
             service: "web",
             workspace: "w1",
             branch: Some("main"),
-            folder: folder.0.to_str().unwrap(),
+            folder: &real,
         };
         // The folder has another name each time.
         let source = PortSource::Program("./port".into());
