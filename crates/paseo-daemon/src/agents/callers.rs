@@ -2,11 +2,12 @@
 
 use std::collections::HashMap;
 
-use paseo_core::agents::caller::{self, InMode, OwnChange, Refusal};
-use paseo_core::agents::{Status, is_full_id, patch};
+use paseo_core::agents::caller::{self, InMode, OwnChange, Refusal, with_facts};
+use paseo_core::agents::{Agent, Mode, Status, is_full_id, patch};
 use serde_json::{Map, Value};
 
 use super::{AgentError, Agents};
+use crate::catalogs::Offered;
 
 /// How many agents an error names when the start of an id fits several.
 const NAMED: usize = 5;
@@ -61,6 +62,17 @@ impl Agents {
         labels.keys().filter(below).cloned().collect()
     }
 
+    /// The modes that the agent can be in, with all that is known about them.
+    pub async fn modes_of(&self, agent: &Agent) -> Vec<Mode> {
+        let own = &agent.session.modes;
+        let folder = Some(agent.cwd.clone());
+        let entry = self.catalogs.one(&folder, &agent.provider).await;
+        match entry.map(|entry| entry.offered) {
+            Some(Offered::Ready { catalog, .. }) => with_facts(own, &catalog.modes),
+            _ => own.clone(),
+        }
+    }
+
     /// An agent cannot allow itself more than it may do now. An option that is `null` goes.
     pub async fn check_own_change(
         &self,
@@ -90,10 +102,11 @@ impl Agents {
             patch(&mut next, &changed.collect());
         }
         let chosen = agent.session.mode.as_deref();
+        let modes = self.modes_of(&agent).await;
         let now = InMode {
             provider: &agent.provider,
             mode: chosen.or(agent.config.mode.as_deref()),
-            modes: &agent.session.modes,
+            modes: &modes,
             asks_nobody: asks_nobody(&agent.options),
         };
         let change = OwnChange {

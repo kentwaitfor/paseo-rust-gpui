@@ -4,6 +4,7 @@ mod background;
 pub mod caller;
 mod catalog;
 mod change;
+pub mod creating;
 mod family;
 pub mod following;
 mod helpers;

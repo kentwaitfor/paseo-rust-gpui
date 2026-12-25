@@ -17,6 +17,18 @@ pub fn parent_in(labels: &Map<String, Value>) -> Option<&str> {
 }
 
 impl Plan {
+    /// Lets the agent stand on its own, whatever its labels say.
+    pub fn work_for_nobody(&mut self) {
+        self.labels
+            .retain(|name, _| name != PARENT && name != PARENT_SERVER);
+    }
+
+    /// Like [`Plan::work_for`], for a caller that uses the tools of this daemon.
+    pub fn work_for_one_on(&mut self, server: &str, caller: &str) {
+        self.labels.insert(PARENT_SERVER.into(), server.into());
+        self.work_for(caller);
+    }
+
     /// Makes the agent work for `caller`, which asks for it.
     pub fn work_for(&mut self, caller: &str) {
         self.labels.insert(PARENT.into(), caller.into());

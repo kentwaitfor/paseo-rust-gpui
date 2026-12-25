@@ -23,7 +23,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-core/src/agents/following.rs`, `crates/paseo-core/src/agents/reported.rs` | Written in Rust after Paseo's subscriptions between agents |
 | `crates/paseo-core/src/agents/mailbox.rs` | Written in Rust after Paseo's delivery of messages that wait |
 | `crates/paseo-core/src/agents/caller.rs` | Written in Rust after Paseo's rules for agents that use its tools, with its texts |
-| `crates/paseo-daemon/src/agent_tools/tools.json` | The descriptions of Paseo's tools for agents, copied without changes from what its server sends |
+| `crates/paseo-core/src/agents/creating.rs`, `crates/paseo-daemon/src/agent_tools/creation.rs`, `crates/paseo-daemon/src/connections/agent_making.rs` | Written in Rust after Paseo's tool that creates agents, with its texts |
+| `crates/paseo-daemon/src/agent_tools/tools.json` and `tools-of-the-user.json` | The descriptions of Paseo's tools for agents, copied without changes from what its server sends |
 | `crates/paseo-daemon/src/agent_tools/recorded.json` | Requests to a server built with Paseo's tools, and its answers |
 | `docs/process-contract.md` | A description of the behavior of Paseo's daemon |
 | `parity/daemon-tests/tests`, `parity/daemon-tests/support`, `parity/daemon-tests/stand-ins/replies.ts` | Paseo's own tests of its daemon and their helpers, changed so that the daemon is a separate program |

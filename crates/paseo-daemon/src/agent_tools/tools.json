@@ -1,5 +1,97 @@
 [
   {
+    "name": "create_agent",
+    "title": "Create agent",
+    "description": "Create an agent. Agent-scoped creation defaults to your workspace, attaches it as your subagent, and creates a durable subscription so you hear when it settles (idle with no active work or PR watches), errors, needs input, or closes while active. Pass detached=true to create an independent agent with no parent link or archive cascade (defaults subscribe to false). Top-level creation without workspaceId creates a new local workspace. Requires provider/model (for example codex/gpt-5.4) and an initial prompt. For a different provider, set settings.modeId from inspect_provider; omission is accepted for targets with no modes and for unattended execution supported by the target. Do not guess; call list_providers and list_models first if uncertain.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Short descriptive title (<= 60 chars) summarizing the agent's focus."
+        },
+        "provider": {
+          "type": "string",
+          "description": "Required provider/model pair, for example codex/gpt-5.4."
+        },
+        "labels": {
+          "description": "Labels to set on the agent",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "settings": {
+          "description": "Initial runtime settings for the new agent.",
+          "type": "object",
+          "properties": {
+            "modeId": {
+              "description": "Session mode to configure before the first run.",
+              "type": "string"
+            },
+            "thinkingOptionId": {
+              "description": "Thinking option ID.",
+              "type": "string"
+            },
+            "features": {
+              "description": "Provider-specific feature values, for example { fast_mode: true } for Codex.",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            },
+            "systemPrompt": {
+              "description": "Optional system prompt applied to the new agent.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "initialPrompt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Required first task to run immediately after creation."
+        },
+        "background": {
+          "description": "Hide the agent from the UI. Inherits your visibility when omitted. Omit unless the user asks for a specific value.",
+          "type": "boolean"
+        },
+        "workspaceId": {
+          "description": "Existing workspace id. Agent-scoped calls default to the caller workspace; top-level calls create a new local workspace when omitted.",
+          "type": "string",
+          "minLength": 1
+        },
+        "detached": {
+          "default": false,
+          "description": "Create an independent agent with no parent link, UI nesting, or archive cascade. Defaults to false (attached subagent). Setting true flips the default for subscribe to false.",
+          "type": "boolean"
+        },
+        "subscribe": {
+          "description": "Create a durable subscription to receive updates when this agent settles (idle with no active work or PR watches), errors, needs input, or closes while active. Defaults to true for attached subagents and false when detached.",
+          "type": "boolean"
+        },
+        "serverId": {
+          "description": "Destination server ID from list_hosts; omit for this host.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "title",
+        "provider",
+        "initialPrompt"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
     "name": "send_agent_prompt",
     "title": "Send agent prompt",
     "description": "Send a message to another agent. The response returns at once without changing your subscriptions and reports `subscribed: true | false`. Its guidance says whether the message steers the running turn, waits for it to end, or interrupts it, and whether you will be notified automatically (call subscribe_agent if you are not subscribed and want lifecycle updates). By default activeTurnBehavior is steer (or queue if the provider cannot steer); pass queue to wait for turn end. The recipient reads your messages in the order you sent them. Paseo supplies caller identity.",

@@ -170,6 +170,10 @@ impl Provider for Acp {
     fn asks_nobody(&self, options: &Map<String, Value>) -> bool {
         options.get(ACCEPT) == Some(&true.into())
     }
+
+    fn silencer(&self) -> Option<&'static str> {
+        Some(ACCEPT)
+    }
 }
 
 impl Acp {

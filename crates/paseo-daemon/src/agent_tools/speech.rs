@@ -5,7 +5,7 @@
 use axum::http::{HeaderMap, StatusCode, header};
 use serde_json::{Map, Value, json};
 
-use super::{TOOLS, Toolbox, arguments};
+use super::{Toolbox, arguments, tools};
 
 /// The newest comes first.
 const VERSIONS: [&str; 5] = [
@@ -17,7 +17,8 @@ const VERSIONS: [&str; 5] = [
 ];
 
 /// These also work on the agents of other daemons, so their results name the daemon.
-const ACROSS: [&str; 4] = [
+const ACROSS: [&str; 5] = [
+    "create_agent",
     "send_agent_prompt",
     "get_agent_status",
     "get_agent_activity",
@@ -203,7 +204,7 @@ async fn answer_one(
             }))
         }
         "tools/list" => {
-            let tools = TOOLS.iter().filter(|tool| toolbox.has(&tool.name));
+            let tools = tools(toolbox.is_for_an_agent()).filter(|tool| toolbox.has(&tool.name));
             Ok(json!({ "tools": tools.collect::<Vec<_>>() }))
         }
         "tools/call" => use_tool(params, toolbox).await,
@@ -230,11 +231,11 @@ async fn use_tool(params: Option<Value>, toolbox: &dyn Toolbox) -> Result<Value,
         Some(Value::Object(given)) => given,
         Some(other) => return wrong("record", &["params", "arguments"], Some(&other)),
     };
-    let tool = TOOLS.iter().find(|tool| tool.name == name);
+    let tool = tools(toolbox.is_for_an_agent()).find(|tool| tool.name == name);
     let Some(tool) = tool.filter(|tool| toolbox.has(&tool.name)) else {
         return Err((WRONG_PARAMS, format!("Tool {name} not found")));
     };
-    if let Err(mistakes) = arguments::check(&tool.input, &mut given) {
+    if let Err(mistakes) = arguments::check(&name, &tool.input, &mut given) {
         let text = format!("Input validation error: Invalid arguments for tool {name}: {mistakes}");
         let content = json!([{ "type": "text", "text": text }]);
         return Ok(json!({ "content": content, "isError": true }));
@@ -305,7 +306,7 @@ mod tests {
     use futures_util::future::BoxFuture;
     use serde::Deserialize;
 
-    use super::super::Outcome;
+    use super::super::{Outcome, TOOLS};
     use super::*;
 
     struct Empty;
@@ -313,6 +314,10 @@ mod tests {
     impl Toolbox for Empty {
         fn server(&self) -> &str {
             "srv_1"
+        }
+
+        fn is_for_an_agent(&self) -> bool {
+            true
         }
 
         fn has(&self, tool: &str) -> bool {
