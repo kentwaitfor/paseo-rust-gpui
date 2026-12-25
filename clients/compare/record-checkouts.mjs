@@ -36,16 +36,19 @@ const app = await buildApp(source, `
   export { useCheckoutStatusQuery } from "@/git/use-status-query";
   export { useCheckoutPrStatusQuery } from "@/git/use-pr-status-query";
   export { useCheckoutCommitsQuery } from "@/git/use-commits-query";
+  export { usePrPaneData } from "@/git/pull-request-panel/use-data";
+  export { prPaneTimelineQueryKey } from "@/git/pull-request-panel/query-keys";
   export { applyCheckoutStatusUpdateFromEvent } from "@/git/checkout-status-cache";
   export { useCheckoutGitActionsStore, __resetCheckoutGitActionsStoreForTests as resetActions } from "@/git/actions-store";
   export * from "@/git/query-keys";
   export { queryClient } from "@/data/query-client";
-  export { QueryObserver, onlineManager, focusManager } from "@tanstack/react-query";
+  export { QueryObserver, onlineManager, focusManager, notifyManager } from "@tanstack/react-query";
 `, {
   "@tanstack/react-query": `
     export * from ${JSON.stringify(core)};
     export const useQuery = (options) => played.useQuery(options);
     export const useQueries = undefined, useInfiniteQuery = undefined;`,
+  react: `export const useMemo = (make) => make(), useCallback = (does) => does;`,
   "react-i18next": `export const useTranslation = () => ({ t: (key) => key });`,
   "tiny-invariant": `export default (fact, text) => { if (!fact) throw new Error(text); };`,
   "@/i18n/i18next": `export const i18n = { t: (key) => key };`,
@@ -56,7 +59,7 @@ const app = await buildApp(source, `
     export const usePullRequestConnection = () => ({ client: played.client, isConnected: played.isOnline });`,
   "@/components/retained-panel": `export const useRetainedPanelActive = () => true;`,
   "@/stores/session-store": `
-    const state = () => ({ sessions: { host: { client: played.client, serverInfo: played.serverInfo } } });
+    const state = () => ({ sessions: { [played.host]: { client: played.client, serverInfo: played.serverInfo } } });
     export const useSessionStore = Object.assign((select) => select(state()), { getState: state });`,
 });
 const { DaemonClient } = await import(pathToFileURL(require.resolve("@getpaseo/client/internal/daemon-client")));
@@ -65,12 +68,12 @@ app.onlineManager.setOnline(true);
 app.focusManager.setFocused(true);
 console.warn = () => {};
 
-const HOST = "host";
 /** How the app names each folder. The daemon leaves out the slash at the end. */
 const FOLDERS = ["/repo", "/repo/wt/"];
 const named = (folder) => folder.replace(/\/$/, "");
 const HOOKS = {
   status: app.useCheckoutStatusQuery, pull_request: app.useCheckoutPrStatusQuery, commits: app.useCheckoutCommitsQuery,
+  activity: app.usePrPaneData,
 };
 const KEYS = {
   status: app.checkoutStatusQueryKey, pull_request: app.checkoutPrStatusQueryKey, commits: app.checkoutCommitsQueryKey,
@@ -88,6 +91,8 @@ const session = (message) => JSON.stringify({ type: "session", message });
 async function play(seed) {
   const random = randomFrom(seed);
   const pick = (list) => list[Math.floor(random() * list.length)];
+  // The app remembers for good which host cannot tell of the activity.
+  const HOST = (played.host = `host-${seed}`);
   Object.assign(clock, { steady: 0, slept: 0 });
   // What the last story left has to end before this one begins.
   queryClient.clear();
@@ -133,7 +138,9 @@ async function play(seed) {
   };
   const pullOf = (cwd) => {
     const { pull, count } = world.get(cwd);
+    const repository = pull && pull.number % 6 !== 0 ? { repoOwner: "somebody", repoName: "something" } : {};
     const status = pull && {
+      ...repository,
       number: pull.number, url: "https://example.com/1", title: "x", state: pull.state, baseRefName: "main", headRefName: "b",
       isMerged: pull.state === "merged",
     };
@@ -172,16 +179,29 @@ async function play(seed) {
   // Screens. Each draws one part of one folder.
   const views = [];
   const render = (view) => {
+    // The panel of a pull request asks for two things.
+    let number = 0;
     played.useQuery = (options) => {
       const own = queryClient.defaultQueryOptions(options);
-      if (view.observer) view.observer.setOptions(own);
-      else {
-        view.observer = new app.QueryObserver(queryClient, own);
-        view.stop = view.observer.subscribe(() => {});
+      const known = view.observers[number];
+      number += 1;
+      if (known) {
+        known.setOptions(own);
+        return known.getCurrentResult();
       }
-      return view.observer.getCurrentResult();
+      const observer = new app.QueryObserver(queryClient, own);
+      view.observers.push(observer);
+      // As the library's part for React does.
+      const redraw = app.notifyManager.batchCalls(() => view.part === "activity" && view.isOpen && render(view));
+      view.stops.push(observer.subscribe(redraw));
+      return observer.getCurrentResult();
     };
-    HOOKS[view.part]({ serverId: HOST, cwd: view.folder });
+    HOOKS[view.part]({ serverId: HOST, cwd: view.folder, enabled: true });
+  };
+
+  const close = (view) => {
+    view.isOpen = false;
+    for (const stop of view.stops) stop();
   };
 
   const client = new DaemonClient({
@@ -219,10 +239,17 @@ async function play(seed) {
       return say("session.events.set_subscription.response", payload);
     }
     const type = request.type.endsWith(".request") ? request.type.replace(/request$/, "response") : request.type.replace(/_request$/, "_response");
+    if (request.type === "pull_request_timeline_request" && random() < 0.1) {
+      return say("rpc_error", { ...payload, requestType: request.type, error: "unknown", code: "unknown_schema" });
+    }
     if (random() < 0.2) return say("rpc_error", { ...payload, error: "not now", code: "busy" });
     const cwd = named(request.cwd);
     if (request.type === "checkout_status_request") return say(type, { ...payload, ...statusOf(cwd) });
     if (request.type === "checkout_pr_status_request") return say(type, { ...payload, ...pullOf(cwd) });
+    if (request.type === "pull_request_timeline_request") {
+      const items = Array.from({ length: world.get(cwd).count % 3 }, (_, index) => ({ kind: "comment", id: `${index}` }));
+      return say(type, { ...payload, cwd, prNumber: request.prNumber, items });
+    }
     if (request.type === "checkout.commits.list.request") {
       const failed = random() < 0.15 ? { commits: [], error: { code: "UNKNOWN", message: "no commits" } } : {};
       return say(type, { ...payload, ...commitsOf(cwd), ...failed });
@@ -270,11 +297,11 @@ async function play(seed) {
       case "wait": return clock.advance(step.time);
       case "connect": return void client.connect().catch(() => {});
       case "watch": {
-        const view = { folder: step.folder, part: step.part };
+        const view = { folder: step.folder, part: step.part, observers: [], stops: [], isOpen: true };
         views.push(view);
         return render(view);
       }
-      case "unwatch": return views.splice(step.view, 1)[0].stop();
+      case "unwatch": return close(views.splice(step.view, 1)[0]);
       case "renew": {
         const number = renewals++;
         return void app.invalidateCheckoutGitQueriesForClient(queryClient, { serverId: HOST, cwd: step.folder })
@@ -302,10 +329,19 @@ async function play(seed) {
   const describe = (folder) => {
     const known = (part, write) => {
       const state = queryClient.getQueryState(KEYS[part](HOST, folder));
+      return told(state, write);
+    };
+    const told = (state, write) => {
       if (!state) return "";
       const { data, fetchStatus, error } = state;
       return [data ? write(data) : "", fetchStatus === "idle" ? "" : "loading", error?.message ?? ""].join("/");
     };
+    const pull = queryClient.getQueryData(KEYS.pull_request(HOST, folder))?.status;
+    const isWatched = views.some((view) => view.part === "activity" && view.folder === folder);
+    const prNumber = pull?.number ?? null;
+    const activity = isWatched && prNumber !== null
+      ? told(queryClient.getQueryState(app.prPaneTimelineQueryKey({ serverId: HOST, cwd: folder, prNumber })), (own) => `${own.prNumber}: ${own.items.length}`)
+      : "";
     const progress = Object.entries(ACTIONS).flatMap(([name, [, actionId]]) => {
       const now = app.useCheckoutGitActionsStore.getState().getStatus({ serverId: HOST, cwd: folder, actionId });
       return now === "idle" ? [] : [`${name} ${now}`];
@@ -314,6 +350,7 @@ async function play(seed) {
       known("status", (own) => [own.isGit ? own.currentBranch : "no git", own.baseRef, own.isDirty, own.mainRepoRoot, own.aheadOfOrigin].join(" ")),
       known("pull_request", (own) => [own.status?.number, own.status?.state, own.authState, own.githubFeaturesEnabled].join(" ")),
       known("commits", (own) => [own.baseRef, ...own.commits.map(({ shortSha, isOnBase }) => `${shortSha}${isOnBase ? "+" : ""}`)].join(" ")),
+      activity,
       progress.join(" "),
     ].map((part) => part.replace(/^\/+$/, "")).join(" | ");
   };
@@ -344,7 +381,7 @@ async function play(seed) {
     for (const { requestId } of inOrder) numbers.set(requestId, numbers.size);
     steps.push({ ...kept, sent: inOrder.map(({ request }) => request), folders, settled: settled.toSorted() });
   }
-  for (const { stop } of views) stop();
+  views.forEach(close);
   return { seed, steps };
 }
 
