@@ -13,4 +13,5 @@ mod terminal;
 mod waiting;
 
 pub use daemon::{Answer, Daemon, FromTerminal, Hear, Told, Withdrawn};
+pub use last::last_host;
 pub use screens::Screens;

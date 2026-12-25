@@ -18,7 +18,7 @@ pub struct Endpoint {
 
 impl Endpoint {
     /// Reads `box:6767` or `[::1]:6767`.
-    pub(crate) fn read(text: &str) -> Option<Self> {
+    pub fn read(text: &str) -> Option<Self> {
         let (host, port) = trim(text).rsplit_once(':')?;
         let is_ipv6 = host.starts_with('[');
         let host = if is_ipv6 {

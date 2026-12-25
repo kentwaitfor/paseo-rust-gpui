@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{Bounds, ClipboardItem, Entity, Pixels, Size, point, px, size};
-use paseo_hosts::Target;
+use paseo_hosts::{Refusal, Target};
 use paseo_hosts_view::{AddHost, Connect, names};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{Name, SHEET_CLOSE};
@@ -280,7 +280,10 @@ fn a_password_is_asked_for_where_the_uri_has_none() {
     form.driver.click(&names::MODE_URI);
     form.driver.type_text("tcp://studio:6767");
     form.driver.press("enter");
-    form.update(AddHost::ask_for_password);
+    let password = ["password".to_owned()];
+    let refusal = Refusal::new("password_required", &password, None, "studio:6767");
+    form.update(|form, window, cx| form.refuse(refusal, window, cx));
+    assert!(form.driver.find(&names::REFUSAL).is_some());
     assert!(form.driver.has_focus(&names::PROMPT));
     form.driver.type_text("made up");
     form.driver.press("enter");
