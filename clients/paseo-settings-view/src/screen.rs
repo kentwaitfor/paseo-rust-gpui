@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FontWeight, KeystrokeEvent, MouseButton, ScrollHandle,
-    Task, WeakEntity, Window, div, px,
+    AnyView, App, Context, Div, Entity, EventEmitter, FontWeight, KeystrokeEvent, MouseButton,
+    ScrollHandle, Task, WeakEntity, Window, div, px,
 };
 use paseo_client::providers::Catalog;
 use paseo_hosts::{Direct, Look, Route, ServerId, address};
@@ -39,7 +39,7 @@ use crate::notifications::Notifications;
 use crate::page::{AppPage, HostPage, Page};
 use crate::projects::{ProjectPages, ProjectStore, Projects};
 use crate::provider_sheet::ProviderSheet;
-use crate::providers::ProvidersPage;
+use crate::providers::{ProvidersPage, Surface, Wanted};
 use crate::shortcuts::ShortcutsPage;
 use crate::sidebar::Sidebar;
 use crate::terminals::TerminalsPage;
@@ -97,6 +97,8 @@ pub struct SettingsScreen {
     providers: Entity<ProvidersPage>,
     /// The same for the sheet over a list of models.
     provider_in_sheet: Entity<ProvidersPage>,
+    /// The list for the first setup.
+    providers_in_setup: Entity<ProvidersPage>,
     profiles: Entity<ProfilesPage>,
     workspaces: Entity<WorkspacesPage>,
     daemon: Entity<DaemonPage>,
@@ -129,8 +131,17 @@ impl SettingsScreen {
         cx.subscribe_in(&hosts, window, Self::hear).detach();
         let projects = cx.new(|_| ProjectPages::new(shell));
         cx.observe(&projects, |_, _, cx| cx.notify()).detach();
-        let providers = cx.new(|_| ProvidersPage::new(shell, false));
+        let providers = cx.new(|_| ProvidersPage::new(shell, Surface::Page));
         cx.observe(&providers, |_, _, cx| cx.notify()).detach();
+        let providers_in_setup = cx.new(|_| ProvidersPage::new(shell, Surface::Setup));
+        cx.subscribe_in(
+            &providers_in_setup,
+            window,
+            |this, _, wanted: &Wanted, window, cx| {
+                this.show_in_sheet::<true>(wanted.0.clone(), window, cx);
+            },
+        )
+        .detach();
         let profiles = cx.new(|cx| ProfilesPage::new(shell, window, cx));
         cx.observe(&profiles, |_, _, cx| cx.notify()).detach();
         cx.observe(shell, |_, _, cx| cx.notify()).detach();
@@ -149,7 +160,8 @@ impl SettingsScreen {
             tools: cx.new(|cx| ToolsPage::new(shell, cx)),
             terminals: cx.new(|_| TerminalsPage::new(shell)),
             providers,
-            provider_in_sheet: cx.new(|_| ProvidersPage::new(shell, true)),
+            providers_in_setup,
+            provider_in_sheet: cx.new(|_| ProvidersPage::new(shell, Surface::Sheet)),
             profiles,
             workspaces: cx.new(|cx| WorkspacesPage::new(shell, cx)),
             daemon: cx.new(|_| DaemonPage::new(shell)),
@@ -245,19 +257,38 @@ impl SettingsScreen {
         cx: &mut Context<Self>,
         tell: impl Fn(&mut ProvidersPage, &mut Context<ProvidersPage>),
     ) {
-        for page in [&self.providers, &self.provider_in_sheet] {
+        let all = [
+            &self.providers,
+            &self.provider_in_sheet,
+            &self.providers_in_setup,
+        ];
+        for page in all {
             page.update(cx, &tell);
         }
     }
 
     /// Opens the page of a provider in a sheet, over the list of models that the user chooses from.
     pub fn show_provider(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_in_sheet::<false>(id, window, cx);
+    }
+
+    /// The list of the providers for the first setup.
+    pub fn providers_for_setup(&self) -> AnyView {
+        self.providers_in_setup.clone().into()
+    }
+
+    fn show_in_sheet<const IN_SETUP: bool>(
+        &self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(shell) = self.shell.upgrade() else {
             return;
         };
         let page = self.provider_in_sheet.clone();
         page.update(cx, |page, cx| page.open(Some(id.clone()), cx));
-        let sheet = cx.new(|cx| ProviderSheet::new(shell.clone(), id, page, cx));
+        let sheet = cx.new(|cx| ProviderSheet::<IN_SETUP>::new(shell.clone(), id, page, cx));
         shell.update(cx, |shell, cx| {
             shell.open_sheet(names::PROVIDER_SHEET, sheet, window, cx);
         });

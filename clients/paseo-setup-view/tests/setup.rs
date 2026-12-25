@@ -15,7 +15,7 @@ use paseo_setup::{Host, Step};
 use paseo_setup_view::{FirstSetup, SetupEvent, names};
 use paseo_ui::driver::Driver;
 use paseo_ui::layout::Sizing;
-use paseo_ui::names::{Name, SHEET_CLOSE};
+use paseo_ui::names::{Name, Named, SHEET_CLOSE};
 use paseo_ui::sheet::{Done, Filling};
 use paseo_ui::shell::Shell;
 use paseo_ui::storage::Memory;
@@ -42,6 +42,17 @@ impl Filling for Other {
     }
 }
 
+const PROVIDERS: Name = Name::new("providers");
+
+/// In place of the list of providers.
+struct Providers;
+
+impl Render for Providers {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div().named(PROVIDERS).h_4()
+    }
+}
+
 struct Try {
     driver: Driver,
     shell: Entity<Shell>,
@@ -56,7 +67,8 @@ impl Try {
         let mut made = None;
         let mut driver = Driver::open(window, Preference::Auto, |window, cx| {
             let choices = cx.new(|_| Choices::load(Device::Desk, Rc::new(Memory::default())));
-            let setup = cx.new(|_| FirstSetup::new(false, choices.clone()));
+            let list = cx.new(|_| Providers).into();
+            let setup = cx.new(|_| FirstSetup::new(false, choices.clone(), list));
             made = Some((cx.entity(), setup, choices));
             let mut shell = Shell::new(window, cx);
             shell.set_window_buttons(WindowButtons::Outside, cx);
@@ -157,7 +169,8 @@ fn everything_is_where_the_original_has_it_in_a_wide_window() {
             [160., 80.4, 880., 639.2],
         ),
         (names::step(Step::Appearance), [173., 145.4, 175., 36.]),
-        (names::step(Step::Projects), [173., 185.4, 175., 36.]),
+        (names::step(Step::Providers), [173., 185.4, 175., 36.]),
+        (names::step(Step::Projects), [173., 225.4, 175., 36.]),
         (SHEET_CLOSE, [997., 97.4, 26., 26.]),
     ]);
     setup.assert_words(point(px(385.), px(105.4)), px(630.));
@@ -168,7 +181,7 @@ fn everything_is_where_the_original_has_it_in_a_wide_window() {
     }
     let go_on = setup.driver.find(&names::CONTINUE).unwrap();
     assert!((go_on.right() - px(1015.)).abs() < px(0.6));
-    setup.click(&names::CONTINUE);
+    setup.click(&names::step(Step::Projects));
     let add = setup.driver.find(&names::ADD_PROJECT).unwrap();
     assert_eq!((add.left(), add.size.height), (px(385.), px(32.)));
     let words = setup.driver.find(&names::DESCRIPTION).unwrap();
@@ -194,10 +207,15 @@ fn the_user_goes_through_the_steps_and_back() {
     assert!(setup.driver.has_focus(&names::step(Step::Appearance)));
     assert!(!setup.has(&names::BACK));
     setup.click(&names::CONTINUE);
+    let words = setup.driver.find(&names::DESCRIPTION).unwrap();
+    let list = setup.driver.find(&PROVIDERS).unwrap();
+    assert_eq!(list.top() - words.bottom(), px(24.));
+    setup.click(&names::CONTINUE);
     setup.click(&names::ADD_PROJECT);
     assert_eq!(setup.take_heard(), [SetupEvent::AddProject]);
     setup.click(&names::BACK);
     assert!(!setup.has(&names::ADD_PROJECT));
+    assert!(setup.has(&PROVIDERS));
     setup.click(&names::step(Step::Orchestration));
     assert!(setup.has(&names::TOOLS));
     assert!(!setup.has(&names::SKIP));
@@ -208,6 +226,7 @@ fn the_user_goes_through_the_steps_and_back() {
 fn it_waits_behind_the_sheet_that_adds_a_project() {
     for window in [DESKTOP, PHONE] {
         let mut setup = Try::open(window);
+        setup.click(&names::CONTINUE);
         setup.click(&names::CONTINUE);
         setup.click(&names::ADD_PROJECT);
         let shell = setup.shell.clone();

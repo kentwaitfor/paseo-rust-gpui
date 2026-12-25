@@ -150,8 +150,9 @@ fn fill(
         storage, choices, ..
     } = kept.clone();
     let shell = cx.new(|cx| Shell::new(window, cx));
-    let guide = Guide::new(&shell, choices.clone(), storage, window, cx);
     let settings = settings::follow(&shell, choices.clone(), window, cx);
+    let providers = settings.read(cx).providers_for_setup();
+    let guide = Guide::new(&shell, choices.clone(), providers, storage, window, cx);
     let daemons = daemon::connect(&shell, settings, guide, kept, near, window, cx);
     help::follow(&shell, &choices, &daemons, window, cx);
     (shell, daemons.downgrade())
