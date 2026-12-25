@@ -9,6 +9,7 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { request as ask } from "node:http";
 import { createInterface } from "node:readline";
 
 // stdout belongs to the protocol. Anything that a dependency logs goes to stderr.
@@ -94,6 +95,58 @@ const watchTimers = {
   ],
 };
 
+/** Posts one message to the daemon's tools, and resolves with the messages that come back. A tool may take long. */
+const post = ({ url, headers }, message) =>
+  new Promise((resolve, reject) => {
+    const type = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+    const posted = ask(url, { method: "POST", headers: { ...headers, ...type } }, async (response) => {
+      try {
+        const lines = (await response.setEncoding("utf8").toArray()).join("").split("\n");
+        if (response.statusCode >= 400) throw new Error(`The daemon answered ${response.statusCode}`);
+        const data = lines.filter((line) => line.startsWith("data: ") && line !== "data: ");
+        resolve(data.map((line) => JSON.parse(line.slice("data: ".length))));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    posted.on("error", reject).end(JSON.stringify(message));
+  });
+
+/**
+ * Offers the daemon's own tools as a server inside this process, as Paseo does. Every version of Claude Code takes such a
+ * server, and other programs cannot see its key.
+ */
+const inThisProcess = ({ name, ...daemon }) => ({
+  type: "sdk",
+  name,
+  instance: {
+    async connect(transport) {
+      const log = (error) => console.error(describe(error));
+      const pass = async (message) => {
+        const replies = await post(daemon, message).catch((error) => {
+          log(error);
+          // A notification has no id, and nobody waits for an answer.
+          if (message.id === undefined) return [];
+          return [{ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: describe(error) } }];
+        });
+        for (const reply of replies) await transport.send(reply);
+      };
+      // The conversation can end while a tool works.
+      transport.onmessage = (message) => void pass(message).catch(log);
+      await transport.start();
+    },
+    async close() {},
+  },
+});
+
+const withOwnTools = (servers) =>
+  Object.fromEntries(
+    Object.entries(servers).map(([name, server]) => [
+      name,
+      server.type === "sdk" ? inThisProcess(server) : server,
+    ]),
+  );
+
 async function passOn() {
   let error = null;
   try {
@@ -125,6 +178,7 @@ const commands = {
       prompt: messages,
       options: {
         ...options,
+        ...(options.mcpServers ? { mcpServers: withOwnTools(options.mcpServers) } : {}),
         canUseTool,
         hooks: {
           PreToolUse: [watchEffort],
