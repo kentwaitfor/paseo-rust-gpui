@@ -63,6 +63,8 @@ mod archiving;
 mod background_work;
 #[path = "screens/commands.rs"]
 mod commands;
+#[path = "screens/content_width.rs"]
+mod content_width;
 #[path = "screens/find.rs"]
 mod find;
 #[path = "screens/forks.rs"]

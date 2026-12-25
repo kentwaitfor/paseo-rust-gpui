@@ -39,8 +39,6 @@ use crate::offers::{Known, Whose};
 use crate::references::Followed;
 use crate::screens::Screens;
 
-/// The box is as wide as the chat above it.
-pub(crate) const WIDEST: Pixels = px(820.);
 pub(crate) const SPACE: Pixels = px(16.);
 /// A warning of a provider is to be read before it goes.
 const WARNING: Duration = Duration::from_secs(5);
@@ -771,7 +769,8 @@ impl Screens {
         // The next frame uses the width. This one is drawn already.
         let measure = canvas(
             move |bounds, _, cx| {
-                let sides = Sides::beside_outline(bounds.size.width, has_outline);
+                let sides =
+                    Sides::beside_outline(bounds.size.width, has_outline, cx.theme().content_width);
                 cx.defer(move |cx| {
                     let _ = screens.update(cx, |screens, cx| {
                         if screens.boxes.sides != sides {
@@ -834,7 +833,14 @@ pub(crate) fn dock(own: Entity<MessageBox>, sides: Sides, window: &Window, cx: &
         .pb(below)
         .flex()
         .justify_center()
-        .child(div().w_full().min_h_0().max_w(WIDEST).flex().child(own))
+        .child(
+            div()
+                .w_full()
+                .min_h_0()
+                .max_w(cx.theme().content_width)
+                .flex()
+                .child(own),
+        )
 }
 
 fn toast_of(notice: Notice) -> Toast {

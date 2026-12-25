@@ -42,7 +42,7 @@ fn main() {
         };
         let choices = settings::load(&storage, cx);
         shell::init(choices.read(cx).preference(), device, cx);
-        choices.update(cx, |choices, cx| choices.set_fonts(cx));
+        choices.update(cx, |choices, cx| choices.set_look(cx));
         paseo_screens::init(cx);
         settings::tell_screens(&choices, cx);
         let options = window_options(cx);

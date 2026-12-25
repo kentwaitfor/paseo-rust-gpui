@@ -36,7 +36,7 @@ use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::Named;
 use paseo_ui::pill;
 use paseo_ui::scrollbar::{Bar, track};
-use paseo_ui::theme::{ActiveTheme, radius};
+use paseo_ui::theme::{self, ActiveTheme, FontSizes, radius};
 use paseo_ui::toast::{self, Toast};
 
 use crate::approval::{Card, Move, Progress};
@@ -165,6 +165,8 @@ pub struct ChatView {
     width: Pixels,
     /// What was beside them.
     sides: Sides,
+    /// What the heights of the rows depend on.
+    look: (FontSizes, Pixels),
     /// By the approvals.
     progress: HashMap<String, Progress>,
     forms: HashMap<String, (Entity<QuestionForm>, [Subscription; 2])>,
@@ -243,6 +245,9 @@ impl ChatView {
         let opened = cx.background_executor().now();
         let texts = cx.new(|cx| Texts::new(album.clone(), cx));
         cx.subscribe(&texts, Self::hear_texts).detach();
+        theme::on_change(cx, Self::follow_look).detach();
+        let theme = cx.theme();
+        let look = (theme.font_sizes, theme.content_width);
         let rows = &feed.open.chat.rows;
         let has_rows = !rows.settled.is_empty() || !rows.live.is_empty();
         let mut view = Self {
@@ -271,7 +276,8 @@ impl ChatView {
             returns: None,
             is_compact: false,
             width: px(0.),
-            sides: Sides::of(px(0.), false, false),
+            sides: Sides::PLAIN,
+            look,
             progress: HashMap::new(),
             forms: HashMap::new(),
             texts,
@@ -284,6 +290,16 @@ impl ChatView {
         view.look_again();
         view.live = view.shown.live_turn.clone();
         view
+    }
+
+    /// Rows that are out of view have other heights now, too.
+    fn follow_look(&mut self, cx: &mut Context<Self>) {
+        let theme = cx.theme();
+        let look = (theme.font_sizes, theme.content_width);
+        if self.look != look {
+            self.look = look;
+            self.list.remeasure();
+        }
     }
 
     /// Leaves room for what floats over the end of the chat, as high as one [pill].
@@ -1113,7 +1129,8 @@ impl ChatView {
             let footer = self.shown.footer.as_ref();
             footer.map(|footer| self.draw_footer(footer, view, cx))
         };
-        let footer = footer.map(|footer| row::place_plain(footer.into_any_element(), self.sides));
+        let footer =
+            footer.map(|footer| row::place_plain(footer.into_any_element(), self.sides, cx));
         // The footer has some of the space below it already.
         let below = if footer.is_some() && self.feed.approvals.is_empty() {
             footer::SPACE_BELOW
@@ -1122,7 +1139,7 @@ impl ChatView {
         };
         let approvals = self.draw_approvals(view, is_compact, window, cx);
         let approvals =
-            approvals.map(|cards| row::place_plain(cards.into_any_element(), self.sides));
+            approvals.map(|cards| row::place_plain(cards.into_any_element(), self.sides, cx));
         let above = if is_compact { px(24.) } else { px(20.) };
         let bar = above + pill::HEIGHT + pill::below(is_compact) - below;
         div()
@@ -1137,9 +1154,10 @@ impl ChatView {
 
     fn draw_list(view: Entity<Self>, is_compact: bool, state: ListState) -> impl IntoElement {
         container_query(move |size, window, cx| {
+            let widest = cx.theme().content_width;
             let kept_down = view.update(cx, |view, _| {
-                view.sides = Sides::of(size.width, view.feed.has_outline, is_compact);
-                view.width = view.sides.content_width(size.width);
+                view.sides = Sides::of(size.width, view.feed.has_outline, is_compact, widest);
+                view.width = view.sides.content_width(size.width, widest);
                 view.kept_down.take()
             });
             if let Some(kept_down) = kept_down {
