@@ -15,7 +15,7 @@ use paseo_ui::names::Name;
 use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::theme::Preference;
 use paseo_ui::window_buttons::WindowButtons;
-use paseo_workspaces::{Heading, State, Tab};
+use paseo_workspaces::{Heading, State, Subject, Tab};
 use paseo_workspaces_view::{HeaderView, TabsEvent, TabsView, names};
 
 const WIDE: Size<Pixels> = size(px(1440.), px(900.));
@@ -85,11 +85,14 @@ fn heading(title: &str, project: Option<&str>) -> Option<Heading> {
     })
 }
 
-fn tab(agent: &str, title: Option<&str>, state: State) -> Tab {
+fn agent(id: &str) -> Subject {
+    Subject::Agent(id.into())
+}
+
+fn tab(id: &str, title: Option<&str>, state: State) -> Tab {
     Tab {
-        agent: agent.into(),
+        subject: agent(id),
         title: title.map(Into::into),
-        provider: Some("mock".into()),
         state: Some(state),
         is_selected: false,
         last_activity: Some(Time(5 * MINUTE)),
@@ -156,8 +159,8 @@ fn tabs_are_where_they_are_in_the_original() {
         row,
         Bounds::new(point(px(320.), px(36.)), size(px(1120.), px(36.)))
     );
-    let first = place(&mut driver, &names::tab("agent-0"));
-    let second = place(&mut driver, &names::tab("agent-1"));
+    let first = place(&mut driver, &names::tab(&agent("agent-0")));
+    let second = place(&mut driver, &names::tab(&agent("agent-1")));
     assert_eq!(first.origin, point(px(326.), px(39.5)));
     assert_eq!(first.size.height, px(28.));
     assert_eq!(second.left() - first.right(), px(4.));
@@ -166,15 +169,15 @@ fn tabs_are_where_they_are_in_the_original() {
 #[test]
 fn a_press_on_a_tab_selects_it() {
     let (mut driver, views) = opened(WIDE, None, tabs(3, 0));
-    driver.click(&names::tab("agent-2"));
-    let wanted = [TabsEvent::Select("agent-2".into())];
+    driver.click(&names::tab(&agent("agent-2")));
+    let wanted = [TabsEvent::Select(agent("agent-2"))];
     assert_eq!(views.borrow().events, wanted);
 }
 
 #[test]
 fn the_row_scrolls_to_the_selected_tab() {
     let (mut driver, views) = opened(WIDE, None, tabs(30, 0));
-    let last = names::tab("agent-29");
+    let last = names::tab(&agent("agent-29"));
     let row = place(&mut driver, &names::TABS);
     assert!(place(&mut driver, &last).left() > row.right());
     let view = views.borrow().tabs.clone().expect("the tabs");
@@ -186,9 +189,9 @@ fn the_row_scrolls_to_the_selected_tab() {
 #[test]
 fn a_tab_tells_more_after_the_mouse_rested_on_it() {
     let mut all = tabs(1, 0);
-    all[0].agent = "0123456789".into();
+    all[0].subject = agent("0123456789");
     let (mut driver, _) = opened(WIDE, None, all);
-    let tab = names::tab("0123456789");
+    let tab = names::tab(&agent("0123456789"));
     let tooltip = Name::of(tab.as_str(), "tooltip");
     driver.hover(&tab);
     driver.wait(Duration::from_millis(350));
@@ -196,6 +199,26 @@ fn a_tab_tells_more_after_the_mouse_rested_on_it() {
     driver.wait(Duration::from_millis(100));
     let (tab, tooltip) = (place(&mut driver, &tab), place(&mut driver, &tooltip));
     assert_eq!(tooltip.top() - tab.bottom(), px(8.));
+}
+
+#[test]
+fn a_terminal_has_a_tab_as_an_agent_does() {
+    let subject = Subject::Terminal("0123456789".into());
+    let terminal = Tab {
+        subject: subject.clone(),
+        last_activity: None,
+        ..tab("", Some("zsh"), State::Running)
+    };
+    let (mut driver, views) = opened(WIDE, None, vec![terminal]);
+    let name = names::tab(&subject);
+    assert!(driver.find(&names::TAB_BADGE).is_some());
+    driver.hover(&name);
+    driver.wait(Duration::from_millis(450));
+    // Only its title: one line with the space around it.
+    let tooltip = place(&mut driver, &Name::of(name.as_str(), "tooltip"));
+    assert!(tooltip.size.height < px(40.), "{tooltip:?}");
+    driver.click(&name);
+    assert_eq!(views.borrow().events, [TabsEvent::Select(subject)]);
 }
 
 #[test]
@@ -209,7 +232,7 @@ fn a_mark_tells_how_the_agent_is() {
         (State::Attention, 2., 8.),
     ] {
         let (mut driver, _) = opened(WIDE, None, vec![tab("a", Some("Title"), state)]);
-        let own = place(&mut driver, &names::tab("a"));
+        let own = place(&mut driver, &names::tab(&agent("a")));
         let badge = place(&mut driver, &names::TAB_BADGE);
         let icon = own.origin + point(px(8. + 14.), px(7. + 14.));
         assert_eq!(badge.bottom_right() - icon, point(px(beyond), px(beyond)));

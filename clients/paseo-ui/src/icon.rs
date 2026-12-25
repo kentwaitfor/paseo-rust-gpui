@@ -1,15 +1,19 @@
-//! Icons, drawn in one color. They are from Lucide, except for two of Paseo's own.
+//! Icons, drawn in one color. They are from Lucide, except for two of Paseo's own and those of AI
+//! providers.
 
 use gpui::prelude::*;
 use gpui::{Pixels, Svg, svg};
 
 use crate::layout::Sizing;
+use crate::provider_icon::ProviderIcon;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Archive,
     ArchiveRestore,
+    ArrowDown,
     ArrowRightLeft,
+    ArrowUp,
     Bot,
     Brain,
     CalendarClock,
@@ -52,10 +56,13 @@ pub enum Icon {
     /// Paseo's own: a folder with gaps in its line.
     NoProject,
     PanelLeft,
+    Paperclip,
     /// Paseo's own mark, whose lines keep their width.
     Paseo,
+    Pause,
     Pencil,
     Plus,
+    Provider(ProviderIcon),
     QrCode,
     RotateCcw,
     Scissors,
@@ -74,11 +81,18 @@ pub enum Icon {
 }
 
 impl Icon {
+    /// By the ID of the provider. A robot stands for those that Paseo does not know either.
+    pub fn of_provider(id: &str) -> Self {
+        ProviderIcon::named(id).map_or(Self::Bot, Self::Provider)
+    }
+
     const fn file(self) -> &'static str {
         match self {
             Self::Archive => include_str!("../assets/icons/archive.svg"),
             Self::ArchiveRestore => include_str!("../assets/icons/archive-restore.svg"),
+            Self::ArrowDown => include_str!("../assets/icons/arrow-down.svg"),
             Self::ArrowRightLeft => include_str!("../assets/icons/arrow-right-left.svg"),
+            Self::ArrowUp => include_str!("../assets/icons/arrow-up.svg"),
             Self::Bot => include_str!("../assets/icons/bot.svg"),
             Self::Brain => include_str!("../assets/icons/brain.svg"),
             Self::CalendarClock => include_str!("../assets/icons/calendar-clock.svg"),
@@ -122,9 +136,12 @@ impl Icon {
             Self::Monitor => include_str!("../assets/icons/monitor.svg"),
             Self::NoProject => include_str!("../assets/no-project.svg"),
             Self::PanelLeft => include_str!("../assets/icons/panel-left.svg"),
+            Self::Paperclip => include_str!("../assets/icons/paperclip.svg"),
             Self::Paseo => include_str!("../assets/paseo.svg"),
+            Self::Pause => include_str!("../assets/icons/pause.svg"),
             Self::Pencil => include_str!("../assets/icons/pencil.svg"),
             Self::Plus => include_str!("../assets/icons/plus.svg"),
+            Self::Provider(icon) => icon.file(),
             Self::QrCode => include_str!("../assets/icons/qr-code.svg"),
             Self::RotateCcw => include_str!("../assets/icons/rotate-ccw.svg"),
             Self::Scissors => include_str!("../assets/icons/scissors.svg"),
