@@ -15,7 +15,7 @@ use paseo_client::checkouts::branches::NotSwitched;
 use paseo_client::checkouts::{Action, ActionKind, CheckoutStatus, Fetched, Progress as Done};
 use paseo_client::connection::State;
 use paseo_client::directory::{self, ArchiveWish, Intent, Placement, Progress, Wanted, WishNews};
-use paseo_client::files::folders::{Change, EntryKind, Listed, NotChanged};
+use paseo_client::files::folders::{Change as FolderChange, EntryKind, Listed, NotChanged};
 use paseo_client::files::open::{News as FileEvent, Shown as ShownFile, Trouble};
 use paseo_client::files::{FileKind, Read, ReadFile};
 use paseo_client::hello::{ClientId, Introduction, Password};
@@ -463,7 +463,7 @@ async fn folders_are_listed_and_changed() {
     folders.list("docs").await;
     assert_eq!(names("docs"), ["a.txt"]);
 
-    let create = |name: &str, kind| Change::Create {
+    let create = |name: &str, kind| FolderChange::Create {
         folder: "docs".into(),
         name: name.into(),
         kind,
@@ -479,15 +479,15 @@ async fn folders_are_listed_and_changed() {
         "{again:?}"
     );
 
-    let rename = Change::Rename {
+    let rename = FolderChange::Rename {
         path: "docs/b.txt".into(),
         name: "c.txt".into(),
     };
     assert_eq!(folders.change(&rename).await.unwrap(), "docs/c.txt");
-    let copy = Change::Duplicate("docs/a.txt".into());
+    let copy = FolderChange::Duplicate("docs/a.txt".into());
     let copy = folders.change(&copy).await.unwrap();
     assert_eq!(std::fs::read_to_string(root.join(&copy)).unwrap(), "one");
-    let delete = Change::Delete("docs/a.txt".into());
+    let delete = FolderChange::Delete("docs/a.txt".into());
     assert_eq!(folders.change(&delete).await.unwrap(), "docs/a.txt");
     let copy = copy.strip_prefix("docs/").unwrap();
     let mut left = [copy, "c.txt", "more"];

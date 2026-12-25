@@ -1,0 +1,70 @@
+//! What there is to see in place of something that is not there yet.
+
+use gpui::prelude::*;
+use gpui::{App, Div, FontWeight, Role, Stateful, Window, div, px};
+use paseo_ui::control::{Control, Press, Ring};
+use paseo_ui::font::line_height;
+use paseo_ui::layout::{Sizing, Viewport};
+use paseo_ui::loader::{SpinnerSize, spinner};
+use paseo_ui::names::{Name, Named};
+use paseo_ui::theme::{ActiveTheme, radius};
+
+use crate::names;
+
+fn middle() -> Div {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+}
+
+pub(crate) fn loading(name: Name, label: &'static str, cx: &App) -> Stateful<Div> {
+    let color = cx.theme().colors.foreground_muted;
+    middle()
+        .px_6()
+        .child(spinner(names::SPINNER, SpinnerSize::Small, color))
+        .named(name)
+        .role(Role::Status)
+        .aria_label(label)
+}
+
+pub(crate) fn failed(why: String, retry: Press, window: &Window, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let size = window.viewport_size();
+    let sizing = match Viewport::new(size.width.into(), size.height.into()).is_compact() {
+        true => Sizing::Touch,
+        false => Sizing::Pointer,
+    };
+    let (height, padding) = match sizing {
+        Sizing::Touch => (px(44.), px(24.)),
+        Sizing::Pointer => (px(32.), px(16.)),
+    };
+    let button = div()
+        .named(names::CHAT_RETRY)
+        .role(Role::Button)
+        .aria_label("Retry")
+        .mt_4()
+        .h(height)
+        .px(padding + px(1.))
+        .flex()
+        .items_center()
+        .rounded(radius::LG)
+        .bg(theme.colors.surface3)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.colors.foreground)
+        .active(|button| button.opacity(0.85))
+        .child("Retry");
+    let button = Control::new(names::CHAT_RETRY, button, Ring::Around(radius::LG));
+    let base = theme.font_sizes.base;
+    middle()
+        .named(names::CHAT_FAILED)
+        .text_center()
+        .text_size(base)
+        .line_height(line_height(base, window))
+        .text_color(theme.colors.foreground_muted)
+        .child("Failed to load agent")
+        .child(div().mt_2().max_w_full().child(why))
+        .child(button.on_click(retry))
+}

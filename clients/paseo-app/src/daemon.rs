@@ -1,11 +1,22 @@
 //! The daemon that the app connects to when it starts.
 
-use gpui::{App, Entity, Window};
+use std::rc::Rc;
+
+use gpui::{App, Entity, ForegroundExecutor, Task, Window};
+use jiff::Zoned;
+use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::connection::State;
+use paseo_client::directory;
 use paseo_client::hello::{ClientId, Introduction};
-use paseo_network::{Client, News};
-use paseo_protocol::WSClientType;
+use paseo_client::terminals;
+use paseo_network::{Client, Event, NewTerminal, News, Viewer};
+use paseo_protocol::{
+    ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId, SessionInboundMessage,
+    SessionOutboundMessage, SubscribeTerminalRequest, TerminalDefaultColors, WSClientType,
+};
+use paseo_screens::{Daemon, FromTerminal, Hear, Screens, Told};
+use paseo_terminal::session::Abilities;
 use paseo_ui::shell::Shell;
 use paseo_ui::storage::Storage;
 
@@ -54,6 +65,225 @@ fn introduction(storage: &dyn Storage) -> Introduction {
     introduction
 }
 
+/// The daemon as the screens see it.
+struct Connected {
+    client: Client,
+    viewer: Viewer,
+    executor: ForegroundExecutor,
+}
+
+impl Daemon for Connected {
+    fn view(&self, agent: Option<&str>) {
+        self.viewer.show(agent.map(Into::into));
+    }
+
+    fn keep_open(&self, agents: Vec<String>) {
+        self.client.keep_open(agents);
+    }
+
+    fn load_older(&self, agent: &str) {
+        self.client.load_older(agent);
+    }
+
+    fn retry(&self, agent: &str) {
+        self.client.retry_chat(agent);
+    }
+
+    fn clear_attention(&self, agent: &str) {
+        let client = self.client.clone();
+        let seen = ClearAgentAttentionMessage {
+            r#type: Default::default(),
+            agent_id: ClearAgentAttentionMessageAgentId::Text(agent.into()),
+            request_id: None,
+        };
+        let message = SessionInboundMessage::ClearAgentAttention(Box::new(seen));
+        self.executor
+            .spawn(async move {
+                if let Err(why) = client.tell(message).await {
+                    say(&format!("The daemon was not told what was seen: {why}"));
+                }
+            })
+            .detach();
+    }
+
+    fn list_terminals(
+        &self,
+        place: terminals::Place,
+        mut hear: Hear<terminals::List>,
+        cx: &mut App,
+    ) -> Task<()> {
+        let mut terminals = self.client.terminals(place);
+        cx.spawn(async move |cx| {
+            while let Some(list) = terminals.changed().await {
+                cx.update(|cx| hear(list, cx));
+            }
+        })
+    }
+
+    fn create_terminal(
+        &self,
+        place: terminals::Place,
+        colors: TerminalDefaultColors,
+        cx: &mut App,
+    ) -> Task<Result<Option<terminals::Terminal>, String>> {
+        let client = self.client.clone();
+        let new = NewTerminal {
+            colors: Some(colors),
+            ..NewTerminal::default()
+        };
+        cx.spawn(async move |_| client.create_terminal(&place, new).await.map_err(why))
+    }
+
+    fn rename_terminal(&self, id: &str, title: &str, cx: &mut App) -> Task<Result<(), String>> {
+        let (client, id, title) = (self.client.clone(), id.to_owned(), title.to_owned());
+        cx.spawn(async move |_| client.rename_terminal(&id, &title).await.map_err(why))
+    }
+
+    fn close_terminal(&self, id: &str) {
+        let (client, id) = (self.client.clone(), id.to_owned());
+        self.do_and_say("A terminal was not closed", async move {
+            client.close_terminal(&id).await
+        });
+    }
+
+    fn close_terminals(&self, ids: Vec<String>) {
+        let client = self.client.clone();
+        self.do_and_say("Terminals were not closed", async move {
+            client.close_terminals(ids).await
+        });
+    }
+
+    fn attach(
+        &self,
+        terminal: SubscribeTerminalRequest,
+        mut hear: Hear<FromTerminal>,
+        cx: &mut App,
+    ) -> Task<()> {
+        let mut subscription = self.client.subscribe(terminal);
+        cx.spawn(async move |cx| {
+            while let Some(event) = subscription.next().await {
+                if let Some(told) = from_terminal(event) {
+                    cx.update(|cx| hear(told, cx));
+                }
+            }
+        })
+    }
+
+    fn tell_terminal(&self, message: SessionInboundMessage) {
+        self.client.tell_now(message);
+    }
+}
+
+impl Connected {
+    /// The user learns of it in another way, or not at all, as in Paseo.
+    fn do_and_say(
+        &self,
+        problem: &'static str,
+        work: impl Future<Output = Result<(), Failure>> + 'static,
+    ) {
+        let work = async move {
+            if let Err(why) = work.await {
+                say(&format!("{problem}: {why}"));
+            }
+        };
+        self.executor.spawn(work).detach();
+    }
+}
+
+/// What the user reads. The daemon's own words are enough.
+fn why(failure: Failure) -> String {
+    match failure {
+        Failure::Refused { error, .. } => error,
+        failure => failure.to_string(),
+    }
+}
+
+fn from_terminal(event: Result<Event<SubscribeTerminalRequest>, Failure>) -> Option<FromTerminal> {
+    Some(match event {
+        Ok(Event::Snapshot(answer)) => FromTerminal::Answer(answer.payload.clone()),
+        Ok(Event::Update(message)) => match &*message {
+            SessionOutboundMessage::TerminalStreamExit(exit) => {
+                FromTerminal::Ended(exit.payload.clone())
+            }
+            _ => return None,
+        },
+        Ok(Event::Bytes(frame)) => FromTerminal::Frame(frame),
+        Err(failure) => FromTerminal::Refused(why(failure)),
+    })
+}
+
+/// The time zone is asked for each time, because people travel.
+fn now(_: &App) -> Zoned {
+    Zoned::now()
+}
+
+fn told(client: &Client, directory: directory::Shown) -> Told {
+    let status = client.status();
+    let server = status.server.as_ref();
+    let can = |feature| server.is_some_and(|server| server.can(feature));
+    Told {
+        host: server.map(|server| server.server_id.clone()),
+        is_connected: status.state == State::Connected,
+        has_times: can("workspaceSortTimes"),
+        adds_workspaces: can("workspaceMultiplicity"),
+        adds_loose_workspaces: can("projectlessWorkspaces"),
+        terminals: Abilities {
+            restores: can("terminal-restore-modes"),
+            owns_sizes: can("terminal-size-ownership"),
+            owns_colors: can("terminal-palette-ownership"),
+        },
+        directory,
+    }
+}
+
+/// Puts the screens into the shell, and shows in them what comes from the daemon.
+fn show_screens(shell: &Entity<Shell>, client: &Client, window: &mut Window, cx: &mut App) {
+    let daemon = Rc::new(Connected {
+        client: client.clone(),
+        viewer: client.viewer(),
+        executor: cx.foreground_executor().clone(),
+    });
+    let screens = shell.update(cx, |shell, cx| {
+        Screens::open(shell, daemon, now, window, cx)
+    });
+    let screens = screens.downgrade();
+
+    let (own, view) = (client.clone(), screens.clone());
+    let mut directory = client.directory();
+    window
+        .spawn(cx, async move |cx| {
+            while let Some(shown) = directory.changed().await {
+                let told = told(&own, shown);
+                // There may be no window any more.
+                let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
+            }
+        })
+        .detach();
+
+    let (own, view) = (client.clone(), screens.clone());
+    let (directory, mut news) = (client.directory(), client.follow());
+    window
+        .spawn(cx, async move |cx| {
+            while let Some(news) = news.recv().await {
+                if matches!(news, News::State(_)) {
+                    let told = told(&own, directory.shown());
+                    let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
+                }
+            }
+        })
+        .detach();
+
+    let mut chats = client.chats();
+    window
+        .spawn(cx, async move |cx| {
+            while let Some(shown) = chats.changed().await {
+                let _ =
+                    screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
+            }
+        })
+        .detach();
+}
+
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.
 pub(crate) fn connect(
     shell: &Entity<Shell>,
@@ -66,6 +296,7 @@ pub(crate) fn connect(
         return;
     };
     let client = Client::start(address, introduction(storage));
+    show_screens(shell, &client, window, cx);
     let mut news = client.follow();
     client.came_to_front();
     // A connection may have died unnoticed while nobody looked.

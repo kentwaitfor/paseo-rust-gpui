@@ -214,6 +214,13 @@ impl Client {
         self.order(|done| Order::Tell(message, done)).await
     }
 
+    /// As [`Self::tell`], for messages that are of no use later. It goes out before all that
+    /// follows, and nobody hears whether it did.
+    pub fn tell_now(&self, message: SessionInboundMessage) {
+        let (done, _) = oneshot::channel();
+        let _ = self.orders.send(Order::Tell(Box::new(message), done));
+    }
+
     pub async fn send_bytes(&self, bytes: Vec<u8>) -> Result<(), Failure> {
         self.order(|done| Order::SendBytes(bytes, done)).await
     }
