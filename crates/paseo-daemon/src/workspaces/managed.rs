@@ -122,11 +122,15 @@ impl Directory {
     }
 }
 
-/// Whether an active workspace works in a folder, apart from those that are `leaving`.
-fn is_used(known: &Workspaces, folder: &Path, leaving: &[String]) -> bool {
+/// Whether an active workspace works in a folder or has it as its worktree, apart from those that are
+/// `leaving`.
+pub(super) fn is_used(known: &Workspaces, folder: &Path, leaving: &[String]) -> bool {
+    let is_in = |path: &str| {
+        Path::new(path).starts_with(folder) || Path::new(&real_path(path)).starts_with(folder)
+    };
     known.workspaces.iter().any(|one| {
         one.archived_at.is_none()
             && !leaving.contains(&one.workspace_id)
-            && Path::new(&one.cwd).starts_with(folder)
+            && (is_in(&one.cwd) || one.worktree_root.as_deref().is_some_and(is_in))
     })
 }

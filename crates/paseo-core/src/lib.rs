@@ -4,12 +4,17 @@
 
 pub mod access;
 pub mod agents;
+pub mod asking;
 pub mod copies;
 pub mod files;
 pub mod git;
 pub mod icons;
 pub mod names;
 pub mod pictures;
+pub mod project_config;
+pub mod pull_requests;
+pub mod remotes;
+pub mod scripts;
 pub mod search;
 pub mod suggestions;
 pub mod timeline;

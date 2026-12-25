@@ -5,8 +5,12 @@
 
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::sync::Arc;
 
-use paseo_client::directory::{Agent, Intent, IntentId, Placement, Progress, Shown, Turn};
+use paseo_client::directory::{
+    Agent, ArchiveWish, Intent, IntentId, Placement, Progress, Shown, Turn, Wanted, WishId,
+    WishNews,
+};
 use paseo_client::frames::Frame;
 use paseo_protocol::{CreationSnapshotWorkspace, WorkspaceProjectDescriptorPayload};
 use serde::Deserialize;
@@ -29,6 +33,8 @@ struct Step {
     #[serde(flatten)]
     known: Known,
     progress: String,
+    /// What became of what the user wanted of agents.
+    news: String,
 }
 
 /// What an app could see after it.
@@ -37,6 +43,7 @@ struct Known {
     agents: String,
     workspaces: String,
     projects: String,
+    archiving: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -58,6 +65,12 @@ enum Act {
         number: usize,
         agreed: bool,
     },
+    Archive {
+        wishes: Vec<Wish>,
+        together: bool,
+        now: bool,
+    },
+    Hurry,
     Opened {
         socket: usize,
     },
@@ -72,12 +85,22 @@ enum Act {
     },
 }
 
+#[derive(Debug, Deserialize)]
+struct Wish {
+    agent: String,
+    archived: bool,
+    shows: bool,
+    was: bool,
+}
+
 struct Player {
     rig: Rig,
     requests: Requests,
     intents: Vec<IntentId>,
     /// What the last archive of each workspace hid.
     hidden: HashMap<String, Box<CreationSnapshotWorkspace>>,
+    /// The original does not say of wishes that went together that the history is another one.
+    wishes: Vec<(WishId, bool)>,
 }
 
 impl Player {
@@ -112,6 +135,40 @@ impl Player {
                     rig.directory.refused(id);
                 }
             }
+            Act::Archive {
+                wishes,
+                together,
+                now: at_once,
+            } => rig.does_with_directory(|directory, connection, now| {
+                let shown = directory.shown().agents.clone();
+                let mut wishes = wishes.into_iter().map(|wish| ArchiveWish {
+                    at_once,
+                    shows: wish.shows,
+                    was: shown
+                        .get(&wish.agent)
+                        .filter(|_| wish.was)
+                        .cloned()
+                        .map(Arc::new),
+                    ..ArchiveWish::new(
+                        wish.agent,
+                        if wish.archived {
+                            Wanted::Archived
+                        } else {
+                            Wanted::Active
+                        },
+                    )
+                });
+                let ids = if together {
+                    directory.archive_all(now, connection, wishes.collect())
+                } else {
+                    vec![directory.archive(now, connection, wishes.next().unwrap())]
+                };
+                let ids = ids.into_iter().map(|id| (id, together));
+                self.wishes.extend(ids);
+            }),
+            Act::Hurry => rig.does_with_directory(|directory, connection, now| {
+                directory.hurry_archiving(now, connection);
+            }),
             Act::Opened { socket } => rig.open(socket),
             Act::Closed {
                 socket,
@@ -126,16 +183,44 @@ impl Player {
     }
 }
 
+impl Player {
+    fn news(&mut self) -> String {
+        let news = self.rig.directory.take_wish_news();
+        let news = news.into_iter().filter_map(|(id, news)| {
+            let mut wishes = self.wishes.iter();
+            let number = wishes.position(|(wish, _)| *wish == id).unwrap();
+            let what = match news {
+                WishNews::Diverged if self.wishes[number].1 => return None,
+                WishNews::Diverged => "diverged",
+                WishNews::Done => "done",
+                WishNews::Refused(_) => "refused",
+                WishNews::Over => "over",
+            };
+            Some(format!("{} {what}", number + 1))
+        });
+        sorted(news.collect())
+    }
+}
+
+fn sorted(mut lines: Vec<String>) -> String {
+    lines.sort();
+    lines.join(" ")
+}
+
 fn known(shown: &Shown) -> Known {
-    let sorted = |mut lines: Vec<String>| {
-        lines.sort();
-        lines.join(" ")
-    };
     let workspaces = &shown.workspaces;
     Known {
         agents: sorted(shown.agents.iter().map(agent).collect()),
         workspaces: sorted(workspaces.iter().map(workspace).collect()),
         projects: sorted(workspaces.projects().map(project).collect()),
+        archiving: sorted(
+            (shown.archiving.iter())
+                .map(|(id, wanted)| match wanted {
+                    Wanted::Active => format!("{id}|active"),
+                    Wanted::Archived => format!("{id}|archived"),
+                })
+                .collect(),
+        ),
     }
 }
 
@@ -172,6 +257,11 @@ fn agent(agent: &Agent) -> String {
             .unwrap_or_default(),
         place,
         &turn(&agent.turn),
+        said.archived_at
+            .iter()
+            .flatten()
+            .next()
+            .unwrap_or(&String::new()),
     ]
     .join("|")
 }
@@ -226,13 +316,15 @@ fn compare(stories: &str) {
             requests: Requests::default(),
             intents: vec![],
             hidden: HashMap::new(),
+            wishes: vec![],
         };
         player.rig.pong_by_default(Pong::After(ms(0)));
         for (number, step) in story.steps.into_iter().enumerate() {
             let act = format!("{:.200}", format!("{:?}", step.act));
             player.act(step.act);
             player.rig.advance(1);
-            let sent = player.requests.take(&mut player.rig);
+            let sent = player.requests.take_by_content(&mut player.rig);
+            let news = player.news();
             let known = known(player.rig.directory.shown());
             let progress = match &player.rig.directory.shown().agents_progress {
                 // The original only says what the last refresh came to.
@@ -241,7 +333,11 @@ fn compare(stories: &str) {
                 Progress::Ready => "ready",
                 Progress::Failed(_) => "failed",
             };
-            if sent != step.sent || known != step.known || progress != step.progress {
+            if sent != step.sent
+                || known != step.known
+                || progress != step.progress
+                || news != step.news
+            {
                 failures += 1;
                 if failures <= 3 {
                     let list = |all: &[Value]| {
@@ -251,8 +347,8 @@ fn compare(stories: &str) {
                     };
                     writeln!(
                         failed,
-                        "story {}, step {number}: {act}\n  original {:?} {}{}\n  port     {known:?} {progress}{}",
-                        story.seed, step.known, step.progress, list(&step.sent), list(&sent),
+                        "story {}, step {number}: {act}\n  original {:?} {} {}{}\n  port     {known:?} {progress} {news}{}",
+                        story.seed, step.known, step.progress, step.news, list(&step.sent), list(&sent),
                     )
                     .unwrap();
                 }

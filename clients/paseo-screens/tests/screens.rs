@@ -11,7 +11,7 @@ use jiff::tz::TimeZone;
 use paseo_chat_view::names as chat;
 use paseo_client::chats::{self, OpenChat, ShownChat, Status};
 use paseo_client::directory::{
-    Agent, Agents, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
+    Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
 };
 use paseo_client::prompts::When;
 use paseo_client::questions::Failure;
@@ -38,6 +38,7 @@ const TIME: &str = "2026-01-01T00:00:00.000Z";
 #[derive(Default)]
 struct Asked {
     notes: RefCell<Vec<String>>,
+    folders: RefCell<Vec<Option<String>>>,
     is_broken: Cell<bool>,
 }
 
@@ -114,6 +115,15 @@ impl Daemon for Asked {
         self.answer(true)
     }
 
+    fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>> {
+        self.note(format!("choose {choice:?} for {agent}"));
+        self.answer(None)
+    }
+
+    fn follow_providers(&self, folder: Option<&str>) {
+        self.folders.borrow_mut().push(folder.map(Into::into));
+    }
+
     fn retry_queue(&self, agent: &str) {
         self.note(format!("retry the queue of {agent}"));
     }
@@ -148,35 +158,17 @@ impl App {
     }
 
     fn tell(&mut self, agents: Vec<Agent>) {
-        let project = |id: &str| {
-            from(json!({
-                "projectId": id, "projectDisplayName": id, "projectRootPath": "/",
-                "projectKind": "git", "projectCustomName": null,
-            }))
-        };
-        let workspace = |id: &str| {
-            from(json!({
-                "id": id, "projectId": "repo", "projectDisplayName": "repo",
-                "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": "/",
-                "projectKind": "git", "workspaceKind": "local_checkout", "name": id,
-                "status": "done", "statusEnteredAt": null, "activityAt": null, "diffStat": null,
-                "archivingAt": null, "scripts": [], "createdAt": TIME,
-            }))
-        };
-        let told = Told {
+        self.follow(Told {
             host: Some("host".into()),
             is_connected: true,
             has_times: true,
             has_queue: true,
-            directory: Shown {
-                agents: agents.into_iter().collect::<Agents>(),
-                workspaces: Workspaces::new([project("repo")], ["one", "two"].map(workspace)),
-                agents_progress: Progress::Ready,
-                workspaces_progress: Progress::Ready,
-                ..Shown::default()
-            },
+            directory: directory(agents),
             ..Told::default()
-        };
+        });
+    }
+
+    fn follow(&mut self, told: Told) {
         let screens = self.screens.clone();
         self.driver.update(|window, cx| {
             screens.update(cx, |screens, cx| screens.follow(told, window, cx));
@@ -244,6 +236,32 @@ impl App {
 
 fn from<T: serde::de::DeserializeOwned>(said: Value) -> T {
     serde_json::from_value(said).expect("what a daemon says")
+}
+
+fn directory(agents: Vec<Agent>) -> Shown {
+    let project = |id: &str| {
+        from(json!({
+            "projectId": id, "projectDisplayName": id, "projectRootPath": "/",
+            "projectKind": "git", "projectCustomName": null,
+        }))
+    };
+    let workspace = |id: &str| {
+        from(json!({
+            "id": id, "projectId": "repo", "projectDisplayName": "repo",
+            "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": "/",
+            "projectKind": "git", "workspaceKind": "local_checkout", "name": id,
+            "status": "done", "statusEnteredAt": null, "activityAt": null, "diffStat": null,
+            "archivingAt": null, "scripts": [], "createdAt": TIME,
+        }))
+    };
+    Shown {
+        archiving: Arc::default(),
+        agents: agents.into_iter().collect::<Agents>(),
+        workspaces: Workspaces::new([project("repo")], ["one", "two"].map(workspace)),
+        agents_progress: Progress::Ready,
+        workspaces_progress: Progress::Ready,
+        ..Shown::default()
+    }
 }
 
 fn agent(id: &str, workspace: &str, more: &Value) -> Agent {
@@ -355,13 +373,32 @@ fn on_a_phone_the_sidebar_makes_room_for_the_workspace() {
 }
 
 #[test]
+fn everything_stays_while_the_daemon_is_away() {
+    let mut app = App::open(WIDE);
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.asked.take();
+    app.follow(Told {
+        directory: Shown {
+            agents_progress: Progress::default(),
+            workspaces_progress: Progress::default(),
+            ..directory(agents())
+        },
+        ..Told::default()
+    });
+    assert!(app.is_there(&row("one")));
+    assert!(app.is_there(&row("two")));
+    assert!(app.is_there(&list::HEADER_TITLE));
+    assert_eq!(app.asked.take(), Vec::<String>::new());
+}
+
+#[test]
 fn a_workspace_that_is_gone_closes() {
     let mut app = App::open(WIDE);
     app.tell(agents());
     app.driver.click(&row("one"));
     app.asked.take();
-    let screens = app.screens.clone();
-    let told = Told {
+    app.follow(Told {
         host: Some("host".into()),
         directory: Shown {
             workspaces_progress: Progress::Ready,
@@ -369,9 +406,6 @@ fn a_workspace_that_is_gone_closes() {
             ..Shown::default()
         },
         ..Told::default()
-    };
-    app.driver.update(|window, cx| {
-        screens.update(cx, |screens, cx| screens.follow(told, window, cx));
     });
     assert_eq!(app.asked.take(), ["view nothing", "keep "]);
     assert!(!app.is_there(&list::HEADER_TITLE));
@@ -499,4 +533,36 @@ fn what_an_agent_asks_is_answered_in_its_chat() {
     assert_eq!(app.asked.take(), ["deny a r"]);
     app.driver.wait(Duration::from_millis(16));
     assert!(app.is_there(&chat::questions_error("r")));
+}
+
+#[test]
+fn another_mode_is_chosen_for_the_agent_whose_chat_is_to_see() {
+    let modes = json!({
+        "currentModeId": "plan",
+        "availableModes": [{ "id": "plan", "label": "Plan" }, { "id": "build", "label": "Build" }],
+    });
+    let mut app = App::open(WIDE);
+    app.tell(vec![agent("a", "one", &modes)]);
+    app.driver.click(&row("one"));
+    app.load("a", Status::Ready, true);
+    assert_eq!(
+        app.asked.folders.take().len(),
+        1,
+        "it asks for the providers"
+    );
+    let model = |app: &mut App| app.driver.heard(&composer::MODEL).unwrap().label.unwrap();
+    assert_eq!(model(&mut app), "Select model (Loading...)");
+    let screens = app.screens.clone();
+    app.driver.update(|window, cx| {
+        let nothing = Vec::new().into();
+        screens.update(cx, |own, cx| own.follow_providers("/", nothing, window, cx));
+    });
+    assert_eq!(model(&mut app), "Select model (Select model)");
+
+    app.asked.take();
+    app.driver.click(&composer::TEXT);
+    app.driver.press("shift-tab");
+    assert_eq!(app.asked.take(), [r#"choose Mode("build") for a"#]);
+    app.driver.click(&composer::MODE);
+    assert!(app.is_there(&paseo_ui::picker::PICKER));
 }

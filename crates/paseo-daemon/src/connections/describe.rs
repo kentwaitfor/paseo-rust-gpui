@@ -2,26 +2,51 @@
 
 use paseo_core::agents::{Agent, Standing, Visibility};
 use paseo_core::git::Upstream;
+use paseo_core::scripts::Shown as Script;
 use paseo_core::workspaces::{Project, ProjectKind, Workspace, WorkspaceKind};
 use paseo_protocol::{
     CreationSnapshotWorkspace, CreationSnapshotWorkspaceDiffStat,
     CreationSnapshotWorkspaceGitRuntime, CreationSnapshotWorkspaceGitRuntimeAheadBehind,
-    CreationSnapshotWorkspaceGithubRuntime, CreationSnapshotWorkspaceProjectKind,
-    CreationSnapshotWorkspaceStatus, CreationSnapshotWorkspaceWorkspaceKind,
-    ProjectCheckoutLitePayload, ProjectCheckoutLitePayloadOption,
-    ProjectCheckoutLitePayloadOption2, ProjectPlacementPayload,
+    CreationSnapshotWorkspaceProjectKind, CreationSnapshotWorkspaceStatus,
+    CreationSnapshotWorkspaceWorkspaceKind, ForgeWeb, Number, ProjectCheckoutLitePayload,
+    ProjectCheckoutLitePayloadOption, ProjectCheckoutLitePayloadOption2,
+    ProjectCheckoutLitePayloadOption3, ProjectPlacementPayload,
 };
 
 use crate::adapters::git;
+use crate::code_hosts::{CodeHosts, Web};
 use crate::terminals::Shown;
 use crate::workspaces::{Entry, folder_name};
 
+mod hosted;
+mod scripts;
 mod standings;
 
+pub use scripts::scripts;
 pub use standings::Standings;
 
 /// A workspace on its own, as in the answer to opening one.
-pub fn workspace(entry: Entry) -> CreationSnapshotWorkspace {
+pub fn workspace(entry: Entry, own: Vec<Script>, hosts: &CodeHosts) -> CreationSnapshotWorkspace {
+    let hosted = entry.git.as_ref();
+    let hosted = hosted.map(|git| hosts.shown(&entry.workspace.cwd, git));
+    let mut described = alone(entry, own);
+    if let Some((said, web)) = hosted {
+        described.forge.clone_from(&said.host);
+        described.github_runtime = Some(Some(hosted::runtime(said)));
+        described.forge_web = web.map(forge_web);
+    }
+    described
+}
+
+pub fn forge_web(web: Web) -> ForgeWeb {
+    ForgeWeb {
+        host: web.host,
+        reference_repository: web.origin.as_ref().map(ToString::to_string),
+    }
+}
+
+/// Without what a code host says.
+fn alone(entry: Entry, own: Vec<Script>) -> CreationSnapshotWorkspace {
     let Entry {
         workspace,
         project,
@@ -42,6 +67,9 @@ pub fn workspace(entry: Entry) -> CreationSnapshotWorkspace {
         .or(workspace.branch.clone());
     let placement = project.as_ref().map(|project| place(&workspace, project));
     let project = project.as_ref();
+    let root = workspace.worktree_root.as_deref();
+    let root = root.filter(|_| workspace.is_paseo_owned_worktree);
+    let worktree_slug = root.and_then(folder_name);
     CreationSnapshotWorkspace {
         parent_workspace_id: workspace.parent_workspace_id,
         id: workspace.workspace_id,
@@ -54,7 +82,7 @@ pub fn workspace(entry: Entry) -> CreationSnapshotWorkspace {
         project_root_path: project.map(|project| project.root_path.clone()),
         workspace_directory: Some(workspace.cwd),
         setup_status: Some(None),
-        worktree_slug: None,
+        worktree_slug,
         project_kind: project.map(|project| match project.kind {
             ProjectKind::Git => CreationSnapshotWorkspaceProjectKind::Git,
             ProjectKind::NonGit => CreationSnapshotWorkspaceProjectKind::NonGit,
@@ -83,8 +111,8 @@ pub fn workspace(entry: Entry) -> CreationSnapshotWorkspace {
         updated_at: Some(workspace.updated_at),
         last_user_message_at: None,
         diff_stat: Some(None),
-        scripts: Some(vec![]),
-        github_runtime: git.as_ref().map(|_| Some(no_github())),
+        scripts: Some(scripts(own)),
+        github_runtime: None,
         git_runtime: git.map(|git| Some(git_runtime(git))),
         forge: None,
         forge_web: None,
@@ -93,13 +121,11 @@ pub fn workspace(entry: Entry) -> CreationSnapshotWorkspace {
     }
 }
 
-/// A workspace in a worktree that was just made for it.
+/// A workspace in a worktree that was just made for it. Paseo shows no scripts here yet.
 pub fn new_worktree(entry: Entry) -> CreationSnapshotWorkspace {
-    let root = entry.workspace.worktree_root.clone().unwrap_or_default();
     let branch = entry.workspace.branch.clone();
-    let mut described = workspace(entry);
+    let mut described = alone(entry, vec![]);
     let nothing = || f64::from(0).into();
-    described.worktree_slug = folder_name(&root);
     // Paseo leaves these out here, and only here.
     described.branch = None;
     described.base_branch = None;
@@ -144,11 +170,13 @@ fn place(workspace: &Workspace, project: &Project) -> ProjectPlacementPayload {
 /// client saw.
 pub fn listed(
     entry: Entry,
+    scripts: Vec<Script>,
     agents: &[Agent],
     terminals: &[Shown],
     standings: &Standings,
+    hosts: &CodeHosts,
 ) -> CreationSnapshotWorkspace {
-    let mut described = workspace(entry);
+    let mut described = workspace(entry, scripts, hosts);
     let own = agents
         .iter()
         .filter(|agent| agent.workspace_id.as_ref() == Some(&described.id))
@@ -217,13 +245,23 @@ fn checkout(workspace: &Workspace) -> ProjectCheckoutLitePayload {
             main_repo_root: (),
         }));
     }
+    let root = workspace.worktree_root.clone();
+    let root = root.unwrap_or_else(|| cwd.clone());
+    if let Some(main) = &workspace.main_repo_root
+        && workspace.is_paseo_owned_worktree
+    {
+        return ProjectCheckoutLitePayload::Option__(Box::new(ProjectCheckoutLitePayloadOption3 {
+            cwd,
+            is_git: Default::default(),
+            current_branch: workspace.branch.clone(),
+            remote_url: None,
+            worktree_root: Some(root),
+            is_paseo_owned_worktree: Default::default(),
+            main_repo_root: main.clone(),
+        }));
+    }
     ProjectCheckoutLitePayload::Option_(Box::new(ProjectCheckoutLitePayloadOption2 {
-        worktree_root: Some(
-            workspace
-                .worktree_root
-                .clone()
-                .unwrap_or_else(|| cwd.clone()),
-        ),
+        worktree_root: Some(root),
         cwd,
         is_git: Default::default(),
         current_branch: workspace.branch.clone(),
@@ -251,19 +289,17 @@ fn git_runtime(git: git::Report) -> CreationSnapshotWorkspaceGitRuntime {
         ),
         current_branch: Some(git.branch),
         remote_url: Some(git.remote),
-        is_paseo_owned_worktree: Some(false),
+        is_paseo_owned_worktree: Some(git.is_ours),
         is_dirty: Some(Some(git.dirty)),
         ahead_of_origin: Some(ahead_of_origin),
         behind_of_origin: Some(behind_of_origin),
     }
 }
 
-/// GitHub is not connected yet, which is what the original says without a GitHub remote.
-fn no_github() -> CreationSnapshotWorkspaceGithubRuntime {
-    CreationSnapshotWorkspaceGithubRuntime {
-        features_enabled: Some(false),
-        pull_request: Some(None),
-        error: Some(None),
-        refreshed_at: None,
-    }
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "JavaScript has no other numbers either"
+)]
+pub fn number(number: u64) -> Number {
+    (number as f64).into()
 }
