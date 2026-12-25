@@ -24,6 +24,13 @@ pub struct Subagents {
     histories: HashMap<String, Conversation>,
 }
 
+impl Subagents {
+    /// Whether one of them still works.
+    pub fn work(&self) -> bool {
+        !self.working.is_empty()
+    }
+}
+
 /// A part of what a helper said, and the helper at that moment.
 pub struct SubagentReading {
     pub about: Subagent,

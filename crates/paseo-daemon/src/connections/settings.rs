@@ -35,7 +35,6 @@ pub fn shown(settings: &Settings) -> serde_json::Result<MutableDaemonConfig> {
         "browserTools": { "enabled": false },
         "usage": { "enabled": false },
         "autoArchiveAfterMerge": false,
-        "idleRuntimeCleanup": false,
         "pluginsEnabled": false,
         "plugins": {},
         "skills": {},

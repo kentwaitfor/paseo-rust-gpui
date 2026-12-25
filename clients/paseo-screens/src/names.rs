@@ -13,6 +13,10 @@ pub const SUBAGENT: Name = Name::new("provider-subagent-panel");
 pub const SUBAGENT_UNSUPPORTED: Name = Name::new("provider-subagent-panel-unsupported");
 pub const CHAT_FAILED: Name = Name::new("agent-load-error");
 pub const CHAT_RETRY: Name = Name::new("agent-load-error-retry");
+pub const RECONNECTING: Name = Name::new("agent-reconnecting-toast");
+pub const UPDATING: Name = Name::new("agent-updating-toast");
+pub const NOT_UPDATED: Name = Name::new("agent-timeline-sync-error");
+pub const UPDATE_AGAIN: Name = Name::new("agent-timeline-sync-retry");
 /// Not in Paseo, where it has none.
 pub const TERMINAL_DISCONNECTED: Name = Name::new("terminal-disconnected");
 pub const TERMINAL_LOADING: Name = Name::new("terminal-attach-loading");

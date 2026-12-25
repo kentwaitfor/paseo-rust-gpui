@@ -5,6 +5,7 @@
 
 pub mod alert;
 pub mod button;
+pub mod capped;
 pub mod card;
 pub mod color;
 pub mod content;
