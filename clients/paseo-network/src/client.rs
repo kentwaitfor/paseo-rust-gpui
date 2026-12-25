@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use paseo_client::address::Address;
+use paseo_client::background_work::{self, BackgroundWork};
 use paseo_client::chat::Place;
 use paseo_client::chats::{self, Around, Chats};
 use paseo_client::checkouts::{self, Checkouts};
@@ -58,6 +59,7 @@ pub struct Client {
     pub(crate) checkouts: watch::Receiver<checkouts::Shown>,
     pub(crate) terminals: watch::Receiver<terminals::Shown>,
     pub(crate) subagents: watch::Receiver<subagents::Shown>,
+    pub(crate) background_work: watch::Receiver<background_work::Shown>,
     config: watch::Receiver<daemon_config::Shown>,
 }
 
@@ -90,6 +92,7 @@ type ChatWork = Box<dyn FnOnce(&mut Chats, &mut Around<'_>) + Send>;
 type FileWork = Box<dyn FnOnce(&mut OpenFiles, &mut Connection, Moment) + Send>;
 type CheckoutWork = Box<dyn FnOnce(&mut Checkouts, &mut Connection, Moment) + Send>;
 type TerminalWork = Box<dyn FnOnce(&mut Terminals, &mut Connection, Moment) + Send>;
+type InBackground = Box<dyn FnOnce(&mut BackgroundWork, &mut Connection, Moment) + Send>;
 type SubagentWork = Box<dyn FnOnce(&mut Subagents, &mut Connection, Moment) + Send>;
 type Answered = oneshot::Sender<Result<Arc<SessionOutboundMessage>, Failure>>;
 
@@ -121,6 +124,7 @@ pub(crate) enum Order {
     WithFiles(FileWork),
     WithTerminals(TerminalWork),
     WithSubagents(SubagentWork),
+    WithBackgroundWork(InBackground),
     FollowConfig,
     ChangeConfig(daemon_config::Change, daemon_config::Written),
 }
@@ -497,6 +501,13 @@ impl Client {
         let _ = self.orders.send(Order::WithTerminals(Box::new(act)));
     }
 
+    pub(crate) fn with_background_work(
+        &self,
+        act: impl FnOnce(&mut BackgroundWork, &mut Connection, Moment) + Send + 'static,
+    ) {
+        let _ = self.orders.send(Order::WithBackgroundWork(Box::new(act)));
+    }
+
     pub(crate) fn with_subagents(
         &self,
         act: impl FnOnce(&mut Subagents, &mut Connection, Moment) + Send + 'static,
@@ -848,6 +859,7 @@ struct Driver<N: Network> {
     files: OpenFiles,
     terminals: Terminals,
     subagents: Subagents,
+    background_work: BackgroundWork,
     config: DaemonConfig,
     /// How many want the directory.
     wanting: usize,
@@ -858,6 +870,7 @@ struct Driver<N: Network> {
     shown_checkouts: watch::Sender<checkouts::Shown>,
     shown_terminals: watch::Sender<terminals::Shown>,
     shown_subagents: watch::Sender<subagents::Shown>,
+    shown_background_work: watch::Sender<background_work::Shown>,
     shown_config: watch::Sender<daemon_config::Shown>,
     network: N,
     started: Instant,
@@ -897,6 +910,8 @@ impl<N: Network> Driver<N> {
         let (shown_checkouts, checkouts) = watch::channel(checkouts::Shown::default());
         let (shown_terminals, terminals) = watch::channel(terminals::Shown::default());
         let (shown_subagents, subagents) = watch::channel(subagents::Shown::default());
+        let (shown_background_work, background_work) =
+            watch::channel(background_work::Shown::default());
         let (shown_config, config) = watch::channel(daemon_config::Shown::default());
         let (answers, answered) = unbounded_channel();
         let mut driver = Self {
@@ -915,6 +930,8 @@ impl<N: Network> Driver<N> {
             shown_terminals,
             subagents: Subagents::default(),
             shown_subagents,
+            background_work: BackgroundWork::default(),
+            shown_background_work,
             config: DaemonConfig::default(),
             shown_config,
             network,
@@ -950,6 +967,7 @@ impl<N: Network> Driver<N> {
             checkouts,
             terminals,
             subagents,
+            background_work,
             config,
         };
         (client, driver)
@@ -1110,6 +1128,9 @@ impl<N: Network> Driver<N> {
             }
             Order::WithTerminals(act) => act(&mut self.terminals, &mut self.connection, now),
             Order::WithSubagents(act) => act(&mut self.subagents, &mut self.connection, now),
+            Order::WithBackgroundWork(act) => {
+                act(&mut self.background_work, &mut self.connection, now);
+            }
             Order::WithChats(act) => {
                 let mut around = Around {
                     now,
@@ -1142,6 +1163,7 @@ impl<N: Network> Driver<N> {
                 .and_then(|effect| self.files.hear(now, connection, effect))
                 .and_then(|effect| self.terminals.hear(now, connection, effect))
                 .and_then(|effect| self.subagents.hear(now, connection, effect))
+                .and_then(|effect| self.background_work.hear(now, connection, effect))
                 .and_then(|effect| self.config.hear(now, connection, effect))
                 .and_then(|effect| self.directory.hear(now, connection, effect));
             let mut around = Around {
@@ -1257,6 +1279,10 @@ impl<N: Network> Driver<N> {
         if self.subagents.take_changed() {
             self.shown_subagents
                 .send_replace(self.subagents.shown().clone());
+        }
+        if self.background_work.take_changed() {
+            self.shown_background_work
+                .send_replace(self.background_work.shown().clone());
         }
         if self.config.take_changed() {
             self.shown_config.send_replace(self.config.shown().clone());
