@@ -1,6 +1,6 @@
 //! Answers to requests. Each area has a file of its own, and takes the requests that it knows.
 
-pub use git::status_of;
+pub use git::{describe_pull_request, status_of};
 
 use std::sync::Arc;
 
