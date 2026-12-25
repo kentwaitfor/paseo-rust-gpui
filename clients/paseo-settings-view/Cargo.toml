@@ -1,0 +1,20 @@
+[package]
+name = "paseo-settings-view"
+description = "Draws the settings of the clients"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+paseo-highlight = { path = "../../crates/paseo-highlight" }
+paseo-hosts = { path = "../paseo-hosts" }
+paseo-settings = { path = "../paseo-settings" }
+paseo-shortcuts = { path = "../paseo-shortcuts" }
+paseo-ui = { path = "../paseo-ui" }
+serde_json = "1"
+
+[dev-dependencies]
+paseo-ui = { path = "../paseo-ui", features = ["driver"] }
+serde = { version = "1", features = ["derive"] }

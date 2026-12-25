@@ -14,7 +14,7 @@ use super::describe::Standings;
 use super::lanes::Ended;
 use super::new_worktrees::{self, Goal, Place, Wish};
 use super::tool_requests::{Tools, given};
-use super::workspace_requests::{Put, UNDONE, Warn, put_away};
+use super::workspace_requests::{By, Put, UNDONE, Warn, put_away};
 use super::{requests, setup_requests};
 use crate::agent_tools::{Failure, Outcome};
 use crate::agents::now;
@@ -381,8 +381,7 @@ impl Tools {
         }
         let force = asked.force == Some(true);
         let warn = Warn::Except(self.caller.clone());
-        // No client asks for it.
-        let (agents, cleared) = match put_away(&self.daemon, &id, force, warn, "").await {
+        let (agents, cleared) = match put_away(&self.daemon, &id, force, warn, By::Agent).await {
             Ended::Away(Put::Away {
                 agents, cleared, ..
             }) => (agents, cleared),

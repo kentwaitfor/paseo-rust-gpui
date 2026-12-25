@@ -18,6 +18,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::adapters::lock_file::{Endpoints, LockFile};
 use crate::adapters::log_file::LogFile;
+use crate::adapters::program::How;
 use crate::adapters::{files, machine};
 use crate::config::LogPlace;
 use crate::lifecycle::{Notice, TerminalFate};
@@ -121,7 +122,7 @@ struct Signals {
 }
 
 impl Signals {
-    /// Its name.
+    /// The name of the next one.
     async fn any(&mut self) -> &'static str {
         tokio::select! {
             _ = self.terminate.recv() => "SIGTERM",
@@ -171,6 +172,8 @@ impl Worker {
         let mut pending = String::new();
         let mut failed = false;
         let mut deadline = None;
+        let worker = self.child.id();
+        let supervisor = std::process::id();
         let mut refresh = tokio::time::interval(REFRESH);
         let status = loop {
             let (ask, reason) = tokio::select! {
@@ -214,7 +217,7 @@ impl Worker {
                 () = until(deadline) => {
                     log.note(
                         "Worker did not exit after graceful shutdown request; forcing process tree kill",
-                        json!({ "reason": pending, "supervisorPid": std::process::id(), "workerPid": self.child.id() }),
+                        json!({ "reason": pending, "supervisorPid": supervisor, "workerPid": worker }),
                     );
                     deadline = None;
                     self.kill();
@@ -234,11 +237,11 @@ impl Worker {
                     log.say(&format!("{reason}. Stopping worker..."));
                 }
             }
+            let mut fields = why(&reason, ask.terminals());
+            fields["supervisorPid"] = supervisor.into();
+            fields["workerPid"] = worker.into();
+            log.note("Supervisor requesting graceful worker shutdown", fields);
             if asked.is_none() {
-                let mut fields = why(&reason, ask.terminals());
-                fields["supervisorPid"] = std::process::id().into();
-                fields["workerPid"] = self.child.id().into();
-                log.note("Supervisor requesting graceful worker shutdown", fields);
                 self.ask_to_stop(ask.terminals()).await;
                 deadline = Some(Instant::now() + GRACE);
             }
@@ -263,17 +266,18 @@ impl Worker {
             (Some(Asked::Stop(_)), _) => {
                 format!("Worker exited ({exit}). Supervisor shutting down.")
             }
-            (Some(Asked::Restart(_)), Next::Again) => {
-                format!("Worker exited ({exit}). Restarting worker...")
+            (Some(Asked::Restart(TerminalFate::Stay)) | None, Next::Again) if crashed(status) => {
+                format!("Worker crashed ({exit}). Restarting worker...")
             }
-            (None, Next::Again) => format!("Worker crashed ({exit}). Restarting worker..."),
+            (_, Next::Again) => format!("Worker exited ({exit}). Restarting worker..."),
             (_, Next::Exit(_)) => format!("Worker exited ({exit}). Supervisor exiting."),
         });
         let terminals = match (asked, next) {
+            _ if failed => TerminalFate::End,
+            (Some(Asked::Restart(_)), Next::Exit(_)) => TerminalFate::End,
             // After a crash the next worker takes them over.
             (None, Next::Again) => TerminalFate::Stay,
             (None, Next::Exit(_)) => TerminalFate::End,
-            _ if failed => TerminalFate::End,
             (Some(asked), _) => asked.terminals(),
         };
         (next, terminals)
@@ -302,28 +306,11 @@ fn why(reason: &str, terminals: TerminalFate) -> Value {
     json!({ "reason": reason, "keepTerminals": terminals.stay() })
 }
 
-/// What ends a program.
-const SIGNALS: [(Signal, &str); 9] = [
-    (Signal::HUP, "SIGHUP"),
-    (Signal::INT, "SIGINT"),
-    (Signal::QUIT, "SIGQUIT"),
-    (Signal::ILL, "SIGILL"),
-    (Signal::ABORT, "SIGABRT"),
-    (Signal::BUS, "SIGBUS"),
-    (Signal::KILL, "SIGKILL"),
-    (Signal::SEGV, "SIGSEGV"),
-    (Signal::TERM, "SIGTERM"),
-];
-
-/// The end of the worker for programs, and in a few words.
+/// How the worker ended, for programs and in Paseo's words.
 fn ended(status: Option<ExitStatus>) -> (Value, String) {
-    use std::os::unix::process::ExitStatusExt;
-
+    let how = status.map(How::from);
     let code = status.and_then(|status| status.code());
-    let signal = status.and_then(|status| status.signal()).map(|signal| {
-        let name = SIGNALS.iter().find(|(known, _)| known.as_raw() == signal);
-        name.map_or_else(|| format!("signal {signal}"), |(_, name)| (*name).into())
-    });
+    let signal = how.and_then(|how| how.signal_name());
     let exit = match (&signal, code) {
         (Some(signal), _) => signal.clone(),
         (None, Some(code)) => format!("code {code}"),
@@ -331,6 +318,15 @@ fn ended(status: Option<ExitStatus>) -> (Value, String) {
     };
     let fields = json!({ "code": code, "signal": signal, "exit": exit });
     (fields, exit)
+}
+
+/// Somebody who ends the worker with SIGTERM does it on purpose.
+fn crashed(status: Option<ExitStatus>) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+
+    let signal = status.and_then(|status| status.signal());
+    let code = status.and_then(|status| status.code());
+    code.is_some_and(|code| code != 0) || signal.is_some_and(|it| it != Signal::TERM.as_raw())
 }
 
 fn after(asked: Option<Asked>, ready: bool, failed: bool, status: Option<ExitStatus>) -> Next {
@@ -341,9 +337,9 @@ fn after(asked: Option<Asked>, ready: bool, failed: bool, status: Option<ExitSta
     match asked {
         _ if failed => Next::Exit(1),
         Some(Asked::Stop(_)) => Next::Exit(0),
-        Some(Asked::Restart(_)) => Next::Again,
         // Trying again would fail in the same way.
-        None if !ready => Next::Exit(1),
+        _ if !ready => Next::Exit(1),
+        Some(Asked::Restart(_)) => Next::Again,
         None if code == Some(0) => Next::Exit(0),
         // Somebody ended the worker on purpose.
         None if ended_by == Some(Signal::TERM.as_raw()) => Next::Exit(1),
@@ -434,6 +430,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_end_is_told_in_words_of_paseo() {
+        let told = |status: Option<i32>| ended(status.map(ExitStatus::from_raw));
+        let code = json!({ "code": 3, "signal": null, "exit": "code 3" });
+        assert_eq!(told(Some(3 << 8)), (code, "code 3".into()));
+        let signal = json!({ "code": null, "signal": "SIGKILL", "exit": "SIGKILL" });
+        assert_eq!(told(Some(9)), (signal, "SIGKILL".into()));
+        assert_eq!(told(None).1, "unknown");
+    }
+
+    #[test]
     fn only_a_crash_or_a_request_brings_a_new_worker() {
         let code = |code: i32| Some(ExitStatus::from_raw(code << 8));
         let killed = |signal: i32| Some(ExitStatus::from_raw(signal));
@@ -446,6 +452,7 @@ mod tests {
             (None, true, false, code(0), Next::Exit(0)),
             (None, false, false, code(1), Next::Exit(1)),
             (Some(restart), true, false, killed(9), Next::Again),
+            (Some(restart), false, false, code(0), Next::Exit(1)),
             (Some(stop), true, false, killed(9), Next::Exit(0)),
             (Some(stop), true, true, code(0), Next::Exit(1)),
         ];

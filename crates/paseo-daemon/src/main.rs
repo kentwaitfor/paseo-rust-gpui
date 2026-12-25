@@ -156,7 +156,12 @@ async fn supervise(
     supervisor::run(&places.home, log, desktop, options).await
 }
 
-#[tokio::main]
-async fn work(config: Config) -> anyhow::Result<()> {
-    worker::run(config).await
+/// The stack of each thread. The usual 2 MiB are not enough for a build without optimization, which keeps far more there:
+/// a turn of an agent could end the whole daemon. Only what a thread uses takes up memory.
+const STACK: usize = 8 * 1024 * 1024;
+
+fn work(config: Config) -> anyhow::Result<()> {
+    let mut threads = tokio::runtime::Builder::new_multi_thread();
+    let threads = threads.enable_all().thread_stack_size(STACK).build()?;
+    threads.block_on(worker::run(config))
 }

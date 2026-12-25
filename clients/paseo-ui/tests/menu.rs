@@ -10,7 +10,7 @@ use gpui::{
     Size, Window, div, point, px, size,
 };
 use paseo_ui::driver::Driver;
-use paseo_ui::menu::{BACK, Entry, Item, Menu, MenuEvent, Opens};
+use paseo_ui::menu::{BACK, Draw, Entry, Item, Menu, MenuEvent, Opens, Row};
 use paseo_ui::names::{Name, Named};
 use paseo_ui::theme::Preference;
 
@@ -316,6 +316,43 @@ fn what_changes_while_it_is_open_is_seen() {
     });
     assert!(own.is_open() && own.sees(&COPY));
     assert!(!own.sees(&SORT_MENU), "what opened it is gone");
+}
+
+#[test]
+fn a_row_can_have_buttons_of_its_own() {
+    const INSIDE: Name = Name::new("inside");
+    let mut own = Person::at_menu();
+    let menu = own.menu.clone();
+    let pressed = Rc::new(RefCell::new(0));
+    let count = pressed.clone();
+    let draw: Draw = Rc::new(move |_, _, _| {
+        let count = count.clone();
+        let button = div().named(INSIDE).size(px(20.)).on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            *count.borrow_mut() += 1;
+        });
+        vec![button.into_any_element()]
+    });
+    own.driver.update(|_, cx| {
+        menu.update(cx, |menu, cx| {
+            let first = Row::new(COPY, "Copy", Action::Copy, draw.clone()).stays_open(true);
+            let second = Row::new(WRAP, "Wrap", Action::Wrap, draw);
+            menu.show(vec![Entry::Row(first), Entry::Row(second)], cx);
+        });
+    });
+    own.driver.click(&COPY);
+    assert!(own.is_open());
+    own.driver.click(&WRAP);
+    assert!(!own.is_open());
+    assert_eq!(own.chosen(), [Action::Copy, Action::Wrap]);
+
+    own.driver.click(&BUTTON);
+    own.driver.click(&INSIDE);
+    assert!(own.is_open());
+    assert_eq!(*pressed.borrow(), 1);
+    assert_eq!(own.chosen().len(), 2);
+    own.driver.press("down enter");
+    assert_eq!(own.chosen().len(), 3, "the keyboard reaches it");
 }
 
 #[test]

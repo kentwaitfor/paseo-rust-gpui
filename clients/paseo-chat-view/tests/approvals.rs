@@ -15,7 +15,7 @@ use paseo_protocol::AgentPermissionResponse;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
 use paseo_ui::theme::Preference;
-use sample::{at, feed};
+use sample::{album, at, feed};
 use serde_json::{Value, json, to_value};
 
 /// The column is as wide as it gets.
@@ -48,7 +48,7 @@ impl Chat {
         let answers = Answers::default();
         let mut entity = None;
         let driver = Driver::open(size, Preference::Auto, |_, cx| {
-            let view = ChatView::new(asks(approvals), |_| at(100_000), cx);
+            let view = ChatView::new(asks(approvals), album(cx), |_| at(100_000), cx);
             let heard = answers.clone();
             cx.subscribe_self(move |_, event, _| {
                 if let ChatEvent::Answer { request, response } = event {

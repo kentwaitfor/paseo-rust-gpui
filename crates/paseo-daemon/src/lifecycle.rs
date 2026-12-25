@@ -47,15 +47,15 @@ pub enum Notice {
         server_id: String,
         owner: String,
     },
-    /// A client asked for a new worker.
+    /// A client asked for a new worker. The reason is for the log.
     Restart {
-        reason: String,
         terminals: TerminalFate,
+        reason: String,
     },
     /// A client asked for the end of the whole daemon.
     Stop {
-        reason: String,
         terminals: TerminalFate,
+        reason: String,
     },
 }
 

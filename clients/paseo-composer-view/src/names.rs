@@ -3,6 +3,13 @@
 use paseo_ui::names::Name;
 
 pub const BOX: Name = Name::new("message-input-root");
+/// The attachments, above the text.
+pub const TRAY: Name = Name::new("composer-attachment-tray");
+pub const ATTACH: Name = Name::new("message-input-attach-button");
+pub const ATTACH_MENU: Name = Name::new("message-input-attachment-menu");
+pub const ADD_PICTURE: Name = Name::new("message-input-attachment-menu-item-image");
+pub const PASTE_PICTURE: Name = Name::new("message-input-attachment-menu-item-paste-image");
+pub const ADD_FILE: Name = Name::new("message-input-attachment-menu-item-file");
 pub const METER: Name = Name::new("context-window-meter");
 pub const METER_DETAILS: Name = Name::new("context-window-details");
 pub const ERROR: Name = Name::new("composer-error");
@@ -18,8 +25,23 @@ pub const MODEL_SEARCH: Name = Name::new("model-search-input");
 pub const MODEL_RAIL: Name = Name::new("model-picker-rail");
 pub const MODEL_ROWS: Name = Name::new("model-picker-model-list");
 pub const NO_MODELS_FOUND: Name = Name::new("model-search-empty");
+pub const SHEET: Name = Name::new("agent-controls-model-sheet");
+pub const GATHERED: Name = Name::new("agent-features-sheet");
+pub const SHEET_HOME: Name = Name::new("agent-controls-settings-list");
+pub const SHEET_MODEL: Name = Name::new("agent-controls-model");
+pub const SHEET_THINKING: Name = Name::new("agent-controls-thinking");
+pub const MODE_CARD: Name = MODE;
+pub const PICKS: Name = Name::new("agent-controls-select-page");
+pub const PICKS_SEARCH: Name = Name::new("agent-controls-select-search");
+pub const STACK: Name = Name::new("mobile-model-page");
+pub const STACK_ROWS: Name = Name::new("compact-model-list");
+pub const STACK_SEARCH: Name = Name::new("model-search-all-input");
+pub const FOUND: Name = Name::new("mobile-model-search-results");
+pub const NO_PROVIDERS: Name = Name::new("model-browser-no-providers");
 
 // Not in Paseo, where they have no names.
+/// The list of issues and pull requests.
+pub const REFERENCES: Name = Name::new("composer-reference-list");
 pub const MODEL_BOX: Name = Name::new("model-picker-box");
 pub const MODELS_LOADING: Name = Name::new("model-picker-spinner");
 pub const MODELS_RETRY: Name = Name::new("model-picker-retry");
@@ -41,6 +63,15 @@ pub fn option(key: &str) -> Name {
 /// A provider in the rail of the list of models.
 pub fn provider(id: &str) -> Name {
     Name::of("model-provider", id)
+}
+
+/// The one whose models are to see in the sheet.
+pub fn open_provider(id: &str) -> Name {
+    Name::of("model-provider-section", id)
+}
+
+pub fn mode(id: &str) -> Name {
+    Name::of("mode-option", id)
 }
 
 pub fn model(provider: &str, id: &str) -> Name {

@@ -3,8 +3,8 @@
 use paseo_core::tickets::{Branches, Kind, Ticket};
 use serde::Deserialize;
 
-use super::reading::{lenient, moment};
 use super::{Failure, GitHub, Place};
+use crate::adapters::host_program::{lenient, moment};
 
 impl GitHub {
     pub async fn tickets(

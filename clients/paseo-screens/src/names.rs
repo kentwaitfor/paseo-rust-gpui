@@ -6,11 +6,19 @@ pub const WORKSPACE_LOADING: Name = Name::new("workspace-loading");
 pub const CHAT_LOADING: Name = Name::new("agent-history-overlay");
 /// Not in Paseo, where it has none.
 pub const SPINNER: Name = Name::new("loading-spinner");
+pub const SUBAGENT: Name = Name::new("provider-subagent-panel");
+pub const SUBAGENT_UNSUPPORTED: Name = Name::new("provider-subagent-panel-unsupported");
 pub const CHAT_FAILED: Name = Name::new("agent-load-error");
 pub const CHAT_RETRY: Name = Name::new("agent-load-error-retry");
 /// Not in Paseo, where it has none.
 pub const TERMINAL_DISCONNECTED: Name = Name::new("terminal-disconnected");
 pub const TERMINAL_LOADING: Name = Name::new("terminal-attach-loading");
+pub const FILE_UPLOADING: Name = Name::new("terminal-file-uploading");
+/// Not in Paseo, whose menu is one of the system, and neither are these.
+pub const TERMINAL_MENU: Name = Name::new("terminal-menu");
+pub const TERMINAL_COPY: Name = Name::new("terminal-menu-copy");
+pub const TERMINAL_PASTE: Name = Name::new("terminal-menu-paste");
+pub const TERMINAL_SELECT_ALL: Name = Name::new("terminal-menu-select-all");
 /// Not in Paseo either.
 pub const TERMINAL_PROBLEM: Name = Name::new("terminal-stream-error");
 

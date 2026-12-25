@@ -1,0 +1,16 @@
+[package]
+name = "paseo-attachments-view"
+description = "Draws the attachments of a message"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+paseo-attachments = { path = "../paseo-attachments" }
+paseo-client = { path = "../paseo-client" }
+paseo-ui = { path = "../paseo-ui" }
+
+[dev-dependencies]
+paseo-ui = { path = "../paseo-ui", features = ["driver"] }

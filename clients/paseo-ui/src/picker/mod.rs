@@ -25,6 +25,7 @@ use gpui::{
 };
 
 pub use self::choices::{Choice, Finds};
+use crate::control::{Control, Ring};
 use crate::floating::over;
 use crate::font::{lines, reach};
 use crate::icon::Icon;
@@ -112,6 +113,8 @@ pub struct Picker<T> {
     stays_open: bool,
     /// Nothing can be picked meanwhile.
     is_busy: bool,
+    /// The choices are still those of an earlier search.
+    is_searching: bool,
     /// Below the list.
     footer: Option<AnyView>,
     _sheet: [Subscription; 2],
@@ -142,6 +145,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             has_header: false,
             stays_open: false,
             is_busy: false,
+            is_searching: false,
             footer: None,
             name,
             title: title.into(),
@@ -214,6 +218,14 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         cx.notify();
     }
 
+    /// While somebody else searches, Return picks nothing by itself.
+    pub fn set_searching(&mut self, is_searching: bool, cx: &mut Context<Self>) {
+        if self.is_searching != is_searching {
+            self.is_searching = is_searching;
+            self.find(cx);
+        }
+    }
+
     pub fn set_nothing_found(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.nothing_found = text.into();
         cx.notify();
@@ -223,6 +235,11 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
     pub fn set_footer(&mut self, footer: Option<AnyView>, cx: &mut Context<Self>) {
         self.footer = footer;
         cx.notify();
+    }
+
+    /// Calls it something else.
+    pub fn set_title(&mut self, title: impl Into<SharedString>) {
+        self.title = title.into();
     }
 
     /// Adds or removes the search the next time it opens, for a list that can be short.
@@ -324,10 +341,11 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             .as_ref()
             .map_or(Finds::InOrder, |search| search.finds);
         self.shown = finds.among(&self.choices, text);
-        let is_ranked = finds == Finds::BestFirst && !text.trim().is_empty();
+        let is_ranked = finds != Finds::InOrder && !text.trim().is_empty();
         let chosen = self.shown.iter().position(|index| self.is_chosen(*index));
         let first = (!self.shown.is_empty()).then_some(0);
-        self.go(chosen.filter(|_| !is_ranked).or(first));
+        let active = chosen.filter(|_| !is_ranked).or(first);
+        self.go(active.filter(|_| !self.is_searching));
         cx.notify();
     }
 
@@ -396,13 +414,10 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         };
         // Paseo has two of them.
         let row = match self.search.as_ref()?.finds {
-            Finds::BestFirst => div().px_3().bg(theme.colors.surface1).child(search_field(
-                field,
-                glyph,
-                px(12.),
-                window,
-                cx,
-            )),
+            Finds::BestFirst | Finds::Elsewhere => div()
+                .px_3()
+                .bg(theme.colors.surface1)
+                .child(search_field(field, glyph, px(12.), window, cx)),
             Finds::InOrder => {
                 div()
                     .px_3()
@@ -451,7 +466,15 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
                 leave(window, cx);
             },
         );
-        header(self.title.clone(), close, sizing(window, cx), window, cx).children(search)
+        header(
+            self.title.clone(),
+            None,
+            close,
+            sizing(window, cx),
+            window,
+            cx,
+        )
+        .children(search)
     }
 
     fn draw_choice(&self, place: usize, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
@@ -461,12 +484,13 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         let index = self.shown[place];
         let choice = &self.choices[index];
         let is_chosen = self.is_chosen(index);
+        let is_marked = is_chosen || choice.is_checked;
         let is_active = self.active == Some(place);
         let row = div()
             .named(Name::of(self.name.as_str(), format!("option-{index}")))
             .role(Role::ListBoxOption)
             .aria_label(choice.label.clone())
-            .aria_selected(is_chosen)
+            .aria_selected(is_marked)
             .when(is_active, |row| row.aria_active_descendant())
             .flex_none()
             .cursor_pointer()
@@ -478,70 +502,17 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             };
             return row.child(draw(choice, look, window, cx));
         }
-        let (line, small_line) = lines(window);
-        let (least_height, glyph) = match sizing {
-            Sizing::Pointer => (px(36.), icon::MD),
-            Sizing::Touch => (px(44.), icon::TOUCH_MD),
-        };
         let (hovered, pressed) = (colors.surface_hover, colors.surface_selected);
-        let slot = || div().flex_none().w(glyph).flex().justify_center();
-        let label = div()
-            .flex_none()
-            .max_w_full()
-            .truncate()
-            .text_size(theme.font_sizes.base)
-            .line_height(line)
-            .text_color(colors.foreground)
-            .child(choice.label.clone());
-        let description = choice.description.clone().map(|description| {
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(theme.font_sizes.sm)
-                .line_height(small_line)
-                .text_color(colors.foreground_muted)
-                .child(description)
+        let row = around(row, sizing).map(|row| {
+            if is_active {
+                row.bg(pressed)
+            } else {
+                row.hover(move |row| row.bg(hovered))
+                    .active(move |row| row.bg(pressed))
+            }
         });
-        let is_in_line = description.is_some();
-        row.flex()
-            .items_center()
-            .min_h(least_height)
-            .gap_2()
-            .px_3()
-            .py_2()
-            .when(IS_NATIVE, |row| row.mx_1().mb_1())
-            .when(self.is_busy, |row| row.opacity(0.55))
-            .map(|row| {
-                if is_active {
-                    row.bg(pressed)
-                } else {
-                    row.hover(move |row| row.bg(hovered))
-                        .active(move |row| row.bg(pressed))
-                }
-            })
-            .children(choice.icon.map(|drawing| {
-                let (size, color) = if choice.has_quiet_icon {
-                    (icon::SM, colors.foreground_muted)
-                } else {
-                    (glyph, colors.foreground)
-                };
-                slot().child(drawing.draw(size, sizing).text_color(color))
-            }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .when(is_in_line, |row| row.flex().items_baseline().gap_2())
-                    .child(label)
-                    .children(description),
-            )
-            .children(is_chosen.then(|| {
-                slot().child(
-                    Icon::Check
-                        .draw(glyph, sizing)
-                        .text_color(colors.foreground_muted),
-                )
-            }))
+        row.when(self.is_busy, |row| row.opacity(0.55))
+            .children(content(choice, is_marked, sizing, window, cx))
     }
 
     fn draw_list(&self, in_sheet: bool, window: &Window, cx: &Context<Self>) -> impl IntoElement {
@@ -649,6 +620,99 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             .children(self.draw_footer(theme))
             .into_any_element()
     }
+}
+
+/// The frame of a row with a choice.
+fn around<R: Styled + FluentBuilder>(row: R, sizing: Sizing) -> R {
+    row.flex()
+        .items_center()
+        .min_h(match sizing {
+            Sizing::Pointer => px(36.),
+            Sizing::Touch => px(44.),
+        })
+        .gap_2()
+        .px_3()
+        .py_2()
+        .when(IS_NATIVE, |row| row.mx_1().mb_1())
+}
+
+/// What is in a row: the icon, the texts and the mark of the choice that is taken.
+fn content<T>(
+    choice: &Choice<T>,
+    is_chosen: bool,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let theme = cx.theme();
+    let colors = &theme.colors;
+    let (line, small_line) = lines(window);
+    let glyph = match sizing {
+        Sizing::Pointer => icon::MD,
+        Sizing::Touch => icon::TOUCH_MD,
+    };
+    let slot = |icon: Icon, size, color| {
+        let icon = icon.draw(size, sizing).text_color(color);
+        let slot = div().flex_none().w(glyph).flex().justify_center();
+        slot.child(icon).into_any_element()
+    };
+    let label = div()
+        .flex_none()
+        .max_w_full()
+        .truncate()
+        .text_size(theme.font_sizes.base)
+        .line_height(line)
+        .text_color(colors.foreground)
+        .child(choice.label.clone());
+    let description = choice.description.clone().map(|description| {
+        div()
+            .min_w_0()
+            .truncate()
+            .text_size(theme.font_sizes.sm)
+            .line_height(small_line)
+            .text_color(colors.foreground_muted)
+            .child(description)
+    });
+    let is_in_line = description.is_some();
+    let texts = div()
+        .flex_1()
+        .min_w_0()
+        .when(is_in_line, |row| row.flex().items_baseline().gap_2())
+        .child(label)
+        .children(description);
+    let (size, color) = if choice.has_quiet_icon {
+        (icon::SM, colors.foreground_muted)
+    } else if choice.has_muted_icon {
+        (glyph, colors.foreground_muted)
+    } else {
+        (glyph, colors.foreground)
+    };
+    let icon = choice.icon.map(|icon| slot(icon, size, color));
+    let mark = is_chosen.then(|| slot(Icon::Check, glyph, colors.foreground_muted));
+    let texts = texts.into_any_element();
+    icon.into_iter().chain([texts]).chain(mark).collect()
+}
+
+/// The row of a choice outside of a picker, that looks as in one.
+pub fn choice_button<T>(
+    name: Name,
+    choice: &Choice<T>,
+    is_chosen: bool,
+    window: &Window,
+    cx: &App,
+) -> Control {
+    let sizing = sizing(window, cx);
+    let colors = &cx.theme().colors;
+    let (hovered, pressed) = (colors.surface_hover, colors.surface_selected);
+    let row = div()
+        .named(name.clone())
+        .role(Role::Button)
+        .aria_label(choice.label.clone());
+    let row = around(row, sizing)
+        .hover(move |row| row.bg(hovered))
+        .active(move |row| row.bg(pressed))
+        .children(content(choice, is_chosen, sizing, window, cx));
+    Control::new(name, row, Ring::Inside(px(0.)))
 }
 
 /// The icon and the text of a search.

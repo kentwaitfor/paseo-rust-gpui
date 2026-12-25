@@ -1,7 +1,7 @@
 //! The subagents of an agent: those that its provider started, and those that Paseo runs.
 
 use paseo_client::Failure;
-use paseo_client::subagents::Shown;
+use paseo_client::subagents::{Shown, SubagentKey};
 use paseo_protocol::{AgentDetachRequestMessage, ProviderSubagentsArchiveRequestMessage};
 use tokio::sync::watch;
 
@@ -25,6 +25,26 @@ impl Client {
         let agent = agent.to_owned();
         self.with_subagents(move |subagents, connection, now| {
             subagents.follow(now, connection, &agent);
+        });
+    }
+
+    /// Loads what a subagent of a provider said and did, and asks for whatever is missing until it
+    /// is closed.
+    pub fn open_subagent(&self, key: SubagentKey) {
+        self.with_subagents(move |subagents, connection, now| {
+            subagents.open(now, connection, &key);
+        });
+    }
+
+    /// Nobody looks at the subagent any more. What is there stays.
+    pub fn close_subagent(&self, key: SubagentKey) {
+        self.with_subagents(move |subagents, _, _| subagents.close(&key));
+    }
+
+    /// Asks for older rows of a subagent, unless there are none or that runs already.
+    pub fn load_older_of_subagent(&self, key: SubagentKey) {
+        self.with_subagents(move |subagents, connection, now| {
+            subagents.load_older(now, connection, &key);
         });
     }
 
