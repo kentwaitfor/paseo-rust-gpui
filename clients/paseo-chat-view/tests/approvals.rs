@@ -3,12 +3,16 @@
 
 #[allow(dead_code, reason = "the other tests use the rest")]
 mod sample;
+#[path = "approvals/scenarios.rs"]
+mod scenarios;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{Bounds, Entity, Pixels, Size, point, px, size};
+use gpui::{
+    Bounds, Entity, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, Size, point, px, size,
+};
 use paseo_chat::{Approval, approval};
 use paseo_chat_view::{ChatEvent, ChatView, Feed, names};
 use paseo_protocol::AgentPermissionResponse;
@@ -28,6 +32,8 @@ struct Chat {
     driver: Driver,
     view: Entity<ChatView>,
     answers: Answers,
+    /// Those that it wanted to open.
+    pages: Rc<RefCell<Vec<String>>>,
 }
 
 fn asked(request: Value) -> Approval {
@@ -46,13 +52,17 @@ fn asks(approvals: Vec<Approval>) -> Feed {
 impl Chat {
     fn open(size: Size<Pixels>, approvals: Vec<Approval>) -> Self {
         let answers = Answers::default();
+        let pages = Rc::<RefCell<Vec<String>>>::default();
         let mut entity = None;
         let driver = Driver::open(size, Preference::Auto, |_, cx| {
             let view = ChatView::new(asks(approvals), album(cx), |_| at(100_000), cx);
-            let heard = answers.clone();
+            let (heard, wanted) = (answers.clone(), pages.clone());
             cx.subscribe_self(move |_, event, _| {
                 if let ChatEvent::Answer { request, response } = event {
                     heard.borrow_mut().push((request.clone(), response.clone()));
+                }
+                if let ChatEvent::OpenPage(page) = event {
+                    wanted.borrow_mut().push(page.clone());
                 }
             })
             .detach();
@@ -63,6 +73,7 @@ impl Chat {
             driver,
             view: entity.expect("it was opened"),
             answers,
+            pages,
         };
         chat.settle();
         chat
@@ -72,6 +83,19 @@ impl Chat {
         for _ in 0..3 {
             self.driver.wait(Duration::from_millis(16));
         }
+    }
+
+    /// Turns the wheel. Less than zero goes down.
+    fn scroll_at(&mut self, position: Point<Pixels>, by: f32) {
+        self.driver.update(|window, cx| {
+            let event = ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..ScrollEvent::default()
+            };
+            window.dispatch_event(PlatformInput::Scroll(event), cx);
+        });
+        self.settle();
     }
 
     fn show(&mut self, approvals: Vec<Approval>) {
