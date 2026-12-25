@@ -28,6 +28,8 @@ pub enum Place {
     Block,
     /// As [`Self::Block`], where an icon has less room than others on phones.
     Narrow,
+    /// Over a picture.
+    Picture,
 }
 
 impl Place {
@@ -37,7 +39,7 @@ impl Place {
             (Self::Header | Self::Sheet, Sizing::Pointer) => (px(26.), icon::MD),
             (Self::Footer, Sizing::Pointer) => (px(28.), icon::MD),
             (Self::Section, Sizing::Pointer) => (px(28.), icon::SM),
-            (Self::Block | Self::Narrow, Sizing::Pointer) => (px(20.), icon::SM),
+            (Self::Block | Self::Narrow | Self::Picture, Sizing::Pointer) => (px(20.), icon::SM),
             (Self::Capsule, _) => (px(40.), icon::TOUCH_LG),
             (Self::Narrow, Sizing::Touch) => (px(44.), icon::MD),
             (_, Sizing::Touch) => (px(44.), icon::TOUCH_MD),
@@ -77,7 +79,7 @@ pub fn icon_button(
         },
     );
     let ring = match place {
-        Place::Header | Place::Block | Place::Narrow => Ring::Inside(radius::MD),
+        Place::Header | Place::Block | Place::Narrow | Place::Picture => Ring::Inside(radius::MD),
         Place::Footer => Ring::Around(px(0.)),
         Place::Section => Ring::Missing,
         Place::Capsule | Place::Sheet => Ring::Inside(radius::FULL),
@@ -178,6 +180,13 @@ fn frame(
             .rounded(radius::MD)
             .hover(move |style| style.bg(highlight)),
         Place::Footer => button.rounded(radius::FULL),
+        Place::Picture => {
+            let color = theme.colors.surface2;
+            button
+                .rounded(radius::MD)
+                .bg(color)
+                .active(move |style| style.bg(color))
+        }
         Place::Capsule | Place::Sheet => button
             .rounded(radius::FULL)
             .hover(move |style| style.bg(highlight)),

@@ -35,3 +35,25 @@ pub fn found(at: usize) -> Name {
 pub(crate) fn loading(row: &Name) -> Name {
     Name::of(row.as_str(), "loading")
 }
+
+/// A file that is open.
+pub const FILE: Name = Name::new("workspace-file-pane");
+pub const FILE_BAR: Name = Name::new("file-panel-bar");
+pub const FILE_LOADING: Name = Name::new("file-preview-loading");
+pub const FILE_TOO_LARGE: Name = Name::new("file-source-too-large");
+pub const FILE_VIEWS: Name = Name::new("file-preview-mode");
+pub const FILE_PREVIEW: Name = Name::new("file-mode-preview");
+pub const FILE_SOURCE: Name = Name::new("file-mode-source");
+pub const EDITOR: Name = Name::new("file-source-editor");
+pub const PICTURE: Name = Name::new("image-file-preview");
+pub const MARKDOWN: Name = Name::new("markdown-preview-frame");
+pub const FRONT_MATTER: Name = Name::new("markdown-front-matter");
+pub const HTML: Name = Name::new("file-html-preview");
+/// These are not in Paseo either.
+pub const FILE_SIZE: Name = Name::new("file-size");
+pub const FILE_LINES: Name = Name::new("file-lines");
+pub const FILE_CURSOR: Name = Name::new("file-cursor");
+pub const FILE_MESSAGE: Name = Name::new("file-message");
+pub const FILE_RETRY: Name = Name::new("file-retry");
+pub const FILE_DOWNLOAD: Name = Name::new("file-download");
+pub const MARKDOWN_SCROLL: Name = Name::new("markdown-preview-scroll");

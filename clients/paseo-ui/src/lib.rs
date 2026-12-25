@@ -35,6 +35,7 @@ mod speed;
 mod startup;
 pub mod storage;
 mod swipe;
+pub mod switch;
 pub mod text_field;
 pub mod theme;
 pub mod tight;
@@ -42,6 +43,7 @@ pub mod toolbar;
 pub mod tree;
 mod welcome;
 pub mod window_buttons;
+pub mod zoom;
 
 #[cfg(feature = "driver")]
 pub mod driver;

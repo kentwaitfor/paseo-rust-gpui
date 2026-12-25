@@ -4033,7 +4033,9 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "paseo-content",
  "paseo-files",
+ "paseo-highlight",
  "paseo-ui",
  "serde_json",
 ]
