@@ -20,6 +20,7 @@ pub mod picker;
 pub mod pointer;
 pub mod popover;
 mod popup;
+pub mod scrollbar;
 pub mod scroller;
 pub mod sheet;
 pub mod shell;
