@@ -20,12 +20,17 @@ impl Outbox {
     /// Notes what the client says about its user.
     pub fn see(&self, seen: ClientHeartbeatMessage) {
         let at = seen.last_activity_at.parse::<jiff::Timestamp>().ok();
-        self.wanted().presence = Some(Presence {
+        let agent = seen.focused_agent_id.clone();
+        let before = self.wanted().presence.replace(Presence {
             visible: seen.app_visible,
             agent: seen.focused_agent_id,
             terminal: seen.focused_terminal_id.flatten(),
             active_at: at.map(|at| at.as_millisecond()),
         });
+        // Clients say this every few seconds.
+        if before.and_then(|before| before.agent) != agent {
+            self.looks_elsewhere();
+        }
     }
 
     /// Where the user is. `None` if this client does not notify them about agents.

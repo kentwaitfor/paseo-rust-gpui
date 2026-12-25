@@ -31,8 +31,15 @@ use tokio::sync::oneshot::error::TryRecvError;
 use super::frames::{self, Begin, Encoding, Part};
 use super::outbox::Outbox;
 use super::{Daemon, subscription_id};
+use crate::adapters::folder::edit::EditError;
 use crate::adapters::folder::{self, About, FolderError, Open, Place};
 use crate::adapters::suggest::{self, Asked, Found};
+
+mod edits;
+mod offers;
+
+pub use edits::{delete, duplicate, make, rename, write};
+pub use offers::offer;
 
 /// How often an open file is looked at. That costs next to nothing, and unlike the notices of the
 /// system it works in every folder, also after the folder was moved.
@@ -49,6 +56,8 @@ enum Refusal {
     TooLarge,
     #[error(transparent)]
     Folder(#[from] FolderError),
+    #[error(transparent)]
+    Edit(#[from] EditError),
     #[error("the daemon could not read the file")]
     Stopped,
 }
@@ -287,7 +296,7 @@ struct Places {
 
 impl Places {
     fn new(daemon: &Daemon, folder: &str, asked: &str, outbox: &Outbox) -> Self {
-        let folder = daemon.workspaces.absolute(folder);
+        let folder = daemon.workspaces.absolute(folder.trim());
         Self {
             home: daemon.workspaces.home().to_owned(),
             asked: daemon.workspaces.within(Path::new(&folder), asked).into(),

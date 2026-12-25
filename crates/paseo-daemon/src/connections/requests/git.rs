@@ -21,6 +21,7 @@ use paseo_protocol::{
 mod actions;
 mod branches;
 mod diffs;
+mod live;
 mod merges;
 
 use super::Reply;
@@ -32,8 +33,8 @@ use crate::connections::outbox::Outbox;
 pub async fn answer(
     daemon: &Arc<Daemon>,
     request: Request,
-    _text: &str,
-    _outbox: &Outbox,
+    text: &str,
+    outbox: &Outbox,
 ) -> Result<Reply, Request> {
     let answer = match request {
         Request::CheckoutStatusRequest(request) => {
@@ -60,10 +61,15 @@ pub async fn answer(
             ))
         }
         other => {
-            return match branches::answer(daemon, other).await {
-                Err(other) => merges::answer(daemon, other).await,
-                answered => answered,
+            let other = match branches::answer(daemon, other).await {
+                Err(other) => other,
+                answered => return answered,
             };
+            let other = match merges::answer(daemon, other).await {
+                Err(other) => other,
+                answered => return answered,
+            };
+            return live::answer(daemon, other, text, outbox).await;
         }
     };
     Ok(answer.into())
@@ -71,6 +77,7 @@ pub async fn answer(
 
 async fn status(daemon: &Daemon, request: CheckoutStatusRequest) -> CheckoutStatusResponse {
     let folder = daemon.workspaces.absolute(&request.cwd);
+    daemon.workspaces.look(&folder);
     let payload = match daemon.workspaces.repository(&folder).await {
         Ok(Some(report)) => {
             CheckoutStatusResponsePayload::Option_(Box::new(describe(report, request)))

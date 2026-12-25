@@ -79,7 +79,6 @@ packages/server/src/server/owned-subscriptions.e2e.test.ts	same-workspace termin
 packages/server/src/server/owned-subscriptions.e2e.test.ts	terminal output has separate server IDs and binary slots, including in a shared session (chunked=false)	3	Terminals
 packages/server/src/server/owned-subscriptions.e2e.test.ts	terminal output has separate server IDs and binary slots, including in a shared session (chunked=true)	3	Terminals
 packages/server/src/server/owned-subscriptions.e2e.test.ts	checkout diff reads are snapshots and identical observers release independently	3	Git diffs
-packages/server/src/server/owned-subscriptions.e2e.test.ts	label lists are pure and label observers have independent lifetimes	3	Workspace labels
 packages/server/src/server/owned-subscriptions.e2e.test.ts	browser capability advertisement is passive and explicit hosts own command delivery	7	The in-app browser
 packages/server/src/server/owned-subscriptions.e2e.test.ts	dictation failure belongs only to its requesting source and releases speech demand	7	Voice
 packages/server/src/server/owned-subscriptions.e2e.test.ts	Hub bootstrap sends its server ID before the producer's synchronous snapshot	7	Hub

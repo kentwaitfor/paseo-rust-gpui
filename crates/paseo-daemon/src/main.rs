@@ -13,6 +13,7 @@ mod followers;
 mod icons;
 mod installations;
 mod lifecycle;
+mod live_diffs;
 mod older_agents;
 mod passwords;
 mod providers;

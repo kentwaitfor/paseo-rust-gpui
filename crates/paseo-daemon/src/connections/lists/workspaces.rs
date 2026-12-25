@@ -94,8 +94,6 @@ async fn workspaces(
         ..Filter::default()
     };
     let found = daemon.workspaces.list(&everything).await;
-    let shown = found.iter().map(|entry| entry.workspace.clone());
-    daemon.workspaces.look_at(shown.collect());
     let agents = daemon.agents.all(true).await;
     let terminals = daemon.terminals.all();
     let standings = &outbox.session.standings;
