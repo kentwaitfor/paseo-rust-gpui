@@ -379,6 +379,8 @@ fn the_person_chooses_between_two_texts() {
     person.driver.wait(PAUSE);
     assert_eq!(person.disk(), "other");
     person.click(&names::FILE_RELOAD);
+    person.presses("ctrl-f");
+    assert!(!person.sees(&names::FILE_FIND), "the question comes first");
     person.driver.click(&question::NO);
     person.driver.wait(MOMENT);
     person.click(&names::EDITOR);
@@ -486,8 +488,8 @@ fn new_lines_are_indented_by_the_language() {
     person.types("c);");
     let after = "if (a) {\n  f(b,\n    c);\n}\n";
     assert_eq!(person.text(), after);
-    person.presses("ctrl-z ctrl-z");
-    assert_eq!(person.text(), "if (a) {\n  \n}\n");
+    person.presses("ctrl-z");
+    assert_eq!(person.text(), "if (a) {\n  f(b,\n}\n");
 }
 
 #[test]
