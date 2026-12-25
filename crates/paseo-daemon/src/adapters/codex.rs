@@ -879,6 +879,10 @@ impl Handle for Talk {
         Box::pin(self.background.stop(&self.server, id))
     }
 
+    fn is_over(&self) -> bool {
+        self.server.has_ended()
+    }
+
     fn close(&self) -> BoxFuture<'_, ()> {
         Box::pin(self.server.close())
     }

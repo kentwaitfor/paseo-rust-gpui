@@ -249,7 +249,7 @@ impl Server {
 
     pub fn runs(&self) -> bool {
         match &self.life {
-            Life::Own(process) => process.end.borrow().is_none(),
+            Life::Own(process) => !process.group.leader_has_ended(),
             Life::Joined { refused, .. } => !*refused.borrow(),
         }
     }

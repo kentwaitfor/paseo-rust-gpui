@@ -630,7 +630,7 @@ impl Handle for Talk {
     }
 
     fn is_over(&self) -> bool {
-        lock(&self.over).is_some()
+        lock(&self.over).is_some() || self.server.has_ended()
     }
 
     fn close(&self) -> BoxFuture<'_, ()> {

@@ -144,6 +144,11 @@ impl Server {
         self.program.ask(limit, request).await
     }
 
+    /// See [`Program::has_ended`].
+    pub fn has_ended(&self) -> bool {
+        self.program.has_ended()
+    }
+
     /// The number of the next request of [`Self::ask_in_order`].
     pub fn next_number(&self) -> u64 {
         self.in_order.fetch_add(1, Ordering::Relaxed)
