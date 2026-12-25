@@ -423,7 +423,7 @@ impl Keys {
     /// Each of the keys after each other, as people read them.
     pub fn shown(&self, is_mac: bool) -> Vec<String> {
         let combos = self.text.split(' ');
-        combos.map(|combo| shown(&parts(combo), is_mac)).collect()
+        combos.map(|combo| written(combo, is_mac)).collect()
     }
 
     /// The key without its modifiers.
@@ -531,6 +531,11 @@ impl<'a> Part<'a> {
             (Self::Key(key), _) => std::slice::from_ref(key),
         }
     }
+}
+
+/// How people read a key with its modifiers, or modifiers alone.
+pub fn written(combo: &str, is_mac: bool) -> String {
+    shown(&parts(combo), is_mac)
 }
 
 fn shown(parts: &[Part], is_mac: bool) -> String {
