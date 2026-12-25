@@ -1,11 +1,15 @@
 //! The Model Context Protocol over HTTP, as far as Paseo's own server speaks it with the agents:
-//! every request is answered at once, and nothing else is sent. The form of the protocol from
-//! July 2026 is refused, and clients then use the one before it.
+//! every request is answered at once, and nothing else is sent. This is the older form of the
+//! protocol, in which a client begins with `initialize`. Requests in the form from July 2026 go to
+//! [`newer`].
+
+mod newer;
 
 use axum::http::{HeaderMap, StatusCode, header};
 use serde_json::{Map, Value, json};
 
 use super::{Failure, Toolbox, arguments, tools};
+use newer::Form;
 
 /// The newest comes first.
 const VERSIONS: [&str; 5] = [
@@ -29,6 +33,7 @@ const ACROSS: [&str; 9] = [
     "list_agents",
 ];
 
+const BAD_REQUEST: i64 = -32600;
 const NO_METHOD: i64 = -32601;
 const WRONG_PARAMS: i64 = -32602;
 const INTERNAL: i64 = -32603;
@@ -47,22 +52,58 @@ pub enum Body {
     Json(String),
     /// Text for `text/event-stream`.
     Events(String),
+    /// The same, but the client stays, in case there is more later.
+    Listening(String),
+}
+
+/// Why a request got no result.
+#[derive(Debug)]
+struct Mistake {
+    code: i64,
+    message: String,
+    data: Option<Value>,
+}
+
+impl Mistake {
+    fn new(code: i64, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            data: None,
+        }
+    }
+
+    fn with(self, data: Value) -> Self {
+        Self {
+            data: Some(data),
+            ..self
+        }
+    }
+
+    fn written(self) -> Value {
+        let mut error = json!({ "code": self.code, "message": self.message });
+        if let Some(data) = self.data {
+            error["data"] = data;
+        }
+        error
+    }
 }
 
 /// Answers a POST request.
 pub async fn answer(headers: &HeaderMap, body: &[u8], toolbox: &dyn Toolbox) -> Reply {
-    let calls = match read(headers, body) {
-        Ok(calls) => calls,
+    let asked = match read(headers, body) {
+        Ok(asked) => asked,
         Err(refused) => return refused,
+    };
+    let calls = match asked {
+        Asked::Older(calls) => calls,
+        Asked::Newer(message) => return newer::answer(headers, message, toolbox).await,
     };
     let mut events = String::new();
     for Call { id, method, params } in calls {
         let answer = match answer_one(&method, params, toolbox).await {
             Ok(result) => json!({ "result": result, "jsonrpc": "2.0", "id": id }),
-            Err((code, message)) => {
-                let error = json!({ "code": code, "message": message });
-                json!({ "jsonrpc": "2.0", "id": id, "error": error })
-            }
+            Err(mistake) => json!({ "jsonrpc": "2.0", "id": id, "error": mistake.written() }),
         };
         events += &format!("event: message\ndata: {answer}\n\n");
     }
@@ -80,12 +121,26 @@ pub async fn answer(headers: &HeaderMap, body: &[u8], toolbox: &dyn Toolbox) -> 
 
 /// An error in the form that every client of the protocol reads.
 pub fn refuse(status: StatusCode, code: i64, message: &str, id: &Value) -> Reply {
-    let error = json!({ "code": code, "message": message });
-    let body = json!({ "jsonrpc": "2.0", "error": error, "id": id });
+    refuse_for(status, Mistake::new(code, message), id)
+}
+
+fn refuse_for(status: StatusCode, mistake: Mistake, id: &Value) -> Reply {
+    let body = json!({ "jsonrpc": "2.0", "error": mistake.written(), "id": id });
     Reply {
         status,
         body: Body::Json(body.to_string()),
     }
+}
+
+fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let value = headers.get(name);
+    value.and_then(|value| value.to_str().ok())
+}
+
+/// What a request asks for, in one of the two forms of the protocol.
+enum Asked {
+    Older(Vec<Call>),
+    Newer(newer::Message),
 }
 
 struct Call {
@@ -94,49 +149,58 @@ struct Call {
     params: Option<Value>,
 }
 
-/// The requests in a body. Notifications and answers need none, so they are left out.
-fn read(headers: &HeaderMap, body: &[u8]) -> Result<Vec<Call>, Reply> {
-    let header = |name| {
-        let value = headers.get(name);
-        value.and_then(|value| value.to_str().ok())
-    };
+/// The requests in a body. In the older form, notifications and answers need no answer, so they are
+/// left out.
+fn read(headers: &HeaderMap, body: &[u8]) -> Result<Asked, Reply> {
     let refuse = |status, code, message: &str, id: &Value| Err(refuse(status, code, message, id));
-    let kind = header(header::CONTENT_TYPE.as_str()).unwrap_or_default();
+    let kind = header(headers, header::CONTENT_TYPE.as_str()).unwrap_or_default();
     let kind = kind.split(';').next().unwrap_or_default().trim();
     if !kind.eq_ignore_ascii_case("application/json") {
         let message = "Unsupported Media Type: Content-Type must be application/json";
         let status = StatusCode::UNSUPPORTED_MEDIA_TYPE;
         return refuse(status, -32000, message, &Value::Null);
     }
-    let accepted = header(header::ACCEPT.as_str()).unwrap_or_default();
-    if !accepted.contains("application/json") || !accepted.contains("text/event-stream") {
-        let message = "Not Acceptable: Client must accept both application/json and \
-                       text/event-stream";
-        return refuse(StatusCode::NOT_ACCEPTABLE, -32000, message, &Value::Null);
-    }
     let bad = StatusCode::BAD_REQUEST;
     let Ok(body) = serde_json::from_slice::<Value>(body) else {
         return refuse(bad, -32700, "Parse error: Invalid JSON", &Value::Null);
     };
     let messages = match body {
-        Value::Array(messages) if messages.is_empty() => {
-            let message = "Bad Request: empty JSON-RPC batch";
-            return refuse(bad, -32600, message, &Value::Null);
+        Value::Array(messages) => {
+            let wrong = if messages.is_empty() {
+                Some("Bad Request: empty JSON-RPC batch")
+            } else {
+                // The first message that is wrong in either way counts.
+                messages.iter().find_map(|message| match message {
+                    _ if newer::is_claimed(message) => Some(newer::NO_BATCH),
+                    _ if is_valid(message) => None,
+                    _ => Some("Bad Request: JSON-RPC batch contains an invalid message"),
+                })
+            };
+            if let Some(wrong) = wrong {
+                return refuse(bad, BAD_REQUEST, wrong, &Value::Null);
+            }
+            messages
         }
-        Value::Array(messages) => messages,
-        message => vec![message],
+        message if is_valid(&message) => match newer::sort(headers, message)? {
+            Form::Newer(message) => return Ok(Asked::Newer(message)),
+            Form::Older(message) => vec![message],
+        },
+        wrong => return refuse(bad, BAD_REQUEST, NOT_VALID, id_of(&wrong)),
     };
-    if let Some(wrong) = messages.iter().find(|message| !is_valid(message)) {
-        let id = Some(&wrong["id"]).filter(|id| id.is_string() || id.is_number());
-        return refuse(bad, -32600, NOT_VALID, id.unwrap_or(&Value::Null));
+    let accepted = header(headers, header::ACCEPT.as_str()).unwrap_or_default();
+    if !accepted.contains("application/json") || !accepted.contains("text/event-stream") {
+        let message = "Not Acceptable: Client must accept both application/json and \
+                       text/event-stream";
+        return refuse(StatusCode::NOT_ACCEPTABLE, -32000, message, &Value::Null);
     }
     let begins = |message: &&Value| message["method"] == "initialize";
     if messages.len() > 1 && messages.iter().any(|message| begins(&message)) {
         let message = "Invalid Request: Only one initialization request is allowed";
-        return refuse(bad, -32600, message, &Value::Null);
+        return refuse(bad, BAD_REQUEST, message, &Value::Null);
     }
     // The first request says in its body which version the client speaks.
-    let version = header("mcp-protocol-version").filter(|version| !VERSIONS.contains(version));
+    let version =
+        header(headers, "mcp-protocol-version").filter(|version| !VERSIONS.contains(version));
     if let Some(version) = version
         && !messages.iter().any(|message| begins(&message))
     {
@@ -154,7 +218,14 @@ fn read(headers: &HeaderMap, body: &[u8]) -> Result<Vec<Call>, Reply> {
             params: message.get_mut("params").map(Value::take),
         })
     });
-    Ok(calls.collect())
+    Ok(Asked::Older(calls.collect()))
+}
+
+/// The id that a refusal of this message carries. Only requests have one.
+fn id_of(message: &Value) -> &Value {
+    let id = Some(&message["id"]).filter(|id| id.is_string() || id.is_number());
+    let id = id.filter(|_| message["method"].is_string());
+    id.unwrap_or(&Value::Null)
 }
 
 /// Whether this is a request, a notification or an answer, without anything else in it.
@@ -163,20 +234,18 @@ fn is_valid(message: &Value) -> bool {
         return false;
     };
     let only = |names: &[&str]| fields.keys().all(|name| names.contains(&&**name));
-    let id = match fields.get("id") {
-        None => true,
-        Some(Value::String(_)) => true,
-        Some(Value::Number(id)) => id.is_i64() || id.is_u64(),
-        Some(_) => false,
-    };
+    let id = fields.get("id").is_none_or(is_id);
     let form = if fields.contains_key("method") {
         only(&["jsonrpc", "id", "method", "params"])
             && fields["method"].is_string()
-            && fields.get("params").is_none_or(Value::is_object)
+            && fields
+                .get("params")
+                .is_none_or(|params| params.is_object() && has_valid_meta(params))
     } else if fields.contains_key("result") {
         only(&["jsonrpc", "id", "result"])
             && fields.contains_key("id")
             && fields["result"].is_object()
+            && has_valid_meta(&fields["result"])
     } else {
         let error = fields.get("error");
         only(&["jsonrpc", "id", "error"])
@@ -188,41 +257,70 @@ fn is_valid(message: &Value) -> bool {
             .is_some_and(|version| version == "2.0")
 }
 
+/// Text or a whole number.
+fn is_id(value: &Value) -> bool {
+    value.is_string() || value.is_i64() || value.is_u64()
+}
+
+fn has_valid_meta(fields: &Value) -> bool {
+    let Some(meta) = fields.get("_meta") else {
+        return true;
+    };
+    let task = meta.get("io.modelcontextprotocol/related-task");
+    meta.is_object()
+        && meta.get("progressToken").is_none_or(is_id)
+        && task.is_none_or(|task| task["taskId"].is_string())
+}
+
 async fn answer_one(
     method: &str,
     params: Option<Value>,
     toolbox: &dyn Toolbox,
-) -> Result<Value, (i64, String)> {
+) -> Result<Value, Mistake> {
     match method {
         "ping" => Ok(json!({})),
         "initialize" => {
             let Some(params) = params else {
-                return Err((INTERNAL, wrong_kind("object", &["params"], None)));
+                return Err(Mistake::new(
+                    INTERNAL,
+                    wrong_kind("object", &["params"], None),
+                ));
             };
             let asked = params["protocolVersion"].as_str();
             let version = asked.filter(|asked| VERSIONS.contains(asked));
             Ok(json!({
                 "protocolVersion": version.unwrap_or(VERSIONS[0]),
-                "capabilities": { "tools": { "listChanged": true } },
-                "serverInfo": { "name": "agent-mcp", "version": "2.0.0" },
+                "capabilities": capabilities(),
+                "serverInfo": this_server(),
             }))
         }
         "tools/list" => {
+            let cursor = params.as_ref().and_then(|params| params.get("cursor"));
+            if let Some(cursor) = cursor.filter(|cursor| !cursor.is_string()) {
+                let mistake = wrong_kind("string", &["params", "cursor"], Some(cursor));
+                return Err(Mistake::new(INTERNAL, mistake));
+            }
             let tools = tools(toolbox.is_for_an_agent()).filter(|tool| toolbox.has(&tool.name));
             Ok(json!({ "tools": tools.collect::<Vec<_>>() }))
         }
         "tools/call" => use_tool(params, toolbox).await,
-        _ => Err((NO_METHOD, "Method not found".into())),
+        _ => Err(Mistake::new(NO_METHOD, "Method not found")),
     }
 }
 
-async fn use_tool(params: Option<Value>, toolbox: &dyn Toolbox) -> Result<Value, (i64, String)> {
+fn capabilities() -> Value {
+    json!({ "tools": { "listChanged": true } })
+}
+
+fn this_server() -> Value {
+    json!({ "name": "agent-mcp", "version": "2.0.0" })
+}
+
+async fn use_tool(params: Option<Value>, toolbox: &dyn Toolbox) -> Result<Value, Mistake> {
     let wrong = |kind, path: &[&str], found| {
         let mistake = wrong_kind(kind, path, found);
-        Err((
-            WRONG_PARAMS,
-            format!("Invalid tools/call request: {mistake}"),
-        ))
+        let message = format!("Invalid tools/call request: {mistake}");
+        Err(Mistake::new(WRONG_PARAMS, message))
     };
     let Some(mut params) = params else {
         return wrong("object", &["params"], None);
@@ -235,9 +333,17 @@ async fn use_tool(params: Option<Value>, toolbox: &dyn Toolbox) -> Result<Value,
         Some(Value::Object(given)) => given,
         Some(other) => return wrong("record", &["params", "arguments"], Some(&other)),
     };
+    // What a server gave a client to bring back. This one never gives any.
+    if params
+        .get("requestState")
+        .is_some_and(|state| !state.is_string())
+    {
+        let mistake = Mistake::new(WRONG_PARAMS, "Invalid or expired requestState");
+        return Err(mistake.with(json!({ "reason": "invalid_request_state" })));
+    }
     let tool = tools(toolbox.is_for_an_agent()).find(|tool| tool.name == name);
     let Some(tool) = tool.filter(|tool| toolbox.has(&tool.name)) else {
-        return Err((WRONG_PARAMS, format!("Tool {name} not found")));
+        return Err(Mistake::new(WRONG_PARAMS, format!("Tool {name} not found")));
     };
     if let Err(mistakes) = arguments::check(&name, &tool.input, &mut given) {
         let text = format!("Input validation error: Invalid arguments for tool {name}: {mistakes}");
@@ -372,7 +478,7 @@ mod tests {
         let reply = answer(&sent, request.to_string().as_bytes(), &Empty).await;
         let body = match reply.body {
             Body::Empty => String::new(),
-            Body::Json(text) | Body::Events(text) => text,
+            Body::Json(text) | Body::Events(text) | Body::Listening(text) => text,
         };
         (reply.status.as_u16(), body)
     }
@@ -396,7 +502,7 @@ mod tests {
     #[tokio::test]
     async fn answers_are_the_same_as_paseos() {
         let all: Vec<Recorded> = serde_json::from_str(include_str!("recorded.json")).unwrap();
-        assert!(all.len() > 30);
+        assert!(all.len() > 150);
         for one in all {
             let found = ask(&one.headers, &one.request).await;
             assert_eq!(found, (one.status, one.body), "{}", one.name);
