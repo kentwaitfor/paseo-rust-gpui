@@ -37,6 +37,7 @@ mod references;
 mod removing;
 mod rewind;
 mod screens;
+mod scripts;
 mod search;
 mod selecting;
 mod sending;

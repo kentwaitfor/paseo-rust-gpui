@@ -633,6 +633,18 @@ impl Daemon for Shared {
             client.close_terminals(ids).await
         });
     }
+
+    fn start_script(&self, workspace: &str, script: &str) -> Answer<Option<String>> {
+        let client = self.client.clone();
+        let (workspace, script) = (workspace.to_owned(), script.to_owned());
+        Box::pin(async move { client.start_script(&workspace, &script).await })
+    }
+
+    fn stop_script(&self, script: &str, terminal: &str) -> Answer<()> {
+        let client = self.client.clone();
+        let (script, terminal) = (script.to_owned(), terminal.to_owned());
+        Box::pin(async move { client.stop_script(&script, &terminal).await })
+    }
 }
 
 impl Connected {
@@ -762,6 +774,7 @@ fn told(
         },
         has_labels: can("workspaceLabels"),
         profiles: Profile::all(profiles),
+        url_host: Some(client.address().host().to_owned()),
         directory: directory.shown(),
     }
 }

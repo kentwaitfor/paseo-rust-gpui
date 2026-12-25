@@ -54,6 +54,7 @@ use crate::new_workspace::{Origin, Page};
 use crate::profiles::Profiles;
 use crate::reading::Reading;
 use crate::removing::Removals;
+use crate::scripts::Runs;
 use crate::selecting::Selecting;
 use crate::sending::Sending;
 use crate::sidebar_order;
@@ -127,6 +128,8 @@ pub struct Screens {
     lightbox: Entity<Lightbox>,
     /// The tab in whose chat the large picture is.
     enlarged_in: Option<Subject>,
+    /// The scripts that the user starts and stops.
+    pub(crate) runs: Runs,
     pub(crate) boxes: Boxes,
     pub(crate) new_agents: NewAgents,
     /// By the folders. They stay for when the user comes back to one.
@@ -151,7 +154,7 @@ pub struct Screens {
     pub(crate) selecting: Option<Selecting>,
     pub(crate) window: AnyWindowHandle,
     pub(crate) list: Entity<ListView>,
-    header: Entity<HeaderView>,
+    pub(crate) header: Entity<HeaderView>,
     pub(crate) row: Entity<TabsView>,
     switcher: Entity<SwitcherView>,
     /// What the daemon knows of this.
@@ -160,7 +163,7 @@ pub struct Screens {
     kept_open: BTreeSet<String>,
     /// What the open chat waits for.
     pub(crate) notice: Entity<Notice>,
-    _subscriptions: [Subscription; 12],
+    _subscriptions: [Subscription; 13],
 }
 
 impl Screens {
@@ -188,6 +191,8 @@ impl Screens {
             let time = clock.clone();
             let row = cx.new(|cx| TabsView::new(move |cx| time(cx), cx));
             let switcher = cx.new(SwitcherView::new);
+            let header = cx.new(|cx| HeaderView::new(switcher.clone(), cx));
+            let scripts = header.read(cx).scripts().clone();
             Self::hear_keys(window, cx);
             let files = daemon.clone();
             let ask = move |file: There, unless: Option<String>| -> Answered {
@@ -205,6 +210,7 @@ impl Screens {
                     cx.subscribe_in(&subagents.view, window, Self::hear_track),
                     cx.subscribe_in(&switcher, window, Self::hear_tabs),
                     cx.subscribe_in(&unsent, window, Self::follow_unsent),
+                    cx.subscribe_in(&scripts, window, Self::hear_scripts),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
                     cx.subscribe_in(&own_shell, window, Self::hear_shell),
@@ -252,6 +258,7 @@ impl Screens {
                 making: BTreeMap::new(),
                 closing: BTreeSet::new(),
                 rewinding: BTreeSet::new(),
+                runs: Runs::default(),
                 window: window.window_handle(),
                 album: cx.new(|_| Album::new(Rc::new(ask), Rc::new(load))),
                 lightbox: cx.new(|cx| Lightbox::new(cx)),
@@ -275,7 +282,7 @@ impl Screens {
                 managing: managing::Open::default(),
                 selecting: None,
                 list,
-                header: cx.new(|_| HeaderView::new(switcher.clone())),
+                header,
                 row,
                 switcher,
                 viewed: None,
@@ -447,6 +454,7 @@ impl Screens {
         self.remember_project();
         self.show_page(window, cx);
         self.make_terminal(window, cx);
+        self.restart_scripts(window, cx);
         self.list_terminals(cx);
         self.follow_agents();
         self.follow_terminals();
@@ -472,6 +480,7 @@ impl Screens {
         let heading = heading.and_then(|key| self.told.directory.workspaces.get(&key.id));
         let heading = heading.map(Heading::of);
         self.header.update(cx, |view, cx| view.show(heading, cx));
+        self.show_scripts(cx);
 
         self.show_tabs(cx);
         self.show_chats(window, cx);
@@ -544,6 +553,9 @@ impl Screens {
                 let _ = window.update(cx, |_, window, cx| {
                     screens.update(cx, |screens, cx| {
                         screens.lists.insert(key.clone(), list);
+                        if let Some(tabs) = screens.tabs.get_mut(&key) {
+                            tabs.forget_started();
+                        }
                         screens.show(window, cx);
                     })
                 });

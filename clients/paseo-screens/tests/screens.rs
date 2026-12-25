@@ -111,6 +111,8 @@ mod reading;
 mod removing;
 #[path = "screens/rewind.rs"]
 mod rewind;
+#[path = "screens/scripts.rs"]
+mod scripts;
 #[path = "screens/selecting.rs"]
 mod selecting;
 #[path = "screens/senders.rs"]
@@ -216,6 +218,13 @@ enum Started {
     Waits(Waker),
     Done(Result<String, Failure>),
 }
+
+/// What the original's daemon can do with terminals.
+const ALL: Abilities = Abilities {
+    restores: true,
+    owns_sizes: true,
+    owns_colors: true,
+};
 
 /// How long the daemon takes to answer.
 const WHILE: Duration = Duration::from_millis(100);
@@ -371,6 +380,16 @@ impl Daemon for Asked {
 
     fn close_terminals(&self, ids: Vec<String>) {
         self.note(format!("close all {}", ids.join(" ")));
+    }
+
+    fn start_script(&self, workspace: &str, script: &str) -> Answer<Option<String>> {
+        self.note(format!("start {script} in {workspace}"));
+        self.answer(Some("run".into()))
+    }
+
+    fn stop_script(&self, script: &str, terminal: &str) -> Answer<()> {
+        self.note(format!("stop {script} in {terminal}"));
+        self.answer(())
     }
 
     fn attach(
@@ -802,11 +821,7 @@ impl App {
             host: Some("host".into()),
             is_connected,
             has_times: true,
-            terminals: Abilities {
-                restores: true,
-                owns_sizes: true,
-                owns_colors: true,
-            },
+            terminals: ALL,
             has_queue: true,
             detaches: true,
             shows_subagents: true,
@@ -1245,7 +1260,7 @@ fn with_terminals(terminals: &[&str]) -> App {
 fn wanted(app: &App) -> Vec<String> {
     let mut told = app.asked.take();
     told.retain(|told| {
-        ["create", "rename", "close"]
+        ["create", "rename", "close", "start", "stop"]
             .iter()
             .any(|start| told.starts_with(start))
     });

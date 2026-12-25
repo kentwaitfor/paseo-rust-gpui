@@ -38,7 +38,8 @@ use paseo_protocol::{
     OpenProjectRequest, ProviderSnapshotEntry, ProviderSnapshotEntryStatus,
     SendAgentMessageRequest, SessionOutboundMessage, SetDaemonConfigRequestMessage,
     SubscribeTerminalRequest, WSClientType, WorkspaceCreateRequestSource, WorkspaceLabelColor,
-    WorkspaceLabelDefinition, WorkspaceUpdateMessagePayload,
+    WorkspaceLabelDefinition, WorkspaceScriptLifecycle, WorkspaceScriptPayload,
+    WorkspaceUpdateMessagePayload,
 };
 use paseo_terminal::attachment::{self, TerminalId};
 use paseo_terminal::claims::Intent as SizeIntent;
@@ -1480,6 +1481,60 @@ async fn the_terminals_of_a_workspace_follow_the_daemon() {
     .await;
 
     drop((terminals, client, writer));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+/// What the daemon says of the only script of the only workspace.
+fn script(shown: &directory::Shown) -> Option<&WorkspaceScriptPayload> {
+    let workspace = shown.workspaces.iter().next()?;
+    workspace.scripts.iter().flatten().next()
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn a_script_starts_and_stops() {
+    let daemon = Daemon::start(None).await;
+    let client = daemon.client("reader", None);
+    client.connect().await.unwrap();
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-scripts-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let config = r#"{ "scripts": { "web": { "type": "service", "command": "exec cat" } } }"#;
+    std::fs::write(folder.join("paseo.json"), config).unwrap();
+    let place = Place {
+        workspace: open_project(&client, &folder).await,
+        folder: folder.to_str().unwrap().into(),
+    };
+    let mut terminals = client.terminals(place.clone());
+    let mut directory = client.directory();
+    let stopped = |shown: &directory::Shown| {
+        script(shown).is_some_and(|own| own.lifecycle == WorkspaceScriptLifecycle::Stopped)
+    };
+    looks(&mut directory, stopped).await;
+
+    let started = client.start_script(&place.workspace, "web").await.unwrap();
+    let id = started.expect("it runs in a terminal");
+    lists(&mut terminals, |list| list.get(&id).is_some()).await;
+    looks(&mut directory, |shown| {
+        script(shown).is_some_and(|own| {
+            own.lifecycle == WorkspaceScriptLifecycle::Running
+                && own.terminal_id == Some(Some(id.clone()))
+                && own.port.is_some()
+        })
+    })
+    .await;
+
+    client.stop_script("web", &id).await.unwrap();
+    looks(&mut directory, stopped).await;
+    lists(&mut terminals, |list| list.terminals.is_empty()).await;
+
+    let missing = client.start_script(&place.workspace, "missing").await;
+    assert!(
+        matches!(&missing, Err(Failure::Refused { error, .. }) if error.contains("missing")),
+        "{missing:?}"
+    );
+    drop((terminals, directory, client));
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
 }

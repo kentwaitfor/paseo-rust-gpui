@@ -1,4 +1,4 @@
-//! What stands above an open workspace: its title, and the project that it belongs to.
+//! What stands above an open workspace: its title, the project that it belongs to, and its scripts.
 
 use gpui::prelude::*;
 use gpui::{Context, Div, Entity, FontWeight, Pixels, SharedString, Stateful, Window, div, px};
@@ -10,6 +10,7 @@ use paseo_ui::theme::{ActiveTheme, Theme, radius};
 use paseo_workspaces::Heading;
 
 use crate::names;
+use crate::scripts::ScriptsView;
 use crate::switcher::SwitcherView;
 
 pub struct HeaderView {
@@ -17,14 +18,23 @@ pub struct HeaderView {
     heading: Option<Heading>,
     /// Behind the title, in a narrow window.
     switcher: Entity<SwitcherView>,
+    scripts: Entity<ScriptsView>,
 }
 
 impl HeaderView {
-    pub fn new(switcher: Entity<SwitcherView>) -> Self {
+    pub fn new(switcher: Entity<SwitcherView>, cx: &mut Context<Self>) -> Self {
+        let scripts = cx.new(ScriptsView::new);
+        cx.observe(&scripts, |_, _, cx| cx.notify()).detach();
         Self {
             heading: None,
             switcher,
+            scripts,
         }
+    }
+
+    /// Their button, which says what the user wants of them.
+    pub fn scripts(&self) -> &Entity<ScriptsView> {
+        &self.scripts
     }
 
     pub fn show(&mut self, heading: Option<Heading>, cx: &mut Context<Self>) {
@@ -65,10 +75,19 @@ impl Render for HeaderView {
         };
         let switcher = (header == Header::Compact).then(|| self.switcher.clone());
         // The switcher is always at the end, whatever the title needs.
+        // On a phone, the original has them in a menu of the header, which does not exist here yet.
+        let has_scripts = header == Header::Full && !self.scripts.read(cx).is_empty();
+        let scripts = has_scripts.then(|| {
+            let scripts = div().flex_none().ml_auto();
+            scripts.child(self.scripts.clone())
+        });
         let place = |title: Div| {
             let title = title.when(switcher.is_some(), |title| title.flex_1());
             let place = div().size_full().flex().items_center().gap_2();
-            place.child(title.min_w_0()).children(switcher)
+            place
+                .child(title.min_w_0())
+                .children(switcher)
+                .children(scripts)
         };
         let Some(heading) = &self.heading else {
             return place(div().child(missing(width, theme)));

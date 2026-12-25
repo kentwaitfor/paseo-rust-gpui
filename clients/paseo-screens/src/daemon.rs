@@ -135,6 +135,10 @@ pub trait Daemon:
     fn close_terminal(&self, id: &str);
     /// As above, but if it fails they come back only with the next change.
     fn close_terminals(&self, ids: Vec<String>);
+    /// Starts a script of a workspace. Gives the ID of its terminal, if there is one.
+    fn start_script(&self, workspace: &str, script: &str) -> Answer<Option<String>>;
+    /// Ends a script by the terminal that it runs in.
+    fn stop_script(&self, script: &str, terminal: &str) -> Answer<()>;
     /// Follows what a terminal shows, until the task is dropped.
     fn attach(
         &self,
@@ -279,5 +283,7 @@ pub struct Told {
     pub has_labels: bool,
     /// What the user can start in a new terminal.
     pub profiles: Vec<Profile>,
+    /// The machine that it runs on as a URL has it, if the app reaches it directly.
+    pub url_host: Option<String>,
     pub directory: directory::Shown,
 }

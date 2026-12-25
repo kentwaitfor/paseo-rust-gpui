@@ -54,7 +54,7 @@ fn opened(size: Size<Pixels>, heading: Option<Heading>, tabs: Vec<Tab>) -> (Driv
         })
         .detach();
         let header = cx.new(|cx| {
-            let mut header = HeaderView::new(switcher);
+            let mut header = HeaderView::new(switcher, cx);
             header.show(heading, cx);
             header
         });
