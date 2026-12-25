@@ -28,6 +28,7 @@ pub mod project_files;
 pub mod registry;
 pub mod service_ports;
 mod shapes;
+pub mod shell;
 mod shrink;
 pub mod ssh;
 pub mod storage;

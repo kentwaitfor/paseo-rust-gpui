@@ -31,6 +31,7 @@ mod icons;
 mod labels;
 mod looks;
 mod notices;
+mod setups;
 mod terminals;
 mod workspaces;
 
@@ -134,6 +135,7 @@ struct Wanted {
     presence: Option<Presence>,
     /// Creations, by kind and by the key that the client gave them.
     creations: Vec<(String, CreationSnapshotKind, String)>,
+    setups: Vec<setups::WantedSetup>,
     /// Lists of clients, and whether they have programs too.
     clients: Vec<(String, bool)>,
     /// Copies of the labels, and the last change that each one has.
@@ -295,6 +297,7 @@ impl Outbox {
             wanted.heads.len(),
             wanted.events.len(),
             wanted.creations.len(),
+            wanted.setups.len(),
             wanted.clients.len(),
             wanted.files.len(),
             wanted.terminals.len(),
@@ -343,6 +346,7 @@ impl Outbox {
         wanted.events.retain(|(id, _)| id != subscription);
         wanted.notifying.retain(|(id, _)| id != subscription);
         wanted.creations.retain(|(id, ..)| id != subscription);
+        wanted.setups.retain(|one| one.subscription != subscription);
         wanted.clients.retain(|(id, _)| id != subscription);
         wanted.timelines.retain(|(id, _)| id != subscription);
         wanted.files.retain(|(id, _)| id != subscription);
@@ -421,6 +425,7 @@ impl Outbox {
             Update::Retired(retired) => self.retired(retired, daemon).await,
             Update::Clients => self.client_list(daemon),
             Update::Creation(at) => self.creation(at),
+            Update::Setup(news) => self.setup(news),
             Update::Notice(notice) => match self.form.old {
                 Some(old) => self.old_notice(old, notice, daemon).await,
                 None => self.notice(notice, daemon),
@@ -462,7 +467,8 @@ impl Old {
             | Event::CheckoutStatusUpdate
             | Event::ScriptStatusUpdate
             | Event::StatusDaemonConfigChanged
-            | Event::StatusServerInfo => true,
+            | Event::StatusServerInfo
+            | Event::WorkspaceSetupProgress => true,
             // The daemon has no other events yet that such clients get unasked.
             _ => false,
         }
