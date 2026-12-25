@@ -23,7 +23,7 @@ use crate::names::{Name, Named};
 use crate::overlay::Overlay;
 use crate::pointer::Pointer;
 use crate::popup::{focus_beside, is_compact};
-use crate::shell::{FocusNext, FocusPrevious, ToggleSidebar};
+use crate::shell::{FocusNext, FocusPrevious};
 use crate::text_button::{Look, TextButton};
 use crate::theme::{ActiveTheme, radius};
 
@@ -198,7 +198,6 @@ impl Render for Dialog {
             .on_action(cx.listener(|dialog, _: &FocusPrevious, window, cx| {
                 focus_beside(&dialog.focus, true, window, cx);
             }))
-            .on_action(|_: &ToggleSidebar, _, _| {})
             .bg(gpui::black().opacity(0.55))
             .p_6()
             .flex()

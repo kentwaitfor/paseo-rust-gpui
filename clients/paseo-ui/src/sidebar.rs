@@ -5,6 +5,7 @@ use gpui::prelude::*;
 use gpui::{
     AnyView, App, Background, Div, Role, Stateful, div, linear_color_stop, linear_gradient, px, svg,
 };
+use paseo_shortcuts::Action;
 
 use crate::button::{Place, header_button, icon_button};
 use crate::control::{Control, Press, Ring, Tooltip};
@@ -13,8 +14,8 @@ use crate::grab::moves_window;
 use crate::icon::Icon;
 use crate::layout::{Layout, Sizing, ToggleOwner};
 use crate::names::{self, Name, Named};
-use crate::shell::AddProject;
 use crate::shortcut::Shortcut;
+use crate::shortcuts::{self, KeyHint};
 use crate::theme::{ActiveTheme, Theme, icon, radius};
 use crate::toast;
 
@@ -185,7 +186,7 @@ fn top_line(layout: &Layout, press: Press, theme: &Theme) -> Div {
     let sizing = layout.sizing;
     let action = |(name, label): (Name, _), icon, key| {
         let color = theme.colors.foreground_muted;
-        let tooltip = Tooltip::new(label, Side::Bottom).shortcut(Shortcut::same(key));
+        let tooltip = Tooltip::new(label, Side::Bottom).shortcut(key);
         icon_button((name, label), icon, color, Place::Header, sizing, theme).tooltip(tooltip)
     };
     let beyond_icon = (Place::Header.size(sizing) - Place::Header.glyph(sizing)) / 2.;
@@ -210,11 +211,15 @@ fn top_line(layout: &Layout, press: Press, theme: &Theme) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(2.))
-                .child(action((names::SIDEBAR_SEARCH, "Search"), Icon::Search, "K"))
+                .child(action(
+                    (names::SIDEBAR_SEARCH, "Search"),
+                    Icon::Search,
+                    Action::ToggleCommandCenter,
+                ))
                 .child(action(
                     (names::SIDEBAR_NEW_WORKSPACE, "New workspace"),
                     Icon::Plus,
-                    "N",
+                    Action::NewWorkspace,
                 )),
         )
 }
@@ -288,12 +293,12 @@ fn usage(sizing: Sizing, theme: &Theme) -> Div {
 }
 
 /// The buttons of the footer, in their order.
-const FOOTER: [(Name, &str, Icon, Option<&str>); 6] = [
+const FOOTER: [(Name, &str, Icon, Option<Action>); 6] = [
     (
         names::SIDEBAR_ADD_PROJECT,
         "Add project",
         Icon::FolderPlus,
-        Some("O"),
+        Some(Action::OpenProject),
     ),
     (names::SIDEBAR_HOSTS, "Hosts", Icon::Server, None),
     (
@@ -313,7 +318,7 @@ const FOOTER: [(Name, &str, Icon, Option<&str>); 6] = [
         names::SIDEBAR_SETTINGS,
         "Settings",
         Icon::Settings,
-        Some(","),
+        Some(Action::ToggleSettings),
     ),
 ];
 
@@ -325,12 +330,12 @@ fn footer(layout: &Layout, settings: Press, theme: &Theme) -> Div {
     let mut buttons = FOOTER.into_iter().map(|(name, label, icon, key)| {
         let color = theme.colors.foreground_muted;
         let tooltip = Tooltip {
-            shortcut: key.map(Shortcut::same),
+            shortcut: key.map(KeyHint::Of),
             ..Tooltip::new(label, Side::Top)
         };
         let press: Option<Press> = if name == names::SIDEBAR_ADD_PROJECT {
             Some(Box::new(|_, window, cx| {
-                window.dispatch_action(Box::new(AddProject), cx);
+                shortcuts::run(Action::OpenProject, window, cx);
             }))
         } else if name == names::SIDEBAR_SETTINGS {
             settings.take()

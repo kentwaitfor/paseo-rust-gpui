@@ -102,7 +102,7 @@ impl App {
         Self {
             shell: cx.new(|cx| {
                 let mut shell = open(window, cx);
-                shell.switch_with(switcher.clone().into(), cx);
+                shell.cover_with(switcher.clone().into(), cx);
                 shell
             }),
             switcher,

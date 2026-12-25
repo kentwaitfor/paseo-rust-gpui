@@ -11,7 +11,7 @@ use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
-use crate::shortcut::{Keyboard, Shortcut};
+use crate::shortcuts::KeyHint;
 use crate::theme::{ActiveTheme, Theme, icon, radius};
 
 /// Where a button is, which decides its size and shape.
@@ -206,7 +206,7 @@ impl Look {
 pub(crate) fn text_button(
     (name, label): (Name, SharedString),
     look: Look,
-    shortcut: Option<Shortcut>,
+    shortcut: Option<KeyHint>,
     sizing: Sizing,
     window: &Window,
     cx: &App,
@@ -235,9 +235,9 @@ pub(crate) fn text_button(
         .text_color(theme.colors.foreground)
         .active(|style| style.opacity(0.85))
         .child(label)
-        .children(shortcut.map(|shortcut| {
+        .children(shortcut.and_then(|shortcut| {
             // The badge has room around it, which would come on top of the gap.
-            shortcut.badge(Keyboard::of(cx), line, theme).ml(px(-4.))
+            Some(shortcut.draw(line, cx)?.ml(px(-4.)))
         }));
     Control::new(name, button, Ring::Around(radius::FULL))
 }

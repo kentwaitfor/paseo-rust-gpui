@@ -21,6 +21,7 @@ use paseo_ui::pointer::Pointer;
 use paseo_ui::scroller::sideways;
 use paseo_ui::segments::{Pill, pills, pills_in_line};
 use paseo_ui::shell::{FocusNext, FocusPrevious};
+use paseo_ui::shortcuts::COMMAND_CENTER;
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 use paseo_ui::tight::tight;
 
@@ -436,6 +437,7 @@ impl<T: Looks> CenterView<T> {
             .role(Role::Dialog)
             .aria_label("Command center")
             .track_focus(&self.focus)
+            .key_context(COMMAND_CENTER)
             .on_key_down(cx.listener(Self::hear_key))
             .on_action(cx.listener(|view, _: &FocusNext, window, cx| {
                 view.tab_key(false, window, cx);

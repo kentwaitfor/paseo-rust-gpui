@@ -21,6 +21,7 @@ use paseo_ui::names::Named;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::FocusPrevious;
 use paseo_ui::shortcut::{Keyboard, Shortcut};
+use paseo_ui::shortcuts::MESSAGE_INPUT;
 use paseo_ui::text_field::{Help, Kind, TextField, TextFieldEvent};
 use paseo_ui::theme::ActiveTheme;
 
@@ -490,6 +491,7 @@ impl MessageBox {
         };
         div()
             .named(names::BOX)
+            .key_context(MESSAGE_INPUT)
             .relative()
             .min_h_0()
             .flex()

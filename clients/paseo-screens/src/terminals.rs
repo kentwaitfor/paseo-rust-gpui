@@ -1,11 +1,11 @@
 //! What the user does with the tabs of terminals: opening and naming them.
 
 use gpui::prelude::*;
-use gpui::{App, ClipboardItem, Context, KeyBinding, NoAction, Task, WeakEntity, Window, actions};
+use gpui::{App, ClipboardItem, Context, KeyBinding, NoAction, Task, Window};
 use paseo_client::directory::Progress;
 use paseo_client::terminals::{Place, Terminal};
 use paseo_ui::rename::Rename;
-use paseo_ui::shortcut::Keyboard;
+use paseo_ui::shortcuts::TERMINAL;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::{Subject, WorkspaceKey};
@@ -14,27 +14,14 @@ use crate::names;
 use crate::screens::Screens;
 use crate::terminal::default_colors;
 
-actions!(workspace, [NewTerminal, CloseTab]);
-
 /// Of the title of a terminal.
 const MOST_LETTERS: usize = 200;
 
-/// Sets up the keys that work everywhere in the app.
+/// Sets up the keys that a terminal needs for itself.
 pub fn init(cx: &mut App) {
-    // The first is how it is written, and the second what some systems tell.
-    let new = |keys| KeyBinding::new(keys, NewTerminal, None);
-    cx.bind_keys(["ctrl-shift-`", "ctrl-~"].map(new));
-    let is_mac = *cx.global::<Keyboard>() == Keyboard::Mac;
-    // A browser keeps the usual keys for its own tabs.
-    let close = match (cfg!(target_family = "wasm"), is_mac) {
-        (true, _) => "alt-shift-w",
-        (false, true) => "cmd-w",
-        (false, false) => "ctrl-w",
-    };
-    cx.bind_keys([KeyBinding::new(close, CloseTab, None)]);
-    // The program in a terminal needs these.
-    let for_program = |keys| KeyBinding::new(keys, NoAction, Some("Terminal"));
-    cx.bind_keys(["ctrl-b", "ctrl-w", "tab", "shift-tab"].map(for_program));
+    // They move the focus elsewhere.
+    let for_program = |keys| KeyBinding::new(keys, NoAction, Some(TERMINAL));
+    cx.bind_keys(["tab", "shift-tab"].map(for_program));
 }
 
 /// A terminal that the user wants in a workspace.
@@ -45,28 +32,6 @@ pub(crate) enum Making {
 }
 
 impl Screens {
-    /// The keys work wherever the focus is.
-    pub(crate) fn hear_keys(window: &Window, cx: &mut Context<Self>) {
-        fn hear<A: gpui::Action>(
-            act: fn(&mut Screens, &mut Window, &mut Context<Screens>),
-            window: &Window,
-            cx: &mut Context<Screens>,
-        ) {
-            let (window, screens) = (window.window_handle(), cx.weak_entity());
-            App::on_action(cx, move |_: &A, cx| {
-                let screens: WeakEntity<Screens> = screens.clone();
-                // The window is busy with the key.
-                cx.defer(move |cx| {
-                    let _ = window.update(cx, |_, window, cx| {
-                        screens.update(cx, |screens, cx| act(screens, window, cx))
-                    });
-                });
-            });
-        }
-        hear::<NewTerminal>(Self::new_terminal, window, cx);
-        hear::<CloseTab>(Self::close_shown, window, cx);
-    }
-
     /// Where terminals of the open workspace start, if the daemon said so.
     pub(crate) fn place(&self) -> Option<Place> {
         let said = self.workspace()?;

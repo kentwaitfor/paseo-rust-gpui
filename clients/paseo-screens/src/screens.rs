@@ -21,10 +21,11 @@ use paseo_terminal::session::Place;
 use paseo_ui::control::Press;
 use paseo_ui::layout::Viewport;
 use paseo_ui::shell::{Screen, Shell};
+use paseo_ui::shortcuts;
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::{
-    Activities, Arrangement, Heading, Host, HostId, List, Subject, Tabs, WorkspaceKey, list,
+    Activities, Arrangement, Heading, HostId, List, Subject, Tabs, WorkspaceKey, list,
 };
 use paseo_workspaces_view::{
     HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
@@ -34,11 +35,12 @@ use crate::adding::Projects;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
+use crate::keys::Switching;
 use crate::terminal::TerminalPane;
 use crate::terminals::{Making, copy_id};
 use crate::{last, names, waiting};
 
-type Clock = Rc<dyn Fn(&App) -> Zoned>;
+pub(crate) type Clock = Rc<dyn Fn(&App) -> Zoned>;
 
 /// It draws what is below the header of the open workspace.
 pub struct Screens {
@@ -47,7 +49,7 @@ pub struct Screens {
     pub(crate) shell: WeakEntity<Shell>,
     pub(crate) told: Told,
     pub(crate) loaded: chats::Shown,
-    activities: Activities,
+    pub(crate) activities: Activities,
     arrangement: Arrangement,
     /// The open workspace.
     pub(crate) selected: Option<WorkspaceKey>,
@@ -79,6 +81,7 @@ pub struct Screens {
     header: Entity<HeaderView>,
     pub(crate) row: Entity<TabsView>,
     switcher: Entity<SwitcherView>,
+    pub(crate) switching: Switching,
     /// What the daemon knows of this.
     viewed: Option<String>,
     folder: Option<String>,
@@ -107,7 +110,6 @@ impl Screens {
             let time = clock.clone();
             let row = cx.new(|cx| TabsView::new(move |cx| time(cx), cx));
             let switcher = cx.new(SwitcherView::new);
-            Self::hear_keys(window, cx);
             let mut screens = Self {
                 _subscriptions: [
                     cx.subscribe_in(&list, window, Self::hear_list),
@@ -118,6 +120,7 @@ impl Screens {
                     cx.subscribe_in(&own_shell, window, Self::hear_shell),
                 ],
                 daemon,
+                switching: Switching::new(clock.clone(), window, cx),
                 clock,
                 shell: weak,
                 told: Told::default(),
@@ -148,11 +151,14 @@ impl Screens {
                 kept_open: BTreeSet::new(),
             };
             if let Some(key) = selected {
+                screens.switching.visit(&key, &*storage(cx));
                 screens.select(key);
             }
             screens.show(window, cx);
             screens
         });
+        shortcuts::answer(&screens, window, cx);
+        shell.cover_with(screens.read(cx).switching.view.clone().into(), cx);
         let own = screens.read(cx);
         let (list, header) = (own.list.clone(), own.header.clone());
         let own_is_open = own.selected.is_some();
@@ -221,20 +227,9 @@ impl Screens {
         let Some(id) = self.host() else {
             return nothing();
         };
-        let directory = &self.told.directory;
-        self.activities.follow(directory.agents.iter(), &id);
-        let has_told = directory.workspaces_progress == Progress::Ready
-            || directory.workspaces.iter().next().is_some();
-        let host = Host {
-            id: &id,
-            told: has_told.then(|| (&directory.workspaces).into()),
-            activities: &self.activities,
-            is_connected: self.told.is_connected,
-            has_times: self.told.has_times,
-            adds_workspaces: self.told.adds_workspaces,
-            adds_loose_workspaces: self.told.adds_loose_workspaces,
-            can: self.told.workspaces,
-        };
+        self.activities
+            .follow(self.told.directory.agents.iter(), &id);
+        let host = self.told.as_host(&id, &self.activities);
         list(&[host], &mut self.arrangement, self.selected.as_ref())
     }
 
@@ -557,18 +552,16 @@ impl Screens {
     }
 
     /// Opens a workspace, and on a phone goes from the list to it.
-    fn go_to(&mut self, key: WorkspaceKey, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn go_to(&mut self, key: WorkspaceKey, window: &mut Window, cx: &mut Context<Self>) {
         last::write(&*storage(cx), &key);
+        self.switching.visit(&key, &*storage(cx));
         self.attention.look_back();
         self.select(key);
         self.show_in_shell(Some(self.header.clone().into()), cx);
-        let size = window.viewport_size();
-        if Viewport::new(size.width.into(), size.height.into()).is_compact() {
-            // Without the shell there is nothing left to show it in.
-            let _ = self
-                .shell
-                .update(cx, |shell, cx| shell.toggle_sidebar(window, cx));
-        }
+        // Without the shell there is nothing left to show it in.
+        let _ = self
+            .shell
+            .update(cx, |shell, cx| shell.go_to_main(window, cx));
     }
 
     fn show_in_shell(&self, header: Option<AnyView>, cx: &mut Context<Self>) {

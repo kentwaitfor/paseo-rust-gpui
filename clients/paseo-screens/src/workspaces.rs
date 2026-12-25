@@ -2,12 +2,13 @@
 
 use gpui::prelude::*;
 use gpui::{ClipboardItem, Context, Window};
+use paseo_client::directory::Progress;
 use paseo_ui::rename::Rename;
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::{Action, WorkspaceKey};
+use paseo_workspaces::{Action, Activities, Host, HostId, WorkspaceKey};
 use paseo_workspaces_view::names;
 
-use crate::daemon::Answer;
+use crate::daemon::{Answer, Told};
 use crate::screens::Screens;
 
 /// What a daemon does with its workspaces. What comes of it is in the directory.
@@ -17,6 +18,25 @@ pub trait ChangesWorkspaces {
     fn pin_workspace(&self, workspace: &str, is_pinned: bool) -> Answer<()>;
     fn mark_workspace_read(&self, workspace: &str) -> Answer<()>;
     fn mark_workspace_unread(&self, workspace: &str) -> Answer<()>;
+}
+
+impl Told {
+    /// What the list and the switcher need of it. `id` is its own.
+    pub(crate) fn as_host<'a>(&'a self, id: &'a HostId, activities: &'a Activities) -> Host<'a> {
+        let directory = &self.directory;
+        let has_told = directory.workspaces_progress == Progress::Ready
+            || directory.workspaces.iter().next().is_some();
+        Host {
+            id,
+            told: has_told.then(|| (&directory.workspaces).into()),
+            activities,
+            is_connected: self.is_connected,
+            has_times: self.has_times,
+            adds_workspaces: self.adds_workspaces,
+            adds_loose_workspaces: self.adds_loose_workspaces,
+            can: self.workspaces,
+        }
+    }
 }
 
 impl Screens {

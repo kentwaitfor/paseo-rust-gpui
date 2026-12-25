@@ -44,6 +44,8 @@ use paseo_workspaces::{Abilities as WorkspaceAbilities, HostId, Subject, Workspa
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
 
+mod keys;
+
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
 const TIME: &str = "2026-01-01T00:00:00.000Z";

@@ -15,6 +15,7 @@ paseo-client = { path = "../paseo-client" }
 paseo-composer = { path = "../paseo-composer" }
 paseo-composer-view = { path = "../paseo-composer-view" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
+paseo-shortcuts = { path = "../paseo-shortcuts" }
 paseo-terminal = { path = "../paseo-terminal" }
 paseo-terminal-view = { path = "../paseo-terminal-view" }
 paseo-ui = { path = "../paseo-ui" }

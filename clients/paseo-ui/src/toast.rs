@@ -26,7 +26,7 @@ use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::{Layout, Placement, Sizing, Viewport};
 use crate::names::{Name, Named};
-use crate::shortcut::Shortcut;
+use crate::shortcuts::KeyHint;
 use crate::theme::{ActiveTheme, Theme, radius};
 
 pub const TOAST: Name = Name::new("app-toast");
@@ -74,7 +74,7 @@ pub enum Gone {
 pub struct Button {
     name: Name,
     label: SharedString,
-    shortcut: Option<Shortcut>,
+    shortcut: Option<KeyHint>,
     act: Act,
 }
 
@@ -98,8 +98,8 @@ impl Button {
 
     /// The keys that do the same. It only shows them.
     #[must_use]
-    pub fn shortcut(mut self, shortcut: Shortcut) -> Self {
-        self.shortcut = Some(shortcut);
+    pub fn shortcut(mut self, shortcut: impl Into<KeyHint>) -> Self {
+        self.shortcut = Some(shortcut.into());
         self
     }
 }

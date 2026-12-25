@@ -249,7 +249,7 @@ impl App {
         .detach();
         let shell = cx.new(|cx| {
             let mut shell = Shell::new(window, cx);
-            shell.switch_with(center.clone().into(), cx);
+            shell.cover_with(center.clone().into(), cx);
             shell.start(cx);
             shell
         });

@@ -9,6 +9,7 @@ mod boxes;
 mod closing;
 mod daemon;
 mod files;
+mod keys;
 mod last;
 pub mod names;
 mod screens;
@@ -22,5 +23,5 @@ pub use daemon::{Answer, Daemon, Delivery, FromTerminal, Hear, Switched, Told, W
 pub use last::last_host;
 pub use paseo_composer::{Available, Setup};
 pub use screens::Screens;
-pub use terminals::{CloseTab, NewTerminal, init};
+pub use terminals::init;
 pub use workspaces::ChangesWorkspaces;

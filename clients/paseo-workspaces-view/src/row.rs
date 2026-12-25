@@ -1,7 +1,9 @@
 //! The row of a workspace.
 
 use gpui::prelude::*;
-use gpui::{App, Div, Entity, MouseButton, MouseDownEvent, Role, SharedString, Window, div, px};
+use gpui::{
+    App, Div, Entity, FontWeight, MouseButton, MouseDownEvent, Role, SharedString, Window, div, px,
+};
 use jiff::Zoned;
 use paseo_ui::control::{Control, Press, Ring};
 use paseo_ui::icon::Icon;
@@ -40,6 +42,8 @@ pub(crate) struct Extras {
     pub(crate) has_open_menu: bool,
     /// In place of its title.
     pub(crate) field: Option<Entity<TitleField>>,
+    /// While the key is held that goes to it.
+    pub(crate) number: Option<usize>,
 }
 
 pub(crate) fn row(
@@ -66,6 +70,7 @@ pub(crate) fn row(
         None => title(own, extras.has_open_menu, &backdrop, theme).into_any_element(),
     };
     let has_scrim = extras.is_hovered && !sizes.shows_all;
+    let number = extras.number;
     let kebab = extras.kebab.map(|kebab| {
         let kebab = kebab.draw(&own.key, sizes, theme);
         (kebab, has_scrim.then(|| menu::scrim(&backdrop, theme)))
@@ -75,7 +80,15 @@ pub(crate) fn row(
         .items_start()
         .gap_2()
         .child(title)
-        .child(at_end(own, &backdrop, kebab, sizes, now, theme));
+        .child(at_end(
+            own,
+            &backdrop,
+            kebab,
+            number.is_some(),
+            sizes,
+            now,
+            theme,
+        ));
     let details = meta::meta(own, presses.open_change, sizes, cx);
     let element = div()
         .group(backdrop.item.clone())
@@ -107,6 +120,7 @@ pub(crate) fn row(
         })
         .child(
             div()
+                .relative()
                 .w_full()
                 .flex()
                 .items_start()
@@ -123,9 +137,34 @@ pub(crate) fn row(
                         .min_w_0()
                         .child(line)
                         .children(details.map(|line| line.opacity(dim))),
-                ),
+                )
+                .children(number.map(|number| draw_number(number, own, theme))),
         );
     Control::new(name, element, Ring::Around(radius::LG))
+}
+
+/// Over the end of the title.
+fn draw_number(number: usize, own: &Workspace, theme: &Theme) -> impl IntoElement {
+    div()
+        .named(names::number(&own.key))
+        .absolute()
+        .top(px(1.))
+        .right_0()
+        .min_w(px(18.))
+        .h(px(18.))
+        .px_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius::SM)
+        .border_1()
+        .border_color(theme.colors.surface2)
+        .bg(theme.colors.surface0)
+        .text_size(theme.font_sizes.sm)
+        .font_weight(FontWeight::MEDIUM)
+        .line_height(px(14.))
+        .text_color(theme.colors.foreground_muted)
+        .child(number.to_string())
 }
 
 /// All that a screen reader says of it.
@@ -178,6 +217,7 @@ fn at_end(
     own: &Workspace,
     backdrop: &Backdrop,
     kebab: Option<(Control, Option<impl IntoElement>)>,
+    has_number: bool,
     sizes: Sizes,
     now: &Zoned,
     theme: &Theme,
@@ -208,23 +248,33 @@ fn at_end(
         .children(waits)
         .children(beats)
         .child(
-            slot(own, backdrop, sizes, now, theme).when_some(kebab, |slot, (kebab, scrim)| {
-                slot.children(scrim).child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .right_0()
-                        .h(TITLE_LINE)
-                        .flex()
-                        .items_center()
-                        .child(kebab),
-                )
-            }),
+            slot(own, backdrop, has_number, sizes, now, theme).when_some(
+                kebab,
+                |slot, (kebab, scrim)| {
+                    slot.children(scrim).child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .h(TITLE_LINE)
+                            .flex()
+                            .items_center()
+                            .child(kebab),
+                    )
+                },
+            ),
         )
 }
 
 /// The time. Without a mouse to find it with, the menu of the row has its place.
-fn slot(own: &Workspace, backdrop: &Backdrop, sizes: Sizes, now: &Zoned, theme: &Theme) -> Div {
+fn slot(
+    own: &Workspace,
+    backdrop: &Backdrop,
+    has_number: bool,
+    sizes: Sizes,
+    now: &Zoned,
+    theme: &Theme,
+) -> Div {
     let colors = &theme.colors;
     let time = own.since.filter(|_| !sizes.shows_all).map(|since| {
         let color = match backdrop.is_selected {
@@ -243,7 +293,7 @@ fn slot(own: &Workspace, backdrop: &Backdrop, sizes: Sizes, now: &Zoned, theme: 
             .text_size(theme.font_sizes.sm)
             .line_height(TITLE_LINE)
             .text_color(color)
-            .when(own.is_archiving, |time| time.opacity(0.))
+            .when(own.is_archiving || has_number, |time| time.opacity(0.))
             .when(!backdrop.is_selected, |time| {
                 time.group_hover(backdrop.item.clone(), move |time| time.text_color(hovered))
                     .group_active(backdrop.item.clone(), move |time| time.text_color(pressed))

@@ -10,6 +10,7 @@ publish.workspace = true
 gpui = { version = "=0.3.0", default-features = false }
 jiff = { version = "0.2.46", default-features = false, features = ["std"] }
 paseo-client = { path = "../paseo-client" }
+paseo-shortcuts = { path = "../paseo-shortcuts" }
 paseo-ui = { path = "../paseo-ui" }
 paseo-workspaces = { path = "../paseo-workspaces" }
 
