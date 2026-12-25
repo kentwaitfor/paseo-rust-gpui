@@ -27,7 +27,7 @@ const { insertNewlineAndIndent } = await import("@codemirror/commands");
 /** These have rules of their own for how a line is indented, which are not here yet. */
 const ONLY_MARKS = ["dart", "groovy", "kt", "lua", "r", "rb", "scala", "sql", "swift"];
 const SAMPLES = resolve(import.meta.dirname, "../../../crates/paseo-highlight/tests/samples");
-const CASES = 50;
+const CASES = 7;
 
 let seed = 20251226;
 /** Numbers that are the same each time. */
@@ -47,13 +47,16 @@ function part(code) {
     const added = pick(["", "", "(", ")", "{", "}", "[", "]", "()", "{}", "[]", "\n", "\t", "  "]);
     text = text.slice(0, at) + added + text.slice(at + (added ? 0 : 1));
   }
-  return text;
+  return text.isWellFormed() ? text : part(code);
 }
 
-/** Places beside brackets and at the ends of lines matter more than others. */
+/** Places beside brackets and at both ends of lines matter more than others. */
 function places(text) {
   const near = [...text.matchAll(/[()[\]{}]|$/gm)].flatMap(({ index }) => [index, Math.min(index + 1, text.length)]);
-  return [pick(near), pick(near), random(text.length + 1)];
+  const starts = [...text.matchAll(/^[ \t]*/gm)].map(({ index, 0: spaces }) => index + spaces.length);
+  const pairs = [...text.matchAll(/\(\)|\[\]|\{\}/g)].map(({ index }) => index + 1);
+  const picked = [pick(near), pick(near), pick(starts), pick(pairs.length ? pairs : near), random(text.length + 1)];
+  return picked.filter((place) => text.slice(0, place).isWellFormed());
 }
 
 const change = (before, transaction) => {

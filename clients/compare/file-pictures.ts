@@ -69,6 +69,15 @@ const source = (page: any) => seen(page, "file-mode-source").click();
 /** The caret is not seen when the picture would be taken, but it is this much later. */
 const blink = (page: any) => page.waitForTimeout(500);
 
+/** Goes back beside the last bracket then. */
+async function write(page: any, text: string) {
+  await seen(page, "file-source-editor").locator(".cm-content").click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.type(text);
+  await page.keyboard.press("ArrowLeft");
+  await blink(page);
+}
+
 async function find(page: any, text: string) {
   await seen(page, "file-source-editor").locator(".cm-content").click({ position: { x: 100, y: 25 } });
   await page.keyboard.press("Control+f");
@@ -118,6 +127,8 @@ const cases: Record<string, [string, ((page: any) => Promise<void>)?]> = {
       await blink(page);
     },
   ],
+  brackets: ["edit.rs", (page) => write(page, "call(b);")],
+  "brackets-wrong": ["edit.rs", (page) => write(page, "call(b];")],
   conflict: [
     "conflict.rs",
     async (page) => {

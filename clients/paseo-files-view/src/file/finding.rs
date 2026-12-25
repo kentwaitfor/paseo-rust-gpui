@@ -4,6 +4,7 @@ use gpui::prelude::*;
 use gpui::{Bounds, Context, Entity, KeyDownEvent, Pixels, Subscription, Window, div, px};
 use paseo_ui::content::{Chosen, Covered, Source};
 use paseo_ui::find_bar::{FindBar, FindEvent, is_find};
+use paseo_ui::overlay;
 use paseo_ui::shortcut::Keyboard;
 
 use super::{Body, FileView, Presentation, Text};
@@ -125,7 +126,8 @@ impl FileView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if is_find(&event.keystroke, Keyboard::of(cx)) && self.find(window, cx) {
+        let is_wanted = is_find(&event.keystroke, Keyboard::of(cx)) && !overlay::is_open(cx);
+        if is_wanted && self.find(window, cx) {
             cx.stop_propagation();
         }
     }
