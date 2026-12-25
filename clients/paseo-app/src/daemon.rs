@@ -1,6 +1,7 @@
 //! The daemon that the app connects to when it starts.
 
 pub(crate) mod report;
+mod ways;
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
@@ -27,8 +28,7 @@ use paseo_client::upload::File;
 use paseo_hosts::{
     Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
 };
-use paseo_hosts_view::names::ADD_HOST;
-use paseo_hosts_view::{AddHost, Connect};
+use paseo_hosts_view::{AddHost, Connecting};
 use paseo_network::{
     Archiving, Client, Delivered, Event, NewTerminal, News, Queue, Shows, Status, Viewer,
 };
@@ -738,6 +738,9 @@ pub(crate) fn connect(
             Asked::DirectConnection => daemons.update(cx, |daemons, cx| {
                 daemons.ask_where(window, cx);
             }),
+            Asked::PairingLink => daemons.update(cx, |daemons, cx| {
+                daemons.ask_for_link(window, cx);
+            }),
             // The screens, the settings or the menu for help hear it.
             Asked::AddProject
             | Asked::OpenSettings
@@ -1002,7 +1005,7 @@ impl Daemons {
     /// Does what the pages of the hosts in the settings ask for.
     fn change(&mut self, change: HostChange, window: &mut Window, cx: &mut Context<Self>) {
         match change {
-            HostChange::Add => return self.ask_where(window, cx),
+            HostChange::Add => return self.ask_how(window, cx),
             HostChange::Rename(id, name) => self
                 .hosts
                 .change(|hosts, now| hosts.rename(&id, &name, now)),
@@ -1149,23 +1152,13 @@ impl Daemons {
     /// Opens the form for a direct connection.
     fn ask_where(&self, window: &mut Window, cx: &mut Context<Self>) {
         let form = cx.new(|cx| AddHost::new(window, cx));
-        cx.subscribe_in(
-            &form,
-            window,
-            |daemons, form, Connect(target), window, cx| {
-                daemons.try_out(form, target.clone(), window, cx);
-            },
-        )
-        .detach();
-        let _ = self.shell.update(cx, |shell, cx| {
-            shell.open_sheet(ADD_HOST, form, window, cx);
-        });
+        self.open_form(form, window, cx);
     }
 
     /// Connects once. The form hears how that went.
-    fn try_out(
+    fn try_out<F: Connecting>(
         &self,
-        form: &Entity<AddHost>,
+        form: &Entity<F>,
         target: Target,
         window: &Window,
         cx: &mut Context<Self>,
