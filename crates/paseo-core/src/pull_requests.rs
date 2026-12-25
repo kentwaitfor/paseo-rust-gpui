@@ -5,14 +5,18 @@ use std::cmp::Reverse;
 use crate::remotes::Repository;
 
 mod checks;
+mod details;
 mod github;
 mod looks;
 mod merging;
+mod timeline;
 
 pub use checks::{Check, CheckResult, Checks, Run, lasted, newest};
+pub use details::{Annotation, CheckDetails, Job, LogEnd, Output};
 pub use github::{AutoMerge, GitHubFacts, MergeRules};
 pub use looks::{Budget, Looks, Outcome};
 pub use merging::{Action, Allowed, Current, Method, NotAllowed};
+pub use timeline::{Author, Entry, Kind, NoTimeline, NoTimelineReason, Remark, Timeline, Verdict};
 
 /// A pull request that somebody wants to open.
 #[derive(Debug, Clone, PartialEq, Eq)]
