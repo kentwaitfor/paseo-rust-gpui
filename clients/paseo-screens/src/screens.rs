@@ -204,7 +204,7 @@ impl Screens {
         list(&[host], &mut self.arrangement, self.selected.as_ref())
     }
 
-    fn agent(&self, id: &str) -> Option<&Agent> {
+    pub(crate) fn agent(&self, id: &str) -> Option<&Agent> {
         self.told.directory.agents.get(id)
     }
 

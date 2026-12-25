@@ -1,17 +1,14 @@
-//! What the user does with the tabs of terminals: opening, naming and closing them.
-
-use std::collections::BTreeSet;
+//! What the user does with the tabs of terminals: opening and naming them.
 
 use gpui::prelude::*;
 use gpui::{App, ClipboardItem, Context, KeyBinding, NoAction, Task, WeakEntity, Window, actions};
 use paseo_client::directory::Progress;
-use paseo_client::terminals::{List, Place, Terminal};
-use paseo_ui::question::{self, Question};
+use paseo_client::terminals::{Place, Terminal};
 use paseo_ui::rename::Rename;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::{Closing, Subject, WorkspaceKey, closable};
+use paseo_workspaces::{Subject, WorkspaceKey};
 
 use crate::names;
 use crate::screens::Screens;
@@ -69,12 +66,6 @@ impl Screens {
         }
         hear::<NewTerminal>(Self::new_terminal, window, cx);
         hear::<CloseTab>(Self::close_shown, window, cx);
-    }
-
-    fn close_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(shown) = self.shown_tab().cloned() {
-            self.close_tabs(Closing::Itself, &shown, window, cx);
-        }
     }
 
     /// Where terminals of the open workspace start, if the daemon said so.
@@ -159,67 +150,6 @@ impl Screens {
             }
         }
         self.show(window, cx);
-    }
-
-    /// Asks the user before anything is lost.
-    pub(crate) fn close_tabs(
-        &mut self,
-        closing: Closing,
-        subject: &Subject,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(key) = self.selected.clone() else {
-            return;
-        };
-        let row = self.tabs.get(&key).map(|tabs| tabs.open());
-        let tabs = closing.of(row.unwrap_or_default(), subject);
-        let Some(terminals) = closable(&tabs) else {
-            return;
-        };
-        let is_one = closing == Closing::Itself;
-        if is_one && !self.closing.insert(subject.clone()) {
-            return;
-        }
-        self.show_closing(cx);
-        let (title, text) = closing.question(terminals.len());
-        let answer = question::ask(Question::new(title, text, "Close"), window, cx);
-        let subject = subject.clone();
-        cx.spawn_in(window, async move |screens, cx| {
-            let is_yes = answer.await;
-            let _ = screens.update_in(cx, |screens, window, cx| {
-                if is_one {
-                    screens.closing.remove(&subject);
-                    screens.show_closing(cx);
-                }
-                if is_yes {
-                    screens.close_terminals(&key, terminals, is_one);
-                    screens.show(window, cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn show_closing(&self, cx: &mut Context<Self>) {
-        let closing: BTreeSet<_> = self.closing.clone();
-        self.row.update(cx, |row, cx| row.close_soon(closing, cx));
-    }
-
-    /// Their tabs go at once, whatever the daemon says later.
-    fn close_terminals(&mut self, key: &WorkspaceKey, terminals: Vec<String>, is_one: bool) {
-        if let Some(List { terminals: all, .. }) = self.lists.get_mut(key) {
-            let stays = |terminal: &&Terminal| !terminals.contains(&terminal.id);
-            *all = all.iter().filter(stays).cloned().collect();
-        }
-        if let Some(tabs) = self.tabs.get_mut(key) {
-            let closed: Vec<_> = terminals.iter().cloned().map(Subject::Terminal).collect();
-            tabs.close(&closed);
-        }
-        match &*terminals {
-            [terminal] if is_one => self.daemon.close_terminal(terminal),
-            _ => self.daemon.close_terminals(terminals),
-        }
     }
 
     pub(crate) fn rename_terminal(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {

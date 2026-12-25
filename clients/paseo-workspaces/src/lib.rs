@@ -19,7 +19,7 @@ mod workspace;
 pub use activity::{Activities, Activity};
 pub use arrangement::{Arrangement, Fold, Grouping, Order, Sort};
 pub use change::{ChangeRequest, ChangeState, Checks};
-pub use closing::{Closing, closable};
+pub use closing::{Closing, Loss, Question, can_close};
 pub use key::{HostId, ProjectKey, WorkspaceKey};
 pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
 pub use project::{Host, Told};
