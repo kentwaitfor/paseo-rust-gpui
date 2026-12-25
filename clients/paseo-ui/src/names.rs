@@ -57,6 +57,12 @@ pub const SIDEBAR_SETTINGS: Name = Name::new("sidebar-settings");
 pub const SIDEBAR_MORE: Name = Name::new("sidebar-more");
 pub const SIDEBAR_FLOATING_BAR: Name = Name::new("sidebar-floating-bar");
 
+// The original has only the first of these.
+pub const WINDOW_BUTTONS: Name = Name::new("desktop-window-controls");
+pub const WINDOW_MINIMIZE: Name = Name::new("window-minimize");
+pub const WINDOW_MAXIMIZE: Name = Name::new("window-maximize");
+pub const WINDOW_CLOSE: Name = Name::new("window-close");
+
 /// Gives an element its name.
 pub trait Named: InteractiveElement {
     fn named(self, name: Name) -> Stateful<Self> {

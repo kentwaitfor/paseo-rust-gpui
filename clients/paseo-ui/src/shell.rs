@@ -27,6 +27,7 @@ use crate::startup::splash;
 use crate::storage::{Kept, Panels};
 use crate::swipe::{self, Step, Swipe};
 use crate::theme::{self, ActiveTheme, Preference};
+use crate::window_buttons::{self, WindowButtons};
 
 actions!(shell, [ToggleSidebar, FocusNext, FocusPrevious]);
 
@@ -72,7 +73,8 @@ pub struct Shell {
     started: bool,
     screen: Option<Screen>,
     workspaces: Option<AnyView>,
-    window_buttons_at_left: bool,
+    /// None to ask the window.
+    window_buttons: Option<WindowButtons>,
     intent: Intent,
     /// As they were last kept.
     panels: Panels,
@@ -115,7 +117,7 @@ impl Shell {
             started: false,
             screen: None,
             workspaces: None,
-            window_buttons_at_left: cfg!(target_os = "macos"),
+            window_buttons: None,
             intent: Intent {
                 sidebar_open: panels.sidebar_open,
                 sidebar_width: panels.sidebar_width,
@@ -150,9 +152,9 @@ impl Shell {
         }
     }
 
-    /// Whether to leave room for the window's buttons as on macOS, whatever this system does.
-    pub fn leave_room_for_window_buttons(&mut self, at_left: bool, cx: &mut Context<Self>) {
-        self.window_buttons_at_left = at_left;
+    /// Puts the window's buttons where another system has them.
+    pub fn set_window_buttons(&mut self, buttons: WindowButtons, cx: &mut Context<Self>) {
+        self.window_buttons = Some(buttons);
         cx.notify();
     }
 
@@ -261,8 +263,16 @@ impl Shell {
         }
     }
 
+    fn window_buttons(&self, window: &Window) -> WindowButtons {
+        if window.is_fullscreen() {
+            return WindowButtons::Outside;
+        }
+        self.window_buttons
+            .unwrap_or_else(|| WindowButtons::of(window))
+    }
+
     fn arrange(&mut self, window: &Window, cx: &App) -> Layout {
-        self.intent.window_buttons_at_left = self.window_buttons_at_left && !window.is_fullscreen();
+        self.intent.window_buttons_at_left = self.window_buttons(window) == WindowButtons::System;
         let viewport = viewport(window);
         let layout = arrange(&viewport, &self.intent);
         if self.viewport.as_ref().is_some_and(|last| *last != viewport) {
@@ -494,16 +504,21 @@ impl Shell {
     }
 
     /// The sidebar over the main area, or on its way.
-    fn covering_sidebar(&self, layout: &Layout, cx: &Context<Self>) -> impl IntoElement {
+    fn covering_sidebar(
+        &self,
+        layout: &Layout,
+        buttons: WindowButtons,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let place = self.slide.place();
         let width = layout.sidebar.region.width;
         let close = || -> Press { Box::new(cx.listener(|shell, _, _, cx| shell.cover(false, cx))) };
         let theme = cx.theme();
         let content = if layout.compact {
-            let above = if self.intent.window_buttons_at_left {
-                WINDOW_BUTTONS_HEIGHT
-            } else {
-                0.
+            let above = match buttons {
+                WindowButtons::System => WINDOW_BUTTONS_HEIGHT,
+                WindowButtons::Drawn => window_buttons::HEIGHT,
+                WindowButtons::Outside => 0.,
             };
             sidebar::compact(
                 layout,
@@ -549,15 +564,20 @@ impl Shell {
     }
 
     /// The top of the main area. The screens will put their titles and buttons into it.
-    fn header(&self, layout: &Layout, cx: &Context<Self>) -> impl IntoElement {
+    fn header(
+        &self,
+        layout: &Layout,
+        buttons: WindowButtons,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let theme = cx.theme();
         let insets = layout.center.region.insets;
         let compact = layout.center.header == Header::Compact;
         let docked = layout.sidebar.region.placement == Placement::Docked;
-        let buttons = if self.intent.window_buttons_at_left && layout.center_corners.left {
-            WINDOW_BUTTONS_WIDTH
-        } else {
-            0.
+        let (left, right) = match buttons {
+            WindowButtons::System if layout.center_corners.left => (WINDOW_BUTTONS_WIDTH, 0.),
+            WindowButtons::Drawn if layout.center_corners.right => (0., window_buttons::ALL),
+            _ => (0., 0.),
         };
         let toggle = if layout.compact {
             let open = layout.overlay == Overlay::Sidebar;
@@ -598,8 +618,8 @@ impl Shell {
                 .w_full()
                 .h(px(layout.center.header_height))
                 .pt(px(insets.top + if compact { 8. } else { 0. }))
-                .pl(px(insets.left + buttons + 12.))
-                .pr(px(insets.right + 12.))
+                .pl(px(insets.left + left + 12.))
+                .pr(px(insets.right + right + 12.))
                 .child(line),
         )
     }
@@ -671,6 +691,10 @@ fn viewport(window: &Window) -> Viewport {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = self.arrange(window, cx);
+        let buttons = self.window_buttons(window);
+        let drawn = buttons == WindowButtons::Drawn;
+        // A window that fills the screen has no edge to grab.
+        let has_grips = drawn && !window.is_maximized();
         let theme = cx.theme();
         let root = div()
             .track_focus(&self.focus)
@@ -680,8 +704,14 @@ impl Render for Shell {
             .text_color(theme.colors.foreground)
             .font_family(font::family())
             .text_size(theme.font_sizes.base);
+        let window_buttons = drawn.then(|| window_buttons::draw(window, theme));
+        let grips = has_grips.then(window_buttons::grips).into_iter().flatten();
         if !self.started {
-            return root.child(splash(theme)).into_any_element();
+            return root
+                .child(splash(theme))
+                .children(window_buttons)
+                .children(grips)
+                .into_any_element();
         }
         let docked = layout.sidebar.region.placement == Placement::Docked;
         let covering = !docked && self.slide != Slide::OUT && self.slide.place() > 0.
@@ -711,7 +741,7 @@ impl Render for Shell {
                         .h_full()
                         .flex()
                         .flex_col()
-                        .child(self.header(&layout, cx))
+                        .child(self.header(&layout, buttons, cx))
                         .children(self.screen.as_ref().map(|screen| {
                             div()
                                 .flex_1()
@@ -722,7 +752,7 @@ impl Render for Shell {
                 ),
         )
         .when(covering, |root| {
-            root.child(self.covering_sidebar(&layout, cx))
+            root.child(self.covering_sidebar(&layout, buttons, cx))
         })
         .when(layout.sidebar.region.placement == Placement::Over, |root| {
             root.child(Self::follow_finger(cx))
@@ -734,6 +764,8 @@ impl Render for Shell {
             root.cursor(CursorStyle::ResizeColumn)
                 .child(Self::follow_pointer(cx))
         })
+        .children(window_buttons)
+        .children(grips)
         .into_any_element()
     }
 }

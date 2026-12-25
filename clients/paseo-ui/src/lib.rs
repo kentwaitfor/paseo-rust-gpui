@@ -21,6 +21,7 @@ mod startup;
 pub mod storage;
 mod swipe;
 pub mod theme;
+pub mod window_buttons;
 
 #[cfg(feature = "driver")]
 pub mod driver;
