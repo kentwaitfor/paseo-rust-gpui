@@ -94,6 +94,7 @@ impl Painter<'_> {
         }
         self.areas(&frame.over_text, window);
         self.areas(&frame.cursor, window);
+        self.areas(&frame.link, window);
     }
 
     fn points(&self, pixels: f32) -> Pixels {

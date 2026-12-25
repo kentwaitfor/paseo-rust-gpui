@@ -567,6 +567,14 @@ impl Daemon for Shared {
         cx.spawn(async move |_| client.rename_terminal(&id, &title).await.map_err(why))
     }
 
+    fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>> {
+        let client = self.client.clone();
+        cx.spawn(async move |_| {
+            let file = client.send_file(file).await.map_err(why)?;
+            Ok(file.path)
+        })
+    }
+
     fn close_terminal(&self, id: &str) {
         let (client, id) = (self.client.clone(), id.to_owned());
         self.do_and_say("A terminal was not closed", async move {

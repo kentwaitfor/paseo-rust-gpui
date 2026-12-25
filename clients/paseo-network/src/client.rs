@@ -428,8 +428,8 @@ impl Client {
         self.with_directory(move |directory| directory.accept_agent(said));
     }
 
-    /// Sends a file, which the daemon keeps for a prompt. Fails if it is too large.
-    pub(crate) async fn send_file(&self, file: File) -> Result<UploadedFileAttachment, Failure> {
+    /// Sends a file, which the daemon keeps. Fails if it is too large.
+    pub async fn send_file(&self, file: File) -> Result<UploadedFileAttachment, Failure> {
         check_size(&file)?;
         let answer = self.order(|answered| Order::Upload(file, answered)).await;
         let answer = Reply::<FileUploadRequest>::new(answer?);

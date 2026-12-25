@@ -186,6 +186,8 @@ pub trait Daemon {
     fn add_profile(&self, profile: AgentProfile) -> Answer<bool>;
     /// Forgets an agent profile. False if there is none with this ID.
     fn remove_profile(&self, id: &str) -> Answer<bool>;
+    /// Gives a file to the daemon, which tells where it keeps it.
+    fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>>;
 }
 
 /// Gets what comes later.
