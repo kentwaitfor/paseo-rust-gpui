@@ -95,7 +95,7 @@ impl Render for Cover {
                 from_button(window, cx);
             });
             let sizing = sizing(window, cx);
-            let header = header_with(Some(icon), title.clone(), close, sizing, window, cx);
+            let header = header_with(Some(icon), title.clone(), None, close, sizing, window, cx);
             div()
                 .id("cover")
                 .role(Role::Dialog)
