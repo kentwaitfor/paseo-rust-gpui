@@ -88,6 +88,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-shortcuts/tests/original-shortcuts.jsonl` | Which shortcuts Paseo's app ran for random keys and how it listed them, in 100 random stories recorded from its source |
 | `clients/paseo-completion/src` | Written in Rust after the way Paseo's message box offers commands and files, with its texts |
 | `clients/paseo-completion/tests/original-stories.jsonl` | What Paseo found and offered in 200 random texts, recorded from its source |
+| `clients/paseo-archive/src` | Written in Rust after the part of Paseo's app that searches in archived workspaces and agents |
+| `clients/paseo-archive/tests/original-searches.jsonl` | What Paseo's app found in the archives of random hosts and asked them, in 60 random stories recorded from its source |
 | `clients/paseo-text-match/src` | Written in Rust after the way Paseo searches in texts and marks what it found |
 | `clients/paseo-text-match/tests/original-matches.jsonl` | How Paseo rated and marked random searches in random texts, in 150 random stories recorded from its source |
 | `clients/paseo-command-center/src` | Written in Rust after the part of Paseo's app that decides what its command center lists and what its keys do, with its texts |

@@ -65,6 +65,10 @@ export async function buildApp(source, exports, standIns = {}, screens = []) {
     setup(build) {
       // Parts in Swift and Kotlin.
       build.onResolve({ filter: /^\.\.\/.*\/modules\// }, ({ path: name }) => ({ path: name, namespace: "nothing" }));
+      build.onResolve({ filter: /^\.\.?\// }, ({ path: name, resolveDir }) => {
+        const own = `@/${path.relative(app, path.join(resolveDir, name))}`;
+        if (Object.hasOwn(standIns, own)) return { path: own, namespace: "stand-in" };
+      });
       build.onResolve({ filter: /^[^./]/ }, ({ path: name, kind }) => {
         if (kind === "entry-point") return;
         if (Object.hasOwn(standIns, name)) return { path: name, namespace: "stand-in" };
