@@ -3,17 +3,22 @@
 use std::sync::Arc;
 
 use indexmap::IndexMap;
-use paseo_core::agents::{Catalog, Command, CommandKind, Config, Model, Thinking};
+use paseo_core::agents::{Catalog, Command, CommandKind, Config, Model, Setting, Thinking};
 use paseo_protocol::{
     AgentFeatureSelectOptionsItem, CompactProviderSnapshot, CompactProviderSnapshotEntry,
     CompactProviderSnapshotModel, GetProvidersSnapshotRequestMessage,
     GetProvidersSnapshotResponseMessage, GetProvidersSnapshotResponseMessagePayload,
+    ListAvailableProvidersRequestMessage, ListAvailableProvidersResponse,
+    ListAvailableProvidersResponsePayload, ListAvailableProvidersResponsePayloadProvidersItem,
     ListCommandsRequest, ListCommandsResponse, ListCommandsResponsePayload,
     ListCommandsResponsePayloadCommandsItem, ListCommandsResponsePayloadCommandsItemKind,
-    ListProviderFeaturesRequestMessageDraftConfig, ListProviderModelsRequestMessage,
-    ListProviderModelsResponseMessage, ListProviderModelsResponseMessagePayload,
-    ListProviderModesRequestMessage, ListProviderModesResponseMessage,
-    ListProviderModesResponseMessagePayload, Number, ProviderDiagnosticRequestMessage,
+    ListProviderFeaturesRequestMessage, ListProviderFeaturesRequestMessageDraftConfig,
+    ListProviderFeaturesResponseMessage, ListProviderFeaturesResponseMessagePayload,
+    ListProviderModelsRequestMessage, ListProviderModelsResponseMessage,
+    ListProviderModelsResponseMessagePayload, ListProviderModesRequestMessage,
+    ListProviderModesResponseMessage, ListProviderModesResponseMessagePayload, Number,
+    ProviderControlsListRequestMessage, ProviderControlsListResponseMessage,
+    ProviderControlsListResponseMessagePayload, ProviderDiagnosticRequestMessage,
     ProviderDiagnosticResponseMessage, ProviderDiagnosticResponseMessagePayload,
     ProviderInstallation, ProviderInstallationInspectRequestMessage,
     ProviderInstallationInspectResponseMessage, ProviderInstallationInspectResponseMessagePayload,
@@ -25,8 +30,10 @@ use paseo_protocol::{
     RefreshProvidersSnapshotResponseMessage, RefreshProvidersSnapshotResponseMessagePayload,
     SessionOutboundMessage,
 };
-use serde_json::json;
+use serde_json::{Map, Value, json};
 
+use super::agent_requests::options;
+use super::describe_agent::same_form;
 use super::{Daemon, describe_agent};
 use crate::adapters::storage::digest;
 use crate::agents::AgentError;
@@ -329,6 +336,117 @@ pub async fn commands(daemon: &Daemon, request: ListCommandsRequest) -> SessionO
             request_id: request.request_id,
         },
     }))
+}
+
+/// What the user can set for an agent that is still being set up.
+pub async fn controls(
+    daemon: &Daemon,
+    request: ProviderControlsListRequestMessage,
+) -> SessionOutboundMessage {
+    let at = now();
+    let provider = request.draft_config.provider.clone();
+    let (controls, options, error) = match draft_settings(daemon, request.draft_config).await {
+        Ok((settings, options)) => {
+            let settings = settings.iter().filter_map(|one| same_form(one).ok());
+            (Some(settings.collect()), Some(options), None)
+        }
+        Err(error) => (None, None, Some(error)),
+    };
+    SessionOutboundMessage::ProviderControlsListResponse(Box::new(
+        ProviderControlsListResponseMessage {
+            r#type: Default::default(),
+            payload: ProviderControlsListResponseMessagePayload {
+                provider,
+                controls,
+                options: options.map(|options| options.into_iter().collect()),
+                error: Some(error),
+                fetched_at: at,
+                request_id: request.request_id,
+            },
+        },
+    ))
+}
+
+/// The same in the form that older clients read.
+pub async fn features(
+    daemon: &Daemon,
+    request: ListProviderFeaturesRequestMessage,
+) -> SessionOutboundMessage {
+    let at = now();
+    let provider = request.draft_config.provider.clone();
+    let (features, error) = match draft_settings(daemon, request.draft_config).await {
+        Ok((settings, options)) => (Some(describe_agent::features(&settings, &options)), None),
+        Err(error) => (None, Some(error)),
+    };
+    SessionOutboundMessage::ListProviderFeaturesResponse(Box::new(
+        ListProviderFeaturesResponseMessage {
+            r#type: Default::default(),
+            payload: ListProviderFeaturesResponseMessagePayload {
+                provider,
+                features,
+                error: Some(error),
+                fetched_at: at,
+                request_id: request.request_id,
+            },
+        },
+    ))
+}
+
+async fn draft_settings(
+    daemon: &Daemon,
+    draft: ListProviderFeaturesRequestMessageDraftConfig,
+) -> Result<(Vec<Setting>, Map<String, Value>), String> {
+    let model = draft.model.filter(|model| !model.trim().is_empty());
+    let has_model = model.is_some();
+    let config = Config {
+        model,
+        mode: draft.mode_id.filter(|mode| !mode.is_empty()),
+        thinking: draft.thinking_option_id.filter(|level| !level.is_empty()),
+        provider_options: options(draft.feature_values, draft.provider_options),
+        ..Config::default()
+    };
+    let provider = &draft.provider;
+    let cwd = daemon.workspaces.absolute(&draft.cwd);
+    let found = daemon.agents.settings_before(provider, cwd, config).await;
+    // Some providers know nothing before a model is chosen, and are then not looked for.
+    let found = match found {
+        Ok(nothing) if !has_model && nothing.0.is_empty() => return Ok(nothing),
+        found => found,
+    };
+    let catalogs = daemon.agents.catalogs();
+    daemon.installations.need(catalogs, provider).await?;
+    found.map_err(|error| error.to_string())
+}
+
+/// The providers that are switched on, and whether their programs are installed.
+pub async fn available(
+    daemon: &Daemon,
+    request: ListAvailableProvidersRequestMessage,
+) -> SessionOutboundMessage {
+    let at = now();
+    let found = daemon
+        .installations
+        .present(daemon.agents.catalogs(), false);
+    let providers =
+        found
+            .await
+            .into_iter()
+            .map(|found| ListAvailableProvidersResponsePayloadProvidersItem {
+                provider: found.provider,
+                available: found.is_there == Ok(true),
+                error: Some(found.is_there.err()),
+            });
+    SessionOutboundMessage::ListAvailableProvidersResponse(Box::new(
+        ListAvailableProvidersResponse {
+            r#type: Default::default(),
+            payload: ListAvailableProvidersResponsePayload {
+                providers: providers.collect(),
+                error: Some(None),
+                fetched_at: at,
+                request_id: request.request_id,
+            },
+        },
+    ))
 }
 
 async fn draft_commands(

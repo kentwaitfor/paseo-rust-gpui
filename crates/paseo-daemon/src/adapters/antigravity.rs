@@ -23,7 +23,7 @@ use self::talk::{Start, Talk};
 use super::acp::server::{Errors, Incoming, Refused, Server};
 use super::acp::{Can, servers};
 use super::child::Refusal;
-use super::installed::{self, Report};
+use super::installed::Report;
 use super::program::{End, How, Launch};
 use crate::providers::{
     Installation, Opened, Opening, Pages, Past, Provider, ProviderError, Row, Search, What,
@@ -497,7 +497,7 @@ impl Provider for Antigravity {
     fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
         Box::pin(async {
             Ok(match self.installed() {
-                Some(launch) => installed::is_there(&launch).await,
+                Some(launch) => setup::check_version(&launch).await.is_ok(),
                 None => false,
             })
         })
