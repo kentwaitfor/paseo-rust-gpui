@@ -35,7 +35,8 @@ you trust a failure, run its file alone.
 ## What the tests can reach
 
 - Each daemon gets folders and a port of its own, all temporary. Your own Paseo is not touched.
-- The `PATH` has `node`, `npm`, `npx` and the system's folders. Unless `claude` or `codex` are in one of those, no test can use them.
+- The `PATH` has `node`, `npm`, `npx` and the system's folders, but none of the providers' programs. This also covers
+  the tests that start a daemon in their own way.
 - Every real provider is off, unless a test sets it up itself. Paseo's own `mock` provider does the work.
 - On a Mac, everything runs in [`sandbox.mjs`](../daemon-tests/sandbox.mjs): it reaches nothing but localhost, and not your own
   Paseo or provider sign-ins. On Linux there is no sandbox, so do not run the tests where such sign-ins are.

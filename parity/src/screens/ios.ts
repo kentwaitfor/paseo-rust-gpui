@@ -18,7 +18,6 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 import { captureFolder, originalDaemon } from "../daemon.ts";
-import { withoutProviders } from "../programs.ts";
 import { World } from "../world.ts";
 import { looksSame } from "./image.ts";
 import { screens } from "./list.ts";
@@ -127,7 +126,7 @@ const chosen = screens.filter(
 );
 // A second run would delete the folder that the first one is using.
 if (await inUse(PORT)) throw new Error(`Port ${PORT} is in use. Is another run going?`);
-const world = await World.create(originalDaemon(), "screens/ios", { PATH: withoutProviders("/usr/bin:/bin") }, PORT);
+const world = await World.create(originalDaemon(), "screens/ios", { PATH: "/usr/bin:/bin" }, PORT);
 let different = 0;
 
 async function takeAll(udid: string, theme: string, wanted: typeof chosen, seeded?: Seeded): Promise<void> {

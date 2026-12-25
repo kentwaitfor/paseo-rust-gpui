@@ -4,7 +4,6 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright";
-import { withoutProviders } from "../programs.ts";
 import type { World } from "../world.ts";
 
 export type Theme = "light" | "dark";
@@ -76,7 +75,7 @@ export async function openDesktop(world: World, executable: string): Promise<Ope
       detached: true,
       stdio: "ignore",
       env: {
-        PATH: withoutProviders("/usr/bin:/bin"),
+        PATH: "/usr/bin:/bin",
         HOME: home,
         LANG: "en_US.UTF-8",
         TZ: "UTC",
