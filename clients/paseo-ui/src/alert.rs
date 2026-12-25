@@ -85,11 +85,16 @@ impl Alert {
             .child(title);
         let actions =
             (!self.actions.is_empty()).then(|| div().mt_2().flex().gap_2().children(self.actions));
-        let text = div()
-            .named(crate::card::text_name(&self.text))
-            .text_color(theme.colors.foreground_muted)
-            .child(self.text);
-        let more = div().ml(glyph_size + px(12.)).child(text).children(actions);
+        let text = (!self.text.is_empty()).then(|| {
+            div()
+                .named(crate::card::text_name(&self.text))
+                .text_color(theme.colors.foreground_muted)
+                .child(self.text)
+        });
+        let more = (text.is_some() || actions.is_some()).then(|| {
+            let more = div().ml(glyph_size + px(12.));
+            more.children(text).children(actions)
+        });
         div()
             .named(self.name)
             .role(Role::Alert)
@@ -108,7 +113,7 @@ impl Alert {
             .text_size(size)
             .line_height(crate::card::line(size, window))
             .child(lead)
-            .child(more)
+            .children(more)
     }
 }
 

@@ -5,13 +5,13 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::Hsla;
+use gpui::{Hsla, Pixels};
 use paseo_content::changes::{self, Kind};
 use paseo_content::markdown::copy::Spot;
 use paseo_highlight::{Language, Styles};
 
 use super::code::{self, MAX_COLORED};
-use super::face::Fonts;
+use super::face::{Face, FaceKind, Fonts};
 use super::page::{Area, Corners, Page, Placed, SetText, Shape};
 use super::passage::{Builder, Frame, Line, Look, Passage, Setting, Side, Spaces};
 use super::style::Style;
@@ -309,7 +309,16 @@ fn colored_side(lines: &[changes::Line], path: &str, side: Kind) -> Option<Vec<c
     Some(code::pieces(&file, path))
 }
 
-/// A line as it is drawn.
+/// How a text looks that goes on in the next line where the room ends.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wrapped {
+    /// Of the font of the interface. Without it, the text is in the font of code.
+    pub size: Option<Pixels>,
+    pub line_height: Pixels,
+    pub color: Color,
+}
+
+/// A line as it is drawn. It can take several if it wraps.
 #[derive(Clone)]
 struct Drawn {
     passage: Rc<Passage>,
@@ -321,6 +330,8 @@ pub(crate) struct Layout {
     rows: Rc<Rows>,
     style: Style,
     scale: f32,
+    /// With how wide it can be.
+    wrapped: Option<(Wrapped, f32)>,
     /// Where each line starts, and where the last one ends.
     tops: Vec<f32>,
     pub width: f32,
@@ -331,17 +342,36 @@ pub(crate) struct Layout {
     drawn: RefCell<HashMap<usize, Drawn>>,
 }
 
+fn face(style: &Style, wrapped: Option<Wrapped>) -> Face {
+    let face = style.code_face();
+    match wrapped.and_then(|wrapped| wrapped.size) {
+        Some(size) => Face {
+            kind: FaceKind::Text,
+            size: size.into(),
+            ..face
+        },
+        None => face,
+    }
+}
+
 impl Layout {
-    pub fn new(rows: Rc<Rows>, style: &Style, fonts: &Fonts) -> Self {
+    pub fn new(
+        rows: Rc<Rows>,
+        style: &Style,
+        wrapped: Option<(Wrapped, f32)>,
+        fonts: &Fonts,
+    ) -> Self {
         let digits = rows.first.map_or(0, |first| {
             let last = first + rows.rows.len() as i64 - 1;
             last.to_string().len().max(2)
         });
-        let width_of = |text: &str| f32::from(fonts.shape(text, style.code_face()).width);
+        let face = face(style, wrapped.map(|(wrapped, _)| wrapped));
+        let width_of = |text: &str| f32::from(fonts.shape(text, face).width);
         let beside = rows.first.map_or(0., |_| width_of(&" ".repeat(digits + 1)));
         let mut layout = Self {
             style: style.clone(),
             scale: fonts.scale,
+            wrapped,
             tops: Vec::with_capacity(rows.rows.len() + 1),
             width: 0.,
             beside,
@@ -354,8 +384,30 @@ impl Layout {
         layout
     }
 
-    pub fn is_for(&self, rows: &Rc<Rows>, style: &Style, scale: f32) -> bool {
-        Rc::ptr_eq(&self.rows, rows) && self.style == *style && self.scale == scale
+    pub fn is_for(
+        &self,
+        rows: &Rc<Rows>,
+        style: &Style,
+        wrapped: Option<(Wrapped, f32)>,
+        scale: f32,
+    ) -> bool {
+        Rc::ptr_eq(&self.rows, rows)
+            && self.style == *style
+            && self.wrapped == wrapped
+            && self.scale == scale
+    }
+
+    fn face(&self) -> Face {
+        face(&self.style, self.wrapped.map(|(wrapped, _)| wrapped))
+    }
+
+    fn line_height(&self) -> f32 {
+        let wrapped = self.wrapped;
+        wrapped.map_or(LINE, |(wrapped, _)| wrapped.line_height.into())
+    }
+
+    pub fn room(&self) -> f32 {
+        self.wrapped.map_or(f32::MAX, |(_, room)| room)
     }
 
     pub fn height(&self) -> f32 {
@@ -365,28 +417,35 @@ impl Layout {
     fn measure(&mut self, fonts: &Fonts) {
         let rows = self.rows.clone();
         let is_change = rows.form == Form::Change;
-        let reach = fonts.reach(self.style.code_face());
+        let reach = fonts.reach(self.face());
         let usual = if is_change {
             reach.above + reach.below
         } else {
-            LINE
+            self.line_height()
         };
         // Letters of ASCII are all as wide as a space then, and there is no need to shape each line.
-        let samples =
-            ["i", "M", "~", "0"].map(|letter| fonts.shape(letter, self.style.code_face()));
+        let samples = ["i", "M", "~", "0"].map(|letter| fonts.shape(letter, self.face()));
         let is_even = samples
             .iter()
             .all(|letter| f32::from(letter.width) == self.space);
         let (mut top, mut widest) = (0., 0_f32);
         for (at, row) in rows.rows.iter().enumerate() {
             self.tops.push(top);
-            let is_known = is_even && row.text.bytes().all(|c| (b' '..=b'~').contains(&c));
+            let even_width = row.text.len() as f32 * self.space;
+            let is_known = is_even
+                && even_width <= self.room()
+                && row.text.bytes().all(|c| (b' '..=b'~').contains(&c));
             let (width, height) = if is_known {
-                (row.text.len() as f32 * self.space, usual)
+                (even_width, usual)
             } else {
                 let lines = self.draw(at, fonts).lines;
-                let line = &lines[0];
-                (line.width, if is_change { line.height } else { LINE })
+                let width = lines.iter().fold(0_f32, |most, line| most.max(line.width));
+                let height = if is_change {
+                    lines[0].height
+                } else {
+                    lines.len().max(1) as f32 * usual
+                };
+                (width, height)
             };
             widest = widest.max(width);
             top += match rows.form {
@@ -402,7 +461,10 @@ impl Layout {
 
     fn color(&self, ink: &Ink) -> Hsla {
         match ink {
-            Ink::Tone(Tone::Plain) => self.style.foreground,
+            Ink::Tone(Tone::Plain) => match self.wrapped {
+                Some((wrapped, _)) => wrapped.color.into(),
+                None => self.style.foreground,
+            },
             Ink::Tone(Tone::Muted) => self.style.muted,
             Ink::Tone(Tone::Error) => self.style.error,
             Ink::Code(styles) => self.style.code_color(styles.as_ref()),
@@ -411,20 +473,21 @@ impl Layout {
 
     fn look(&self, color: Hsla) -> Look {
         Look {
-            face: self.style.code_face(),
+            face: self.face(),
             color,
+            breaks_anywhere: self.wrapped.is_some(),
             ..self.style.look()
         }
     }
 
     fn set(&self, builder: Builder, fonts: &Fonts) -> Drawn {
         let setting = Setting {
-            face: self.style.code_face(),
-            line_height: (self.rows.form != Form::Change).then_some(LINE),
+            face: self.face(),
+            line_height: (self.rows.form != Form::Change).then(|| self.line_height()),
             side: Side::Left,
         };
         let passage = Rc::new(builder.shape(fonts));
-        let lines = passage.lines(f32::MAX, setting, fonts).into();
+        let lines = passage.lines(self.room(), setting, fonts).into();
         Drawn { passage, lines }
     }
 
