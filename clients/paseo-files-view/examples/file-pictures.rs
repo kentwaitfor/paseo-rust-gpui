@@ -215,6 +215,15 @@ fn cases() -> Vec<(&'static str, &'static str, Vec<Step>)> {
             ],
         ),
         ("find", "long.rs", find("value_4")),
+        (
+            "go-to-line",
+            "long.rs",
+            vec![
+                Step::Click(at(450., 133.), 1),
+                Step::Press("ctrl-alt-g"),
+                pause,
+            ],
+        ),
         ("find-pieces", "long.rs", find(" = \"t")),
         (
             "replace",

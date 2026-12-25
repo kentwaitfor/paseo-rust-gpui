@@ -20,7 +20,7 @@ use gpui::{
 };
 use paseo_content::source::buffer::{Buffer, Selection};
 use paseo_content::source::commands::Direction;
-use paseo_content::source::{Document, Hit, Setting, Spaces, Spot, Text, Wrap};
+use paseo_content::source::{Document, Hit, Setting, Spaces, Spot, Text, Wrap, going};
 use paseo_highlight::Syntax;
 
 use super::code::{self, Pieces};
@@ -107,6 +107,8 @@ pub enum SourceEvent {
     Finds,
     /// They are done with that.
     StopsFinding,
+    /// They want to say which line to go to.
+    AsksForLine,
 }
 
 /// What the page is scrolled to.
@@ -302,6 +304,18 @@ impl Source {
         self.ends_row = false;
         self.wanted_x = None;
         cx.notify();
+    }
+
+    /// Goes to the line that somebody wrote, as [`going::place`] understands it.
+    pub fn go_to(&mut self, written: &str, cx: &mut Context<Self>) {
+        let text = self.buffer.text().clone();
+        let head = self.buffer.selection().head;
+        let Some(place) = going::place(&text, head, written) else {
+            return;
+        };
+        self.wanted = Some(text.line_at(place));
+        self.buffer.select(Selection::at(place));
+        self.moved(false, cx);
     }
 
     pub fn focus(&self) -> &FocusHandle {

@@ -171,6 +171,7 @@ impl Source {
             Command::Save => return cx.emit(SourceEvent::Saves),
             Command::Find(Ahead) => return self.find_next(cx),
             Command::Find(Back) => return self.find_previous(cx),
+            Command::GoToLine => return cx.emit(SourceEvent::AsksForLine),
         };
         if let Some(edit) = edit {
             self.edit(edit, cx);
