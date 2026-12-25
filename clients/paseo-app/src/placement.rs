@@ -4,7 +4,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{App, Bounds, Context, DisplayId, Pixels, Size, Task, Window, WindowBounds, point, px};
+use gpui::{
+    App, Bounds, Context, DisplayId, Pixels, Point, Size, Task, Window, WindowBounds, point, px,
+};
 use paseo_ui::shell::Shell;
 use paseo_ui::storage::Storage;
 use serde_json::{Value, json};
@@ -20,6 +22,8 @@ const LEAST: Size<f64> = Size {
     width: 400.,
     height: 300.,
 };
+/// So far from another window, a new one opens.
+const STEP: Pixels = px(25.);
 /// So much of the window has to be on the screen. Otherwise nobody could reach it.
 const REACHABLE: Size<f64> = Size {
     width: 100.,
@@ -175,6 +179,40 @@ fn displays(cx: &App) -> Vec<(DisplayId, Screen)> {
         .collect();
     all.sort_by_key(|(id, _)| Some(*id) != main);
     all
+}
+
+/// Where another window opens: a little below the one in front, so that both can be seen.
+pub(crate) fn beside(cx: &mut App) -> (WindowBounds, Option<DisplayId>) {
+    let front = cx.active_window().and_then(|front| {
+        let place = front.update(cx, |_, window, cx| {
+            let bounds = window.window_bounds().get_bounds();
+            Some((bounds.origin, window.display(cx)?))
+        });
+        place.ok().flatten()
+    });
+    let Some((origin, display)) = front else {
+        return (WindowBounds::centered(None, pixels(USUAL), cx), None);
+    };
+    let bounds = next_to(origin, display.visible_bounds());
+    (WindowBounds::Windowed(bounds), Some(display.id()))
+}
+
+/// Starts again at the edge of the screen where there is no more room.
+fn next_to(front: Point<Pixels>, screen: Bounds<Pixels>) -> Bounds<Pixels> {
+    let size = pixels(USUAL);
+    let along = |front: Pixels, start: Pixels, room: Pixels, needed: Pixels| {
+        let next = front + STEP;
+        if next + needed <= start + room {
+            next
+        } else {
+            start
+        }
+    };
+    let origin = point(
+        along(front.x, screen.origin.x, screen.size.width, size.width),
+        along(front.y, screen.origin.y, screen.size.height, size.height),
+    );
+    Bounds::new(origin, size)
 }
 
 /// Keeps where the window is, until it closes or the app quits.
@@ -362,5 +400,15 @@ mod tests {
         app.executor().advance_clock(SETTLED);
         app.run_until_parked();
         assert_eq!(open(&app), size(px(900.), px(600.)));
+    }
+    #[test]
+    fn another_window_opens_where_both_can_be_seen() {
+        let at = |x: f32, y: f32| point(px(x), px(y));
+        let screen = Bounds::new(at(0., 30.), size(px(1500.), px(900.)));
+        let opened = |front| next_to(front, screen);
+        assert_eq!(opened(at(100., 40.)).size, pixels(USUAL));
+        assert_eq!(opened(at(100., 40.)).origin, at(125., 65.));
+        assert_eq!(opened(at(290., 40.)).origin, at(0., 65.));
+        assert_eq!(opened(at(290., 120.)).origin, at(0., 30.));
     }
 }

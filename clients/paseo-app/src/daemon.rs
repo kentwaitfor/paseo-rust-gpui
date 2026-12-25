@@ -758,7 +758,6 @@ pub(crate) fn connect(
     settings: Entity<SettingsScreen>,
     guide: Entity<Guide>,
     kept: &Kept,
-    near: Option<Direct>,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Daemons> {
@@ -767,7 +766,7 @@ pub(crate) fn connect(
         again.update(cx, |guide, cx| guide.reopen(cx));
     })
     .detach();
-    let daemons = cx.new(|cx| Daemons::new(shell, settings.clone(), guide, kept, near, window, cx));
+    let daemons = cx.new(|cx| Daemons::new(shell, settings.clone(), guide, kept, window, cx));
     // It knows the settings, so the settings must not keep it: a closed window would stay connected.
     let changing = daemons.downgrade();
     window
@@ -801,7 +800,6 @@ impl Daemons {
         settings: Entity<SettingsScreen>,
         guide: Entity<Guide>,
         kept: &Kept,
-        near: Option<Direct>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -834,7 +832,7 @@ impl Daemons {
         };
         let last = paseo_screens::last_host(&*kept.storage);
         let hosts = daemons.hosts.read(cx);
-        let places = hosts.places(near, last.as_deref());
+        let places = hosts.places(kept.near.clone(), last.as_deref());
         let last = last.and_then(|last| hosts.find(&last));
         daemons.last = last.map(|host| host.server_id().clone());
         if places.is_empty() {
@@ -1431,8 +1429,8 @@ mod tests {
         let network = tokio::runtime::Runtime::new().unwrap();
         let _guard = network.enter();
         let mut app = gpui::TestAppContext::single();
-        let kept = crate::tests::start(&mut app);
-        let windows = [(); 2].map(|()| crate::tests::open(&kept, &mut app));
+        let kept = crate::windows::tests::start(&mut app);
+        let windows = [(); 2].map(|()| crate::windows::tests::open(&kept, &mut app));
         let reached = |app: &gpui::TestAppContext| {
             windows.each_ref().map(|(_, daemons)| {
                 daemons

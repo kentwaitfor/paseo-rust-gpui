@@ -19,25 +19,22 @@ mod setup;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 mod signals;
 mod storage;
+mod windows;
 
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{
-    App, Entity, Global, TitlebarOptions, WeakEntity, Window, WindowDecorations, WindowOptions,
-    point, px,
-};
+use gpui::{App, Entity, Global};
 use paseo_hosts::Direct;
 use paseo_settings_view::Choices;
 use paseo_ui::device::Device;
 use paseo_ui::pointer::Pointer;
-use paseo_ui::shell::{self, Shell};
+use paseo_ui::shell;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::Storage;
 
-use crate::daemon::Daemons;
 use crate::hosts::Hosts;
-use crate::setup::Guide;
+use crate::windows::Place;
 
 fn main() {
     #[cfg(target_family = "wasm")]
@@ -64,7 +61,7 @@ fn main() {
         if cx.windows().is_empty()
             && let Some(kept) = cx.try_global::<Kept>().cloned()
         {
-            open(kept, cx);
+            windows::open(kept, Place::Last, cx);
         }
     });
     app.run(|cx| {
@@ -82,9 +79,11 @@ fn main() {
         menus::init(cx);
         #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
         signals::follow(cx);
-        let kept = Kept::new(storage, choices, cx);
+        let kept = Kept::new(storage, choices, daemon::nearest(), cx);
         cx.set_global(kept.clone());
-        open(kept, cx);
+        #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+        windows::init(cx);
+        windows::open(kept, Place::Last, cx);
         cx.activate(true);
     });
 }
@@ -95,53 +94,27 @@ struct Kept {
     storage: Rc<dyn Storage>,
     choices: Entity<Choices>,
     hosts: Entity<Hosts>,
+    /// Where a daemon may be that the app doesn't know yet.
+    near: Option<Direct>,
 }
 
 impl Kept {
-    fn new(storage: Rc<dyn Storage>, choices: Entity<Choices>, cx: &mut App) -> Self {
+    fn new(
+        storage: Rc<dyn Storage>,
+        choices: Entity<Choices>,
+        near: Option<Direct>,
+        cx: &mut App,
+    ) -> Self {
         Self {
             hosts: cx.new(|_| Hosts::open(storage.clone())),
             storage,
             choices,
+            near,
         }
     }
 }
 
 impl Global for Kept {}
-
-fn open(kept: Kept, cx: &mut App) {
-    let options = window_options(&*kept.storage, cx);
-    cx.open_window(options, move |window, cx| {
-        #[cfg(target_os = "ios")]
-        status_bar(window);
-        let (shell, _) = fill(&kept, daemon::nearest(), window, cx);
-        shell.update(cx, |_, cx| {
-            motion::follow(window, cx);
-            #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
-            placement::follow(kept.storage.clone(), window, cx);
-        });
-        shell
-    })
-    .detach_and_log_err(cx);
-}
-
-/// Everything in a window. It ends with the window, and so do its connections.
-fn fill(
-    kept: &Kept,
-    near: Option<Direct>,
-    window: &mut Window,
-    cx: &mut App,
-) -> (Entity<Shell>, WeakEntity<Daemons>) {
-    let Kept {
-        storage, choices, ..
-    } = kept.clone();
-    let shell = cx.new(|cx| Shell::new(window, cx));
-    let guide = Guide::new(&shell, choices.clone(), storage, window, cx);
-    let settings = settings::follow(&shell, choices.clone(), window, cx);
-    let daemons = daemon::connect(&shell, settings, guide, kept, near, window, cx);
-    help::follow(&shell, &choices, &daemons, window, cx);
-    (shell, daemons.downgrade())
-}
 
 #[cfg(not(target_family = "wasm"))]
 fn application() -> gpui::Application {
@@ -204,34 +177,6 @@ fn pointer() -> Pointer {
     }
 }
 
-/// As the original's desktop app opens a window. Phones and browsers choose the size themselves.
-#[cfg_attr(
-    any(target_family = "wasm", target_os = "ios"),
-    expect(unused_variables, reason = "there is one place for the window")
-)]
-fn window_options(storage: &dyn Storage, cx: &App) -> WindowOptions {
-    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
-    let (bounds, display_id) = placement::find(storage, cx);
-    #[cfg(any(target_family = "wasm", target_os = "ios"))]
-    let (bounds, display_id) = (
-        gpui::WindowBounds::centered(None, gpui::size(px(1200.), px(800.)), cx),
-        None,
-    );
-    WindowOptions {
-        window_bounds: Some(bounds),
-        display_id,
-        titlebar: Some(TitlebarOptions {
-            title: Some("Paseo".into()),
-            appears_transparent: true,
-            traffic_light_position: Some(point(px(16.), px(14.))),
-        }),
-        app_id: Some("paseo".into()),
-        // On Linux, where the app draws its own buttons.
-        window_decorations: Some(WindowDecorations::Client),
-        ..Default::default()
-    }
-}
-
 /// Keeps the clock and the battery readable. As in the original, they go with the system's colors.
 #[cfg(target_os = "ios")]
 fn status_bar(window: &mut gpui::Window) {
@@ -264,61 +209,4 @@ fn say_aside(what: &str) {
     eprintln!("{what}");
     #[cfg(target_family = "wasm")]
     web_sys::console::log_1(&what.into());
-}
-
-#[cfg(test)]
-mod tests {
-    use std::cell::OnceCell;
-
-    use gpui::{AnyWindowHandle, TestAppContext};
-    use paseo_ui::theme::Preference;
-
-    use super::*;
-
-    /// All that is there before the first window. It keeps nothing.
-    pub(crate) fn start(app: &mut TestAppContext) -> Kept {
-        app.update(|cx| {
-            let device = Device::forgetful();
-            let storage = device.storage.clone();
-            shell::init(Preference::Auto, device, cx);
-            paseo_screens::init(cx);
-            let choices = settings::load(&storage, cx);
-            Kept::new(storage, choices, cx)
-        })
-    }
-
-    /// A window that looks for no daemon beside those that are kept.
-    pub(crate) fn open(
-        kept: &Kept,
-        app: &mut TestAppContext,
-    ) -> (AnyWindowHandle, WeakEntity<Daemons>) {
-        let (kept, seen) = (kept.clone(), Rc::new(OnceCell::new()));
-        let filled = seen.clone();
-        app.update(|cx| {
-            cx.open_window(WindowOptions::default(), move |window, cx| {
-                let (shell, daemons) = fill(&kept, None, window, cx);
-                let _ = filled.set((window.window_handle(), daemons));
-                shell
-            })
-            .detach();
-        });
-        app.run_until_parked();
-        seen.get().expect("a window").clone()
-    }
-
-    /// On macOS the app goes on without a window, and may open another one.
-    #[test]
-    fn a_closed_window_ends_its_connections() {
-        let mut app = TestAppContext::single();
-        let kept = start(&mut app);
-        for _ in 0..2 {
-            let (opened, daemons) = open(&kept, &mut app);
-            assert!(daemons.upgrade().is_some());
-            app.update_window(opened, |_, window, _| window.remove_window())
-                .expect("it is open");
-            app.run_until_parked();
-            assert!(app.windows().is_empty());
-            assert!(daemons.upgrade().is_none(), "it is still connected");
-        }
-    }
 }
