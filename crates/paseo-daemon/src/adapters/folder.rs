@@ -9,6 +9,8 @@ use paseo_core::files::{self, Kind, Scan};
 use paseo_core::names::by_language;
 use rustix::fs::OFlags;
 
+pub mod edit;
+
 /// Bytes that a client gets at a time.
 pub const PIECE: usize = 256 * 1024;
 
@@ -35,6 +37,17 @@ pub enum FolderError {
 
 /// An error in the words that clients know.
 pub fn said(error: &io::Error, call: &str, path: &Path) -> String {
+    match known(error) {
+        Some(reason) => format!("{reason}, {call} '{}'", path.display()),
+        None => error.to_string(),
+    }
+}
+
+fn reason(error: &io::Error) -> String {
+    known(error).unwrap_or_else(|| error.to_string())
+}
+
+fn known(error: &io::Error) -> Option<String> {
     let (code, words) = match error
         .raw_os_error()
         .map(rustix::io::Errno::from_raw_os_error)
@@ -45,10 +58,11 @@ pub fn said(error: &io::Error, call: &str, path: &Path) -> String {
         Some(rustix::io::Errno::PERM) => ("EPERM", "operation not permitted"),
         Some(rustix::io::Errno::NAMETOOLONG) => ("ENAMETOOLONG", "name too long"),
         Some(rustix::io::Errno::NOTEMPTY) => ("ENOTEMPTY", "directory not empty"),
+        Some(rustix::io::Errno::INVAL) => ("EINVAL", "invalid argument"),
         Some(rustix::io::Errno::LOOP) => ("ELOOP", "too many symbolic links encountered"),
-        _ => return error.to_string(),
+        _ => return None,
     };
-    format!("{code}: {words}, {call} '{}'", path.display())
+    Some(format!("{code}: {words}"))
 }
 
 fn failed(call: &'static str, path: &Path) -> impl FnOnce(io::Error) -> FolderError {
@@ -62,6 +76,19 @@ pub struct Place {
     pub name: String,
     asked: PathBuf,
     real: PathBuf,
+}
+
+impl Place {
+    /// Where it really is, behind all links.
+    pub fn real(&self) -> &Path {
+        &self.real
+    }
+
+    /// The last part of the path that the client asked for.
+    pub fn last_name(&self) -> String {
+        let name = self.asked.file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
+    }
 }
 
 /// Finds `asked` in `folder`. Both are absolute and hold no `..`. A link may lead elsewhere in
@@ -171,19 +198,21 @@ pub struct Open {
     file: File,
 }
 
+/// Opens a file, but no link, folder or device.
+pub fn plain(path: &Path) -> Result<(File, Metadata), FolderError> {
+    let link = OFlags::NOFOLLOW.bits().cast_signed();
+    let file = OpenOptions::new().read(true).custom_flags(link).open(path);
+    let file = file.map_err(failed("open", path))?;
+    let stat = file.metadata().map_err(failed("fstat", path))?;
+    match stat.is_file() {
+        true => Ok((file, stat)),
+        false => Err(FolderError::NoFile),
+    }
+}
+
 /// Opens a file. Only `whole` reads all of it, to tell whether it is text.
 pub fn open(place: &Place, whole: bool) -> Result<Open, FolderError> {
-    let link = OFlags::NOFOLLOW.bits().cast_signed();
-    let failed = |call| failed(call, &place.real);
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(link)
-        .open(&place.real)
-        .map_err(failed("open"))?;
-    let stat = file.metadata().map_err(failed("fstat"))?;
-    if !stat.is_file() {
-        return Err(FolderError::NoFile);
-    }
+    let (file, stat) = plain(&place.real)?;
     let extension = place.real.extension().unwrap_or_default();
     let extension = extension.to_string_lossy().to_lowercase();
     let (kind, mime) = match files::named(&extension) {
