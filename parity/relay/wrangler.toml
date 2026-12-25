@@ -1,0 +1,13 @@
+# Paseo's relay for tests. Its own file has Paseo's account and address in it, so this one is used instead.
+name = "paseo-relay-for-tests"
+main = "../node_modules/@getpaseo/relay/dist/cloudflare-adapter.js"
+compatibility_date = "2024-12-01"
+send_metrics = false
+
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "RelayDurableObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelayDurableObject"]

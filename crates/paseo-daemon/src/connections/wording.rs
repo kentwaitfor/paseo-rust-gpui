@@ -38,7 +38,8 @@ pub async fn pull_request(
         ask: wording::ask_for_pull_request,
         read: wording::read_pull_request,
     };
-    let since_base = diffs::base(cwd, base).await?.map(|base| Sides {
+    let all = daemon.workspaces.all_worktrees();
+    let since_base = diffs::base(cwd, base, all).await?.map(|base| Sides {
         from: From::Split(base),
         to: To::Commit("HEAD".into()),
         are_spaces_ignored: false,
