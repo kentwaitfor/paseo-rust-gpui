@@ -20,9 +20,10 @@ impl Outbox {
             return vec![];
         }
         let report = daemon.workspaces.state_of(folder);
-        let said = match &report {
-            Some(report) => daemon.code_hosts.known(folder, report),
-            None => Some(Said::none()),
+        let hosts = &daemon.code_hosts;
+        let (said, web) = match &report {
+            Some(report) => (hosts.known(folder, report), hosts.shown(folder, report).1),
+            None => (Some(Said::none()), None),
         };
         let request = CheckoutStatusRequest {
             r#type: Default::default(),
@@ -32,7 +33,7 @@ impl Outbox {
         // While nobody asked the code host, or it has not answered yet, there is nothing to say.
         let id = request.request_id.clone();
         let pr_status = said.map(|said| describe_pull_request(folder.into(), id, said));
-        let main = match status_of(report, request) {
+        let main = match status_of(report, web, request) {
             Status::Option(none) => Main::Option(none),
             Status::Option_(status) => Main::Option_(status),
             Status::Option__(status) => Main::Option__(status),

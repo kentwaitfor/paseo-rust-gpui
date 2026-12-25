@@ -81,6 +81,10 @@ impl Agents {
         Arc::make_mut(&mut self.0).insert(entry.agent.id.clone(), Arc::new(agent));
     }
 
+    pub(super) fn insert(&mut self, agent: Agent) {
+        Arc::make_mut(&mut self.0).insert(agent.said.id.clone(), Arc::new(agent));
+    }
+
     pub(super) fn remove(&mut self, id: &str) {
         if self.0.contains_key(id) {
             Arc::make_mut(&mut self.0).remove(id);
