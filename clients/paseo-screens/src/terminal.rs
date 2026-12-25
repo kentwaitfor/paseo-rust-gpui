@@ -167,6 +167,8 @@ impl TerminalPane {
                 cx.open_url(page);
                 return;
             }
+            // Nothing here can open a file yet, so no path is a link.
+            TerminalEvent::LookUp(_) | TerminalEvent::OpenPath { .. } => return,
             TerminalEvent::Menu { at, has_selection } => {
                 self.open_menu(*at, *has_selection, window, cx);
                 return;

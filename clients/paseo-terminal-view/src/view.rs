@@ -19,7 +19,7 @@ use paseo_terminal::mouse::{Button, Tracking};
 use paseo_terminal::scrolling::Slider;
 use paseo_terminal::search::Way;
 use paseo_terminal::size::{Resize, Settling, Size};
-use paseo_terminal::terminal::{Mouse, Terminal, Wish};
+use paseo_terminal::terminal::{Goal, Mouse, Terminal, Wish};
 
 use web_time::Instant;
 
@@ -42,6 +42,15 @@ pub enum TerminalEvent {
     Pressed,
     /// The person clicked on a link to this web page.
     Open(String),
+    /// These look like paths. [`TerminalView::know_paths`] wants to hear which of them lead
+    /// somewhere.
+    LookUp(Vec<String>),
+    /// The person clicked on one of them.
+    OpenPath {
+        path: String,
+        /// Beside this terminal, and not in its place.
+        beside: bool,
+    },
     /// The person wants to search.
     Find,
     /// The person wants a menu, at this place of the window.
@@ -270,6 +279,17 @@ impl<E: Engine + 'static> TerminalView<E> {
         }
     }
 
+    /// The answer to [`TerminalEvent::LookUp`].
+    pub fn know_paths(
+        &mut self,
+        asked: &[String],
+        leads: impl Fn(&str) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.terminal.know_paths(asked, leads);
+        self.changed(cx);
+    }
+
     // Time
 
     fn now(&self, cx: &App) -> Duration {
@@ -279,6 +299,9 @@ impl<E: Engine + 'static> TerminalView<E> {
     /// To be called after everything that can change the picture.
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.terminal.check_link();
+        if let Some(paths) = self.terminal.new_paths() {
+            cx.emit(TerminalEvent::LookUp(paths));
+        }
         self.terminal.check_bar();
         self.set_alarm(cx);
         cx.notify();
@@ -474,11 +497,15 @@ impl<E: Engine + 'static> TerminalView<E> {
             self.send(keys, cx);
         }
         // The right button is for the menu.
-        if let Some(page) = self.terminal.release_link(mouse)
+        if let Some(goal) = self.terminal.release_link(mouse)
             && over
             && button != Button::Right
         {
-            cx.emit(TerminalEvent::Open(page));
+            let beside = event.modifiers.control || event.modifiers.platform;
+            cx.emit(match goal {
+                Goal::Page(page) => TerminalEvent::Open(page),
+                Goal::Path(path) => TerminalEvent::OpenPath { path, beside },
+            });
         }
         if button == Button::Middle && std::mem::take(&mut self.pastes_primary) && over {
             self.paste_primary(cx);
