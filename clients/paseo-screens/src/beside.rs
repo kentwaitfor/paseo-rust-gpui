@@ -46,6 +46,7 @@ impl Screens {
         let size = window.viewport_size();
         let is_compact = Viewport::new(size.width.into(), size.height.into()).is_compact();
         let around = Around {
+            clock: &self.clock,
             folder: self.folder(),
             can: self.told.can,
             is_connected: self.told.is_connected,
@@ -67,6 +68,7 @@ impl Screens {
                 let seen = Seen {
                     explorer: is_shown && can_be_seen,
                     tab: can_be_seen,
+                    is_wide: !is_compact,
                 };
                 pane.follow(&around, seen, window, cx);
             });
@@ -99,6 +101,7 @@ impl Screens {
                 }
                 self.show_soon(cx);
             }
+            (Wanted::Request, _) => self.show_request_soon(cx),
             (Wanted::Download(file), _) => download(file.clone(), &*self.daemon, cx),
             // As in Paseo, on a phone the explorer still covers it.
             (Wanted::Commit(sha), _) => {
@@ -108,6 +111,27 @@ impl Screens {
                 self.show_soon(cx);
             }
         }
+    }
+
+    /// Opens the explorer at the pull request. The window is busy with what led here.
+    fn show_request_soon(&self, cx: &mut Context<Self>) {
+        let (window, screens) = (self.window, cx.weak_entity());
+        cx.defer(move |cx| {
+            let show = |screens: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                let open = |shell: &mut Shell, cx: &mut Context<Shell>| {
+                    shell.open_explorer(window, cx);
+                };
+                // Without the shell there is nothing left to show it in.
+                let _ = screens.shell.update(cx, open);
+                if let Some(pane) = screens.explorer().cloned() {
+                    pane.update(cx, |pane, cx| pane.show_request(cx));
+                }
+                screens.show(window, cx);
+            };
+            let _ = window.update(cx, |_, window, cx| {
+                screens.update(cx, |screens, cx| show(screens, window, cx))
+            });
+        });
     }
 
     /// Opens the explorer at a file or folder of the workspace.

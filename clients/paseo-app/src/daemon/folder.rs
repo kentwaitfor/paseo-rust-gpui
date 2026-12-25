@@ -7,8 +7,10 @@ use gpui::{App, Task};
 use paseo_changes::{File, Wish};
 use paseo_client::checkouts::Action;
 use paseo_client::checkouts::branches::NotSwitched;
+use paseo_client::checkouts::checks::About;
 use paseo_client::files::folders::{Change, Folders, Found, Listed, NotChanged};
 use paseo_network::{ChangesWishes, Client, WorkspaceFolders};
+use paseo_protocol::CheckoutCheckDetails;
 use paseo_screens::{Checkout, FromCheckout, Hear, Look, Tree};
 
 use super::why;
@@ -108,6 +110,7 @@ struct Seen {
     /// It goes on after nobody looks any more, but then it rests.
     changes: Option<(ChangesWishes, Task<()>)>,
     commits: Option<Task<()>>,
+    activity: Option<Task<()>>,
 }
 
 /// Tells a part of a checkout now and whenever it changes, for as long as the task is kept.
@@ -202,6 +205,35 @@ impl Checkout for ShownCheckout {
             let commits = self.checkout.commits();
             *following = Some(follow!(commits, FromCheckout::Commits, self.heard, cx));
         }
+    }
+
+    fn follow_activity(&self, wants: bool, cx: &mut App) {
+        let following = &mut self.seen.borrow_mut().activity;
+        if !wants {
+            *following = None;
+        } else if following.is_none() {
+            let (mut activity, heard) = (self.checkout.activity(), self.heard.clone());
+            *following = Some(cx.spawn(async move |cx| {
+                let mut now = activity.shown();
+                loop {
+                    let news = FromCheckout::Activity(now, activity.to_show());
+                    cx.update(|cx| heard.tell(news, cx));
+                    match activity.changed().await {
+                        Some(next) => now = next,
+                        None => return,
+                    }
+                }
+            }));
+        }
+    }
+
+    fn tell_check(
+        &self,
+        about: About,
+        cx: &mut App,
+    ) -> Task<Result<Option<CheckoutCheckDetails>, String>> {
+        let checkout = self.checkout.clone();
+        cx.spawn(async move |_| checkout.tell_check(&about).await.map_err(why))
     }
 
     fn file_in_commit(

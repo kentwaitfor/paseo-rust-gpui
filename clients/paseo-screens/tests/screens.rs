@@ -920,6 +920,7 @@ impl App {
                 set_base: true,
                 set_auto_merge: true,
                 use_other_forges: true,
+                tell_checks: paseo_client::checkouts::checks::Telling::All,
             },
             ..Told::default()
         }
@@ -2221,6 +2222,8 @@ fn a_box_that_sends_takes_no_files() {
     assert!(app.asked.take().is_empty());
 }
 
+#[path = "screens/request.rs"]
+mod request;
 #[path = "screens/sidebar.rs"]
 mod sidebar;
 #[path = "screens/sidebar_order.rs"]

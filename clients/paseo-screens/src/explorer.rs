@@ -18,6 +18,8 @@ use crate::changes::{ChangesPane, MakeTree};
 use crate::commit::CommitPane;
 use crate::daemon::{Can, Daemon};
 use crate::repository::{Repository, ToArchive, Watcher};
+use crate::request::RequestPane;
+use crate::screens::Clock;
 use crate::tree::FilesPane;
 use crate::waiting;
 use paseo_files::Target;
@@ -29,6 +31,8 @@ pub(crate) enum Wanted {
     /// Everything that changed, at this file if there is one.
     Changes(Option<String>),
     Commit(String),
+    /// In the explorer.
+    Request,
     /// On the own device.
     Download(ReadFile),
 }
@@ -59,6 +63,8 @@ pub(crate) struct ExplorerPane {
     folder: Option<String>,
     parts: Parts,
     kept: Kept,
+    /// Whether a pull request gets a tab as soon as there is one.
+    finds_request: bool,
     _chosen: Subscription,
 }
 
@@ -67,8 +73,11 @@ pub(crate) struct ExplorerPane {
 struct Parts {
     /// Only of the open workspace.
     repository: Option<Entity<Repository>>,
+    /// Hears of a pull request.
+    hearing: Option<Subscription>,
     files: Option<Entity<FilesPane>>,
     changes: Option<Entity<ChangesPane>>,
+    request: Option<Entity<RequestPane>>,
     /// In tabs.
     all_changes: Option<Entity<ChangesPane>>,
     /// The file that it went to last.
@@ -89,6 +98,7 @@ pub(crate) struct Around<'a> {
     pub(crate) folder: Option<&'a str>,
     pub(crate) can: Can,
     pub(crate) is_connected: bool,
+    pub(crate) clock: &'a Clock,
     pub(crate) archiving: Archiving,
     /// The tabs that stay as they are, of which the first is to see.
     pub(crate) tabs: &'a [Subject],
@@ -101,6 +111,8 @@ pub(crate) struct Around<'a> {
 pub(crate) struct Seen {
     pub(crate) explorer: bool,
     pub(crate) tab: bool,
+    /// There is room for the explorer beside the tabs.
+    pub(crate) is_wide: bool,
 }
 
 impl EventEmitter<ExplorerEvent> for ExplorerPane {}
@@ -125,6 +137,7 @@ impl ExplorerPane {
             folder: None,
             parts: Parts::default(),
             kept: Kept::default(),
+            finds_request: false,
         };
         pane.show_row(cx);
         pane
@@ -148,7 +161,24 @@ impl ExplorerPane {
 
     fn show_row(&mut self, cx: &mut Context<Self>) {
         let (views, selected) = (self.left.views.clone(), self.left.selected);
-        self.row.update(cx, |row, cx| row.show(views, selected, cx));
+        let repository = self.parts.repository.as_ref();
+        let title = repository.map(|own| own.read(cx).request_title());
+        let title = title.unwrap_or_default();
+        self.row
+            .update(cx, |row, cx| row.show(views, selected, title, cx));
+    }
+
+    fn look_for_request(&mut self, cx: &mut Context<Self>) {
+        let repository = self.parts.repository.as_ref();
+        let has_request = repository.is_some_and(|own| own.read(cx).has_request());
+        if self.finds_request && has_request && self.left.found_request() {
+            cx.emit(ExplorerEvent::Moved);
+        }
+        self.show_row(cx);
+    }
+
+    pub(crate) fn show_request(&mut self, cx: &mut Context<Self>) {
+        self.go_to(ExplorerView::PullRequest, cx);
     }
 
     /// Nothing of a workspace is followed that is not open.
@@ -200,6 +230,12 @@ impl ExplorerPane {
             own
         });
         let repository = repository.clone();
+        if self.parts.hearing.is_none() {
+            let hearing = cx.observe(&repository, |pane, _, cx| pane.look_for_request(cx));
+            self.parts.hearing = Some(hearing);
+        }
+        self.finds_request = seen.explorer || seen.is_wide;
+        self.look_for_request(cx);
         repository.update(cx, |own, cx| {
             own.follow(can, is_connected, around.archiving, cx)
         });
@@ -220,6 +256,15 @@ impl ExplorerPane {
         }
         if let Some(changes) = &self.parts.changes {
             changes.update(cx, |changes, cx| changes.follow(sees_changes, window, cx));
+        }
+        let sees_request = shown == Some(ExplorerView::PullRequest);
+        if sees_request && self.parts.request.is_none() {
+            let (own, clock) = (repository.clone(), around.clock.clone());
+            self.parts.request = Some(cx.new(|cx| RequestPane::new(own, clock, window, cx)));
+            cx.notify();
+        }
+        if let Some(request) = &self.parts.request {
+            request.update(cx, |request, cx| request.follow(sees_request, cx));
         }
         self.follow_tabs(around, seen.tab, repository, window, cx);
     }
@@ -337,6 +382,7 @@ impl Render for ExplorerPane {
             (Some(_), None) => place.child(waiting::no_folder(window, cx)),
             (Some(ExplorerView::Files), _) => place.children(self.parts.files.clone()),
             (Some(ExplorerView::Changes), _) => place.children(self.parts.changes.clone()),
+            (Some(ExplorerView::PullRequest), _) => place.children(self.parts.request.clone()),
         }
     }
 }

@@ -6,6 +6,8 @@ pub enum ExplorerView {
     Files,
     /// As a tree. The text of the changes has a tab in the main area.
     Changes,
+    /// What the pull request of the branch says.
+    PullRequest,
 }
 
 impl ExplorerView {
@@ -14,11 +16,12 @@ impl ExplorerView {
         match self {
             Self::Files => "files",
             Self::Changes => "changes_tree",
+            Self::PullRequest => "pull_request",
         }
     }
 
     pub(crate) fn of(kind: &str) -> Option<Self> {
-        let all = [Self::Files, Self::Changes];
+        let all = [Self::Files, Self::Changes, Self::PullRequest];
         all.into_iter().find(|view| view.kind() == kind)
     }
 }
@@ -32,6 +35,8 @@ pub struct Explorer {
     /// Whether it shows in a wide window. In a narrow one it always starts closed.
     pub is_open: bool,
     pub width: f32,
+    /// The pull request got its tab once. If the user closes it, it does not come back by itself.
+    pub had_request: bool,
 }
 
 impl Default for Explorer {
@@ -41,6 +46,7 @@ impl Default for Explorer {
             selected: Some(ExplorerView::Changes),
             is_open: false,
             width: Self::WIDTH,
+            had_request: false,
         }
     }
 }
@@ -55,5 +61,22 @@ impl Explorer {
             self.views.push(view);
         }
         self.selected = Some(view);
+    }
+
+    /// There is a pull request. Its tab comes after the changes, and the user stays where they are.
+    /// False if nothing is different now.
+    pub fn found_request(&mut self) -> bool {
+        if self.had_request {
+            return false;
+        }
+        self.had_request = true;
+        let view = ExplorerView::PullRequest;
+        if !self.views.contains(&view) {
+            let changes = |view: &ExplorerView| *view == ExplorerView::Changes;
+            let after = self.views.iter().position(changes);
+            let place = after.map_or(self.views.len(), |at| at + 1);
+            self.views.insert(place, view);
+        }
+        true
     }
 }

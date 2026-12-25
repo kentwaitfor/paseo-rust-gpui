@@ -228,12 +228,7 @@ impl ChangesPane {
             BranchEvent::Switch(branch) => {
                 repository.update(cx, |own, cx| own.switch(branch, cx));
             }
-            // Its tab is still to come, so the browser shows it.
-            BranchEvent::ShowRequest => {
-                if let Some(request) = repository.read(cx).told().hosting.request {
-                    cx.open_url(&request.url);
-                }
-            }
+            BranchEvent::ShowRequest => cx.emit(Wanted::Request),
             BranchEvent::OpenRequest(url) => cx.open_url(url),
             BranchEvent::Git(event) => repository.update(cx, |own, cx| own.act(event, cx)),
         }

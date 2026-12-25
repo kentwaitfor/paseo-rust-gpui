@@ -10,8 +10,9 @@ use paseo_changes::{Comparison, Diff, File as ChangedFile};
 use paseo_chat::find::Page;
 use paseo_chat::outline::Prompts;
 use paseo_client::chat::Place;
+use paseo_client::checkouts::checks::{About, Telling};
 use paseo_client::checkouts::{
-    Action, ActionKind, CheckoutStatus, Commits, Fetched, Progress, PullRequestStatus,
+    Action, ActionKind, Activity, CheckoutStatus, Commits, Fetched, Progress, PullRequestStatus,
 };
 use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{ArchiveWish, Choice, Notice};
@@ -27,9 +28,10 @@ use paseo_composer::profiles::roster::Change;
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachment, AgentAttachmentText, AgentPermissionResponse,
-    AgentRewindMode, ListCommandsResponsePayloadCommandsItem, QueuedProviderSwitch,
-    SessionInboundMessage, SubscribeTerminalRequest, SubscribeTerminalResponsePayload,
-    TerminalDefaultColors, TerminalStreamExitPayload, UploadedFileAttachment,
+    AgentRewindMode, CheckoutCheckDetails, ListCommandsResponsePayloadCommandsItem,
+    QueuedProviderSwitch, SessionInboundMessage, SubscribeTerminalRequest,
+    SubscribeTerminalResponsePayload, TerminalDefaultColors, TerminalStreamExitPayload,
+    UploadedFileAttachment,
 };
 use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
@@ -272,6 +274,14 @@ pub trait Checkout {
     fn look(&self, at: Option<Look>, cx: &mut App);
     /// Follows also which commits there are, for as long as somebody wants to know.
     fn list_commits(&self, wants: bool, cx: &mut App);
+    /// Follows also what people wrote about the pull request, for as long as somebody wants to know.
+    fn follow_activity(&self, wants: bool, cx: &mut App);
+    /// More about a check, or about a pipeline and its jobs. `None` if it is gone.
+    fn tell_check(
+        &self,
+        about: About,
+        cx: &mut App,
+    ) -> Task<Result<Option<CheckoutCheckDetails>, String>>;
     /// What a commit changed in a file. `None` if the daemon has no text of it to show.
     fn file_in_commit(
         &self,
@@ -302,6 +312,8 @@ pub enum FromCheckout {
     Status(Fetched<CheckoutStatus>),
     PullRequest(Fetched<PullRequestStatus>),
     Commits(Fetched<Commits>),
+    /// What people wrote about the pull request, and what of it to show.
+    Activity(Fetched<Activity>, Option<Arc<Activity>>),
     Changes(Diff),
     /// Of the actions that are not idle.
     Progress(BTreeMap<ActionKind, Progress>),
@@ -399,4 +411,6 @@ pub struct Can {
     pub set_auto_merge: bool,
     /// Work with others than GitHub.
     pub use_other_forges: bool,
+    /// Tell more about the checks of a pull request.
+    pub tell_checks: Telling,
 }

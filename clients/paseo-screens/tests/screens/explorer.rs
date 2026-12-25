@@ -2,11 +2,12 @@
 
 use paseo_changes::Diff;
 use paseo_changes_view::names as changes;
+use paseo_client::checkouts::checks::About;
 use paseo_client::checkouts::{Action, CheckoutStatus, Fetched};
 use paseo_client::files::Folder;
 use paseo_client::files::folders::{self, Listed, NotChanged};
 use paseo_files_view::names as file;
-use paseo_protocol::CheckoutStatusResponsePayload;
+use paseo_protocol::{CheckoutCheckDetails, CheckoutStatusResponsePayload};
 use paseo_screens::{Checkout, FromCheckout, Look, Tree};
 use paseo_ui::tree::pressed;
 use paseo_workspaces::ExplorerView;
@@ -46,6 +47,7 @@ impl Folders {
             refuses,
             looks: Cell::default(),
             lists: Cell::default(),
+            reads: Cell::default(),
             _listening: listen(&self.0, folder.to_owned(), hear, cx),
         })
     }
@@ -106,6 +108,7 @@ struct Followed {
     refuses: Option<String>,
     looks: Cell<Option<Look>>,
     lists: Cell<bool>,
+    reads: Cell<bool>,
     _listening: Task<()>,
 }
 
@@ -124,6 +127,28 @@ impl Checkout for Followed {
             let what = if wants { "commits" } else { "no commits" };
             self.notes.borrow_mut().push(what.into());
         }
+    }
+
+    fn follow_activity(&self, wants: bool, _: &mut gpui::App) {
+        if self.reads.replace(wants) != wants {
+            let what = if wants { "activity" } else { "no activity" };
+            self.notes.borrow_mut().push(what.into());
+        }
+    }
+
+    fn tell_check(
+        &self,
+        about: About,
+        _: &mut gpui::App,
+    ) -> Task<Result<Option<CheckoutCheckDetails>, String>> {
+        let check = about.check.unwrap_or_default();
+        let told = format!("more about {check} in {}", about.request);
+        self.notes.borrow_mut().push(told);
+        let details = from(json!({
+            "checkRunId": check, "name": "test", "annotations": [], "truncated": false,
+            "pipeline": { "id": check, "status": "success", "stages": [] },
+        }));
+        Task::ready(self.refuses.clone().map_or(Ok(Some(details)), Err))
     }
 
     fn file_in_commit(
@@ -169,7 +194,7 @@ impl Checkout for Followed {
 
 impl App {
     /// The folder of the workspaces is a repository.
-    fn show_checkout(&mut self, news: FromCheckout) {
+    pub fn show_checkout(&mut self, news: FromCheckout) {
         self.show_checkout_in("/repo", news);
     }
 
@@ -180,7 +205,7 @@ impl App {
     }
 
     /// What was asked about files, changes and Git.
-    fn of_explorer(&self) -> Vec<String> {
+    pub fn of_explorer(&self) -> Vec<String> {
         let mut told = self.asked.take();
         let others = ["view", "keep", "open", "look", "leave", "read"];
         told.retain(|told| !others.iter().any(|other| told.starts_with(other)));
@@ -256,7 +281,7 @@ fn is_beside(app: &mut App) -> bool {
     app.label(&shell::EXPLORER_TOGGLE).as_deref() == Some("Close Explorer sidebar")
 }
 
-fn explorer_tab(view: ExplorerView) -> Name {
+pub fn explorer_tab(view: ExplorerView) -> Name {
     list::explorer_tab(view)
 }
 
@@ -430,7 +455,7 @@ fn the_menu_of_git_archives_the_workspace() {
 }
 
 /// The changes of "one", in the explorer.
-fn sees_changes(kept: &Rc<Memory>) -> App {
+pub fn sees_changes(kept: &Rc<Memory>) -> App {
     let mut app = App::open_again(WIDE, kept);
     app.tell_files(agents(), true);
     app.driver.click(&row("one"));

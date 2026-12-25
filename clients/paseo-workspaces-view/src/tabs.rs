@@ -32,6 +32,7 @@ use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 use paseo_workspaces::{Closing, Subject, Tab, row_scrolls, tab_widths};
 
 use crate::ago::{ago, in_words};
+use crate::explorer::loading;
 use crate::mark::{self, Backdrop};
 use crate::names;
 
@@ -655,14 +656,7 @@ fn draw_tab(
             .group_hover(group.clone(), move |text| text.text_color(foreground))
             .child(one_line(title))
             .into_any_element(),
-        None => div()
-            .w(px(96.))
-            .min_w_0()
-            .h(px(10.))
-            .rounded(radius::FULL)
-            .bg(colors.surface3)
-            .opacity(0.9)
-            .into_any_element(),
+        None => loading(colors.surface3).into_any_element(),
     };
     let whole = one_line(tab.title.as_deref().unwrap_or("Loading..."));
     let backdrop = Backdrop::of_tab(group.clone(), tab.is_selected, is_lit);

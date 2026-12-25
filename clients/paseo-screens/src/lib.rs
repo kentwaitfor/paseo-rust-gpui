@@ -46,6 +46,7 @@ mod reading;
 mod references;
 mod removing;
 mod repository;
+mod request;
 mod rewind;
 mod screens;
 mod scripts;

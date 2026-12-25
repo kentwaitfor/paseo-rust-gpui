@@ -19,6 +19,7 @@ use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::chat::Place;
 use paseo_client::checkouts::branches::{self, lists_worktrees};
+use paseo_client::checkouts::checks::Telling;
 use paseo_client::checkouts::lists_commits;
 use paseo_client::connection::State;
 use paseo_client::creation::{Boundary, NewAgent};
@@ -862,6 +863,7 @@ fn told(
             set_base: server.is_some_and(|server| branches::sets_base(server)),
             set_auto_merge: can("checkoutForgeSetAutoMerge") || can("checkoutGithubSetAutoMerge"),
             use_other_forges: can("forgeProviders"),
+            tell_checks: server.map(|server| Telling::of(server)).unwrap_or_default(),
         },
     }
 }
