@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle,
-    Pixels, Role, Stateful, Subscription, Task, Window, div, point, px,
+    Pixels, Role, Stateful, Subscription, Task, Window, div, px,
 };
 
 use crate::floating::{Side, beside};
