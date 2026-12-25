@@ -1,6 +1,6 @@
 //! Worktrees with the branch of a pull request.
 
-use paseo_core::git::{Fork, Offered, branch_name, free_name};
+use paseo_core::git::{Fork, Offered, OfferedAt, branch_name, free_name};
 use sha2::{Digest, Sha256};
 
 use super::super::command::{Call, Failure, run};
@@ -93,8 +93,8 @@ async fn base_name(repository: &str, named: &str) -> Result<String, NotMade> {
 /// Gets the commits from the first remote that has them. Returns its name.
 async fn fetch(repository: &str, offered: &Offered, to: &str) -> Result<String, NotMade> {
     let mut last = String::new();
-    let what = format!("+{}:{to}", offered.reference);
-    for remote in &offered.remotes {
+    for OfferedAt { remote, reference } in &offered.at {
+        let what = format!("+{reference}:{to}");
         let fetch = Call::new(repository, &["fetch", remote, &what, "--force"]).changes();
         match fetch.run().await {
             Ok(_) => return Ok(remote.clone()),
@@ -104,9 +104,9 @@ async fn fetch(repository: &str, offered: &Offered, to: &str) -> Result<String, 
             Err(error) => return Err(error.into()),
         }
     }
-    let tried = offered.remotes.iter();
+    let tried = offered.at.iter();
     let tried: Vec<String> = tried
-        .map(|remote| format!("{remote} {}", offered.reference))
+        .map(|place| format!("{} {}", place.remote, place.reference))
         .collect();
     Err(NotMade::NotFetched {
         to: to.to_owned(),

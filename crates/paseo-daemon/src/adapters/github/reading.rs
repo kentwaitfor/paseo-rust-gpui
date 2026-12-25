@@ -4,7 +4,7 @@ use paseo_core::pull_requests::{
     AutoMerge, Candidate, Check, CheckResult, Facts, GitHubFacts, MergeRules, Mergeable,
     PullRequest, Review, Run, lasted, newest,
 };
-use paseo_core::remotes::Repository;
+use paseo_core::remotes::{ProjectPath, Repository};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -69,7 +69,7 @@ impl Found {
         };
         let pull_request = PullRequest {
             number: self.number,
-            repository: repository(&self.url),
+            repository: repository(&self.url).map(ProjectPath::from),
             url: self.url,
             title: self.title,
             state,
