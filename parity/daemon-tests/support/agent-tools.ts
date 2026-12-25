@@ -37,6 +37,7 @@ export class Tools {
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
         ...(this.#init.headers as Record<string, string>),
+        ...(init.headers as Record<string, string>),
       },
     });
   }

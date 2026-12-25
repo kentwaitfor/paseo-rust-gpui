@@ -7,6 +7,8 @@ export interface CodexRequest {
   pid: number;
   /** The workspace that the daemon told the program about. */
   workspaceId?: string;
+  /** What the program was started with, as far as the names begin with TEST_. */
+  variables: Record<string, string>;
   method: string;
   params: Record<string, unknown>;
 }
@@ -69,6 +71,15 @@ export class CodexStandIn {
   /** From now on, a message can join a turn that runs. */
   takeSteers(): void {
     writeFileSync(path.join(this.#folder, "stand-in-steers"), "");
+  }
+
+  /**
+   * How it tells that a conversation gets shorter, after "/compact" or in a turn with the prompt "COMPACT". The steps
+   * "start a" and "end a" are about the item "a", "news" is the older message, and what follows "over" comes after the
+   * turn.
+   */
+  compactWith(...steps: string[]): void {
+    writeFileSync(path.join(this.#folder, "stand-in-compacts"), steps.join(", "));
   }
 
   /** Adds text to the message of a turn that was started with the prompt SAY_WHAT_THE_TEST_SAYS. */

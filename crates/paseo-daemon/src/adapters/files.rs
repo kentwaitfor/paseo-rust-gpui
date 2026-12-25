@@ -3,7 +3,7 @@
 use std::fs::{self, DirBuilder, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub fn private_folder(path: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(path)?;
@@ -62,6 +62,22 @@ pub fn real_path(path: &str) -> String {
     real.map_or_else(|_| path.into(), |real| real.to_string_lossy().into_owned())
 }
 
+/// Where a path leads with every link followed, also if its last parts do not exist yet. `None` if that is not
+/// certain, as with a folder that nobody may look into or a link to nowhere.
+pub fn certain_path(path: &Path) -> Option<PathBuf> {
+    match fs::canonicalize(path) {
+        Ok(real) => Some(real),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            // A link that is there leads to something that is gone.
+            let is_gone = fs::symlink_metadata(path)
+                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
+            let name = path.file_name().filter(|_| is_gone)?;
+            Some(certain_path(path.parent()?)?.join(name))
+        }
+        Err(_) => None,
+    }
+}
+
 /// Whether two paths are the same entry on disk, such as two spellings that differ in case.
 pub fn same_file(a: &Path, b: &Path) -> bool {
     let entry = |path| fs::symlink_metadata(path).map(|found| (found.dev(), found.ino()));
@@ -70,7 +86,7 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
 
 /// A folder that is deleted at the end of a test.
 #[cfg(test)]
-pub struct TestFolder(pub std::path::PathBuf);
+pub struct TestFolder(pub PathBuf);
 
 #[cfg(test)]
 impl TestFolder {

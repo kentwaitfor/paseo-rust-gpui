@@ -124,7 +124,6 @@ pub async fn list(daemon: &Daemon, list: List, text: &str, outbox: &Outbox) -> O
 
 fn refused(text: &str, error: ListError) -> DaemonFrame {
     let code = match error {
-        ListError::Missing(_) => "unsupported",
         ListError::Invalid(_) => "invalid_request",
         ListError::Setup(_) => "handler_error",
         ListError::Cursor(_) => "invalid_cursor",

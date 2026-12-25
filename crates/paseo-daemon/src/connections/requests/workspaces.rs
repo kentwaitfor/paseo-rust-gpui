@@ -172,6 +172,7 @@ async fn open_project(
     };
     let (workspace, error, error_code) = match opened {
         Ok(entry) => {
+            workspaces.look(&entry.workspace.cwd, outbox.looker());
             let entry = recoveries::with_agents(daemon, entry).await;
             let scripts = daemon.scripts.of(&entry.workspace).await;
             (

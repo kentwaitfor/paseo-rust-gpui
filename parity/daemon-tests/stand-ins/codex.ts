@@ -21,6 +21,7 @@ const HAS_ROLLBACK = Number(VERSION.split(".")[1]) < 156;
 const SKILLS = path.join(HOME, "stand-in-skills.json");
 const MODES = path.join(HOME, "stand-in-modes.json");
 /** With this file, a message can join a turn that runs. */
+const COMPACTS = path.join(HOME, "stand-in-compacts");
 const STEERS = path.join(HOME, "stand-in-steers");
 const LOG = path.join(HOME, "stand-in.jsonl");
 const HAS_GOALS = process.argv.join(" ").includes("--enable goals");
@@ -327,7 +328,7 @@ async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[
   }
   const command = commandIn(prompt);
   let outcome: "done" | "stopped" = "done";
-  if (prompt === "Emit a turn failure.") return fail(thread, turn);
+  if (prompt.startsWith("Emit a turn failure.")) return fail(thread, turn);
   if (prompt.includes("HOLD_CHILD")) outcome = await turn.stopped;
   else if (prompt === "SAY_WHAT_THE_TEST_SAYS") return sayWhatTheTestSays(thread, turn);
   else if (prompt.startsWith(LEAVE)) startCommand(thread, prompt.slice(LEAVE.length));
@@ -342,6 +343,7 @@ async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[
     notify("item/started", { ...about, item: { ...proposed, text: "" } });
     notify("item/completed", { ...about, item: proposed });
   }
+  const late = prompt === "COMPACT" ? shorten(about) : () => {};
   const warning = /^WARN (.+)$/m.exec(prompt)?.[1];
   if (warning) notify("warning", { threadId: thread.id, message: warning });
   if (outcome === "done" && !prompt.endsWith("without replying")) say(about, replyTo(prompt, earlier));
@@ -349,6 +351,7 @@ async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[
   thread.turn = null;
   const status = outcome === "done" ? "completed" : "interrupted";
   notify("turn/completed", { threadId: thread.id, turn: shown(turn, status) });
+  late();
 }
 
 function fail(thread: Thread, turn: Turn): void {
@@ -367,11 +370,26 @@ function ownTurn(thread: Thread, work: (about: Fields) => void): void {
 }
 
 function compact(thread: Thread): void {
-  ownTurn(thread, (about) => {
-    const item = { type: "contextCompaction", id: `compact_${randomUUID()}` };
-    notify("item/started", { ...about, item });
-    notify("item/completed", { ...about, item });
-  });
+  let late = () => {};
+  ownTurn(thread, (about) => (late = shorten(about)));
+  late();
+}
+
+/** Tells that the conversation gets shorter, in the way that the test chose. Gives what comes after the turn. */
+function shorten(about: Fields): () => void {
+  const chosen = existsSync(COMPACTS) ? readFileSync(COMPACTS, "utf8") : "start a, end a";
+  const run = randomUUID();
+  const tell = (steps: string) => {
+    for (const [what, name] of steps.split(", ").map((step) => step.split(" "))) {
+      const item = { type: "contextCompaction", id: `compact_${name}_${run}` };
+      if (what === "start") notify("item/started", { ...about, item });
+      if (what === "end") notify("item/completed", { ...about, item });
+      if (what === "news") notify("thread/compacted", about);
+    }
+  };
+  const [during = "", after = ""] = chosen.split(/(?:^|, )over, /);
+  tell(during);
+  return () => tell(after);
 }
 
 /** Turns that the program starts itself, as after a background command. See support/codex-stand-in.ts. */
@@ -521,7 +539,9 @@ function say(about: Fields, text: string): void {
 
 async function receive(line: string): Promise<void> {
   const message = JSON.parse(line) as { id?: number; method?: string; params?: Fields; result?: Fields };
-  appendFileSync(LOG, `${JSON.stringify({ pid: process.pid, workspaceId: process.env.PASEO_WORKSPACE_ID, ...message })}\n`);
+  const variables = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("TEST_")));
+  const about = { pid: process.pid, workspaceId: process.env.PASEO_WORKSPACE_ID, variables };
+  appendFileSync(LOG, `${JSON.stringify({ ...about, ...message })}\n`);
   const { id, method, params } = message;
   if (id === undefined) return;
   if (method === undefined) {

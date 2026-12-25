@@ -15,6 +15,7 @@ use paseo_protocol::{
 use super::Daemon;
 use super::outbox::Outbox;
 use super::server_info::PASEO_VERSION;
+use super::watching;
 use crate::adapters::machine;
 
 const LOG_LINES: usize = 80;
@@ -40,7 +41,7 @@ pub async fn answer(daemon: &Daemon, request: DiagnosticsRequest, outbox: &Outbo
                 ("Daemon version", PASEO_VERSION.into()),
             ],
         ),
-        section("Session observations", observations(outbox)),
+        section("Session observations", observations(daemon, outbox).await),
         section("Daemon process", process),
         section("Runtime config", runtime(daemon)),
         section("System", system),
@@ -100,16 +101,17 @@ fn section(title: &str, entries: Entries) -> String {
     title.to_owned() + &lines.collect::<String>()
 }
 
-/// Of the connection that asks. The daemon does not watch repositories or forges yet.
-fn observations(outbox: &Outbox) -> Entries {
+/// Of the connection that asks.
+async fn observations(daemon: &Daemon, outbox: &Outbox) -> Entries {
     let (subscriptions, kinds) = outbox.followed();
     let (lists, shown) = outbox.followed_terminals();
+    let (folders, forges) = watching::observed(daemon, outbox).await;
     vec![
         ("Registrations", subscriptions.to_string()),
         ("Source registrations", subscriptions.to_string()),
         ("Producer listeners", kinds.to_string()),
-        ("Git observations", "0".into()),
-        ("Forge observations", "0".into()),
+        ("Git observations", folders.to_string()),
+        ("Forge observations", forges.to_string()),
         ("Terminal directories", lists.to_string()),
         ("Terminal output", shown.to_string()),
     ]

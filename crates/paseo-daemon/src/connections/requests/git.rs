@@ -40,6 +40,7 @@ use crate::connections::agent_requests::on_screen;
 use crate::connections::describe::forge_web;
 use crate::connections::outbox::Outbox;
 use crate::connections::{Daemon, worktree_archives};
+use crate::workspaces::Looker;
 
 /// Gives the request back if it is about something else.
 pub async fn answer(
@@ -48,13 +49,14 @@ pub async fn answer(
     text: &str,
     outbox: &Outbox,
 ) -> Result<Reply, Request> {
+    let by = outbox.looker();
     let answer = match request {
-        Request::CheckoutStatusRequest(request) => {
-            SessionOutboundMessage::CheckoutStatusResponse(Box::new(status(daemon, *request).await))
-        }
+        Request::CheckoutStatusRequest(request) => SessionOutboundMessage::CheckoutStatusResponse(
+            Box::new(status(daemon, *request, by).await),
+        ),
         Request::CheckoutPrStatusRequest(request) => {
             SessionOutboundMessage::CheckoutPrStatusResponse(Box::new(
-                pull_requests::status(daemon, *request).await,
+                pull_requests::status(daemon, *request, by).await,
             ))
         }
         Request::CheckoutCommitsListRequest(request) => {
@@ -83,7 +85,16 @@ pub async fn answer(
             ))
         }
         Request::CreatePaseoWorktreeRequest(request) => {
+            let made_from = request.cwd.clone();
             let made = worktrees::create(daemon, *request, on_screen(outbox)).await;
+            let folder = made.as_ref().ok().and_then(|made| {
+                let workspace = made.payload.workspace.as_ref()?;
+                workspace.workspace_directory.as_deref()
+            });
+            if let Some(folder) = folder {
+                daemon.workspaces.look(folder, by);
+                daemon.workspaces.look(&made_from, by);
+            }
             let made = made
                 .map(|made| SessionOutboundMessage::CreatePaseoWorktreeResponse(Box::new(made)));
             return Ok(unless_missing(text, made));
@@ -99,11 +110,11 @@ pub async fn answer(
             ))
         }
         other => {
-            let other = match branches::answer(daemon, other).await {
+            let other = match branches::answer(daemon, other, by).await {
                 Err(other) => other,
                 answered => return answered,
             };
-            let other = match merges::answer(daemon, other).await {
+            let other = match merges::answer(daemon, other, by).await {
                 Err(other) => other,
                 answered => return answered,
             };
@@ -129,9 +140,13 @@ pub async fn answer(
     Ok(answer.into())
 }
 
-async fn status(daemon: &Daemon, request: CheckoutStatusRequest) -> CheckoutStatusResponse {
+async fn status(
+    daemon: &Daemon,
+    request: CheckoutStatusRequest,
+    by: Looker,
+) -> CheckoutStatusResponse {
     let folder = daemon.workspaces.absolute(&request.cwd);
-    daemon.workspaces.look(&folder);
+    daemon.workspaces.look(&folder, by);
     let shown = |report: Option<Report>, request| {
         let web = report
             .as_ref()

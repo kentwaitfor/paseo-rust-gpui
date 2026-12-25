@@ -78,7 +78,9 @@ async fn bytes(daemon: &Daemon, request: DiffSubscribeRequest, outbox: &Outbox) 
         };
         return answer(0, Some(error)).await;
     };
-    let _looking = daemon.workspaces.keep_looking(&request.cwd);
+    let _looking = daemon
+        .workspaces
+        .keep_looking(&request.cwd, outbox.looker());
     let folder = daemon.workspaces.absolute(&request.cwd);
     let wanted = match wanted(&folder, &request).await {
         Ok(wanted) => wanted,
@@ -166,7 +168,9 @@ fn refusal(error: &Unread) -> DiffError {
 async fn messages(daemon: &Daemon, request: SubscribeCheckoutDiffRequest, outbox: &Outbox) {
     let id = subscription_id::new(request.subscription_id.as_deref());
     let mut ended = outbox.follow_diff(id.clone());
-    let _looking = daemon.workspaces.keep_looking(&request.cwd);
+    let _looking = daemon
+        .workspaces
+        .keep_looking(&request.cwd, outbox.looker());
     let folder = daemon.workspaces.absolute(&request.cwd);
     let answer = |changes: Changes| {
         let answer = SubscribeCheckoutDiffResponse {

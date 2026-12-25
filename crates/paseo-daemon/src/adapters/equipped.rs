@@ -254,6 +254,10 @@ impl Handle for Holding {
         self.handle.interrupt(turn)
     }
 
+    fn end_program<'a>(&'a self, turn: &'a str) -> Option<BoxFuture<'a, ()>> {
+        self.handle.end_program(turn)
+    }
+
     fn answer<'a>(
         &'a self,
         request: &'a str,

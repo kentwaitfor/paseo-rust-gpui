@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use paseo_protocol::{SessionInboundMessage as Request, SessionOutboundMessage};
 
-use super::{Reply, broken, failed, not_done, refused, unless_missing};
+use super::{Reply, broken, failed, not_done, refused};
 use crate::connections::outbox::Outbox;
 use crate::connections::{
     Daemon, agent_requests, change_requests, import_requests, keeping_requests, queue_requests,
@@ -19,12 +19,12 @@ pub async fn answer(
     outbox: &Outbox,
 ) -> Result<Reply, Request> {
     Ok(match request {
-        Request::AgentCreateRequest(request) => {
-            unless_missing(text, agent_requests::create(daemon, *request, outbox).await)
-        }
+        Request::AgentCreateRequest(request) => agent_requests::create(daemon, *request, outbox)
+            .await
+            .into(),
         Request::CreateAgentRequest(request) => {
-            let created = agent_requests::create_as_before(daemon, *request, outbox).await;
-            unless_missing(text, created.map(|()| Reply::Nothing))
+            agent_requests::create_as_before(daemon, *request, outbox).await;
+            Reply::Nothing
         }
         Request::FetchRecentProviderSessionsRequest(request) => {
             let earlier = import_requests::earlier(daemon, *request).await;

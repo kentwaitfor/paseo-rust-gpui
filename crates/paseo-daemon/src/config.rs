@@ -24,6 +24,10 @@ pub use self::reload::Variables;
 pub use self::settings::{Settings, SettingsError, catalog_limit};
 use crate::adapters::files;
 
+/// The option that turns the tools of the daemon off.
+pub const NO_TOOLS: &str = "--no-mcp";
+/// The option that keeps them from agents.
+pub const NO_TOOLS_FOR_AGENTS: &str = "--no-inject-mcp";
 /// Paseo's web app. A new `config.json` lists it, so that the user can take it out.
 const WEB_APP: &str = "https://app.paseo.sh";
 /// What agents are told to go on with after a restart, unless the user chose other words.
@@ -178,6 +182,10 @@ impl Resolved {
         let git = git_limits(saved, &variable).context("config.json: daemon.git")?;
         let settings = Settings::new(file, saved, app, origins.clone())
             .with_relay(relay.enabled, relay.is_fixed)
+            .without_tools(
+                variable(NO_TOOLS).is_some(),
+                variable(NO_TOOLS_FOR_AGENTS).is_some(),
+            )
             .with_git(git);
         Ok(Self {
             settings,
