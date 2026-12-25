@@ -176,3 +176,22 @@ fn a_filter_hides_the_rest_until_it_is_cleared() {
     assert_eq!(own.events(), [Arrange::Unfiltered.into()]);
     assert!(own.has(&row("w3")));
 }
+
+#[test]
+fn after_escape_the_button_says_what_it_is() {
+    let mut own = Display::open();
+    let tooltip = Name::of(SIDEBAR_DISPLAY.as_str(), "tooltip");
+    assert!(!own.has(&tooltip));
+    own.driver.press("escape");
+    own.wait();
+    assert!(!own.has(&names::DISPLAY));
+    assert!(own.has(&tooltip));
+
+    // Not after the mouse closed it.
+    own.open_menu();
+    own.driver
+        .click_at(gpui::point(gpui::px(600.), gpui::px(500.)));
+    own.wait();
+    assert!(!own.has(&names::DISPLAY));
+    assert!(!own.has(&tooltip));
+}

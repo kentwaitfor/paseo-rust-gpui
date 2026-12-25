@@ -236,6 +236,10 @@ impl ListView {
         cx.notify();
     }
 
+    pub fn is_display_open(&self, cx: &App) -> bool {
+        self.display_menu.read(cx).is_open()
+    }
+
     fn hear_display_menu(
         &mut self,
         _: Entity<Menu<ListEvent>>,
@@ -717,7 +721,7 @@ impl ListView {
     fn display_button(&self, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let label = "Display preferences";
-        icon_button(
+        let button = icon_button(
             (SIDEBAR_DISPLAY, label),
             Icon::Sliders,
             theme.colors.foreground_muted,
@@ -726,15 +730,21 @@ impl ListView {
             theme,
         )
         .tooltip(Tooltip::new(label, Side::Bottom))
+        .takes_focus()
         .on_click(Box::new(cx.listener(|view, _, window, cx| {
             // The header behind it would close the section.
             cx.stop_propagation();
             view.toggle_display(window, cx);
         })))
-        // Its icon ends where those of the rows below end.
-        .mr(px(-12.))
-        .child(self.display_menu.clone())
-        .into_any_element()
+        .child(self.display_menu.clone());
+        div()
+            .flex_none()
+            // Its icon ends where those of the rows below end.
+            .mr(px(-12.))
+            // The header behind it stays as it is while the mouse is here.
+            .block_mouse_except_scroll()
+            .child(button)
+            .into_any_element()
     }
 
     fn group(&self, group: &Group, look: &Look, cx: &Context<Self>) -> impl IntoElement {

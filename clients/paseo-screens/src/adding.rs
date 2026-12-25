@@ -7,7 +7,7 @@ use gpui::{Context, Entity, PathPromptOptions, WeakEntity, Window};
 use paseo_ui::shell::{Asked, Shell};
 use paseo_workspaces::HostId;
 use paseo_workspaces::adding::{Adding, Answer as Found, Attempt, Repository, Target, Wish};
-use paseo_workspaces_view::{AddProject, AddProjectEvent, names};
+use paseo_workspaces_view::{AddProject, AddProjectEvent, ListView, names};
 
 use crate::daemon::Answer;
 use crate::screens::Screens;
@@ -75,6 +75,13 @@ impl Screens {
             is_online: self.told.is_connected,
             can: self.told.projects,
         })
+    }
+
+    /// The button for it can be in the shell, and the menu is in the list.
+    pub(crate) fn follow_display(&mut self, list: Entity<ListView>, cx: &mut Context<Self>) {
+        let is_open = list.read(cx).is_display_open(cx);
+        // Without the shell nobody sees it.
+        let _ = (self.shell).update(cx, |shell, cx| shell.show_display_open(is_open, cx));
     }
 
     fn project_folders(&self) -> Vec<String> {
