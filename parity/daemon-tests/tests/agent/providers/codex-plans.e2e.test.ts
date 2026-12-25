@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { owner } from "../../../support/agent-tools.ts";
+import { isRunning } from "../../../support/codex-stand-in.ts";
 import { createDaemonTestContext, type DaemonTestContext } from "../../../support/daemon-test-context.ts";
 
 let ctx: DaemonTestContext;
@@ -156,6 +157,45 @@ describe("a plan of Codex", () => {
     expect(shown).toMatchObject([
       { name: "plan", status: "completed", detail: { type: "plan", text: "later" } },
       { type: "todo", items: [{ text: "one", status: "pending" }] },
+    ]);
+  }, 60_000);
+
+  test("a plan waits longer than the program that made it", async () => {
+    const { id } = await makePlanner();
+    const end = async () => {
+      const { pid } = ctx.daemon.codex.requests("turn/start").at(-1)!;
+      process.kill(pid, "SIGKILL");
+      await expect.poll(() => isRunning(pid)).toBe(false);
+      // The daemon needs a moment to notice.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    };
+    const [first] = await ask(id, "PROPOSE first");
+    await end();
+    expect((await ctx.client.fetchAgent(id))?.agent).toMatchObject({ status: "idle", pendingPermissions: [first] });
+    expect(await plans(id)).toEqual([row(first?.id, "first", "running")]);
+    const [second, ...others] = await ask(id, "PROPOSE second");
+    expect(others).toEqual([]);
+
+    await end();
+    await ctx.client.respondToPermissionAndWait(id, second!.id, { behavior: "allow" }, 15_000);
+    expect((await ctx.client.waitForFinish(id, 30_000)).status).toBe("idle");
+    expect(ctx.daemon.codex.prompts().at(-1)).toContain("Approved plan:\n\nsecond\n");
+    expect(await plansNow(id)).toBe(false);
+
+    await ctx.client.setAgentFeature(id, "plan_mode", true);
+    const [third] = await ask(id, "PROPOSE third");
+    await end();
+    await ctx.client.respondToPermissionAndWait(id, third!.id, { behavior: "deny" }, 15_000);
+    expect((await ctx.client.fetchAgent(id))?.agent.pendingPermissions).toEqual([]);
+
+    const [fourth] = await ask(id, "PROPOSE fourth");
+    await end();
+    await ctx.client.archiveAgent(id);
+    expect(await plans(id)).toEqual([
+      row(first?.id, "first", "completed", { approved: false }),
+      row(second?.id, "second", "completed", { approved: true }),
+      row(third?.id, "third", "completed", { approved: false }),
+      row(fourth?.id, "fourth", "canceled", {}),
     ]);
   }, 60_000);
 

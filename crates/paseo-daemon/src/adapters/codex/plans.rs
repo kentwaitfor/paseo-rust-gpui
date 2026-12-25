@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::ID;
-use crate::providers::{Event, What};
+use crate::providers::{Event, Unanswered, What};
 
 /// A plan that waits for the user.
 pub struct Plan {
@@ -85,6 +85,16 @@ impl Plan {
             request,
             text,
         }
+    }
+
+    /// The one that this request is about, if it is about one.
+    pub fn of(Unanswered { request, turn }: Unanswered) -> Option<Self> {
+        let text = request.metadata.as_ref()?.get("planText")?.as_str()?.into();
+        Some(Self {
+            turn: turn.unwrap_or_default(),
+            request,
+            text,
+        })
     }
 
     pub fn id(&self) -> &str {

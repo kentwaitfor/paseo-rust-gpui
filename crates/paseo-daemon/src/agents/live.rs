@@ -17,8 +17,8 @@ use paseo_core::agents::letters::{Sender, delivered, shown};
 use paseo_core::agents::mailbox::{Haste, Mail, Mailbox, Next, Now, Release, Way};
 use paseo_core::agents::news::{End, about_message};
 use paseo_core::agents::{
-    Agent, Answer, Block, Change, Command, Outcome, Prompt, Reason, Request, Session, Status,
-    Visibility, notices, patch,
+    Agent, Answer, Block, Change, Command, Outcome, Prompt, Reason, Request, RequestKind, Session,
+    Status, Visibility, notices, patch,
 };
 use paseo_core::timeline::{Difference, Entry, Grouping, Item, Metric, ToolStatus};
 use serde_json::{Map, Value};
@@ -38,7 +38,7 @@ use crate::adapters::storage::{
 use crate::catalogs::Catalogs;
 use crate::followers::Seen;
 use crate::providers::{
-    Changed, Event, Handle, Opened, Opening, Past, Provider, ProviderError, Row, What,
+    Changed, Event, Handle, Opened, Opening, Past, Provider, ProviderError, Row, Unanswered, What,
 };
 use crate::updates::{Departure, News, Notice, Stream, Update, Updates};
 
@@ -329,7 +329,9 @@ impl Live {
             agent.config.model = model;
         }
         let title = agent.title_to_open().map(str::to_owned);
+        let waiting = self.state.lock().await.unanswered();
         let opening = Opening {
+            waiting,
             agent: agent.id,
             workspace: agent.workspace_id,
             title,
@@ -702,11 +704,14 @@ impl Live {
 
     /// [`Self::shut`] without telling those who watch the agent. `false` if nothing was open.
     async fn shut_quietly(&self) -> bool {
-        let Some(handle) = lock(&self.handle).take() else {
+        let handle = lock(&self.handle).take();
+        // A plan can still wait after its program ended.
+        if handle.is_none() && self.state.lock().await.agent.requests().is_empty() {
             return false;
-        };
-        handle.close().await;
-        drop(handle);
+        }
+        if let Some(handle) = handle {
+            handle.close().await;
+        }
         let follower = lock(&self.follower).take();
         if let Some(mut follower) = follower
             && tokio::time::timeout(STOP_LIMIT, &mut follower)
@@ -781,10 +786,9 @@ impl Live {
         {
             let mut state = self.state.lock().await;
             state.flush();
-            if self.handle().is_some() {
-                let provider = self.catalogs.provider(&state.agent.provider);
-                state.give_up_calls(provider.as_deref());
-            }
+            let open = self.handle();
+            let provider = open.and_then(|_| self.catalogs.provider(&state.agent.provider));
+            state.give_up_calls(provider.as_deref());
             state.stop_subagents();
             if state.agent.status() != Status::Closed {
                 state.agent.close();
@@ -1588,6 +1592,7 @@ impl Live {
         answer: &Answer,
     ) -> Result<(), AgentError> {
         let mut changed = self.changed.subscribe();
+        self.open_for_plan(request).await?;
         {
             let mut state = self.state.lock().await;
             if state.answering.contains_key(request) {
@@ -1622,6 +1627,22 @@ impl Live {
             state.publish_agent();
         }
         passed?;
+        Ok(())
+    }
+
+    /// A plan can wait longer than the program that made it. The answer needs a new one.
+    async fn open_for_plan(self: &Arc<Self>, request: &str) -> Result<(), AgentError> {
+        if self.handle().is_some_and(|handle| !handle.is_over()) {
+            return Ok(());
+        }
+        let _lane = self.lane.lock().await;
+        let waiting = self.state.lock().await.agent.requests().to_vec();
+        let asked = waiting.iter().find(|asked| asked.id == request);
+        if asked.is_some_and(|asked| asked.kind == RequestKind::Plan)
+            && self.reopens_in_turn().await
+        {
+            self.connect_again(true).await?;
+        }
         Ok(())
     }
 
@@ -2374,6 +2395,31 @@ impl State {
             tracing::error!(%error, "messages for an archived agent are still in the queue");
         }
         self.publish_queue();
+    }
+
+    /// The requests that the user has not answered yet.
+    fn unanswered(&mut self) -> Vec<Unanswered> {
+        let requests = self.agent.requests().to_vec();
+        if requests.is_empty() {
+            return vec![];
+        }
+        let rows = self.history().and_then(|history| Ok(history.open_calls()?));
+        let rows = rows.unwrap_or_else(|error| {
+            tracing::error!(%error, "open tool calls cannot be read");
+            vec![]
+        });
+        let turn_of = |request: &Request| {
+            let about = |entry: &&Entry| matches!(&entry.item, Item::ToolCall(call) if call.call_id == request.id);
+            rows.iter()
+                .find(about)
+                .and_then(|entry| entry.turn_id.clone())
+        };
+        let requests = requests.into_iter();
+        let waiting = requests.map(|request| Unanswered {
+            turn: turn_of(&request),
+            request,
+        });
+        waiting.collect()
     }
 
     /// Notes that no result of a tool call is expected any more, if the provider sees it like that.

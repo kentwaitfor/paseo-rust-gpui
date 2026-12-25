@@ -552,6 +552,7 @@ impl Agents {
             config: plan.config.clone(),
             title: plan.title.clone(),
             resume,
+            waiting: vec![],
             passing: false,
         };
         let Opened {

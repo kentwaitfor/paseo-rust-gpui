@@ -119,8 +119,18 @@ pub struct Opening {
     pub title: Option<String>,
     /// An earlier conversation to go on with.
     pub resume: Option<Session>,
+    /// What the user has not answered yet, although the program that asked has ended.
+    pub waiting: Vec<Unanswered>,
     /// Nobody goes back to this conversation, so the provider does not have to save it.
     pub passing: bool,
+}
+
+/// A request that waits for the user.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unanswered {
+    pub request: Request,
+    /// The turn that its row belongs to.
+    pub turn: Option<String>,
 }
 
 /// Which earlier conversations a list is for.

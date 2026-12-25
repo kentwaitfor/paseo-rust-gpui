@@ -331,6 +331,7 @@ impl Codex {
             resume,
             passing,
             title,
+            waiting,
             ..
         } = opening;
         // A saved agent goes on in the mode that its user saw, chosen or not.
@@ -425,8 +426,9 @@ impl Codex {
         // Codex writes a conversation down with its first turn, so before that there is nothing
         // to go back to.
         let is_resumed = resume.is_some();
-        let conversation =
+        let mut conversation =
             Conversation::new(thread.clone(), cwd.clone(), metadata, is_resumed, plans);
+        conversation.keep_plan(waiting);
         if is_resumed {
             let saved = conversation.saved();
             session.id = saved.id;

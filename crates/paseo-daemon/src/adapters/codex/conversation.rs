@@ -14,7 +14,7 @@ use super::requests::{Kind, Pending};
 use super::rewind::Messages;
 use super::subagents::{Subagents, asked};
 use super::texts::{Texts, compaction_for};
-use crate::providers::{Event, What};
+use crate::providers::{Event, Unanswered, What};
 
 pub struct Conversation {
     /// Codex's name for the conversation, which it calls a thread.
@@ -463,16 +463,23 @@ impl Conversation {
         out
     }
 
-    /// The server is gone.
+    /// The server is gone. A plan goes on waiting, unless a turn fails with it.
     pub fn lost(&mut self, why: &str) -> Vec<Event> {
         let turn = self.current().to_owned();
-        let plan = self.plan.take().map(|plan| plan.given_up(&turn));
+        let has_turn = self.has_turn();
+        let plan = self.plan.take_if(|_| has_turn);
+        let plan = plan.map(|plan| plan.given_up(&turn));
         let ended = self.end(Outcome::Failed {
             error: why.into(),
             code: None,
             details: None,
         });
         plan.into_iter().flatten().chain(ended).collect()
+    }
+
+    /// Goes on with a plan that an earlier server made.
+    pub fn keep_plan(&mut self, waiting: Vec<Unanswered>) {
+        self.plan = waiting.into_iter().find_map(Plan::of);
     }
 
     /// Takes the plan that waits back, because of something else that the user did.
@@ -1039,7 +1046,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_newest_plan_waits_and_a_lost_server_takes_it_along() {
+    fn only_the_newest_plan_waits_and_a_failed_turn_takes_it_along() {
         let mut codex = conversation();
         codex.plans_only = true;
         finish(&mut codex, json!({ "id": "n1", "status": "completed" }));
@@ -1056,8 +1063,15 @@ mod tests {
         assert_eq!(codex.waiting().len(), 1);
         assert!(codex.take_plan(&first[0]).is_none());
 
+        // It can still be answered without the server, but not if a turn failed with it.
+        assert!(codex.lost("gone").is_empty());
+        assert_eq!(codex.waiting().len(), 1);
+        codex.notice(
+            "turn/started",
+            &json!({ "threadId": "thread", "turn": { "id": "n4" } }),
+        );
         let lost = whats(codex.lost("gone"));
-        let [What::Item(Item::ToolCall(row)), What::Answered { .. }] = &lost[..] else {
+        let [What::Item(Item::ToolCall(row)), What::Answered { .. }, ..] = &lost[..] else {
             panic!("{lost:?}");
         };
         assert_eq!(row.status, ToolStatus::Canceled);
