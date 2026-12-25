@@ -17,15 +17,18 @@ use crate::setups::Setups;
 use crate::updates::Updates;
 
 mod changes;
+mod fetching;
 mod filter;
 mod labels;
 mod lists;
 mod managed;
+mod missing;
 mod projects;
 mod repositories;
 mod roots;
 mod worktrees;
 
+pub use fetching::Kept;
 pub use filter::{Filter, Query};
 use labels::Labels;
 pub use labels::{LabelNews, LabelsError};
@@ -47,11 +50,13 @@ pub struct Directory {
     home: PathBuf,
     user_home: PathBuf,
     repositories: Repositories,
+    fetches: fetching::Fetches,
     /// How far the commands came that prepare new worktrees.
     pub setups: Setups,
     /// The workspaces that are being put away, by id, and since when.
     archiving: StdMutex<HashMap<String, String>>,
     turns: worktrees::Turns,
+    looks: missing::Looks,
 }
 
 /// A workspace with its project, as they are now.
@@ -144,6 +149,7 @@ impl Directory {
         let registry = Registry::new(home);
         let mut known = registry.load()?;
         let labels = registry.load_labels(&mut known)?;
+        worktrees::note_branches(known.listed(true));
         Ok(Self {
             known: Mutex::new(known),
             labels: Mutex::new(Labels::new(labels)),
@@ -154,9 +160,11 @@ impl Directory {
             home: home.to_owned(),
             user_home,
             repositories: Repositories::new(Arc::clone(&updates)),
+            fetches: fetching::Fetches::default(),
             setups: Setups::new(updates),
             archiving: StdMutex::default(),
             turns: worktrees::Turns::default(),
+            looks: missing::Looks::default(),
         })
     }
 

@@ -7,6 +7,7 @@ use paseo_core::git::{NewName, Refusal, Search, Stash, Suggestion, plain_name};
 
 use super::command::{Call, Failure, run};
 use super::diffs::Unread;
+use super::notes::UnreadNote;
 use super::report::{distance, report};
 use super::{Places, branch, git, notes};
 
@@ -193,6 +194,60 @@ pub async fn rename(folder: &str, name: &NewName) -> Result<Option<String>, NotD
         notes::rename(folder, &before, now).map_err(Failure::from)?;
     }
     Ok(now)
+}
+
+/// A branch whose name nobody chose.
+pub struct Unnamed {
+    folder: String,
+    placeholder: String,
+}
+
+impl Unnamed {
+    /// Finds one in the worktree around a folder. The note about the worktree then says that somebody looked,
+    /// so a branch is found only once.
+    pub async fn take(folder: &str, at: &str) -> Result<Option<Self>, UnreadNote> {
+        // Paseo names nothing either if it cannot read the note.
+        let Ok(Some(noted)) = notes::noted(folder) else {
+            return Ok(None);
+        };
+        let Some(placeholder) = noted.note.placeholder() else {
+            return Ok(None);
+        };
+        notes::change(folder, |note| note.attempted(at))?;
+        let unnamed = Self {
+            folder: folder.to_owned(),
+            placeholder: placeholder.to_owned(),
+        };
+        Ok(unnamed.is_there().await.then_some(unnamed))
+    }
+
+    /// Whether the branch still has its old name.
+    async fn is_there(&self) -> bool {
+        let Some(places) = Places::of(&self.folder).await else {
+            return false;
+        };
+        branch(&self.folder, &places.own).await.as_deref() == Some(&self.placeholder)
+    }
+
+    /// Gives the branch this name, or a similar one if there is such a branch. Returns the new name, or `None`
+    /// if the branch keeps its old one.
+    pub async fn name(self, wanted: &str) -> Result<Option<String>, NotDone> {
+        let Ok(wanted) = NewName::new(wanted) else {
+            return Ok(None);
+        };
+        if wanted.as_str() == self.placeholder || !self.is_there().await {
+            return Ok(None);
+        }
+        for name in wanted.and_similar(&self.placeholder) {
+            let full = format!("refs/heads/{}", name.as_str());
+            let show = ["show-ref", "--verify", "--quiet", &full];
+            if git(&self.folder, &show).await.is_none() {
+                let now = rename(&self.folder, &name).await?;
+                return Ok(Some(now.unwrap_or(name.as_str().to_owned())));
+            }
+        }
+        Ok(None)
+    }
 }
 
 pub async fn stashes(folder: &str) -> Result<Vec<Stash>, NotDone> {

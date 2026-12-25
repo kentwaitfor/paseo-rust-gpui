@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 use paseo_core::agents::{Agent, Reason, Visibility, patch};
+use paseo_core::git::Urgency;
 use paseo_core::workspaces::Workspace;
 use paseo_protocol::{
     ArchiveWorkspaceRequest, ArchiveWorkspaceResponseMessage,
@@ -31,7 +32,7 @@ use super::Daemon;
 use super::clearing::{self, Lost, Stopped};
 use super::lanes::{Cancel, Ended};
 use super::outbox::Outbox;
-use super::sessions::Session;
+use crate::adapters::git;
 use crate::agents::now;
 use crate::workspaces::Cleared;
 
@@ -87,7 +88,7 @@ pub async fn archive(
 ) -> Answer {
     let id = request.workspace_id;
     let force = request.force == Some(true);
-    let ended = put_away(daemon, &id, force, Warn::of(outbox), &outbox.session).await;
+    let ended = put_away(daemon, &id, force, Warn::of(outbox), &outbox.session.id).await;
     let mut warnings = vec![];
     let mut canceled = None;
     let (archived_at, cleared, error) = match ended {
@@ -129,7 +130,7 @@ pub async fn archive(
     }))
 }
 
-const UNDONE: &str = "Workspace archive was undone";
+pub const UNDONE: &str = "Workspace archive was undone";
 
 /// What became of a workspace that somebody archives.
 #[derive(Clone)]
@@ -164,15 +165,16 @@ impl Warn {
 }
 
 /// Archives a workspace and everything that works in it, when its turn comes. `force` also deletes
-/// the files in a folder that was made for it, and there is no warning then.
+/// the files in a folder that was made for it, and there is no warning then. `by` is the session that asks, or
+/// nothing if none does.
 pub fn put_away(
     daemon: &Arc<Daemon>,
     id: &str,
     force: bool,
     warn: Warn,
-    by: &Arc<Session>,
+    by: &str,
 ) -> impl Future<Output = Ended<Put>> + Send + 'static {
-    let (daemon_, id_, by) = (Arc::clone(daemon), id.to_owned(), Arc::clone(by));
+    let (daemon_, id_, by) = (Arc::clone(daemon), id.to_owned(), by.to_owned());
     daemon.lanes.leave(id, force, move |cancel| async move {
         // Nobody makes the same worktree again meanwhile.
         let found = daemon_.workspaces.find(&id_).await;
@@ -189,7 +191,8 @@ pub fn put_away(
                 return Ended::Away(Put::Blocked(warnings));
             }
         }
-        put_away_now(&daemon_, &id_, force, &by, &cancel)
+        let work = Box::pin(put_away_now(&daemon_, &id_, force, &by, &cancel));
+        git::with_urgency(Urgency::High, work)
             .await
             .unwrap_or_else(|error| Ended::Failed(error.to_string()))
     })
@@ -199,7 +202,7 @@ async fn put_away_now(
     daemon: &Daemon,
     id: &str,
     force: bool,
-    by: &Session,
+    by: &str,
     cancel: &Cancel,
 ) -> Result<Ended<Put>, ArchiveError> {
     let entry = daemon.workspaces.find(id).await;
@@ -231,12 +234,12 @@ pub async fn put_record_away(
     daemon: &Daemon,
     id: &str,
     at: &str,
-    by: &Session,
+    by: &str,
     cancel: &Cancel,
 ) -> std::io::Result<Option<Vec<String>>> {
     let (agents, ()) = tokio::join!(
         daemon.agents.archive_all(id, at),
-        daemon.terminals.end_all_of(id, &by.id),
+        daemon.terminals.end_all_of(id, by),
     );
     if cancel.is_wanted() {
         return Ok(None);
@@ -469,7 +472,7 @@ async fn clear(
     removed: &mut Vec<String>,
     outbox: &Outbox,
 ) -> Result<(), ArchiveError> {
-    let by = &outbox.session;
+    let by = &outbox.session.id;
     let mut ordered: Vec<_> = workspaces.iter().collect();
     if outbox.form.warnings {
         // What is inside another folder goes first.
@@ -508,7 +511,7 @@ async fn clear(
 }
 
 /// Archives a workspace and leaves its files.
-async fn put_away_only(daemon: &Daemon, id: &str, by: &Session) -> std::io::Result<()> {
+async fn put_away_only(daemon: &Daemon, id: &str, by: &str) -> std::io::Result<()> {
     let at = now();
     let ids = [id.to_owned()];
     daemon.workspaces.show_archiving(&ids, Some(&at));

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use paseo_core::agents::{Agent, Standing, Status, Visibility};
-use paseo_core::git::Followed;
+use paseo_core::git::{Followed, Urgency};
 use paseo_core::workspaces::WorkspaceKind;
 use paseo_core::workspaces::watching::{Plan, Shown};
 use tokio::sync::Semaphore;
@@ -19,7 +19,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 use super::Daemon;
 use crate::adapters::git;
 use crate::updates::Update;
-use crate::workspaces::{Filter, Reading};
+use crate::workspaces::{Filter, Kept, Reading};
 
 /// News that comes this close together makes one plan.
 const TOGETHER: Duration = Duration::from_millis(150);
@@ -89,6 +89,7 @@ pub async fn keep(daemon: Arc<Daemon>) {
         for folder in &plan.watch {
             let watcher = watchers.entry(folder.clone()).or_insert_with(|| {
                 let work = watch(Arc::clone(&daemon), folder.clone(), Arc::clone(&reads));
+                let work = git::with_urgency(Urgency::Background, work);
                 Watcher {
                     task: tokio::spawn(work).abort_handle(),
                     until: None,
@@ -161,7 +162,8 @@ fn read_next(
         let daemon = Arc::clone(daemon);
         let is_left = left.contains(&folder);
         reading.spawn(async move {
-            let result = read_once(&daemon, &folder, is_left).await;
+            let read = read_once(&daemon, &folder, is_left);
+            let result = git::with_urgency(Urgency::Background, read).await;
             (folder, result)
         });
     }
@@ -274,24 +276,28 @@ fn urgency(standing: Standing) -> Option<u8> {
     }
 }
 
-/// Reads a folder now and after every change.
+/// Reads a folder now and after every change, and fetches what is new at its remote.
 async fn watch(daemon: Arc<Daemon>, folder: String, reads: Arc<Semaphore>) {
     let mut watch_again = WATCH_AGAIN.0;
     let mut watch_at = Instant::now();
     let mut pause = LOOK_AGAIN.0;
+    let mut kept = None;
     loop {
         if watch_at <= Instant::now() {
             match git::watch(&folder).await {
                 Ok(watched) => {
                     let began = Instant::now();
-                    let error = follow(&daemon, &folder, &reads, watched).await;
+                    let error = follow(&daemon, &folder, &reads, watched, &mut kept).await;
                     tracing::warn!(folder, %error, "a workspace is not watched any more");
                     if began.elapsed() > WATCH_AGAIN.1 {
                         watch_again = WATCH_AGAIN.0;
                     }
                 }
                 // It can become one again at any time, and asking costs little.
-                Err(git::NotWatched::NoRepository) => watch_again = LOOK_AGAIN.0,
+                Err(git::NotWatched::NoRepository) => {
+                    watch_again = LOOK_AGAIN.0;
+                    kept = None;
+                }
                 Err(error) => tracing::warn!(folder, %error, "cannot watch a workspace"),
             }
             watch_at = Instant::now() + watch_again;
@@ -301,6 +307,7 @@ async fn watch(daemon: Arc<Daemon>, folder: String, reads: Arc<Semaphore>) {
             Reading::New => LOOK_AGAIN.0,
             _ => (pause * 2).min(LOOK_AGAIN.1),
         };
+        keep_fetched(&daemon, &folder, &mut kept).await;
         sleep(pause).await;
     }
 }
@@ -311,10 +318,12 @@ async fn follow(
     folder: &str,
     reads: &Semaphore,
     mut watched: git::Watched,
+    kept: &mut Option<Kept>,
 ) -> impl std::error::Error + use<> {
     loop {
         let began = Instant::now();
         read(daemon, folder, reads).await;
+        keep_fetched(daemon, folder, kept).await;
         let followed = match daemon.workspaces.state_of(folder) {
             Some(state) => {
                 let base = state
@@ -329,6 +338,21 @@ async fn follow(
             return error;
         }
         sleep_until(began + GAP).await;
+    }
+}
+
+async fn keep_fetched(daemon: &Daemon, folder: &str, kept: &mut Option<Kept>) {
+    let Some(state) = daemon.workspaces.state_of(folder) else {
+        return;
+    };
+    let remote = state.remote.as_deref();
+    match kept {
+        Some(kept) => kept.has_remote(remote),
+        None => {
+            if let Some(shared) = git::shared_folder(folder).await {
+                *kept = Some(daemon.workspaces.keep_fetched(folder, shared, remote));
+            }
+        }
     }
 }
 

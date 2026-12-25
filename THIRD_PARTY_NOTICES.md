@@ -588,6 +588,13 @@ from Paseo's app without changes to the shapes. The clients show them only next 
 belong to their owners: GitHub, GitLab, the Gitea project, the Forgejo project and Codeberg. None of them has a part in
 this project or endorses it. The license of this repository gives no right to the marks.
 
+## paseo-worktreeinclude
+
+`crates/paseo-core/src/git/includes.rs` and `crates/paseo-daemon/src/adapters/git/making/includes.rs` are written in Rust
+after Paseo's plugin `worktree-include`, with its rules, texts and test cases. That plugin is derived from
+<https://github.com/cprecioso/paseo-worktreeinclude>. It is available under the MIT License, with the same text as above,
+Copyright (c) 2026 Carlos Precioso.
+
 ## Packages in the plugins for OpenCode
 
 Paseo's plugins for OpenCode in `crates/paseo-daemon/src/adapters/opencode/plugin` contain these npm packages:
