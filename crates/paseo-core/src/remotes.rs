@@ -1,11 +1,23 @@
 //! The addresses of repositories on other machines.
 
-use percent_encoding::percent_decode_str;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use url::Url;
 
 mod cloning;
 
 pub use cloning::{BadSource, Protocol, Source, is_github_name};
+
+/// What `encodeURIComponent` changes in JavaScript.
+const UNPLAIN: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'!')
+    .remove(b'~')
+    .remove(b'*')
+    .remove(b'\'')
+    .remove(b'(')
+    .remove(b')');
 
 /// How Git reaches a repository.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +91,11 @@ impl ProjectPath {
         self.parts().next_back().unwrap_or_default()
     }
 
+    /// As one part of an address.
+    pub fn encoded(&self) -> String {
+        utf8_percent_encode(&self.0, UNPLAIN).to_string()
+    }
+
     fn parts(&self) -> impl DoubleEndedIterator<Item = &str> {
         self.0.split('/').filter(|part| !part.is_empty())
     }
@@ -100,15 +117,17 @@ impl std::fmt::Display for ProjectPath {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HostKind {
     GitHub,
+    GitLab,
 }
 
 impl HostKind {
-    pub const ALL: [Self; 1] = [Self::GitHub];
+    pub const ALL: [Self; 2] = [Self::GitHub, Self::GitLab];
 
     /// The kind of a host that everybody can use. Companies can run others of their own.
     pub fn of(host: &str) -> Option<Self> {
         match host {
             "github.com" | "ssh.github.com" => Some(Self::GitHub),
+            "gitlab.com" => Some(Self::GitLab),
             _ => None,
         }
     }
@@ -117,6 +136,7 @@ impl HostKind {
     pub fn id(self) -> &'static str {
         match self {
             Self::GitHub => "github",
+            Self::GitLab => "gitlab",
         }
     }
 
@@ -124,6 +144,7 @@ impl HostKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::GitHub => "GitHub",
+            Self::GitLab => "GitLab",
         }
     }
 }
@@ -230,6 +251,7 @@ mod tests {
         let path = ProjectPath::read("group/below/n").unwrap();
         assert_eq!((path.owner(), path.name()), ("group", "n"));
         assert_eq!(path.to_string(), "group/below/n");
+        assert_eq!(path.encoded(), "group%2Fbelow%2Fn");
         assert_eq!(ProjectPath::read("/"), None);
     }
 }

@@ -5,6 +5,8 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 
 use crate::adapters::program::Launch;
 use crate::code_hosts::{Failure, Tool};
@@ -135,4 +137,25 @@ impl<'a> Call<'a> {
 
 fn text(printed: &[u8]) -> String {
     String::from_utf8_lossy(printed).trim().to_owned()
+}
+
+/// Takes a value of a wrong kind for a missing one.
+pub fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
+    from: D,
+) -> Result<T, D::Error> {
+    let value = Value::deserialize(from)?;
+    Ok(T::deserialize(value).unwrap_or_default())
+}
+
+/// Takes no `null`, as Paseo does for most values that can be missing.
+pub fn not_null<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    from: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(from).map(Some)
+}
+
+/// Milliseconds since 1970, or 0 if there is no such time.
+pub fn moment(text: Option<&str>) -> i64 {
+    let at = text.and_then(|text| text.parse::<jiff::Timestamp>().ok());
+    at.map_or(0, jiff::Timestamp::as_millisecond)
 }
