@@ -19,6 +19,7 @@ use crate::adapters::storage::Storage;
 use crate::adapters::{configured, identity, machine, opencode};
 use crate::agents::Agents;
 use crate::catalogs::{self, Catalogs, Known};
+use crate::code_hosts::CodeHosts;
 use crate::config::{Config, Settings, catalog_limit};
 use crate::connections::{
     self, Creations, Daemon, Downloads, Lists, Pairing, Peer, Screens, ServerIdentity, Sessions,
@@ -134,6 +135,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         icons: Icons::new(&config.home),
         installations: Installations::default(),
         home: config.home.clone(),
+        code_hosts: CodeHosts::new(Arc::clone(&updates)),
         creations: Creations::new(config.home.join("creations"), Arc::clone(&updates)),
         lists: Lists::default(),
         sessions: Sessions::new(Arc::clone(&updates)),
@@ -163,6 +165,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     tokio::spawn(connections::watching::keep(Arc::clone(&daemon)));
     let own = Arc::clone(&daemon);
     tokio::spawn(async move { own.scripts.look_after().await });
+    connections::follow_code_hosts(&daemon);
     tokio::spawn(connections::follow_projects(Arc::clone(&daemon)));
     let followed = Arc::clone(&daemon);
     tokio::spawn(async move { followed.workspaces.follow_repositories().await });

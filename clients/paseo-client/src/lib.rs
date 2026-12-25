@@ -12,6 +12,7 @@ pub mod checkouts;
 pub mod connection;
 pub mod creation;
 pub mod directory;
+pub mod files;
 pub mod frames;
 pub mod hello;
 mod liveness;

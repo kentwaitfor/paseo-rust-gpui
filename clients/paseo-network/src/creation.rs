@@ -74,6 +74,8 @@ impl Client {
                     C::made_so_far(state.into())
                 }
                 Event::Update(message) => Progress::of(message).and_then(C::made_so_far),
+                // Only terminals send them.
+                Event::Bytes(_) => None,
             };
             if let Some(made) = made {
                 return made;
