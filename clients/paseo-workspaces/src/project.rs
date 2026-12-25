@@ -180,12 +180,13 @@ impl Everything {
         in_projects.chain(&self.loose)
     }
 
-    /// Leaves out other workspaces, and projects that have only such.
-    pub(crate) fn keep(&mut self, wanted: impl Fn(&Workspace) -> bool) {
+    /// Leaves out other workspaces, and projects that have only such. Those that have none at all
+    /// stay with `keeps_empty`.
+    pub(crate) fn keep(&mut self, wanted: impl Fn(&Workspace) -> bool, keeps_empty: bool) {
         self.projects.retain_mut(|project| {
             let was_empty = project.workspaces.is_empty();
             project.workspaces.retain(|workspace| wanted(workspace));
-            was_empty || !project.workspaces.is_empty()
+            keeps_empty && was_empty || !project.workspaces.is_empty()
         });
         self.loose.retain(|workspace| wanted(workspace));
     }

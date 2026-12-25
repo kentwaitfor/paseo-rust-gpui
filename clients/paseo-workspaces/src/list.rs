@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::arrangement::{Arrangement, Fold, Grouping, Sort, reorder};
 use crate::collation::{by_name, by_text};
+use crate::filter::Filter;
 use crate::key::{HostId, ProjectHome, ProjectKey, WorkspaceKey};
 use crate::project::{Everything, Host, Project, by_key, by_time};
 use crate::state::State;
@@ -19,6 +20,18 @@ pub struct List {
     /// `None` if nothing is pinned.
     pub pinned: Option<Pinned>,
     pub workspaces: Section,
+    pub choices: Choices,
+}
+
+/// What the user can choose for the list, beside what is in the arrangement.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Choices {
+    /// All projects with their names, also those that the user does not want to see.
+    pub projects: Vec<(ProjectKey, String)>,
+    /// What of the filter fits something now.
+    pub filter: Filter,
+    /// Whether all daemons can tell the times that some orders need.
+    pub has_times: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,8 +134,16 @@ pub fn list(
     put_in_order(&mut all, arrangement, sort);
 
     let had_some = !all.is_empty();
-    let shows_background = arrangement.shows_background;
-    all.keep(|workspace| shows_background || !workspace.is_background);
+    let filter = arrangement.filter.active(&all, hosts);
+    let projects = all.projects.iter();
+    let projects = projects.map(|project| (project.key.clone(), project.name.clone()));
+    let choices = Choices {
+        projects: projects.collect(),
+        filter,
+        has_times,
+    };
+    let names = all.names();
+    all.narrow(&choices.filter, arrangement.shows_background);
     let empty = if had_some && all.is_empty() {
         Some(Empty::Hidden)
     } else if had_some {
@@ -135,7 +156,7 @@ pub fn list(
 
     let see = View {
         hosts,
-        names: all.names(),
+        names,
         arrangement,
         selected,
         has_times,
@@ -145,6 +166,7 @@ pub fn list(
     List {
         pinned,
         workspaces: see.workspaces(all, empty),
+        choices,
     }
 }
 
@@ -366,6 +388,16 @@ impl Everything {
     fn names(&self) -> BTreeMap<ProjectKey, String> {
         let name = |project: &Project| (project.key.clone(), project.name.clone());
         self.projects.iter().map(name).collect()
+    }
+
+    fn narrow(&mut self, filter: &Filter, shows_background: bool) {
+        self.projects.retain(|own| filter.has_project(&own.key));
+        if !filter.projects.is_empty() {
+            self.loose.clear();
+        }
+        let wanted =
+            |own: &Workspace| (shows_background || !own.is_background) && filter.has_labels_of(own);
+        self.keep(wanted, filter.labels.is_empty());
     }
 
     /// The projects stay, also those without anything else.

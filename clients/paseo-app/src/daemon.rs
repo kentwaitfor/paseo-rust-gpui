@@ -753,6 +753,7 @@ pub(crate) fn connect(
             Asked::AddProject
             | Asked::ArchiveWorkspace
             | Asked::UndoArchive
+            | Asked::DisplayPreferences
             | Asked::OpenSettings
             | Asked::ToggleSettings => {}
         })

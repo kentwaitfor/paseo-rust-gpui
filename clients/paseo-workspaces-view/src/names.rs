@@ -377,3 +377,75 @@ fn encoded(text: &str) -> String {
         all
     })
 }
+
+/// The menu for what the list shows, and how.
+pub const DISPLAY: Name = Name::new("sidebar-display-preferences-content");
+pub const DISPLAY_GROUPING: Name = Name::new("sidebar-display-grouping");
+pub const DISPLAY_SORT: Name = Name::new("sidebar-display-sort");
+/// In place of the orders that a daemon is too old for.
+pub const DISPLAY_OLD_DAEMON: Name = Name::new("sidebar-sort-update-host");
+pub const DISPLAY_TITLE: Name = Name::new("sidebar-display-title-source");
+pub const DISPLAY_SHOW: Name = Name::new("sidebar-display-show");
+pub const DISPLAY_CHECKS: Name = Name::new("sidebar-display-checks");
+pub const DISPLAY_PROJECTS: Name = Name::new("sidebar-display-project-filter");
+pub const ALL_PROJECTS: Name = Name::new("sidebar-project-filter-all");
+pub const DISPLAY_LABELS: Name = Name::new("sidebar-display-label-filter");
+pub const UNLABELLED: Name = Name::new("sidebar-label-filter-option-unlabelled");
+pub const CLEAR_LABELS: Name = Name::new("sidebar-label-filter-clear");
+pub const MANAGE_LABELS: Name = Name::new("sidebar-label-manage");
+/// The sheet "Manage labels".
+pub const MANAGER: Name = Name::new("workspace-label-manager");
+pub const MANAGER_SEARCH: Name = Name::new("workspace-label-manager-search");
+pub const MANAGER_NAME: Name = Name::new("workspace-label-manager-name");
+/// The frame of the field. Not in Paseo.
+pub const MANAGER_NAME_FIELD: Name = Name::new("workspace-label-manager-name-field");
+pub const MANAGER_COLORS: Name = Name::new("workspace-label-manager-colors");
+pub const MANAGER_DELETE: Name = Name::new("workspace-label-manager-delete");
+pub const MANAGER_SAVE: Name = Name::new("workspace-label-manager-save");
+pub const MANAGER_PROBLEM: Name = Name::new("workspace-label-manager-error");
+
+pub fn managed_label(name: &LabelName) -> Name {
+    Name::of("workspace-label-manager-label", name.as_str())
+}
+
+pub fn edit_label(name: &LabelName) -> Name {
+    Name::of("workspace-label-manager-edit", name.as_str())
+}
+
+pub const DISPLAY_BACKGROUND: Name = Name::new("sidebar-display-background");
+/// In the row of a workspace.
+pub const BRANCH: Name = Name::new("sidebar-workspace-branch");
+pub const PROJECT: Name = Name::new("sidebar-workspace-project");
+pub const DIFF: Name = Name::new("sidebar-workspace-diff-stat");
+
+pub fn grouping(word: &str) -> Name {
+    Name::of("sidebar-grouping", word)
+}
+
+pub fn sort(word: &str) -> Name {
+    Name::of("sidebar-sort", word)
+}
+
+pub fn title_source(word: &str) -> Name {
+    Name::of("sidebar-workspace-title-source", word)
+}
+
+pub fn row_item(word: &str) -> Name {
+    Name::of("sidebar-row-item", word)
+}
+
+pub fn checks_display(word: &str) -> Name {
+    Name::of("sidebar-checks-display", word)
+}
+
+pub fn trailing(word: &str) -> Name {
+    Name::of("sidebar-workspace-trailing", word)
+}
+
+pub fn project_choice(key: &ProjectKey) -> Name {
+    Name::of("sidebar-project-filter", &key.0)
+}
+
+pub fn label_filter(name: &str) -> Name {
+    Name::of("sidebar-label-filter-option", name)
+}

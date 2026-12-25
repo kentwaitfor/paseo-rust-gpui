@@ -7,6 +7,7 @@ mod adding;
 mod ago;
 mod callout;
 mod card;
+mod display;
 mod empty;
 mod group;
 mod header;
@@ -27,8 +28,10 @@ mod view;
 
 pub use adding::{AddProject, AddProjectEvent, Asks};
 pub use callout::{Callout, callout, subtitle};
+pub use display::Display;
 pub use header::HeaderView;
 pub use importing::{ImportSession, ImportSessionEvent};
+pub use labels::{ManageLabels, ManageLabelsEvent};
 pub use switcher::SwitcherView;
 pub use tabs::{NewTab, TabsEvent, TabsView};
 pub use track::{Starter, Track, TrackEvent, TrackRow, TrackView};

@@ -1836,6 +1836,22 @@ async fn labels_follow_the_daemon() {
     set.await.unwrap();
     are(&mut labels, &[&urgent, &later, &more]).await;
 
+    // A change is for all workspaces that have the label.
+    assert_eq!(writer.count_labelled("later").await.unwrap(), 1);
+    assert_eq!(writer.count_labelled("Urgent").await.unwrap(), 0);
+    let taken = writer.update_label("Later", Some("Urgent".into()), None);
+    let taken = taken.await;
+    assert!(matches!(taken, Err(Failure::Refused { .. })), "{taken:?}");
+    let soon = label("Soon", WorkspaceLabelColor::Pink);
+    let change = writer.update_label("Later", Some("Soon".into()), Some(soon.color));
+    change.await.unwrap();
+    // With another name it is the last one, as in Paseo's app.
+    are(&mut labels, &[&urgent, &more, &soon]).await;
+    looks(&mut directory, |shown| has(shown, &["Soon", "More"])).await;
+    writer.delete_label("Soon").await.unwrap();
+    are(&mut labels, &[&urgent, &more]).await;
+    looks(&mut directory, |shown| has(shown, &["More"])).await;
+
     drop((client, writer, labels));
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;

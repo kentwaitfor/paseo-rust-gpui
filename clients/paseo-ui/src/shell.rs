@@ -182,6 +182,8 @@ pub enum Asked {
     ArchiveWorkspace,
     /// The last one, as long as that is offered.
     UndoArchive,
+    /// Of the list of workspaces, on a phone.
+    DisplayPreferences,
     OpenSettings,
     /// By the key, which also leaves them.
     ToggleSettings,
@@ -761,6 +763,13 @@ impl Shell {
         })
     }
 
+    fn press_display(shell: WeakEntity<Self>) -> Press {
+        Box::new(move |_, _, cx| {
+            // Without the shell nobody could hear it.
+            let _ = shell.update(cx, |_, cx| cx.emit(Asked::DisplayPreferences));
+        })
+    }
+
     fn docked_sidebar(&self, layout: &Layout, cx: &Context<Self>) -> impl IntoElement {
         let content = sidebar::wide(
             layout,
@@ -916,7 +925,14 @@ impl Shell {
                 above,
                 || {
                     let close = Self::press_close(cx.weak_entity());
-                    sidebar::top_of_list(layout, self.has_usage, !self.intent.touch, close, theme)
+                    sidebar::top_of_list(
+                        layout,
+                        self.has_usage,
+                        !self.intent.touch,
+                        close,
+                        Self::press_display(cx.weak_entity()),
+                        theme,
+                    )
                 },
                 Self::press_settings(cx.weak_entity()),
                 cx,
@@ -1097,11 +1113,13 @@ impl Render for TopOfList {
         let layout = arrange(&viewport(window), &intent);
         div().w_full().flex_none().when(layout.compact, |top| {
             let close = Shell::press_close(self.shell.clone());
+            let display = Shell::press_display(self.shell.clone());
             top.child(sidebar::top_of_list(
                 &layout,
                 has_usage,
                 !intent.touch,
                 close,
+                display,
                 cx.theme(),
             ))
         })

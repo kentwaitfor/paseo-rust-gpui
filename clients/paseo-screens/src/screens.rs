@@ -28,12 +28,13 @@ use paseo_ui::lightbox::Lightbox;
 use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
+use paseo_workspaces::Shown;
 use paseo_workspaces::{
     Activities, Arrangement, Heading, Host, HostId, Layouts, List, Subject, Tabs, WorkspaceKey,
     list,
 };
 use paseo_workspaces_view::{
-    HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
+    Display, HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
 };
 
 use crate::adding::Projects;
@@ -43,8 +44,10 @@ use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
 use crate::importing::Sessions;
 use crate::labels::Labels;
+use crate::managing;
 use crate::removing::Removals;
 use crate::selecting::Selecting;
+use crate::sidebar_view;
 use crate::subagents::Subagents;
 use crate::terminal::TerminalPane;
 use crate::terminals::{Making, copy_id};
@@ -61,6 +64,10 @@ pub struct Screens {
     pub(crate) loaded: chats::Shown,
     activities: Activities,
     arrangement: Arrangement,
+    /// What rows show.
+    shown: Shown,
+    /// What is kept with the arrangement.
+    arranged: sidebar_view::Rest,
     /// The open workspace.
     pub(crate) selected: Option<WorkspaceKey>,
     /// Of every workspace that was open since the app started.
@@ -97,6 +104,7 @@ pub struct Screens {
     pub(crate) archives: Archives,
     pub(crate) removals: Removals,
     pub(crate) workspace_labels: Labels,
+    pub(crate) managing: managing::Open,
     pub(crate) selecting: Option<Selecting>,
     pub(crate) window: AnyWindowHandle,
     pub(crate) list: Entity<ListView>,
@@ -125,6 +133,7 @@ impl Screens {
         let (weak, own_shell) = (cx.weak_entity(), cx.entity());
         let selected = last::read(&*storage(cx));
         let layouts = Layouts::read(storage(cx).read(Layouts::NAME).as_deref());
+        let (arrangement, arranged) = sidebar_view::read(&*storage(cx));
         let screens = cx.new(|cx| {
             let nothing = nothing();
             let time = clock.clone();
@@ -161,7 +170,9 @@ impl Screens {
                 told: Told::default(),
                 loaded: chats::Shown::default(),
                 activities: Activities::default(),
-                arrangement: Arrangement::default(),
+                arrangement,
+                shown: Shown::default(),
+                arranged,
                 selected: None,
                 tabs: BTreeMap::new(),
                 layouts,
@@ -185,6 +196,7 @@ impl Screens {
                 archives: Archives::default(),
                 removals: Removals::new(),
                 workspace_labels: Labels::default(),
+                managing: managing::Open::default(),
                 selecting: None,
                 list,
                 header: cx.new(|_| HeaderView::new(switcher.clone())),
@@ -333,10 +345,13 @@ impl Screens {
         let list = self.list();
         let (selected, labels) = (self.selected.clone(), self.catalog());
         self.follow_selection(cx);
+        self.follow_managing(cx);
+        let display = Display::new(&self.arrangement, &self.shown);
         let selection = self.selecting.as_ref().map(Selecting::selection);
         self.list.update(cx, |view, cx| {
             view.show_selection(selection, cx);
             view.show_labels(&labels, cx);
+            view.show_display(display, cx);
             view.show(list, selected, cx);
         });
 
@@ -636,8 +651,14 @@ impl Screens {
             ListEvent::Label(key, own) => self.label(key, own, window, cx),
             ListEvent::Rename(key, title) => self.rename(key, title.clone(), cx),
             ListEvent::ImportSession => self.ask_for_session(None, window, cx),
-            // These have no screens yet.
-            ListEvent::NewWorkspace(_) | ListEvent::ClearFilters => return,
+            ListEvent::Arrange(choice) => {
+                self.arrangement.apply(choice);
+                sidebar_view::write(&*storage(cx), &self.arrangement, &self.arranged);
+            }
+            ListEvent::Show(choice) => self.shown.apply(*choice),
+            ListEvent::ManageLabels => self.manage_labels(window, cx),
+            // It has no screen yet.
+            ListEvent::NewWorkspace(_) => return,
         }
         self.show(window, cx);
     }

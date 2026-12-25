@@ -3,7 +3,7 @@
 use gpui::{Context, Window};
 use paseo_client::Failure;
 use paseo_protocol::WorkspaceLabelDefinition;
-use paseo_workspaces::{Access, Assignment, Catalog, WorkspaceKey};
+use paseo_workspaces::{Access, Assignment, Catalog, LabelChange, LabelName, WorkspaceKey};
 
 use crate::daemon::Answer;
 use crate::screens::Screens;
@@ -12,6 +12,12 @@ use crate::screens::Screens;
 pub trait LabelsWorkspaces {
     /// Gives a workspace a label, or takes it away.
     fn label_workspace(&self, workspace: &str, own: &Assignment) -> Answer<()>;
+    /// Changes a label for all workspaces that have it.
+    fn update_label(&self, change: &LabelChange) -> Answer<()>;
+    /// Takes a label from all workspaces, and forgets it.
+    fn delete_label(&self, label: &LabelName) -> Answer<()>;
+    /// How many workspaces have a label.
+    fn count_labelled(&self, label: &LabelName) -> Answer<u64>;
 }
 
 /// What the daemon said last of its labels.
@@ -79,7 +85,7 @@ impl Screens {
 }
 
 /// Unlike a message at the edge of the window, it does not name the request.
-fn reason(why: &Failure) -> String {
+pub(crate) fn reason(why: &Failure) -> String {
     let reason = match why {
         Failure::Refused { error, .. } => error.trim().to_owned(),
         other => other.to_string(),

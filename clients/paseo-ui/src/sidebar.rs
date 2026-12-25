@@ -106,6 +106,7 @@ pub(crate) fn top_of_list(
     has_usage: bool,
     has_mouse: bool,
     close: Press,
+    display: Press,
     theme: &Theme,
 ) -> Div {
     let inset = layout.sidebar.region.insets.right;
@@ -116,7 +117,7 @@ pub(crate) fn top_of_list(
             div()
                 .pt_2()
                 .mb(px(2.))
-                .child(logo_line(inset, has_mouse, close, theme)),
+                .child(logo_line(inset, has_mouse, close, display, theme)),
         )
         .when(has_usage, |top| {
             let usage = usage(Sizing::Touch, theme);
@@ -376,7 +377,7 @@ fn footer(layout: &Layout, has_usage: bool, settings: Press, theme: &Theme) -> D
     )
 }
 
-fn logo_line(inset: f32, has_mouse: bool, close: Press, theme: &Theme) -> Div {
+fn logo_line(inset: f32, has_mouse: bool, close: Press, display: Press, theme: &Theme) -> Div {
     let button = |named, icon| floating_button(named, icon, theme);
     div()
         .h(px(48.))
@@ -401,10 +402,13 @@ fn logo_line(inset: f32, has_mouse: bool, close: Press, theme: &Theme) -> Div {
         .child(
             capsule(theme)
                 .named(names::SIDEBAR_TOP_CAPSULE)
-                .child(button(
-                    (names::SIDEBAR_DISPLAY, "Display preferences"),
-                    Icon::ListFilter,
-                ))
+                .child(
+                    button(
+                        (names::SIDEBAR_DISPLAY, "Display preferences"),
+                        Icon::ListFilter,
+                    )
+                    .on_click(display),
+                )
                 .child(button((names::SIDEBAR_HOSTS, "Hosts"), Icon::Server))
                 .when(has_mouse, |capsule| {
                     capsule.child(

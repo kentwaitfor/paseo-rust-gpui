@@ -28,7 +28,7 @@ use self::entries::{Does, Front, Mark, Path, Status};
 pub use self::entries::{Entry, Item};
 pub use self::row::{Draw, Row};
 use crate::color::Color;
-use crate::floating::{Align, Side, Spot, beside_at, over};
+use crate::floating::{Align, First, Side, Spot, beside_at, over};
 use crate::font::lines;
 use crate::icon::Icon;
 use crate::layout::Sizing;
@@ -103,6 +103,8 @@ pub struct Menu<A> {
     active: Option<Active>,
     /// Where it was opened, if not by its button.
     at: Option<Point<Pixels>>,
+    /// What it changes can move its button.
+    first: First,
     opening: Opening,
     sheet: Entity<Panel>,
     opens_soon: Option<Task<()>>,
@@ -138,6 +140,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             path: Path::default(),
             active: None,
             at: None,
+            first: First::default(),
             opening: Opening::new(cx),
             opens_soon: None,
             closes_soon: None,
@@ -224,6 +227,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             self.opening.give_back_to_nobody();
         }
         self.at = place;
+        self.first.set(None);
         self.path = Path::default();
         self.active = None;
         if self.is_sheet(window) {
@@ -1011,6 +1015,7 @@ impl<A: Clone + PartialEq + 'static> Render for Menu<A> {
             own.update(cx, |menu, cx| menu.draw(window, cx))
         })
         .opened_at(self.at)
+        .stays_at(self.first.clone())
         .into_any_element()
     }
 }

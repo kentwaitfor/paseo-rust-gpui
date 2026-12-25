@@ -52,6 +52,8 @@ use serde_json::{Value, json};
 mod adding;
 #[path = "screens/archiving.rs"]
 mod archiving;
+#[path = "screens/arranging.rs"]
+mod arranging;
 #[path = "screens/changing.rs"]
 mod changing;
 #[path = "screens/importing.rs"]

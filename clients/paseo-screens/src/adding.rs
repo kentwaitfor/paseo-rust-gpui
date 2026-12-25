@@ -57,6 +57,10 @@ impl Screens {
                 }
             }
             Asked::UndoArchive => self.undo_last_archive(cx),
+            Asked::DisplayPreferences => {
+                self.list
+                    .update(cx, |list, cx| list.toggle_display(window, cx));
+            }
             // The app hears these.
             Asked::DirectConnection | Asked::OpenSettings | Asked::ToggleSettings => {}
         }

@@ -25,12 +25,14 @@ use paseo_ui::shortcut::Keyboard;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast;
 use paseo_workspaces::{
-    Action, Assignment, Body, Catalog, Empty, Fold, Group, GroupKey, List, More, Outcome, Pinned,
-    ProjectHome, ProjectKey, Row, Rows, Selection, Workspace, WorkspaceKey,
+    Action, Arrange, Assignment, Body, Catalog, Empty, Fold, Group, GroupKey, List, More, Outcome,
+    Pinned, ProjectHome, ProjectKey, Row, Rows, Selection, Show, Shown, Trailing, Workspace,
+    WorkspaceKey,
 };
 
 use crate::ago::{ago, until};
 use crate::card::Cards;
+use crate::display::{self, Display};
 use crate::empty::{ADD_PROJECT, CLEAR_FILTERS, IMPORT_SESSION, Offer, loading};
 use crate::group;
 use crate::labels::{self, FormEvent, Labelling};
@@ -71,9 +73,25 @@ pub enum ListEvent {
     /// Shows this folder in the program of the system for that.
     OpenFolder(String),
     ImportSession,
-    ClearFilters,
+    /// Another choice for the whole list.
+    Arrange(Arrange),
+    /// Another choice for all rows.
+    Show(Show),
+    ManageLabels,
     /// In the browser.
     OpenPage(String),
+}
+
+impl From<Arrange> for ListEvent {
+    fn from(choice: Arrange) -> Self {
+        Self::Arrange(choice)
+    }
+}
+
+impl From<Show> for ListEvent {
+    fn from(choice: Show) -> Self {
+        Self::Show(choice)
+    }
 }
 
 pub struct ListView {
@@ -109,6 +127,9 @@ pub struct ListView {
     /// Whose menu that is, or was last.
     project: Option<ProjectKey>,
     _project_menu: Subscription,
+    display: Display,
+    display_menu: Entity<Menu<ListEvent>>,
+    _display_menu: Subscription,
     _resized: Subscription,
 }
 
@@ -149,7 +170,11 @@ impl ListView {
     ) -> Self {
         let menu = menu::new(cx);
         let project_menu = menu::new_of_project(cx);
+        let display_menu = display::new(cx);
         Self {
+            _display_menu: cx.subscribe(&display_menu, Self::hear_display_menu),
+            display_menu,
+            display: Display::default(),
             _project_menu: cx.subscribe(&project_menu, Self::hear_project_menu),
             project_menu,
             project: None,
@@ -182,8 +207,45 @@ impl ListView {
             self.follow_fields(cx);
             self.fill_menu(cx);
             self.fill_project_menu(cx);
+            self.fill_display_menu(cx);
             cx.notify();
         }
+    }
+
+    /// What the user chose to see.
+    pub fn show_display(&mut self, display: Display, cx: &mut Context<Self>) {
+        if self.display != display {
+            self.display = display;
+            self.fill_display_menu(cx);
+            cx.notify();
+        }
+    }
+
+    fn fill_display_menu(&self, cx: &mut Context<Self>) {
+        let choices = &self.list.choices;
+        let entries = display::entries(&self.display, choices, &self.catalog, cx.theme());
+        self.display_menu
+            .update(cx, |menu, cx| menu.show(entries, cx));
+    }
+
+    /// Opens the menu for that, or closes it.
+    pub fn toggle_display(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.fill_display_menu(cx);
+        self.display_menu
+            .update(cx, |menu, cx| menu.toggle(window, cx));
+        cx.notify();
+    }
+
+    fn hear_display_menu(
+        &mut self,
+        _: Entity<Menu<ListEvent>>,
+        event: &MenuEvent<ListEvent>,
+        cx: &mut Context<Self>,
+    ) {
+        if let MenuEvent::Chosen(choice) = event {
+            cx.emit(choice.clone());
+        }
+        cx.notify();
     }
 
     /// While there is a selection, a press picks a workspace and does not open it.
@@ -220,6 +282,7 @@ impl ListView {
                 labelling.follow(&self.catalog, cx);
             }
             self.fill_menu(cx);
+            self.fill_display_menu(cx);
         }
     }
 
@@ -554,7 +617,7 @@ impl ListView {
         };
         let is_selected = self.selected.as_ref() == Some(&own.key);
         let extras = self.extras(own, look, cx);
-        row::row(row, is_selected, presses, extras, look.sizes, &look.now, cx).into_any_element()
+        row::row(row, is_selected, presses, extras, look, cx).into_any_element()
     }
 
     fn extras(&self, own: &Workspace, look: &Look, cx: &Context<Self>) -> Extras {
@@ -645,10 +708,33 @@ impl ListView {
             is_later: self.list.pinned.is_some(),
             is_empty,
             // On a phone it is at the top of the sidebar.
-            action: (!look.sizes.is_touch()).then(|| display_button(cx)),
+            action: (!look.sizes.is_touch()).then(|| self.display_button(cx)),
         };
         let fold = Self::on_press(ListEvent::Fold(Fold::Workspaces), cx);
         section::header(header, fold, look.sizes, cx)
+    }
+
+    fn display_button(&self, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let label = "Display preferences";
+        icon_button(
+            (SIDEBAR_DISPLAY, label),
+            Icon::Sliders,
+            theme.colors.foreground_muted,
+            Place::Section,
+            Sizing::Pointer,
+            theme,
+        )
+        .tooltip(Tooltip::new(label, Side::Bottom))
+        .on_click(Box::new(cx.listener(|view, _, window, cx| {
+            // The header behind it would close the section.
+            cx.stop_propagation();
+            view.toggle_display(window, cx);
+        })))
+        // Its icon ends where those of the rows below end.
+        .mr(px(-12.))
+        .child(self.display_menu.clone())
+        .into_any_element()
     }
 
     fn group(&self, group: &Group, look: &Look, cx: &Context<Self>) -> impl IntoElement {
@@ -708,7 +794,7 @@ impl ListView {
                 .into_any_element(),
             Empty::Hidden => column()
                 .named(names::ALL_HIDDEN)
-                .child(offer(CLEAR_FILTERS, ListEvent::ClearFilters))
+                .child(offer(CLEAR_FILTERS, Arrange::Unfiltered.into()))
                 .into_any_element(),
         }
     }
@@ -777,7 +863,8 @@ pub(crate) struct Look {
     pub(crate) line: Pixels,
     pub(crate) title_line: Pixels,
     pub(crate) sizes: Sizes,
-    now: Zoned,
+    pub(crate) now: Zoned,
+    pub(crate) shown: Shown,
 }
 
 fn column() -> Div {
@@ -811,23 +898,6 @@ fn show_more(more: More, fold: Fold, sizes: Sizes, cx: &Context<ListView>) -> An
     group::link(name, text, None, None, press, sizes, cx).into_any_element()
 }
 
-fn display_button(cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let label = "Display preferences";
-    icon_button(
-        (SIDEBAR_DISPLAY, label),
-        Icon::Sliders,
-        theme.colors.foreground_muted,
-        Place::Section,
-        Sizing::Pointer,
-        theme,
-    )
-    .tooltip(Tooltip::new(label, Side::Bottom))
-    // Its icon ends where those of the rows below end.
-    .mr(px(-12.))
-    .into_any_element()
-}
-
 impl Render for ListView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = Look {
@@ -835,8 +905,10 @@ impl Render for ListView {
             title_line: line_height(cx.theme().font_sizes.base, window),
             sizes: Sizes::new(window, cx),
             now: (self.clock)(cx),
+            shown: self.display.shown.clone(),
         };
-        if look.sizes.shows_all && self.selection.is_none() {
+        let has_times = look.shown.trailing == Trailing::Time;
+        if !has_times || (look.sizes.shows_all && self.selection.is_none()) {
             self.tick = None;
         } else {
             self.follow_time(&look, cx);
@@ -898,5 +970,7 @@ impl Render for ListView {
             .when(!look.sizes.is_touch(), |list| list.child(scrim))
             .children(is_at_mouse.then(|| self.menu.clone()))
             .child(self.project_menu.clone())
+            // Its button is at the top of the sidebar then, and it comes from the end of the window.
+            .children(look.sizes.is_touch().then(|| self.display_menu.clone()))
     }
 }

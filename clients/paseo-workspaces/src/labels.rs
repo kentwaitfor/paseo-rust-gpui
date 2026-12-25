@@ -33,6 +33,12 @@ impl LabelName {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LabelKey(String);
 
+impl LabelKey {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Label {
     pub name: LabelName,
@@ -162,6 +168,15 @@ impl Catalog {
             all: said.iter().filter_map(label).collect(),
             access,
         }
+    }
+
+    /// In the order of the daemon, also while it is away.
+    pub fn all(&self) -> &[Label] {
+        &self.all
+    }
+
+    pub(crate) fn has(&self, label: &LabelKey) -> bool {
+        self.all.iter().any(|own| own.name.key() == *label)
     }
 
     /// Those with these names, in the order of the names. What the catalog does not have has no
