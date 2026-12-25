@@ -11,7 +11,7 @@ use crate::screen::{Text, Width};
 /// How far to look for the ends of a line that takes many rows, as JavaScript counts letters.
 const FAR: usize = 2048;
 
-/// An address, and the cells that lead to it.
+/// An address or a path, and the cells that lead to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
     pub address: String,
@@ -22,6 +22,14 @@ pub struct Link {
 }
 
 impl Link {
+    pub(crate) const fn new(address: String, start: (usize, usize), end: (usize, usize)) -> Self {
+        Self {
+            address,
+            start,
+            end,
+        }
+    }
+
     /// The link on a cell. One that a program marked comes before one in the text.
     pub fn at(engine: &impl Engine, row: usize, column: usize) -> Option<Self> {
         let covering = |links: Vec<Self>| links.into_iter().find(|link| link.covers(row, column));

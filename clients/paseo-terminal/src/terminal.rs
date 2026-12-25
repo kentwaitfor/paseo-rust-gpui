@@ -13,6 +13,7 @@ use crate::modes::{InputModes, ModeTracker};
 use crate::mouse::{Action, Button, Event, Place, Reporter, Tracking, Wheel, wheel_as_arrow};
 use crate::moving;
 use crate::paste;
+use crate::paths;
 use crate::screen::{Cell, Cursor, Screen};
 use crate::scrolling::{self, Extent, Reveal, Scroll, Slider};
 use crate::search::{Found, Mark, Search, Way, Zone};
@@ -80,6 +81,54 @@ struct LinkUnderMouse {
     link: Option<Link>,
     /// The one on which a button went down.
     pressed: Option<Link>,
+    paths: Paths,
+}
+
+/// The paths in the line under the mouse.
+#[derive(Debug, Default)]
+struct Paths {
+    row: Option<usize>,
+    /// What looks like a path.
+    all: Vec<Link>,
+    /// Those that lead somewhere. Empty until somebody told which ones do.
+    links: Vec<Link>,
+    /// Somebody still has to ask for `all`.
+    are_new: bool,
+}
+
+impl Paths {
+    /// Keeps what is known if the line still has the same ones at the same place.
+    fn look(&mut self, engine: &impl Engine, row: usize) {
+        if self.row != Some(row) {
+            self.row = Some(row);
+            let all = paths::paths(engine, row);
+            if all != self.all {
+                self.are_new = !all.is_empty();
+                self.all = all;
+                self.links.clear();
+            }
+        }
+    }
+
+    fn at(&self, row: usize, column: usize) -> Option<Link> {
+        self.links
+            .iter()
+            .find(|link| link.covers(row, column))
+            .cloned()
+    }
+}
+
+/// What the user clicked on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Goal {
+    /// The address of a web page.
+    Page(String),
+    /// A path, such as `src/main.rs:12`.
+    Path(String),
+}
+
+fn texts(links: &[Link]) -> Vec<String> {
+    links.iter().map(|link| link.address.clone()).collect()
 }
 
 /// The mouse. It counts in points from the top left of the first cell, and can be outside.
@@ -611,16 +660,42 @@ impl<E: Engine> Terminal<E> {
         let is_same = matches!((self.link.mouse, mouse), (Some((_, a)), Some((_, b))) if a == b);
         self.link.mouse = mouse;
         if !is_same {
-            let found = mouse.and_then(|(_, (row, column))| Link::at(&self.engine, row, column));
-            self.link.link = found;
+            self.find_link();
         }
+    }
+
+    fn find_link(&mut self) {
+        let Some((_, (row, column))) = self.link.mouse else {
+            self.link.link = None;
+            return;
+        };
+        self.link.paths.look(&self.engine, row);
+        let page = Link::at(&self.engine, row, column);
+        self.link.link = page.or_else(|| self.link.paths.at(row, column));
     }
 
     /// To be called after everything that can change what is in view. A link may be gone then.
     pub fn check_link(&mut self) {
         if self.link.link.is_some() {
             let mouse = self.link.mouse.take().map(|(mouse, _)| mouse);
+            self.link.paths.row = None;
             self.look_for_link(mouse);
+        }
+    }
+
+    /// What looks like a path near the mouse, each time once. [`Self::know_paths`] wants to hear
+    /// which of them lead somewhere.
+    pub fn new_paths(&mut self) -> Option<Vec<String>> {
+        let paths = &mut self.link.paths;
+        std::mem::take(&mut paths.are_new).then(|| texts(&paths.all))
+    }
+
+    /// The answer about the paths of [`Self::new_paths`]. It does nothing if others are near the
+    /// mouse by now.
+    pub fn know_paths(&mut self, asked: &[String], leads: impl Fn(&str) -> bool) {
+        if texts(&self.link.paths.all) == asked {
+            self.link.paths.links = paths::links(&self.link.paths.all, leads);
+            self.find_link();
         }
     }
 
@@ -629,12 +704,16 @@ impl<E: Engine> Terminal<E> {
         self.link.pressed = self.link.link.clone();
     }
 
-    /// The address to open, now that the button went up over the terminal.
-    pub fn release_link(&mut self, mouse: Mouse) -> Option<String> {
+    /// What to open, now that the button went up over the terminal.
+    pub fn release_link(&mut self, mouse: Mouse) -> Option<Goal> {
         let link = self.link.link.as_ref()?;
         let (row, column) = self.cell_under(mouse);
         let is_click = self.link.pressed.as_ref() == Some(link) && link.covers(row, column);
-        is_click.then(|| link.address.clone())
+        let goal = match self.link.paths.links.contains(link) {
+            true => Goal::Path,
+            false => Goal::Page,
+        };
+        is_click.then(|| goal(link.address.clone()))
     }
 
     /// Its row, counted as by the engine, and its column. On the line between two cells, this is the

@@ -116,6 +116,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-ui/tests/original-themes.json` | The colors and sizes that Paseo's app computes, recorded from its source |
 | `clients/paseo-ui/tests/original-layouts.jsonl` | How Paseo's app divides 300 windows, recorded from its source |
 | `clients/paseo-terminal/src` | Written in Rust after the terminals of Paseo's app and the part of its protocol package about their input, with their texts |
+| `clients/paseo-terminal/tests/original-paths.jsonl` | Which paths Paseo's app finds in random output of terminals, recorded from its source |
 | `crates/paseo-daemon/src/adapters/github/finding.rs` | The question about merging, and the order of the others, from Paseo's daemon |
 | `crates/paseo-daemon/src/adapters/github/batch.rs` | The questions about many pull requests at once, from Paseo's daemon |
 | `crates/paseo-core/src/pull_requests/looks.rs` | Written in Rust after the times at which Paseo's daemon asks GitHub again |
@@ -173,6 +174,32 @@ Its add-on for grapheme clusters contains <https://github.com/PerBothner/unicode
 same license. `crates/paseo-screen/src/rio/clusters.rs` was written in Rust after both, and `characters.rs` next to it is
 a table made from their data, which comes from the Unicode Character Database.
 It is available under the MIT License:
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in
+> all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+> THE SOFTWARE.
+
+## Visual Studio Code
+
+<https://github.com/microsoft/vscode>\
+Copyright (c) Microsoft Corporation
+
+`clients/paseo-terminal/src/paths.rs` and `clients/paseo-terminal/src/paths/written.rs` were written in Rust after two
+files of Paseo that adapted how it finds paths in its terminals. It is available under the MIT License:
 
 > Permission is hereby granted, free of charge, to any person obtaining a copy
 > of this software and associated documentation files (the "Software"), to deal

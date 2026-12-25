@@ -481,6 +481,45 @@ fn a_click_on_a_link_opens_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_path_is_a_link_once_somebody_knows_where_it_leads(cx: &mut TestAppContext) {
+    let mut used = Used::open(cx, "see src/a.rs:7 and b/c.rs");
+    let (first, second) = (used.cell(0, 6), used.cell(0, 20));
+    let hover = |used: &mut Used, at| {
+        used.cx.simulate_mouse_move(at, None, Modifiers::default());
+        used.view
+            .read_with(used.cx, |view, _| view.terminal().is_on_link())
+    };
+    assert!(!hover(&mut used, first));
+    let [TerminalEvent::LookUp(asked)] = &used.told()[..] else {
+        panic!("it asks once");
+    };
+    assert_eq!(*asked, ["src/a.rs:7", "b/c.rs"]);
+    // The answer about another line comes too late.
+    let know = |used: &mut Used, asked: &[String]| {
+        used.view.update(used.cx, |view, cx| {
+            view.know_paths(asked, |path| path.starts_with("src"), cx);
+        });
+    };
+    know(&mut used, &["src/a.rs:7".into()]);
+    assert!(!hover(&mut used, first));
+    know(&mut used, asked);
+    assert!(hover(&mut used, first));
+    let click = |used: &mut Used, modifiers| {
+        used.cx.simulate_click(first, modifiers);
+        let told = used.told().into_iter().filter_map(|event| match event {
+            TerminalEvent::OpenPath { path, beside } => Some((path, beside)),
+            TerminalEvent::LookUp(_) => panic!("it knows them already"),
+            _ => None,
+        });
+        told.collect::<Vec<_>>()
+    };
+    let path = || "src/a.rs:7".to_owned();
+    assert_eq!(click(&mut used, Modifiers::default()), [(path(), false)]);
+    assert_eq!(click(&mut used, Modifiers::control()), [(path(), true)]);
+    assert!(!hover(&mut used, second));
+}
+
+#[gpui::test]
 fn two_clicks_select_a_word(cx: &mut TestAppContext) {
     let mut used = Used::open(cx, TEXT);
     let at = used.cell(1, 7);
