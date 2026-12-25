@@ -11,6 +11,7 @@ use crate::provider_icon::ProviderIcon;
 pub enum Icon {
     Archive,
     ArchiveRestore,
+    ArrowDown,
     ArrowDownUp,
     ArrowRight,
     ArrowRightLeft,
@@ -122,6 +123,7 @@ impl Icon {
         match self {
             Self::Archive => include_str!("../assets/icons/archive.svg"),
             Self::ArchiveRestore => include_str!("../assets/icons/archive-restore.svg"),
+            Self::ArrowDown => include_str!("../assets/icons/arrow-down.svg"),
             Self::ArrowDownUp => include_str!("../assets/icons/arrow-down-up.svg"),
             Self::ArrowRight => include_str!("../assets/icons/arrow-right.svg"),
             Self::ArrowRightLeft => include_str!("../assets/icons/arrow-right-left.svg"),

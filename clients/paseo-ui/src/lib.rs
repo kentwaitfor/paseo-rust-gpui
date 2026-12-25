@@ -11,6 +11,7 @@ pub mod control;
 pub mod device;
 pub mod file_icon;
 pub mod file_menu;
+pub mod find_bar;
 pub mod floating;
 pub mod font;
 pub mod form;

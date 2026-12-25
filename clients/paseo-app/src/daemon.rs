@@ -11,23 +11,26 @@ use gpui::{
     Window,
 };
 use jiff::Zoned;
+use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::connection::State;
 use paseo_client::directory;
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, When};
-use paseo_client::questions::Failure;
+use paseo_client::terminals;
 use paseo_hosts::{
     Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
 };
 use paseo_hosts_view::names::ADD_HOST;
 use paseo_hosts_view::{AddHost, Connect};
-use paseo_network::{Client, News, Queue, Shows, Viewer};
+use paseo_network::{Client, Event, News, Queue, Shows, Viewer};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
-    ClearAgentAttentionMessageAgentId, SessionInboundMessage, WSClientType,
+    ClearAgentAttentionMessageAgentId, SessionInboundMessage, SessionOutboundMessage,
+    SubscribeTerminalRequest, WSClientType,
 };
-use paseo_screens::{Answer, Daemon, Screens, Told, Withdrawn};
+use paseo_screens::{Answer, Daemon, FromTerminal, Hear, Screens, Told, Withdrawn};
+use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 
@@ -188,6 +191,40 @@ impl Daemon for Shared {
             .detach();
     }
 
+    fn list_terminals(
+        &self,
+        place: terminals::Place,
+        mut hear: Hear<terminals::List>,
+        cx: &mut App,
+    ) -> Task<()> {
+        let mut terminals = self.client.terminals(place);
+        cx.spawn(async move |cx| {
+            while let Some(list) = terminals.changed().await {
+                cx.update(|cx| hear(list, cx));
+            }
+        })
+    }
+
+    fn attach(
+        &self,
+        terminal: SubscribeTerminalRequest,
+        mut hear: Hear<FromTerminal>,
+        cx: &mut App,
+    ) -> Task<()> {
+        let mut subscription = self.client.subscribe(terminal);
+        cx.spawn(async move |cx| {
+            while let Some(event) = subscription.next().await {
+                if let Some(told) = from_terminal(event) {
+                    cx.update(|cx| hear(told, cx));
+                }
+            }
+        })
+    }
+
+    fn tell_terminal(&self, message: SessionInboundMessage) {
+        self.client.tell_now(message);
+    }
+
     fn send(&self, agent: &str, text: String, when: When) -> Answer<()> {
         let (client, agent) = (self.client.clone(), agent.to_owned());
         let draft = Draft {
@@ -254,6 +291,21 @@ impl Daemon for Shared {
     }
 }
 
+fn from_terminal(event: Result<Event<SubscribeTerminalRequest>, Failure>) -> Option<FromTerminal> {
+    Some(match event {
+        Ok(Event::Snapshot(answer)) => FromTerminal::Answer(answer.payload.clone()),
+        Ok(Event::Update(message)) => match &*message {
+            SessionOutboundMessage::TerminalStreamExit(exit) => {
+                FromTerminal::Ended(exit.payload.clone())
+            }
+            _ => return None,
+        },
+        Ok(Event::Bytes(frame)) => FromTerminal::Frame(frame),
+        Err(Failure::Refused { error, .. }) => FromTerminal::Refused(error),
+        Err(failure) => FromTerminal::Refused(failure.to_string()),
+    })
+}
+
 /// The time zone is asked for each time, because people travel.
 fn now(_: &App) -> Zoned {
     Zoned::now()
@@ -270,6 +322,11 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
         has_queue: can("agentMessageQueue"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
+        terminals: Abilities {
+            restores: can("terminal-restore-modes"),
+            owns_sizes: can("terminal-size-ownership"),
+            owns_colors: can("terminal-palette-ownership"),
+        },
         directory,
     }
 }

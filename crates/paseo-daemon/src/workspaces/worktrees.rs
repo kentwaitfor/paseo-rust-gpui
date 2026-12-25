@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 
-use paseo_core::git::Wanted;
+use paseo_core::git::{Note, Wanted};
 use paseo_core::workspaces::{Managed, NewWorktree, Wishes, Workspace, WorkspaceKind};
 use serde_json::Value;
 use tokio::sync::{Mutex, OwnedMutexGuard};
@@ -63,6 +63,17 @@ pub enum NotChanged {
     Unreadable(String),
     #[error(transparent)]
     Base(#[from] NotMade),
+    #[error(transparent)]
+    Save(#[from] io::Error),
+}
+
+/// Why the user could not allow the code of a workspace to run.
+#[derive(Debug, thiserror::Error)]
+pub enum NotTrusted {
+    #[error("Workspace not found: {0}")]
+    NoWorkspace(String),
+    #[error(transparent)]
+    Note(#[from] git::UnreadNote),
     #[error(transparent)]
     Save(#[from] io::Error),
 }
@@ -290,6 +301,38 @@ impl Directory {
             self.read_again(&folder).await;
         }
         Ok(base)
+    }
+
+    /// The user allows the code in the folder of a workspace to run. Returns the workspace, or `None` if
+    /// that was so before.
+    pub async fn trust(&self, id: &str, at: &str) -> Result<Option<Workspace>, NotTrusted> {
+        let mut known = self.known.lock().await;
+        let mut next = known.clone();
+        let there = |one: &Workspace| one.worktree_root.as_ref().unwrap_or(&one.cwd).clone();
+        let mut workspaces = next.workspaces.iter();
+        let found = workspaces.find(|one| one.workspace_id == id && one.archived_at.is_none());
+        let found = found.ok_or_else(|| NotTrusted::NoWorkspace(id.into()))?;
+        let root = there(found);
+        // If this goes wrong, the user can try it again.
+        let mut is_new = git::change_note(&root, Note::trusted)?;
+        let real = real_path(&root);
+        let mut changed = vec![];
+        for workspace in &mut next.workspaces {
+            let is_there = workspace.workspace_id == id || real_path(&there(workspace)) == real;
+            if is_there && workspace.trust() {
+                workspace.updated_at = at.to_owned();
+                is_new = true;
+                changed.push(workspace.workspace_id.clone());
+            }
+        }
+        self.save(&mut known, next)?;
+        let mut workspaces = known.workspaces.iter();
+        let found = workspaces.find(|one| one.workspace_id == id).cloned();
+        drop(known);
+        for id in changed {
+            self.publish(Update::Workspace(id));
+        }
+        Ok(found.filter(|_| is_new))
     }
 
     async fn move_in(&self, source: &str, made: &Made, wishes: Wishes) -> Result<Entry, OpenError> {

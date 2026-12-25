@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use paseo_core::agents::creating::Beginner;
 use paseo_core::agents::{Agent, Plan, Visibility, title_from};
-use paseo_core::workspaces::Wishes;
+use paseo_core::workspaces::{Wishes, Workspace};
 use paseo_protocol::{
     CreationSnapshot, CreationSnapshotFailedStage, CreationSnapshotKind, CreationSnapshotPhase,
 };
@@ -45,7 +45,11 @@ pub struct Order {
     pub agent: Option<NewAgent>,
     /// Finds a better title for a workspace that is made for this.
     pub namer: Option<Namer>,
+    /// Prepares the new worktree of that workspace.
+    pub prepare: Option<Prepare>,
 }
+
+pub type Prepare = Box<dyn FnOnce(&Workspace) + Send + Sync>;
 
 pub struct NewWorkspace {
     pub place: Location,
@@ -481,7 +485,8 @@ impl Run<'_, '_> {
                 namer(&entry.workspace);
             }
             let scripts = self.makers.scripts.of(&entry.workspace).await;
-            let id = entry.workspace.workspace_id.clone();
+            let workspace = entry.workspace.clone();
+            let id = workspace.workspace_id.clone();
             let described = describe(entry, scripts, self.makers.hosts);
             self.record.in_flight = None;
             self.reach(CreationSnapshotPhase::WorkspaceReady, |at| {
@@ -489,6 +494,9 @@ impl Run<'_, '_> {
                 at.workspace = Some(described);
             })
             .await?;
+            if let Some(prepare) = order.prepare.take() {
+                prepare(&workspace);
+            }
         }
         if let Some(new) = order.agent
             && self.record.snapshot.agent.is_none()
@@ -927,6 +935,7 @@ mod tests {
                 workspace,
                 agent,
                 namer: None,
+                prepare: None,
             };
             let makers = Makers {
                 agents: &self.agents,
