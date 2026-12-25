@@ -18,6 +18,7 @@ use paseo_client::daemon_config::Shown as DaemonSettings;
 use paseo_client::directory::{
     self, ArchiveWish, Choice, Intent, Placement, Progress, Wanted, WishNews,
 };
+use paseo_client::files::folders::{Change, EntryKind, Listed, NotChanged};
 use paseo_client::files::open::{News as FileEvent, Shown as ShownFile, Trouble};
 use paseo_client::files::{FileKind, Read, ReadFile};
 use paseo_client::hello::{ClientId, Introduction, Password};
@@ -442,6 +443,82 @@ async fn open_files_follow_the_disk() {
     {}
     drop(client);
     std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn folders_are_listed_and_changed() {
+    let daemon = Daemon::start(None).await;
+    let root = std::env::temp_dir().canonicalize().unwrap();
+    let root = root.join(format!("paseo-client-folders-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/a.txt"), "one").unwrap();
+
+    let client = daemon.client("explorer", None);
+    client.connect().await.unwrap();
+    open_project(&client, &root).await;
+    let folders = client.folders(root.to_str().unwrap());
+    let names = |path: &str| -> Vec<String> {
+        let shown = folders.shown();
+        let entries = &shown.get(path).expect("a listed folder").entries;
+        let mut names: Vec<_> = entries.iter().map(|entry| entry.name.clone()).collect();
+        names.sort();
+        names
+    };
+    assert!(matches!(folders.list("").await, Listed::Folder(_)));
+    assert_eq!(names("."), ["docs"]);
+    folders.list("docs").await;
+    assert_eq!(names("docs"), ["a.txt"]);
+
+    let create = |name: &str, kind| Change::Create {
+        folder: "docs".into(),
+        name: name.into(),
+        kind,
+    };
+    let created = folders.change(&create("b.txt", EntryKind::File)).await;
+    assert_eq!(created.unwrap(), "docs/b.txt");
+    let created = folders.change(&create("more", EntryKind::Folder)).await;
+    assert_eq!(created.unwrap(), "docs/more");
+    assert!(root.join("docs/more").is_dir());
+    let again = folders.change(&create("b.txt", EntryKind::File)).await;
+    assert!(
+        matches!(again, Err(NotChanged::Refused(Some(_)))),
+        "{again:?}"
+    );
+
+    let rename = Change::Rename {
+        path: "docs/b.txt".into(),
+        name: "c.txt".into(),
+    };
+    assert_eq!(folders.change(&rename).await.unwrap(), "docs/c.txt");
+    let copy = Change::Duplicate("docs/a.txt".into());
+    let copy = folders.change(&copy).await.unwrap();
+    assert_eq!(std::fs::read_to_string(root.join(&copy)).unwrap(), "one");
+    let delete = Change::Delete("docs/a.txt".into());
+    assert_eq!(folders.change(&delete).await.unwrap(), "docs/a.txt");
+    let copy = copy.strip_prefix("docs/").unwrap();
+    let mut left = [copy, "c.txt", "more"];
+    left.sort_unstable();
+    assert_eq!(names("docs"), left);
+
+    let found = folders.search("c.txt", 100).await.unwrap();
+    assert!(
+        found.iter().any(|found| found.path == "docs/c.txt"),
+        "{found:?}"
+    );
+
+    let gone = folders.list("gone").await;
+    assert!(matches!(gone, Listed::Failed(_)), "{gone:?}");
+    assert!(folders.shown().problem().is_some());
+    let (old, ()) = tokio::join!(folders.list("docs"), async {
+        folders.forget_all_but([".".to_owned()]);
+    });
+    assert_eq!(old, Listed::Outdated);
+    assert_eq!(folders.shown().get("docs"), None);
+
+    drop(client);
+    std::fs::remove_dir_all(root).unwrap();
     daemon.end().await;
 }
 

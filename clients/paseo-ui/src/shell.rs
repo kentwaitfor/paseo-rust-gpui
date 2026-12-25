@@ -1,4 +1,6 @@
-//! What fills a window: the sidebar beside or over the main area.
+//! What fills a window: the sidebar and the explorer beside or over the main area.
+
+mod explorer;
 
 use std::time::Duration;
 
@@ -18,7 +20,7 @@ use crate::font;
 use crate::grab::{follow_mouse, moves_window};
 use crate::layout::{
     Header, Insets, Intent, Layout, Overlay, Placement, Sizing, ToggleOwner, Viewport, arrange,
-    sidebar_width,
+    explorer_width, sidebar_width,
 };
 use crate::names::{self, Name, Named};
 use crate::pointer::Pointer;
@@ -35,10 +37,18 @@ use crate::theme::{self, ActiveTheme, Preference};
 use crate::toast::{self, Toasts};
 use crate::welcome::welcome;
 use crate::window_buttons::{self, WindowButtons};
+pub use explorer::{Explorer, ExplorerMoved};
 
 actions!(
     shell,
-    [ToggleSidebar, ToggleSettings, FocusNext, FocusPrevious]
+    [
+        ToggleSidebar,
+        ToggleExplorer,
+        ToggleSidebars,
+        ToggleSettings,
+        FocusNext,
+        FocusPrevious
+    ]
 );
 
 /// Sets up what every window needs.
@@ -53,15 +63,16 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
     question::init(cx);
     toast::init(cx);
     content::init(keyboard, cx);
-    let toggle = |keys| KeyBinding::new(keys, ToggleSidebar, None);
-    cx.bind_keys([toggle(match keyboard {
-        Keyboard::Mac => "cmd-b",
-        Keyboard::Other => "ctrl-b",
-    })]);
-    let settings = match keyboard {
-        Keyboard::Mac => "cmd-,",
-        Keyboard::Other => "ctrl-,",
+    let [sidebar, explorer, both, settings] = match keyboard {
+        Keyboard::Mac => ["cmd-b", "cmd-e", "cmd-.", "cmd-,"],
+        Keyboard::Other => ["ctrl-b", "ctrl-e", "ctrl-.", "ctrl-,"],
     };
+    cx.bind_keys([
+        KeyBinding::new(sidebar, ToggleSidebar, None),
+        KeyBinding::new(explorer, ToggleExplorer, None),
+        KeyBinding::new("ctrl-`", ToggleExplorer, None),
+        KeyBinding::new(both, ToggleSidebars, None),
+    ]);
     cx.bind_keys([
         KeyBinding::new(settings, ToggleSettings, None),
         KeyBinding::new("tab", FocusNext, None),
@@ -109,6 +120,7 @@ pub struct Shell {
     /// In place of the sidebar and the main area.
     front: Option<AnyView>,
     workspaces: Option<AnyView>,
+    explorer: Option<Explorer>,
     sheet: Option<OpenSheet>,
     toasts: Entity<Toasts>,
     /// Below the header there is a row of tabs.
@@ -122,13 +134,15 @@ pub struct Shell {
     slide: Slide,
     /// When `slide` was last looked at.
     looked_at: Duration,
-    swipe: Option<Swipe>,
+    /// What the finger may still mean, and only one of them once something follows it.
+    swipes: Vec<Swipe>,
     /// The window as it was last drawn.
     viewport: Option<Viewport>,
     /// The time since the window opened.
     clock: Box<dyn Fn(&App) -> Duration>,
-    resize: Option<Resize>,
-    edge: Edge,
+    resize: Option<(Dragged, Resize)>,
+    sidebar_edge: Edge,
+    explorer_edge: Edge,
     focus: FocusHandle,
     _subscriptions: [Subscription; 3],
 }
@@ -150,6 +164,7 @@ pub enum Asked {
 }
 
 impl EventEmitter<Asked> for Shell {}
+impl EventEmitter<ExplorerMoved> for Shell {}
 
 /// How far the start got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,18 +175,31 @@ enum Stage {
     Started,
 }
 
-/// Somebody holds the edge of the sidebar.
+/// Whose edge the user moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Dragged {
+    Sidebar,
+    Explorer,
+}
+
+/// Somebody holds an edge.
 #[derive(Debug, Clone, Copy)]
 enum Resize {
     Pressed { at: Pixels },
     Moving { from: Pixels, width: f32 },
 }
 
-/// Whether the sidebar's edge shows that it can be moved.
+/// Whether an edge shows that it can be moved.
 enum Edge {
     Plain,
     Waiting { _highlight: Task<()> },
     Highlighted,
+}
+
+impl Edge {
+    const fn is_highlighted(&self) -> bool {
+        matches!(self, Self::Highlighted)
+    }
 }
 
 impl Shell {
@@ -186,6 +214,7 @@ impl Shell {
             screen: None,
             front: None,
             workspaces: None,
+            explorer: None,
             sheet: None,
             toasts: Toasts::of(cx),
             has_tabs: false,
@@ -198,13 +227,14 @@ impl Shell {
                 ..Intent::default()
             },
             panels,
-            slide: Slide::OUT,
+            slide: Slide::at(Overlay::None),
             looked_at: Duration::ZERO,
-            swipe: None,
+            swipes: Vec::new(),
             viewport: None,
             clock: Box::new(move |cx| cx.background_executor().now() - opened),
             resize: None,
-            edge: Edge::Plain,
+            sidebar_edge: Edge::Plain,
+            explorer_edge: Edge::Plain,
             focus,
             _subscriptions: [
                 cx.observe_window_appearance(window, |_, window, cx| {
@@ -212,7 +242,8 @@ impl Shell {
                 }),
                 // No finger is left half way, also not in the picture of the app that iOS keeps.
                 cx.observe_window_activation(window, |shell, window, cx| {
-                    if !window.is_window_active() && shell.swipe.take().is_some() {
+                    if !window.is_window_active() && !shell.swipes.is_empty() {
+                        shell.swipes.clear();
                         shell.slide = shell.slide.arrived();
                         cx.notify();
                     }
@@ -271,7 +302,7 @@ impl Shell {
         self.front = Some(view);
         // Whatever had it can't be seen any more.
         window.focus(&self.focus, cx);
-        self.swipe = None;
+        self.swipes.clear();
         cx.notify();
     }
 
@@ -322,7 +353,7 @@ impl Shell {
             view: sheet.into(),
         });
         // A finger that holds the sidebar has something else below it now.
-        self.swipe = None;
+        self.swipes.clear();
         cx.notify();
     }
 
@@ -346,101 +377,161 @@ impl Shell {
     }
 
     pub fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let open = !self.is_sidebar_open(window);
         if viewport(window).is_compact() {
-            let open = self.intent.overlay != Overlay::Sidebar;
-            self.cover(open, cx);
+            self.cover(
+                if open {
+                    Overlay::Sidebar
+                } else {
+                    Overlay::None
+                },
+                cx,
+            );
         } else {
-            self.intent.sidebar_open = !self.intent.sidebar_open;
+            self.intent.sidebar_open = open;
             self.keep_panels(cx);
             cx.notify();
         }
     }
 
-    /// Slides the sidebar over the main area, or away from it.
-    fn cover(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.intent.overlay = if open {
-            Overlay::Sidebar
+    fn is_sidebar_open(&self, window: &Window) -> bool {
+        if viewport(window).is_compact() {
+            self.intent.overlay == Overlay::Sidebar
         } else {
-            Overlay::None
-        };
+            self.intent.sidebar_open
+        }
+    }
+
+    /// Closes the sidebar and the explorer if one of them is open, and otherwise opens both.
+    fn toggle_sidebars(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.explorer.is_none() {
+            return;
+        }
+        let (sidebar, explorer) = (self.is_sidebar_open(window), self.is_explorer_open(window));
+        let open = !sidebar && !explorer;
+        if sidebar != open {
+            self.toggle_sidebar(window, cx);
+        }
+        if explorer != open {
+            self.toggle_explorer(window, cx);
+        }
+    }
+
+    /// Slides the sidebar or the explorer over the main area, or what is there away from it.
+    fn cover(&mut self, overlay: Overlay, cx: &mut Context<Self>) {
+        if overlay == Overlay::Explorer && self.intent.overlay != overlay {
+            cx.emit(ExplorerMoved::Over);
+        }
+        self.intent.overlay = overlay;
         self.looked_at = (self.clock)(cx);
         // An interrupted finger left it half way.
-        self.slide = if self.swipe.take().is_some_and(|swipe| swipe.is_followed()) {
-            self.slide.released(open)
+        self.slide = if self.is_held() {
+            self.slide.released(overlay)
         } else {
-            self.slide.towards(open)
+            self.slide.towards(overlay)
         };
+        self.swipes.clear();
         cx.notify();
     }
 
-    /// Lets the sidebar follow a finger. Whether the movement was meant for it.
+    /// What a finger that comes down there may move.
+    fn swipes_from(&self, event: &ScrollEvent, viewport: &Viewport, layout: &Layout) -> Vec<Swipe> {
+        let over = self.slide.goal();
+        if over != Overlay::None {
+            return vec![Swipe::closing(over)];
+        }
+        // Swipes at the bottom belong to the system.
+        let system = viewport.safe_area.bottom;
+        let y = f32::from(event.position.y);
+        if MOBILE_APP && system > 0. && y >= viewport.height - system {
+            return Vec::new();
+        }
+        let from_edge = cfg!(target_family = "wasm") && viewport.is_compact();
+        let x = f32::from(event.position.x);
+        let mut swipes = Vec::new();
+        if layout.sidebar.region.placement == Placement::Over && (!from_edge || x <= swipe::EDGE) {
+            swipes.push(Swipe::opening(Overlay::Sidebar));
+        }
+        let can_explore =
+            self.explorer.is_some() && layout.explorer.region.placement == Placement::Over;
+        if can_explore && (!from_edge || x >= viewport.width - swipe::EDGE) {
+            swipes.push(Swipe::opening(Overlay::Explorer));
+        }
+        swipes
+    }
+
+    /// Lets the sidebar or the explorer follow a finger. Whether the movement was meant for them.
     fn pan(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if event.source != ScrollSource::Touch {
             return false;
         }
         let viewport = viewport(window);
         let now = (self.clock)(cx);
-        if event.touch_phase == TouchPhase::Started {
-            let opening = !self.slide.is_opening();
-            let from_edge = cfg!(target_family = "wasm") && viewport.is_compact();
-            let in_reach = !from_edge || f32::from(event.position.x) <= swipe::EDGE;
-            // Swipes at the bottom belong to the system.
-            let system = viewport.safe_area.bottom;
-            let at_bottom = MOBILE_APP
-                && system > 0.
-                && f32::from(event.position.y) >= viewport.height - system;
-            self.swipe = (!opening || in_reach && !at_bottom).then(|| Swipe::new(opening));
-            scroller::forget(cx);
-        } else if scroller::is_kept(self.scrollers_keep_fingers, cx) {
-            self.swipe = None;
-        }
-        let Some(mut swipe) = self.swipe.take() else {
-            return false;
+        let layout = arrange(&viewport, &self.intent);
+        let width = |over| match over {
+            Overlay::Explorer => layout.explorer.region.width,
+            Overlay::Sidebar | Overlay::None => layout.sidebar.region.width,
         };
         let by = event.delta.pixel_delta(px(1.)).x.into();
-        let width = arrange(&viewport, &self.intent).sidebar.region.width;
-        if event.touch_phase != TouchPhase::Started {
-            swipe.catch_up(self.slide.place(), width);
-        }
-        let was_followed = swipe.is_followed();
-        match event.touch_phase {
+        if event.touch_phase == TouchPhase::Started {
+            self.swipes = self.swipes_from(event, &viewport, &layout);
+            scroller::forget(cx);
             // What scrolls below the finger hears of it only after this.
-            TouchPhase::Started => {
+            for swipe in &mut self.swipes {
                 swipe.start(by, now);
-                self.swipe = Some(swipe);
-                false
             }
-            TouchPhase::Moved => {
-                match swipe.step(by, now, self.slide.place(), width) {
-                    Step::GiveUp => return false,
-                    Step::Wait => {}
-                    Step::Follow(place) => {
-                        self.slide = self.slide.held(place);
-                        cx.notify();
-                    }
-                }
-                let followed = swipe.is_followed();
-                self.swipe = Some(swipe);
-                followed
-            }
-            TouchPhase::Ended | TouchPhase::Cancelled => {
-                if !was_followed {
-                    return false;
-                }
-                let open = if event.touch_phase == TouchPhase::Ended {
-                    if let Step::Follow(place) = swipe.step(by, now, 0., width) {
-                        self.slide = self.slide.held(place);
-                    }
-                    swipe.opens(now)
-                } else {
-                    self.slide.is_opening()
-                };
-                self.swipe = Some(swipe);
-                self.cover(open, cx);
-                window.defer(cx, end_momentum);
-                true
-            }
+            return false;
         }
+        if scroller::is_kept(self.scrollers_keep_fingers, cx) {
+            self.swipes.clear();
+        }
+        let slide = self.slide;
+        for swipe in &mut self.swipes {
+            swipe.catch_up(slide.how_far(swipe.over()), width(swipe.over()));
+        }
+        if event.touch_phase == TouchPhase::Moved {
+            let mut followed = None;
+            self.swipes.retain_mut(|swipe| {
+                let over = swipe.over();
+                match swipe.step(by, now, slide.how_far(over), width(over)) {
+                    Step::GiveUp => false,
+                    Step::Wait => true,
+                    // The other one is still on its way out.
+                    Step::Follow(_) if slide.is_beyond(over) => false,
+                    Step::Follow(place) => {
+                        followed = Some((over, place));
+                        true
+                    }
+                }
+            });
+            let Some((over, place)) = followed else {
+                return false;
+            };
+            self.swipes.retain(Swipe::is_followed);
+            self.slide = self.slide.held(over, place);
+            cx.notify();
+            return true;
+        }
+        self.swipes.retain(Swipe::is_followed);
+        let Some(swipe) = self.swipes.first_mut() else {
+            return false;
+        };
+        let over = swipe.over();
+        let goal = if event.touch_phase == TouchPhase::Ended {
+            if let Step::Follow(place) = swipe.step(by, now, 0., width(over)) {
+                self.slide = self.slide.held(over, place);
+            }
+            if swipe.opens(now) {
+                over
+            } else {
+                Overlay::None
+            }
+        } else {
+            self.slide.goal()
+        };
+        self.cover(goal, cx);
+        window.defer(cx, end_momentum);
+        true
     }
 
     fn window_buttons(&self, window: &Window) -> WindowButtons {
@@ -456,10 +547,16 @@ impl Shell {
         let viewport = viewport(window);
         let layout = arrange(&viewport, &self.intent);
         if self.viewport.as_ref().is_some_and(|last| *last != viewport) {
-            self.swipe = None;
+            self.swipes.clear();
             self.slide = self.slide.arrived();
         }
         self.viewport = Some(viewport);
+        if layout.overlay != self.intent.overlay {
+            // It does not come back when the window gets narrow again.
+            self.intent.overlay = layout.overlay;
+            self.slide = Slide::at(layout.overlay);
+            self.swipes.clear();
+        }
         if layout.sidebar.region.placement == Placement::Over {
             let now = (self.clock)(cx);
             if !self.is_held() {
@@ -472,52 +569,92 @@ impl Shell {
                 window.request_animation_frame();
             }
         } else {
-            // It does not come back when the window gets narrow again.
-            self.intent.overlay = Overlay::None;
-            self.slide = Slide::OUT;
-            self.swipe = None;
+            self.slide = Slide::at(Overlay::None);
+            self.swipes.clear();
         }
         if !layout.sidebar.resizable {
-            self.resize = None;
-            self.edge = Edge::Plain;
+            if self.is_dragged(Dragged::Sidebar) {
+                self.resize = None;
+            }
+            self.sidebar_edge = Edge::Plain;
+        }
+        if layout.explorer.region.placement != Placement::Docked {
+            if self.is_dragged(Dragged::Explorer) {
+                self.resize = None;
+            }
+            self.explorer_edge = Edge::Plain;
         }
         layout
     }
 
-    /// Whether a finger moves the sidebar over the main area.
+    /// Whether something follows a finger over the main area.
     fn is_held(&self) -> bool {
-        self.swipe.as_ref().is_some_and(Swipe::is_followed)
+        self.swipes.iter().any(Swipe::is_followed)
     }
 
-    fn press_edge(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.resize = Some(Resize::Pressed {
-            at: event.position.x,
-        });
+    fn is_dragged(&self, edge: Dragged) -> bool {
+        self.resize.as_ref().is_some_and(|(held, _)| *held == edge)
+    }
+
+    fn press_edge(&mut self, edge: Dragged, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let at = event.position.x;
+        self.resize = Some((edge, Resize::Pressed { at }));
         cx.stop_propagation();
         cx.notify();
     }
 
     fn move_edge(&mut self, x: Pixels, window: &Window, cx: &mut Context<Self>) {
-        let usable_width = viewport(window).usable_width();
-        match self.resize {
-            Some(Resize::Pressed { at }) if (x - at).abs() > DRAG_THRESHOLD => {
-                self.resize = Some(Resize::Moving {
-                    from: x,
-                    width: sidebar_width(self.intent.sidebar_width, usable_width),
-                });
+        let Some((edge, resize)) = self.resize else {
+            return;
+        };
+        let viewport = viewport(window);
+        let layout = arrange(&viewport, &self.intent);
+        // Whether the first points count is as in Paseo.
+        let (threshold, width) = match edge {
+            Dragged::Sidebar => (DRAG_THRESHOLD, layout.sidebar.region.width),
+            Dragged::Explorer if self.intent.touch => {
+                (DRAG_THRESHOLD, layout.explorer.region.width)
             }
-            Some(Resize::Moving { from, width }) => {
-                let asked = width + f32::from(x - from);
-                self.intent.sidebar_width = sidebar_width(asked, usable_width);
+            Dragged::Explorer => (px(0.), layout.explorer.region.width),
+        };
+        let resize = match resize {
+            Resize::Pressed { at } if (x - at).abs() <= threshold => return,
+            Resize::Pressed { at } => Resize::Moving {
+                from: if edge == Dragged::Explorer && !MOBILE_APP {
+                    at
+                } else {
+                    x
+                },
+                width,
+            },
+            moving @ Resize::Moving { .. } => moving,
+        };
+        self.resize = Some((edge, resize));
+        if let Resize::Moving { from, width } = resize {
+            let by = f32::from(x - from);
+            match edge {
+                Dragged::Sidebar => {
+                    let usable_width = viewport.usable_width();
+                    self.intent.sidebar_width = sidebar_width(width + by, usable_width);
+                }
+                Dragged::Explorer => {
+                    let own = &layout.explorer;
+                    let width = explorer_width(width - by, own.row_width, own.min_width);
+                    self.intent.explorer_width = width;
+                }
             }
-            Some(Resize::Pressed { .. }) | None => return,
         }
         cx.notify();
     }
 
     fn release_edge(&mut self, cx: &mut Context<Self>) {
-        self.resize = None;
-        self.keep_panels(cx);
+        match self.resize.take() {
+            Some((Dragged::Sidebar, _)) => self.keep_panels(cx),
+            Some((Dragged::Explorer, Resize::Moving { .. })) => {
+                cx.emit(ExplorerMoved::Width(self.intent.explorer_width));
+            }
+            Some((Dragged::Explorer, Resize::Pressed { .. })) | None => {}
+        }
         cx.notify();
     }
 
@@ -535,15 +672,26 @@ impl Shell {
         }
     }
 
-    fn hover_edge(&mut self, hovered: &bool, _: &mut Window, cx: &mut Context<Self>) {
-        self.edge = if *hovered {
-            let wait = cx.background_executor().timer(HIGHLIGHT_DELAY);
+    fn edge_mut(&mut self, edge: Dragged) -> &mut Edge {
+        match edge {
+            Dragged::Sidebar => &mut self.sidebar_edge,
+            Dragged::Explorer => &mut self.explorer_edge,
+        }
+    }
+
+    fn hover_edge(&mut self, edge: Dragged, hovered: bool, cx: &mut Context<Self>) {
+        let delay = match edge {
+            Dragged::Sidebar => HIGHLIGHT_DELAY,
+            Dragged::Explorer => explorer::HIGHLIGHT_DELAY,
+        };
+        *self.edge_mut(edge) = if hovered {
+            let wait = cx.background_executor().timer(delay);
             Edge::Waiting {
                 _highlight: cx.spawn(async move |shell, cx| {
                     wait.await;
                     // The window may be gone by then.
                     let _ = shell.update(cx, |shell, cx| {
-                        shell.edge = Edge::Highlighted;
+                        *shell.edge_mut(edge) = Edge::Highlighted;
                         cx.notify();
                     });
                 }),
@@ -568,7 +716,7 @@ impl Shell {
     fn press_close(shell: WeakEntity<Self>) -> Press {
         Box::new(move |_, _, cx| {
             // Without the shell there is nothing left to close.
-            let _ = shell.update(cx, |shell, cx| shell.cover(false, cx));
+            let _ = shell.update(cx, |shell, cx| shell.cover(Overlay::None, cx));
         })
     }
 
@@ -594,12 +742,16 @@ impl Shell {
 
     fn resize_handle(&self, cx: &Context<Self>) -> AnyElement {
         let color = cx.theme().colors.foreground;
+        let held = self.is_dragged(Dragged::Sidebar);
         let handle = div()
             .named(names::SIDEBAR_RESIZE_HANDLE)
             .absolute()
             .occlude()
             .cursor(CursorStyle::ResizeColumn)
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_edge));
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|shell, event, _, cx| shell.press_edge(Dragged::Sidebar, event, cx)),
+            );
         if self.intent.touch {
             // A finger needs more than a mouse to grab it. In the middle, so that the rows of the list behind it stay in reach.
             return div()
@@ -625,12 +777,12 @@ impl Shell {
                                 .h(px(36.))
                                 .rounded(px(2.))
                                 .bg(color)
-                                .opacity(if self.resize.is_some() { 0.3 } else { 0. }),
+                                .opacity(if held { 0.3 } else { 0. }),
                         ),
                 )
                 .into_any_element();
         }
-        let highlighted = matches!(self.edge, Edge::Highlighted) || self.resize.is_some();
+        let highlighted = held || self.sidebar_edge.is_highlighted();
         handle
             .top_0()
             .bottom_0()
@@ -639,7 +791,9 @@ impl Shell {
             .w(px(5.))
             // The original shows nothing there either.
             .tab_index(0)
-            .on_hover(cx.listener(Self::hover_edge))
+            .on_hover(cx.listener(|shell, hovered, _, cx| {
+                shell.hover_edge(Dragged::Sidebar, *hovered, cx);
+            }))
             .when(highlighted, |handle| {
                 handle.child(
                     div()
@@ -705,7 +859,7 @@ impl Shell {
         buttons: WindowButtons,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let place = self.slide.place();
+        let place = self.slide.how_far(Overlay::Sidebar);
         let width = layout.sidebar.region.width;
         let theme = cx.theme();
         let content = if layout.compact {
@@ -734,6 +888,21 @@ impl Shell {
                 theme,
             )
         };
+        Self::covering(names::SIDEBAR_BACKDROP, place, cx).child(
+            div()
+                .named(names::SIDEBAR)
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px((place - 1.) * width))
+                .w(px(width))
+                .occlude()
+                .child(content),
+        )
+    }
+
+    /// Makes the main area darker the further something is over it, and a press there closes that.
+    fn covering(backdrop: Name, place: f32, cx: &Context<Self>) -> Div {
         div()
             .absolute()
             .top_0()
@@ -742,22 +911,11 @@ impl Shell {
             .occlude()
             .child(
                 div()
-                    .named(names::SIDEBAR_BACKDROP)
+                    .named(backdrop)
                     .absolute()
                     .size_full()
                     .bg(gpui::black().opacity(0.5 * place))
                     .on_click(Self::press_close(cx.weak_entity())),
-            )
-            .child(
-                div()
-                    .named(names::SIDEBAR)
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(px((place - 1.) * width))
-                    .w(px(width))
-                    .occlude()
-                    .child(content),
             )
     }
 
@@ -808,7 +966,8 @@ impl Shell {
                     .as_ref()
                     .and_then(|screen| screen.header.clone())
                     .map(|header| div().flex_1().min_w_0().h_full().child(header)),
-            );
+            )
+            .children(self.header_toggle(layout, buttons, cx));
         // A wide window without a header keeps its place.
         let has_line = self.screen.as_ref().is_some_and(|own| own.header.is_some());
         div().child(
@@ -968,10 +1127,19 @@ impl Render for Shell {
         let docked = layout.sidebar.region.placement == Placement::Docked;
         // A finger on a sheet moves that.
         let can_swipe = self.sheet.is_none() && layout.sidebar.region.placement == Placement::Over;
-        let covering = !docked && self.slide != Slide::OUT && self.slide.place() > 0.
-            || self.slide.is_moving();
+        let covering = !docked && self.slide.how_far(Overlay::Sidebar) > 0.;
+        let explorer = self.covering_explorer(&layout, buttons, cx);
+        let corner_toggle = Self::keeps_toggle_at_corner(&layout, buttons)
+            .then(|| self.corner_toggle(&layout, cx))
+            .flatten();
         root.on_action(cx.listener(|shell, _: &ToggleSidebar, window, cx| {
             shell.toggle_sidebar(window, cx);
+        }))
+        .on_action(cx.listener(|shell, _: &ToggleExplorer, window, cx| {
+            shell.toggle_explorer(window, cx);
+        }))
+        .on_action(cx.listener(|shell, _: &ToggleSidebars, window, cx| {
+            shell.toggle_sidebars(window, cx);
         }))
         .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
         .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
@@ -1005,7 +1173,8 @@ impl Render for Shell {
                                 .overflow_hidden()
                                 .child(screen.body.clone())
                         })),
-                ),
+                )
+                .children(self.docked_explorer(&layout, buttons, cx)),
         )
         .when(covering, |root| {
             root.child(self.covering_sidebar(&layout, buttons, cx))
@@ -1013,6 +1182,8 @@ impl Render for Shell {
         .when(layout.toggle_owner == ToggleOwner::Window, |root| {
             root.child(self.window_toggle(&layout, cx))
         })
+        .children(corner_toggle)
+        .children(explorer)
         .when(self.resize.is_some(), |root| {
             root.cursor(CursorStyle::ResizeColumn)
                 .child(Self::follow_pointer(cx))

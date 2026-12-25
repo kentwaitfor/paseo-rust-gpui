@@ -6,7 +6,7 @@ use tokio::time::Instant;
 
 use super::{CodeHosts, REMEMBERED, locked, place};
 use crate::adapters::git::Report;
-use crate::adapters::github::{Failure, Opened, Place};
+use crate::adapters::github::{Failure, Hosted, Opened, Place};
 
 /// Why something was not done on a code host.
 #[derive(Debug, thiserror::Error)]
@@ -18,7 +18,7 @@ pub enum NotActed {
 }
 
 /// A repository on a host that we know.
-pub struct There(Place);
+pub struct There(pub(super) Place);
 
 impl CodeHosts {
     /// Where the repository of a folder is. `named` is what the client calls the folder.
@@ -51,16 +51,14 @@ impl CodeHosts {
     /// Something was done in a folder, so its address can be another one.
     pub fn forget(&self, folder: &str) {
         locked(&self.addresses).remove(folder);
+        self.forget_details(folder);
     }
 
     /// The repository was read again, because something happened there.
     pub fn notice(&self, folder: &str, report: &Report) {
-        let mut addresses = locked(&self.addresses);
-        if addresses
-            .get(folder)
-            .is_some_and(|(address, _)| *address != report.remote)
-        {
-            addresses.remove(folder);
+        let is_other = |(address, _): &(Option<String>, Instant)| *address != report.remote;
+        if locked(&self.addresses).get(folder).is_some_and(is_other) {
+            self.forget(folder);
         }
     }
 
@@ -71,5 +69,15 @@ impl CodeHosts {
 
     pub async fn act(&self, there: &There, allowed: Allowed) -> Result<(), NotActed> {
         Ok(self.github.act(&there.0, allowed).await?)
+    }
+
+    /// The repositories on github.com that match, or the user's own.
+    pub async fn repositories(
+        &self,
+        folder: &str,
+        query: &str,
+        most: Option<i64>,
+    ) -> Result<Vec<Hosted>, Failure> {
+        self.github.repositories(folder, query, most).await
     }
 }

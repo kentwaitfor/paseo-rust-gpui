@@ -6,7 +6,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use super::branch_name;
+use super::{Offered, branch_name};
 
 /// The file, seen from the worktree's own Git folder.
 pub const NOTE: &str = "paseo/worktree.json";
@@ -75,15 +75,54 @@ struct Target {
 }
 
 /// Somebody else's repository, from which the code comes.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum Source {
-    #[serde(rename_all = "camelCase")]
-    ChangeRequest {
-        forge: Text,
-        number: NonZeroU64,
-        head_repository: Text,
-    },
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Source {
+    kind: SourceKind,
+    forge: Text,
+    number: NonZeroU64,
+    head_repository: Text,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SourceKind {
+    ChangeRequest,
+}
+
+impl Source {
+    /// `None` without a number or a name.
+    pub fn of_pull_request(forge: &str, number: u64, repository: &str) -> Option<Self> {
+        Some(Self {
+            kind: SourceKind::ChangeRequest,
+            forge: Text::try_from(forge.to_owned()).ok()?,
+            number: NonZeroU64::new(number)?,
+            head_repository: Text::try_from(repository.to_owned()).ok()?,
+        })
+    }
+
+    /// The kind of code host.
+    pub fn forge(&self) -> &str {
+        &self.forge.0
+    }
+
+    /// The number of the pull request.
+    pub fn number(&self) -> u64 {
+        self.number.get()
+    }
+
+    pub fn head_repository(&self) -> &str {
+        &self.head_repository.0
+    }
+
+    /// Why nothing of a project runs before the user allows it. Clients show this text.
+    pub fn warning(&self) -> String {
+        let request = if self.forge() == "gitlab" { "MR" } else { "PR" };
+        let (number, repository) = (self.number, self.head_repository());
+        format!(
+            "Scripts are blocked for {request} #{number} from {repository}. Run setup to allow them."
+        )
+    }
 }
 
 /// Whether the branch got its name from the first agent.
@@ -110,7 +149,7 @@ struct Runtime {
 }
 
 /// A text that is not empty.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String")]
 struct Text(String);
 
@@ -170,7 +209,25 @@ impl Note {
         }
     }
 
+    /// The note about a worktree with the branch of a pull request. `branch` is its name here.
+    pub fn offered(offered: &Offered, branch: &str, base: &str, known: Option<&str>) -> Self {
+        let mut note = Self::again(Some(branch), base, known);
+        let owner = offered.fork.as_ref().and_then(|fork| fork.owner.clone());
+        if let Some(target) = &mut note.more.change_request_lookup_target {
+            target.head_ref = Text(offered.head.clone());
+            target.head_repository_owner = owner.and_then(|owner| Text::try_from(owner).ok());
+            target.change_request_number = NonZeroU64::new(offered.number);
+        }
+        note
+    }
+
     /// Remembers where the files came from, because the user does not trust them.
+    pub fn untrusted(mut self, source: Option<Source>) -> Self {
+        self.more.untrusted_source = source;
+        self
+    }
+
+    /// The same with a source that was saved with a workspace.
     pub fn from_untrusted(mut self, source: &Value) -> Result<Self, BadNote> {
         self.more.untrusted_source = Some(Source::deserialize(source)?);
         Ok(self)
@@ -207,6 +264,27 @@ impl Note {
         self.base_ref_name = Text(branch_name(base).to_owned());
         self.more.base_ref = Some(Text(base.to_owned()));
         self
+    }
+
+    /// The port that is kept for the programs of the worktree.
+    pub fn port(&self) -> Option<NonZeroU64> {
+        self.newer.runtime.as_ref().map(|kept| kept.worktree_port)
+    }
+
+    pub fn with_port(mut self, worktree_port: NonZeroU64) -> Self {
+        self.version = 2;
+        self.newer.runtime = Some(Runtime { worktree_port });
+        self
+    }
+
+    /// Whose files these are, if the user does not trust them.
+    pub fn untrusted_source(&self) -> Option<&Source> {
+        self.more.untrusted_source.as_ref()
+    }
+
+    /// The note after the user allowed the code to run. `None` if that was so before.
+    pub fn trusted(mut self) -> Option<Self> {
+        self.more.untrusted_source.take().map(|_| self)
     }
 
     /// The note after the branch got another name. `None` if it says nothing about this branch.
@@ -294,6 +372,20 @@ mod tests {
 }
 "#;
         assert_eq!(Note::read(text).unwrap().to_string(), text);
+    }
+
+    #[test]
+    fn a_port_and_the_users_trust_are_noted() {
+        let source =
+            r#"{"kind":"change_request","forge":"github","number":4,"headRepository":"a/b"}"#;
+        let text = format!(r#"{{"version":1,"baseRefName":"main","untrustedSource":{source}}}"#);
+        let port = NonZeroU64::new(4000).unwrap();
+        let note = Note::read(&text).unwrap();
+        assert_eq!(note.port(), None);
+        let note = Note::read(&note.with_port(port).to_string()).unwrap();
+        assert_eq!((note.version, note.port()), (2, Some(port)));
+        let note = note.trusted().unwrap();
+        assert_eq!(note.trusted(), None);
     }
 
     #[test]

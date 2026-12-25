@@ -3,14 +3,15 @@
 use paseo_core::agents::{Agent, Standing, Visibility};
 use paseo_core::git::Upstream;
 use paseo_core::scripts::Shown as Script;
+use paseo_core::workspaces::setup::Stage;
 use paseo_core::workspaces::{Project, ProjectKind, Workspace, WorkspaceKind};
 use paseo_protocol::{
     CreationSnapshotWorkspace, CreationSnapshotWorkspaceDiffStat,
     CreationSnapshotWorkspaceGitRuntime, CreationSnapshotWorkspaceGitRuntimeAheadBehind,
-    CreationSnapshotWorkspaceProjectKind, CreationSnapshotWorkspaceStatus,
-    CreationSnapshotWorkspaceWorkspaceKind, ForgeWeb, Number, ProjectCheckoutLitePayload,
-    ProjectCheckoutLitePayloadOption, ProjectCheckoutLitePayloadOption2,
-    ProjectCheckoutLitePayloadOption3, ProjectPlacementPayload,
+    CreationSnapshotWorkspaceProjectKind, CreationSnapshotWorkspaceSetupStatus,
+    CreationSnapshotWorkspaceStatus, CreationSnapshotWorkspaceWorkspaceKind, ForgeWeb, Number,
+    ProjectCheckoutLitePayload, ProjectCheckoutLitePayloadOption,
+    ProjectCheckoutLitePayloadOption2, ProjectCheckoutLitePayloadOption3, ProjectPlacementPayload,
 };
 
 use crate::adapters::git;
@@ -51,6 +52,8 @@ fn alone(entry: Entry, own: Vec<Script>) -> CreationSnapshotWorkspace {
         workspace,
         project,
         git,
+        lines,
+        setup,
         archiving_at,
         ..
     } = entry;
@@ -81,7 +84,12 @@ fn alone(entry: Entry, own: Vec<Script>) -> CreationSnapshotWorkspace {
         ),
         project_root_path: project.map(|project| project.root_path.clone()),
         workspace_directory: Some(workspace.cwd),
-        setup_status: Some(None),
+        setup_status: Some(setup.map(|stage| match stage {
+            Stage::Running => CreationSnapshotWorkspaceSetupStatus::Running,
+            Stage::Completed => CreationSnapshotWorkspaceSetupStatus::Completed,
+            Stage::Failed => CreationSnapshotWorkspaceSetupStatus::Failed,
+            Stage::Blocked => CreationSnapshotWorkspaceSetupStatus::Blocked,
+        })),
         worktree_slug,
         project_kind: project.map(|project| match project.kind {
             ProjectKind::Git => CreationSnapshotWorkspaceProjectKind::Git,
@@ -110,7 +118,10 @@ fn alone(entry: Entry, own: Vec<Script>) -> CreationSnapshotWorkspace {
         created_at: Some(workspace.created_at),
         updated_at: Some(workspace.updated_at),
         last_user_message_at: None,
-        diff_stat: Some(None),
+        diff_stat: Some(lines.map(|lines| CreationSnapshotWorkspaceDiffStat {
+            additions: number(lines.added),
+            deletions: number(lines.deleted),
+        })),
         scripts: Some(scripts(own)),
         github_runtime: None,
         git_runtime: git.map(|git| Some(git_runtime(git))),

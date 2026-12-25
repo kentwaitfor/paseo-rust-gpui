@@ -11,8 +11,8 @@ use paseo_protocol::{
 };
 use serde_json::{Value, json};
 
-use super::Daemon;
 use super::server_info::status;
+use super::{Daemon, Relay};
 use crate::config::Settings;
 use crate::updates::Update;
 
@@ -25,7 +25,6 @@ pub const NO_USAGE: &str = "Usage is off on this host.";
 pub fn shown(settings: &Settings) -> serde_json::Result<MutableDaemonConfig> {
     let mut shown = settings.chosen();
     let off = json!({
-        "relay": { "enabled": false, "requireProtectedSecurity": true },
         "tools": { "enabled": false, "groups": {
             "orchestration": false, "schedules": false, "changeRequests": false, "browser": false,
         } },
@@ -82,6 +81,7 @@ pub async fn change(
         let make = || (daemon.providers)(&daemon.settings);
         let replaced = daemon.agents.replace_providers(make).await;
         replaced.map_err(|error| format!("{error:#}"))?;
+        Relay::follow(daemon).map_err(|error| format!("{error:#}"))?;
         daemon.updates.publish(Update::Settings);
     }
     let payload = SetDaemonConfigResponseMessagePayload {
