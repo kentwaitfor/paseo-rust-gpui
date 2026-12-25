@@ -14,6 +14,7 @@ use gpui::{Entity, Pixels, Point, Size, Task, point, px, size};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use paseo_attachments_view::names as attached;
+use paseo_chat::find::{Hit, Role};
 use paseo_chat_view::names as chat;
 use paseo_client::chat::{Content, Image, Position, Prompt, Reply, Row, Time};
 use paseo_client::chats::{self, OpenChat, ShownChat, Status};
@@ -35,12 +36,13 @@ use paseo_protocol::{
     TerminalInputMessage, UploadedFileAttachment,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Screens, Setup,
-    Switched, Told, Waited, Web, Withdrawn, names,
+    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Page, Screens,
+    Setup, Switched, Told, Waited, Web, Withdrawn, names,
 };
 use paseo_terminal::session::Abilities;
 use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
+use paseo_ui::find_bar;
 use paseo_ui::names::{self as shell, Name};
 use paseo_ui::question::{NO, YES};
 use paseo_ui::shell::Shell;
@@ -289,6 +291,24 @@ impl Daemon for Asked {
         };
         self.note(format!("{what} {agent} {request}"));
         self.answer(())
+    }
+
+    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<Page> {
+        self.note(format!("search {agent} from {cursor:?}: {query}"));
+        let hit = |seq| Hit {
+            seq,
+            role: Role::Assistant,
+            count: 1,
+        };
+        self.answer(Page {
+            epoch: "epoch".into(),
+            hits: vec![hit(1), hit(9)],
+            next: None,
+        })
+    }
+
+    fn jump(&self, agent: &str, to: paseo_client::chat::Place) {
+        self.note(format!("jump {agent} to {}", to.seq));
     }
 
     fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()> {
@@ -1188,6 +1208,7 @@ fn a_large_picture_goes_with_its_chat() {
 }
 
 const ROW: &str = "row";
+const FRAME: Duration = Duration::from_millis(16);
 
 /// A chat with a message that came with a picture and a file, and an agent that can go back.
 fn open_rewindable() -> App {
@@ -1244,6 +1265,67 @@ fn a_picture_of_the_web_is_loaded_once_it_is_to_see() {
     };
     show_row(&mut app, Content::Reply(reply));
     assert_eq!(app.asked.take(), ["load https://example.com/sun.svg"]);
+}
+
+/// The key that looks for a text.
+fn find(app: &mut App) {
+    let is_mac = cfg!(target_os = "macos");
+    app.driver.press(if is_mac { "cmd-f" } else { "ctrl-f" });
+    app.driver.wait(FRAME);
+}
+
+/// A chat with the letters "Hello there" from the agent.
+fn open_searchable() -> App {
+    let mut app = App::open_chat(Turn::default());
+    let reply = Reply {
+        text: "Hello there".into(),
+        message_id: None,
+    };
+    show_row(&mut app, Content::Reply(reply));
+    app.asked.take();
+    app
+}
+
+#[test]
+fn the_daemon_looks_for_what_is_written_in_the_bar() {
+    let mut app = open_searchable();
+    app.driver.click(&composer::TEXT);
+    find(&mut app);
+    app.driver.type_text("hello");
+    app.driver.wait(Duration::from_millis(130));
+    assert_eq!(app.asked.take(), ["search a from None: hello"]);
+    assert_eq!(app.written(), "", "the bar has the keyboard");
+    app.driver.wait(WHILE);
+    app.driver.wait(FRAME);
+    let bar = app.driver.heard(&find_bar::Names::found(&chat::FIND));
+    assert_eq!(bar.and_then(|bar| bar.value).as_deref(), Some("1 of 2"));
+
+    app.driver.press("enter");
+    app.driver.wait(FRAME);
+    assert_eq!(app.asked.take(), ["jump a to 9"], "that part is not here");
+}
+
+#[test]
+fn the_bar_stays_away_while_something_is_open_over_the_window() {
+    let mut app = open_searchable();
+    app.driver.right_click(&agent_tab("a"));
+    find(&mut app);
+    assert!(!app.is_there(&chat::FIND));
+    app.driver.press("escape");
+    find(&mut app);
+    assert!(app.is_there(&chat::FIND));
+}
+
+#[test]
+fn looking_for_a_text_ends_with_another_tab() {
+    let mut app = open_searchable();
+    let placed = |id: &str| agent(id, "one", &json!({}));
+    app.tell(vec![placed("a"), placed("b")]);
+    find(&mut app);
+    assert!(app.is_there(&chat::FIND));
+    app.driver.click(&agent_tab("b"));
+    app.driver.click(&agent_tab("a"));
+    assert!(!app.is_there(&chat::FIND));
 }
 
 fn rewind(app: &mut App, with: &Name) {

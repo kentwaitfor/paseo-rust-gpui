@@ -9,6 +9,7 @@ mod badge;
 mod copy;
 mod details;
 mod edits;
+mod find;
 mod footer;
 mod fork;
 mod known;

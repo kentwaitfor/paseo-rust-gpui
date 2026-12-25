@@ -48,6 +48,8 @@ pub struct OpenChat {
     pub has_newer: bool,
     pub older: Load,
     pub jump: Load,
+    /// How many jumps came to their end, in one way or the other.
+    pub ended_jumps: u64,
     /// The turn that the rows belong to, if they can still miss its end. The agent can be done
     /// already.
     pub unsettled: Option<OpenTurn>,
@@ -560,7 +562,9 @@ impl Chats {
             }
             For::Older if self.open.contains_key(agent) => self.change(agent).older = load(),
             For::Jump(jump) if jump == self.jumps && self.open.contains_key(agent) => {
-                self.change(agent).jump = load();
+                let open = self.change(agent);
+                open.jump = load();
+                open.ended_jumps += 1;
             }
             For::Replacement | For::Older | For::Jump(_) => {}
         }

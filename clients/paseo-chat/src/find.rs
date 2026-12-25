@@ -10,6 +10,10 @@ use std::time::Duration;
 use paseo_client::chat::{Content, Place, Row};
 use paseo_client::chats::OpenChat;
 use paseo_client::time::Moment;
+use paseo_protocol::{
+    AgentTimelineSearchResponseMessagePayload,
+    AgentTimelineSearchResponseMessagePayloadLocationsItemRole as Written,
+};
 
 /// Somebody who writes this fast is not done yet.
 const PAUSE: Duration = Duration::from_millis(120);
@@ -37,6 +41,27 @@ pub struct Page {
     pub hits: Vec<Hit>,
     /// Where the next page starts, if there is one.
     pub next: Option<i64>,
+}
+
+impl From<AgentTimelineSearchResponseMessagePayload> for Page {
+    fn from(found: AgentTimelineSearchResponseMessagePayload) -> Self {
+        let hits = found.locations.into_iter().map(|location| Hit {
+            seq: location.seq,
+            role: match location.role {
+                Written::User => Role::User,
+                Written::Assistant => Role::Assistant,
+            },
+            // Daemons before 0.9.0 do not count.
+            count: location
+                .count
+                .map_or(1, |count| count.try_into().unwrap_or_default()),
+        });
+        Self {
+            epoch: found.epoch.into(),
+            hits: hits.collect(),
+            next: found.next_cursor,
+        }
+    }
 }
 
 /// Which match of a message.
@@ -173,6 +198,10 @@ pub struct Find {
 impl Find {
     pub fn is_open(&self) -> bool {
         self.is_open
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
     }
 
     pub fn phase(&self) -> Phase {

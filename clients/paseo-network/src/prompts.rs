@@ -14,10 +14,11 @@ use paseo_protocol::{
     AgentQueuePromoteRequestMessage, AgentQueuePromoteRequestMessageType,
     AgentQueueWithdrawRequestMessage, AgentQueueWithdrawRequestMessageType, AgentRewindMode,
     AgentRewindRequestMessage, AgentRewindRequestMessageType, AgentSnapshotPayload,
-    CancelAgentRequestMessage, CancelAgentRequestMessageType, QueuedAgentMessagePayload,
-    QueuedAgentMessagePayloadState, SendAgentMessageRequest,
-    SendAgentMessageResponseMessagePayloadDeliveryStatus, UploadedFileAttachment,
-    UploadedFileAttachmentRole,
+    AgentTimelineSearchRequestMessage, AgentTimelineSearchRequestMessageType,
+    AgentTimelineSearchResponseMessagePayload, CancelAgentRequestMessage,
+    CancelAgentRequestMessageType, QueuedAgentMessagePayload, QueuedAgentMessagePayloadState,
+    SendAgentMessageRequest, SendAgentMessageResponseMessagePayloadDeliveryStatus,
+    UploadedFileAttachment, UploadedFileAttachmentRole,
 };
 use tokio::sync::watch;
 
@@ -210,6 +211,28 @@ impl Client {
         let why = answer.payload.error.clone();
         let why = why.unwrap_or_else(|| "Agent rewind failed".into());
         Err(refused::<AgentRewindRequestMessage>(why))
+    }
+
+    /// Looks for a text in all messages of an agent's chat. `cursor` is where the last page ended.
+    pub async fn search_chat(
+        &self,
+        agent: &str,
+        query: &str,
+        cursor: Option<i64>,
+    ) -> Result<AgentTimelineSearchResponseMessagePayload, Failure> {
+        let answer = self
+            .ask(AgentTimelineSearchRequestMessage {
+                r#type: AgentTimelineSearchRequestMessageType::default(),
+                agent_id: agent.into(),
+                request_id: new_id(),
+                query: query.into(),
+                cursor,
+            })
+            .await?;
+        match &answer.payload.error {
+            Some(why) => Err(refused::<AgentTimelineSearchRequestMessage>(why.clone())),
+            None => Ok(answer.payload.clone()),
+        }
     }
 
     /// Answers what an agent asked the user. The agent's next update no longer has the question.

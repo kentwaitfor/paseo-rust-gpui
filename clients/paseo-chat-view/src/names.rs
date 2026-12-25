@@ -184,6 +184,11 @@ pub fn questions_row(request: &str) -> Name {
     of_questions("question-nav", request)
 }
 
+/// Not in Paseo, where the bar has only labels. The same for the next two.
+pub const FIND: Name = Name::new("chat-find");
+pub const FIND_FAILURE: Name = Name::new("chat-find-failure");
+pub const FIND_RETRY: Name = Name::new("chat-find-retry");
+
 /// Of the button that goes to a question.
 pub fn go_to_question(request: &str, question: usize) -> Name {
     of_questions("question-nav", &format!("{request}-{}", question + 1))

@@ -480,10 +480,20 @@ impl Screens {
         }
     }
 
+    /// Looking for a text ends when the chat is not to see any more.
+    fn stop_finding_elsewhere(&self, cx: &mut Context<Self>) {
+        let shown = self.shown_agent();
+        let others = self.chats.iter();
+        for (_, chat) in others.filter(|(agent, _)| Some(*agent) != shown.as_ref()) {
+            chat.update(cx, ChatView::stop_finding);
+        }
+    }
+
     /// The open chat gets what is new, and those without a tab go. The others wait until the user
     /// comes back to them.
     pub(crate) fn show_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_picture_of_others(window, cx);
+        self.stop_finding_elsewhere(cx);
         let open = self.open_agents();
         self.chats.retain(|agent, _| open.contains(agent));
         self.boxes.keep(&open);
@@ -564,6 +574,17 @@ impl Screens {
                 mode,
                 prompt,
             } => self.rewind(agent, message, *mode, prompt, window, cx),
+            ChatEvent::Search { run, query, cursor } => {
+                let answer = self.daemon.search(agent, query, *cursor);
+                let (view, run) = (view.downgrade(), *run);
+                cx.spawn(async move |_, cx| {
+                    let page = answer.await.ok();
+                    // The chat may be closed by then.
+                    let _ = view.update(cx, |view, cx| view.found(run, page, cx));
+                })
+                .detach();
+            }
+            ChatEvent::Jump(place) => self.daemon.jump(agent, place.clone()),
             ChatEvent::Fork { turn, boundary } => {
                 self.fork(agent, view, turn, boundary, window, cx);
             }

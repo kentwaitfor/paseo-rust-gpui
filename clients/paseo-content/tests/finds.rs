@@ -19,9 +19,9 @@ fn found(source: &str, query: &str) -> Vec<String> {
     let query = Query::new(query).expect("something to look for");
     let said = |range: std::ops::Range<Spot>| {
         (range.start.leaf..=range.end.leaf)
-            .filter(|leaf| match &node.leaf(*leaf).unwrap().kind {
-                Kind::InlineMath | Kind::Image(_) | Kind::HardBreak => false,
-                _ => true,
+            .filter(|leaf| {
+                let kind = &node.leaf(*leaf).unwrap().kind;
+                !matches!(kind, Kind::InlineMath | Kind::Image(_) | Kind::HardBreak)
             })
             .map(|leaf| {
                 let text = leaf_text(&node, Spot { leaf, at: 0 });

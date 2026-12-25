@@ -9,6 +9,7 @@ use gpui::{App, AsyncWindowContext, Entity, Task, WeakEntity, Window};
 use jiff::Zoned;
 use paseo_client::Failure;
 use paseo_client::address::Address;
+use paseo_client::chat::Place;
 use paseo_client::connection::State;
 use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{self, ArchiveWish, Choice, Notice, WishNews};
@@ -25,8 +26,8 @@ use paseo_protocol::{
     UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Screens, Setup,
-    Switched, Told, Waited, Web, Withdrawn,
+    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Page, Screens,
+    Setup, Switched, Told, Waited, Web, Withdrawn,
 };
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::Shell;
@@ -282,6 +283,19 @@ impl Daemon for Shared {
         let client = self.client.clone();
         let (agent, message) = (agent.to_owned(), message.to_owned());
         Box::pin(async move { client.rewind(&agent, &message, mode).await })
+    }
+
+    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<Page> {
+        let client = self.client.clone();
+        let (agent, query) = (agent.to_owned(), query.to_owned());
+        Box::pin(async move {
+            let found = client.search_chat(&agent, &query, cursor).await?;
+            Ok(found.into())
+        })
+    }
+
+    fn jump(&self, agent: &str, to: Place) {
+        self.client.jump(agent, to);
     }
 
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {

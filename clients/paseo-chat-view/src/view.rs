@@ -16,6 +16,7 @@ use gpui::{
 use jiff::Zoned;
 use paseo_attachments::Entry;
 use paseo_attachments_view::Album;
+use paseo_chat::find::Run;
 use paseo_chat::{
     Approval, Around, Asks, Display, Footer, Item, LiveTurn, Older, Placed, Reach, Seen, Shown,
     Status, show,
@@ -39,6 +40,7 @@ use paseo_ui::theme::{ActiveTheme, radius};
 use crate::approval::{Card, Move, Progress};
 use crate::attached::{self, Attached};
 use crate::edits::edits;
+use crate::find::Search;
 use crate::footer::{self, Clock};
 use crate::fork::{Fork, TurnEnd};
 use crate::known::Known;
@@ -105,23 +107,33 @@ pub enum ChatEvent {
     },
     /// Another agent goes on from here. Tell that it is over with [`ChatView::forked`].
     Fork { turn: TurnEnd, boundary: Boundary },
+    /// The daemon has to look for a text in all of the chat. Tell the answer with [`ChatView::found`].
+    Search {
+        run: Run,
+        query: String,
+        /// Where the page starts, if it is not the first one.
+        cursor: Option<i64>,
+    },
+    /// The rows around this place are needed.
+    Jump(Place),
 }
 
 pub struct ChatView {
     pub(crate) feed: Feed,
     pub(crate) rewind: Rewind,
     pub(crate) fork: Fork,
+    pub(crate) search: Search,
     display: Display,
-    opened: Opened,
+    pub(crate) opened: Opened,
     /// Long prompts that show all of their text.
     long: HashSet<String>,
     pub(crate) shown: Shown,
     /// The turn that ran at the last look.
     live: Option<LiveTurn>,
-    window: paseo_chat::Window,
+    pub(crate) window: paseo_chat::Window,
     /// The first of the shown items that is in the list.
     first: usize,
-    list: ListState,
+    pub(crate) list: ListState,
     older: Older,
     asked: Asked,
     _patience: Option<Task<()>>,
@@ -136,11 +148,11 @@ pub struct ChatView {
     /// By the approvals.
     progress: HashMap<String, Progress>,
     forms: HashMap<String, (Entity<QuestionForm>, [Subscription; 2])>,
-    texts: Entity<Texts>,
+    pub(crate) texts: Entity<Texts>,
     album: Entity<Album>,
     clock: Clock,
     steady: Box<dyn Fn(&App) -> Duration>,
-    focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
 }
 
 /// Older rows that the client was asked for.
@@ -216,6 +228,7 @@ impl ChatView {
             feed,
             rewind: Rewind::new(cx),
             fork: Fork::new(cx),
+            search: Search::new(),
             display: Display::default(),
             opened: Opened::default(),
             long: HashSet::new(),
@@ -266,6 +279,7 @@ impl ChatView {
             let asks = self.older.loaded(came, self.seen().as_ref(), self.now(cx));
             self.follow_older(asks, cx);
         }
+        self.find_in_new(cx);
         cx.notify();
     }
 
@@ -438,7 +452,7 @@ impl ChatView {
     }
 
     /// Decides anew what there is to see. What stays keeps its place on the screen.
-    fn look_again(&mut self) {
+    pub(crate) fn look_again(&mut self) {
         let activity = &self.feed.activity;
         let turn = activity
             .is_working
@@ -531,7 +545,7 @@ impl ChatView {
         }
     }
 
-    fn now(&self, cx: &App) -> Moment {
+    pub(crate) fn now(&self, cx: &App) -> Moment {
         let steady = (self.steady)(cx);
         Moment {
             steady,
@@ -540,7 +554,7 @@ impl ChatView {
     }
 
     /// How far the list is from its start, and how far it can go.
-    fn offset(&self) -> (Pixels, Pixels) {
+    pub(crate) fn offset(&self) -> (Pixels, Pixels) {
         let most = self.list.max_offset_for_scrollbar().y;
         let offset = -self.list.scroll_px_offset_for_scrollbar().y;
         (offset.clamp(px(0.), most), most)
@@ -584,6 +598,7 @@ impl ChatView {
             cx.notify();
         }
         self.look_for_end(cx);
+        self.follow_reveal(cx);
     }
 
     fn look_for_end(&mut self, cx: &mut Context<Self>) {
@@ -636,6 +651,7 @@ impl ChatView {
     }
 
     fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.stop_settling();
         if event.delta.pixel_delta(px(20.)).y > px(0.) {
             self.scrolled_up = true;
             cx.notify();
@@ -672,6 +688,7 @@ impl ChatView {
             "end" => most - offset,
             _ => return,
         };
+        self.stop_settling();
         self.scrolled_up |= by < px(0.) || &*event.keystroke.key == "up";
         self.list
             .scroll_by(by.clamp(-offset, (most - offset).max(px(0.))));
@@ -681,6 +698,7 @@ impl ChatView {
 
     fn hold(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let (offset, _) = self.offset();
+        self.stop_settling();
         self.held = Some(Held {
             from: event.position.y,
             offset,
@@ -867,7 +885,8 @@ impl ChatView {
         match &row.content {
             Content::Reply(reply) => {
                 let shelf = self.shelf(id);
-                message::reply(id, &reply.text, growth, placed, &shelf, window, cx)
+                let is_whole = self.search.has_selected(id);
+                message::reply(&reply.text, is_whole, growth, placed, &shelf, window, cx)
                     .into_any_element()
             }
             Content::ToolCall(_) | Content::Thought(_) => work
@@ -1249,7 +1268,7 @@ impl Render for ChatView {
             .size_full()
             .when(!is_visible, |list| list.opacity(0.))
             .child(selectable(self.texts.read(cx).selection(), rows, cx));
-        div()
+        let chat = div()
             .relative()
             .size_full()
             .overflow_hidden()
@@ -1261,6 +1280,12 @@ impl Render for ChatView {
             .children(self.draw_empty(cx).filter(|_| is_visible))
             .child(Self::draw_over(cx.entity(), is_compact))
             .children(waiting)
-            .named(names::CHAT)
+            .named(names::CHAT);
+        // The keys for the bar are not for the chat.
+        div()
+            .relative()
+            .size_full()
+            .child(chat)
+            .children(self.draw_find_bar(window, cx))
     }
 }

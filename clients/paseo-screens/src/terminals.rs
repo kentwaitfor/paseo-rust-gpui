@@ -1,9 +1,13 @@
 //! What the user does with the tabs of terminals: opening and naming them.
 
 use gpui::prelude::*;
-use gpui::{App, ClipboardItem, Context, KeyBinding, NoAction, Task, WeakEntity, Window, actions};
+use gpui::{
+    App, ClipboardItem, Context, Entity, KeyBinding, NoAction, Task, WeakEntity, Window, actions,
+};
+use paseo_chat_view::ChatView;
 use paseo_client::directory::Progress;
 use paseo_client::terminals::{Place, Terminal};
+use paseo_ui::overlay;
 use paseo_ui::rename::Rename;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::theme::ActiveTheme;
@@ -14,7 +18,10 @@ use crate::names;
 use crate::screens::Screens;
 use crate::terminal::default_colors;
 
-actions!(workspace, [NewAgent, NewTerminal, CloseTab, ReopenTab]);
+actions!(
+    workspace,
+    [NewAgent, NewTerminal, CloseTab, ReopenTab, Find]
+);
 
 /// Of the title of a terminal.
 const MOST_LETTERS: usize = 200;
@@ -36,7 +43,9 @@ pub fn init(cx: &mut App) {
         (false, true) => ("cmd-w", "cmd-shift-t"),
         (false, false) => ("ctrl-w", "ctrl-shift-t"),
     };
+    let find = if is_mac { "cmd-f" } else { "ctrl-f" };
     cx.bind_keys([
+        KeyBinding::new(find, Find, None),
         KeyBinding::new(close, CloseTab, None),
         KeyBinding::new(reopen, ReopenTab, None),
         KeyBinding::new(agent, NewAgent, None),
@@ -77,6 +86,25 @@ impl Screens {
         hear::<NewTerminal>(Self::new_terminal, window, cx);
         hear::<CloseTab>(Self::close_shown, window, cx);
         hear::<ReopenTab>(Self::reopen_last, window, cx);
+        let (window, screens) = (window.window_handle(), cx.weak_entity());
+        App::on_action(cx, move |_: &Find, cx| {
+            let chat = screens.read_with(cx, |screens, _| screens.shown_chat());
+            let Some(chat) = chat.ok().flatten().filter(|_| !overlay::is_open(cx)) else {
+                // Something else may have a use for the key.
+                cx.propagate();
+                return;
+            };
+            // The window is busy with the key.
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    chat.update(cx, |chat, cx| chat.find(window, cx));
+                });
+            });
+        });
+    }
+
+    fn shown_chat(&self) -> Option<Entity<ChatView>> {
+        self.chats.get(&self.shown_agent()?).cloned()
     }
 
     /// Where terminals of the open workspace start, if the daemon said so.

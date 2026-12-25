@@ -4,6 +4,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use gpui::{App, Task};
+use paseo_chat::find::Page;
+use paseo_client::chat::Place;
 use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{ArchiveWish, Choice, Notice};
 use paseo_client::files::{Read, ReadFile};
@@ -92,6 +94,10 @@ pub trait Daemon {
     fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()>;
     /// Lets the agent go back to before a message. The chat follows when the daemon tells it.
     fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()>;
+    /// Looks for a text in all of an agent's chat. The next page starts at the cursor.
+    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<Page>;
+    /// Gets the part of a chat around this place. The chat itself tells when that is over.
+    fn jump(&self, agent: &str, to: Place);
     /// Archives an agent, or makes it active again. It shows in the directory at once, and is as
     /// before if the daemon says no. It goes on if the answer is dropped.
     fn archive(&self, wish: ArchiveWish) -> Answer<History>;
