@@ -11,6 +11,7 @@ mod header;
 mod mark;
 mod meta;
 pub mod names;
+mod picture;
 mod row;
 mod section;
 mod sizes;
@@ -19,7 +20,9 @@ mod tabs;
 mod view;
 
 pub use adding::{AddProject, AddProjectEvent, Asks};
+pub use ago::{ago, until};
 pub use header::HeaderView;
+pub use picture::Picture;
 pub use switcher::SwitcherView;
 pub use tabs::{NewTab, TabsEvent, TabsView};
 pub use view::{ListEvent, ListView};

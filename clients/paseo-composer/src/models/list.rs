@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use paseo_search::score;
+use paseo_text_match::{Leniency, Search, Text};
 
 use super::provider::{Fold, Models, Offer, Parts, Provider, Row};
 
@@ -372,6 +372,7 @@ fn by_name(one: &str, other: &str) -> Ordering {
 
 /// What fits best comes first, wherever it is. Of those that fit alike, the folded ones are last.
 fn find(offer: &Offer, search: &str) -> Pane {
+    let wanted = Search::new(search);
     let mut found = Vec::new();
     for provider in &offer.providers {
         let Parts { first, folded } = provider.parts();
@@ -381,7 +382,8 @@ fn find(offer: &Offer, search: &str) -> Pane {
         found.extend(first.chain(folded).filter_map(|(row, fold)| {
             let texts = [&*row.label, &*row.model, &*row.provider_label];
             let texts = texts.into_iter().chain(row.description.as_deref());
-            Some((score(search, texts)?, row, fold))
+            let texts: Vec<_> = texts.map(Text::new).collect();
+            Some((wanted.score(&texts, Leniency::SCATTERED)?, row, fold))
         }));
     }
     if found.is_empty() {

@@ -12,4 +12,5 @@ mod quiet;
 mod sizes;
 mod waiting;
 
+pub use controls::{mode_icon, option_icon};
 pub use message_box::{BoxEvent, FOCUS_KEY, Feed, MessageBox};

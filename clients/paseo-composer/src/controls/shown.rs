@@ -1,7 +1,9 @@
 //! All that there is to choose for one agent.
 
 use paseo_client::directory::Choice;
-use paseo_protocol::{AgentSnapshotPayload, ProviderSnapshotEntry, ProviderSnapshotEntryStatus};
+use paseo_protocol::{
+    AgentMode, AgentSnapshotPayload, ProviderSnapshotEntry, ProviderSnapshotEntryStatus,
+};
 
 use crate::models::Offer;
 use crate::switching::{Staged, find, usual_mode};
@@ -16,6 +18,22 @@ pub struct Mode {
     pub label: String,
     pub description: Option<String>,
     pub sign: ModeSign,
+    /// The agent changes nothing in it.
+    pub only_plans: bool,
+}
+
+impl Mode {
+    /// `sign` is of the mode as the provider lists it.
+    fn new(mode: &AgentMode, sign: ModeSign) -> Self {
+        let is_plan = mode.id == "plan" || mode.id.ends_with("#plan");
+        Self {
+            id: mode.id.clone(),
+            label: mode_label(&mode.id, Some(&mode.label)),
+            description: mode.description.clone(),
+            sign,
+            only_plans: is_plan || mode.color_tier.as_deref() == Some("planning"),
+        }
+    }
 }
 
 /// The icon of a mode.
@@ -33,7 +51,7 @@ pub enum ModeSign {
 
 impl ModeSign {
     /// `mode` is what the provider says of it, if it lists it.
-    fn of(mode: Option<&paseo_protocol::AgentMode>) -> Self {
+    fn of(mode: Option<&AgentMode>) -> Self {
         let Some(mode) = mode else { return Self::Robot };
         match mode.icon.as_deref() {
             Some("Shield") => Self::Shield,
@@ -59,6 +77,10 @@ fn name(
     model_name(provider, chosen.model.as_deref(), is_loading)
 }
 
+fn usual_mode_of(provider: Option<&ProviderSnapshotEntry>) -> Option<String> {
+    provider?.default_mode_id.clone()?
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Controls {
     /// The name of the model.
@@ -70,6 +92,8 @@ pub struct Controls {
     pub modes: Vec<Mode>,
     /// The mode that the agent says it is in.
     pub mode: Option<String>,
+    /// The mode that the provider starts agents in.
+    pub usual_mode: Option<String>,
     pub options: Vec<Shape>,
 }
 
@@ -85,11 +109,9 @@ impl Controls {
         let chosen = Chosen::of(provider, Runs::of(agent));
         let offer = if can_switch { Offer::all } else { Offer::own };
         let listed = provider.and_then(|provider| provider.modes.as_ref());
-        let modes = agent.available_modes.iter().map(|mode| Mode {
-            id: mode.id.clone(),
-            label: mode_label(&mode.id, Some(&mode.label)),
-            description: mode.description.clone(),
-            sign: ModeSign::of(listed.into_iter().flatten().find(|one| one.id == mode.id)),
+        let modes = agent.available_modes.iter().map(|mode| {
+            let mut listed = listed.into_iter().flatten();
+            Mode::new(mode, ModeSign::of(listed.find(|one| one.id == mode.id)))
         });
         Self {
             models: offer(providers, &agent.provider, chosen.model.as_deref()),
@@ -97,6 +119,7 @@ impl Controls {
             chosen,
             modes: modes.collect(),
             mode: agent.current_mode_id.clone(),
+            usual_mode: usual_mode_of(provider),
             options: options(agent),
         }
     }
@@ -106,12 +129,8 @@ impl Controls {
         let provider = find(providers, &staged.provider);
         let chosen = Chosen::of(provider, staged.runs());
         let modes = provider.and_then(|provider| provider.modes.as_ref());
-        let modes = modes.into_iter().flatten().map(|mode| Mode {
-            id: mode.id.clone(),
-            label: mode_label(&mode.id, Some(&mode.label)),
-            description: mode.description.clone(),
-            sign: ModeSign::of(Some(mode)),
-        });
+        let modes = modes.into_iter().flatten();
+        let modes = modes.map(|mode| Mode::new(mode, ModeSign::of(Some(mode))));
         let mode = staged.mode.as_deref();
         let options = staged.options();
         Self {
@@ -120,6 +139,7 @@ impl Controls {
             chosen,
             modes: modes.collect(),
             mode: mode.or(provider.and_then(usual_mode)).map(Into::into),
+            usual_mode: usual_mode_of(provider),
             options: shapes(&options.controls, |key| options.options.get(key)),
         }
     }
@@ -129,6 +149,15 @@ impl Controls {
         let chosen = self.mode.as_ref();
         let chosen = self.modes.iter().find(|mode| Some(&mode.id) == chosen);
         chosen.or_else(|| self.modes.first())
+    }
+
+    /// The mode that only plans, and the one to go on with after it. `None` without one of them.
+    pub fn plan_mode(&self) -> Option<(&Mode, &Mode)> {
+        let plan = self.modes.iter().find(|mode| mode.only_plans)?;
+        let mut others = self.modes.iter().filter(|mode| !mode.only_plans);
+        let first = others.clone().next();
+        let usual = others.find(|mode| self.usual_mode.as_ref() == Some(&mode.id));
+        Some((plan, usual.or(first)?))
     }
 
     pub fn parts(&self) -> Parts {

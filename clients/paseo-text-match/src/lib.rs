@@ -35,6 +35,12 @@ impl Leniency {
         scattered: true,
         mistakes: false,
     };
+
+    /// As the original searches in the archive.
+    pub const ALL: Self = Self {
+        scattered: true,
+        mistakes: true,
+    };
 }
 
 /// How a word is in a text, with the best first.
@@ -57,6 +63,28 @@ pub struct Found {
     pub at: usize,
     /// How far apart its letters are, or how many mistakes there are.
     pub spread: usize,
+}
+
+/// How well a whole search fits, with its words added up. A smaller one is better.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Score {
+    /// The number of each [`Fit`].
+    pub tier: usize,
+    pub at: usize,
+    /// How far the words go. One that is there as it was typed counts with its own length.
+    pub spread: usize,
+}
+
+impl Score {
+    /// Behind everything that was found in a better place.
+    #[must_use]
+    pub const fn behind(self) -> Self {
+        const BEHIND: usize = 99;
+        Self {
+            tier: self.tier + BEHIND,
+            ..self
+        }
+    }
 }
 
 /// How a whole search was found, by its worst word, with the best first. Unlike a [`Fit`], it stays
@@ -84,6 +112,11 @@ const fn is_space(letter: char) -> bool {
     letter == '\u{feff}' || letter.is_whitespace() && letter != '\u{85}'
 }
 
+/// Without the spaces around it, as JavaScript does it.
+pub fn trim(typed: &str) -> &str {
+    typed.trim_matches(is_space)
+}
+
 fn is_space_unit(unit: u16) -> bool {
     char::from_u32(unit.into()).is_some_and(is_space)
 }
@@ -100,7 +133,7 @@ fn lower(text: &str) -> Vec<u16> {
 impl Search {
     pub fn new(typed: &str) -> Self {
         // As a whole, because the letter Σ is another one at the end.
-        let typed = typed.trim_matches(is_space).to_lowercase();
+        let typed = trim(typed).to_lowercase();
         let words = typed.split(is_space).filter(|word| !word.is_empty());
         Self(
             words
@@ -118,12 +151,32 @@ impl Search {
         &self.0
     }
 
+    /// The best place of each word. `None` stands for a word that is in none of these texts.
+    fn places(&self, texts: &[Text], leniency: Leniency) -> impl Iterator<Item = Option<Found>> {
+        let place = move |word: &Word| {
+            let found = texts.iter().filter_map(|text| word.find(text, leniency));
+            found.min()
+        };
+        self.0.iter().map(place)
+    }
+
+    /// `None` if one of the words is in none of these texts.
+    pub fn score(&self, texts: &[Text], leniency: Leniency) -> Option<Score> {
+        let mut sum = Score::default();
+        for (word, found) in self.0.iter().zip(self.places(texts, leniency)) {
+            let Found { fit, at, spread } = found?;
+            sum.tier += fit as usize;
+            sum.at += at;
+            sum.spread += if spread == 0 { word.0.len() } else { spread };
+        }
+        Some(sum)
+    }
+
     /// `None` if one of the words is in none of these texts.
     pub fn closeness(&self, texts: &[Text], leniency: Leniency) -> Option<Closeness> {
         let mut worst = Closeness::Word;
-        for word in &self.0 {
-            let found = texts.iter().filter_map(|text| word.find(text, leniency));
-            worst = worst.max(found.min()?.fit.into());
+        for found in self.places(texts, leniency) {
+            worst = worst.max(found?.fit.into());
         }
         Some(worst)
     }
