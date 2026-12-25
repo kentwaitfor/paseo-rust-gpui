@@ -2,7 +2,7 @@
 
 use paseo_ui::names::Name;
 use paseo_workspaces::importing::SessionKey;
-use paseo_workspaces::{GroupKey, ProjectKey, State, Subject, WorkspaceKey};
+use paseo_workspaces::{GroupKey, LabelColor, LabelName, ProjectKey, State, Subject, WorkspaceKey};
 
 /// Not Paseo's. There, the grouping decides what it is called.
 pub const LIST: Name = Name::new("sidebar-workspace-list-scroll");
@@ -87,6 +87,27 @@ pub fn archive_button(key: &WorkspaceKey) -> Name {
 /// `what` is one of the things to do, as Paseo calls it.
 pub fn menu_item(what: &str, key: &WorkspaceKey) -> Name {
     Name::of("sidebar-workspace-menu", format_args!("{what}-{key}"))
+}
+
+pub fn label_chip(name: &LabelName) -> Name {
+    Name::of("workspace-label-chip", name.as_str())
+}
+
+/// In the menu that chooses the labels of a workspace.
+pub fn label_choice(name: &LabelName) -> Name {
+    Name::of("workspace-label-picker-row", name.as_str())
+}
+
+/// Opens the menu that makes a label.
+pub const CREATE_LABEL: Name = Name::new("workspace-label-picker-create");
+/// Why the last change to the labels did not work.
+pub const LABEL_PROBLEM: Name = Name::new("workspace-label-picker-error");
+pub const NEW_LABEL: Name = Name::new("workspace-label-picker-create-name");
+pub const NEW_LABEL_COLORS: Name = Name::new("workspace-label-picker-create-colors");
+pub const SUBMIT_LABEL: Name = Name::new("workspace-label-picker-create-submit");
+
+pub fn label_swatch(color: LabelColor) -> Name {
+    Name::of("workspace-label-swatch", color.label().to_lowercase())
 }
 
 /// Not in Paseo, where the menu behind the three dots has no name.

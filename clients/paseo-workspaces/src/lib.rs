@@ -13,6 +13,7 @@ mod change;
 mod collation;
 pub mod importing;
 mod key;
+mod labels;
 mod list;
 mod project;
 mod removing;
@@ -27,6 +28,10 @@ pub use archiving::{describe_loss, question_before_archiving};
 pub use arrangement::{Arrangement, Fold, Grouping, Order, Sort};
 pub use change::{ChangeRequest, ChangeState, CheckKind, Checks};
 pub use key::{HostId, ProjectHome, ProjectKey, WorkspaceKey};
+pub use labels::{
+    Access, Assignment, Catalog, Choice, Choosing, Label, LabelColor, LabelKey, LabelName,
+    NewLabel, Outcome,
+};
 pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
 pub use project::{Host, Told};
 pub use removing::{Impact, Loss, REMOVE_TITLE, active_workspaces, question_before_removing};

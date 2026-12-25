@@ -15,7 +15,8 @@ use paseo_ui::shell::Shell;
 use paseo_ui::theme::Preference;
 use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::{
-    Abilities, Activities, Arrangement, Grouping, Host, HostId, List, Told, WorkspaceKey, list,
+    Abilities, Activities, Arrangement, Catalog, Grouping, Host, HostId, List, Told, WorkspaceKey,
+    list,
 };
 use paseo_workspaces_view::{ListEvent, ListView};
 use serde::Deserialize;
@@ -78,9 +79,10 @@ pub struct App {
     arrangement: Arrangement,
     selected: Option<WorkspaceKey>,
     is_empty: bool,
-    view: Entity<ListView>,
+    pub view: Entity<ListView>,
     /// What the user wanted.
     pub events: Vec<ListEvent>,
+    pub labels: Catalog,
     pub archiving: BTreeSet<String>,
     pub removing: BTreeSet<String>,
 }
@@ -114,6 +116,7 @@ impl App {
                 tells_losses: true,
                 removes_projects: true,
             },
+            labels: &self.labels,
             archiving: &self.archiving,
             removing: &self.removing,
         };
@@ -137,10 +140,20 @@ impl App {
         self.show(cx);
     }
 
+    /// The daemon tells that a workspace has these labels.
+    pub fn label(&mut self, id: &str, names: &[&str], cx: &mut Context<Self>) {
+        let mut all = self.measured.workspaces.iter_mut();
+        let own = all.find(|own| own.id == id).expect(id);
+        own.labels = Some(names.iter().map(|name| (*name).to_owned()).collect());
+        self.show(cx);
+    }
+
     pub fn show(&mut self, cx: &mut Context<Self>) {
         let (list, selected) = (self.list(), self.selected.clone());
-        self.view
-            .update(cx, |view, cx| view.show(list, selected, cx));
+        self.view.update(cx, |view, cx| {
+            view.show_labels(&self.labels, cx);
+            view.show(list, selected, cx);
+        });
     }
 }
 
@@ -197,6 +210,7 @@ pub fn shell(
                 measured,
                 arrangement,
                 selected: None,
+                labels: Catalog::default(),
                 archiving: BTreeSet::new(),
                 removing: BTreeSet::new(),
                 is_empty: look.is_empty,

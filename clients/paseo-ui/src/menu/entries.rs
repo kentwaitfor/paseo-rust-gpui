@@ -1,6 +1,6 @@
 //! What a menu holds.
 
-use gpui::{Pixels, SharedString};
+use gpui::{AnyView, Pixels, SharedString};
 
 use crate::color::Color;
 use crate::icon::Icon;
@@ -17,6 +17,11 @@ pub enum Entry<A> {
     Separator,
     /// Something to read, with a value at the end of its line if there is one.
     Hint(SharedString, Option<SharedString>),
+    /// Why something did not work.
+    Problem(Name, SharedString),
+    /// Something of its own, such as a field to write in. It has the keyboard first, so tell the
+    /// menu what it does not need: see [`Menu::hear_from_content`](super::Menu::hear_from_content).
+    Content(AnyView),
 }
 
 impl<A> From<Item<A>> for Entry<A> {
@@ -32,6 +37,8 @@ pub struct Item<A> {
     pub(super) does: Does<A>,
     pub(super) description: Option<SharedString>,
     pub(super) icon: Option<(Icon, Pixels)>,
+    /// In place of an icon.
+    pub(super) dot: Option<Color>,
     /// Muted if there is none.
     pub(super) icon_color: Option<Color>,
     pub(super) mark: Mark,
@@ -108,6 +115,7 @@ impl<A> Item<A> {
             does,
             description: None,
             icon: None,
+            dot: None,
             icon_color: None,
             mark: Mark::None,
             shortcut: None,
@@ -132,6 +140,13 @@ impl<A> Item<A> {
     #[must_use]
     pub const fn icon_color(mut self, color: Color) -> Self {
         self.icon_color = Some(color);
+        self
+    }
+
+    /// A dot of this color in place of an icon, for what is known by its color.
+    #[must_use]
+    pub const fn colored(mut self, color: Color) -> Self {
+        self.dot = Some(color);
         self
     }
 

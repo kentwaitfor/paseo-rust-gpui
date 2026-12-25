@@ -60,15 +60,18 @@ pub(crate) fn by_name(left: &str, right: &str) -> Ordering {
     weights(left, true).cmp(weights(right, true))
 }
 
+/// The order of any text, where capitals count as small letters.
+pub(crate) fn by_letters(left: &str, right: &str) -> Ordering {
+    weights(left, false).cmp(weights(right, false))
+}
+
 /// The order of any text. Small letters come first where nothing else differs.
 pub(crate) fn by_text(left: &str, right: &str) -> Ordering {
     let capitals = |text: &str| {
         let seen = text.chars().filter(|own| !is_passed_over(*own));
         seen.map(|own| own.is_ascii_uppercase()).collect::<Vec<_>>()
     };
-    weights(left, false)
-        .cmp(weights(right, false))
-        .then_with(|| capitals(left).cmp(&capitals(right)))
+    by_letters(left, right).then_with(|| capitals(left).cmp(&capitals(right)))
 }
 
 fn is_passed_over(own: char) -> bool {

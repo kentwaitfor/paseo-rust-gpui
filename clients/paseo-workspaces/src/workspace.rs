@@ -10,6 +10,7 @@ use crate::actions::Abilities;
 use crate::activity::Activity;
 use crate::change::ChangeRequest;
 use crate::key::{ProjectKey, WorkspaceKey};
+use crate::labels::Label;
 use crate::project::Host;
 use crate::state::State;
 
@@ -39,6 +40,8 @@ pub struct Workspace {
     pub heartbeats: i64,
     pub change: Option<ChangeRequest>,
     pub service: Option<Service>,
+    /// In the order in which it got them.
+    pub labels: Vec<Label>,
     pub is_archiving: bool,
     pub(crate) can: Abilities,
     pub(crate) is_background: bool,
@@ -166,6 +169,9 @@ impl Workspace {
             heartbeats: said.heartbeat_count.unwrap_or_default(),
             change: request.and_then(|own| ChangeRequest::read(own, said.forge.as_deref())),
             service: Service::of(said.scripts.as_deref().unwrap_or_default()),
+            labels: host
+                .labels
+                .named(said.labels.as_deref().unwrap_or_default()),
             is_archiving: flat(&said.archiving_at).is_some() || host.archiving.contains(&said.id),
             can: host.can,
             is_background: said.background == Some(true),

@@ -9,8 +9,9 @@ use paseo_ui::menu::{Entry, Item, Menu};
 use paseo_ui::names::Named;
 use paseo_ui::shortcut::Shortcut;
 use paseo_ui::theme::{Theme, icon, radius};
-use paseo_workspaces::{Action, Group, ProjectKey, Workspace, WorkspaceKey};
+use paseo_workspaces::{Action, Catalog, Choice, Group, ProjectKey, Workspace, WorkspaceKey};
 
+use crate::labels::{self, Labelling};
 use crate::mark::Backdrop;
 use crate::names;
 use crate::sizes::{Sizes, TITLE_LINE};
@@ -28,8 +29,24 @@ const ARCHIVE_GAP: Pixels = px(8.);
 /// The time ends this far beyond its place.
 pub(crate) const TIME_BEYOND: Pixels = px(2.);
 
+/// What the user can choose in the menu of a workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MenuAction {
+    Act(Action),
+    /// Gives the workspace this label, or takes it away.
+    Label(Choice),
+    /// Makes the label that is written there.
+    CreateLabel,
+}
+
 /// The keys work for the open workspace only, so no other shows them.
-pub(crate) fn entries(own: &Workspace, is_open: bool) -> Vec<Entry<Action>> {
+pub(crate) fn entries(
+    own: &Workspace,
+    is_open: bool,
+    labelling: Option<&Labelling>,
+    catalog: &Catalog,
+    cx: &App,
+) -> Vec<Entry<MenuAction>> {
     let entry = |action| {
         let (name, label, drawing) = match action {
             Action::CopyPath => ("copy-path", "Copy path", Icon::Copy),
@@ -41,14 +58,21 @@ pub(crate) fn entries(own: &Workspace, is_open: bool) -> Vec<Entry<Action>> {
             Action::Unpin => ("pin", "Unpin", Icon::PinOff),
             Action::Archive => ("archive", "Archive", Icon::Archive),
         };
-        let item = Item::new(names::menu_item(name, &own.key), label, action);
+        let item = Item::new(
+            names::menu_item(name, &own.key),
+            label,
+            MenuAction::Act(action),
+        );
         let item = item.icon_of(drawing, icon::SM);
         match action == Action::Archive && is_open {
             true => item.shortcut(ARCHIVE_KEYS).into(),
             false => item.into(),
         }
     };
-    own.actions().into_iter().map(entry).collect()
+    let mut entries: Vec<_> = own.actions().into_iter().map(entry).collect();
+    let after_pin = entries.len() - usize::from(own.can_archive());
+    entries.insert(after_pin, labels::entry(own, labelling, catalog, cx));
+    entries
 }
 
 /// The three dots.
@@ -57,7 +81,7 @@ pub(crate) struct Kebab {
     pub(crate) archive: Option<Press>,
     pub(crate) press: Press,
     /// The menu, if it belongs to this row now.
-    pub(crate) menu: Option<Entity<Menu<Action>>>,
+    pub(crate) menu: Option<Entity<Menu<MenuAction>>>,
 }
 
 impl Kebab {
@@ -174,7 +198,7 @@ pub(crate) fn scrim(backdrop: &Backdrop, has_button: bool, theme: &Theme) -> imp
         })
 }
 
-pub(crate) fn new(cx: &mut App) -> Entity<Menu<Action>> {
+pub(crate) fn new(cx: &mut App) -> Entity<Menu<MenuAction>> {
     cx.new(|cx| {
         Menu::new(names::ACTIONS, paseo_ui::menu::Opens::BelowAtEnd, cx)
             .width(WIDTH)

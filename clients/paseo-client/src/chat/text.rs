@@ -1,7 +1,7 @@
 //! Texts as JavaScript sees them. The IDs of rows depend on it.
 
 /// Whether `\s` matches it.
-pub(super) fn is_space(char: char) -> bool {
+pub(crate) fn is_space(char: char) -> bool {
     char == '\u{feff}' || (char.is_whitespace() && char != '\u{85}')
 }
 

@@ -13,7 +13,7 @@ mod reduce;
 mod replace;
 mod row;
 mod tasks;
-mod text;
+pub(crate) mod text;
 mod tool_call;
 
 pub use kept::{KeptChat, KeptStretch};

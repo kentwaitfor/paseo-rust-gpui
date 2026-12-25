@@ -218,6 +218,7 @@ impl Driver {
             role: text("role")?,
             label: text("label"),
             value: text("value"),
+            toggled: text("toggled"),
         })
     }
 
@@ -246,6 +247,8 @@ pub struct Heard {
     pub role: String,
     pub label: Option<String>,
     pub value: Option<String>,
+    /// "True" or "False" for something that can be on or off.
+    pub toggled: Option<String>,
 }
 
 /// Something done with the mouse before a picture is taken.
