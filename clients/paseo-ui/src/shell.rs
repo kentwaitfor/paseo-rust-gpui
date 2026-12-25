@@ -29,8 +29,8 @@ use crate::scroller;
 use crate::sheet::{self, Filling, Form, Gone};
 use crate::shortcut::Keyboard;
 use crate::shortcuts;
-use crate::sidebar;
 pub use crate::sidebar::Menus;
+use crate::sidebar::{self, Presses};
 use crate::slide::Slide;
 use crate::startup::splash;
 use crate::storage::{Kept, Panels};
@@ -172,6 +172,8 @@ pub enum Asked {
     /// To type where a daemon is.
     DirectConnection,
     AddProject,
+    /// Not in a certain project.
+    NewWorkspace,
     OpenSettings,
     /// By the key, which also leaves them.
     ToggleSettings,
@@ -434,6 +436,13 @@ impl Shell {
             self.intent.sidebar_open = open;
             self.keep_panels(cx);
             cx.notify();
+        }
+    }
+
+    /// On a phone, goes from the list of workspaces to what lies below it.
+    pub fn uncover(&mut self, cx: &mut Context<Self>) {
+        if self.intent.overlay == Overlay::Sidebar {
+            self.cover(Overlay::None, cx);
         }
     }
 
@@ -749,10 +758,11 @@ impl Shell {
         Box::new(cx.listener(|shell, _, window, cx| shell.toggle_sidebar(window, cx)))
     }
 
-    fn press_settings(shell: WeakEntity<Self>) -> Press {
+    fn press(asked: Asked, cx: &Context<Self>) -> Press {
+        let shell = cx.weak_entity();
         Box::new(move |_, _, cx| {
-            // Without the shell nobody can open them.
-            let _ = shell.update(cx, |_, cx| cx.emit(Asked::OpenSettings));
+            // Without the shell nobody can do it.
+            let _ = shell.update(cx, |_, cx| cx.emit(asked));
         })
     }
 
@@ -763,6 +773,13 @@ impl Shell {
         })
     }
 
+    fn sidebar_presses(cx: &Context<Self>) -> Presses {
+        Presses {
+            new_workspace: Self::press(Asked::NewWorkspace, cx),
+            settings: Self::press(Asked::OpenSettings, cx),
+        }
+    }
+
     fn docked_sidebar(&self, layout: &Layout, cx: &Context<Self>) -> impl IntoElement {
         let content = sidebar::wide(
             layout,
@@ -770,7 +787,7 @@ impl Shell {
             &self.menus,
             self.has_usage,
             Self::press_toggle(cx),
-            Self::press_settings(cx.weak_entity()),
+            Self::sidebar_presses(cx),
             cx.theme(),
         );
         div()
@@ -922,7 +939,7 @@ impl Shell {
                     let close = Self::press_close(cx.weak_entity());
                     sidebar::top_of_list(layout, self.has_usage, !self.intent.touch, close, theme)
                 },
-                Self::press_settings(cx.weak_entity()),
+                Self::sidebar_presses(cx),
                 theme,
             )
         } else {
@@ -932,7 +949,7 @@ impl Shell {
                 &self.menus,
                 self.has_usage,
                 Self::press_toggle(cx),
-                Self::press_settings(cx.weak_entity()),
+                Self::sidebar_presses(cx),
                 theme,
             )
         };

@@ -12,6 +12,7 @@ mod project_config;
 mod settings;
 mod setup;
 mod storage;
+mod workspaces;
 
 use gpui::prelude::*;
 use gpui::{
