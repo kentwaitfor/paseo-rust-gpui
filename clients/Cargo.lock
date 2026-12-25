@@ -4182,6 +4182,7 @@ dependencies = [
  "image",
  "paseo-content",
  "paseo-highlight",
+ "paseo-shortcuts",
  "paseo-ui",
  "serde",
  "serde_json",
