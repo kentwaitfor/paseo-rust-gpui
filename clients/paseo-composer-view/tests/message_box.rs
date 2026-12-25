@@ -133,6 +133,7 @@ fn feed() -> Feed {
             ..Situation::default()
         },
         sent: Rc::from(["second".to_owned(), "first".to_owned()]),
+        context: Some(Held::default()),
         ..Feed::default()
     }
 }
@@ -402,6 +403,7 @@ fn controls() -> Controls {
         is_unattended: false,
     };
     Controls {
+        has_provider: true,
         model: "somebody/Fast".into(),
         models: offer(Models::Ready(vec![
             model("fast", false),
@@ -798,7 +800,7 @@ fn used() -> Held {
 #[test]
 fn the_meter_tells_more_if_the_provider_does() {
     let feed = Feed {
-        context: used(),
+        context: Some(used()),
         ..feed()
     };
     let mut writer = Writer::at_desk(feed.clone());

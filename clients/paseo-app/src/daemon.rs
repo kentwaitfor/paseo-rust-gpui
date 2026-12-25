@@ -19,6 +19,7 @@ use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::chat::Place;
 use paseo_client::connection::State;
+use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{self, ArchiveWish, Choice, Notice, WishNews};
 use paseo_client::files::folders::Found;
 use paseo_client::files::{Read, ReadFile};
@@ -36,8 +37,8 @@ use paseo_network::{
     Archiving, Client, Delivered, Event, NewTerminal, News, Queue, Shows, Status, Viewer,
 };
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentPermissionResponse, AgentProfile, AgentRewindMode,
-    ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId,
+    ActiveTurnBehavior, AgentAttachmentText, AgentPermissionResponse, AgentProfile,
+    AgentRewindMode, ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId,
     ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SessionOutboundMessage,
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
@@ -311,6 +312,11 @@ impl Daemon for Shared {
         self.client.tell_now(message);
     }
 
+    fn start_agent(&self, new: NewAgent) -> Answer<String> {
+        let client = self.client.clone();
+        Box::pin(async move { client.start_agent(new).await.map(|agent| agent.id) })
+    }
+
     fn send(
         &self,
         agent: &str,
@@ -360,6 +366,14 @@ impl Daemon for Shared {
         let client = self.client.clone();
         let (agent, request) = (agent.to_owned(), request.to_owned());
         Box::pin(async move { client.answer_request(&agent, &request, response).await })
+    }
+
+    fn fork_context(&self, agent: &str, boundary: Boundary) -> Answer<AgentAttachmentText> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move {
+            let fork = client.fork_context(&agent, boundary).await?;
+            Ok(fork.attachment)
+        })
     }
 
     fn archive(&self, wish: ArchiveWish) -> Answer<History> {
@@ -675,6 +689,7 @@ fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
         switches_providers: can("providerSwitching"),
         lists_prompts: can("agentTimelinePromptIndex"),
         keeps_profiles: can("agentProfiles") && can("agentConfigApply"),
+        forks_by_row: can("agentForkContextCursor"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
         detaches: can("agentDetach"),
@@ -865,6 +880,14 @@ impl Daemons {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.on_app_quit(|daemons, cx| {
+            for link in daemons.links.values() {
+                link.client.hurry_archiving();
+            }
+            // The connections need a moment to send it. GPUI waits no longer than a little more.
+            cx.background_executor().timer(Duration::from_millis(50))
+        })
+        .detach();
         // This window or another one changed them.
         cx.observe_in(&kept.hosts, window, |daemons, _, window, cx| {
             daemons.follow_hosts(window, cx);

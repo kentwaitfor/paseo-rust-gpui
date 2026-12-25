@@ -22,7 +22,7 @@ mod sending;
 mod switching;
 
 pub use context::Context;
-pub use drafts::{Drafts, For};
+pub use drafts::{Drafts, For, new_draft};
 pub use failure::describe;
 pub use form::{Form, Known, Start};
 pub use last_used::LastUsed;
