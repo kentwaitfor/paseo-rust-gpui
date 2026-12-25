@@ -71,6 +71,11 @@ impl Color {
         self.alpha(((high * 1000.).round() / 1000.) as f32)
     }
 
+    /// How it looks on `surface` when only this much of it is there.
+    pub(crate) fn over(self, surface: Self, part: f32) -> Self {
+        surface.blend(self, |from, to| from + (to - from) * f64::from(part))
+    }
+
     /// The contrast of the WCAG, from 1 to 21. It takes both as opaque.
     pub fn contrast(self, other: Self) -> f64 {
         let (one, two) = (self.luminance(), other.luminance());
