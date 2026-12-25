@@ -7,7 +7,7 @@ mod paint;
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
@@ -52,7 +52,7 @@ pub enum DiffsEvent {
 
 /// Shows changed files below each other. It fills its parent, and scrolls on its own.
 pub struct Diffs {
-    files: Vec<Rc<File>>,
+    files: Vec<Arc<File>>,
     collapsed: HashSet<String>,
     arrangement: Arrangement,
     wraps: bool,
@@ -115,7 +115,7 @@ enum Unit {
 impl EventEmitter<DiffsEvent> for Diffs {}
 
 impl Diffs {
-    pub fn new(files: Vec<Rc<File>>, choices: Choices, cx: &mut Context<Self>) -> Self {
+    pub fn new(files: Vec<Arc<File>>, choices: Choices, cx: &mut Context<Self>) -> Self {
         Self {
             files,
             collapsed: HashSet::new(),
@@ -146,7 +146,7 @@ impl Diffs {
         self
     }
 
-    pub fn set_files(&mut self, files: Vec<Rc<File>>, cx: &mut Context<Self>) {
+    pub fn set_files(&mut self, files: Vec<Arc<File>>, cx: &mut Context<Self>) {
         if self.files == files {
             return;
         }

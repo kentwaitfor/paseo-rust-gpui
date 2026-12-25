@@ -47,6 +47,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-chat/tests/original-calls.jsonl` | What Paseo's app told of 200 random tool calls, recorded from its source |
 | `clients/paseo-chat/tests/original-older.jsonl` | When Paseo's app loaded older messages in 30 random stories, recorded from its source |
 | `clients/paseo-chat-view/src` | Written in Rust after the chat screen of Paseo's app, with its texts, sizes and test IDs |
+| `clients/paseo-changes/src` | Written in Rust after the parts of Paseo's app, client library and protocol package that follow changed files, with their texts |
+| `clients/paseo-changes/tests/original-changes.jsonl` | What Paseo's client made of 30 random stories of changed files, recorded from its source |
 | `clients/paseo-content/src` | Written in Rust after the way Paseo's app prepares, reads and copies markdown, finds links in it and tells what changed in a file |
 | `clients/paseo-content/tests/original-markdown.json` | What Paseo's reader of markdown made of the samples there and of random texts, recorded for tests |
 | `clients/paseo-content/tests/original-preparation.jsonl` | How Paseo's app prepared the same samples and random texts, recorded for tests |

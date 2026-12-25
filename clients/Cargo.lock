@@ -3947,6 +3947,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-changes"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-client",
+ "paseo-content",
+ "paseo-protocol",
+ "serde_json",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "paseo-chat"
 version = "0.22.4-alpha.1"
 dependencies = [
