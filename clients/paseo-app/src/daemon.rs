@@ -1109,8 +1109,7 @@ impl Daemons {
             while let Some(told) = providers.changed().await {
                 let told = settings.update(cx, |settings, cx| {
                     if let Ok(told) = &told {
-                        let page = settings.profiles();
-                        page.update(cx, |page, cx| page.set_providers(Some(told.clone()), cx));
+                        settings.set_catalog(told, cx);
                     }
                     let told = told.map(|told| host_providers(&told)).map_err(why);
                     settings.set_providers(told, cx);

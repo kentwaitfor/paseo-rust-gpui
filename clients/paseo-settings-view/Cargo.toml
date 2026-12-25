@@ -10,6 +10,9 @@ publish.workspace = true
 gpui = { version = "=0.3.0", default-features = false }
 paseo-highlight = { path = "../../crates/paseo-highlight" }
 jiff = { version = "0.2.46", default-features = false, features = ["std"] }
+paseo-client = { path = "../paseo-client" }
+paseo-composer = { path = "../paseo-composer" }
+paseo-composer-view = { path = "../paseo-composer-view" }
 paseo-hosts = { path = "../paseo-hosts" }
 paseo-profiles-view = { path = "../paseo-profiles-view" }
 paseo-settings = { path = "../paseo-settings" }
@@ -19,7 +22,6 @@ paseo-ui = { path = "../paseo-ui" }
 serde_json = "1"
 
 [dev-dependencies]
-paseo-composer = { path = "../paseo-composer" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
 paseo-ui = { path = "../paseo-ui", features = ["driver"] }
 serde = { version = "1", features = ["derive"] }

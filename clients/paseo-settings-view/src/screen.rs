@@ -7,6 +7,7 @@ use gpui::{
     App, Context, Div, Entity, EventEmitter, FontWeight, KeystrokeEvent, MouseButton, ScrollHandle,
     Task, WeakEntity, Window, div, px,
 };
+use paseo_client::providers::Catalog;
 use paseo_hosts::{Direct, Look, Route, ServerId, address};
 use paseo_profiles_view::{ProfilesPage, Reach as ProfilesReach};
 use paseo_settings::host::HostSettings;
@@ -42,6 +43,7 @@ use crate::shortcuts::ShortcutsPage;
 use crate::sidebar::Sidebar;
 use crate::terminals::TerminalsPage;
 use crate::tools::{HostStore, ToolsPage};
+use crate::workspaces::WorkspacesPage;
 use paseo_ui::card::line;
 
 /// A question before something goes.
@@ -89,6 +91,7 @@ pub struct SettingsScreen {
     terminals: Entity<TerminalsPage>,
     providers: Entity<ProvidersPage>,
     profiles: Entity<ProfilesPage>,
+    workspaces: Entity<WorkspacesPage>,
     daemon: Entity<DaemonPage>,
     host: Option<Host>,
     /// None for the list alone, which only a narrow window shows.
@@ -140,6 +143,7 @@ impl SettingsScreen {
             terminals: cx.new(|_| TerminalsPage::new(shell)),
             providers,
             profiles,
+            workspaces: cx.new(|cx| WorkspacesPage::new(shell, cx)),
             daemon: cx.new(|_| DaemonPage::new(shell)),
             host: None,
             page: None,
@@ -170,6 +174,8 @@ impl SettingsScreen {
             };
             self.profiles
                 .update(cx, |page, cx| page.set_reach(reach, cx));
+            self.workspaces
+                .update(cx, |page, cx| page.set_online(is_online, cx));
             self.host = host;
             self.tell_daemon(cx);
             cx.notify();
@@ -198,6 +204,8 @@ impl SettingsScreen {
             .update(cx, |page, cx| page.set_store(store.clone(), cx));
         self.providers
             .update(cx, |page, cx| page.set_store(store.clone(), cx));
+        self.workspaces
+            .update(cx, |page, cx| page.set_store(store.clone(), cx));
         self.daemon.update(cx, |page, cx| page.set_store(store, cx));
     }
 
@@ -208,8 +216,18 @@ impl SettingsScreen {
             .update(cx, |page, cx| page.set_settings(&settings, cx));
         self.providers
             .update(cx, |page, cx| page.set_settings(&settings, cx));
+        self.workspaces
+            .update(cx, |page, cx| page.set_settings(&settings, cx));
         self.tools
             .update(cx, |tools, cx| tools.set_settings(settings, cx));
+    }
+
+    /// All that the host tells about its providers. Whoever chooses a model does so from these.
+    pub fn set_catalog(&mut self, catalog: &Catalog, cx: &mut Context<Self>) {
+        self.profiles
+            .update(cx, |page, cx| page.set_providers(Some(catalog.clone()), cx));
+        self.workspaces
+            .update(cx, |page, cx| page.set_providers(catalog.clone(), cx));
     }
 
     /// How the providers of the host are, or why nobody can tell.
@@ -646,6 +664,7 @@ impl SettingsScreen {
             Page::Host(HostPage::Tools) => Some(div().child(self.tools.clone())),
             Page::Host(HostPage::Providers) => Some(div().child(self.providers.clone())),
             Page::Host(HostPage::AgentProfiles) => Some(div().child(self.profiles.clone())),
+            Page::Host(HostPage::Workspaces) => Some(div().child(self.workspaces.clone())),
             Page::Host(HostPage::Terminals) => Some(div().child(self.terminals.clone())),
             Page::Host(HostPage::Daemon) => Some(div().child(self.daemon.clone())),
             Page::Host(_) => None,
@@ -694,6 +713,7 @@ impl Render for SettingsScreen {
         self.providers
             .update(cx, |page, _| page.fit(room.is_compact, room.sizing));
         self.profiles.update(cx, |page, _| page.fit(room));
+        self.workspaces.update(cx, |page, _| page.fit(room.sizing));
         self.daemon.update(cx, |page, _| page.fit(room.sizing));
         let content = if room.is_compact {
             self.compact(&room, window, cx)

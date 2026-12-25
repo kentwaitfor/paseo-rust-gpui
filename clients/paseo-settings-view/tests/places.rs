@@ -34,6 +34,8 @@ const MISSING: &[&str] = &[
     "script-edit-modal",
     "script-edit-modal-layer",
     "host-page-append-system-prompt-sheet",
+    "metadata-generation-instructions-sheet",
+    "metadata-generation-instructions-sheet-layer",
     "host-page-append-system-prompt-sheet-layer",
     "skill-selection-sheet-layer",
     "host-page-restart-recovery-sheet",
@@ -177,6 +179,9 @@ const WIDE_AS_TEXT: &[&str] = &[
     "provider-detail-title",
     "provider-shown-models-reset",
     "provider-refresh",
+    "metadata-generation-settings-info",
+    "metadata-generation-mode",
+    "metadata-generation-instructions-save",
 ];
 
 const WIDE: [f32; 2] = [1200., 900.];
@@ -239,6 +244,9 @@ fn beside(text: &str) -> Vec<Name> {
         "Show" => vec![names::SETUP_AGAIN],
         "Run" => vec![names::RUN_DIAGNOSTIC],
         "Play test" => vec![names::TEST_AUDIO],
+        "Automatic" => vec![names::metadata_mode("automatic")],
+        "Manual" => vec![names::metadata_mode("preferred")],
+        "Applied to all generated metadata on this host" => vec![paseo_ui::names::SHEET_SUBTITLE],
         "Star" => vec![names::STAR],
         "Sponsor" => vec![names::SPONSOR],
         "Community" => vec![names::COMMUNITY],
@@ -261,11 +269,24 @@ fn has_own_width(look: &Look) -> bool {
                 | "hosts/terminals"
                 | "hosts/daemon"
                 | "hosts/providers"
+                | "hosts/workspaces"
                 | "about"
                 | "general"
                 | "shortcuts"
         )
     )
+}
+
+/// How much less high the line below the title of a sheet is here. The browser that measured this
+/// sheet gave it 15 pixels. The one that measured the first setup on a phone gave it 14, as here.
+fn below_subtitle(look: &Look, id: &str) -> f32 {
+    let below = ["input-container", "input", "save"];
+    let part = id.strip_prefix("metadata-generation-instructions-");
+    if look.name == "instructions" && part.is_some_and(|part| below.contains(&part)) {
+        1.
+    } else {
+        0.
+    }
 }
 
 fn is_level(ours: Place, theirs: Place) -> bool {
@@ -283,6 +304,7 @@ fn too_long(look: &Look) -> Option<Range<f32>> {
         "When the agent",
         "When a terminal command is waiting",
         "Collect connection",
+        "Automatically archive clean",
         "Any connected host can run plugin code",
         "Free up memory",
         "Switch recent workspace (reverse)",
@@ -337,7 +359,8 @@ fn wrong(look: &Look) -> Vec<String> {
         if MISSING.contains(&&**id) {
             continue;
         }
-        let theirs: Place = serde_json::from_value(theirs.clone()).expect("four numbers");
+        let mut theirs: Place = serde_json::from_value(theirs.clone()).expect("four numbers");
+        theirs[1] -= below_subtitle(look, id);
         let (kind, rest) = id.split_once('-').expect("a longer name");
         let is_below = too_long(look)
             .is_some_and(|long| theirs[1] + theirs[3] > long.start && theirs[1] < long.end);
@@ -378,6 +401,7 @@ fn wrong(look: &Look) -> Vec<String> {
                 | "hosts/terminals"
                 | "hosts/daemon"
                 | "hosts/providers"
+                | "hosts/workspaces"
                 | "about"
         )
     );
@@ -411,6 +435,8 @@ fn wrong(look: &Look) -> Vec<String> {
             || look.page.as_deref() == Some("shortcuts") && is_beside_shortcut(text);
         // The page says it once more, and only one of both can be found.
         let is_title = look.page.as_deref() == Some("about") && text == "This device";
+        // The same for the row and its sheet.
+        let is_title = is_title || look.name == "instructions" && text == "Instructions";
         if is_unnamed || is_title || text.starts_with("When the agent is running") {
             continue;
         }
