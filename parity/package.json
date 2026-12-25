@@ -12,6 +12,7 @@
     "screens": "node src/screens/cli.ts",
     "screens-ios": "node src/screens/ios.ts",
     "speed": "node src/speed.ts",
+    "speed-check": "node --test src/speed-check.ts",
     "app-speed": "node src/app-speed.ts",
     "test": "node --test src/*.test.ts src/screens/*.test.ts",
     "typecheck": "tsc --noEmit"

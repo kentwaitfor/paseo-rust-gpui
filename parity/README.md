@@ -38,6 +38,26 @@ repeat, with a profile, home and ports of its own (47630 and 47730). `screens` t
 and reports any that differ. It uses ports 47610 to 47615, and those plus 100 for the desktop app. On a new
 machine, run `npx playwright install chromium` first. The pictures are not kept in the repository.
 
+### Speed
+
+`npm run speed` measures one daemon seven times. `npm run speed -- --pairs 10 --daemon <program> --out <file>` measures
+the original and another daemon in turn, and changes which one goes first. Without `--daemon` it compares the original
+with itself, which shows how much the numbers vary on their own. Add `--skip-terminal` for a daemon without terminals.
+The top of `src/speed.ts` lists the other options.
+
+On Linux the daemon runs in a control group of its own. The kernel then also counts the processor time of children that
+have ended. Memory is the proportional set size, so shared pages count once. `highestAnonymousMb` is the highest
+anonymous memory seen in ten looks a second. It leaves out program files, so it can be below the other values.
+systemd has to hand over the control group first:
+
+```sh
+systemd-run --user --pipe --wait --same-dir -p Delegate=yes -p DelegateSubgroup=load -E PATH="$PATH" \
+  npm run speed -- --pairs 10 --out speed.json
+```
+
+`npm run speed-check`, started in the same way, checks this against a program that knows what it used. macOS has no
+control groups. The numbers there come from `ps`, which counts shared memory more than once.
+
 ## What is saved
 
 `captures/paseo-0.22.4/<scenario>/` holds two raw recordings and `expected.json`, the masked result.
