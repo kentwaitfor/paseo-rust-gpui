@@ -777,7 +777,7 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ListEvent::Open(key) => self.go_to(key.clone(), cx),
+            ListEvent::Open(key) => self.visit(key.clone(), window, cx),
             ListEvent::Fold(fold) => self.arrangement.toggle(fold.clone()),
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
             ListEvent::OpenPage(page) => cx.open_url(page),
@@ -817,6 +817,15 @@ impl Screens {
             // The first is still to come, and the others have no name to change.
             TabsEvent::Rename(Subject::Agent(_) | Subject::Subagent(_) | Subject::Draft(_)) => {}
         }
+    }
+
+    /// As [`Self::go_to`], and out of the settings if they are in front.
+    pub(crate) fn visit(&mut self, key: WorkspaceKey, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to(key, cx);
+        // Without the shell there is nothing in front.
+        let _ = self
+            .shell
+            .update(cx, |shell, cx| shell.leave_front(window, cx));
     }
 
     /// Opens a workspace, and on a phone goes from the list to it.

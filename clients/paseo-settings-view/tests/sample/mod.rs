@@ -167,7 +167,8 @@ pub struct App {
     pub screen: Entity<SettingsScreen>,
     pub choices: Entity<Choices>,
     pub storage: Rc<Memory>,
-    pub has_left: Rc<Cell<bool>>,
+    /// Once the settings were done with.
+    pub left: Rc<Cell<Option<Leave>>>,
     pub files: Rc<Files>,
     pub settings: Rc<Settings>,
 }
@@ -392,7 +393,7 @@ pub fn way(look: &str) -> Vec<Name> {
 /// A window as in a browser, where the original was measured, with the settings in it.
 pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
     let storage = Rc::new(Memory::default());
-    let has_left = Rc::new(Cell::new(false));
+    let left = Rc::new(Cell::new(None));
     let files = files();
     let settings = Rc::new(Settings::default());
     // Also where the tests run on something else.
@@ -447,8 +448,8 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
         screen.set_projects(projects(), cx);
         screen
     });
-    let left = has_left.clone();
-    cx.subscribe(&screen, move |_, _, _: &Leave, _| left.set(true))
+    let own = left.clone();
+    cx.subscribe(&screen, move |_, _, leave: &Leave, _| own.set(Some(*leave)))
         .detach();
     shell.start(cx);
     shell.show_in_front(screen.clone().into(), window, cx);
@@ -456,7 +457,7 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
         screen,
         choices,
         storage,
-        has_left,
+        left,
         files,
         settings,
     };

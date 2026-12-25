@@ -62,3 +62,28 @@ fn the_list_of_models_is_closed_after_the_settings() {
     app.driver.wait(Duration::from_millis(300));
     assert!(app.is_there(&first));
 }
+
+#[test]
+fn a_workspace_picked_over_the_settings_of_a_phone_leaves_them() {
+    let mut app = App::open(PHONE);
+    app.tell(agents());
+    open_settings(&mut app);
+    let to_list = |app: &mut App| {
+        app.driver.update(|window, cx| {
+            let shell = window.root::<Shell>().flatten().expect("a shell");
+            shell.update(cx, |shell, cx| shell.go_to_list(window, cx));
+        });
+        app.driver.wait(Duration::from_millis(300));
+    };
+    let is_in_settings = |app: &mut App| {
+        app.driver.update(|window, cx| {
+            let shell = window.root::<Shell>().flatten().expect("a shell");
+            shell.read(cx).has_front()
+        })
+    };
+    to_list(&mut app);
+    assert!(app.is_there(&row("one")) && is_in_settings(&mut app));
+    app.driver.click(&row("one"));
+    app.driver.wait(Duration::from_millis(300));
+    assert!(!app.is_there(&row("one")) && !is_in_settings(&mut app));
+}

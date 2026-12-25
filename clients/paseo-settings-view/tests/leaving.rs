@@ -47,9 +47,9 @@ fn escape_closes_a_menu_before_it_leaves() {
     assert!(driver.find(&answer).is_some());
     escape(&mut driver);
     assert!(driver.find(&answer).is_none());
-    assert!(!app.has_left.get());
+    assert_eq!(app.left.get(), None);
     escape(&mut driver);
-    assert!(app.has_left.get());
+    assert!(app.left.get().is_some());
 }
 
 #[test]
@@ -60,9 +60,9 @@ fn escape_closes_a_sheet_before_it_leaves() {
     assert!(driver.find(&names::RENAME_HOST_SHEET).is_some());
     escape(&mut driver);
     assert!(driver.find(&names::RENAME_HOST_SHEET).is_none());
-    assert!(!app.has_left.get());
+    assert_eq!(app.left.get(), None);
     escape(&mut driver);
-    assert!(app.has_left.get());
+    assert!(app.left.get().is_some());
 }
 
 #[test]
@@ -70,5 +70,5 @@ fn escape_does_not_leave_a_narrow_window() {
     let (mut driver, app) = open(PHONE, Page::Host(HostPage::Daemon));
     escape(&mut driver);
     escape(&mut driver);
-    assert!(!app.has_left.get());
+    assert_eq!(app.left.get(), None);
 }
