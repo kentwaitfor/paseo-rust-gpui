@@ -71,6 +71,8 @@ impl Providers {
                         Err(failure) => Err(failure),
                     });
                 }
+                // Only terminals send these.
+                Ok(Event::Bytes(_)) => {}
                 Err(failure) => return Some(Err(failure)),
             }
         }

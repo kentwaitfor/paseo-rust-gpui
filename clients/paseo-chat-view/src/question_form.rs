@@ -350,7 +350,14 @@ impl QuestionForm {
         };
         let field = self.field.as_ref().map(|(field, _)| {
             let frame = Name::of(names::own_answer(&self.id).as_str(), "frame");
-            form::field(frame, field, self.sent.is_some(), sizing, window, cx)
+            form::field(
+                frame,
+                field,
+                form::State::disabled(self.sent.is_some()),
+                sizing,
+                window,
+                cx,
+            )
         });
         let error = self
             .has_failed

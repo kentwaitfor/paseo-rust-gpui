@@ -10,18 +10,20 @@ use std::time::Duration;
 use paseo_client::address::Address;
 use paseo_client::chat::Place;
 use paseo_client::chats::{self, Around, Chats};
+use paseo_client::checkouts::{self, Checkouts};
 use paseo_client::connection::{Effect, MeasurementId, QuestionId, SocketId, SubscriptionId};
 use paseo_client::directory::{self, Directory, Intent, IntentId, StopId};
 use paseo_client::files::{self, Folder, Read, ReadFile};
 use paseo_client::hello::{Introduction, ServerInfo};
 use paseo_client::prompts::{Draft, check_size};
 use paseo_client::synced::{Collection, Lists, Overlay, OverlayId, Resource, Shown, WatchId};
+use paseo_client::terminals::{self, Terminals};
 use paseo_client::time::Moment;
 use paseo_client::upload::File;
 use paseo_client::{Ask, Connection, Failure, Question, Settings, State};
 use paseo_protocol::{
     AgentSnapshotPayload, FileUploadRequest, FileUploadResponsePayload, SessionInboundMessage,
-    SessionOutboundMessage, UploadedFileAttachment,
+    SessionOutboundMessage, SubscribeTerminalResponsePayload, UploadedFileAttachment,
 };
 use tokio::sync::mpsc::{
     UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel,
@@ -42,11 +44,13 @@ const ROOM_AGAIN: Duration = Duration::from_millis(10);
 /// A connection to one daemon. Copies share it, and it closes when the last one is gone.
 #[derive(Clone)]
 pub struct Client {
-    orders: UnboundedSender<Order>,
+    pub(crate) orders: UnboundedSender<Order>,
     status: watch::Receiver<Status>,
     directory: watch::Receiver<directory::Shown>,
     chats: watch::Receiver<chats::Shown>,
     pub(crate) held: Arc<Held>,
+    pub(crate) checkouts: watch::Receiver<checkouts::Shown>,
+    pub(crate) terminals: watch::Receiver<terminals::Shown>,
 }
 
 /// How the connection is right now.
@@ -73,9 +77,11 @@ pub enum News {
 type ListWork = Box<dyn FnOnce(&mut Lists, &mut Connection, Moment) + Send>;
 type DirectoryWork = Box<dyn FnOnce(&mut Directory, &mut Connection, Moment) + Send>;
 type ChatWork = Box<dyn FnOnce(&mut Chats, &mut Around<'_>) + Send>;
+type CheckoutWork = Box<dyn FnOnce(&mut Checkouts, &mut Connection, Moment) + Send>;
+type TerminalWork = Box<dyn FnOnce(&mut Terminals, &mut Connection, Moment) + Send>;
 type Answered = oneshot::Sender<Result<Arc<SessionOutboundMessage>, Failure>>;
 
-enum Order {
+pub(crate) enum Order {
     Connect(oneshot::Sender<Result<(), Failure>>),
     CameToFront,
     SetReconnects(bool),
@@ -97,14 +103,17 @@ enum Order {
     WantDirectory(bool),
     WithDirectory(DirectoryWork),
     WithChats(ChatWork),
+    WithCheckouts(CheckoutWork),
+    WithTerminals(TerminalWork),
 }
 
 /// Names a subscription before the connection knows of it.
 type Ticket = uuid::Uuid;
 
-enum Heard {
+pub(crate) enum Heard {
     Snapshot(Arc<SessionOutboundMessage>),
     Update(Arc<SessionOutboundMessage>),
+    Bytes(Arc<[u8]>),
     Refused(Failure),
 }
 
@@ -188,6 +197,13 @@ impl Client {
     pub async fn tell(&self, message: SessionInboundMessage) -> Result<(), Failure> {
         let message = Box::new(message);
         self.order(|done| Order::Tell(message, done)).await
+    }
+
+    /// As [`Self::tell`], for messages that are of no use later. It goes out before all that
+    /// follows, and nobody hears whether it did.
+    pub fn tell_now(&self, message: SessionInboundMessage) {
+        let (done, _) = oneshot::channel();
+        let _ = self.orders.send(Order::Tell(Box::new(message), done));
     }
 
     pub async fn send_bytes(&self, bytes: Vec<u8>) -> Result<(), Failure> {
@@ -397,6 +413,13 @@ impl Client {
         let _ = self.orders.send(Order::WithChats(Box::new(act)));
     }
 
+    pub(crate) fn with_terminals(
+        &self,
+        act: impl FnOnce(&mut Terminals, &mut Connection, Moment) + Send + 'static,
+    ) {
+        let _ = self.orders.send(Order::WithTerminals(Box::new(act)));
+    }
+
     fn with_lists(&self, act: impl FnOnce(&mut Lists, &mut Connection, Moment) + Send + 'static) {
         let _ = self.orders.send(Order::WithLists(Box::new(act)));
     }
@@ -460,6 +483,8 @@ pub enum Event<A> {
     /// The state from which the updates go on. It comes again after each lost connection.
     Snapshot(Reply<A>),
     Update(Arc<SessionOutboundMessage>),
+    /// Bytes for a terminal, in their place among the messages.
+    Bytes(Arc<[u8]>),
 }
 
 impl<A: Ask> Subscription<A> {
@@ -469,6 +494,7 @@ impl<A: Ask> Subscription<A> {
         Some(match self.heard.recv().await? {
             Heard::Snapshot(message) => Ok(Event::Snapshot(Reply::new(message))),
             Heard::Update(message) => Ok(Event::Update(message)),
+            Heard::Bytes(bytes) => Ok(Event::Bytes(bytes)),
             Heard::Refused(failure) => Err(failure),
         })
     }
@@ -717,10 +743,14 @@ struct Driver<N: Network> {
     lists: Lists,
     directory: Directory,
     chats: Chats,
+    checkouts: Checkouts,
+    terminals: Terminals,
     /// How many want the directory.
     wanting: usize,
     shown: watch::Sender<directory::Shown>,
     shown_chats: watch::Sender<chats::Shown>,
+    shown_checkouts: watch::Sender<checkouts::Shown>,
+    shown_terminals: watch::Sender<terminals::Shown>,
     network: N,
     started: Instant,
     socket: Option<(SocketId, N::Socket)>,
@@ -734,6 +764,8 @@ struct Driver<N: Network> {
     measuring: HashMap<MeasurementId, oneshot::Sender<Result<Duration, Failure>>>,
     tickets: HashMap<Ticket, SubscriptionId>,
     subscribed: HashMap<SubscriptionId, UnboundedSender<Heard>>,
+    /// The numbers under which the daemon sends terminals over this connection.
+    slots: HashMap<i64, SubscriptionId>,
     followers: Vec<UnboundedSender<News>>,
     /// Where the directory and the chats are kept, if they are.
     kept: Option<Kept>,
@@ -753,15 +785,21 @@ impl<N: Network> Driver<N> {
         });
         let (shown, directory) = watch::channel(directory::Shown::default());
         let (shown_chats, chats) = watch::channel(chats::Shown::default());
+        let (shown_checkouts, checkouts) = watch::channel(checkouts::Shown::default());
+        let (shown_terminals, terminals) = watch::channel(terminals::Shown::default());
         let (answers, answered) = unbounded_channel();
         let mut driver = Self {
             connection: Connection::new(settings),
             lists: Lists::default(),
             directory: Directory::default(),
             chats: Chats::default(),
+            checkouts: Checkouts::default(),
             wanting: 0,
             shown,
             shown_chats,
+            shown_checkouts,
+            terminals: Terminals::default(),
+            shown_terminals,
             network,
             started: Instant::now(),
             socket: None,
@@ -775,6 +813,7 @@ impl<N: Network> Driver<N> {
             measuring: HashMap::new(),
             tickets: HashMap::new(),
             subscribed: HashMap::new(),
+            slots: HashMap::new(),
             followers: vec![],
             kept,
             answers,
@@ -791,6 +830,8 @@ impl<N: Network> Driver<N> {
             directory,
             chats,
             held: Arc::default(),
+            checkouts,
+            terminals,
         };
         (client, driver)
     }
@@ -806,7 +847,8 @@ impl<N: Network> Driver<N> {
         while self.connection.state() != &State::Closed {
             let (own, lists) = (self.connection.wake_at(), self.lists.wake_at());
             let directory = self.directory.wake_at();
-            let wake = [own, lists, directory, self.chats.wake_at()]
+            let checkouts = self.checkouts.wake_at();
+            let wake = [own, lists, directory, checkouts, self.chats.wake_at()]
                 .into_iter()
                 .flatten()
                 .min();
@@ -848,6 +890,8 @@ impl<N: Network> Driver<N> {
                         self.lists.tick(now, &mut self.connection);
                     } else if wake == directory {
                         self.directory.tick(now);
+                    } else if wake == checkouts {
+                        self.checkouts.tick(now, &mut self.connection);
                     } else {
                         self.chats.tick(now);
                     }
@@ -920,7 +964,9 @@ impl<N: Network> Driver<N> {
                 let wanted = self.wanting > 0;
                 self.directory.set_wanted(now, &mut self.connection, wanted);
             }
+            Order::WithCheckouts(act) => act(&mut self.checkouts, &mut self.connection, now),
             Order::WithDirectory(act) => act(&mut self.directory, &mut self.connection, now),
+            Order::WithTerminals(act) => act(&mut self.terminals, &mut self.connection, now),
             Order::WithChats(act) => {
                 let mut around = Around {
                     now,
@@ -949,6 +995,8 @@ impl<N: Network> Driver<N> {
             let effect = self
                 .lists
                 .hear(now, connection, effect)
+                .and_then(|effect| self.checkouts.hear(now, connection, effect))
+                .and_then(|effect| self.terminals.hear(now, connection, effect))
                 .and_then(|effect| self.directory.hear(now, connection, effect));
             let mut around = Around {
                 now,
@@ -996,7 +1044,11 @@ impl<N: Network> Driver<N> {
                     }
                 }
                 Effect::Message(message) => self.spread(&News::Message(message)),
-                Effect::Bytes(bytes) => self.spread(&News::Bytes(bytes.into())),
+                Effect::Bytes(bytes) => {
+                    let bytes: Arc<[u8]> = bytes.into();
+                    self.tell_terminal(&bytes);
+                    self.spread(&News::Bytes(bytes));
+                }
                 Effect::Answer(id, answer) => {
                     if let Some(answered) = self.asked.remove(&id) {
                         let _ = answered.send(answer);
@@ -1012,15 +1064,20 @@ impl<N: Network> Driver<N> {
                         let _ = done.send(took);
                     }
                 }
-                Effect::Snapshot(id, message) => self.tell_subscriber(id, Heard::Snapshot(message)),
+                Effect::Snapshot(id, message) => {
+                    if let Some(slot) = slot(&message) {
+                        self.slots.insert(slot, id);
+                    }
+                    self.tell_subscriber(id, Heard::Snapshot(message));
+                }
                 Effect::Update(id, message) => self.tell_subscriber(id, Heard::Update(message)),
                 Effect::Refused(id, failure) => {
                     self.tell_subscriber(id, Heard::Refused(failure));
                     self.subscribed.remove(&id);
                     self.tickets.retain(|_, one| *one != id);
                 }
-                // Only the lists, the directory and the chats care, and they heard it above.
-                Effect::Interrupted => {}
+                // The lists, the directory and the chats heard it above.
+                Effect::Interrupted => self.slots.clear(),
                 Effect::Unreadable(what) => self.spread(&News::Unreadable(what)),
             }
         }
@@ -1032,6 +1089,14 @@ impl<N: Network> Driver<N> {
         if self.chats.take_changed() {
             self.shown_chats
                 .send_replace(self.chats.shown(&self.connection));
+        }
+        if self.checkouts.take_changed() {
+            self.shown_checkouts
+                .send_replace(self.checkouts.shown().clone());
+        }
+        if self.terminals.take_changed() {
+            self.shown_terminals
+                .send_replace(self.terminals.shown().clone());
         }
     }
 
@@ -1089,9 +1154,30 @@ impl<N: Network> Driver<N> {
             .retain(|follower| follower.send(news.clone()).is_ok());
     }
 
+    /// A frame begins with its kind and the number of the terminal. One about something else says
+    /// nothing to who follows the terminal.
+    fn tell_terminal(&self, frame: &Arc<[u8]>) {
+        if let Some(slot) = frame.get(1)
+            && let Some(id) = self.slots.get(&i64::from(*slot))
+        {
+            self.tell_subscriber(*id, Heard::Bytes(frame.clone()));
+        }
+    }
+
     fn tell_subscriber(&self, id: SubscriptionId, heard: Heard) {
         if let Some(subscriber) = self.subscribed.get(&id) {
             let _ = subscriber.send(heard);
         }
+    }
+}
+
+/// The number that the daemon gave a terminal, if this is about one.
+fn slot(message: &SessionOutboundMessage) -> Option<i64> {
+    match message {
+        SessionOutboundMessage::SubscribeTerminalResponse(answer) => match &answer.payload {
+            SubscribeTerminalResponsePayload::Option(granted) => Some(granted.slot),
+            SubscribeTerminalResponsePayload::Option_(_) => None,
+        },
+        _ => None,
     }
 }

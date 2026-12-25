@@ -20,6 +20,7 @@ use paseo_protocol::{
 
 mod actions;
 mod branches;
+mod committing;
 mod diffs;
 mod live;
 mod merges;
@@ -29,8 +30,8 @@ pub use worktrees::source as worktree;
 
 use super::{Reply, unless_missing};
 use crate::adapters::git::{self, Report};
-use crate::connections::Daemon;
 use crate::connections::outbox::Outbox;
+use crate::connections::{Daemon, worktree_archives};
 
 /// Gives the request back if it is about something else.
 pub async fn answer(
@@ -58,6 +59,11 @@ pub async fn answer(
                 worktrees::list(daemon, *request).await,
             ))
         }
+        Request::PaseoWorktreeArchiveRequest(request) => {
+            SessionOutboundMessage::PaseoWorktreeArchiveResponse(Box::new(
+                worktree_archives::archive(daemon, *request, outbox).await,
+            ))
+        }
         Request::CreatePaseoWorktreeRequest(request) => {
             let made = worktrees::create(daemon, *request).await;
             let made = made
@@ -83,6 +89,10 @@ pub async fn answer(
                 Err(other) => other,
                 answered => return answered,
             };
+            let other = match committing::answer(daemon, other, outbox).await {
+                Err(other) => other,
+                answered => return answered,
+            };
             return live::answer(daemon, other, text, outbox).await;
         }
     };
@@ -93,15 +103,7 @@ async fn status(daemon: &Daemon, request: CheckoutStatusRequest) -> CheckoutStat
     let folder = daemon.workspaces.absolute(&request.cwd);
     daemon.workspaces.look(&folder);
     let payload = match daemon.workspaces.repository(&folder).await {
-        Ok(Some(report)) => {
-            CheckoutStatusResponsePayload::Option_(Box::new(describe(report, request)))
-        }
-        Ok(None) => {
-            let mut none = no_repository(request);
-            none.upstream_ref = Some(None);
-            none.worktree_relative_cwd = Some(None);
-            CheckoutStatusResponsePayload::Option(Box::new(none))
-        }
+        Ok(report) => status_of(report, request),
         Err(error) => {
             let mut none = no_repository(request);
             none.error = Some(unknown(&error));
@@ -112,6 +114,20 @@ async fn status(daemon: &Daemon, request: CheckoutStatusRequest) -> CheckoutStat
         r#type: Default::default(),
         payload,
     }
+}
+
+/// `None` if there is no repository.
+pub fn status_of(
+    report: Option<Report>,
+    request: CheckoutStatusRequest,
+) -> CheckoutStatusResponsePayload {
+    let Some(report) = report else {
+        let mut none = no_repository(request);
+        none.upstream_ref = Some(None);
+        none.worktree_relative_cwd = Some(None);
+        return CheckoutStatusResponsePayload::Option(Box::new(none));
+    };
+    CheckoutStatusResponsePayload::Option_(Box::new(describe(report, request)))
 }
 
 fn describe(

@@ -22,8 +22,9 @@ pub type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// How long the mouse rests on most buttons before their tooltip comes.
 pub const DELAY: Duration = Duration::from_millis(300);
 pub(crate) const FADE: Duration = Duration::from_millis(80);
-
-/// A tooltip is no wider than this.
+/// How opaque a disabled button is.
+pub(crate) const PALE: f32 = 0.5;
+/// How wide most tooltips can get.
 const MOST: Pixels = px(280.);
 
 /// What a tooltip says and where.
@@ -75,6 +76,8 @@ impl Tooltip {
 pub struct Details {
     pub side: Side,
     pub delay: Duration,
+    /// How wide it can get.
+    pub most: Pixels,
     pub content: AnyElement,
 }
 
@@ -101,7 +104,9 @@ impl Hint {
     fn draw(self, name: Name, window: &Window, cx: &App) -> Stateful<Div> {
         match self {
             Self::Tooltip(tooltip) => tooltip.draw(name, window, cx),
-            Self::Details(details) => tooltip(name, MOST, cx.theme()).child(details.content),
+            Self::Details(details) => {
+                tooltip(name, details.most, cx.theme()).child(details.content)
+            }
         }
     }
 }
@@ -285,15 +290,16 @@ impl Control {
     }
 
     /// It is pale, and a press does nothing. Set this before what a press does.
-    pub fn disabled(mut self, is_disabled: bool) -> Self {
+    pub fn disabled(self, is_disabled: bool) -> Self {
+        let mut control = self.inert(is_disabled);
         if is_disabled {
-            self.button = self.button.opacity(0.5);
+            control.button = control.button.opacity(PALE);
         }
-        self.inert(is_disabled)
+        control
     }
 
-    /// As [`Control::disabled`], but whoever draws it makes it pale.
-    pub fn inert(mut self, is_disabled: bool) -> Self {
+    /// Like [`Self::disabled`], for one that is drawn pale already.
+    pub const fn inert(mut self, is_disabled: bool) -> Self {
         self.is_disabled = is_disabled;
         self
     }
@@ -349,11 +355,12 @@ impl RenderOnce for Control {
             ..
         } = state.read(cx);
         let ring = has_keyboard.then(|| ring.draw(cx.theme())).flatten();
-        let button = button
-            .track_focus(focus)
-            .relative()
-            .when(!is_disabled, Styled::cursor_pointer)
-            .children(ring);
+        let button = button.relative();
+        let button = if is_disabled {
+            button
+        } else {
+            button.track_focus(focus).cursor_pointer().children(ring)
+        };
         let Some(hint) = hint else {
             return button;
         };

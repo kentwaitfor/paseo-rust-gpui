@@ -22,6 +22,7 @@ use crate::layout::{
 };
 use crate::names::{self, Name, Named};
 use crate::pointer::Pointer;
+use crate::question;
 use crate::scroller;
 use crate::sheet::{self, Filling, Form, Gone};
 use crate::shortcut::Keyboard;
@@ -46,6 +47,7 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
     font::init(cx);
     sheet::init(cx);
     theme::init(preference, cx);
+    question::init(cx);
     toast::init(cx);
     content::init(keyboard, cx);
     let toggle = |keys| KeyBinding::new(keys, ToggleSidebar, None);
@@ -720,13 +722,13 @@ impl Shell {
                     .and_then(|screen| screen.header.clone())
                     .map(|header| div().flex_1().min_w_0().h_full().child(header)),
             );
-        // Only a wide window draws it. The others keep its place.
-        let has_line = !compact && self.screen.as_ref().is_some_and(|own| own.header.is_some());
+        // A wide window without a header keeps its place.
+        let has_line = self.screen.as_ref().is_some_and(|own| own.header.is_some());
         div().child(
             moves_window(div())
                 .named(names::HEADER)
                 .w_full()
-                .border_b_1()
+                .when(!compact, gpui::Styled::border_b_1)
                 .when(has_line, |header| header.border_color(theme.colors.border))
                 .h(px(layout.center.header_height))
                 .pt(px(insets.top + if compact { 8. } else { 0. }))

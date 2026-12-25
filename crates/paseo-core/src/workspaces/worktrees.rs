@@ -141,6 +141,48 @@ mod tests {
     }
 
     #[test]
+    fn only_a_workspace_in_a_worktree_that_was_made_owns_one() {
+        let mut known = Workspaces::default();
+        create(&mut known, "/code/repo", Wishes::default()).unwrap();
+        let around = Surroundings {
+            server_id: "srv",
+            now: "2026-01-01T00:00:00.000Z",
+            random_id: &|| "0".repeat(16),
+        };
+        let open = |known: &mut Workspaces, path: &str, root: &str, main: Option<&str>| {
+            let checkout = Checkout::Git {
+                root: root.into(),
+                branch: None,
+                remote: None,
+                main_root: main.map(str::to_owned),
+            };
+            let folder = Folder {
+                path,
+                real_path: path,
+                checkout: &checkout,
+                managed: Managed::Outside,
+            };
+            known.open(&folder, &around);
+            let mut all = known.workspaces.iter();
+            let found = all.find(|one| one.cwd == path);
+            found.unwrap().is_paseo_owned_worktree
+        };
+        let repo = Some("/code/repo");
+        assert!(open(&mut known, "/trees/fix/lib", "/trees/fix", repo));
+        assert!(!open(&mut known, "/trees/own", "/trees/own", repo));
+        assert!(!open(
+            &mut known,
+            "/trees/fix/a",
+            "/trees/fix",
+            Some("/other")
+        ));
+        // The worktree is gone, and Git finds something of the user around it.
+        assert!(open(&mut known, "/trees/fix/app", "/trees/fix", repo));
+        assert!(!open(&mut known, "/trees/fix/app", "/trees", repo));
+        assert!(!open(&mut known, "/trees/fix/app", "/trees/fix", repo));
+    }
+
+    #[test]
     fn some_sources_have_no_project_to_give() {
         let mut known = Workspaces::default();
         let refused = create(&mut known, "/made/wks_1", Wishes::default());

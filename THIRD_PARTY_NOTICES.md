@@ -26,22 +26,28 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-core/src/agents/switching.rs`, `crates/paseo-core/src/timeline/handing_over.rs`, `crates/paseo-daemon/src/agents/live/switch.rs`, `crates/paseo-daemon/src/adapters/storage/moving.rs` | Written in Rust after the way Paseo moves a conversation to another provider, with its texts |
 | `crates/paseo-core/src/agents/caller.rs` | Written in Rust after Paseo's rules for agents that use its tools, with its texts |
 | `crates/paseo-core/src/agents/creating.rs`, `crates/paseo-daemon/src/agent_tools/creation.rs`, `crates/paseo-daemon/src/connections/agent_making.rs`, `crates/paseo-daemon/src/connections/provider_tools.rs` | Written in Rust after Paseo's tools that create agents and show providers, with their texts |
+| `crates/paseo-daemon/src/agent_tools/keys.rs`, `crates/paseo-daemon/src/connections/terminal_tools.rs` | Written in Rust after Paseo's tools for terminals and scripts, with their texts |
 | `crates/paseo-daemon/src/agent_tools/tools.json` and `tools-of-the-user.json` | The descriptions of Paseo's tools for agents, copied without changes from what its server sends |
 | `crates/paseo-daemon/src/agent_tools/recorded.json` | Requests to a server built with Paseo's tools, and its answers |
 | `crates/paseo-daemon/src/adapters/opencode`, except its `plugin` folder | Written in Rust after Paseo's adapter for OpenCode 2, with its texts and settings |
-| `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, `crates/paseo-daemon/src/adapters/opencode/plugin/state.mjs` | Paseo's plugin for OpenCode, copied without changes from its published server, because both daemons keep it in the same folder of the user |
+| `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, `crates/paseo-daemon/src/adapters/opencode/plugin/state.mjs`, `crates/paseo-daemon/src/adapters/opencode/plugin/version-1.mjs` | Paseo's plugins for OpenCode 2 and OpenCode 1, copied without changes from its published server, because both daemons keep the same files |
+| `crates/paseo-relay/src`, `crates/paseo-daemon/src/config/relay.rs`, `crates/paseo-daemon/src/connections/pairing.rs` | Written in Rust after Paseo's pairing links, addresses and encryption for its relay |
+| `crates/paseo-relay/tests/original/talks.json` | What the published `@getpaseo/relay` package sent and received, recorded for tests |
+| `crates/paseo-daemon/src/connections/pairing/original.json` | QR codes that the published `@getpaseo/server` package made, recorded for tests |
 | `crates/paseo-highlight/src` | Written in Rust after Paseo's package for coloring code, with its file extensions and color themes |
 | `crates/paseo-highlight/tests/original-*.json` | What the published `@getpaseo/highlight` package did, recorded for tests |
-| `crates/paseo-screen/src/screen.rs`, `palette.rs`, `save.rs`, `input_modes.rs` and `text.rs` | Written in Rust after the terminals of Paseo's daemon and its protocol package |
+| `crates/paseo-screen/src/screen.rs`, `palette.rs`, `save.rs`, `input_modes.rs`, `keys.rs` and `text.rs` | Written in Rust after the terminals of Paseo's daemon and its protocol package |
 | `crates/paseo-screen/tests/original.json` | What the terminal of the published `@getpaseo/server` package did with random output, recorded for tests |
 | `crates/paseo-terminals` | Written in Rust after the terminals of Paseo's server |
 | `crates/paseo-daemon/src/terminals.rs`, `crates/paseo-daemon/src/terminals`, `crates/paseo-daemon/src/connections/terminal_streams.rs`, `crates/paseo-daemon/src/connections/terminal_streams`, `crates/paseo-daemon/src/connections/terminal_reports.rs` | Written in Rust after the way Paseo's server shows terminals to its clients |
 | `crates/paseo-daemon/src/terminal_worker.rs`, `crates/paseo-daemon/src/terminal_worker` | Written in Rust after the terminal worker of Paseo's server, with its texts and the form of its records |
 | `crates/paseo-core/src/project_config.rs`, `crates/paseo-core/src/scripts.rs`, `crates/paseo-core/src/scripts`, `crates/paseo-daemon/src/project_configs.rs`, `crates/paseo-daemon/src/scripts.rs`, `crates/paseo-daemon/src/adapters/project_files.rs`, `crates/paseo-daemon/src/adapters/service_ports.rs` | Written in Rust after the way Paseo's server reads `paseo.json` and runs the scripts and services in it, with its texts |
+| `crates/paseo-daemon/src/adapters/agent_hooks.rs` | Written in Rust after the way Paseo's server puts its hooks into agent programs, with their texts |
+| `crates/paseo-daemon/src/adapters/agent_hooks/paseo-terminal-activity.js` | Paseo's plugin that tells what OpenCode does in a terminal, copied without changes |
 | `crates/paseo-terminals/src/zsh` | The scripts that make zsh tell about its commands, copied without changes from Paseo's server |
 | `clients/paseo-client/tests/original-kept.jsonl` | What Paseo's app kept on the disk and showed of it, recorded for tests |
-| `clients/paseo-client/src`, `clients/paseo-network/src` | Written in Rust after Paseo's client library and the parts of its app that keep projects, workspaces and agents and make the rows of a chat, with their texts |
-| `clients/paseo-client/tests` | Written in Rust after Paseo's tests of its client library. `original.jsonl`, `original-lists.jsonl` and `original-files.jsonl` record what the published `@getpaseo/client` package did, and `original-directory.jsonl`, `original-chat.jsonl` and `original-following.jsonl` what the app did |
+| `clients/paseo-client/src`, `clients/paseo-network/src` | Written in Rust after Paseo's client library and the parts of its app that keep projects, workspaces and agents, follow Git and make the rows of a chat, with their texts |
+| `clients/paseo-client/tests` | Written in Rust after Paseo's tests of its client library. `original.jsonl`, `original-lists.jsonl` and `original-files.jsonl` record what the published `@getpaseo/client` package did, and `original-directory.jsonl`, `original-chat.jsonl`, `original-following.jsonl` and `original-checkouts.jsonl` what the app did |
 | `clients/paseo-chat/src` | Written in Rust after the part of Paseo's app that decides which rows a chat shows, with its texts |
 | `clients/paseo-chat/tests/original-shown.jsonl` | What Paseo's app showed of 60 random chats, recorded from its source |
 | `clients/paseo-chat/tests/original-calls.jsonl` | What Paseo's app told of 200 random tool calls, recorded from its source |
@@ -51,20 +57,27 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-composer-view/src` | Written in Rust after the message box of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the list of workspaces shows |
 | `clients/paseo-search/src` | Written in Rust after the ranked search in Paseo's protocol package |
-| `clients/paseo-screens/src` | Written in Rust after the way Paseo's app opens a workspace and shows that a chat loads, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
 | `clients/paseo-workspaces-view/tests/original-places.json` | Where Paseo's app draws made-up workspaces in 12 looks of its list, measured in its web app |
+| `clients/paseo-screens/src` | Written in Rust after the way Paseo's app opens a workspace and shows that a chat or a terminal loads, with its texts, sizes and test IDs |
 | `clients/paseo-content/src` | Written in Rust after the way Paseo's app prepares, reads and copies markdown, finds links in it and tells what changed in a file |
 | `clients/paseo-content/tests/original-markdown.json` | What Paseo's reader of markdown made of the samples there and of random texts, recorded for tests |
 | `clients/paseo-content/tests/original-preparation.jsonl` | How Paseo's app prepared the same samples and random texts, recorded for tests |
 | `clients/paseo-content/tests/original-copies.jsonl` | What Paseo's app copied when parts of random texts were selected, recorded for tests |
+| `clients/paseo-hosts/src` | Written in Rust after the rules of Paseo's app and its protocol package for addresses, links for pairing, the form for a direct connection and the list of kept hosts, with their texts |
+| `clients/paseo-hosts/tests/original-forms.jsonl` | What Paseo's form for a direct connection made of 400 random stories, recorded from its source |
+| `clients/paseo-hosts-view/src` | Written in Rust after the form of Paseo's app for a direct connection |
+| `clients/paseo-hosts/tests/original-registry.jsonl` | How Paseo's app kept 300 random lists of hosts, recorded from its source |
 | `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen, sidebar, pickers, menus, sheets and the way it shows markdown |
 | `clients/paseo-ui/assets`, except its `fonts` and `icons` folders | Paseo's logo and its folder for "No project", copied from its app without changes to the shapes |
 | `clients/paseo-ui/tests/original-themes.json` | The colors and sizes that Paseo's app computes, recorded from its source |
 | `clients/paseo-ui/tests/original-layouts.jsonl` | How Paseo's app divides 300 windows, recorded from its source |
 | `clients/paseo-terminal/src` | Written in Rust after the terminals of Paseo's app and the part of its protocol package about their input, with their texts |
 | `docs/process-contract.md` | A description of the behavior of Paseo's daemon |
+| `crates/paseo-daemon/src/adapters/git/removing.rs`, `crates/paseo-daemon/src/adapters/git/making/again.rs`, `crates/paseo-daemon/src/connections/clearing.rs`, `crates/paseo-daemon/src/connections/worktree_archives.rs` | Written in Rust after the way Paseo deletes worktrees and makes them again, with its texts |
+| `crates/paseo-core/src/asking.rs`, `crates/paseo-core/src/git/wording.rs`, `crates/paseo-daemon/src/connections/wording.rs` | Written in Rust after the way Paseo lets a small model write commit messages and pull requests, with its texts |
+| `crates/paseo-core/src/git/wording/original.json` | What the published `@getpaseo/server` package asks a model for made up changes, recorded for tests |
 | `parity/daemon-tests/tests`, `parity/daemon-tests/support`, `parity/daemon-tests/stand-ins/replies.ts` | Paseo's own tests of its daemon and their helpers, changed so that the daemon is a separate program |
 
 "Paseo" is used here only to say what this project is compatible with.
@@ -492,16 +505,23 @@ above, Copyright (c) 2017 Dom Christie.
 > OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 > OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+## QR codes
+
+`crates/paseo-daemon/src/connections/pairing/qr.rs` was written in Rust after `qrcode` 1.5.4,
+<https://github.com/soldair/node-qrcode>, so that the codes look the same. It is available under the MIT License, with the
+same text as above, Copyright (c) 2012 Ryan Day.
+
 ## Octicons
 
 The files in `clients/paseo-ui/assets/icons/admonitions` are icons of <https://github.com/primer/octicons>, copied
 without changes to the shapes. They are available under the MIT License, with the same text as above, Copyright (c)
 GitHub Inc.
 
-## Packages in the plugin for OpenCode
+## Packages in the plugins for OpenCode
 
-Paseo's plugin for OpenCode, `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, contains these npm packages.
-Their licenses are in [`LICENSES.txt`](crates/paseo-daemon/src/adapters/opencode/plugin/LICENSES.txt) next to it.
+Paseo's plugins for OpenCode in `crates/paseo-daemon/src/adapters/opencode/plugin` contain these npm packages:
+`version-1.mjs` contains zod, and `server.js` the others. Their licenses are in
+[`LICENSES.txt`](crates/paseo-daemon/src/adapters/opencode/plugin/LICENSES.txt) next to them.
 
 | Package | License |
 | --- | --- |
@@ -509,6 +529,7 @@ Their licenses are in [`LICENSES.txt`](crates/paseo-daemon/src/adapters/opencode
 | [fast-deep-equal](https://github.com/epoberezkin/fast-deep-equal) 3.1.3 | MIT |
 | [fast-uri](https://github.com/fastify/fast-uri) 3.1.9 | BSD-3-Clause |
 | [json-schema-traverse](https://github.com/epoberezkin/json-schema-traverse) 1.0.0 | MIT |
+| [zod](https://github.com/colinhacks/zod) 4.6.7 | MIT |
 
 ## Packages
 

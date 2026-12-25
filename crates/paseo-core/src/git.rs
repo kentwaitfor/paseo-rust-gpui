@@ -13,6 +13,7 @@ mod push;
 mod refs;
 mod stashes;
 mod status;
+pub mod wording;
 mod worktrees;
 
 pub use branches::{BadName, NewName, Search, Suggestion, plain_name};
@@ -21,7 +22,7 @@ pub use commits::{Change, ChangedFile, Commit, History, OF_BASE};
 pub use config::Config;
 pub use making::{Wanted, folder_name, free_name};
 pub use metadata::{Followed, SILENT};
-pub use note::{NOTE, note};
+pub use note::{NOTE, note, note_again};
 pub use patch::{Hunk, Line, LineKind, Side, Span, path_of, sections};
 pub use push::{Place, Push, Refusal, pull_remote, push};
 pub use refs::{BadStart, Base, BaseBranch, Compared, From, Named, Refs, Start, Update};

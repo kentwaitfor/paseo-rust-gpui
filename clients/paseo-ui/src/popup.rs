@@ -56,12 +56,18 @@ impl Opening {
         self.is_open = false;
         let before = self.before.take();
         // Something else may have taken it by now.
-        if self.focus.contains_focused(window, cx)
-            && let Some(before) = before
-        {
-            before.focus(window, cx);
+        if self.focus.contains_focused(window, cx) {
+            match before {
+                Some(before) => before.focus(window, cx),
+                None => window.blur(cx),
+            }
         }
         true
+    }
+
+    /// Nobody has the keyboard after it.
+    pub(crate) fn give_back_to_nobody(&mut self) {
+        self.before = None;
     }
 }
 
@@ -116,6 +122,36 @@ pub(crate) fn is_compact(window: &Window) -> bool {
     Viewport::new(area.width.into(), area.height.into()).is_compact()
 }
 
+/// Goes to what is next inside, and never leaves it.
+pub(crate) fn focus_beside(
+    inside: &FocusHandle,
+    backwards: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let start = window.focused(cx);
+    let mut first = None;
+    loop {
+        if backwards {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        let here = window.focused(cx);
+        if here != start && inside.contains_focused(window, cx) {
+            return;
+        }
+        // Nothing else is there.
+        if here == start || here == first {
+            break;
+        }
+        first = first.or(here);
+    }
+    if let Some(start) = start {
+        window.focus(&start, cx);
+    }
+}
+
 /// Covers the rest of the window. A press on it does nothing else than what `close` does.
 pub(crate) fn backdrop(
     name: Name,
@@ -145,7 +181,8 @@ pub(crate) fn frame(name: Name, background: Color, theme: &Theme) -> Stateful<Di
         .shadow(vec![BoxShadow {
             color: shadow.color.into(),
             offset: point(px(0.), shadow.drop),
-            blur_radius: shadow.blur,
+            // GPUI's is how far half of it reaches, and that of a browser is twice as much.
+            blur_radius: shadow.blur / 2.,
             spread_radius: px(0.),
             inset: false,
         }])

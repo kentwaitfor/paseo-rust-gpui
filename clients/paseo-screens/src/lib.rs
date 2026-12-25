@@ -6,17 +6,21 @@
 mod attach;
 mod attention;
 mod boxes;
+mod closing;
 mod daemon;
 mod last;
 pub mod names;
 mod rewind;
 mod screens;
+mod terminal;
+mod terminals;
 mod waiting;
 mod web;
 
-pub use daemon::{Answer, Daemon, Delivery, Switched, Told, Waited, Withdrawn};
+pub use daemon::{Answer, Daemon, Delivery, FromTerminal, Hear, Switched, Told, Waited, Withdrawn};
 pub use paseo_attachments::There;
 pub use paseo_attachments_view::Fetched;
 pub use paseo_composer::{Available, Setup};
 pub use screens::Screens;
+pub use terminals::{CloseTab, NewTerminal, init};
 pub use web::Web;

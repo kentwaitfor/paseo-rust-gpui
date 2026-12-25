@@ -3988,6 +3988,7 @@ dependencies = [
  "paseo-network",
  "paseo-protocol",
  "paseo-screens",
+ "paseo-terminal",
  "paseo-ui",
  "tokio",
  "uuid",
@@ -4092,6 +4093,25 @@ name = "paseo-highlight"
 version = "0.22.4-alpha.1"
 
 [[package]]
+name = "paseo-hosts"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "url",
+]
+
+[[package]]
+name = "paseo-hosts-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "paseo-hosts",
+ "paseo-ui",
+]
+
+[[package]]
 name = "paseo-network"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4151,6 +4171,8 @@ dependencies = [
  "paseo-composer",
  "paseo-composer-view",
  "paseo-protocol",
+ "paseo-terminal",
+ "paseo-terminal-view",
  "paseo-ui",
  "paseo-workspaces",
  "paseo-workspaces-view",

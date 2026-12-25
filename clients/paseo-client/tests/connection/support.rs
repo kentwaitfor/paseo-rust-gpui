@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use paseo_client::cache::{self, Cache, KeptDirectory, Key, Kind};
 use paseo_client::chats::{Around, Chats};
+use paseo_client::checkouts::Checkouts;
 use paseo_client::connection::{Connection, Effect, QuestionId, Settings, SocketId, State};
 use paseo_client::directory::Directory;
 use paseo_client::frames::Frame;
@@ -44,6 +45,7 @@ pub struct Rig {
     pub lists: Lists,
     pub directory: Directory,
     pub chats: Chats,
+    pub checkouts: Checkouts,
     /// Where those who watch lists write what they are told.
     pub told: Arc<Mutex<Vec<String>>>,
     pub now: Moment,
@@ -111,6 +113,7 @@ impl Rig {
             lists: Lists::default(),
             directory: Directory::default(),
             chats: Chats::default(),
+            checkouts: Checkouts::default(),
             told: Arc::default(),
             now: Moment {
                 steady: ms(0),
@@ -221,6 +224,14 @@ impl Rig {
         self.run();
     }
 
+    pub fn does_with_checkouts(
+        &mut self,
+        act: impl FnOnce(&mut Checkouts, &mut Connection, Moment),
+    ) {
+        act(&mut self.checkouts, &mut self.connection, self.now);
+        self.run();
+    }
+
     pub fn does_with_chats(&mut self, act: impl FnOnce(&mut Chats, &mut Around<'_>)) {
         let mut around = Around {
             now: self.now,
@@ -246,6 +257,7 @@ impl Rig {
             let effect = self
                 .lists
                 .hear(now, connection, effect)
+                .and_then(|effect| self.checkouts.hear(now, connection, effect))
                 .and_then(|effect| self.directory.hear(now, connection, effect));
             let mut around = Around {
                 now,
@@ -321,8 +333,9 @@ impl Rig {
             let wake = self.connection.wake_at();
             let lists = self.lists.wake_at();
             let directory = self.directory.wake_at();
+            let checkouts = self.checkouts.wake_at();
             let chats = self.chats.wake_at();
-            let next = [wake, lists, directory, chats, pong]
+            let next = [wake, lists, directory, checkouts, chats, pong]
                 .into_iter()
                 .flatten()
                 .min();
@@ -340,6 +353,10 @@ impl Rig {
                 self.does_with_lists(|lists, connection, now| lists.tick(now, connection));
             } else if directory == Some(next) {
                 self.directory.tick(self.now);
+            } else if checkouts == Some(next) {
+                self.does_with_checkouts(|checkouts, connection, now| {
+                    checkouts.tick(now, connection);
+                });
             } else {
                 self.chats.tick(self.now);
             }
@@ -470,16 +487,28 @@ impl Requests {
     /// What the client asked for since the last time. Nobody waits for the order between what it
     /// asks at once: first for lists, then for chats, and then for pages of one after the other.
     pub fn take(&mut self, rig: &mut Rig) -> Vec<Value> {
+        self.take_in_order(rig, |text| {
+            (text("type").contains("timeline"), text("agentId"))
+        })
+    }
+
+    /// The same, by kind of request and then by folder.
+    pub fn take_by_kind(&mut self, rig: &mut Rig) -> Vec<Value> {
+        self.take_in_order(rig, |text| (text("type"), text("cwd")))
+    }
+
+    fn take_in_order<K: Ord>(
+        &mut self,
+        rig: &mut Rig,
+        place: impl Fn(&dyn Fn(&str) -> String) -> K,
+    ) -> Vec<Value> {
         let mut sent = std::mem::take(&mut rig.sent);
         sent.retain(|(_, message)| message["type"] == "session");
         sent.sort_by_key(|(_, message)| {
-            let text = |name: &str| {
-                message["message"][name]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned()
-            };
-            (text("type").contains("timeline"), text("agentId"))
+            place(&|name| {
+                let text = message["message"][name].as_str();
+                text.unwrap_or_default().to_owned()
+            })
         });
         sent.into_iter()
             .map(|(_, mut message)| {

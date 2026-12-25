@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use crate::device::Device;
 use crate::names::Name;
+use crate::question;
 use crate::shell;
 use crate::theme::Preference;
 
@@ -41,7 +42,11 @@ impl Driver {
         view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> Self {
         let mut app = TestAppContext::single();
-        app.update(|cx| shell::init(preference, device, cx));
+        app.update(|cx| {
+            shell::init(preference, device, cx);
+            // A test has no system to ask.
+            question::draw_in_window(cx);
+        });
         let window = app.open_window(size, view);
         let mut window = VisualTestContext::from_window(window.into(), &app);
         // Then the window also tells what a screen reader would hear.
@@ -72,6 +77,19 @@ impl Driver {
         };
         self.window
             .simulate_click(place.center(), Modifiers::default());
+    }
+
+    /// Clicks with another button than the left one.
+    pub fn click_with(&mut self, button: MouseButton, name: &Name) {
+        self.hover(name);
+        let place = self.find(name).expect("the mouse is on it").center();
+        let none = Modifiers::default();
+        self.window.simulate_mouse_down(place, button, none);
+        self.window.simulate_mouse_up(place, button, none);
+    }
+
+    pub fn right_click(&mut self, name: &Name) {
+        self.click_with(MouseButton::Right, name);
     }
 
     pub fn click_at(&mut self, place: Point<Pixels>) {
