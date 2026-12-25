@@ -16,7 +16,7 @@ const READS_AT_ONCE: usize = 8;
 
 /// What the repository of each workspace, by id, looked like when it was last read.
 pub(super) struct Repositories {
-    seen: StdMutex<HashMap<String, git::State>>,
+    seen: StdMutex<HashMap<String, git::Report>>,
     pub(super) updates: Arc<Updates>,
 }
 
@@ -33,7 +33,7 @@ impl Repositories {
         if workspace.kind == WorkspaceKind::Directory {
             return;
         }
-        let Some(state) = git::state(&workspace.cwd).await else {
+        let Ok(Some(state)) = git::report(&workspace.cwd).await else {
             return;
         };
         let before = self
@@ -51,7 +51,7 @@ impl Repositories {
         }
     }
 
-    pub(super) fn seen(&self) -> std::sync::MutexGuard<'_, HashMap<String, git::State>> {
+    pub(super) fn seen(&self) -> std::sync::MutexGuard<'_, HashMap<String, git::Report>> {
         // Every change is a single step, so the map is whole after a panic.
         self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -68,13 +68,26 @@ impl Directory {
     /// What Git says about a folder. One that Paseo made is only in a repository of its own, not
     /// in one around the data folder.
     pub(super) async fn checkout(&self, path: &str) -> Checkout {
+        match self.has_repository(path) {
+            true => git::checkout(path).await,
+            false => Checkout::None,
+        }
+    }
+
+    /// The state of the repository around a folder. `None` if there is none.
+    pub async fn repository(&self, path: &str) -> Result<Option<git::Report>, git::Unreadable> {
+        match self.has_repository(path) {
+            true => git::report(path).await,
+            false => Ok(None),
+        }
+    }
+
+    /// Whether Git may look for a repository around a folder.
+    fn has_repository(&self, path: &str) -> bool {
         let mut within = Path::new(path)
             .ancestors()
             .take_while(|folder| !self.is_managed(folder));
-        match self.managed(path, &real_path(path)) {
-            Managed::Outside => git::checkout(path).await,
-            _ if within.any(|folder| folder.join(".git").exists()) => git::checkout(path).await,
-            _ => Checkout::None,
-        }
+        self.managed(path, &real_path(path)) == Managed::Outside
+            || within.any(|folder| folder.join(".git").exists())
     }
 }
