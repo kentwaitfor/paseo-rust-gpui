@@ -41,6 +41,7 @@ use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
 use crate::profiles::Profiles;
+use crate::sending::Sending;
 use crate::subagents::Subagents;
 use crate::terminal::TerminalPane;
 use crate::terminals::{Making, copy_id};
@@ -54,6 +55,7 @@ pub struct Screens {
     pub(crate) daemon: Rc<dyn Daemon>,
     pub(crate) clock: Clock,
     pub(crate) shell: WeakEntity<Shell>,
+    pub(crate) sending: Sending,
     pub(crate) told: Told,
     pub(crate) loaded: chats::Shown,
     activities: Activities,
@@ -91,7 +93,7 @@ pub struct Screens {
     pub(crate) profiles: Profiles,
     attention: Attention,
     pub(crate) projects: Projects,
-    window: AnyWindowHandle,
+    pub(crate) window: AnyWindowHandle,
     list: Entity<ListView>,
     header: Entity<HeaderView>,
     pub(crate) row: Entity<TabsView>,
@@ -100,7 +102,7 @@ pub struct Screens {
     viewed: Option<String>,
     folder: Option<String>,
     kept_open: BTreeSet<String>,
-    _subscriptions: [Subscription; 7],
+    _subscriptions: [Subscription; 8],
 }
 
 impl Screens {
@@ -149,10 +151,17 @@ impl Screens {
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
                     cx.subscribe_in(&own_shell, window, Self::hear_shell),
+                    cx.observe_global_in::<Sending>(window, |screens, window, cx| {
+                        screens.sending = Sending::of(cx);
+                        if let Some(agent) = screens.shown_agent() {
+                            screens.refresh_box(&agent, window, cx);
+                        }
+                    }),
                 ],
                 daemon,
                 clock,
                 shell: weak,
+                sending: Sending::of(cx),
                 told: Told::default(),
                 loaded: chats::Shown::default(),
                 activities: Activities::default(),

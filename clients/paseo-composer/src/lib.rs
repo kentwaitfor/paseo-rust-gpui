@@ -29,5 +29,5 @@ pub use last_used::LastUsed;
 pub use own_options::{Available, Setup};
 pub use queue::{Cause, Names, Queue, Waiting, in_chat, present};
 pub use recall::{Arrow, Recall, sent};
-pub use sending::{Button, SendBehavior, Situation};
+pub use sending::{Button, SendBehavior, SendKey, Situation};
 pub use switching::{Sent, Staged, Switching, provider_label};
