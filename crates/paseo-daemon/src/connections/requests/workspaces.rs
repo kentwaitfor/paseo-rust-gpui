@@ -15,7 +15,7 @@ use crate::connections::order::{self, Basis, By, CursorError, Rank, Sorting};
 use crate::connections::outbox::Outbox;
 use crate::connections::{
     Daemon, agent_requests, archives, config_requests, describe, label_requests, lists,
-    project_requests, recoveries, script_requests, workspace_requests,
+    project_requests, recoveries, script_requests, setup_requests, workspace_requests,
 };
 use crate::workspaces::{Filter, LabelsError, OpenError, Query};
 
@@ -48,6 +48,10 @@ pub async fn answer(
         Request::WriteProjectConfigRequest(request) => {
             config_requests::write(daemon, *request).await
         }
+        Request::WorkspaceSetupStatusRequest(request) => {
+            setup_requests::status(daemon, *request, outbox).await
+        }
+        Request::WorkspaceSetupRunRequest(request) => setup_requests::run(daemon, *request).await,
         Request::WorkspaceScriptListRequest(request) => {
             script_requests::list(daemon, *request).await
         }

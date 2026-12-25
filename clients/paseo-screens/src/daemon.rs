@@ -38,18 +38,6 @@ pub trait Daemon {
     fn retry(&self, agent: &str);
     /// The user has seen that the agent is done or has failed.
     fn clear_attention(&self, agent: &str);
-    fn send(&self, agent: &str, text: String, when: When) -> Answer<()>;
-    /// Stops the agent's turn.
-    fn stop(&self, agent: &str) -> Answer<()>;
-    /// Answers what the agent asked the user.
-    fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()>;
-    /// Takes back a message that waits. If `at_once`, it is gone from the list before the daemon
-    /// agrees.
-    fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn>;
-    /// Sends a message that waits before its turn comes. False if there was nothing to send.
-    fn send_now(&self, agent: &str, message: &str, if_working: ActiveTurnBehavior) -> Answer<bool>;
-    /// Tries again to load the messages that wait.
-    fn retry_queue(&self, agent: &str);
     /// Tells which terminals a workspace has, now and after each change, until the task is dropped.
     fn list_terminals(
         &self,
@@ -84,6 +72,18 @@ pub trait Daemon {
     ) -> Task<()>;
     /// Something for a terminal. It keeps its place among these and what [`Self::attach`] asks.
     fn tell_terminal(&self, message: SessionInboundMessage);
+    fn send(&self, agent: &str, text: String, when: When) -> Answer<()>;
+    /// Stops the agent's turn.
+    fn stop(&self, agent: &str) -> Answer<()>;
+    /// Answers what the agent asked the user.
+    fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()>;
+    /// Takes back a message that waits. If `at_once`, it is gone from the list before the daemon
+    /// agrees.
+    fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn>;
+    /// Sends a message that waits before its turn comes. False if there was nothing to send.
+    fn send_now(&self, agent: &str, message: &str, if_working: ActiveTurnBehavior) -> Answer<bool>;
+    /// Tries again to load the messages that wait.
+    fn retry_queue(&self, agent: &str);
     /// Gives a file to the daemon, which tells where it keeps it.
     fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>>;
 }
