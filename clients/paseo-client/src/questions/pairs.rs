@@ -72,6 +72,10 @@ pairs! {
         => ProjectSuggestionsResponse(ProjectSuggestionsResponse) = "project.suggestions.response" within 120,
     FetchAgentRequest(FetchAgentRequestMessage) = "fetch_agent_request"
         => FetchAgentResponse(FetchAgentResponseMessage) = "fetch_agent_response",
+    ArchiveAgentRequest(ArchiveAgentRequestMessage) = "archive_agent_request"
+        => AgentArchived(AgentArchivedMessage) = "agent_archived",
+    RefreshAgentRequest(RefreshAgentRequestMessage) = "refresh_agent_request"
+        => Status(StatusMessage) = "status",
     AgentUnarchiveRequest(AgentUnarchiveRequestMessage) = "agent.unarchive.request"
         => AgentUnarchiveResponse(AgentUnarchiveResponseMessage) = "agent.unarchive.response",
     CloseItemsRequest(CloseItemsRequestMessage) = "close_items_request"
@@ -368,6 +372,9 @@ pairs! {
         => WorkspaceCreateResponse(WorkspaceCreateResponse) = "workspace.create.response" as_long_as it_takes,
     AgentCreateRequest(AgentCreateRequest) = "agent.create.request"
         => AgentCreateResponse(AgentCreateResponse) = "agent.create.response" as_long_as it_takes,
+    // How agents were started before 0.8.
+    CreateAgentRequest(CreateAgentRequestMessage) = "create_agent_request"
+        => Status(StatusMessage) = "status" as_long_as it_takes,
     CreationSubscribeRequest(CreationSubscribeRequest) = "creation.subscribe.request"
         => CreationSubscribeResponse(CreationSubscribeResponse) = "creation.subscribe.response",
     WorkspaceClearAttentionRequest(WorkspaceClearAttentionRequest) = "workspace.clear_attention.request"
