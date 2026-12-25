@@ -82,6 +82,12 @@ pub async fn answer(
         Request::ProjectCreateDirectoryRequest(request) => {
             project_requests::make(daemon, *request, outbox).await
         }
+        Request::ProjectGithubCloneRequest(request) => {
+            project_requests::clone(daemon, *request, outbox).await
+        }
+        Request::WorkspaceGithubSearchRepositoriesRequest(request) => {
+            project_requests::search(daemon, *request).await
+        }
         Request::ProjectRenameRequest(request) => {
             project_requests::rename(daemon, *request, outbox).await
         }

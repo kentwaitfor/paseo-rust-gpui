@@ -7,6 +7,7 @@ use paseo_core::workspaces::{Checkout, Ours};
 
 mod arrivals;
 mod branches;
+mod cloning;
 mod command;
 mod commits;
 mod committed;
@@ -29,6 +30,7 @@ pub use branches::{
     Found, NotDone, Source, find, need_repository, rename, save, stashes, suggest, switch,
     take_back,
 };
+pub use cloning::{NotCloned, clone};
 pub use command::Failure;
 use command::run;
 pub use commits::commits;
