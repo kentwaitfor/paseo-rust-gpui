@@ -1,5 +1,8 @@
 //! What the message box of a new agent offers.
 
+use paseo_attachments_view::names as attached;
+
+use super::new_agents::NEW_AGENT;
 use super::*;
 
 impl App {

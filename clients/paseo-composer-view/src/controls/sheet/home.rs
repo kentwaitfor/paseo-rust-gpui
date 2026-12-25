@@ -304,7 +304,7 @@ impl Sheet {
                 icon: None,
                 is_selected: selection.chosen() == Some(at),
                 why_not: None,
-                hint: None,
+                tooltip: None,
                 is_disabled: !self.is_connected,
                 on_choose: Box::new(cx.listener(move |own, _, window, cx| {
                     own.choose(choice.clone(), window, cx);

@@ -36,6 +36,7 @@ pub use worktrees::source as worktree;
 use super::{Reply, unless_missing};
 use crate::adapters::git::{self, Report};
 use crate::code_hosts::Web;
+use crate::connections::agent_requests::on_screen;
 use crate::connections::describe::forge_web;
 use crate::connections::outbox::Outbox;
 use crate::connections::{Daemon, worktree_archives};
@@ -82,7 +83,7 @@ pub async fn answer(
             ))
         }
         Request::CreatePaseoWorktreeRequest(request) => {
-            let made = worktrees::create(daemon, *request).await;
+            let made = worktrees::create(daemon, *request, on_screen(outbox)).await;
             let made = made
                 .map(|made| SessionOutboundMessage::CreatePaseoWorktreeResponse(Box::new(made)));
             return Ok(unless_missing(text, made));
