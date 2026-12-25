@@ -129,6 +129,10 @@ impl Provider for Codex {
         checked(options.clone()).map(drop)
     }
 
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async { Ok(installed::is_there(&self.launch).await) })
+    }
+
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(self.converse(opening))
     }
@@ -887,6 +891,23 @@ impl Handle for Talk {
 
     fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
         Box::pin(self.background.stop(&self.server, id))
+    }
+
+    fn can_stop(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async {
+            if self.server.has_ended() {
+                return Ok(true);
+            }
+            let is_used = || {
+                let conversation = lock(&self.conversation);
+                conversation.has_turn() || !conversation.waiting().is_empty()
+            };
+            if is_used() || self.server.is_asked() {
+                return Ok(false);
+            }
+            let rests = background::rests(&self.server, &self.thread()).await?;
+            Ok(rests && !is_used() && !self.server.is_asked())
+        })
     }
 
     fn is_over(&self) -> bool {

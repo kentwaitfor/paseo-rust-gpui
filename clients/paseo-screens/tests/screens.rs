@@ -14,11 +14,13 @@ use jiff::tz::TimeZone;
 use paseo_chat_view::names as chat;
 use paseo_client::chats::{self, OpenChat, ShownChat, Status};
 use paseo_client::directory::{
-    Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
+    Agent, Agents, ArchiveWish, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Wanted,
+    Workspaces,
 };
 use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::questions::Failure;
+use paseo_client::subagents::SubagentKey;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::terminals::{List, Place, Terminal};
 use paseo_client::upload::{File, LARGEST_FILE};
@@ -48,6 +50,10 @@ use serde_json::{Value, json};
 
 #[path = "screens/adding.rs"]
 mod adding;
+#[path = "screens/pictures.rs"]
+mod pictures;
+#[path = "screens/subagents.rs"]
+mod subagents;
 
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -62,6 +68,8 @@ struct Asked {
     lists: Heard<List>,
     terminals: Heard<FromTerminal>,
     is_broken: Cell<bool>,
+    /// What a provider says about the next choice.
+    notice: Cell<Option<Notice>>,
     /// Its answers do not come.
     is_slow: Cell<bool>,
     /// It makes no terminals and gives none a name, for this reason.
@@ -146,6 +154,15 @@ impl Daemon for Asked {
 
     fn load_older(&self, agent: &str) {
         self.note(format!("older {agent}"));
+    }
+
+    fn view_subagent(&self, subagent: Option<&SubagentKey>) {
+        let id = subagent.map_or("nothing", |subagent| &subagent.id);
+        self.note(format!("view inside {id}"));
+    }
+
+    fn load_older_of_subagent(&self, subagent: &SubagentKey) {
+        self.note(format!("older inside {}", subagent.id));
     }
 
     fn retry(&self, agent: &str) {
@@ -300,6 +317,39 @@ impl Daemon for Asked {
         self.answer(())
     }
 
+    fn archive(&self, wish: ArchiveWish) -> Answer<paseo_screens::History> {
+        assert_eq!(wish.wanted, Wanted::Archived);
+        self.note(format!("archive {}", wish.agent));
+        self.answer(paseo_screens::History::Same)
+    }
+
+    fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<paseo_screens::History>> {
+        assert!(wishes.iter().all(|wish| wish.at_once));
+        let agents: Vec<_> = wishes.iter().map(|wish| &*wish.agent).collect();
+        self.note(format!("archive all {}", agents.join(" ")));
+        wishes
+            .iter()
+            .map(|_| self.answer(paseo_screens::History::Same))
+            .collect()
+    }
+
+    fn archive_subagents(
+        &self,
+        agent: &str,
+        ids: Vec<String>,
+        starter: Option<&str>,
+    ) -> Answer<()> {
+        let starter = starter.map(|starter| format!(" in {starter}"));
+        let starter = starter.unwrap_or_default();
+        self.note(format!("archive of {agent}{starter}: {}", ids.join(" ")));
+        self.answer(())
+    }
+
+    fn detach(&self, agent: &str) -> Answer<()> {
+        self.note(format!("detach {agent}"));
+        self.answer(())
+    }
+
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
         let how = if at_once { "cancel" } else { "edit" };
         self.note(format!("{how} {agent} {message}"));
@@ -323,7 +373,7 @@ impl Daemon for Asked {
 
     fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>> {
         self.note(format!("choose {choice:?} for {agent}"));
-        self.answer(None)
+        self.answer(self.notice.take())
     }
 
     fn follow_providers(&self, folder: Option<&str>) {
@@ -393,6 +443,8 @@ impl App {
                 owns_colors: true,
             },
             has_queue: true,
+            detaches: true,
+            shows_subagents: true,
             projects: paseo_workspaces::adding::Abilities {
                 adds: true,
                 browses: false,
@@ -494,6 +546,12 @@ impl App {
         for _ in 0..60 {
             self.driver.wait(Duration::from_millis(16));
         }
+    }
+
+    /// The short message over the app.
+    fn said(&mut self) -> String {
+        let heard = self.driver.heard(&TOAST);
+        heard.and_then(|heard| heard.label).expect("a message")
     }
 
     fn is_there(&mut self, name: &Name) -> bool {
@@ -1146,8 +1204,11 @@ fn escape_stops_the_agent_from_anywhere() {
     app.driver.press("escape");
     assert_eq!(app.asked.take(), ["stop a"]);
     app.driver.click(&shell::SIDEBAR_USAGE);
+    app.asked.is_broken.set(true);
     app.driver.press("escape");
     assert_eq!(app.asked.take(), ["stop a"]);
+    assert_eq!(app.said(), "It took too long");
+    assert!(!app.is_there(&composer::ERROR), "every message was sent");
 
     let mut app = App::open_chat(Turn::default());
     app.driver.press("escape");
@@ -1179,7 +1240,7 @@ fn messages_that_wait_can_be_changed_sent_and_taken_back() {
     let asked = ["now a one", "cancel a one", "edit a late"];
     assert_eq!(app.asked.take(), asked);
     assert_eq!(app.written(), "");
-    assert!(app.is_there(&composer::ERROR), "the agent gets it already");
+    assert_eq!(app.said(), "Message is already sending");
     app.driver.click(&composer::edit("one"));
     assert_eq!(app.written(), "waited");
 }
@@ -1244,15 +1305,12 @@ fn what_can_not_be_added_is_not() {
     app.driver.click(&composer::ATTACH);
     app.driver.click(&composer::ADD_PICTURE);
     app.driver.choose_files(None);
-    assert!(
-        !app.is_there(&composer::ERROR),
-        "the user thought better of it"
-    );
+    assert!(!app.is_there(&TOAST), "the user thought better of it");
 
     app.driver.click(&composer::ATTACH);
     app.driver.click(&composer::ADD_PICTURE);
     app.driver.choose_files(files.paths(&["a.csv"]));
-    assert!(app.is_there(&composer::ERROR));
+    assert_eq!(app.said(), "Failed to select image");
     assert!(!app.is_there(&composer::TRAY));
 
     app.driver.click(&composer::ATTACH);
@@ -1331,8 +1389,14 @@ fn another_mode_is_chosen_for_the_agent_whose_chat_is_to_see() {
 
     app.asked.take();
     app.driver.click(&composer::TEXT);
+    app.asked.notice.set(Some(Notice {
+        tone: paseo_client::directory::Tone::Warning,
+        text: "From the next turn on".into(),
+    }));
     app.driver.press("shift-tab");
     assert_eq!(app.asked.take(), [r#"choose Mode("build") for a"#]);
+    app.driver.wait(Duration::from_secs(4));
+    assert_eq!(app.said(), "From the next turn on");
     app.driver.click(&composer::MODE);
     assert!(app.is_there(&paseo_ui::picker::PICKER));
 }

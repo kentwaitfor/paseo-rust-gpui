@@ -5,6 +5,7 @@
 
 pub mod alert;
 pub mod button;
+pub mod capped;
 pub mod card;
 pub mod color;
 pub mod content;
@@ -24,11 +25,13 @@ pub mod icon;
 pub mod layout;
 pub mod lightbox;
 pub mod loader;
+pub mod logo;
 pub mod menu;
 pub mod metrics;
 pub mod names;
 pub mod overlay;
 pub mod picker;
+pub mod pill;
 pub mod pointer;
 pub mod popover;
 mod popup;

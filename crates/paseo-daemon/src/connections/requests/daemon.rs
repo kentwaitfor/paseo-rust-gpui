@@ -2,7 +2,12 @@
 
 use std::sync::Arc;
 
-use paseo_protocol::{DaemonFrame, SessionInboundMessage as Request, SessionOutboundMessage};
+use paseo_protocol::{
+    DaemonFrame, LegacyListAvailableEditorsResponseMessage,
+    LegacyListAvailableEditorsResponseMessagePayload, LegacyOpenInEditorResponseMessage,
+    LegacyOpenInEditorResponseMessagePayload, SessionInboundMessage as Request,
+    SessionOutboundMessage,
+};
 use paseo_terminals::Id;
 use serde_json::json;
 
@@ -12,6 +17,10 @@ use crate::connections::outbox::Outbox;
 use crate::connections::server_info::{self, session, status};
 use crate::connections::{Daemon, diagnostics, pairing, password_requests, settings, voice};
 use crate::lifecycle::{Notice, TerminalFate};
+
+/// For clients from before the desktop app opened files itself.
+const NO_EDITORS: &str =
+    "Editor opening moved to the desktop app and is no longer supported by the daemon";
 
 /// Gives the request back if it is about something else.
 pub async fn answer(
@@ -27,6 +36,10 @@ pub async fn answer(
         }
         Request::SetDaemonConfigRequest(request) => {
             let answer = settings::change(daemon, *request).await.map(session);
+            answer.unwrap_or_else(|error| not_done(text, &error)).into()
+        }
+        Request::DaemonConfigReloadRequest(request) => {
+            let answer = settings::reload(daemon, *request).await.map(session);
             answer.unwrap_or_else(|error| not_done(text, &error)).into()
         }
         Request::DaemonAuthPasswordSetRequest(request) => {
@@ -50,7 +63,14 @@ pub async fn answer(
         Request::SetVoiceMode(request) => voice::switch(*request).into(),
         Request::Ping(request) => server_info::pong(*request).into(),
         Request::DaemonGetStatusRequest(request) => {
-            let providers = request.include_providers != Some(false);
+            let providers = match request.include_providers {
+                Some(false) => vec![],
+                _ => {
+                    let again = request.force_refresh == Some(true);
+                    let catalogs = daemon.agents.catalogs();
+                    daemon.installations.present(catalogs, again).await
+                }
+            };
             match server_info::details(daemon, request.request_id, providers) {
                 Ok(details) => {
                     SessionOutboundMessage::DaemonGetStatusResponse(Box::new(details)).into()
@@ -62,8 +82,33 @@ pub async fn answer(
             let answer = pairing::answer(daemon, *request).map(session);
             answer.unwrap_or_else(|error| not_done(text, &error)).into()
         }
+        Request::ListAvailableEditorsRequest(request) => {
+            SessionOutboundMessage::ListAvailableEditorsResponse(Box::new(
+                LegacyListAvailableEditorsResponseMessage {
+                    r#type: Default::default(),
+                    payload: LegacyListAvailableEditorsResponseMessagePayload {
+                        request_id: request.request_id,
+                        editors: vec![],
+                        error: Some(NO_EDITORS.into()),
+                    },
+                },
+            ))
+            .into()
+        }
+        Request::OpenInEditorRequest(request) => SessionOutboundMessage::OpenInEditorResponse(
+            Box::new(LegacyOpenInEditorResponseMessage {
+                r#type: Default::default(),
+                payload: LegacyOpenInEditorResponseMessagePayload {
+                    request_id: request.request_id,
+                    error: Some(NO_EDITORS.into()),
+                },
+            }),
+        )
+        .into(),
         Request::RestartServerRequest(request) => {
             let reason = request.reason.filter(|reason| !reason.trim().is_empty());
+            let noticed = reason.as_deref().map_or("client_restart_rpc", str::trim);
+            let noticed = noticed.to_owned();
             let reason = reason.map(|reason| ("reason", reason));
             let heard = noted("restart_requested", request.request_id, reason, outbox);
             outbox.frame(heard).await;
@@ -71,7 +116,13 @@ pub async fn answer(
                 Some(true) => TerminalFate::End,
                 _ => TerminalFate::Stay,
             };
-            dispatch(daemon, &Notice::Restart { terminals });
+            dispatch(
+                daemon,
+                &Notice::Restart {
+                    terminals,
+                    reason: noticed,
+                },
+            );
             Reply::Nothing
         }
         Request::ShutdownServerRequest(request) => {
@@ -81,7 +132,13 @@ pub async fn answer(
                 Some(true) => TerminalFate::Stay,
                 _ => TerminalFate::End,
             };
-            dispatch(daemon, &Notice::Stop { terminals });
+            dispatch(
+                daemon,
+                &Notice::Stop {
+                    terminals,
+                    reason: "client_shutdown_rpc".into(),
+                },
+            );
             Reply::Nothing
         }
         other => return Err(other),

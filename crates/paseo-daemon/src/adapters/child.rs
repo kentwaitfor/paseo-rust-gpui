@@ -235,6 +235,11 @@ impl Replies {
         }
     }
 
+    /// Whether somebody waits for an answer.
+    pub fn are_expected(&self) -> bool {
+        !lock(&self.0).senders.is_empty()
+    }
+
     pub fn close(&self) {
         let mut waiting = lock(&self.0);
         waiting.closed = true;

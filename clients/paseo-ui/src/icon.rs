@@ -19,6 +19,7 @@ pub enum Icon {
     ArrowRightLeft,
     ArrowRightToLine,
     ArrowUp,
+    ArrowUpToLine,
     ArrowUpRight,
     Bell,
     Blocks,
@@ -51,6 +52,7 @@ pub enum Icon {
     Copy,
     CopyPlus,
     CopyX,
+    CornerUpLeft,
     Cpu,
     Discord,
     Download,
@@ -147,6 +149,7 @@ pub enum Icon {
     Trash,
     TriangleAlert,
     Undo,
+    Unlink,
     Upload,
     Wrench,
     X,
@@ -173,6 +176,7 @@ impl Icon {
             Self::ArrowLeftToLine => include_str!("../assets/icons/arrow-left-to-line.svg"),
             Self::ArrowRightToLine => include_str!("../assets/icons/arrow-right-to-line.svg"),
             Self::ArrowUp => include_str!("../assets/icons/arrow-up.svg"),
+            Self::ArrowUpToLine => include_str!("../assets/icons/arrow-up-to-line.svg"),
             Self::ArrowUpRight => include_str!("../assets/icons/arrow-up-right.svg"),
             Self::Bell => include_str!("../assets/icons/bell.svg"),
             Self::Blocks => include_str!("../assets/icons/blocks.svg"),
@@ -204,6 +208,7 @@ impl Icon {
             Self::Container => include_str!("../assets/icons/container.svg"),
             Self::Copy => include_str!("../assets/icons/copy.svg"),
             Self::CopyPlus => include_str!("../assets/icons/copy-plus.svg"),
+            Self::CornerUpLeft => include_str!("../assets/icons/corner-up-left.svg"),
             Self::CopyX => include_str!("../assets/icons/copy-x.svg"),
             Self::Cpu => include_str!("../assets/icons/cpu.svg"),
             Self::Discord => include_str!("../assets/brands/discord.svg"),
@@ -301,6 +306,7 @@ impl Icon {
             Self::Trash => include_str!("../assets/icons/trash.svg"),
             Self::TriangleAlert => include_str!("../assets/icons/triangle-alert.svg"),
             Self::Undo => include_str!("../assets/icons/undo-2.svg"),
+            Self::Unlink => include_str!("../assets/icons/unlink.svg"),
             Self::Upload => include_str!("../assets/icons/upload.svg"),
             Self::Wrench => include_str!("../assets/icons/wrench.svg"),
             Self::X => include_str!("../assets/icons/x.svg"),
@@ -316,6 +322,15 @@ impl Icon {
             Sizing::Touch => r#"stroke-width="1.75""#,
             Sizing::Pointer => r#"stroke-width="1.5""#,
         };
+        self.draw_lines(stroke, size)
+    }
+
+    /// With the thickest lines that Paseo has, for a small mark on a color.
+    pub fn draw_thick(self, size: Pixels) -> Svg {
+        self.draw_lines(r#"stroke-width="3""#, size)
+    }
+
+    fn draw_lines(self, stroke: &str, size: Pixels) -> Svg {
         let file = self.file().replace(r#"stroke-width="2""#, stroke);
         svg().data(file.as_bytes()).size(size).flex_none()
     }

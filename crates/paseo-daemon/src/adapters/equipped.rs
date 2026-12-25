@@ -119,6 +119,10 @@ impl Provider for Equipped {
         self.provider.program()
     }
 
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        self.provider.is_there()
+    }
+
     fn open(&self, mut opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(async move {
             let key = self.equip(&mut opening);
@@ -284,6 +288,14 @@ impl Handle for Holding {
 
     fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
         self.handle.stop_work(id)
+    }
+
+    fn can_stop(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        self.handle.can_stop()
+    }
+
+    fn stays_after_end(&self) -> bool {
+        self.handle.stays_after_end()
     }
 
     fn is_over(&self) -> bool {

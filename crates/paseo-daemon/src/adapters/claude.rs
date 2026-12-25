@@ -183,6 +183,10 @@ impl Provider for Claude {
         true
     }
 
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async { Ok(installed::is_there(&self.launch).await) })
+    }
+
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(self.converse(opening))
     }
@@ -471,6 +475,10 @@ async fn listen(talk: Weak<Talk>, number: u64, mut incoming: mpsc::UnboundedRece
                 reply = answer.map(|answer| (id, answer));
                 events
             }
+            Incoming::Stops { timers } => {
+                conversation.stops(timers);
+                vec![]
+            }
             Incoming::Thinks { helper, effort } => conversation.thinks(&helper, &effort),
             Incoming::Withdrawn(request) => conversation.withdrawn(&request).into_iter().collect(),
             Incoming::Finished { error, words } => {
@@ -654,6 +662,7 @@ impl Talk {
         let mut state = self.state.lock().await;
         state.helpers += 1;
         state.helper = Some(Arc::clone(&helper));
+        state.conversation.started();
         if let Some(warning) = warning {
             state.warned = true;
             self.publish(vec![state.conversation.warn(warning)]).await;
@@ -691,7 +700,7 @@ impl Talk {
                     return Ok(());
                 }
             };
-            if !self.runs(turn).await {
+            if !self.state.lock().await.conversation.sends(turn) {
                 // It was stopped while Claude was starting.
                 return Ok(());
             }
@@ -735,10 +744,6 @@ impl Talk {
         }
     }
 
-    async fn runs(&self, turn: &str) -> bool {
-        self.state.lock().await.conversation.runs(turn)
-    }
-
     /// Makes Claude stop. Its turn already counts as over.
     async fn halt(&self, _lane: OwnedMutexGuard<()>) {
         let (helper, unread) = {
@@ -749,6 +754,7 @@ impl Talk {
             return;
         };
         if helper.interrupt(&unread).await {
+            self.state.lock().await.conversation.forgot_messages();
             return;
         }
         // Claude would still begin a message that the user took back.
@@ -981,6 +987,15 @@ impl Handle for Talk {
 
     fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
         Box::pin(self.end_work(id))
+    }
+
+    fn can_stop(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async {
+            let state = self.state.lock().await;
+            // Otherwise something is on its way to Claude.
+            let is_quiet = self.lane.try_lock().is_ok();
+            Ok(is_quiet && state.conversation.can_stop())
+        })
     }
 
     fn close(&self) -> BoxFuture<'_, ()> {

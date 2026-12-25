@@ -149,6 +149,34 @@ impl Background {
     }
 }
 
+/// Whether no thread of the server runs a command. An older Codex does not know the question, and
+/// then nobody knows the answer.
+pub async fn rests(server: &Server, thread: &str) -> Result<bool, ProviderError> {
+    let unclear = || ProviderError("Codex did not say what runs in the background".into());
+    let answer = server.ask_within(ANSWER_LIMIT, "thread/loaded/list", json!({}));
+    let mut answer = answer.await?;
+    let loaded: Vec<String> =
+        serde_json::from_value(answer["data"].take()).map_err(|_| unclear())?;
+    let others = loaded.iter().map(String::as_str);
+    let others = others.filter(|other| *other != thread);
+    let mut asked = HashSet::new();
+    for thread in std::iter::once(thread).chain(others) {
+        if !asked.insert(thread) {
+            continue;
+        }
+        let params = json!({ "threadId": thread });
+        let method = "thread/backgroundTerminals/list";
+        let page = server.ask_within(ANSWER_LIMIT, method, params).await?;
+        let terminals = page["data"].as_array().ok_or_else(unclear)?;
+        match page.get("nextCursor") {
+            Some(Value::Null) if terminals.is_empty() => {}
+            Some(Value::Null | Value::String(_)) => return Ok(false),
+            _ => return Err(unclear()),
+        }
+    }
+    Ok(true)
+}
+
 /// The commands that a thread runs.
 async fn terminals(server: &Server, thread: &str) -> Result<Vec<Value>, Refusal> {
     let mut all = vec![];
@@ -223,7 +251,51 @@ pub async fn watch(talk: Weak<Talk>, mut changed: watch::Receiver<()>) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
+    use crate::adapters::program::Launch;
+
+    /// A Codex with the threads "own" and "other". `$1` is what it says about the commands of the
+    /// other one.
+    const PROGRAM: &str = r#"
+while IFS= read -r line; do
+  id=${line#*\"id\":}; id=${id%%[,\}]*}
+  result='{}'
+  case $line in
+    *thread/loaded/list*) result='{"data":["own","other"]}' ;;
+    *'"threadId":"own"'*) result='{"data":[],"nextCursor":null}' ;;
+    *'"threadId":"other"'*) result=$1 ;;
+    *'"initialized"'*) continue ;;
+  esac
+  printf '{"id":%s,"result":%s}\n' "$id" "$result"
+done"#;
+
+    async fn rests_with(others: &str) -> Result<bool, ProviderError> {
+        let command = ["/bin/sh", "-c", PROGRAM, "codex", others];
+        let command = command.map(str::to_owned).to_vec();
+        let launch = Launch::new("codex", Some(command), BTreeMap::new());
+        let (server, _incoming) = Server::start(&launch, &[]).await.unwrap().unwrap();
+        rests(&server, "own").await
+    }
+
+    #[tokio::test]
+    async fn codex_rests_only_if_no_thread_runs_a_command() {
+        assert_eq!(
+            rests_with(r#"{"data":[],"nextCursor":null}"#).await,
+            Ok(true)
+        );
+        let busy = [
+            r#"{"data":[{"processId":"1"}],"nextCursor":null}"#,
+            r#"{"data":[],"nextCursor":"more"}"#,
+        ];
+        for others in busy {
+            assert_eq!(rests_with(others).await, Ok(false));
+        }
+        for others in [r#"{"data":[]}"#, "{}"] {
+            assert!(rests_with(others).await.is_err());
+        }
+    }
 
     #[test]
     fn a_command_of_the_turn_counts_only_after_it() {

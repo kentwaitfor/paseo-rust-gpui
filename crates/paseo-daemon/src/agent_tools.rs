@@ -52,6 +52,25 @@ pub type Arguments = Map<String, Value>;
 /// What a tool found out, or what the agent did wrong.
 pub type Outcome = Result<Value, String>;
 
+/// Why a tool did not work.
+#[derive(Debug, Default, PartialEq)]
+pub struct Failure {
+    pub text: String,
+    /// What programs tell the reasons apart by.
+    pub code: Option<&'static str>,
+    /// All of it in a form that a program can read.
+    pub facts: Option<Value>,
+}
+
+impl From<String> for Failure {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
+    }
+}
+
 /// Does what one caller asks for.
 pub trait Toolbox: Sync {
     /// The name of this daemon.
@@ -64,5 +83,9 @@ pub trait Toolbox: Sync {
     fn has(&self, tool: &str) -> bool;
 
     /// The arguments fit the tool's schema.
-    fn call<'a>(&'a self, tool: &'a str, arguments: Map<String, Value>) -> BoxFuture<'a, Outcome>;
+    fn call<'a>(
+        &'a self,
+        tool: &'a str,
+        arguments: Map<String, Value>,
+    ) -> BoxFuture<'a, Result<Value, Failure>>;
 }

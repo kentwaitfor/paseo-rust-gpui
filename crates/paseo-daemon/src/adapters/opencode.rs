@@ -18,6 +18,7 @@ mod options;
 mod plugin;
 mod prompt;
 mod requests;
+mod resting;
 mod server;
 mod service;
 #[cfg(test)]
@@ -708,6 +709,10 @@ impl Provider for OpenCode {
         Box::pin(self.list(cwd))
     }
 
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async { Ok(program_text::is_there(&self.launch).await) })
+    }
+
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(self.converse(opening))
     }
@@ -840,6 +845,18 @@ impl Handle for Conversation {
             api, cwd, shells, ..
         } = &*self.talk;
         Box::pin(shells.stop(api, cwd, id))
+    }
+
+    fn stays_after_end(&self) -> bool {
+        true
+    }
+
+    fn can_stop(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        let is_last = |server: &Arc<Server>| Arc::strong_count(server) == 1;
+        let ends_server = lock(&self.server).as_ref().is_some_and(is_last);
+        Box::pin(
+            async move { Ok(!self.is_over() && resting::rests(&self.talk, ends_server).await?) },
+        )
     }
 
     fn is_over(&self) -> bool {
@@ -1310,6 +1327,39 @@ mod tests {
         assert_eq!(scene.server.asked_for(path)[0]["decision"], "reject");
         scene.server.finish_answer();
         assert!(matches!(scene.end().await, Outcome::Completed { .. }));
+    }
+
+    #[tokio::test]
+    async fn opencode_stays_while_something_goes_on_or_waits() {
+        let mut scene = Scene::open(json!({})).await;
+        let handle = Arc::clone(&scene.opened.handle);
+        assert_eq!(handle.can_stop().await, Ok(true));
+        scene.say("1", "LONG").await;
+        assert_eq!(handle.can_stop().await, Ok(false));
+        scene.server.finish_answer();
+        scene.end().await;
+        assert_eq!(handle.can_stop().await, Ok(true));
+
+        scene.server.start_helper("ses_helper1", "ses_1");
+        scene.server.start_helper("ses_helper2", "ses_helper1");
+        scene.server.helper_says("ses_helper1", &["Done"]);
+        scene.server.helper_says("ses_helper2", &["Done"]);
+        scene.server.finish_helper("ses_helper1", "Done");
+        assert_eq!(handle.can_stop().await, Ok(false));
+        scene.server.finish_helper("ses_helper2", "Done");
+        assert_eq!(handle.can_stop().await, Ok(true));
+
+        for id in ["ses_1", "ses_helper2"] {
+            scene.server.leave_waiting(Some(id));
+            assert_eq!(handle.can_stop().await, Ok(false));
+        }
+        scene.server.leave_waiting(None);
+        assert_eq!(handle.can_stop().await, Ok(true));
+        scene.server.leave_running("sh_1");
+        assert_eq!(handle.can_stop().await, Ok(false));
+        handle.close().await;
+        assert_eq!(handle.can_stop().await, Ok(false));
+        assert!(handle.stays_after_end());
     }
 
     #[tokio::test]

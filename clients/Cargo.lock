@@ -3946,6 +3946,8 @@ dependencies = [
  "paseo-screens",
  "paseo-settings",
  "paseo-settings-view",
+ "paseo-setup",
+ "paseo-setup-view",
  "paseo-terminal",
  "paseo-ui",
  "paseo-workspaces",
@@ -4066,7 +4068,7 @@ dependencies = [
  "paseo-attachments",
  "paseo-client",
  "paseo-protocol",
- "paseo-search",
+ "paseo-text-match",
  "serde",
  "serde_json",
 ]
@@ -4203,10 +4205,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "paseo-search"
-version = "0.22.4-alpha.1"
-
-[[package]]
 name = "paseo-settings"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4221,9 +4219,30 @@ dependencies = [
  "paseo-highlight",
  "paseo-hosts",
  "paseo-settings",
+ "paseo-shortcuts",
  "paseo-ui",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "paseo-setup"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-setup-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-settings",
+ "paseo-settings-view",
+ "paseo-setup",
+ "paseo-ui",
 ]
 
 [[package]]
@@ -4272,8 +4291,8 @@ dependencies = [
  "image",
  "paseo-content",
  "paseo-highlight",
- "paseo-search",
  "paseo-shortcuts",
+ "paseo-text-match",
  "paseo-ui",
  "serde",
  "serde_json",
@@ -4297,8 +4316,10 @@ name = "paseo-workspaces-view"
 version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
+ "gpui_platform",
  "jiff",
  "paseo-client",
+ "paseo-content",
  "paseo-protocol",
  "paseo-ui",
  "paseo-workspaces",

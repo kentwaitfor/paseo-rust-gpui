@@ -6,18 +6,22 @@ use std::collections::BTreeSet;
 
 use paseo_client::chat::Time;
 use paseo_client::directory::{Agent, Progress};
+use paseo_client::subagents::{self, SubagentKey};
 use paseo_client::terminals;
 use paseo_protocol::WorkspaceScriptPayload;
 
 use crate::activity::{Agents, counts_for, workspace_of};
 use crate::key::WorkspaceKey;
 use crate::state::State;
+use crate::subagents::Row;
 
 /// What a tab is about, with the daemon's ID of it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Subject {
     Agent(String),
     Terminal(String),
+    /// What the provider of an agent started by itself.
+    Subagent(SubagentKey),
 }
 
 /// What has a tab, from left to right, and which of them is to see.
@@ -39,6 +43,8 @@ pub struct Tab {
     /// `None` until it has a name of its own.
     pub title: Option<String>,
     pub state: Option<State>,
+    /// Of an agent or a subagent that is known.
+    pub provider: Option<String>,
     pub is_selected: bool,
     /// Only of an agent.
     pub last_activity: Option<Time>,
@@ -100,7 +106,7 @@ impl Tabs {
     pub fn agents(&self) -> impl Iterator<Item = &String> {
         self.open.iter().filter_map(|open| match open {
             Subject::Agent(id) => Some(id),
-            Subject::Terminal(_) => None,
+            Subject::Terminal(_) | Subject::Subagent(_) => None,
         })
     }
 
@@ -149,7 +155,8 @@ impl Tabs {
             let asked = self.asked.clone();
             self.close_unless(|subject| match subject {
                 Subject::Agent(id) => is_here(id) || asked.contains(id),
-                Subject::Terminal(_) => true,
+                // These stay until the user closes them, as in the original.
+                Subject::Terminal(_) | Subject::Subagent(_) => true,
             });
         }
         let mut news: Vec<_> = agents
@@ -169,7 +176,7 @@ impl Tabs {
     pub fn follow_terminals(&mut self, list: &terminals::List, scripts: &[WorkspaceScriptPayload]) {
         if list.progress == Progress::Ready {
             self.close_unless(|subject| match subject {
-                Subject::Agent(_) => true,
+                Subject::Agent(_) | Subject::Subagent(_) => true,
                 Subject::Terminal(id) => list.get(id).is_some(),
             });
         }
@@ -190,6 +197,7 @@ impl Tabs {
         &self,
         agent: impl Fn(&str) -> Option<&'a Agent>,
         terminals: &terminals::List,
+        subagents: &subagents::Shown,
     ) -> Vec<Tab> {
         let tab = |subject: &Subject| {
             let is_selected = self.selected.as_ref() == Some(subject);
@@ -201,6 +209,7 @@ impl Tabs {
                     Tab {
                         title: said.and_then(|said| own_title(said.title.as_deref()?)),
                         state: agent.map(State::of),
+                        provider: said.map(|said| said.provider.clone()),
                         last_activity: said.and_then(|said| Time::parse(&said.updated_at)),
                         is_selected,
                         subject,
@@ -213,6 +222,22 @@ impl Tabs {
                     Tab {
                         title: is_known.then(|| label.unwrap_or("Terminal").into()),
                         state: terminal.and_then(|terminal| terminal.mark).map(State::from),
+                        provider: None,
+                        last_activity: None,
+                        is_selected,
+                        subject,
+                    }
+                }
+                Subject::Subagent(key) => {
+                    let known = subagents.get(&key.agent, &key.id);
+                    let row = known.map(Row::of_provider);
+                    // Until more is known, that of the agent is the best guess.
+                    let starter = agent(&key.agent).map(|agent| &agent.said.provider);
+                    let provider = row.as_ref().map(|row| &row.provider);
+                    Tab {
+                        provider: provider.or(starter).cloned(),
+                        state: row.as_ref().map(|row| row.state),
+                        title: known.map(|known| title_of(known).into()),
                         last_activity: None,
                         is_selected,
                         subject,
@@ -263,6 +288,12 @@ impl Tabs {
         }
         self.selected = subject;
     }
+}
+
+fn title_of(subagent: &subagents::Subagent) -> &str {
+    let said = [&subagent.said.description, &subagent.said.title];
+    let mut says = said.into_iter().flatten().map(|text| text.trim());
+    says.find(|text| !text.is_empty()).unwrap_or("Subagent")
 }
 
 fn workspace_id(agent: &Agent) -> Option<&str> {
@@ -353,6 +384,22 @@ mod tests {
         terminals::List::default()
     }
 
+    fn none_inside() -> subagents::Shown {
+        subagents::Shown::default()
+    }
+
+    fn inside(id: &str, description: &str) -> subagents::Subagent {
+        let said = json!({
+            "id": id, "parentAgentId": "a", "provider": "mock", "title": "Explore",
+            "description": description, "status": "failed", "createdAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-01T00:00:00Z", "toolCallId": null,
+        });
+        subagents::Subagent {
+            said: serde_json::from_value(said).unwrap(),
+            is_put_away: true,
+        }
+    }
+
     fn tabs() -> Tabs {
         Tabs::new(WorkspaceKey {
             host: HostId("host".into()),
@@ -426,7 +473,10 @@ mod tests {
         tabs.go_to(of("asked"));
         tabs.follow([].iter(), true);
         assert_eq!(tabs.open(), own(&["asked"]));
-        assert_eq!(tabs.shown(|_| None, &none_yet())[0].title, None);
+        assert_eq!(
+            tabs.shown(|_| None, &none_yet(), &none_inside())[0].title,
+            None
+        );
         let none = json!({});
         tabs.follow([agent("asked", "here", 1, &none)].iter(), true);
         tabs.follow([].iter(), true);
@@ -470,7 +520,8 @@ mod tests {
     fn a_terminal_always_has_a_title_once_the_list_is_there() {
         let mut tabs = tabs();
         tabs.go_to(Subject::Terminal("t".into()));
-        let title = |list: &terminals::List| tabs.shown(|_| None, list)[0].title.clone();
+        let title =
+            |list: &terminals::List| tabs.shown(|_| None, list, &none_inside())[0].title.clone();
         assert_eq!(title(&none_yet()), None);
         assert_eq!(title(&list(Progress::Ready, &[])).unwrap(), "Terminal");
         let mut own = list(Progress::Ready, &["t"]);
@@ -482,7 +533,28 @@ mod tests {
         };
         own.terminals = [terminal].into();
         assert_eq!(title(&own).unwrap(), "Terminal");
-        assert_eq!(tabs.shown(|_| None, &own)[0].state, Some(State::Attention));
+        assert_eq!(
+            tabs.shown(|_| None, &own, &none_inside())[0].state,
+            Some(State::Attention)
+        );
+    }
+
+    #[test]
+    fn a_subagent_of_a_provider_keeps_its_tab() {
+        let mut tabs = tabs();
+        for id in ["known", "other", "unknown"] {
+            let (agent, id) = ("a".into(), id.into());
+            tabs.go_to(Subject::Subagent(SubagentKey { agent, id }));
+        }
+        tabs.follow([].iter(), true);
+        tabs.follow_terminals(&list(Progress::Ready, &[]), &[]);
+        let all = [inside("known", " Look around "), inside("other", "")];
+        let all = subagents::Shown::new(true, all);
+        let shown = tabs.shown(|_| None, &none_yet(), &all);
+        let titles: Vec<_> = shown.iter().map(|tab| tab.title.as_deref()).collect();
+        assert_eq!(titles, [Some("Look around"), Some("Explore"), None]);
+        assert_eq!(shown[0].state, Some(State::Failed));
+        assert_eq!((shown[2].state, &shown[2].provider), (None, &None));
     }
 
     #[test]
@@ -509,7 +581,7 @@ mod tests {
         ] {
             let agent = agent("a", "here", 1, &json!({ "title": title }));
             tabs.follow([&agent].into_iter(), true);
-            let tab = &tabs.shown(|_| Some(&agent), &none_yet())[0];
+            let tab = &tabs.shown(|_| Some(&agent), &none_yet(), &none_inside())[0];
             assert_eq!(tab.title.as_deref(), shown);
             assert_eq!(tab.state, Some(State::Done));
             assert!(tab.is_selected);
