@@ -46,6 +46,9 @@ use paseo_workspaces::{HostId, Subject, WorkspaceKey};
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
 
+#[path = "screens/adding.rs"]
+mod adding;
+
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
 const PICTURE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>"#;
@@ -390,6 +393,13 @@ impl App {
                 owns_colors: true,
             },
             has_queue: true,
+            projects: paseo_workspaces::adding::Abilities {
+                adds: true,
+                browses: false,
+                clones: true,
+                searches_repositories: true,
+                creates_folders: true,
+            },
             switches_providers: true,
             directory: directory(agents),
             ..Told::default()
@@ -477,6 +487,13 @@ impl App {
     fn written(&mut self) -> String {
         let heard = self.driver.heard(&composer::TEXT).expect("a box");
         heard.value.unwrap_or_default()
+    }
+
+    /// Until sheets have come or gone and searches are over.
+    fn settle(&mut self) {
+        for _ in 0..60 {
+            self.driver.wait(Duration::from_millis(16));
+        }
     }
 
     fn is_there(&mut self, name: &Name) -> bool {
