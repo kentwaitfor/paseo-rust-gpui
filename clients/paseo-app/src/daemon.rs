@@ -42,7 +42,7 @@ use paseo_screens::{
     Switched, Told, Waited, Web, Withdrawn,
 };
 use paseo_settings_view::{
-    Host, HostChange, Known, Problem, Reach, SettingsScreen, Speed, Updates, Way,
+    Host, HostChange, Known, Problem, Reach, SettingsScreen, SetupAgain, Speed, Updates, Way,
 };
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
@@ -719,6 +719,11 @@ pub(crate) fn connect(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Daemons> {
+    let again = guide.clone();
+    cx.subscribe(&settings, move |_, _: &SetupAgain, cx| {
+        again.update(cx, |guide, cx| guide.reopen(cx));
+    })
+    .detach();
     let daemons = cx.new(|cx| Daemons::new(shell, settings.clone(), guide, storage, window, cx));
     let changing = daemons.clone();
     window
