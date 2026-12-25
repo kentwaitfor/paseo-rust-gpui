@@ -70,7 +70,7 @@ impl Beginner<'_> {
             if self.silencer.is_some() {
                 return Ok(None);
             }
-            if let Some(mode) = self.modes.iter().find(|mode| mode.unattended) {
+            if let Some(mode) = self.modes.iter().find(|mode| mode.is_unattended()) {
                 return Ok(Some(mode.id.clone()));
             }
         }
@@ -108,7 +108,7 @@ mod tests {
             icon: None,
             color_tier: None,
             permission_tier: None,
-            unattended,
+            unattended: unattended.then_some(true),
         };
         all.iter().map(mode).collect()
     }

@@ -34,11 +34,19 @@ name = "pictures"
 required-features = ["driver"]
 
 [[example]]
+name = "code"
+required-features = ["driver"]
+
+[[example]]
+name = "diffs"
+required-features = ["driver"]
+
+[[example]]
 name = "pickers"
 required-features = ["driver"]
 
 [[example]]
-name = "code"
+name = "menus"
 required-features = ["driver"]
 
 [[example]]

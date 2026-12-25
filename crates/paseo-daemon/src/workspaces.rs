@@ -20,6 +20,7 @@ mod lists;
 mod managed;
 mod projects;
 mod repositories;
+mod roots;
 mod worktrees;
 
 pub use filter::{Filter, Query};
@@ -28,7 +29,7 @@ pub use labels::{LabelNews, LabelsError};
 pub use managed::Cleared;
 pub use repositories::Reading;
 use repositories::Repositories;
-pub use worktrees::{Source, folder_name};
+pub use worktrees::{Own, Source, folder_name, own};
 
 pub struct Directory {
     known: Mutex<Workspaces>,
@@ -45,6 +46,7 @@ pub struct Directory {
     repositories: Repositories,
     /// The workspaces that are being put away, by id, and since when.
     archiving: StdMutex<HashMap<String, String>>,
+    turns: worktrees::Turns,
 }
 
 /// A workspace with its project, as they are now.
@@ -142,6 +144,7 @@ impl Directory {
             user_home,
             repositories: Repositories::new(updates),
             archiving: StdMutex::default(),
+            turns: worktrees::Turns::default(),
         })
     }
 
@@ -290,6 +293,7 @@ mod tests {
         let (again, mut heard) = load(&base);
         assert_eq!(again.list(&Filter::default()).await[0].git, None);
         assert_eq!(again.read_folder(&repo).await, Reading::New);
+        assert_eq!(heard.recv().await, Some(Update::Checkout(repo.clone())));
         assert_eq!(heard.recv().await, Some(Update::Workspace(id.clone())));
         assert_eq!(again.read_folder(&repo).await, Reading::Same);
         assert!(heard.try_recv().is_err());

@@ -163,7 +163,11 @@ async fn open_project(
         Ok(entry) => {
             let entry = recoveries::with_agents(daemon, entry).await;
             let scripts = daemon.scripts.of(&entry.workspace).await;
-            (Some(describe::workspace(entry, scripts)), None, None)
+            (
+                Some(describe::workspace(entry, scripts, &daemon.code_hosts)),
+                None,
+                None,
+            )
         }
         Err(error) => {
             let code = matches!(error, OpenError::NotFound(_)).then_some(Some(
@@ -226,7 +230,8 @@ pub async fn fetch_workspaces(
             continue;
         };
         let scripts = daemon.scripts.shown(&configured, &entry.workspace);
-        let row = describe::listed(entry, scripts, &agents, &terminals, standings);
+        let hosts = &daemon.code_hosts;
+        let row = describe::listed(entry, scripts, &agents, &terminals, standings, hosts);
         rows.push((Rank::of_workspace(&row, closeness), row));
     }
     let sort = request.sort.unwrap_or_default();
