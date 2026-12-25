@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
-use super::{is_off, is_on};
+use super::{is_off, is_on, log};
 
 /// What the daemon takes over while it runs: where it is in the file, and in the settings that
 /// clients see. Who may reach the daemon is not here. That changes only with a restart.
@@ -213,7 +213,10 @@ fn fixed(variables: &Variables) -> Vec<&'static str> {
         ("features.webUi.enabled", switches("PASEO_WEB_UI_ENABLED")),
         ("features.webUi.distDir", has("PASEO_WEB_UI_DIST_DIR")),
     ];
-    let chosen = all.into_iter().filter(|(_, is_chosen)| *is_chosen);
+    let all = all
+        .into_iter()
+        .chain(log::fixed(|name| variables.get(name)));
+    let chosen = all.filter(|(_, is_chosen)| *is_chosen);
     chosen.map(|(path, _)| path).collect()
 }
 

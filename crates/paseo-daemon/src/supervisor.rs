@@ -19,6 +19,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 use crate::adapters::lock_file::{Endpoints, LockFile};
 use crate::adapters::log_file::LogFile;
 use crate::adapters::{files, machine};
+use crate::config::LogPlace;
 use crate::lifecycle::{Notice, TerminalFate};
 use crate::terminal_worker::{GRACE as GRACE_OF_TERMINALS, reap};
 
@@ -51,7 +52,12 @@ impl Asked {
 }
 
 /// Runs until the daemon ends, with `options` for every worker, and returns the exit code.
-pub async fn run(home: &Path, desktop: bool, options: &[String]) -> anyhow::Result<u8> {
+pub async fn run(
+    home: &Path,
+    log: LogPlace,
+    desktop: bool,
+    options: &[String],
+) -> anyhow::Result<u8> {
     let mut signals = Signals {
         terminate: signal(SignalKind::terminate())?,
         interrupt: signal(SignalKind::interrupt())?,
@@ -59,7 +65,7 @@ pub async fn run(home: &Path, desktop: bool, options: &[String]) -> anyhow::Resu
     files::private_folder(home)?;
     let name = machine::host_name().await;
     let lock = tokio::task::block_in_place(|| LockFile::acquire(home, &name, desktop))?;
-    let log = Log::new(home);
+    let log = Log::new(log);
     let program = std::env::current_exe().context("cannot find this program")?;
     loop {
         log.say("Spawning worker");
@@ -94,11 +100,11 @@ async fn end_terminals(home: &Path, log: &Log, when: &str) {
 }
 
 /// Writes why the start failed to both places where the user can look.
-pub fn report_failure(home: Option<&Path>, error: &anyhow::Error) {
+pub fn report_failure(log: Option<LogPlace>, error: &anyhow::Error) {
     let message = format!("{error:#}");
     let _ = writeln!(std::io::stderr(), "{message}");
-    if let Some(home) = home {
-        LogFile::new(home).write(&log_line("fatal", &message));
+    if let Some(place) = log {
+        LogFile::new(place).write(&log_line("fatal", &message));
     }
 }
 
@@ -294,13 +300,13 @@ async fn copy(from: Option<ChildStderr>, log: Log) {
     }
 }
 
-/// Goes to `daemon.log` and to the terminal, if there is one.
+/// Goes to the log and to the terminal, if there is one.
 #[derive(Clone)]
 struct Log(Arc<Mutex<LogFile>>);
 
 impl Log {
-    fn new(home: &Path) -> Self {
-        Self(Arc::new(Mutex::new(LogFile::new(home))))
+    fn new(place: LogPlace) -> Self {
+        Self(Arc::new(Mutex::new(LogFile::new(place))))
     }
 
     fn say(&self, message: &str) {

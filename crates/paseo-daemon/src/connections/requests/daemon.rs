@@ -8,6 +8,7 @@ use serde_json::json;
 
 use super::{Reply, failed, not_done};
 use crate::adapters::log_file::LogFile;
+use crate::config::LogPlace;
 use crate::connections::outbox::Outbox;
 use crate::connections::server_info::{self, session, status};
 use crate::connections::{Daemon, diagnostics, pairing, password_requests, settings, voice};
@@ -103,7 +104,8 @@ fn dispatch(daemon: &Daemon, notice: &Notice) {
         "msg": "Lifecycle intent dispatched",
         "intent": notice,
     });
-    LogFile::new(&daemon.home).write(format!("{line}\n").as_bytes());
+    let place = LogPlace::usual(&daemon.home);
+    LogFile::new(place).write(format!("{line}\n").as_bytes());
 }
 
 /// Tells the client that its request about the daemon itself was heard.

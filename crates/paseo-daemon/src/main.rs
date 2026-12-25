@@ -34,7 +34,12 @@ use std::process::ExitCode;
 
 use anyhow::bail;
 
-use crate::config::{Config, Places, Variables};
+use tracing::level_filters::LevelFilter;
+use tracing_subscriber::filter::Targets;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+
+use crate::config::{Config, LogFormat, LogLevel, LogPlace, LogStyle, Places, Variables};
 
 /// Options that count before what the environment says, with the variable and the value that they
 /// stand for. Where two name the same variable, the later one here wins.
@@ -48,6 +53,32 @@ const OPTIONS: [(&str, &str, &str); 5] = [
 
 /// The first option when this program becomes the one that runs in a terminal.
 const STARTER: &str = "terminal-starter";
+
+/// The mark of what ends the daemon. The log always has it.
+const FATAL: &str = "fatal";
+
+/// Sends what happens to the supervisor, which has the log.
+fn write_log(style: LogStyle) {
+    let level = match style.level {
+        LogLevel::Trace => LevelFilter::TRACE,
+        LogLevel::Debug => LevelFilter::DEBUG,
+        LogLevel::Info => LevelFilter::INFO,
+        LogLevel::Warn => LevelFilter::WARN,
+        LogLevel::Error => LevelFilter::ERROR,
+        LogLevel::Fatal => LevelFilter::OFF,
+    };
+    // Libraries say everything that goes over a connection at the lowest levels, with passwords and keys.
+    let shown = Targets::new()
+        .with_default(level.min(LevelFilter::INFO))
+        .with_target("paseo", level)
+        .with_target(FATAL, LevelFilter::ERROR);
+    let lines = tracing_subscriber::fmt::layer().with_writer(std::io::stderr);
+    let all = tracing_subscriber::registry().with(shown);
+    match style.format {
+        LogFormat::Json => all.with(lines.json()).init(),
+        LogFormat::Pretty => all.with(lines.with_ansi(true)).init(),
+    }
+}
 
 fn main() -> ExitCode {
     let mut arguments = std::env::args_os().skip(1);
@@ -77,10 +108,9 @@ fn main() -> ExitCode {
         }
     };
     if is_worker {
-        tracing_subscriber::fmt()
-            .json()
-            .with_writer(std::io::stderr)
-            .init();
+        let places = Places::find(&variable);
+        let style = places.map(|places| LogStyle::find(&places.home, &variable));
+        write_log(style.unwrap_or_default());
         let config = Config::load(&variable).map(|mut config| {
             config.settings = config.settings.with_variables(Variables::new(variable));
             config
@@ -90,33 +120,44 @@ fn main() -> ExitCode {
         std::process::exit(match ended {
             Ok(()) => 0,
             Err(error) => {
-                tracing::error!("{error:#}");
+                tracing::error!(target: FATAL, "{error:#}");
                 1
             }
         });
     }
     let places = Places::find(&variable);
-    let home = places.as_ref().ok().map(|places| places.home.clone());
-    let ended = places.and_then(|places| match unknown {
-        Some(argument) => bail!("unknown option: {argument}"),
-        None => supervise(
+    let mut log = None;
+    let ended = places.and_then(|places| {
+        // A failure is written there until the user's own place is known.
+        let usual = log.insert(LogPlace::usual(&places.home));
+        *usual = LogPlace::find(&places.home, &variable)?;
+        if let Some(argument) = unknown {
+            bail!("unknown option: {argument}");
+        }
+        supervise(
             &places,
+            usual.clone(),
             variable("PASEO_DESKTOP_MANAGED").as_deref() == Some("1"),
             &options,
-        ),
+        )
     });
     match ended {
         Ok(code) => code.into(),
         Err(error) => {
-            supervisor::report_failure(home.as_deref(), &error);
+            supervisor::report_failure(log, &error);
             ExitCode::FAILURE
         }
     }
 }
 
 #[tokio::main]
-async fn supervise(places: &Places, desktop: bool, options: &[String]) -> anyhow::Result<u8> {
-    supervisor::run(&places.home, desktop, options).await
+async fn supervise(
+    places: &Places,
+    log: LogPlace,
+    desktop: bool,
+    options: &[String],
+) -> anyhow::Result<u8> {
+    supervisor::run(&places.home, log, desktop, options).await
 }
 
 #[tokio::main]
