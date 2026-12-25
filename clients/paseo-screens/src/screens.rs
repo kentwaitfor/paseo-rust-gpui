@@ -21,7 +21,7 @@ use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::{
     Activities, Arrangement, Heading, Host, HostId, List, Tabs, WorkspaceKey, list,
 };
-use paseo_workspaces_view::{HeaderView, ListEvent, ListView, TabsEvent, TabsView};
+use paseo_workspaces_view::{HeaderView, ListEvent, ListView, SwitcherView, TabsEvent, TabsView};
 
 use crate::attention::Attention;
 use crate::boxes::Boxes;
@@ -52,11 +52,12 @@ pub struct Screens {
     list: Entity<ListView>,
     header: Entity<HeaderView>,
     row: Entity<TabsView>,
+    switcher: Entity<SwitcherView>,
     /// What the daemon knows of this.
     viewed: Option<String>,
     folder: Option<String>,
     kept_open: BTreeSet<String>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl Screens {
@@ -79,10 +80,12 @@ impl Screens {
             let list = cx.new(|_| ListView::new(top, nothing, move |cx| time(cx)));
             let time = clock.clone();
             let row = cx.new(|_| TabsView::new(move |cx| time(cx)));
+            let switcher = cx.new(SwitcherView::new);
             let mut screens = Self {
                 _subscriptions: [
                     cx.subscribe_in(&list, window, Self::hear_list),
                     cx.subscribe_in(&row, window, Self::hear_tabs),
+                    cx.subscribe_in(&switcher, window, Self::hear_tabs),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
                 ],
@@ -100,8 +103,9 @@ impl Screens {
                 providers: BTreeMap::new(),
                 attention: Attention::default(),
                 list,
-                header: cx.new(|_| HeaderView::default()),
+                header: cx.new(|_| HeaderView::new(switcher.clone())),
                 row,
+                switcher,
                 viewed: None,
                 folder: None,
                 kept_open: BTreeSet::new(),
@@ -220,8 +224,9 @@ impl Screens {
 
         let tabs = self.selected.as_ref().and_then(|key| self.tabs.get(key));
         let tabs = tabs.map(|tabs| tabs.shown(|id| self.agent(id)));
-        self.row
-            .update(cx, |view, cx| view.show(tabs.unwrap_or_default(), cx));
+        let tabs = tabs.unwrap_or_default();
+        self.switcher.update(cx, |view, cx| view.show(&tabs, cx));
+        self.row.update(cx, |view, cx| view.show(tabs, cx));
 
         self.show_chats(window, cx);
         self.tell_daemon();
@@ -381,9 +386,10 @@ impl Screens {
         self.show(window, cx);
     }
 
-    fn hear_tabs(
+    /// Of the row and of the list in the header.
+    fn hear_tabs<V>(
         &mut self,
-        _: &Entity<TabsView>,
+        _: &Entity<V>,
         event: &TabsEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
