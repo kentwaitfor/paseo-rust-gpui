@@ -69,6 +69,10 @@ impl Engine for Lines {
         self.rows.get(row).cloned()
     }
 
+    fn link(&self, _: usize, _: usize) -> Option<String> {
+        None
+    }
+
     fn cursor(&self) -> Cursor {
         Cursor {
             row: self.rows.len() - 1 - self.history(),
@@ -371,6 +375,38 @@ fn a_right_click_asks_for_a_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_click_on_a_link_opens_it(cx: &mut TestAppContext) {
+    let mut used = Used::open(cx, "see https://a.example/x now");
+    let hover = |used: &mut Used, at| {
+        used.cx.simulate_mouse_move(at, None, Modifiers::default());
+        used.view
+            .read_with(used.cx, |view, _| view.terminal().is_on_link())
+    };
+    let (before, on, end) = (used.cell(0, 1), used.cell(0, 6), used.cell(0, 15));
+    assert!(!hover(&mut used, before));
+    assert!(hover(&mut used, on));
+    let opened = |used: &mut Used| {
+        let told = used.told().into_iter().filter_map(|event| match event {
+            TerminalEvent::Open(page) => Some(page),
+            _ => None,
+        });
+        told.collect::<Vec<_>>()
+    };
+    used.press(on, MouseButton::Left);
+    assert!(opened(&mut used).is_empty());
+    used.release(on, MouseButton::Left);
+    assert_eq!(opened(&mut used), ["https://a.example/x"]);
+    // It has to go down and up on the link, and the right button has a menu.
+    assert!(!hover(&mut used, before));
+    used.press(before, MouseButton::Left);
+    used.drag(end);
+    used.release(end, MouseButton::Left);
+    used.press(on, MouseButton::Right);
+    used.release(on, MouseButton::Right);
+    assert!(opened(&mut used).is_empty());
+}
+
+#[gpui::test]
 fn two_clicks_select_a_word(cx: &mut TestAppContext) {
     let mut used = Used::open(cx, TEXT);
     let at = used.cell(1, 7);
@@ -392,7 +428,15 @@ fn others_hear_about_a_size_when_it_settled(cx: &mut TestAppContext) {
     let mut used = Used::open(cx, TEXT);
     used.cx.simulate_resize(size(px(300.), px(200.)));
     used.cx.simulate_resize(size(px(400.), px(300.)));
-    assert!(used.told().is_empty());
+    let told = used.told();
+    // The owner knows how large it is at once.
+    assert!(
+        matches!(
+            told[..],
+            [TerminalEvent::Measured(one), TerminalEvent::Measured(two)] if one != two
+        ),
+        "{told:?}"
+    );
     used.wait(100);
     let told = used.told();
     let [TerminalEvent::Resize(resize)] = told[..] else {

@@ -130,7 +130,8 @@ pub async fn own_instructions<const N: usize>(
     cwd: &str,
     names: [&str; N],
 ) -> [Option<String>; N] {
-    let Checkout::Git { root, .. } = git::checkout(cwd, daemon.workspaces.all_worktrees()).await
+    let Ok(Checkout::Git { root, .. }) =
+        git::checkout(cwd, daemon.workspaces.all_worktrees()).await
     else {
         return names.map(|_| None);
     };

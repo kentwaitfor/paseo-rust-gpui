@@ -2,16 +2,22 @@
 //!
 //! As in the original, they are asked for after each new connection, and the daemon tells of every
 //! change in between. What was there stays to see without a connection.
+//!
+//! Lists in the settings, such as the profiles, are written as a whole. So changes wait for each
+//! other, and each one starts from what the one before it left behind.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use paseo_protocol::{
-    GetDaemonConfigRequestMessage, MutableDaemonConfig, SessionEventSubscription,
-    SessionEventsSetSubscriptionRequest, SessionOutboundMessage,
+    GetDaemonConfigRequestMessage, MutableDaemonConfig, MutableDaemonConfigPatch,
+    SessionEventSubscription, SessionEventsSetSubscriptionRequest, SessionOutboundMessage,
+    SetDaemonConfigRequestMessage,
 };
 
 use crate::connection::{Connection, Effect, QuestionId, State, SubscriptionId};
 use crate::directory::Progress;
+use crate::questions::Failure;
 use crate::time::Moment;
 
 /// The status under which the daemon tells of a change.
@@ -25,6 +31,38 @@ pub struct Shown {
     pub config: Option<Arc<MutableDaemonConfig>>,
 }
 
+/// Says what to write, once it is its turn. `None` if there is nothing to change any more.
+pub type Change = Box<dyn FnOnce(&MutableDaemonConfig) -> Option<MutableDaemonConfigPatch> + Send>;
+
+/// Changes nothing. Start from it to write one of the settings.
+pub fn unchanged() -> MutableDaemonConfigPatch {
+    MutableDaemonConfigPatch {
+        relay: None,
+        mcp: None,
+        tools: None,
+        usage: None,
+        browser_tools: None,
+        providers: None,
+        remove_providers: None,
+        metadata_generation: None,
+        auto_archive_after_merge: None,
+        enable_terminal_agent_hooks: None,
+        idle_runtime_cleanup: None,
+        resume_on_startup: None,
+        resume_prompt: None,
+        append_system_prompt: None,
+        terminal_profiles: None,
+        agent_profiles: None,
+        plugins_enabled: None,
+        plugins: None,
+        features: None,
+        extra: Default::default(),
+    }
+}
+
+/// Told what came of a change. False if there was nothing to write, or no settings to change yet.
+pub type Written = Box<dyn FnOnce(Result<bool, Failure>) + Send>;
+
 /// Hand every effect of the connection to [`DaemonConfig::hear`].
 #[derive(Default)]
 pub struct DaemonConfig {
@@ -33,6 +71,9 @@ pub struct DaemonConfig {
     /// `None` after the daemon refused it.
     news: Option<SubscriptionId>,
     question: Option<QuestionId>,
+    waiting: VecDeque<(Change, Written)>,
+    /// The change on its way.
+    writing: Option<(QuestionId, Written)>,
     has_changed: bool,
 }
 
@@ -61,6 +102,36 @@ impl DaemonConfig {
             self.go_on(Progress::Loading);
         } else if matches!(self.shown.progress, Progress::Failed(_)) {
             self.ask(now, connection);
+        }
+    }
+
+    /// Changes the settings after all changes before this one.
+    pub fn change(
+        &mut self,
+        now: Moment,
+        connection: &mut Connection,
+        change: Change,
+        written: Written,
+    ) {
+        self.waiting.push_back((change, written));
+        self.write_next(now, connection);
+    }
+
+    fn write_next(&mut self, now: Moment, connection: &mut Connection) {
+        while self.writing.is_none()
+            && let Some((change, written)) = self.waiting.pop_front()
+        {
+            let config = self.shown.config.as_deref();
+            let Some(patch) = config.and_then(change) else {
+                written(Ok(false));
+                continue;
+            };
+            let request = SetDaemonConfigRequestMessage {
+                r#type: Default::default(),
+                request_id: String::new(),
+                config: patch,
+            };
+            self.writing = Some((connection.ask(now, request), written));
         }
     }
 
@@ -104,6 +175,19 @@ impl DaemonConfig {
                     }
                     Err(failure) => self.go_on(Progress::Failed(failure)),
                 }
+                None
+            }
+            Effect::Answer(id, answer) => {
+                let Some((_, written)) = self.writing.take_if(|(own, _)| *own == id) else {
+                    return Some(Effect::Answer(id, answer));
+                };
+                written(answer.map(|message| {
+                    if let SessionOutboundMessage::SetDaemonConfigResponse(answer) = &*message {
+                        self.take(answer.payload.config.clone());
+                    }
+                    true
+                }));
+                self.write_next(now, connection);
                 None
             }
             other => Some(other),

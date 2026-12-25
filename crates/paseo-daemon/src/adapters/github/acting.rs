@@ -2,24 +2,18 @@
 
 use paseo_core::pull_requests::{Action, Allowed, NewRequest};
 use paseo_core::remotes::Repository;
-use serde::Deserialize;
 
-use super::command::read;
 use super::reading::RepositoryView;
-use super::{Failure, GitHub, Place};
-
-/// A pull request that is there now.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Opened {
-    #[serde(rename = "html_url")]
-    pub url: String,
-    pub number: u64,
-}
+use super::{Failure, GitHub, NO_QUESTIONS, Opened, Place};
 
 impl GitHub {
     /// The branch has to be at `origin` already.
     pub async fn open(&self, place: &Place, new: &NewRequest) -> Result<Opened, Failure> {
-        let (there, head) = match &place.origin {
+        let nowhere = || {
+            let nowhere = "Unable to resolve GitHub repository for pull request creation";
+            Failure::Useless(nowhere.into())
+        };
+        let (there, head) = match &place.repository() {
             Some(origin) => {
                 let there = self.chosen(place).await?.unwrap_or_else(|| origin.clone());
                 let head = self.head_in(place, &there, origin, &new.head).await?;
@@ -28,7 +22,7 @@ impl GitHub {
             None => {
                 let view = self.repository(place, None).await?;
                 let there = view.as_ref().and_then(RepositoryView::repository);
-                (there.ok_or(Failure::NoRepository)?, new.head.clone())
+                (there.ok_or_else(nowhere)?, new.head.clone())
             }
         };
         let path = format!("repos/{there}/pulls");
@@ -41,7 +35,7 @@ impl GitHub {
         if !new.body.is_empty() {
             args.extend(["-f", &body]);
         }
-        read(&self.run(place, &args).await?, "{}")
+        self.program.read(&self.run(place, &args).await?, "{}")
     }
 
     /// The repository that the user told `gh` to use, if there is one.
@@ -84,7 +78,7 @@ impl GitHub {
         let mut args = vec!["pr", "merge", &number];
         args.extend(now);
         args.push(&method);
-        let call = self.call(place, &args).without_questions();
+        let call = self.call(place, &args).with(NO_QUESTIONS.0, NO_QUESTIONS.1);
         call.run().await.map(drop)
     }
 }

@@ -88,13 +88,14 @@ impl Appearance {
         let segments = Width::ALL.iter().map(|width| Segment {
             name: names::content_width(width.as_str()),
             label: match width {
-                Width::Default => "Default",
-                Width::Wide => "Wide",
-                Width::Full => "Full",
+                Width::Default => "Default".into(),
+                Width::Wide => "Wide".into(),
+                Width::Full => "Full".into(),
             },
             icon: None,
             is_selected: chosen == ContentWidth::Chosen(*width),
             why_not: None,
+            is_disabled: false,
             on_choose: Box::new(cx.listener(|this, _, _, cx| {
                 this.choices.update(cx, |choices, cx| {
                     let width = ContentWidth::Chosen(*width);

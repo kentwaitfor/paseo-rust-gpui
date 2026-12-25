@@ -4,6 +4,8 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use super::notes::UnreadNote;
+
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
@@ -45,6 +47,9 @@ pub enum Failure {
     /// The folder is gone, or there is no Git.
     #[error("spawn git ENOENT")]
     NotStarted,
+    /// What Paseo wrote down about the worktree is no use.
+    #[error(transparent)]
+    Note(#[from] UnreadNote),
     #[error(transparent)]
     System(#[from] std::io::Error),
 }
@@ -140,6 +145,13 @@ impl<'a> Call<'a> {
     pub fn changes(mut self) -> Self {
         self.changes = true;
         self.limit = LONG_LIMIT;
+        self
+    }
+
+    /// Like [`Self::changes`], but for this long at most.
+    pub fn changes_within(mut self, limit: Duration) -> Self {
+        self.changes = true;
+        self.limit = limit;
         self
     }
 

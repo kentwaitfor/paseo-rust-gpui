@@ -15,7 +15,7 @@ use super::Daemon;
 use super::clearing::{self, Stopped};
 use super::lanes::{Cancel, Ended};
 use super::outbox::Outbox;
-use super::workspace_requests::{Put, put_away, put_record_away, summary, warnings_about};
+use super::workspace_requests::{Put, Warn, put_away, put_record_away, summary, warnings_about};
 use crate::agents::now;
 use crate::workspaces::Cleared;
 
@@ -100,7 +100,7 @@ async fn put(
         tracing::warn!(id, "there is no such workspace to archive");
         return Ok(Archived::default());
     }
-    match put_away(daemon, &id, force, outbox.form.warnings, &outbox.session).await {
+    match put_away(daemon, &id, force, Warn::of(outbox), &outbox.session).await {
         Ended::Away(Put::Away {
             agents, cleared, ..
         }) => Ok(Archived { agents, cleared }),
@@ -145,7 +145,7 @@ async fn all_there(
     let ids: Vec<_> = leaving.iter().map(|one| one.workspace_id.clone()).collect();
     if outbox.form.warnings && !force {
         let lost = clearing::loss_of_worktree(daemon, &own, &ids).await;
-        let warnings = warnings_about(daemon, &ids, lost).await;
+        let warnings = warnings_about(daemon, &ids, lost, None).await;
         if !warnings.is_empty() {
             return Err(NotAway::Blocked(warnings));
         }
