@@ -15,7 +15,7 @@ use super::blocks::Figure;
 use super::page::{Area, Corners, Page, Placed, PlacedPicture, SetText, Shape};
 use super::passage::{Line, Stretch};
 use super::picture::{Picture, Pictures};
-use super::style::{PICTURE_RADIUS, Style};
+use super::style::{Marking, PICTURE_RADIUS, Style};
 use crate::color::Color;
 
 /// Everything that a picture of a page depends on.
@@ -26,6 +26,7 @@ pub(crate) struct Painter<'a> {
     /// How far each wide table is scrolled.
     pub scrolls: &'a [f32],
     pub selected: Option<Range<Spot>>,
+    pub marking: Marking,
     /// The link that the mouse is on.
     pub hovered: Option<usize>,
     pub figures: &'a [Figure],
@@ -101,7 +102,7 @@ impl Painter<'_> {
                 if self.is_selected(picture) {
                     self.fill(
                         picture.area,
-                        self.style.selection,
+                        self.marking.ground,
                         Corners::default(),
                         window,
                     );
@@ -126,7 +127,7 @@ impl Painter<'_> {
                     width: end - start,
                     height: line.height,
                 };
-                self.fill(area, self.style.selection, Corners::default(), window);
+                self.fill(area, self.marking.ground, Corners::default(), window);
             }
         }
     }
@@ -346,13 +347,22 @@ impl Painter<'_> {
         let start = line.range.start.max(stretch.range.start) - stretch.range.start;
         let end = line.range.end.min(stretch.range.end) - stretch.range.start;
         let size = stretch.glyphs.font_size;
+        let marked = self.selected.as_ref().zip(self.marking.letters);
+        let marked = marked.filter(|_| !text.is_marker).map(|(selected, color)| {
+            let range = passage.place_of(selected.start)..passage.place_of(selected.end);
+            (range, color)
+        });
         for run in &stretch.glyphs.runs {
             let glyphs = run.glyphs.iter();
             for glyph in glyphs.skip_while(|glyph| glyph.index < start) {
                 if glyph.index >= end {
                     break;
                 }
-                let color = passage.look(stretch.range.start + glyph.index).color;
+                let at = stretch.range.start + glyph.index;
+                let color = match &marked {
+                    Some((range, color)) if range.contains(&at) => *color,
+                    _ => passage.look(at).color,
+                };
                 let x = self.origin.x + px(line_x) + glyph.position.x;
                 let place = point(x, baseline + glyph.position.y);
                 // A letter that can't be drawn is left out.
