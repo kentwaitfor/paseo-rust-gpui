@@ -505,7 +505,11 @@ async fn zsh_tells_about_its_commands_and_keeps_the_users_settings() {
     }
     let folder = Folder::new("zsh");
     std::fs::write(folder.0.join(".zshrc"), "PS1='mine '\n").unwrap();
-    let mut request = request("a");
+    let mut request = Request {
+        // A temporary folder can have a long path, which has to fit into one line.
+        size: Size::new(200, 24),
+        ..request("a")
+    };
     request
         .start
         .environment
