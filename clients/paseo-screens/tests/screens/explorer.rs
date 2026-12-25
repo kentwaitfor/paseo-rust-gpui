@@ -45,6 +45,7 @@ impl Folders {
             notes,
             refuses,
             looks: Cell::default(),
+            lists: Cell::default(),
             _listening: listen(&self.0, folder.to_owned(), hear, cx),
         })
     }
@@ -104,6 +105,7 @@ struct Followed {
     notes: Rc<RefCell<Vec<String>>>,
     refuses: Option<String>,
     looks: Cell<Option<Look>>,
+    lists: Cell<bool>,
     _listening: Task<()>,
 }
 
@@ -115,6 +117,24 @@ impl Checkout for Followed {
         }
         let what = at.map_or("nothing".into(), |at| format!("{:?}", at.comparison));
         self.notes.borrow_mut().push(format!("changes {what}"));
+    }
+
+    fn list_commits(&self, wants: bool, _: &mut gpui::App) {
+        if self.lists.replace(wants) != wants {
+            let what = if wants { "commits" } else { "no commits" };
+            self.notes.borrow_mut().push(what.into());
+        }
+    }
+
+    fn file_in_commit(
+        &self,
+        sha: &str,
+        path: &str,
+        _: &mut gpui::App,
+    ) -> Task<Result<Option<paseo_changes::File>, String>> {
+        self.notes.borrow_mut().push(format!("{path} in {sha}"));
+        // Of the others the daemon has no text.
+        Task::ready(Ok((path == "a.rs").then(|| changed(path))))
     }
 
     fn run(&self, action: Action, _: &mut gpui::App) -> Task<Result<(), String>> {
@@ -182,21 +202,41 @@ fn in_git() -> FromCheckout {
 }
 
 fn changed_files() -> FromCheckout {
-    let file = |path: &str| {
-        Arc::new(paseo_content::diff::File {
-            path: path.into(),
-            old_path: None,
-            change: paseo_content::diff::Change::Modified,
-            additions: 1,
-            deletions: 0,
-            body: paseo_content::diff::Body::Hunks(vec![]),
-        })
-    };
     FromCheckout::Changes(Diff::Files {
-        files: vec![file("a.rs")],
+        files: vec![Arc::new(changed("a.rs"))],
         is_too_large: false,
     })
 }
+
+fn changed(path: &str) -> paseo_changes::File {
+    paseo_changes::File {
+        path: path.into(),
+        old_path: None,
+        change: paseo_content::diff::Change::Modified,
+        additions: 1,
+        deletions: 0,
+        body: paseo_content::diff::Body::Hunks(vec![]),
+    }
+}
+
+/// One, which changed two files.
+fn commits() -> FromCheckout {
+    let file = |path| json!({ "path": path, "additions": 1, "deletions": 0 });
+    let said: paseo_protocol::CheckoutCommitsListResponsePayload = from(json!({
+        "cwd": "/repo", "requestId": "r", "error": null, "baseRef": "main",
+        "commits": [{
+            "sha": SHA, "shortSha": "0123456", "subject": "Change", "authorName": "A",
+            "authorDate": "2026-01-01T00:00:00Z", "isOnRemote": false, "isOnBase": false,
+            "files": [file("a.rs"), file("b.png")],
+        }],
+    }));
+    FromCheckout::Commits(Fetched {
+        value: Some(Arc::new((&said).try_into().unwrap())),
+        ..Fetched::default()
+    })
+}
+
+const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
 /// Workspace "one" with its explorer.
 fn beside(size: Size<Pixels>) -> App {
@@ -297,7 +337,10 @@ fn changes_are_followed_while_somebody_sees_them() {
     app.show_checkout(in_git());
     app.driver.click(&shell::EXPLORER_TOGGLE);
     app.driver.click(&explorer_tab(ExplorerView::Changes));
-    assert_eq!(app.of_explorer().last().unwrap(), "changes All");
+    assert!(
+        app.of_explorer()
+            .ends_with(&["changes All".into(), "commits".into()])
+    );
     app.show_checkout(changed_files());
     assert!(app.is_there(&pressed(&changes::file(0))));
 
@@ -313,7 +356,7 @@ fn changes_are_followed_while_somebody_sees_them() {
     assert_eq!(app.of_explorer(), [r#"Discard(["a.rs"])"#]);
 
     app.driver.click(&shell::EXPLORER_TOGGLE);
-    assert_eq!(app.of_explorer(), ["changes nothing"]);
+    assert_eq!(app.of_explorer(), ["changes nothing", "no commits"]);
 }
 
 #[test]
@@ -347,4 +390,69 @@ fn the_menu_of_git_archives_the_workspace() {
         .click(&changes::git_item(paseo_git_actions::Action::Archive));
     app.driver.wait(Duration::from_millis(500));
     assert_eq!(app.archived(), ["inspect one", "archive one"]);
+}
+
+/// The changes of "one", in the explorer.
+fn sees_changes(kept: &Rc<Memory>) -> App {
+    let mut app = App::open_again(WIDE, kept);
+    app.tell_files(agents(), true);
+    app.driver.click(&row("one"));
+    app.show_checkout(in_git());
+    app.show_checkout(commits());
+    app.driver.click(&shell::EXPLORER_TOGGLE);
+    app.driver.click(&explorer_tab(ExplorerView::Changes));
+    app.show_checkout(changed_files());
+    app.of_explorer();
+    app
+}
+
+#[test]
+fn changes_open_in_a_tab_and_compare_the_same() {
+    let mut app = sees_changes(&Rc::default());
+    let tab = list::tab(&Subject::Changes);
+    app.driver.click(&pressed(&changes::file(0)));
+    assert!(app.is_there(&tab));
+    app.driver.wait(Duration::from_secs(1));
+    app.driver.click(&changes::MODE);
+    app.driver.click(&changes::MODE_UNCOMMITTED);
+    assert_eq!(app.of_explorer(), ["changes Uncommitted"], "once for both");
+
+    app.driver.click(&shell::EXPLORER_TOGGLE);
+    assert!(app.of_explorer().is_empty(), "the tab still shows them");
+
+    // The explorer finds the comparison again.
+    app.driver.hover(&tab);
+    app.driver.click(&list::close_tab(&Subject::Changes));
+    assert!(!app.is_there(&tab));
+    assert_eq!(app.of_explorer(), ["changes nothing", "no commits"]);
+    app.driver.click(&shell::EXPLORER_TOGGLE);
+    assert_eq!(app.of_explorer(), ["changes Uncommitted", "commits"]);
+}
+
+#[test]
+fn a_commit_shows_its_files_in_a_tab() {
+    let kept = Rc::default();
+    let mut app = sees_changes(&kept);
+    app.driver.click(&pressed(&changes::file(0)));
+    app.driver.click(&changes::COMMITS);
+    app.driver.click(&changes::commit("0123456"));
+    let tab = list::tab(&Subject::Commit(SHA.into()));
+    assert!(app.is_there(&tab));
+    assert!(app.is_there(&changes::COMMIT_TOOLBAR));
+    let asked = app.of_explorer();
+    let files = [format!("a.rs in {SHA}"), format!("b.png in {SHA}")];
+    assert_eq!(asked, files, "each once");
+
+    // What a commit changed stays the same, but the daemon may have more of the other by now.
+    app.driver.click(&list::tab(&Subject::Changes));
+    app.driver.click(&tab);
+    assert_eq!(app.of_explorer(), files[1..]);
+    drop(app);
+
+    // As in the original, only the tab of all changes comes back.
+    let mut app = App::open_again(WIDE, &kept);
+    app.tell_files(agents(), true);
+    app.driver.wait(Duration::from_secs(1));
+    assert!(app.is_there(&list::tab(&Subject::Changes)));
+    assert!(!app.is_there(&tab));
 }

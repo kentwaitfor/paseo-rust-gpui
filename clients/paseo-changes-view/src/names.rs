@@ -36,6 +36,13 @@ pub const COPY: Name = Name::new("diff-source-copy-selection");
 pub const COPY_LINE: Name = Name::new("diff-source-copy-line");
 pub const SELECT_ALL: Name = Name::new("diff-source-select-all");
 
+pub const COMMIT_TOOLBAR: Name = Name::new("commit-diff-toolbar");
+pub const COMMIT_LAYOUT: Name = Name::new("commit-diff-toggle-layout");
+pub const COMMIT_UNSUPPORTED: Name = Name::new("commit-diff-capability-missing");
+pub const COMMIT_FAILED: Name = Name::new("commit-diff-error");
+pub const COMMIT_LOADING: Name = Name::new("commit-diff-loading");
+pub const COMMIT_EMPTY: Name = Name::new("commit-diff-empty");
+
 /// A row of the tree. Its parts have names that begin with this one.
 pub fn folder(path: &str) -> Name {
     Name::of("diff-folder", path)

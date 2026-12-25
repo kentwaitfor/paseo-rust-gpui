@@ -25,7 +25,7 @@ use paseo_workspaces::{FileSpot, WorkspaceKey};
 use serde_json::{Value, json};
 
 use crate::daemon::{Can, Daemon, Tree};
-use crate::explorer::OpenFile;
+use crate::explorer::Wanted;
 use crate::terminals::copy;
 
 pub(crate) struct FilesPane {
@@ -39,7 +39,7 @@ pub(crate) struct FilesPane {
     _events: Subscription,
 }
 
-impl EventEmitter<OpenFile> for FilesPane {}
+impl EventEmitter<Wanted> for FilesPane {}
 
 impl FilesPane {
     pub(crate) fn new(
@@ -162,7 +162,7 @@ impl FilesPane {
             }
             FilesEvent::Open(path) => {
                 if let Some(file) = FileSpot::new(path, None, None) {
-                    cx.emit(OpenFile(file));
+                    cx.emit(Wanted::File(file));
                 }
             }
             FilesEvent::Wanted { action, path, .. } => match action {

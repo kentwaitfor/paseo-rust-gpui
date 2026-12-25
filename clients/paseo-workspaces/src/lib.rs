@@ -82,5 +82,5 @@ pub use selecting::Selection;
 pub use shown::{ChecksDisplay, Detail, RowItem, RowItems, Show, Shown, TitleSource, Trailing};
 pub use state::State;
 pub use tabs::own_title;
-pub use tabs::{FileSpot, Lines, Subject, Tab, Tabs, row_scrolls, tab_widths};
+pub use tabs::{FileSpot, Lines, Subject, Tab, Tabs, WantedFile, row_scrolls, tab_widths};
 pub use workspace::{Heading, Kind, Service, Workspace};

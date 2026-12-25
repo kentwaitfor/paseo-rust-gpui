@@ -457,7 +457,7 @@ impl Screens {
             let own = key.clone();
             cx.subscribe(&pane, move |screens, _, event, cx| match event {
                 ExplorerEvent::Moved => screens.show_soon(cx),
-                ExplorerEvent::Open(file) => screens.look_at_file(&own, file, cx),
+                ExplorerEvent::Open(from, wanted) => screens.open_wanted(&own, *from, wanted, cx),
                 ExplorerEvent::Archive => screens.archive_soon(own.clone(), cx),
             })
             .detach();
@@ -480,9 +480,7 @@ impl Screens {
     pub(crate) fn shown_agent(&self) -> Option<String> {
         match self.shown_tab()? {
             Subject::Agent(id) => Some(id.clone()),
-            Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) | Subject::File(_) => {
-                None
-            }
+            _ => None,
         }
     }
 
@@ -544,10 +542,7 @@ impl Screens {
         for tab in &mut tabs {
             tab.is_unsaved = match &tab.subject {
                 Subject::Draft(id) => self.has_written(id, cx),
-                Subject::Agent(_)
-                | Subject::Subagent(_)
-                | Subject::Terminal(_)
-                | Subject::File(_) => false,
+                _ => false,
             };
         }
         self.switcher.update(cx, |view, cx| view.show(&tabs, cx));
@@ -707,14 +702,12 @@ impl Screens {
     fn shown_file(&self) -> Option<(WorkspaceKey, String)> {
         match self.shown_tab()? {
             Subject::File(path) => Some((self.selected.clone()?, path.clone())),
-            Subject::Agent(_) | Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) => {
-                None
-            }
+            _ => None,
         }
     }
 
     /// Goes to a file of a workspace, unless the user has gone elsewhere meanwhile.
-    fn open_file(&mut self, key: WorkspaceKey, file: FileSpot, cx: &mut Context<Self>) {
+    pub(crate) fn open_file(&mut self, key: WorkspaceKey, file: FileSpot, cx: &mut Context<Self>) {
         if self.selected.as_ref() != Some(&key) {
             return;
         }
@@ -729,7 +722,12 @@ impl Screens {
     }
 
     /// The user picked a file in the explorer.
-    fn look_at_file(&mut self, key: &WorkspaceKey, file: &FileSpot, cx: &mut Context<Self>) {
+    pub(crate) fn look_at_file(
+        &mut self,
+        key: &WorkspaceKey,
+        file: &FileSpot,
+        cx: &mut Context<Self>,
+    ) {
         if self.selected.as_ref() != Some(key) {
             return;
         }
@@ -1078,9 +1076,7 @@ impl Screens {
             TabsEvent::CopyRelativePath(path) => copy(path, "Relative path", cx),
             TabsEvent::Rename(Subject::Terminal(id)) => self.rename_terminal(id, window, cx),
             // The first is still to come, and the others have no name to change.
-            TabsEvent::Rename(
-                Subject::Agent(_) | Subject::Subagent(_) | Subject::Draft(_) | Subject::File(_),
-            ) => {}
+            TabsEvent::Rename(_) => {}
         }
     }
 
@@ -1151,6 +1147,15 @@ impl Screens {
         if let Some(file) = self.shown_file() {
             if let Some(pane) = self.files.get(&file) {
                 return pane.clone().into_any_element();
+            }
+            if self.workspace().is_some() {
+                return waiting::no_folder(window, cx).into_any_element();
+            }
+        }
+        if let Some(tab @ (Subject::Changes | Subject::Commit(_))) = self.shown_tab() {
+            let pane = self.explorer().and_then(|pane| pane.read(cx).tab(tab));
+            if let Some(pane) = pane {
+                return pane.into_any_element();
             }
             if self.workspace().is_some() {
                 return waiting::no_folder(window, cx).into_any_element();

@@ -10,6 +10,7 @@ use crate::provider_icon::ProviderIcon;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Activity,
+    AlignJustify,
     Archive,
     ArchiveRestore,
     ArrowDown,
@@ -227,6 +228,7 @@ impl Icon {
     const fn file(self) -> &'static str {
         match self {
             Self::Activity => include_str!("../assets/icons/activity.svg"),
+            Self::AlignJustify => include_str!("../assets/icons/text-align-justify.svg"),
             Self::Archive => include_str!("../assets/icons/archive.svg"),
             Self::ArchiveRestore => include_str!("../assets/icons/archive-restore.svg"),
             Self::ArrowDown => include_str!("../assets/icons/arrow-down.svg"),

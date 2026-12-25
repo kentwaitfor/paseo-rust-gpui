@@ -4,8 +4,9 @@ use gpui::prelude::*;
 use gpui::{AnyView, App, Context, Entity, Window};
 use paseo_ui::layout::Viewport;
 use paseo_ui::shell::{Explorer, ExplorerMoved, Shell};
+use paseo_workspaces::{Subject, Tabs, WantedFile, WorkspaceKey};
 
-use crate::explorer::{Around, ExplorerPane};
+use crate::explorer::{Around, ExplorerPane, From, Seen, Wanted};
 use crate::screens::Screens;
 
 /// What the header has at its end. The button comes with the folder of the workspace.
@@ -18,7 +19,7 @@ impl Render for Buttons {
 }
 
 impl Screens {
-    fn explorer(&self) -> Option<&Entity<ExplorerPane>> {
+    pub(crate) fn explorer(&self) -> Option<&Entity<ExplorerPane>> {
         self.explorers.get(self.selected.as_ref()?)
     }
 
@@ -47,10 +48,12 @@ impl Screens {
             can: self.told.can,
             is_connected: self.told.is_connected,
             archiving: self.archiving(),
+            tabs: self.shown_tabs().map(Tabs::alive).unwrap_or_default(),
+            changed: self.shown_tabs().and_then(Tabs::changed_file),
         };
         for (key, pane) in &self.explorers {
             if self.selected.as_ref() != Some(key) || !self.is_here() {
-                pane.update(cx, |pane, _| pane.rest());
+                pane.update(cx, |pane, cx| pane.rest(cx));
                 continue;
             }
             pane.update(cx, |pane, cx| {
@@ -58,9 +61,49 @@ impl Screens {
                     true => self.explorer_covers,
                     false => pane.left.is_open,
                 };
-                let is_seen = is_shown && can_be_seen(window);
-                pane.follow(&around, is_seen, window, cx);
+                let can_be_seen = can_be_seen(window);
+                let seen = Seen {
+                    explorer: is_shown && can_be_seen,
+                    tab: can_be_seen,
+                };
+                pane.follow(&around, seen, window, cx);
             });
+        }
+    }
+
+    fn shown_tabs(&self) -> Option<&Tabs> {
+        self.tabs.get(self.selected.as_ref()?)
+    }
+
+    /// Something in the explorer or among the changes leads to another tab.
+    pub(crate) fn open_wanted(
+        &mut self,
+        key: &WorkspaceKey,
+        from: From,
+        wanted: &Wanted,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected.as_ref() != Some(key) {
+            return;
+        }
+        match (wanted, from) {
+            (Wanted::File(file), From::Explorer) => self.look_at_file(key, file, cx),
+            (Wanted::File(file), From::Tab) => self.open_file(key.clone(), file.clone(), cx),
+            (Wanted::Changes(file), _) => {
+                let at = (self.clock)(cx).timestamp().as_millisecond();
+                let file = file.clone().map(|path| WantedFile { path, at });
+                if let Some(tabs) = self.open_tabs() {
+                    tabs.go_to_changes(file);
+                }
+                self.show_soon(cx);
+            }
+            // As in Paseo, on a phone the explorer still covers it.
+            (Wanted::Commit(sha), _) => {
+                if let Some(tabs) = self.open_tabs() {
+                    tabs.go_to(Subject::Commit(sha.clone()));
+                }
+                self.show_soon(cx);
+            }
         }
     }
 

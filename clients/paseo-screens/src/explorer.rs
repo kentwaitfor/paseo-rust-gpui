@@ -1,28 +1,45 @@
-//! What stands at the right of the open workspace: all its files, and what changed in them.
+//! What stands at the right of the open workspace: all its files, and what changed in them. The tabs
+//! with changes belong here too, because both show the same.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, EventEmitter, Subscription, Window, div};
-use paseo_changes_view::GitButton;
+use gpui::{AnyView, App, Context, Entity, EventEmitter, Subscription, Window, div};
+use paseo_changes::Comparison;
+use paseo_changes_view::{GitButton, Layout};
 use paseo_git_actions::Archiving;
 use paseo_ui::theme::ActiveTheme;
-use paseo_workspaces::{Explorer, ExplorerView, FileSpot, WorkspaceKey};
+use paseo_workspaces::{Explorer, ExplorerView, FileSpot, Subject, WantedFile, WorkspaceKey};
 use paseo_workspaces_view::{Chosen, ExplorerRow};
 
 use crate::changes::{ChangesPane, MakeTree};
+use crate::commit::CommitPane;
 use crate::daemon::{Can, Daemon};
-use crate::repository::{Repository, ToArchive};
+use crate::repository::{Repository, ToArchive, Watcher};
 use crate::tree::FilesPane;
 use crate::waiting;
 
-/// The user wants to see this file in the main area.
-pub(crate) struct OpenFile(pub(crate) FileSpot);
+/// What the user wants to see in the main area.
+#[derive(Debug, Clone)]
+pub(crate) enum Wanted {
+    File(FileSpot),
+    /// Everything that changed, at this file if there is one.
+    Changes(Option<String>),
+    Commit(String),
+}
+
+/// Where somebody wants it from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum From {
+    Explorer,
+    Tab,
+}
 
 pub(crate) enum ExplorerEvent {
     /// The user went to another tab of it.
     Moved,
-    Open(FileSpot),
+    Open(From, Wanted),
     /// The workspace.
     Archive,
 }
@@ -37,6 +54,7 @@ pub(crate) struct ExplorerPane {
     /// Where the workspace is, if the daemon knows.
     folder: Option<String>,
     parts: Parts,
+    kept: Kept,
     _chosen: Subscription,
 }
 
@@ -47,6 +65,19 @@ struct Parts {
     repository: Option<Entity<Repository>>,
     files: Option<Entity<FilesPane>>,
     changes: Option<Entity<ChangesPane>>,
+    /// In tabs.
+    all_changes: Option<Entity<ChangesPane>>,
+    /// The file that it went to last.
+    went_to: Option<WantedFile>,
+    commits: BTreeMap<String, Entity<CommitPane>>,
+}
+
+/// What stays while another workspace is open.
+#[derive(Default)]
+struct Kept {
+    comparison: Comparison,
+    explorer: Layout,
+    tab: Layout,
 }
 
 /// What the daemon says about a workspace.
@@ -55,6 +86,17 @@ pub(crate) struct Around<'a> {
     pub(crate) can: Can,
     pub(crate) is_connected: bool,
     pub(crate) archiving: Archiving,
+    /// The tabs that stay as they are, of which the first is to see.
+    pub(crate) tabs: &'a [Subject],
+    /// Where to go in the tab of changes.
+    pub(crate) changed: Option<&'a WantedFile>,
+}
+
+/// What can be seen now.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Seen {
+    pub(crate) explorer: bool,
+    pub(crate) tab: bool,
 }
 
 impl EventEmitter<ExplorerEvent> for ExplorerPane {}
@@ -78,6 +120,7 @@ impl ExplorerPane {
             row,
             folder: None,
             parts: Parts::default(),
+            kept: Kept::default(),
         };
         pane.show_row(cx);
         pane
@@ -105,15 +148,31 @@ impl ExplorerPane {
     }
 
     /// Nothing of a workspace is followed that is not open.
-    pub(crate) fn rest(&mut self) {
-        self.parts.repository = None;
-        self.parts.changes = None;
+    pub(crate) fn rest(&mut self, cx: &App) {
+        self.keep(cx);
+        let files = self.parts.files.take();
+        self.parts = Parts {
+            files,
+            ..Parts::default()
+        };
+    }
+
+    fn keep(&mut self, cx: &App) {
+        if let Some(repository) = &self.parts.repository {
+            self.kept.comparison = repository.read(cx).comparison();
+        }
+        if let Some(changes) = &self.parts.changes {
+            self.kept.explorer = changes.read(cx).layout().clone();
+        }
+        if let Some(changes) = &self.parts.all_changes {
+            self.kept.tab = changes.read(cx).layout().clone();
+        }
     }
 
     pub(crate) fn follow(
         &mut self,
         around: &Around<'_>,
-        is_seen: bool,
+        seen: Seen,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -128,7 +187,8 @@ impl ExplorerPane {
         let (can, is_connected) = (around.can, around.is_connected);
         let repository = self.parts.repository.get_or_insert_with(|| {
             let (id, daemon) = (&self.key.id, &*self.daemon);
-            let own = cx.new(|cx| Repository::new(id, &folder, daemon, cx));
+            let comparison = self.kept.comparison;
+            let own = cx.new(|cx| Repository::new(id, &folder, comparison, daemon, cx));
             cx.subscribe(&own, |_, _, _: &ToArchive, cx| {
                 cx.emit(ExplorerEvent::Archive);
             })
@@ -140,7 +200,7 @@ impl ExplorerPane {
             own.follow(can, is_connected, around.archiving, cx)
         });
 
-        let shown = self.left.selected.filter(|_| is_seen);
+        let shown = self.left.selected.filter(|_| seen.explorer);
         if shown == Some(ExplorerView::Files) {
             self.files(window, cx);
         }
@@ -149,16 +209,95 @@ impl ExplorerPane {
         }
         let sees_changes = shown == Some(ExplorerView::Changes);
         if sees_changes && self.parts.changes.is_none() {
-            let daemon = self.daemon.clone();
-            let folders: MakeTree =
-                Rc::new(move |root, cx| daemon.folders(root, Box::new(|_, _| {}), cx));
-            let pane = cx.new(|cx| ChangesPane::new(repository, folders, window, cx));
-            cx.subscribe(&pane, Self::open_changed).detach();
+            let repository = repository.clone();
+            let pane = self.changes(Watcher::Explorer, repository, window, cx);
             self.parts.changes = Some(pane);
             cx.notify();
         }
         if let Some(changes) = &self.parts.changes {
             changes.update(cx, |changes, cx| changes.follow(sees_changes, window, cx));
+        }
+        self.follow_tabs(around, seen.tab, repository, window, cx);
+    }
+
+    /// Those of which the tab is gone, or was not to see for long, go too.
+    fn follow_tabs(
+        &mut self,
+        around: &Around<'_>,
+        is_seen: bool,
+        repository: Entity<Repository>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tabs = around.tabs;
+        let shown = tabs.first().filter(|_| is_seen);
+        let sees_changes = shown == Some(&Subject::Changes);
+        if sees_changes && self.parts.all_changes.is_none() {
+            let pane = self.changes(Watcher::Tab, repository.clone(), window, cx);
+            self.parts.all_changes = Some(pane);
+        }
+        if let Some(changes) = &self.parts.all_changes {
+            changes.update(cx, |changes, cx| changes.follow(sees_changes, window, cx));
+            let news = around
+                .changed
+                .filter(|file| sees_changes && self.parts.went_to.as_ref() != Some(*file));
+            if let Some(file) = news {
+                changes.update(cx, |changes, cx| changes.show_file(&file.path, cx));
+                self.parts.went_to = Some(file.clone());
+            }
+        }
+        if !tabs.contains(&Subject::Changes) {
+            self.keep(cx);
+            self.parts.all_changes = None;
+            self.parts.went_to = None;
+        }
+
+        let is_alive = |sha: &String| tabs.contains(&Subject::Commit(sha.clone()));
+        self.parts.commits.retain(|sha, _| is_alive(sha));
+        let mut sees_commit = false;
+        if let Some(Subject::Commit(sha)) = shown {
+            sees_commit = true;
+            let own = repository.clone();
+            let commits = self.parts.commits.entry(sha.clone());
+            commits.or_insert_with(|| cx.new(|cx| CommitPane::new(sha, own, window, cx)));
+        }
+        repository.update(cx, |repository, cx| {
+            repository.watch(Watcher::Commit, sees_commit, cx);
+        });
+        for (sha, pane) in &self.parts.commits {
+            let is_seen = matches!(shown, Some(Subject::Commit(shown)) if shown == sha);
+            pane.update(cx, |pane, cx| pane.follow(is_seen, cx));
+        }
+    }
+
+    fn changes(
+        &self,
+        place: Watcher,
+        repository: Entity<Repository>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ChangesPane> {
+        let (from, layout) = match place {
+            Watcher::Tab => (From::Tab, self.kept.tab.clone()),
+            _ => (From::Explorer, self.kept.explorer.clone()),
+        };
+        let daemon = self.daemon.clone();
+        let folders: MakeTree =
+            Rc::new(move |root, cx| daemon.folders(root, Box::new(|_, _| {}), cx));
+        let pane = cx.new(|cx| ChangesPane::new(place, layout, repository, folders, window, cx));
+        cx.subscribe(&pane, move |_, _, wanted: &Wanted, cx| {
+            cx.emit(ExplorerEvent::Open(from, wanted.clone()));
+        })
+        .detach();
+        pane
+    }
+
+    /// What the tab of changes or of a commit shows, once the folder is known.
+    pub(crate) fn tab(&self, subject: &Subject) -> Option<AnyView> {
+        match subject {
+            Subject::Changes => self.parts.all_changes.clone().map(Into::into),
+            Subject::Commit(sha) => self.parts.commits.get(sha).cloned().map(Into::into),
+            _ => None,
         }
     }
 
@@ -167,23 +306,14 @@ impl ExplorerPane {
             let (key, folder) = (self.key.clone(), self.folder.clone()?);
             let daemon = self.daemon.clone();
             let pane = cx.new(|cx| FilesPane::new(key, &folder, &*daemon, window, cx));
-            cx.subscribe(&pane, |_, _, OpenFile(file), cx| {
-                cx.emit(ExplorerEvent::Open(file.clone()));
+            cx.subscribe(&pane, |_, _, wanted: &Wanted, cx| {
+                cx.emit(ExplorerEvent::Open(From::Explorer, wanted.clone()));
             })
             .detach();
             self.parts.files = Some(pane);
             cx.notify();
         }
         self.parts.files.clone()
-    }
-
-    fn open_changed(
-        &mut self,
-        _: Entity<ChangesPane>,
-        OpenFile(file): &OpenFile,
-        cx: &mut Context<Self>,
-    ) {
-        cx.emit(ExplorerEvent::Open(file.clone()));
     }
 
     /// Goes to a file or folder in the tree of all files.

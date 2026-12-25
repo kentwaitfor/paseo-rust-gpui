@@ -142,7 +142,7 @@ impl Render for Body {
     }
 }
 
-fn page() -> Div {
+pub(crate) fn page() -> Div {
     div()
         .size_full()
         .flex()

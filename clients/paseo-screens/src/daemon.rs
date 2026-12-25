@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Task};
-use paseo_changes::{Comparison, Diff};
+use paseo_changes::{Comparison, Diff, File as ChangedFile};
 use paseo_chat::find::Page;
 use paseo_chat::outline::Prompts;
 use paseo_client::chat::Place;
@@ -253,8 +253,17 @@ pub trait Tree {
 
 /// A folder as Git sees it. It is followed until this is dropped.
 pub trait Checkout {
-    /// Follows also what changed and which commits there are, for as long as somebody sees them.
+    /// Follows also what changed, for as long as somebody sees it.
     fn look(&self, at: Option<Look>, cx: &mut App);
+    /// Follows also which commits there are, for as long as somebody wants to know.
+    fn list_commits(&self, wants: bool, cx: &mut App);
+    /// What a commit changed in a file. `None` if the daemon has no text of it to show.
+    fn file_in_commit(
+        &self,
+        sha: &str,
+        path: &str,
+        cx: &mut App,
+    ) -> Task<Result<Option<ChangedFile>, String>>;
     /// Ends when it is done and all that is followed is up to date.
     fn run(&self, action: Action, cx: &mut App) -> Task<Result<(), String>>;
     fn branches(&self, cx: &mut App) -> Task<Result<Vec<String>, String>>;

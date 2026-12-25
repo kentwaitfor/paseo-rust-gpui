@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{App, Task};
-use paseo_changes::Wish;
+use paseo_changes::{File, Wish};
 use paseo_client::checkouts::Action;
 use paseo_client::checkouts::branches::NotSwitched;
 use paseo_client::files::folders::{Change, Folders, Found, Listed, NotChanged};
@@ -173,7 +173,6 @@ impl Checkout for ShownCheckout {
     fn look(&self, at: Option<Look>, cx: &mut App) {
         let mut seen = self.seen.borrow_mut();
         let Some(look) = at else {
-            seen.commits = None;
             if let (Some(last), Some((wishes, _))) = (seen.look.take(), &seen.changes) {
                 wishes.set(self.wish(last, false));
             }
@@ -193,10 +192,27 @@ impl Checkout for ShownCheckout {
                 seen.changes = Some((wishes, following));
             }
         }
-        if seen.commits.is_none() {
+    }
+
+    fn list_commits(&self, wants: bool, cx: &mut App) {
+        let following = &mut self.seen.borrow_mut().commits;
+        if !wants {
+            *following = None;
+        } else if following.is_none() {
             let commits = self.checkout.commits();
-            seen.commits = Some(follow!(commits, FromCheckout::Commits, self.heard, cx));
+            *following = Some(follow!(commits, FromCheckout::Commits, self.heard, cx));
         }
+    }
+
+    fn file_in_commit(
+        &self,
+        sha: &str,
+        path: &str,
+        cx: &mut App,
+    ) -> Task<Result<Option<File>, String>> {
+        let checkout = self.checkout.clone();
+        let (sha, path) = (sha.to_owned(), path.to_owned());
+        cx.spawn(async move |_| checkout.file_in_commit(&sha, &path).await.map_err(why))
     }
 
     fn run(&self, action: Action, cx: &mut App) -> Task<Result<(), String>> {

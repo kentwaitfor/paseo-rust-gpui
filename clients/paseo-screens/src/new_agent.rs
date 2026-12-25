@@ -138,9 +138,7 @@ impl Screens {
         }
         match self.shown_tab()? {
             Subject::Draft(id) => Some(id),
-            Subject::Agent(_) | Subject::Terminal(_) | Subject::Subagent(_) | Subject::File(_) => {
-                None
-            }
+            _ => None,
         }
     }
 
