@@ -11,12 +11,14 @@ use crate::adapters::mock::Mock;
 use crate::adapters::storage::Storage;
 use crate::agents::{Agents, When};
 use crate::catalogs::{Catalogs, Known, Providers};
-use crate::config::{Password, Settings};
+use crate::config::{Password, Proxies, Settings};
 use crate::connections::outbox::{Inbox, Outgoing};
 use crate::connections::provider_requests::{self, Form, Old};
 use crate::connections::sessions::Session;
 use crate::connections::workspace_requests::remove_project;
-use crate::connections::{Creations, Screens, ServerIdentity, Sessions, agent_requests, requests};
+use crate::connections::{
+    Creations, Screens, ServerIdentity, Sessions, WebApp, agent_requests, requests,
+};
 use crate::installations::Installations;
 use crate::lifecycle::Stopping;
 use crate::passwords::Passwords;
@@ -67,6 +69,10 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         sessions: Sessions::new(Arc::default()),
         listen: String::new(),
         stopping: Stopping::new(),
+        web_app: WebApp {
+            folder: None,
+            proxies: Proxies::All,
+        },
     }
 }
 

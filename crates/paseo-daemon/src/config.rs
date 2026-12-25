@@ -2,6 +2,7 @@
 
 mod profiles;
 mod providers;
+mod proxies;
 mod settings;
 
 use std::path::{Path, PathBuf};
@@ -10,6 +11,7 @@ use anyhow::{Context, bail};
 use serde_json::{Value, json};
 
 pub use self::providers::{ModelSettings, ProviderSettings};
+pub use self::proxies::Proxies;
 pub use self::settings::{Settings, SettingsError, catalog_limit};
 use crate::adapters::files;
 
@@ -21,6 +23,9 @@ const FILE: &str = "config.json";
 const DEFAULT_LISTEN: &str = "127.0.0.1:6869";
 /// Where an installed Paseo listens. Two daemons never share an address or a data folder.
 const PASEO_PORT: &str = "6767";
+
+/// Where the web app is if the user names no other folder: next to the program.
+const WEB_FILES: &str = "web-ui";
 
 /// The folders that everything else is found from.
 #[derive(Debug)]
@@ -56,6 +61,10 @@ pub struct Config {
     pub password: Password,
     /// Web pages that may use this daemon, besides its own.
     pub origins: Vec<String>,
+    /// The folder with the web app that the daemon serves, if it does.
+    pub web_app: Option<PathBuf>,
+    /// The proxies that may say how a browser reached them.
+    pub proxies: Proxies,
     /// Offers the test provider.
     pub development: bool,
     /// Paseo's desktop app started this daemon.
@@ -101,12 +110,20 @@ impl Config {
             .or_else(|| text_at(&saved, "/app/baseUrl"))
             .unwrap_or_else(|| WEB_APP.into());
         let origins = origins(&saved, variable("PASEO_CORS_ORIGINS"));
+        let proxies = Proxies::read(
+            variable("PASEO_TRUSTED_PROXIES").as_deref(),
+            saved.pointer("/daemon/trustedProxies"),
+        )
+        .context("daemon.trustedProxies")?;
+        let web_app = web_app(&home, &saved, &variable)?;
         Ok(Self {
             settings: Settings::new(home.join(FILE), &saved, app, origins.clone()),
             user_home,
             home,
             listen,
             origins,
+            web_app,
+            proxies,
             server_id: variable("PASEO_SERVER_ID"),
             password,
             desktop: variable("PASEO_DESKTOP_MANAGED").as_deref() == Some("1"),
@@ -125,6 +142,38 @@ fn origins(saved: &Value, added: Option<String>) -> Vec<String> {
     let added = added.split(',').map(str::trim);
     let all = saved.chain(added).filter(|origin| !origin.is_empty());
     all.map(str::to_owned).collect()
+}
+
+/// The folder with the web app. `None` if the daemon does not serve it.
+fn web_app(
+    home: &Path,
+    saved: &Value,
+    variable: impl Fn(&str) -> Option<String>,
+) -> anyhow::Result<Option<PathBuf>> {
+    let chosen = variable("PASEO_WEB_UI_ENABLED").and_then(|text| match text.trim() {
+        text if is_on(text) => Some(true),
+        text if is_off(text) => Some(false),
+        _ => None,
+    });
+    let saved_choice = saved.pointer("/features/webUi/enabled");
+    if !chosen.unwrap_or(saved_choice == Some(&Value::Bool(true))) {
+        return Ok(None);
+    }
+    let folder = variable("PASEO_WEB_UI_DIST_DIR")
+        .or_else(|| text_at(saved, "/features/webUi/distDir"))
+        .unwrap_or_default();
+    Ok(Some(match folder.trim() {
+        "" => std::env::current_exe()?.with_file_name(WEB_FILES),
+        folder => home.join(folder),
+    }))
+}
+
+fn is_on(text: &str) -> bool {
+    ["1", "true", "yes", "on"].contains(&&*text.to_lowercase())
+}
+
+fn is_off(text: &str) -> bool {
+    ["0", "false", "no", "off"].contains(&&*text.to_lowercase())
 }
 
 fn text_at(saved: &Value, pointer: &str) -> Option<String> {
@@ -214,6 +263,28 @@ mod tests {
         let all = ["http://a.example", "http://b.example", "http://c.example"];
         assert_eq!(config.origins, all);
         assert!(load(&[], Some("{}")).unwrap().origins.is_empty());
+    }
+
+    #[test]
+    fn the_web_app_is_served_only_if_the_user_wants_it() {
+        let served = |settings: &[(&str, &str)], saved| {
+            let config = load(settings, saved).unwrap();
+            config
+                .web_app
+                .map(|folder| folder.to_string_lossy().into_owned())
+        };
+        let on = r#"{"features":{"webUi":{"enabled":true,"distDir":"/top/app"}}}"#;
+        assert_eq!(served(&[], None), None);
+        assert_eq!(served(&[], Some(on)).as_deref(), Some("/top/app"));
+        assert_eq!(served(&[("PASEO_WEB_UI_ENABLED", "No")], Some(on)), None);
+        let settings = [
+            ("PASEO_WEB_UI_ENABLED", "maybe"),
+            ("PASEO_WEB_UI_DIST_DIR", " app "),
+        ];
+        assert!(served(&settings, Some(on)).unwrap().ends_with("/app"));
+        assert_eq!(served(&settings, None), None);
+        let usual = served(&[("PASEO_WEB_UI_ENABLED", "1")], None);
+        assert!(usual.unwrap().ends_with("/web-ui"));
     }
 
     #[test]
