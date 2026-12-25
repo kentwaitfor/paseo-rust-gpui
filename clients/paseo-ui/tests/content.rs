@@ -11,7 +11,7 @@ use gpui::{
     Context, Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     PlatformInput, Point, ScrollDelta, ScrollEvent, Subscription, Window, div, point, px, size,
 };
-use paseo_content::markdown::prepare::Options;
+use paseo_content::markdown::prepare::{Growth, Options};
 use paseo_ui::content::{
     Choices, Density, Enlarged, Followed, Markdown, Picture, Place, Press, Selection, selectable,
 };
@@ -109,6 +109,16 @@ impl Person {
                 Picture::read(bytes, &cx.svg_renderer())
             });
             text.update(cx, |text, cx| text.set_picture(source, picture, cx));
+        });
+    }
+
+    /// Gives the first message more text, or another one.
+    fn gets_text(&mut self, source: &str) {
+        let text = self.texts[0].clone();
+        self.driver.update(|_, cx| {
+            text.update(cx, |text, cx| {
+                text.set_source(source, Growth::Growing, Options::default(), cx);
+            });
         });
     }
 
@@ -433,4 +443,119 @@ fn a_moving_picture_goes_on_by_itself() {
     assert_eq!(moved(&mut person), millis(200));
     person.driver.wait(millis(45));
     assert_eq!(moved(&mut person), millis(250));
+}
+
+#[test]
+fn a_growing_text_keeps_what_is_selected_before_its_end() {
+    let mut person = Person::reads(&["One two\n\nThree fo"]);
+    person.selects("two", "fo");
+    person.gets_text("One two\n\nThree four **fi");
+    // As in a browser, a text that changed is not selected anymore.
+    assert_eq!(person.copies().as_deref(), Some("two"));
+    person.selects("One", "two");
+    person.gets_text("One two\n\nThree four **five** six");
+    assert_eq!(person.copies().as_deref(), Some("One"));
+
+    // Somebody can go on with a selection while the text grows.
+    let start = person.find("two");
+    person.presses(start, 1, Modifiers::default());
+    let end = person.find("four");
+    person.moves(end, Some(MouseButton::Left));
+    person.gets_text("One two\n\nThree four **five** six seven");
+    let end = person.find("seven");
+    person.moves(end, Some(MouseButton::Left));
+    person.lets_go(end);
+    assert_eq!(
+        person.copies().as_deref(),
+        Some("two\n\nThree four **five** six")
+    );
+}
+
+#[test]
+fn a_growing_text_keeps_its_pictures_and_buttons() {
+    let mut person = Person::reads(&["```\na\n```\n\n![a](a.png) and"]);
+    person.gets_picture("a.png", Some("wide.png"));
+    let button = Name::of("block-copy", "0-0-0");
+    person.driver.click(&button);
+    person.gets_text("```\na\n```\n\n![a](a.png) and ![b](b.png)");
+    assert_eq!(person.missing(), ["b.png"]);
+    let label = person.driver.heard(&button).unwrap().label;
+    assert_eq!(label.as_deref(), Some("Copied"));
+    let place = person.finds_picture(0);
+    person.clicks_at(place);
+    assert_eq!(person.enlarged.get(), 1);
+}
+
+#[test]
+fn a_growing_table_stays_where_it_was_moved_to() {
+    let cells = |text: &str| format!("|{}\n", format!(" {text} |").repeat(12));
+    let table = cells("headings") + &cells("-") + &cells("contents");
+    let mut person = Person::reads(&[&table]);
+    let place = point(px(20.), px(20.));
+    person.moves(place, None);
+    person.does(PlatformInput::Scroll(ScrollEvent {
+        position: place,
+        delta: ScrollDelta::Pixels(point(px(-50.), px(0.))),
+        ..ScrollEvent::default()
+    }));
+    person.gets_text(&(table + &cells("more") + "\nAfter"));
+    let text = person.texts[0].clone();
+    let scrolled = person.driver.update(|_, cx| text.read(cx).scrolled(0));
+    assert_eq!(scrolled, 50.);
+}
+
+#[test]
+fn an_unfinished_link_leads_nowhere() {
+    let mut person = Person::reads(&[""]);
+    person.gets_text("See [a page](https://a.");
+    person.clicks("a page", 1);
+    assert_eq!(person.followed.take(), []);
+    person.gets_text("See [a page](https://a.b)");
+    person.clicks("a page", 1);
+    assert_eq!(person.followed.take()[0].0.url, "https://a.b");
+}
+
+#[test]
+fn what_an_agent_writes_comes_at_an_even_pace() {
+    let mut person = Person::reads(&["Hello"]);
+    let text = person.texts[0].clone();
+    let whole = "Hello, this is a long answer that arrives all at once";
+    person.driver.update(|window, cx| {
+        text.update(cx, |text, cx| {
+            let options = Options::default();
+            text.grow(whole, Growth::Growing, options, window, cx);
+        });
+    });
+    let mut shown = |wait: u64| {
+        person.driver.wait(Duration::from_millis(wait));
+        let text = person.texts[0].clone();
+        person.driver.update(|_, cx| text.read(cx).source())
+    };
+    let mut last = shown(0).len();
+    let mut steps = 0;
+    while last < whole.len() {
+        let now = shown(17);
+        assert!(whole.starts_with(&now));
+        assert!(now.len() > last && now.len() <= last + 6, "{now}");
+        last = now.len();
+        steps += 1;
+    }
+    assert!(steps > 10, "{steps}");
+}
+
+#[test]
+fn a_line_can_end_between_a_long_link_and_what_follows() {
+    let mut breaks = 0;
+    for length in 40..110 {
+        let mut person = Person::reads(&[&format!(
+            "a [{}Z](https://example.com),,,, or",
+            "n".repeat(length)
+        )]);
+        let (link, after) = (person.find("Z"), person.find(",,,, or"));
+        if after.y > link.y {
+            assert_eq!(after.x, px(0.), "{length}");
+            breaks += 1;
+        }
+    }
+    assert!(breaks > 0, "no commas came to another line");
 }

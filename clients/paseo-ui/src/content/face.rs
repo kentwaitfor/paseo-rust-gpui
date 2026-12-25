@@ -85,8 +85,30 @@ impl Fonts<'_> {
             .layout_line(SharedString::new(text), px(face.size), &[run], None)
     }
 
+    /// A tab that starts so far from the start of its line. It ends where eight more letters would, or sixteen.
+    pub fn tab(&self, x: f32, face: Face) -> Arc<LineLayout> {
+        let space = self.shape(" ", face);
+        let width = f32::from(space.width);
+        let mut tab = 8. * width - x % (8. * width);
+        if tab < width / 2. {
+            tab += 8. * width;
+        }
+        Arc::new(LineLayout {
+            font_size: space.font_size,
+            width: px(tab),
+            ascent: space.ascent,
+            descent: space.descent,
+            runs: Vec::new(),
+            len: 1,
+        })
+    }
+
     pub fn reach(&self, face: Face) -> Reach {
-        let (id, size) = (self.id(face), px(face.size));
+        self.reach_of(self.id(face), face.size)
+    }
+
+    pub fn reach_of(&self, id: FontId, size: f32) -> Reach {
+        let size = px(size);
         let above = f32::from(self.system.ascent(id, size)) * self.scale;
         let below = f32::from(self.system.descent(id, size)).abs() * self.scale;
         let (mut round_above, mut round_below) = (above.round(), below.round());
@@ -99,6 +121,19 @@ impl Fonts<'_> {
             above: round_above / self.scale,
             below: round_below / self.scale,
         }
+    }
+
+    /// How far below the middle of a line letters stand, if what "Mg" fills is centered.
+    pub fn below_middle(&self, face: Face) -> f32 {
+        let (font, size) = (self.id(face), px(face.size));
+        // GPUI tells only on a Mac how far a letter reaches down. For the others, that is close to what the font says.
+        let below = if cfg!(any(target_os = "macos", target_os = "ios")) {
+            let bounds = self.system.typographic_bounds(font, size, 'g');
+            bounds.map_or(px(0.), |bounds| -bounds.origin.y)
+        } else {
+            self.system.descent(font, size).abs()
+        };
+        f32::from(self.system.cap_height(font, size) - below) / 2.
     }
 
     pub fn x_height(&self, face: Face) -> f32 {

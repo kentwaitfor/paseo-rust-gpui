@@ -1,10 +1,7 @@
 //! The element that shows a document, and what a mouse can do with it.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
@@ -13,154 +10,14 @@ use gpui::{
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
     Style as LayoutStyle, Window, div, point, px, relative, size,
 };
-use paseo_content::markdown::prepare::{Image, ImageState, Prepared};
-use paseo_content::markdown::{Breaks, Kind, Node, parse};
 
-use super::blocks::{self, Blocks};
-use super::face::Fonts;
+use super::document::Document;
 use super::markdown::{Hover, Markdown, Press, Pressable};
-use super::page::{Area, Page, PlacedPicture, SetText, lay};
+use super::page::{Area, Page, PlacedPicture, SetText};
 use super::paint::Painter;
 use super::passage::Line;
-use super::picture::{Bitmap, Picture, Pictures};
 use super::selection::Seen;
 use super::style::Style;
-
-/// A document, and what is known of how to show it.
-pub(crate) struct Document {
-    prepared: Prepared,
-    pictures: Pictures,
-    node: Node,
-    blocks: Option<(Style, f32, Rc<Blocks>)>,
-    page: Option<(f32, Rc<Page>)>,
-}
-
-impl Document {
-    pub fn new(prepared: Prepared) -> Self {
-        let pictures = Pictures::new();
-        Self {
-            node: read(&prepared, &pictures),
-            prepared,
-            pictures,
-            blocks: None,
-            page: None,
-        }
-    }
-
-    pub fn images(&self) -> &[Image] {
-        &self.prepared.images
-    }
-
-    /// Whether nothing is known yet about a picture.
-    pub fn is_waiting_for(&self, source: &str) -> bool {
-        matches!(self.pictures.get(source), None | Some(Picture::Pending))
-    }
-
-    pub fn set_picture(&mut self, source: String, picture: Picture) {
-        self.pictures.insert(source, picture);
-        self.node = read(&self.prepared, &self.pictures);
-        self.blocks = None;
-        self.page = None;
-    }
-
-    /// The picture of a figure, if it is there.
-    pub fn bitmap(&self, figure: usize) -> Option<&Arc<Bitmap>> {
-        let figure = self.blocks()?.figures.get(figure)?;
-        match self.pictures.get(&figure.source)? {
-            Picture::Ready(bitmap) => Some(bitmap),
-            Picture::Pending | Picture::Unavailable => None,
-        }
-    }
-
-    /// For how long the pictures in sight stay as they are, if one of them moves.
-    fn rest(&self, figures: impl Iterator<Item = usize>, elapsed: Duration) -> Option<Duration> {
-        let moving = figures.filter_map(|figure| self.bitmap(figure)?.frame(elapsed));
-        moving.map(|(_, rest)| rest).min()
-    }
-
-    pub fn node(&self) -> &Node {
-        &self.node
-    }
-
-    /// What the page consists of that was made last.
-    pub fn blocks(&self) -> Option<&Rc<Blocks>> {
-        self.blocks.as_ref().map(|(_, _, blocks)| blocks)
-    }
-
-    /// One of the quotes, in the order in which they start.
-    pub fn quote(&self, number: usize) -> Option<&Node> {
-        fn find<'n>(node: &'n Node, left: &mut usize) -> Option<&'n Node> {
-            if node.kind == Kind::Quote {
-                if *left == 0 {
-                    return Some(node);
-                }
-                *left -= 1;
-            }
-            node.children.iter().find_map(|child| find(child, left))
-        }
-        find(&self.node, &mut { number })
-    }
-
-    pub fn page(&mut self, style: &Style, width: f32, window: &Window) -> Rc<Page> {
-        let scale = window.scale_factor();
-        let fonts = Fonts {
-            system: window.text_system(),
-            ui: &style.choices.ui,
-            mono: &style.choices.mono,
-            scale,
-        };
-        let is_current = |(of, at, _): &(Style, f32, Rc<Blocks>)| of == style && *at == scale;
-        if !self.blocks.as_ref().is_some_and(is_current) {
-            let blocks = Rc::new(blocks::read(&self.node, style, &fonts, &self.pictures));
-            self.blocks = Some((style.clone(), scale, blocks));
-            self.page = None;
-        }
-        let (_, _, blocks) = self.blocks.as_ref().expect("they were read above");
-        match &self.page {
-            Some((of, page)) if *of == width => page.clone(),
-            _ => {
-                let page = Rc::new(lay(blocks, width, &fonts));
-                self.page = Some((width, page.clone()));
-                page
-            }
-        }
-    }
-}
-
-/// What stands for a picture that is there while its text is read. Its own address may be one that can't be written.
-const READY: &str = "paseo-picture:";
-
-fn read(prepared: &Prepared, pictures: &Pictures) -> Node {
-    let names: HashMap<&str, String> = prepared
-        .images
-        .iter()
-        .enumerate()
-        .map(|(at, image)| (image.source.as_str(), format!("{READY}{at}")))
-        .collect();
-    let shown = prepared.render(|source| match pictures.get(source) {
-        None | Some(Picture::Pending) => ImageState::Pending,
-        Some(Picture::Ready(_)) => ImageState::Ready(names.get(source).map(String::as_str)),
-        Some(Picture::Unavailable) => ImageState::Unavailable,
-    });
-    let mut node = parse(&shown, Breaks::Hard);
-    name(&mut node, &prepared.images);
-    prepared.links.apply(&mut node);
-    node
-}
-
-/// Gives pictures their own addresses back.
-fn name(node: &mut Node, images: &[Image]) {
-    if let Kind::Image(target) = &mut node.kind {
-        let number = target.url.strip_prefix(READY);
-        let image = number.and_then(|number| images.get(number.parse::<usize>().ok()?));
-        if let Some(image) = image {
-            target.url.clone_from(&image.source);
-        }
-    }
-    for child in &mut node.children {
-        name(child, images);
-    }
-}
 
 /// It is as wide as it can be.
 pub(crate) struct Sheet {
@@ -230,10 +87,12 @@ impl Element for Sheet {
     ) -> Laid {
         let width = f32::from(bounds.size.width);
         let page = self.document.borrow_mut().page(&self.style, width, window);
+        let visible = bounds.intersect(&window.content_mask().bounds);
         let scrolls = self.markdown.update(cx, |markdown, cx| {
             let scrolls = markdown.scrolls(&page);
             let seen = Seen {
                 bounds,
+                visible,
                 page: page.clone(),
                 scrolls: scrolls.clone(),
             };
@@ -277,9 +136,10 @@ impl Element for Sheet {
             style: &self.style,
             scrolls: &laid.scrolls,
             selected: markdown.selected(cx),
+            marking: self.style.selected,
             hovered: markdown.hovered_link(),
             figures: &blocks.figures,
-            pictures: &document.pictures,
+            pictures: document.pictures(),
             elapsed,
         };
         painter.paint(window, cx);

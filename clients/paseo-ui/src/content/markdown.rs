@@ -14,13 +14,15 @@ use gpui::{
 };
 use paseo_content::links::Tooltip as Said;
 use paseo_content::markdown::copy::{self, Spot};
-use paseo_content::markdown::prepare::{Options, prepare};
+use paseo_content::markdown::prepare::{Growth, Options};
+use paseo_content::markdown::reveal::Reveal;
 
 use super::blocks::Copies;
+use super::document::Document;
 use super::page::Page;
 use super::picture::{Bitmap, Picture};
 use super::selection::{Place, Seen, Selection};
-use super::sheet::{Document, Sheet};
+use super::sheet::Sheet;
 use super::style::{Choices, Density, GLYPH_INSET, Style};
 use crate::button::{self, icon_button};
 use crate::control::{Control, Stage, Tooltip, faded, tooltip};
@@ -76,8 +78,28 @@ pub(crate) struct Hover {
     pub blocks: Vec<bool>,
 }
 
+/// How a growing text is shown bit by bit.
+struct Pace {
+    reveal: Reveal,
+    clock: Box<dyn Fn(&App) -> Duration>,
+    /// Whether the next frame will show more.
+    is_waiting: bool,
+}
+
+impl Pace {
+    fn new(shown: &str, cx: &App) -> Self {
+        let start = cx.background_executor().now();
+        Self {
+            reveal: Reveal::new(shown),
+            clock: Box::new(move |cx| cx.background_executor().now() - start),
+            is_waiting: false,
+        }
+    }
+}
+
 pub struct Markdown {
     document: Rc<RefCell<Document>>,
+    pace: Option<Pace>,
     choices: Choices,
     density: Density,
     /// Where it is among other texts that can be selected with it.
@@ -100,9 +122,9 @@ impl EventEmitter<Enlarged> for Markdown {}
 
 impl Markdown {
     pub fn new(source: &str, options: Options, choices: Choices, density: Density) -> Self {
-        let prepared = prepare(source, options);
         Self {
-            document: Rc::new(RefCell::new(Document::new(prepared))),
+            document: Rc::new(RefCell::new(Document::new(source, options))),
+            pace: None,
             choices,
             density,
             place: Place::default(),
@@ -115,6 +137,99 @@ impl Markdown {
             copied: BTreeMap::new(),
             elapsed: Duration::ZERO,
             motion: None,
+        }
+    }
+
+    /// Shows another text, most often the same one with more in it. What still fits stays: pictures, how far tables are
+    /// scrolled, what is selected and what buttons say.
+    pub fn set_source(
+        &mut self,
+        source: &str,
+        growth: Growth,
+        options: Options,
+        cx: &mut Context<Self>,
+    ) {
+        self.pace = None;
+        self.show_text(source, growth, Some(options), cx);
+    }
+
+    /// As [`set_source`], but new text comes at an even pace while it grows, as Paseo shows what an agent writes.
+    ///
+    /// [`set_source`]: Self::set_source
+    pub fn grow(
+        &mut self,
+        source: &str,
+        growth: Growth,
+        options: Options,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut pace = self
+            .pace
+            .take()
+            .unwrap_or_else(|| Pace::new(self.document.borrow().source(), cx));
+        pace.reveal.set_text(source, growth);
+        self.show_text(pace.reveal.shown(), growth, Some(options), cx);
+        self.go_on(pace, window, cx);
+    }
+
+    /// Shows a little more of a growing text with each frame.
+    fn go_on(&mut self, mut pace: Pace, window: &mut Window, cx: &mut Context<Self>) {
+        if !pace.reveal.is_settled() && !pace.is_waiting {
+            pace.is_waiting = true;
+            cx.on_next_frame(window, |markdown, window, cx| {
+                let Some(mut pace) = markdown.pace.take() else {
+                    return;
+                };
+                pace.is_waiting = false;
+                if !pace.reveal.is_settled() {
+                    pace.reveal.advance((pace.clock)(cx));
+                    markdown.show_text(pace.reveal.shown(), Growth::Growing, None, cx);
+                }
+                markdown.go_on(pace, window, cx);
+            });
+        }
+        self.pace = Some(pace);
+    }
+
+    fn show_text(
+        &mut self,
+        source: &str,
+        growth: Growth,
+        options: Option<Options>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.document.borrow().is_of(source, growth, options) {
+            return;
+        }
+        let edges = self.selection.as_ref().map_or_else(Vec::new, |selection| {
+            selection.0.read(cx).leaves_at_edges(self.place)
+        });
+        let kind = |document: &Document, leaf| Some(document.node().leaf(leaf)?.kind.clone());
+        let mut document = self.document.borrow_mut();
+        let before: Vec<_> = edges.iter().map(|leaf| kind(&document, *leaf)).collect();
+        document.set_source(source, growth, options);
+        let changed = edges
+            .into_iter()
+            .zip(before)
+            .filter(|(leaf, before)| kind(&document, *leaf) != *before)
+            .map(|(leaf, _)| leaf)
+            .collect::<Vec<_>>();
+        drop(document);
+        if let Some((selection, _)) = self.selection.as_ref().filter(|_| !changed.is_empty()) {
+            selection.update(cx, |selection, cx| {
+                selection.leave(self.place, &changed, cx)
+            });
+        }
+        cx.notify();
+    }
+
+    /// For another size of the window, or other settings.
+    pub fn set_look(&mut self, choices: Choices, density: Density, cx: &mut Context<Self>) {
+        if self.choices != choices || self.density != density {
+            self.choices = choices;
+            self.density = density;
+            cx.notify();
         }
     }
 
@@ -182,6 +297,10 @@ impl Markdown {
         place: Place,
         cx: &mut Context<Self>,
     ) -> Self {
+        // It can be copied before anybody has seen it.
+        selection.update(cx, |selection, _| {
+            selection.add(place, (&self.document).into())
+        });
         let changes = cx.observe(selection, |_, _, cx| cx.notify());
         self.selection = Some((selection.clone(), changes));
         self.place = place;
@@ -214,7 +333,7 @@ impl Markdown {
     pub(crate) fn show(&self, seen: Seen, cx: &mut Context<Self>) {
         if let Some((selection, _)) = &self.selection {
             selection.update(cx, |selection, _| {
-                selection.show(self.place, &self.document, seen)
+                selection.show(self.place, (&self.document).into(), seen)
             });
         }
     }
@@ -475,6 +594,11 @@ impl Render for Markdown {
 
 #[cfg(feature = "driver")]
 impl Markdown {
+    /// The text as far as it is shown.
+    pub fn source(&self) -> String {
+        self.document.borrow().source().to_owned()
+    }
+
     /// How far one of the wide tables is scrolled.
     pub fn scrolled(&self, table: usize) -> f32 {
         self.scrolls[table]
@@ -522,43 +646,6 @@ impl Markdown {
     pub fn places(&self, width: f32, window: &Window, cx: &App) -> (f32, Vec<(String, [f32; 4])>) {
         let style = Style::new(cx.theme(), self.choices.clone(), self.density);
         let page = self.document.borrow_mut().page(&style, width, window);
-        let mut places: Vec<(String, [f32; 4])> = Vec::new();
-        for text in page
-            .texts
-            .iter()
-            .map(|text| &text.item)
-            .filter(|text| !text.is_marker)
-        {
-            let passage = &text.passage;
-            for line in &text.lines {
-                let mut last = None;
-                for stretch in passage.stretches_in(line.range.clone()) {
-                    let start = line.range.start.max(stretch.range.start);
-                    let end = line.range.end.min(stretch.range.end);
-                    for (at, _) in passage.text[start..end].char_indices() {
-                        let at = start + at;
-                        let next = at + passage.text[at..].chars().next().map_or(0, char::len_utf8);
-                        let x = |at| text.x + line.x + at - passage.x(line.range.start);
-                        let leaf = passage.origin(at).leaf;
-                        let right = if next == stretch.range.end {
-                            x(stretch.x + f32::from(stretch.glyphs.width))
-                        } else {
-                            x(passage.letter_x(next))
-                        };
-                        if last != Some((leaf, stretch.range.start)) {
-                            let top = text.y + line.baseline - stretch.reach.above;
-                            let height = stretch.reach.above + stretch.reach.below;
-                            let place = [x(passage.letter_x(at)), top, 0., height];
-                            places.push((String::new(), place));
-                            last = Some((leaf, stretch.range.start));
-                        }
-                        let (said, place) = places.last_mut().expect("one was added above");
-                        said.push_str(&passage.text[at..next]);
-                        place[2] = right - place[0];
-                    }
-                }
-            }
-        }
-        (page.height, places)
+        (page.height, page.places())
     }
 }

@@ -41,6 +41,14 @@ name = "menus"
 required-features = ["driver"]
 
 [[example]]
+name = "code"
+required-features = ["driver"]
+
+[[example]]
+name = "diffs"
+required-features = ["driver"]
+
+[[example]]
 name = "markdown"
 required-features = ["driver"]
 
