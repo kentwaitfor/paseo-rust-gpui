@@ -31,6 +31,7 @@ use paseo_client::references::{Found as Reference, readable};
 use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals;
 use paseo_client::upload::File;
+use paseo_command_center_contents::Can;
 use paseo_composer::profiles::roster::Change;
 use paseo_hosts::{
     Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
@@ -772,7 +773,7 @@ fn told(
         .and_then(|config| config.terminal_profiles.as_deref());
     let status = client.status();
     let server = status.server.as_ref();
-    let can = |feature| server.is_some_and(|server| server.can(feature));
+    let can = |feature: &str| server.is_some_and(|server| server.can(feature));
     Told {
         machine,
         host: server.map(|server| server.server_id.clone()),
@@ -818,6 +819,7 @@ fn told(
         has_labels: can("workspaceLabels"),
         profiles: Profile::all(profiles),
         url_host: Some(client.address().host().to_owned()),
+        archive: Can::of(can),
         directory: directory.shown(),
     }
 }

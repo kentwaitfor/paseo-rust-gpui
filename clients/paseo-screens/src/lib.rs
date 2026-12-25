@@ -11,6 +11,7 @@ mod attach;
 mod attention;
 mod background_work;
 mod boxes;
+mod center;
 mod changing;
 mod closing;
 mod create;
@@ -58,6 +59,7 @@ mod workspaces;
 
 pub use adding::{Added, AddsProjects, Matches};
 pub use background_work::BackgroundWork;
+pub use center::{LatestAgents, LatestWorkspaces, SearchesArchive};
 pub use changing::ChangesWorkspaces;
 pub use daemon::{
     Answer, Daemon, Delivery, FromTerminal, Hear, History, OpenFile, Switched, Told, Waited,

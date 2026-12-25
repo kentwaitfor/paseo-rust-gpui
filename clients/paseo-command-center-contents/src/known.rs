@@ -42,6 +42,12 @@ pub struct Can {
 #[derive(Debug, Clone, Default)]
 pub struct Hosts(pub Vec<Host>);
 
+impl Default for Can {
+    fn default() -> Self {
+        Self::NOTHING
+    }
+}
+
 impl Can {
     /// Of a host that never said what it can do.
     pub const NOTHING: Self = Self {
@@ -63,6 +69,11 @@ impl Can {
             lists_agents: has("archivedAgentsFilter"),
             tells_latest: has("archiveHeads"),
         }
+    }
+
+    /// Whether it tells what it archived last without being asked.
+    pub const fn tells_latest(self) -> bool {
+        self.tells_latest
     }
 }
 

@@ -26,7 +26,7 @@ fn escape_in_the_settings_leaves_the_agent_alone() {
 }
 
 /// As the settings open, over whatever is there.
-fn open_settings(app: &mut App) {
+pub(super) fn open_settings(app: &mut App) {
     app.driver.update(|window, cx| {
         let shell = window.root::<Shell>().flatten().expect("a shell");
         let settings = cx.new(|_| gpui::Empty);
