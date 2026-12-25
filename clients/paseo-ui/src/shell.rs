@@ -23,6 +23,7 @@ use crate::layout::{
     explorer_width, sidebar_width,
 };
 use crate::names::{self, Name, Named};
+use crate::overlay;
 use crate::pointer::Pointer;
 use crate::question;
 use crate::scroller;
@@ -341,6 +342,7 @@ impl Shell {
     /// It has to keep clear of what [`Self::room`] says.
     pub fn show_in_front(&mut self, view: AnyView, window: &mut Window, cx: &mut Context<Self>) {
         self.front = Some(view);
+        overlay::cover(cx);
         // Whatever had it can't be seen any more.
         window.focus(&self.focus, cx);
         self.swipes.clear();
