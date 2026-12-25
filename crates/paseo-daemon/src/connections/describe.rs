@@ -52,6 +52,7 @@ fn alone(entry: Entry, own: Vec<Script>) -> CreationSnapshotWorkspace {
         workspace,
         project,
         git,
+        lines,
         setup,
         archiving_at,
         ..
@@ -117,7 +118,10 @@ fn alone(entry: Entry, own: Vec<Script>) -> CreationSnapshotWorkspace {
         created_at: Some(workspace.created_at),
         updated_at: Some(workspace.updated_at),
         last_user_message_at: None,
-        diff_stat: Some(None),
+        diff_stat: Some(lines.map(|lines| CreationSnapshotWorkspaceDiffStat {
+            additions: number(lines.added),
+            deletions: number(lines.deleted),
+        })),
         scripts: Some(scripts(own)),
         github_runtime: None,
         git_runtime: git.map(|git| Some(git_runtime(git))),
