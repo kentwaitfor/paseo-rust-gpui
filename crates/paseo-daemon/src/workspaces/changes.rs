@@ -118,7 +118,7 @@ impl Directory {
         self.save(&mut known, next)?;
         let entry = self.entry(&known, &id).ok_or(OpenError::NotFound(path))?;
         drop(known);
-        self.repositories.read(&entry.workspace).await;
+        self.read_again(&entry.workspace.cwd).await;
         let updates = &self.repositories.updates;
         for project in projects {
             updates.publish(Update::Project(project));

@@ -71,6 +71,7 @@ pub async fn answer(
 
 async fn status(daemon: &Daemon, request: CheckoutStatusRequest) -> CheckoutStatusResponse {
     let folder = daemon.workspaces.absolute(&request.cwd);
+    daemon.workspaces.look(&folder);
     let payload = match daemon.workspaces.repository(&folder).await {
         Ok(Some(report)) => {
             CheckoutStatusResponsePayload::Option_(Box::new(describe(report, request)))
