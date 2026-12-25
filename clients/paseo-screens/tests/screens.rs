@@ -11,7 +11,7 @@ use gpui::{Entity, Pixels, Point, Size, point, px, size};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use paseo_chat_view::names as chat;
-use paseo_client::chat::{Content, Image, Position, Prompt, Row, Time};
+use paseo_client::chat::{Content, Image, Position, Prompt, Reply, Row, Time};
 use paseo_client::chats::{self, OpenChat, ShownChat, Status};
 use paseo_client::directory::{
     Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Tone, Turn, Workspaces,
@@ -27,7 +27,8 @@ use paseo_protocol::{
     UploadedFileAttachment,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Screens, Setup, Switched, Told, Waited, Withdrawn, names,
+    Answer, Available, Daemon, Delivery, Fetched, Screens, Setup, Switched, Told, Waited, Web,
+    Withdrawn, names,
 };
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
@@ -230,6 +231,13 @@ impl Daemon for Asked {
     }
 }
 
+impl Web for Asked {
+    fn load(&self, address: &str) -> Fetched {
+        self.note(format!("load {address}"));
+        Box::pin(async { Some(Arc::from(PICTURE)) })
+    }
+}
+
 struct App {
     driver: Driver,
     screens: Entity<Screens>,
@@ -245,7 +253,7 @@ impl App {
             let mut shell = Shell::new(window, cx);
             shell.set_window_buttons(WindowButtons::Outside, cx);
             let clock = |_: &gpui::App| Timestamp::UNIX_EPOCH.to_zoned(TimeZone::UTC);
-            let screens = Screens::open(&mut shell, daemon, clock, window, cx);
+            let screens = Screens::open(&mut shell, daemon.clone(), daemon, clock, window, cx);
             out.replace(Some(screens));
             shell.start(cx);
             shell
@@ -919,7 +927,7 @@ fn a_large_picture_goes_with_its_chat() {
     assert!(!app.is_there(&shell::LIGHTBOX));
 }
 
-const REWIND: &str = "row";
+const ROW: &str = "row";
 
 /// A chat with a message that came with a picture and a file, and an agent that can go back.
 fn open_rewindable() -> App {
@@ -940,8 +948,15 @@ fn open_rewindable() -> App {
         attachments: vec![AgentAttachment::UploadedFile(Box::new(kept("a.csv")))],
         ..Prompt::default()
     };
+    show_row(&mut app, Content::Prompt(prompt));
+    app.asked.take();
+    app
+}
+
+/// Fills the chat with `a` with this alone.
+fn show_row(app: &mut App, content: Content) {
     let said = Row {
-        id: REWIND.into(),
+        id: ROW.into(),
         position: Some(Position {
             epoch: "epoch".into(),
             start: 1,
@@ -950,19 +965,29 @@ fn open_rewindable() -> App {
         turn: None,
         time: Time(0),
         metrics: vec![],
-        content: Content::Prompt(prompt),
+        content,
     };
     let mut open = OpenChat::default();
     open.is_synced = true;
     open.chat.rows.settled = [Arc::new(said)].into_iter().collect();
     app.follow_open("a", Status::Ready, open);
     app.driver.wait(Duration::from_millis(16));
-    app.asked.take();
-    app
+}
+
+#[test]
+fn a_picture_of_the_web_is_loaded_once_it_is_to_see() {
+    let mut app = App::open_chat(Turn::default());
+    let text = "![A sun](https://example.com/sun.svg)";
+    let reply = Reply {
+        text: text.into(),
+        message_id: None,
+    };
+    show_row(&mut app, Content::Reply(reply));
+    assert_eq!(app.asked.take(), ["load https://example.com/sun.svg"]);
 }
 
 fn rewind(app: &mut App, with: &Name) {
-    app.driver.click(&chat::rewind(REWIND));
+    app.driver.click(&chat::rewind(ROW));
     app.driver.click(with);
     app.driver.wait(Duration::from_millis(16));
 }

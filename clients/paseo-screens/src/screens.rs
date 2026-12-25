@@ -31,6 +31,7 @@ use paseo_workspaces_view::{HeaderView, ListEvent, ListView, SwitcherView, TabsE
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
+use crate::web::Web;
 use crate::{last, names, waiting};
 
 type Clock = Rc<dyn Fn(&App) -> Zoned>;
@@ -79,6 +80,7 @@ impl Screens {
     pub fn open(
         shell: &mut Shell,
         daemon: Rc<dyn Daemon>,
+        web: Rc<dyn Web>,
         clock: impl Fn(&App) -> Zoned + 'static,
         window: &mut Window,
         cx: &mut Context<Shell>,
@@ -105,6 +107,7 @@ impl Screens {
                     }
                 })
             };
+            let load = move |address: String| web.load(&address);
             let mut screens = Self {
                 _subscriptions: [
                     cx.subscribe_in(&list, window, Self::hear_list),
@@ -123,7 +126,7 @@ impl Screens {
                 selected: None,
                 tabs: BTreeMap::new(),
                 chats: BTreeMap::new(),
-                album: cx.new(|_| Album::new(Rc::new(fetch))),
+                album: cx.new(|_| Album::new(Rc::new(fetch), Rc::new(load))),
                 lightbox: cx.new(|cx| Lightbox::new(cx)),
                 enlarged_in: None,
                 boxes: Boxes::new(&*storage(cx)),

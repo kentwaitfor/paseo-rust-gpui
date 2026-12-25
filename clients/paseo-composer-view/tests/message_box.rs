@@ -62,7 +62,12 @@ impl Writer {
             ..Device::forgetful()
         };
         let driver = Driver::open_on(device, size, Preference::Auto, move |window, cx| {
-            let album = cx.new(|_| Album::new(Rc::new(|_| Box::pin(async { None }))));
+            let album = cx.new(|_| {
+                Album::new(
+                    Rc::new(|_| Box::pin(async { None })),
+                    Rc::new(|_| Box::pin(async { None })),
+                )
+            });
             let own = cx.new(|cx| MessageBox::new("a", feed, ("", vec![]), album, window, cx));
             cx.subscribe(&own, move |_, _, event: &BoxEvent, _| {
                 if *event != BoxEvent::Changed {

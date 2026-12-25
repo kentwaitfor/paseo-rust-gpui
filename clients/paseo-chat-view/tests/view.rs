@@ -706,6 +706,22 @@ fn a_picture_in_a_reply_can_be_written_out() {
 }
 
 #[test]
+fn a_picture_in_a_reply_comes_from_the_web() {
+    for (site, expected) in [("pictures", vec!["a picture"]), ("nothing", vec![])] {
+        let text = format!("Look:\n\n![A sun](https://{site}.test/sun.svg)");
+        let mut chat = Chat::open(
+            DESKTOP,
+            feed(vec![prompt(1, 1, "Draw"), reply(2, 1, &text)]),
+        );
+        chat.settle();
+        let place = chat.place(&names::reply("row-2"));
+        let on_it = point(px(5.), place.size.height - px(15.));
+        chat.driver.click_at(place.origin + on_it);
+        assert_eq!(*chat.files.borrow(), expected);
+    }
+}
+
+#[test]
 fn a_picture_in_a_reply_comes_from_the_daemon() {
     let text = "Look:\n\n![A drawing](/work/drawing.svg)";
     let mut chat = Chat::open(DESKTOP, feed(vec![prompt(1, 1, "Draw"), reply(2, 1, text)]));

@@ -19,7 +19,8 @@ use paseo_protocol::{
     ClearAgentAttentionMessageAgentId, SessionInboundMessage, UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Screens, Setup, Switched, Told, Waited, Withdrawn,
+    Answer, Available, Daemon, Delivery, Fetched, Screens, Setup, Switched, Told, Waited, Web,
+    Withdrawn,
 };
 use paseo_ui::shell::Shell;
 use paseo_ui::storage::Storage;
@@ -325,6 +326,16 @@ impl Daemon for Shared {
     }
 }
 
+struct Internet;
+
+impl Web for Internet {
+    fn load(&self, address: &str) -> Fetched {
+        let loading = paseo_network::load(address);
+        // The text shows that there is no picture, and an address may be private, so nothing is said.
+        Box::pin(async move { loading.await.ok().map(Into::into) })
+    }
+}
+
 /// The time zone is asked for each time, because people travel.
 fn now(_: &App) -> Zoned {
     Zoned::now()
@@ -358,7 +369,7 @@ fn show_screens(shell: &Entity<Shell>, client: &Client, window: &mut Window, cx:
     });
     let daemon = Rc::new(Shared(connected.clone()));
     let screens = shell.update(cx, |shell, cx| {
-        Screens::open(shell, daemon, now, window, cx)
+        Screens::open(shell, daemon, Rc::new(Internet), now, window, cx)
     });
     let screens = screens.downgrade();
     let _ = connected.screens.set(screens.clone());
