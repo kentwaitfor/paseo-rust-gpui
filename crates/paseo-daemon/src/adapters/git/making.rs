@@ -72,7 +72,7 @@ pub enum NotMade {
     #[error("Checkout source is for {asked}, but this workspace resolved to {found}")]
     OtherHost { asked: String, found: &'static str },
     #[error(transparent)]
-    Host(#[from] crate::adapters::github::Failure),
+    Host(#[from] crate::code_hosts::Failure),
     #[error(transparent)]
     BadSource(#[from] BadSource),
     #[error("Cannot change base: missing worktree metadata")]
