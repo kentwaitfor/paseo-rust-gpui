@@ -1,0 +1,26 @@
+[package]
+name = "paseo-ui"
+description = "The clients' interface, the same on every target"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Tests can find elements by name, use them and take pictures, without opening a window.
+driver = ["dep:serde_json", "gpui/test-support", "gpui_platform/test-support"]
+
+[dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+# Shaders are compiled when it starts, because compiling them ahead needs a download for Xcode.
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders"], optional = true }
+serde_json = { version = "1", optional = true }
+
+[dev-dependencies]
+paseo-ui = { path = ".", features = ["driver"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[[example]]
+name = "pictures"
+required-features = ["driver"]
