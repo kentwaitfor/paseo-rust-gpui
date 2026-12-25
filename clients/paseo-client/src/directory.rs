@@ -26,15 +26,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use paseo_protocol::{
-    AgentSnapshotPayload, AgentUpdateMessagePayload, FetchAgentsRequestMessage,
-    FetchAgentsRequestMessagePage, FetchAgentsRequestMessageScope,
-    FetchAgentsRequestMessageSortItem, FetchAgentsRequestMessageSortItemDirection,
-    FetchAgentsRequestMessageSortItemKey, FetchAgentsRequestMessageSubscribe,
-    FetchAgentsRequestMessageSync, FetchWorkspacesRequestMessage,
-    FetchWorkspacesRequestMessagePage, FetchWorkspacesRequestMessageSortItem,
-    FetchWorkspacesRequestMessageSortItemDirection, FetchWorkspacesRequestMessageSortItemKey,
-    FetchWorkspacesRequestMessageSubscribe, ProjectListRequestMessage, SessionEventSubscription,
-    SessionEventsSetSubscriptionRequest, SessionOutboundMessage,
+    AgentSnapshotPayload, AgentUpdateMessagePayload, CreationSnapshotWorkspace,
+    CreationSnapshotWorkspaceStatus, FetchAgentsRequestMessage, FetchAgentsRequestMessagePage,
+    FetchAgentsRequestMessageScope, FetchAgentsRequestMessageSortItem,
+    FetchAgentsRequestMessageSortItemDirection, FetchAgentsRequestMessageSortItemKey,
+    FetchAgentsRequestMessageSubscribe, FetchAgentsRequestMessageSync,
+    FetchWorkspacesRequestMessage, FetchWorkspacesRequestMessagePage,
+    FetchWorkspacesRequestMessageSortItem, FetchWorkspacesRequestMessageSortItemDirection,
+    FetchWorkspacesRequestMessageSortItemKey, FetchWorkspacesRequestMessageSubscribe,
+    ProjectListRequestMessage, SessionEventSubscription, SessionEventsSetSubscriptionRequest,
+    SessionOutboundMessage,
 };
 
 use serde::{Deserialize, Serialize};
@@ -525,6 +526,16 @@ impl Directory {
         let id = said.id.clone();
         self.known.accept(said, None, false);
         self.agent_changed(&id);
+        self.show();
+    }
+
+    /// Takes a workspace that the daemon just made. `will_work` if an agent starts in it.
+    pub fn accept_workspace(&mut self, mut said: CreationSnapshotWorkspace, will_work: bool) {
+        self.has_changed = true;
+        if will_work {
+            said.status = CreationSnapshotWorkspaceStatus::Running;
+        }
+        self.shown.workspaces.put(said);
         self.show();
     }
 

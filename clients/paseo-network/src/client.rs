@@ -25,8 +25,8 @@ use paseo_client::time::Moment;
 use paseo_client::upload::File;
 use paseo_client::{Ask, Connection, Failure, Question, Settings, State};
 use paseo_protocol::{
-    AgentSnapshotPayload, FileUploadRequest, FileUploadResponsePayload, MutableDaemonConfig,
-    MutableDaemonConfigPatch, SessionInboundMessage, SessionOutboundMessage,
+    AgentSnapshotPayload, CreationSnapshotWorkspace, FileUploadRequest, FileUploadResponsePayload,
+    MutableDaemonConfig, MutableDaemonConfigPatch, SessionInboundMessage, SessionOutboundMessage,
     SubscribeTerminalResponsePayload, UploadedFileAttachment,
 };
 use tokio::sync::mpsc::{
@@ -426,6 +426,10 @@ impl Client {
 
     pub(crate) fn accept_agent(&self, said: AgentSnapshotPayload) {
         self.with_directory(move |directory| directory.accept_agent(said));
+    }
+
+    pub(crate) fn accept_workspace(&self, said: CreationSnapshotWorkspace, will_work: bool) {
+        self.with_directory(move |directory| directory.accept_workspace(said, will_work));
     }
 
     /// Sends a file, which the daemon keeps. Fails if it is too large.
