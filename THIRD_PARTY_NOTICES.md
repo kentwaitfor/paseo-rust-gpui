@@ -48,7 +48,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 ## xterm.js
 
 <https://github.com/xtermjs/xterm.js>, version 6.1.0-beta.336\
-Copyright (c) 2017-2019, The xterm.js authors\
+Copyright (c) 2017-2019 and 2023, The xterm.js authors\
 Copyright (c) 2014-2016, SourceLair Private Company\
 Copyright (c) 2012-2013, Christopher Jeffrey
 
@@ -57,6 +57,9 @@ Parts of these files in `clients/paseo-terminal/src` were written in Rust after 
 and `terminal.rs`. The shapes in `drawn-characters.txt` there are those of its package
 `@xterm/addon-webgl`, version 0.20.0-beta.329, Copyright (c) 2018, The xterm.js authors.
 Parts of `crates/paseo-screen/src/save.rs` and of `crates/paseo-screen/src/rio` were written in Rust after it too.
+Its add-on for grapheme clusters contains <https://github.com/PerBothner/unicode-properties>, Copyright 2018, under the
+same license. `crates/paseo-screen/src/rio/clusters.rs` was written in Rust after both, and `characters.rs` next to it is
+a table made from their data, which comes from the Unicode Character Database.
 It is available under the MIT License:
 
 > Permission is hereby granted, free of charge, to any person obtaining a copy

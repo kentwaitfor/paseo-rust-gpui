@@ -68,7 +68,7 @@ fn it_shows_and_saves_the_same() {
 #[test]
 fn it_does_not_matter_how_the_output_is_cut() {
     for case in recorded() {
-        for piece in [1, 3] {
+        for piece in [1, 2, 3, 5] {
             let output = run(&case, piece).save(None).output;
             assert_eq!(output, case.output, "{:?} by {piece}", case.steps);
         }

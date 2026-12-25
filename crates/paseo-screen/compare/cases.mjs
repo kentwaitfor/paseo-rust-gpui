@@ -15,11 +15,20 @@ export function random(seed) {
 
 const SENTENCE = "The quick brown fox jumps over the lazy dog. ";
 
+// Marks alone, joiners, flags, Hangul parts, Indian scripts, a prefix, soft hyphen, ambiguous widths.
+const ODD_CHARACTERS = [
+  0x301, 0x20dd, 0x200d, 0x200b, 0xfe0f, 0xfe0e, 0x1f1e9, 0x1f1ea, 0x1100, 0x1161, 0x11a8, 0xac00, 0xac01, 0x915, 0x94d,
+  0x937, 0x93e, 0x93f, 0xe33, 0x600, 0xad, 0x2764, 0x1f469, 0x1f3fd, 0x1f4bb, 0xa1, 0xa9, 0x4e2d, 0x1fae9, 0x61, 0x31,
+];
+
 /** Each kind of output, given a random number and the size of the terminal. */
 export const KINDS = {
   text: (below) => "abcdefghij klmnop qrstu".slice(0, 1 + below(22)),
   long: (below, columns) => SENTENCE.repeat(3).slice(0, below(3 * columns)),
   wide: (below) => pick(below, ["中文", "日本語テスト", "👋🏽", "é", "e\u0301", "👨‍👩‍👧", "🇩🇪", "❤️", "한국어", "😀"]),
+  /** Characters whose width and joining are special. */
+  odd: (below) =>
+    Array.from({ length: 1 + below(5) }, () => String.fromCodePoint(pick(below, ODD_CHARACTERS))).join(""),
   newline: (below) => pick(below, ["\r\n", "\r\n", "\n", "\r", "\r\n\r\n\r\n"]),
   control: (below) => pick(below, ["\b", "\t", "\x1bM", "\x1bD", "\x1bE", "\x1bH", "\x84", "\x85", "\x88", `${CSI}g`, `${CSI}Z`, `${CSI}I`]),
   move: (below, columns, rows) =>
@@ -75,6 +84,7 @@ export const GROUPS = {
   writing: ["text", "long", "newline", "move", "erase", "style"],
   editing: ["text", "long", "newline", "edit", "margins", "move"],
   wide: ["text", "wide", "newline", "move", "edit"],
+  odd: ["odd", "odd", "text", "wide", "newline", "move", "mode", "edit", "style"],
   wideResized: ["text", "long", "wide", "newline", "resize"],
   resized: ["text", "long", "newline", "style", "erase", "resize"],
   alternate: ["text", "long", "newline", "alternate", "cursor", "mode", "erase"],
