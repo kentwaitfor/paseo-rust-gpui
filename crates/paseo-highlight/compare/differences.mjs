@@ -79,6 +79,7 @@ cases.forEach(({ file, variant, name, text }, index) => {
     results = colorWithOriginal(text, name);
   } catch (error) {
     failed++;
+    if (values.keep) console.log(name, error.message);
     // It can fail on code that is nested thousands of levels deep.
     if (!error.message.includes("failed to advance")) return;
     // Some languages give up on some mistakes. Then the code has no colors here.

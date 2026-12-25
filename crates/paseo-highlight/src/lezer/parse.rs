@@ -490,7 +490,6 @@ impl<C: Clone> Parse<C> {
 
             // Finish what is open.
             let mut forced = Some(stack.split());
-            let mut last_score = stack.score;
             for _ in 0..FORCE_REDUCE_LIMIT {
                 let Some(mut force) = forced.take() else {
                     break;
@@ -499,7 +498,6 @@ impl<C: Clone> Parse<C> {
                     forced = Some(force);
                     break;
                 }
-                last_score = force.score;
                 forced = self.advance_fully(force, moved).err();
             }
 
@@ -516,11 +514,12 @@ impl<C: Clone> Parse<C> {
                 }
                 stack.recover_by_delete(self.shared.grammar, term, end);
                 add_unless_known(stack, moved);
-            } else if finished
-                .as_ref()
-                .is_none_or(|finished| finished.score < last_score)
+            } else if let Some(forced) = forced
+                && finished
+                    .as_ref()
+                    .is_none_or(|finished| finished.score < forced.score)
             {
-                finished = forced.or(finished);
+                finished = Some(forced);
             }
         }
         finished

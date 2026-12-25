@@ -8,6 +8,7 @@ use std::time::Duration;
 use paseo_protocol::{HelloClientInfo, WSClientType};
 use uuid::Uuid;
 
+use super::describe::Standings;
 use super::guard::Peer;
 use super::rights::Rights;
 use crate::updates::{Update, Updates};
@@ -51,6 +52,8 @@ pub struct Session {
     pub client: String,
     pub since: String,
     peer: Peer,
+    /// What it saw of the workspaces.
+    pub standings: Standings,
     state: Mutex<State>,
 }
 
@@ -69,6 +72,7 @@ impl Session {
             client,
             since: format!("{:.3}", jiff::Timestamp::now()),
             peer,
+            standings: Standings::default(),
             state: Mutex::new(State {
                 visit,
                 connections: 0,
