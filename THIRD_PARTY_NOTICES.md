@@ -37,6 +37,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-terminals` | Written in Rust after the terminals of Paseo's server |
 | `crates/paseo-daemon/src/terminals.rs`, `crates/paseo-daemon/src/terminals`, `crates/paseo-daemon/src/connections/terminal_streams.rs`, `crates/paseo-daemon/src/connections/terminal_streams`, `crates/paseo-daemon/src/connections/terminal_reports.rs` | Written in Rust after the way Paseo's server shows terminals to its clients |
 | `crates/paseo-daemon/src/terminal_worker.rs`, `crates/paseo-daemon/src/terminal_worker` | Written in Rust after the terminal worker of Paseo's server, with its texts and the form of its records |
+| `crates/paseo-core/src/project_config.rs`, `crates/paseo-core/src/scripts.rs`, `crates/paseo-core/src/scripts`, `crates/paseo-daemon/src/project_configs.rs`, `crates/paseo-daemon/src/scripts.rs`, `crates/paseo-daemon/src/adapters/project_files.rs`, `crates/paseo-daemon/src/adapters/service_ports.rs` | Written in Rust after the way Paseo's server reads `paseo.json` and runs the scripts and services in it, with its texts |
 | `crates/paseo-terminals/src/zsh` | The scripts that make zsh tell about its commands, copied without changes from Paseo's server |
 | `clients/paseo-client/tests/original-kept.jsonl` | What Paseo's app kept on the disk and showed of it, recorded for tests |
 | `clients/paseo-client/src`, `clients/paseo-network/src` | Written in Rust after Paseo's client library and the parts of its app that keep projects, workspaces and agents and make the rows of a chat, with their texts |
@@ -53,10 +54,11 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
 | `clients/paseo-workspaces-view/tests/original-places.json` | Where Paseo's app draws made-up workspaces in 12 looks of its list, measured in its web app |
-| `clients/paseo-content/src` | Written in Rust after the way Paseo's app prepares and reads markdown and finds links in it |
+| `clients/paseo-content/src` | Written in Rust after the way Paseo's app prepares, reads and copies markdown and finds links in it |
 | `clients/paseo-content/tests/original-markdown.json` | What Paseo's reader of markdown made of the samples there and of random texts, recorded for tests |
 | `clients/paseo-content/tests/original-preparation.jsonl` | How Paseo's app prepared the same samples and random texts, recorded for tests |
-| `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen and sidebar |
+| `clients/paseo-content/tests/original-copies.jsonl` | What Paseo's app copied when parts of random texts were selected, recorded for tests |
+| `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen, sidebar and the way it shows markdown |
 | `clients/paseo-ui/assets`, except its `fonts` and `icons` folders | Paseo's logo and its folder for "No project", copied from its app without changes to the shapes |
 | `clients/paseo-ui/tests/original-themes.json` | The colors and sizes that Paseo's app computes, recorded from its source |
 | `clients/paseo-ui/tests/original-layouts.jsonl` | How Paseo's app divides 300 windows, recorded from its source |
@@ -105,8 +107,8 @@ It is available under the MIT License:
 
 <https://lucide.dev>, version 1.50.0
 
-The files in `clients/paseo-ui/assets/icons` are icons of Lucide, copied without changes. Its license, which also covers
-the icons that come from Feather:
+The files in `clients/paseo-ui/assets/icons`, except its `admonitions` folder, are icons of Lucide, copied without
+changes. Its license, which also covers the icons that come from Feather:
 
 > ISC License
 >
@@ -316,6 +318,19 @@ Wormer.
 - <https://github.com/syntax-tree/mdast-util-from-markdown>, version 2.0.3
 - <https://github.com/syntax-tree/mdast-util-gfm-table>, version 2.0.0
 - <https://github.com/wooorm/character-entities>, version 2.0.2
+
+## Turndown
+
+`clients/paseo-content/src/markdown/copy` was written in Rust after `turndown` 7.1.2,
+<https://github.com/mixmark-io/turndown>, and `turndown-plugin-gfm` 1.0.2,
+<https://github.com/mixmark-io/turndown-plugin-gfm>. Both are available under the MIT License, with the same text as
+above, Copyright (c) 2017 Dom Christie.
+
+## Octicons
+
+The files in `clients/paseo-ui/assets/icons/admonitions` are icons of <https://github.com/primer/octicons>, copied
+without changes to the shapes. They are available under the MIT License, with the same text as above, Copyright (c)
+GitHub Inc.
 
 ## Packages in the plugin for OpenCode
 

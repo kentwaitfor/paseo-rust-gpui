@@ -237,6 +237,26 @@ async fn a_program_can_change_its_title() {
 }
 
 #[tokio::test]
+async fn what_a_program_writes_at_once_is_not_missed() {
+    let request = Request {
+        command: Some((
+            "/bin/sh".into(),
+            vec!["-c".into(), "printf x; read y".into()],
+        )),
+        ..request("a")
+    };
+    let (mut terminals, _) = Terminals::open(request).await;
+    let opened = terminals.next(|news| match news {
+        News::Opened { has_written, .. } => Some(has_written),
+        _ => None,
+    });
+    if !opened.await {
+        let output = terminals.next(|news| matches!(news, News::Output { .. }).then_some(()));
+        output.await;
+    }
+}
+
+#[tokio::test]
 async fn a_title_that_somebody_chose_stays() {
     let script = "printf '\\033]2;one\\007ready'; read x; printf '\\033]2;two\\007more'; sleep 60";
     let (mut terminals, id) = Terminals::open(running("a", script)).await;

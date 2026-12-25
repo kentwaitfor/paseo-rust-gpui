@@ -118,6 +118,11 @@ impl Settings {
         self.lock().clone()
     }
 
+    /// What the file has now, also what clients cannot change.
+    pub fn saved(&self) -> anyhow::Result<Value> {
+        Ok(open_file(&self.file)?.unwrap_or_default())
+    }
+
     /// What agents are told after a restart. `None` if they do not go on by themselves.
     pub fn resume_prompt(&self) -> Option<String> {
         let chosen = self.lock();

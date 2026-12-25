@@ -1,6 +1,7 @@
 //! Reads markdown as Paseo does. Paseo uses md4c with changes of its own, so this follows it step by step, also
 //! where it differs from CommonMark.
 
+pub mod copy;
 mod parser;
 pub mod prepare;
 mod recognize;

@@ -23,6 +23,8 @@ pub enum Place {
     Row,
     /// Among others in a round bar that floats over a list.
     Capsule,
+    /// In the corner of a block of text.
+    Block,
 }
 
 impl Place {
@@ -32,10 +34,11 @@ impl Place {
             (Self::Header, Sizing::Pointer) => (px(26.), icon::MD),
             (Self::Footer, Sizing::Pointer) => (px(28.), icon::MD),
             (Self::Section, Sizing::Pointer) => (px(28.), icon::SM),
-            (Self::Row, Sizing::Pointer) => (px(20.), icon::SM),
-            (Self::Header | Self::Footer | Self::Section | Self::Row, Sizing::Touch) => {
-                (px(44.), icon::TOUCH_MD)
-            }
+            (Self::Row | Self::Block, Sizing::Pointer) => (px(20.), icon::SM),
+            (
+                Self::Header | Self::Footer | Self::Section | Self::Row | Self::Block,
+                Sizing::Touch,
+            ) => (px(44.), icon::TOUCH_MD),
             (Self::Capsule, _) => (px(40.), icon::TOUCH_LG),
         }
     }
@@ -64,14 +67,17 @@ pub fn icon_button(
         (Icon::Server, Place::Footer) => glyph - px(1.),
         _ => glyph,
     };
-    let drawing = drawing
-        .draw(glyph, sizing)
-        .text_color(color)
-        .group_hover(name.as_str().to_owned(), |style| {
-            style.text_color(theme.colors.foreground)
-        });
+    let drawing =
+        drawing
+            .draw(glyph, sizing)
+            .text_color(color)
+            .when(place != Place::Block, |drawing| {
+                drawing.group_hover(name.as_str().to_owned(), |style| {
+                    style.text_color(theme.colors.foreground)
+                })
+            });
     let ring = match place {
-        Place::Header | Place::Row => Ring::Inside(radius::MD),
+        Place::Header | Place::Row | Place::Block => Ring::Inside(radius::MD),
         Place::Footer => Ring::Around(px(0.)),
         Place::Section => Ring::Missing,
         Place::Capsule => Ring::Inside(radius::FULL),
@@ -106,7 +112,7 @@ fn frame(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .active(move |style| style.bg(highlight));
     match place {
-        Place::Header | Place::Section | Place::Row => button
+        Place::Header | Place::Section | Place::Row | Place::Block => button
             .rounded(radius::MD)
             .hover(move |style| style.bg(highlight)),
         Place::Footer => button.rounded(radius::FULL),
