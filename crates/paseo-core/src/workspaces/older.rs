@@ -182,6 +182,7 @@ mod tests {
             branch: Some("main".into()),
             remote: remote.map(str::to_owned),
             main_root: main.map(str::to_owned),
+            ours: None,
         }
     }
 

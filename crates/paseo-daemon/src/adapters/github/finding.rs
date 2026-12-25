@@ -181,7 +181,11 @@ impl GitHub {
     }
 
     /// `None` if `gh` cannot say. Without a name it chooses the repository of the folder.
-    async fn repository(&self, place: &Place, name: Option<&Repository>) -> Result<View, Failure> {
+    pub(super) async fn repository(
+        &self,
+        place: &Place,
+        name: Option<&Repository>,
+    ) -> Result<View, Failure> {
         let name = name.map(ToString::to_string);
         let mut args = vec!["repo", "view"];
         args.extend(name.as_deref());
@@ -267,7 +271,7 @@ impl GitHub {
 }
 
 /// What `gh` said about a repository, or that it could not.
-type View = Option<RepositoryView>;
+pub(super) type View = Option<RepositoryView>;
 
 pub fn now() -> i64 {
     jiff::Timestamp::now().as_millisecond()

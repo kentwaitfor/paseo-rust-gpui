@@ -6,6 +6,7 @@
 mod archiving;
 mod checkouts;
 mod client;
+mod creation;
 mod network;
 mod prompts;
 mod shelf;
