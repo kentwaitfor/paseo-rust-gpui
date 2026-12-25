@@ -16,7 +16,7 @@ const { positionals, values } = parseArgs({
 const [source, file] = positionals;
 const app = await buildApp(source, `
   export {
-    fuzzyPolicyForToken, scoreMatch, textFieldsMatchClass, tokenizeQuery,
+    fuzzyPolicyForToken, scoreMatch, scoreTextFields, textFieldsMatchClass, tokenizeQuery,
   } from "@getpaseo/protocol/search/text-match";
   export { findHighlightRanges, toHighlightSegments } from "@/components/ui/highlighted-text-segments";
 `);
@@ -55,15 +55,15 @@ function story(seed) {
 
   const looks = [{}, { subsequence: false }, { typoTolerant: true }, { typoTolerant: true, subsequence: false }];
   const words = app.tokenizeQuery(query);
-  const score = (word, field, { subsequence, typoTolerant }) => {
-    const own = app.scoreMatch(word, field, { subsequence, fuzzy: typoTolerant ? app.fuzzyPolicyForToken(word) : null });
-    return own && [own.tier, own.offset, own.spread ?? 0];
-  };
+  const numbers = (score) => score && [score.tier, score.offset, score.spread ?? 0];
+  const score = (word, field, { subsequence, typoTolerant }) =>
+    numbers(app.scoreMatch(word, field, { subsequence, fuzzy: typoTolerant ? app.fuzzyPolicyForToken(word) : null }));
   return {
     query, fields, words,
     looks: looks.map((look) => ({
       scattered: look.subsequence !== false, mistakes: look.typoTolerant === true,
       scores: words.map((word) => fields.map((field) => score(word, field, look))),
+      together: numbers(app.scoreTextFields(query, fields, look)),
       closeness: app.textFieldsMatchClass(query, fields, look),
       marked: fields.map((field) => app.toHighlightSegments(field, app.findHighlightRanges(query, field, look))
         .filter(({ marked }) => marked).map(({ start, text }) => [start, start + text.length])),

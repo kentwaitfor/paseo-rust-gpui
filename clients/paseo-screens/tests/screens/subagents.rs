@@ -112,7 +112,7 @@ fn a_subagent_is_archived_after_a_question() {
     assert!(app.asked.take().is_empty());
     app.press_in_row(list::ARCHIVE_SUBAGENT, "b");
     app.driver.click(&YES);
-    assert_eq!(app.asked.take(), ["archive b"]);
+    assert_eq!(app.asked.take(), ["archive known b"]);
 
     // What the provider runs is only archived when it is done, and without a question.
     assert!(!app.is_there(&of(list::ARCHIVE_SUBAGENT, "busy")));

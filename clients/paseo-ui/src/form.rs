@@ -150,6 +150,19 @@ pub fn area_in_card(
         .child(field.clone())
 }
 
+/// More about a field, below it, while nothing is wrong with it.
+pub fn hint(name: Name, text: &'static str, cx: &App) -> gpui::Div {
+    let theme = cx.theme();
+    let size = theme.font_sizes.sm;
+    let text = div()
+        .named(name)
+        .text_size(size)
+        .line_height((size * 1.4).round())
+        .text_color(theme.colors.foreground_muted)
+        .child(text);
+    div().child(text)
+}
+
 /// A field under what it is for, and what is wrong with it.
 pub fn labeled(
     label: &'static str,

@@ -216,8 +216,14 @@ struct State {
 }
 
 impl State {
-    fn new(has_tooltip: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle().tab_index(0).tab_stop(true);
+    fn new(
+        focus: Option<FocusHandle>,
+        has_tooltip: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = focus.unwrap_or_else(|| cx.focus_handle());
+        let focus = focus.tab_index(0).tab_stop(true);
         let stage = cx.new(|_| Stage::Hidden);
         Self {
             // They run while the window draws, when a change would not be noticed.
@@ -276,6 +282,7 @@ pub struct Control {
     ring: Ring,
     hint: Option<Hint>,
     is_disabled: bool,
+    focus: Option<FocusHandle>,
 }
 
 impl Control {
@@ -286,7 +293,14 @@ impl Control {
             ring,
             hint: None,
             is_disabled: false,
+            focus: None,
         }
+    }
+
+    /// For an owner that has to know when the keyboard is on it. It has to be the same one each time.
+    pub fn focus_handle(mut self, focus: FocusHandle) -> Self {
+        self.focus = Some(focus);
+        self
     }
 
     /// It is pale, and a press does nothing. Set this before what a press does.
@@ -301,6 +315,12 @@ impl Control {
     /// Like [`Self::disabled`], for one that is drawn pale already.
     pub const fn inert(mut self, is_disabled: bool) -> Self {
         self.is_disabled = is_disabled;
+        self
+    }
+
+    /// What a screen reader says, if that is more than what is written on it.
+    pub fn says(mut self, label: impl Into<SharedString>) -> Self {
+        self.button = self.button.aria_label(label);
         self
     }
 
@@ -357,12 +377,14 @@ impl RenderOnce for Control {
             ring,
             hint,
             is_disabled,
+            focus,
         } = self;
         // A finger does not rest over anything.
         let hint = hint.filter(|_| !Pointer::of(cx).is_finger());
         let id = Name::of(name.as_str(), "control").shared();
-        let state =
-            window.use_keyed_state(id, cx, |window, cx| State::new(hint.is_some(), window, cx));
+        let state = window.use_keyed_state(id, cx, |window, cx| {
+            State::new(focus, hint.is_some(), window, cx)
+        });
         let State {
             focus,
             has_keyboard,
@@ -371,10 +393,13 @@ impl RenderOnce for Control {
         } = state.read(cx);
         let ring = has_keyboard.then(|| ring.draw(cx.theme())).flatten();
         let button = button.relative();
-        let button = if is_disabled {
-            button
-        } else {
+        let button = if !is_disabled {
             button.track_focus(focus).cursor_pointer().children(ring)
+        } else if focus.is_focused(window) {
+            // As in a browser, it stays there. The keys still go to what is around it.
+            button.track_focus(focus)
+        } else {
+            button
         };
         let Some(hint) = hint else {
             return button;
