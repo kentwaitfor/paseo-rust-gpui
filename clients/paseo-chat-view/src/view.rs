@@ -572,6 +572,13 @@ impl ChatView {
             let changed = new.iter().enumerate().filter(|(_, row)| !is_same(row));
             changed.map(|(at, _)| at + 1).collect()
         };
+        // The first row that stays. The ones before it can have become one with older rows.
+        let new_place = |id: &String| new_ids.iter().position(|new| new == id);
+        let mut old_places = old_ids.iter().enumerate();
+        let pushed = old_places
+            .find_map(|(at, id)| Some((at, new_place(id)?)))
+            .filter(|(_, new)| at_top.item_ix == 0 && *new > 0)
+            .map(|(old, new)| (new, self.below_top(old + 1, at_top.offset_in_item)));
         for edit in changes {
             self.list
                 .splice(edit.old.start + 1..edit.old.end + 1, edit.new.len());
@@ -588,15 +595,18 @@ impl ChatView {
             });
         }
         // The list itself would keep the space above the rows in view, and not the rows.
-        let first = |id: &String| new_ids.iter().position(|new| new == id);
-        let pushed = old_ids.iter().find_map(first).filter(|at| *at > 0);
-        if let Some(at) = pushed.filter(|_| at_top.item_ix == 0 && !self.list.is_following_tail()) {
-            self.kept_down = Some(KeptDown {
-                item: at + 1,
-                by: PADDING + START_SLOT - at_top.offset_in_item,
-            });
+        if let Some((at, by)) = pushed.filter(|_| !self.list.is_following_tail()) {
+            self.kept_down = Some(KeptDown { item: at + 1, by });
         }
         (self.shown, self.first) = (shown, start);
+    }
+
+    /// How far an item is below the top of the list, which shows the space above the rows from
+    /// `offset` on.
+    fn below_top(&self, item: usize, offset: Pixels) -> Pixels {
+        let top = self.list.viewport_bounds().top();
+        let bounds = self.list.bounds_for_item(item);
+        bounds.map_or(PADDING + START_SLOT - offset, |bounds| bounds.top() - top)
     }
 
     /// A turn that ends while somebody looks into one of its calls stays as it is.

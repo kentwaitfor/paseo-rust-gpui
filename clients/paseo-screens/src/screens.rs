@@ -93,6 +93,8 @@ pub struct Screens {
     pub(crate) making: BTreeMap<WorkspaceKey, Making>,
     /// The tabs whose question is open.
     pub(crate) closing: BTreeSet<Subject>,
+    /// The agents that go back to an earlier message now.
+    pub(crate) rewinding: BTreeSet<String>,
     /// The pictures in all of them.
     pub(crate) album: Entity<Album>,
     /// One of them, over everything.
@@ -201,6 +203,7 @@ impl Screens {
                 terminals: BTreeMap::new(),
                 making: BTreeMap::new(),
                 closing: BTreeSet::new(),
+                rewinding: BTreeSet::new(),
                 window: window.window_handle(),
                 album: cx.new(|_| Album::new(Rc::new(ask), Rc::new(load))),
                 lightbox: cx.new(|cx| Lightbox::new(cx)),
