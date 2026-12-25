@@ -17,7 +17,6 @@ use crate::adapters::uploads::Words;
 use crate::agent_tools::creation::{self, Asked, Place};
 use crate::agent_tools::{Arguments, Outcome};
 use crate::followers::Follow;
-use crate::workspaces::OpenError;
 
 const FOLLOWED: &str = "You have a durable subscription to this agent and will be notified when it settles (idle with no active work or PR watches), errors, needs input, or closes while active.";
 const LEAVING: &str = "Call unsubscribe_agent to stop receiving updates.";
@@ -172,15 +171,9 @@ impl Tools {
             parent: caller.and_then(|caller| caller.workspace_id.clone()),
             ..Wishes::default()
         };
-        let made = self.daemon.workspaces.create(&cwd, wishes).await;
-        let workspace = made
-            .map_err(|error| match error {
-                OpenError::NotFound(path) => {
-                    format!("Working directory does not exist: {path}")
-                }
-                other => other.to_string(),
-            })?
-            .workspace;
+        let workspaces = &self.daemon.workspaces;
+        let made = workspaces.create_for_agent(&cwd, wishes).await;
+        let workspace = made.map_err(|error| error.to_string())?.workspace;
         let first = Words::from(&*asked.prompt);
         naming::after(&self.daemon, None, &first, None)(&workspace);
         Ok(Seat {
