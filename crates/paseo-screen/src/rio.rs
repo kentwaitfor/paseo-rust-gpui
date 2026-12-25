@@ -163,7 +163,16 @@ impl Engine for Rio {
                 true if self.terminal.reports_pixels() => MouseEncoding::SgrPixels,
                 true => MouseEncoding::Sgr,
             },
+            synchronized: mode.contains(Mode::SYNC_UPDATE),
         }
+    }
+
+    fn lost_lines(&self) -> u64 {
+        self.terminal.lost_lines()
+    }
+
+    fn resets(&self) -> u64 {
+        self.terminal.resets()
     }
 
     fn pen(&self) -> Style {

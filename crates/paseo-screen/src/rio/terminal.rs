@@ -49,6 +49,9 @@ struct Side {
     tabs: TabStops,
     /// Whether the oldest line continues one that is gone.
     first_continues: bool,
+    /// xterm.js keeps the lines in a ring. This is the place of the oldest one in it, which matters
+    /// only for a mistake that [`resizing`] has to repeat.
+    ring_start: usize,
     /// The line of the saved cursor. xterm.js counts it from the oldest line, so it moves when the
     /// history grows.
     saved_line: usize,
@@ -66,6 +69,7 @@ impl Side {
             margins: Margins { top: 0, end: rows },
             tabs: TabStops::new(columns),
             first_continues: false,
+            ring_start: 0,
             saved_line: 0,
             saved_charsets: vec![],
             saved_charset: CharsetIndex::G0,
@@ -100,6 +104,8 @@ pub struct Terminal {
     /// The next line feed comes from a sequence that only moves the cursor.
     index_next: bool,
     repeats: Option<Repeat>,
+    lost_lines: u64,
+    resets: u64,
 }
 
 /// Text that is written again.
@@ -131,6 +137,8 @@ impl Terminal {
             fresh: true,
             index_next: false,
             repeats: None,
+            lost_lines: 0,
+            resets: 0,
         }
     }
 
@@ -153,6 +161,14 @@ impl Terminal {
 
     pub fn first_of_main_continues(&self) -> bool {
         self.sides[0].first_continues
+    }
+
+    pub fn lost_lines(&self) -> u64 {
+        self.lost_lines
+    }
+
+    pub fn resets(&self) -> u64 {
+        self.resets
     }
 
     pub fn cursor_style(&self) -> Option<CursorStyle> {
@@ -225,6 +241,10 @@ impl Terminal {
         for side in &mut self.sides {
             side.tabs.resize(columns);
         }
+        if self.rows() != rows {
+            // The ring gets another size, and xterm.js makes a new one.
+            self.sides.iter_mut().for_each(|side| side.ring_start = 0);
+        }
         let alternate = self.is_alternate().then(|| {
             let grid = self.vt.grid.clone();
             self.vt.swap_alt();
@@ -242,8 +262,10 @@ impl Terminal {
             rows,
             resizing::Kind::Main {
                 history: self.history,
+                ring_start: self.sides[0].ring_start,
             },
         );
+        let mut lost = main.lost_lines();
         self.sides[0].saved_line = main.saved_line();
         self.sides[0].first_continues = main.put_back(&mut self.vt.grid);
 
@@ -254,10 +276,12 @@ impl Terminal {
             let buffer = resizing::Buffer::take(&mut grid, side.first_continues, side.saved_line);
             grid.resize(false, rows, columns);
             let buffer = buffer.resize(columns, rows, resizing::Kind::Alternate);
+            lost = buffer.lost_lines();
             self.sides[1].saved_line = buffer.saved_line();
             self.sides[1].first_continues = buffer.put_back(&mut grid);
             self.vt.grid = grid;
         }
+        self.lost_lines += lost as u64;
     }
 
     pub fn soft_reset(&mut self) {
@@ -506,6 +530,14 @@ impl Terminal {
         let history = if self.is_alternate() { 0 } else { self.history };
         let above = self.vt.grid.history_size();
         if self.margins().top == 0 && above == history {
+            self.lost_lines += 1;
+            let ring = history + self.rows();
+            let at_the_end = self.margins().end == self.rows();
+            let side = self.side_mut();
+            side.ring_start += 1;
+            if at_the_end {
+                side.ring_start %= ring;
+            }
             self.side_mut().first_continues = self.runs_on(-(above as i32));
         }
     }
@@ -987,6 +1019,7 @@ impl Handler for Terminal {
     }
 
     fn reset_state(&mut self) {
+        self.resets += 1;
         // xterm.js keeps these two.
         let kept = self.mode() & (Flags::SHOW_CURSOR | Flags::LINE_FEED_NEW_LINE);
         self.vt.reset_state();
@@ -1391,6 +1424,9 @@ impl Handler for Terminal {
                 0..row
             }
             ClearMode::Saved => {
+                let history = self.vt.grid.history_size();
+                self.lost_lines += history as u64;
+                self.side_mut().ring_start += history;
                 self.vt.clear_screen(mode);
                 self.side_mut().first_continues = continued[0];
                 return;

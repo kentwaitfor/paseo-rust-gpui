@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
@@ -11,9 +12,10 @@ use gpui::{
 };
 use paseo_terminal::colors::{Palette, Selection};
 use paseo_terminal::drawing::{Situation, draw};
-use paseo_terminal::screen::{
-    Cell, Color, Cursor, CursorShape, Rgb, Row, Screen, Style, Underline, Width,
-};
+use paseo_terminal::keyboard::System;
+use paseo_terminal::screen::{Rgb, Screen};
+use paseo_terminal::shared::SharedEngine;
+use paseo_terminal::terminal::Terminal;
 use paseo_terminal_view::font::TerminalFont;
 use paseo_terminal_view::picture::{Shapes, picture};
 use serde_json::Value;
@@ -122,76 +124,15 @@ fn palette(colors: &Value) -> Palette {
     )
 }
 
-fn color(value: &Value) -> Option<Color> {
-    if let Some(number) = value["palette"].as_u64() {
-        return Some(Color::Palette(number as u8));
-    }
-    let [_, r, g, b] = (value["rgb"].as_u64()? as u32).to_be_bytes();
-    Some(Color::Rgb(Rgb(r, g, b)))
-}
-
+/// What the terminal has in view after this output.
 fn screen(page: &Value) -> Screen {
     let count = |name: &str| page[name].as_u64().unwrap() as u32;
-    let rows = page["lines"].as_array().unwrap().iter();
-    let cursor = &page["cursor"];
-    Screen {
-        size: paseo_terminal::size::Size::new(count("rows"), count("cols")).unwrap(),
-        above: 0,
-        rows: rows
-            .map(|cells| Row {
-                cells: cells.as_array().unwrap().iter().map(cell).collect(),
-                continues: false,
-            })
-            .collect(),
-        cursor: cursor["x"].as_u64().map(|column| Cursor {
-            column: column as usize,
-            row: cursor["y"].as_u64().unwrap() as usize,
-            shape: cursor["shape"].as_str().map(|shape| match shape {
-                "block" => CursorShape::Block,
-                "underline" => CursorShape::Underline,
-                _ => CursorShape::Bar,
-            }),
-            blinks: None,
-        }),
-    }
-}
-
-fn cell(cell: &Value) -> Cell {
-    let is = |name: &str| {
-        cell["flags"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|flag| flag == name)
-    };
-    Cell {
-        text: cell["text"].as_str().unwrap().into(),
-        width: match cell["width"].as_u64() {
-            Some(0) => Width::Rest,
-            Some(2) => Width::Wide,
-            _ => Width::Narrow,
-        },
-        style: Style {
-            foreground: color(&cell["fg"]).unwrap_or_default(),
-            background: color(&cell["bg"]).unwrap_or_default(),
-            underline: match cell["line"].as_u64() {
-                Some(1) => Some(Underline::Single),
-                Some(2) => Some(Underline::Double),
-                Some(3) => Some(Underline::Curly),
-                Some(4) => Some(Underline::Dotted),
-                Some(5) => Some(Underline::Dashed),
-                _ => None,
-            },
-            underline_color: color(&cell["lineColor"]),
-            bold: is("Bold"),
-            dim: is("Dim"),
-            italic: is("Italic"),
-            inverse: is("Inverse"),
-            hidden: is("Invisible"),
-            strikethrough: is("Strikethrough"),
-            overline: is("Overline"),
-        },
-    }
+    let size = paseo_terminal::size::Size::new(count("rows"), count("cols")).unwrap();
+    let mut terminal = Terminal::new(SharedEngine::new(size, 0), System::Other, (1., 1.));
+    terminal.write(page["text"].as_str().unwrap().as_bytes(), Duration::ZERO);
+    // It has no cursor before the first time.
+    terminal.focus(true, Duration::ZERO);
+    terminal.screen()
 }
 
 fn situation(page: &Value) -> Situation {

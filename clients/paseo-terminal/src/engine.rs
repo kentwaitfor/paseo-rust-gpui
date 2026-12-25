@@ -18,6 +18,9 @@ pub trait Engine {
     /// How many rows were ever dropped from the top, because the history was full or erased.
     fn forgotten(&self) -> u64;
 
+    /// How often a program reset the terminal. What was there does not count as forgotten.
+    fn resets(&self) -> u64;
+
     fn row(&self, row: usize) -> Option<Row>;
 
     /// With its row on the screen, also if a program hid it.

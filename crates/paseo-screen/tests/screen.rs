@@ -2,7 +2,8 @@
 
 use paseo_screen::{
     Attributes, Changes, Color, Content, CursorShape, CursorStyle, Engine, Event, Lines,
-    MouseEncoding, MouseTracking, Palette, Rgb, Rio, Screen, Size, Underline, output_lines,
+    MouseEncoding, MouseTracking, Palette, Rgb, Rio, Screen, Size, Underline, line_text,
+    output_lines,
 };
 
 fn screen(columns: u16, rows: u16) -> Screen<Rio> {
@@ -222,4 +223,62 @@ fn nothing_is_lost_where_the_output_is_cut() {
     cut.write(&"éaéb".as_bytes()[..1]);
     cut.write(&"éaéb".as_bytes()[1..]);
     assert_eq!(cut.save(None).output, whole.save(None).output);
+}
+
+#[test]
+fn it_counts_the_lines_that_are_lost() {
+    let mut screen = Screen::<Rio>::new(Size::new(8, 3), 2, Palette::default());
+    let mut lost = |output: &str| {
+        screen.write(output.as_bytes());
+        (screen.engine().lost_lines(), screen.engine().resets())
+    };
+    assert_eq!(lost("1\r\n2\r\n3\r\n4\r\n5"), (0, 0));
+    assert_eq!(lost("\r\n6\r\n7"), (2, 0), "the history is full");
+    assert_eq!(
+        lost("\x1b[1;2r\x1b[2H\n\x1b[r"),
+        (3, 0),
+        "margins at the top"
+    );
+    assert_eq!(
+        lost("\x1b[2;3r\x1b[3H\n\x1b[r\x1b[3H"),
+        (3, 0),
+        "margins below"
+    );
+    assert_eq!(lost("\x1b[?1049h"), (3, 0));
+    assert_eq!(lost("\n\n"), (5, 0), "the alternate screen has no history");
+    assert_eq!(lost("\x1b[?1049l\x1b[3J"), (7, 0));
+    assert_eq!(lost("1\r\n2\r\n3\x1bc"), (7, 1));
+}
+
+#[test]
+fn lines_without_a_place_come_out_at_the_end() {
+    // The original did this. Its last line was `q`.
+    let mut screen = Screen::<Rio>::new(Size::new(8, 2), 3, Palette::default());
+    screen.write(b"a\r\nb\r\nc\r\nabcdefghijklmnop\r\nxyz\r\nabc123\r\nq");
+    screen.resize(Size::new(5, 2));
+    let lines = screen.engine().lines();
+    let texts: Vec<_> = (0..lines.count())
+        .map(|line| (lines.continues(line), line_text(&lines, line)))
+        .collect();
+    let expected = [
+        (true, "p"),
+        (false, "xyz"),
+        (false, "abc12"),
+        (true, "3"),
+        (true, "klmno"),
+    ];
+    assert_eq!(texts, expected.map(|(on, text)| (on, text.to_owned())));
+}
+
+#[test]
+fn programs_can_hold_the_picture_back() {
+    let mut screen = screen(10, 3);
+    let mut holds = |output: &[u8]| {
+        screen.write(output);
+        screen.engine().modes().synchronized
+    };
+    assert!(!holds(b"a"));
+    assert!(holds(b"\x1b[?2026hb"));
+    assert!(!holds(b"c\x1b[?2026l"));
+    assert!(!holds(b"\x1b[?2026h\x1bc"));
 }

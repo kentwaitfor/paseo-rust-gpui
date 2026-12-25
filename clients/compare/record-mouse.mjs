@@ -26,7 +26,7 @@ const maybe = (one, of) => random(of) < one;
 const E = "\x1b";
 const pieces = ["word", "a", "(two)", "x=[1,2]", "'it'", " ", "  ", "   ", "\t", "中文", "語", "👍", "👨‍👩‍👧", "e\u0301", "\u00a0", "/usr/lib/some-long-name.txt", "\r\n", "\r\n", "\r\n\r\n", `${E}[3C`, `${E}[K`, `${E}[31mred${E}[m`];
 const text = (length) => Array.from({ length }, () => pick(pieces)).join("");
-const modes = [`${E}[?1000h`, `${E}[?1002h`, `${E}[?1003h`, `${E}[?9h`, `${E}[?1000l`, `${E}[?1006h`, `${E}[?1006h`, `${E}[?1016h`, `${E}[?1h`, `${E}[?1049h`, `${E}[?1049l`, `${E}[3J`, `${E}[2J`];
+const modes = [`${E}[?1000h`, `${E}[?1002h`, `${E}[?1003h`, `${E}[?9h`, `${E}[?1000l`, `${E}[?1006h`, `${E}[?1006h`, `${E}[?1016h`, `${E}[?1h`, `${E}[?1049h`, `${E}[?1049l`, `${E}[3J`, `${E}[2J`, `${E}c`];
 
 function story() {
   const size = [8 + random(16), 3 + random(6)];
@@ -96,8 +96,20 @@ async function play(steps) {
   let sent = [];
   terminal.onData((data) => sent.push(data));
   let forgotten = 0;
-  const { normal, alt } = core._bufferService.buffers;
-  for (const buffer of [normal, alt]) buffer.lines.onTrim((amount) => (forgotten += amount));
+  let resets = 0;
+  // The selection listens to the buffer in use in the same way.
+  const count = (buffer) => buffer.lines.onTrim((amount) => (forgotten += amount));
+  let { normal, alt } = core._bufferService.buffers;
+  let counting = count(core.buffer);
+  core._bufferService.buffers.onBufferActivate(({ activeBuffer }) => {
+    counting.dispose();
+    // A reset makes new ones.
+    if (activeBuffer !== normal && activeBuffer !== alt) {
+      resets += 1;
+      ({ normal, alt } = core._bufferService.buffers);
+    }
+    counting = count(activeBuffer);
+  });
   terminal.focus();
   const screen = terminal.element.querySelector(".xterm-screen");
   const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
@@ -113,7 +125,7 @@ async function play(steps) {
     }
     // It depends on the number of columns, because the page is drawn without WebGL.
     const { cell } = core._renderService.dimensions.css;
-    return { cell: [cell.width, cell.height], size: [terminal.cols, terminal.rows], history: buffer.ybase, forgotten, rows, cursor: [buffer.x, buffer.y], tracking: mouseTrackingMode, encoding: core.mouseStateService.activeEncoding, applicationCursor: applicationCursorKeysMode, fullScreen: buffer === core._bufferService.buffers.alt };
+    return { cell: [cell.width, cell.height], size: [terminal.cols, terminal.rows], history: buffer.ybase, forgotten, resets, rows, cursor: [buffer.x, buffer.y], tracking: mouseTrackingMode, encoding: core.mouseStateService.activeEncoding, applicationCursor: applicationCursorKeysMode, fullScreen: buffer === core._bufferService.buffers.alt };
   };
   const event = (type, [x, y], step, more = {}) => {
     const box = screen.getBoundingClientRect();

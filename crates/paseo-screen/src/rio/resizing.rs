@@ -26,12 +26,16 @@ pub struct Buffer {
     row: usize,
     saved_column: usize,
     saved_line: usize,
+    /// How many of the oldest lines had no place.
+    lost_lines: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Main {
         history: usize,
+        /// The place of the oldest line in the ring of xterm.js.
+        ring_start: usize,
     },
     /// Its lines are cut off, not wrapped again.
     Alternate,
@@ -102,11 +106,16 @@ impl Buffer {
             row,
             saved_column,
             saved_line,
+            lost_lines: 0,
         }
     }
 
     pub fn saved_line(&self) -> usize {
         self.saved_line
+    }
+
+    pub fn lost_lines(&self) -> usize {
+        self.lost_lines
     }
 
     /// Fills a grid that has the new size. Returns whether the oldest line continues another.
@@ -139,7 +148,7 @@ impl Buffer {
 
     pub fn resize(mut self, columns: usize, rows: usize, kind: Kind) -> Self {
         let most = match kind {
-            Kind::Main { history } => rows + history,
+            Kind::Main { history, .. } => rows + history,
             Kind::Alternate => rows,
         };
         if columns > self.columns {
@@ -173,6 +182,7 @@ impl Buffer {
         }
         let gone = self.lines.len().saturating_sub(most);
         self.lines.drain(..gone);
+        self.lost_lines += gone;
         self.base = self.base.saturating_sub(gone);
         self.saved_line = self.saved_line.saturating_sub(gone);
 
@@ -180,11 +190,11 @@ impl Buffer {
         self.row = self.row.min(rows - 1) + came_back;
         self.saved_column = self.saved_column.min(columns - 1);
 
-        if kind != Kind::Alternate {
+        if let Kind::Main { ring_start, .. } = kind {
             if columns > self.columns {
                 self.widen(columns, rows);
             } else if columns < self.columns {
-                self.narrow(columns, rows, most);
+                self.narrow(columns, rows, most, ring_start);
             }
         }
         for line in &mut self.lines {
@@ -244,7 +254,7 @@ impl Buffer {
 
     /// Goes from the bottom to the top, as the original does, because blank rows below the cursor
     /// make room for lines that wrap above it.
-    fn narrow(&mut self, columns: usize, rows: usize, most: usize) {
+    fn narrow(&mut self, columns: usize, rows: usize, most: usize, ring_start: usize) {
         let mut lines = std::mem::take(&mut self.lines);
         // How many of the lines from before are left. The others made room.
         let mut left = lines.len();
@@ -309,13 +319,26 @@ impl Buffer {
             }
             self.saved_line = (self.saved_line + more).min(self.base + rows - 1);
         }
-        self.lines = groups
-            .into_iter()
-            .rev()
-            .flat_map(|group| group.lines)
-            .collect();
-        let gone = self.lines.len().saturating_sub(most);
+        let count: usize = groups.iter().map(|group| group.lines.len()).sum();
+        let gone = count.saturating_sub(most);
+        let mut wrong = 0;
+        let mut end = 0;
+        self.lines = vec![];
+        for group in groups.into_iter().rev() {
+            let old = end + group.old;
+            end += group.lines.len();
+            if (old..end).contains(&gone) {
+                wrong = gone - old;
+            }
+            self.lines.extend(group.lines);
+        }
+        // The original goes on with the new lines of a text when there is no place left at the top.
+        // They come out at the other end of its ring, over the newest lines.
+        for before in 1..=wrong.min(ring_start) {
+            self.lines[count - before] = self.lines[gone - before].clone();
+        }
         self.lines.drain(..gone);
+        self.lost_lines += gone;
     }
 }
 
