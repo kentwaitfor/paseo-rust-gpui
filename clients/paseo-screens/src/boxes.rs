@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{Context, Div, Entity, KeystrokeEvent, Pixels, Task, Window, canvas, div, px};
+use gpui::{App, Context, Div, Entity, KeystrokeEvent, Pixels, Task, Window, canvas, div, px};
 use jiff::Timestamp;
 use paseo_attachments::{Item, split};
 use paseo_chat_view::{Provider, Sides, reported};
@@ -27,6 +27,7 @@ use paseo_ui::layout::Viewport;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::{Storage, storage};
+use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::{Subject, WorkspaceKey};
 
@@ -61,6 +62,8 @@ pub(crate) struct Boxes {
     greeted: Option<Subject>,
     /// Beside the box below a chat, where it was last drawn.
     sides: Sides,
+    /// The header has gone for the box that is to see.
+    hides_header: bool,
 }
 
 impl Boxes {
@@ -75,6 +78,7 @@ impl Boxes {
             queue: None,
             greeted: None,
             sides: Sides::PLAIN,
+            hides_header: false,
         }
     }
 
@@ -385,7 +389,7 @@ impl Screens {
         }
         own.update(cx, |own, cx| {
             if stops {
-                own.stop(window, cx);
+                own.escape(window, cx);
             } else {
                 own.focus(window, cx);
             }
@@ -530,6 +534,10 @@ impl Screens {
             BoxEvent::LinkedChange | BoxEvent::FoundChange(_) => {}
             BoxEvent::RetryCommands => self.retry_commands(agent, window, cx),
             BoxEvent::Run(own) => self.run(agent, *own, window, cx),
+            BoxEvent::Resized => {
+                self.make_room(window, cx);
+                cx.notify();
+            }
             BoxEvent::Profile(act) => self.hear_profile(agent, act, window, cx),
         }
     }
@@ -752,20 +760,50 @@ impl Screens {
             },
             |_, (), _, _| {},
         );
-        let dock = dock(own.clone(), self.boxes.sides, window);
-        Some(dock.relative().child(measure.absolute().size_full()))
+        let dock = dock(own.clone(), self.boxes.sides, window, cx);
+        Some(dock.child(measure.absolute().size_full()))
+    }
+
+    /// A large box also gets the place of the header, but in a workspace only where the window is as
+    /// narrow as a phone.
+    pub(crate) fn make_room(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let is_large = (self.shown_box()).is_some_and(|own| own.read(cx).is_large());
+        let hides = is_large && (self.page.is_some() || is_compact(window));
+        if self.boxes.hides_header != hides {
+            self.boxes.hides_header = hides;
+            let shell = self.shell.clone();
+            // The window may be drawing right now.
+            cx.defer(move |cx| {
+                // Without the shell there is no header either.
+                let _ = shell.update(cx, |shell, cx| shell.hide_header(hides, cx));
+            });
+        }
     }
 }
 
-/// The box at the bottom, with its space around it.
-pub(crate) fn dock(own: Entity<MessageBox>, sides: Sides, window: &Window) -> Div {
+/// The box at the bottom, with its space around it. A large one lies over all of what it is in.
+pub(crate) fn dock(own: Entity<MessageBox>, sides: Sides, window: &Window, cx: &App) -> Div {
     let insets = window.insets();
+    if own.read(cx).is_large() {
+        let safe = insets.safe_area;
+        return div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .pt(safe.top)
+            .pr(safe.right)
+            .pb(insets.ime.bottom.max(safe.bottom))
+            .pl(safe.left)
+            .bg(cx.theme().colors.surface1)
+            .child(own);
+    }
     let below = if insets.ime.bottom > px(0.) {
         insets.ime.bottom + SPACE
     } else {
         insets.safe_area.bottom.max(SPACE)
     };
     div()
+        .relative()
         .w_full()
         .min_h_0()
         .pl(sides.left)

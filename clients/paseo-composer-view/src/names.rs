@@ -13,6 +13,8 @@ pub const ADD_REFERENCE: Name = Name::new("message-input-attachment-menu-item-gi
 pub const ADD_FILE: Name = Name::new("message-input-attachment-menu-item-file");
 pub const METER: Name = Name::new("context-window-meter");
 pub const METER_DETAILS: Name = Name::new("context-window-details");
+/// The box while it fills the area that it is in.
+pub const LARGE: Name = Name::new("composer-fullscreen");
 pub const ERROR: Name = Name::new("composer-error");
 /// Instead of the button that sends, for a new workspace.
 pub const CREATE: Name = Name::new("workspace-create-submit");
@@ -54,6 +56,8 @@ pub const REFERENCES: Name = Name::new("composer-reference-list");
 pub const MODEL_BOX: Name = Name::new("model-picker-box");
 pub const MODELS_LOADING: Name = Name::new("model-picker-spinner");
 pub const MODELS_RETRY: Name = Name::new("model-picker-retry");
+pub const ENLARGE: Name = Name::new("composer-enlarge");
+pub const SHRINK: Name = Name::new("composer-shrink");
 pub const TEXT: Name = Name::new("message-input-text");
 pub const FOCUS_HINT: Name = Name::new("message-input-focus-hint");
 pub const SEND: Name = Name::new("message-input-send");
