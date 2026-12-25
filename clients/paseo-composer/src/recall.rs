@@ -19,6 +19,11 @@ pub struct Recall {
 }
 
 impl Recall {
+    /// Whether this text is a recalled one that nobody has changed.
+    pub fn is_showing(&self, text: &str) -> bool {
+        self.recalled.as_ref().is_some_and(|(_, own)| own == text)
+    }
+
     /// What the box says after this key, or `None` if the key is not for this. `sent` has the
     /// newest first.
     pub fn press(
