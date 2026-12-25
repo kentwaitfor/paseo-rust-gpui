@@ -10,27 +10,37 @@ mod host_lifecycle;
 mod hosts;
 mod importing;
 mod labels;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod log;
+#[cfg(target_os = "macos")]
+mod menus;
 mod motion;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod placement;
 mod profiles;
 mod project_config;
 mod settings;
 mod setup;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod signals;
 mod storage;
+mod windows;
 mod workspaces;
 
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{
-    App, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, point, px, size,
-};
+use gpui::{App, Entity, Global};
+use paseo_hosts::Direct;
+use paseo_settings_view::Choices;
 use paseo_ui::device::Device;
 use paseo_ui::pointer::Pointer;
-use paseo_ui::shell::{self, Shell};
+use paseo_ui::shell;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::Storage;
 
-use crate::setup::Guide;
+use crate::hosts::Hosts;
+use crate::windows::Place;
 
 fn main() {
     #[cfg(target_family = "wasm")]
@@ -45,10 +55,25 @@ fn main() {
     #[cfg(not(target_family = "wasm"))]
     let _guard = runtime.enter();
 
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    if let Some(folder) = storage::folder() {
+        log::start(&folder);
+    }
+
+    let app = application();
+    // macOS keeps the app without a window. A click on it in the Dock asks for one again.
+    #[cfg(target_os = "macos")]
+    app.on_reopen(|cx| {
+        if cx.windows().is_empty()
+            && let Some(kept) = cx.try_global::<Kept>().cloned()
+        {
+            windows::open(kept, Place::Last, cx);
+        }
+    });
     #[cfg(not(target_family = "wasm"))]
-    application().run(|cx| start(storage::storage(), cx));
+    app.run(|cx| start(storage::storage(), cx));
     #[cfg(target_family = "wasm")]
-    application().run(|cx| {
+    app.run(|cx| {
         cx.spawn(async |cx| {
             let storage = storage::storage().await;
             cx.update(|cx| start(storage, cx));
@@ -68,23 +93,45 @@ fn start(storage: Rc<dyn Storage>, cx: &mut App) {
     choices.update(cx, |choices, cx| choices.set_look(cx));
     paseo_screens::init(cx);
     settings::tell_screens(&choices, cx);
-    let options = window_options(cx);
-    cx.open_window(options, move |window, cx| {
-        #[cfg(target_os = "ios")]
-        status_bar(window);
-        let shell = cx.new(|cx| {
-            motion::follow(window, cx);
-            Shell::new(window, cx)
-        });
-        let guide = Guide::new(&shell, choices.clone(), storage.clone(), window, cx);
-        let settings = settings::follow(&shell, choices.clone(), window, cx);
-        let daemons = daemon::connect(&shell, settings, guide, &storage, window, cx);
-        help::follow(&shell, &choices, &daemons, window, cx);
-        shell
-    })
-    .detach_and_log_err(cx);
+    #[cfg(target_os = "macos")]
+    menus::init(cx);
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    signals::follow(cx);
+    let kept = Kept::new(storage, choices, daemon::nearest(), cx);
+    cx.set_global(kept.clone());
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    windows::init(cx);
+    windows::open(kept, Place::Last, cx);
     cx.activate(true);
 }
+
+/// What outlives a window.
+#[derive(Clone)]
+struct Kept {
+    storage: Rc<dyn Storage>,
+    choices: Entity<Choices>,
+    hosts: Entity<Hosts>,
+    /// Where a daemon may be that the app doesn't know yet.
+    near: Option<Direct>,
+}
+
+impl Kept {
+    fn new(
+        storage: Rc<dyn Storage>,
+        choices: Entity<Choices>,
+        near: Option<Direct>,
+        cx: &mut App,
+    ) -> Self {
+        Self {
+            hosts: cx.new(|_| Hosts::open(storage.clone())),
+            storage,
+            choices,
+            near,
+        }
+    }
+}
+
+impl Global for Kept {}
 
 #[cfg(not(target_family = "wasm"))]
 fn application() -> gpui::Application {
@@ -147,23 +194,6 @@ fn pointer() -> Pointer {
     }
 }
 
-/// As the original's desktop app opens a window. Phones and browsers choose the size themselves.
-fn window_options(cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
-    WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions {
-            title: Some("Paseo".into()),
-            appears_transparent: true,
-            traffic_light_position: Some(point(px(16.), px(14.))),
-        }),
-        app_id: Some("paseo".into()),
-        // On Linux, where the app draws its own buttons.
-        window_decorations: Some(WindowDecorations::Client),
-        ..Default::default()
-    }
-}
-
 /// Keeps the clock and the battery readable. As in the original, they go with the system's colors.
 #[cfg(target_os = "ios")]
 fn status_bar(window: &mut gpui::Window) {
@@ -182,8 +212,16 @@ fn status_bar(window: &mut gpui::Window) {
         .detach();
 }
 
-/// Tells developers something. People who use the app don't see it.
+/// Tells developers something. People who use the app only see it in the log and the report about
+/// the app, so it says nothing that somebody wrote and no secret.
 fn say(what: &str) {
+    say_aside(what);
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    log::write(what);
+}
+
+/// What may hold parts of a message does not go into the log.
+fn say_aside(what: &str) {
     #[cfg(not(target_family = "wasm"))]
     eprintln!("{what}");
     #[cfg(target_family = "wasm")]

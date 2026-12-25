@@ -79,6 +79,9 @@ impl Storage for Browser {
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use files::storage;
 
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+pub(crate) use files::folder;
+
 #[cfg(not(target_family = "wasm"))]
 mod files {
     use std::io::Write;
@@ -101,7 +104,7 @@ mod files {
         )
     }
 
-    fn folder() -> Option<PathBuf> {
+    pub(crate) fn folder() -> Option<PathBuf> {
         let set = |name| env::var_os(name).filter(|value| !value.is_empty());
         if let Some(folder) = set("PASEO_APP_DATA") {
             return Some(folder.into());
