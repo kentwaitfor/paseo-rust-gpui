@@ -31,6 +31,7 @@ const run = (command, ...args) => {
 const WEB = "wasm32-unknown-unknown";
 const RULES = [
   "rows_stay", "rows_of_another_form_go", "a_late_tab_does_not_write_over_another", "places_need_a_whole_directory",
+  "wanted_pictures_stay",
 ];
 
 /** The original daemon, which says where it listens after each order. */
