@@ -6,9 +6,8 @@ use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use paseo_core::files::{self, Kind, Scan};
+use paseo_core::names::by_language;
 use rustix::fs::OFlags;
-
-use super::files::by_language;
 
 /// Bytes that a client gets at a time.
 pub const PIECE: usize = 256 * 1024;

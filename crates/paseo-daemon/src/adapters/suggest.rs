@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use std::vec::IntoIter;
 
+use paseo_core::names::by_language;
 use paseo_core::suggestions::{Area, Query, Rank, below, holds, is_open, resolved};
 
-use super::files::by_language;
 use super::git;
 
 /// How long a client waits. Whatever is found by then is the answer, because a disk of another

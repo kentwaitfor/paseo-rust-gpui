@@ -4,6 +4,7 @@
 use std::io;
 use std::path::PathBuf;
 
+use paseo_core::names::by_language;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -75,7 +76,7 @@ fn sorted(value: &Value) -> Value {
         Value::Array(items) => items.iter().map(sorted).collect(),
         Value::Object(fields) => {
             let mut fields: Vec<_> = fields.iter().collect();
-            fields.sort_by(|(a, _), (b, _)| files::by_language(a, b));
+            fields.sort_by(|(a, _), (b, _)| by_language(a, b));
             let field = |(name, value): (&String, &Value)| (name.clone(), sorted(value));
             Value::Object(fields.into_iter().map(field).collect())
         }
