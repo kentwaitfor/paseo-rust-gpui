@@ -73,9 +73,15 @@ impl Beat {
 
 impl RenderOnce for Shimmer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let beat = window.use_keyed_state("shimmer-beat", cx, |_, cx| Beat::new(0, cx));
         let steps = steps(&self.label, self.about.as_deref());
-        let part = (beat.read(cx).step % steps) as f32 / steps as f32;
+        // The light is before the text then.
+        let step = if cx.reduce_motion() {
+            0
+        } else {
+            let beat = window.use_keyed_state("shimmer-beat", cx, |_, cx| Beat::new(0, cx));
+            beat.read(cx).step % steps
+        };
+        let part = step as f32 / steps as f32;
         canvas(
             |_, _, _| (),
             move |row, (), window, cx| self.paint(row, part, window, cx),

@@ -90,8 +90,11 @@ impl Round {
         (step as usize, rest)
     }
 
-    /// Draws what uses it again at every step.
+    /// Draws what uses it again at every step. It holds still for people who want less motion.
     fn follow(self, name: &'static str, window: &mut Window, cx: &mut App) -> usize {
+        if cx.reduce_motion() {
+            return 0;
+        }
         if !cx.has_global::<Clock>() {
             let start = cx.background_executor().now();
             cx.set_global(Clock(Box::new(move |cx| {
