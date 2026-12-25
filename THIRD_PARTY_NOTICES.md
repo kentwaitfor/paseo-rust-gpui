@@ -38,8 +38,11 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-daemon/src/terminals.rs`, `crates/paseo-daemon/src/terminals`, `crates/paseo-daemon/src/connections/terminal_streams.rs`, `crates/paseo-daemon/src/connections/terminal_streams`, `crates/paseo-daemon/src/connections/terminal_reports.rs` | Written in Rust after the way Paseo's server shows terminals to its clients |
 | `crates/paseo-daemon/src/terminal_worker.rs`, `crates/paseo-daemon/src/terminal_worker` | Written in Rust after the terminal worker of Paseo's server, with its texts and the form of its records |
 | `crates/paseo-terminals/src/zsh` | The scripts that make zsh tell about its commands, copied without changes from Paseo's server |
+| `clients/paseo-client/tests/original-kept.jsonl` | What Paseo's app kept on the disk and showed of it, recorded for tests |
 | `clients/paseo-client/src`, `clients/paseo-network/src` | Written in Rust after Paseo's client library and the parts of its app that keep projects, workspaces and agents and make the rows of a chat, with their texts |
 | `clients/paseo-client/tests` | Written in Rust after Paseo's tests of its client library. `original.jsonl` and `original-lists.jsonl` record what the published `@getpaseo/client` package did, and `original-directory.jsonl`, `original-chat.jsonl` and `original-following.jsonl` what the app did |
+| `clients/paseo-chat/src` | Written in Rust after the part of Paseo's app that decides which rows a chat shows, with its texts |
+| `clients/paseo-chat/tests/original-shown.jsonl` | What Paseo's app showed of 60 random chats, recorded from its source |
 | `clients/paseo-content/src` | Written in Rust after the way Paseo's app reads markdown |
 | `clients/paseo-content/tests/original-markdown.json` | What Paseo's reader of markdown made of the samples there and of random texts, recorded for tests |
 | `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen and sidebar |
@@ -142,7 +145,8 @@ the icons that come from Feather:
 
 <https://rsms.me/inter>, version 4.1
 
-`clients/paseo-ui/assets/fonts/Inter-Regular.ttf` is copied without changes. The web app brings it along. Its license:
+`Inter-Regular.ttf` and `Inter-Medium.ttf` in `clients/paseo-ui/assets/fonts` are copied without changes. The web app
+brings them along. Their license:
 
 > Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
 >

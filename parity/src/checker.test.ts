@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { unexplained } from "./allowances.ts";
@@ -10,6 +11,7 @@ import { normalize, type Normalized } from "./normalize.ts";
 import type { Recording } from "./record.ts";
 import { MASK_RULES } from "./rules.ts";
 import { scenarios } from "./scenarios/index.ts";
+import { finishedFileNames } from "./world.ts";
 
 /** Both sets are tested on either system: only recording needs the right one. */
 const SETS = [captureFolder("linux"), captureFolder("darwin")];
@@ -224,4 +226,23 @@ test("still notices missing Git details wherever the recording has them", () => 
   assert.deepEqual(reported("darwin", "02-open-project", dropAll), ["gitRuntime"]);
   assert.equal(reported("darwin", "11-worktree", dropAll).length, 5);
   assert.equal(reported("linux", "11-worktree", dropAll).length, 5);
+});
+
+test("a file that is just being written counts under its own name, and one that was left behind is seen", async (t) => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), "paseo-parity-files-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const unfinished = ".agent.json.63053.1798181281530.4cb69cd1-bfe6-4031-8e9f-ae31db218376.tmp";
+  const write = (name: string) => writeFileSync(path.join(folder, name), "{}");
+
+  write(unfinished);
+  const names = finishedFileNames(folder, 300);
+  setTimeout(() => renameSync(path.join(folder, unfinished), path.join(folder, "agent.json")), 50);
+  assert.deepEqual(await names, ["agent.json"]);
+
+  write(unfinished);
+  assert.deepEqual(await finishedFileNames(folder, 10), [unfinished, "agent.json"]);
+  rmSync(path.join(folder, unfinished));
+
+  write("other.tmp");
+  assert.deepEqual(await finishedFileNames(folder, 60_000), ["agent.json", "other.tmp"]);
 });

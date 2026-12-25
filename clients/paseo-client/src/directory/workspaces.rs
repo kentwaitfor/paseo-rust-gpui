@@ -10,7 +10,7 @@ use paseo_protocol::{
     WorkspaceProjectDescriptorPayloadProjectKind, WorkspaceUpdateMessagePayload,
 };
 
-type Map<T> = Arc<BTreeMap<String, Arc<T>>>;
+pub(super) type Map<T> = Arc<BTreeMap<String, Arc<T>>>;
 
 /// Copies share what is in them, so they cost little.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -157,6 +157,16 @@ impl Workspaces {
         for gone in &sync.removals {
             Arc::make_mut(&mut self.projects).remove(&gone.id);
         }
+    }
+
+    /// Shows what was kept, except where something newer is here already.
+    pub(super) fn restore(&mut self, kept: &Self) {
+        let mut all = kept.clone();
+        let own = Arc::unwrap_or_clone(std::mem::take(&mut self.workspaces));
+        Arc::make_mut(&mut all.workspaces).extend(own);
+        let own = Arc::unwrap_or_clone(std::mem::take(&mut self.projects));
+        Arc::make_mut(&mut all.projects).extend(own);
+        self.replace(all);
     }
 
     /// Takes over a refreshed list, except where the user's own wish is newer.

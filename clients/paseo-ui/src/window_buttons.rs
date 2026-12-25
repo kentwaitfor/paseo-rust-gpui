@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use crate::control::{Control, Ring};
+use crate::grab::resizes_window;
 use crate::names::{self, Name, Named};
 use crate::theme::Theme;
 
@@ -140,15 +141,7 @@ pub(crate) fn grips() -> impl Iterator<Item = Div> {
     use CursorStyle::{
         ResizeLeftRight, ResizeUpDown, ResizeUpLeftDownRight, ResizeUpRightDownLeft,
     };
-    let grip = |edge, cursor| {
-        div().absolute().occlude().cursor(cursor).on_mouse_down(
-            MouseButton::Left,
-            move |_, window, cx| {
-                cx.stop_propagation();
-                window.start_window_resize(edge);
-            },
-        )
-    };
+    let grip = |edge, cursor| resizes_window(div().absolute().occlude().cursor(cursor), edge);
     [
         grip(ResizeEdge::Top, ResizeUpDown)
             .top_0()

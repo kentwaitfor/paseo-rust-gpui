@@ -1,14 +1,18 @@
 //! What shows while the app starts.
 
 use gpui::prelude::*;
-use gpui::{IntoElement, MouseButton, Role, Window, div, px, svg};
+use gpui::{IntoElement, Role, div, px, svg};
 
+use crate::grab::moves_window;
 use crate::names::{Named, STARTUP_SPLASH};
 use crate::theme::Theme;
 
+/// The logo as Paseo draws it everywhere else.
+pub(crate) const MARK: &[u8] = include_bytes!("../assets/paseo.svg");
+
 /// Paseo's web page and desktop app start with an older drawing of the logo than its phone app.
 const LOGO: &[u8] = if cfg!(target_os = "ios") {
-    include_bytes!("../assets/paseo.svg")
+    MARK
 } else {
     include_bytes!("../assets/startup.svg")
 };
@@ -21,7 +25,7 @@ pub(crate) fn splash(theme: &Theme) -> impl IntoElement {
     } else {
         (px(96.), px(0.))
     };
-    div()
+    moves_window(div())
         .named(STARTUP_SPLASH)
         .role(Role::Image)
         .aria_label("Paseo")
@@ -31,9 +35,6 @@ pub(crate) fn splash(theme: &Theme) -> impl IntoElement {
         .justify_center()
         .p_8()
         .bg(theme.colors.surface0)
-        .on_mouse_down(MouseButton::Left, |_, window: &mut Window, _| {
-            window.start_window_move();
-        })
         .child(
             div().relative().left(nudge).child(
                 svg()

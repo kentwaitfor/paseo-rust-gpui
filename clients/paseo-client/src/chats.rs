@@ -18,8 +18,9 @@ use paseo_protocol::{
     SessionOutboundMessage,
 };
 
+use crate::cache::Content;
 use crate::chat::{
-    Chat, Live, LiveEvent, Page, PageContext, Place, Row, Running, Switched, Task, Time,
+    Chat, Coverage, Live, LiveEvent, Page, PageContext, Place, Row, Running, Switched, Task, Time,
 };
 use crate::connection::{Connection, Effect, QuestionId, State};
 use crate::directory::{Agent, Directory, OpenTurn, Turn, TurnNews};
@@ -55,6 +56,8 @@ pub struct OpenChat {
     pub sending: Vec<String>,
     /// It took a page, which can be one without any use for it.
     had_page: bool,
+    /// Which part of the chat came from the disk, until the first page. It goes on from there.
+    kept: Option<Coverage>,
 }
 
 /// What an agent does right now, for the interface.
@@ -132,11 +135,21 @@ pub struct Chats {
     following: Following,
     fetches: Vec<Fetch>,
     /// Chats whose first page was asked for.
-    loading: HashSet<String>,
+    loading: HashMap<String, FirstPage>,
     /// Chats whose next newest page replaces what is there.
     forced: HashSet<String>,
     jumps: u64,
     has_changed: bool,
+    /// The chats that changed since they were last kept on the disk.
+    unkept: HashSet<String>,
+}
+
+/// What was asked for first in a chat without a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FirstPage {
+    Newest,
+    /// What came after the rows that were kept on the disk.
+    After,
 }
 
 /// What came of a page.
@@ -236,6 +249,24 @@ impl Chats {
         let open = self.change(agent);
         open.chat.rows.unsend(id);
         open.sending.retain(|own| own != id);
+    }
+
+    /// What has to be kept on the disk since the last call.
+    pub fn take_unkept(&mut self, directory: &Directory) -> Vec<(String, Content)> {
+        let unkept = std::mem::take(&mut self.unkept).into_iter();
+        let contents = unkept.filter_map(|agent| {
+            let open = self.open.get(&agent)?;
+            if !open.is_synced && open.chat.rows.settled.is_empty() {
+                return None;
+            }
+            let unsettled = match directory.turn(&agent) {
+                Some(Turn::Open(turn)) => Some(turn.clone()),
+                _ => open.unsettled.clone(),
+            };
+            let open = open.clone();
+            Some((agent, Content::Chat { open, unsettled }))
+        });
+        contents.collect()
     }
 
     /// Takes what is for the chats, and gives back everything else.
@@ -371,6 +402,7 @@ impl Chats {
         if waits || !self.is_wanted(around.directory, agent) {
             return;
         }
+        self.unkept.insert(agent.into());
         let open = self.change(agent);
         let heard = open.chat.hear(live, open.is_synced);
         open.sending.retain(|id| !heard.confirmed.contains(id));
@@ -569,10 +601,13 @@ impl Chats {
         let is_forward = page.direction == Direction::After;
         let is_current = page.direction == Direction::Tail || !is_older && !page.has_newer;
 
-        let is_reload = self.loading.contains(agent);
+        let is_reload = self.loading.contains_key(agent);
+        if page.error.is_none() {
+            self.unkept.insert(agent.into());
+        }
         let open = self.change(agent);
         if !open.is_synced {
-            open.chat.coverage = None;
+            open.chat.coverage.clone_from(&open.kept);
         }
         let sending = std::mem::take(&mut open.sending);
         let context = PageContext {
@@ -598,9 +633,15 @@ impl Chats {
         }
         if is_current {
             open.is_synced = true;
+            open.kept = None;
             open.unsettled = None;
         }
-        if page.direction == Direction::Tail || page.reset && !(is_forward && page.has_newer) {
+        let is_first = match self.loading.get(agent) {
+            Some(FirstPage::Newest) => page.direction == Direction::Tail,
+            Some(FirstPage::After) => is_forward,
+            None => false,
+        };
+        if (is_first || page.reset) && !(is_forward && page.has_newer) {
             self.loading.remove(agent);
         }
         taken.missing_after

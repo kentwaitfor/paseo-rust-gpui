@@ -87,6 +87,10 @@ pub(crate) fn connect(
                         // There may be no window any more.
                         let _ = shell.update(cx, |shell, cx| shell.start(cx));
                     }
+                    // It goes on trying, and leaves the welcome behind when it connects.
+                    if matches!(state, State::Disconnected { .. }) {
+                        let _ = shell.update(cx, |shell, cx| shell.welcome(cx));
+                    }
                     let server = client.status().server;
                     let version = server.and_then(|server| server.version.clone());
                     say(&format!(

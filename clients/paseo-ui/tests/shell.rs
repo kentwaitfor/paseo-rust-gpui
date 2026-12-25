@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{Bounds, Context, Pixels, Size, Window, div, point, px, size};
+use gpui::{AnyView, Bounds, Context, Pixels, Size, Window, div, point, px, size};
 use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self, Name, Named, STARTUP_SPLASH};
@@ -480,10 +480,9 @@ fn the_screen_and_the_list_of_workspaces_get_the_rest_of_the_window() {
             (TITLE, [332., 0., 856., 35.]),
         ],
     );
-    let title = wide.find(&names::SIDEBAR_WORKSPACES).unwrap();
     let footer = wide.find(&names::SIDEBAR_FOOTER).unwrap();
     let list = wide.find(&LIST).unwrap();
-    assert_eq!((list.top(), list.bottom()), (title.bottom(), footer.top()));
+    assert_eq!((list.top(), list.bottom()), (px(36.), footer.top()));
     assert_eq!(wide.update(|window, _| covered_end_of_list(window)), px(0.));
 
     let mut phone = filled(PHONE);
@@ -493,10 +492,62 @@ fn the_screen_and_the_list_of_workspaces_get_the_rest_of_the_window() {
     );
     phone.click(&names::MENU_BUTTON);
     phone.wait(ARRIVED);
-    assert_places(&mut phone, &[(LIST, [0., 144., 390., 700.])]);
+    assert_places(&mut phone, &[(LIST, [0., 0., 390., 844.])]);
     let covered = phone.update(|window, _| covered_end_of_list(window));
     let bar = phone.find(&names::SIDEBAR_FLOATING_BAR).unwrap();
     assert_eq!(covered, bar.size.height);
+}
+
+/// A list with the shell's part first, and more rows than there is room for.
+struct Scrolling(AnyView);
+
+impl Render for Scrolling {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("scrolling")
+            .size_full()
+            .overflow_y_scroll()
+            .child(self.0.clone())
+            .child(div().named(LIST).h(px(2000.)))
+    }
+}
+
+#[test]
+fn on_a_phone_the_logo_and_the_usage_scroll_away_with_the_list() {
+    let open = |size| {
+        Driver::open(size, Preference::Auto, |window, cx| {
+            let mut shell = Shell::new(window, cx);
+            shell.set_window_buttons(WindowButtons::Outside, cx);
+            let top = Shell::top_of_list(cx);
+            shell.list_workspaces(cx.new(|_| Scrolling(top)).into(), cx);
+            shell.start(cx);
+            shell
+        })
+    };
+    let mut phone = open(PHONE);
+    phone.click(&names::MENU_BUTTON);
+    phone.wait(ARRIVED);
+    // As without a list, and the rows start where the title did.
+    let mut bare = started(PHONE);
+    bare.click(&names::MENU_BUTTON);
+    bare.wait(ARRIVED);
+    let parts = [names::SIDEBAR_TOP_CAPSULE, names::SIDEBAR_USAGE];
+    let before = parts.clone().map(|part| phone.find(&part).unwrap());
+    assert_eq!(before, parts.clone().map(|part| bare.find(&part).unwrap()));
+    let title = bare.find(&names::SIDEBAR_WORKSPACES).unwrap();
+    assert_eq!(phone.find(&LIST).unwrap().top(), title.top());
+
+    phone.touch(point(px(200.), px(500.)), &[(0., -10.); 4], SLOWLY);
+    phone.lift(false);
+    let moved = phone.find(&LIST).unwrap().top() - title.top();
+    assert!(moved < px(-20.), "{moved:?}");
+    for (part, before) in parts.iter().zip(before) {
+        assert_eq!(phone.find(part).unwrap().top(), before.top() + moved);
+    }
+
+    let mut wide = open(DESKTOP);
+    assert_eq!(wide.find(&LIST).unwrap().top(), px(36.));
+    assert_eq!(wide.find(&names::SIDEBAR_TOP_CAPSULE), None);
 }
 
 #[test]
@@ -547,4 +598,71 @@ fn on_linux_the_app_draws_the_buttons_of_the_window() {
         &mut narrow,
         &[(names::SIDEBAR_TOP_CAPSULE, [246., 44., 128., 48.])],
     );
+}
+
+fn welcomed(size: Size<Pixels>) -> Driver {
+    Driver::open(size, Preference::Auto, |window, cx| {
+        let mut shell = Shell::new(window, cx);
+        shell.set_window_buttons(WindowButtons::Outside, cx);
+        shell.welcome(cx);
+        shell
+    })
+}
+
+/// The app for the desktop has one more way to connect than the web page, whose places these are.
+/// It moves the first half as much as it moves the rest the other way.
+const ONE_MORE: f32 = if cfg!(target_family = "wasm") {
+    0.
+} else {
+    64.
+};
+
+#[test]
+fn without_a_daemon_there_are_the_ways_to_connect() {
+    let up = ONE_MORE / 2.;
+    let mut wide = welcomed(DESKTOP);
+    assert_places(
+        &mut wide,
+        &[
+            (names::WELCOME, [0., 0., 1200., 800.]),
+            (names::WELCOME_DIRECT, [390., 387.5 - up, 420., 52.]),
+            (names::WELCOME_SSH, [390., 451.5 - up, 420., 52.]),
+            (names::WELCOME_PASTE, [390., 451.5 + up, 420., 52.]),
+        ],
+    );
+    let settings = wide.find(&names::WELCOME_SETTINGS).unwrap();
+    assert_eq!(settings.top(), px(527.5 + up));
+    assert_eq!(settings.size.height, px(32.));
+
+    let mut phone = welcomed(PHONE);
+    assert_places(
+        &mut phone,
+        &[
+            (names::WELCOME_DIRECT, [24., 403.5 - up, 342., 52.]),
+            (names::WELCOME_PASTE, [24., 467.5 + up, 342., 52.]),
+        ],
+    );
+    let settings = phone.find(&names::WELCOME_SETTINGS).unwrap();
+    assert_eq!(settings.top(), px(543.5 + up));
+    assert_eq!(settings.size.height, px(44.));
+
+    // Without room it starts at the top and scrolls.
+    let mut short = welcomed(size(px(600.), px(380.)));
+    assert_places(
+        &mut short,
+        &[(names::WELCOME_DIRECT, [90., 209., 420., 52.])],
+    );
+}
+
+#[test]
+fn the_welcome_gives_way_and_does_not_come_back() {
+    let mut driver = Driver::open(DESKTOP, Preference::Auto, |window, cx| {
+        let mut shell = Shell::new(window, cx);
+        shell.welcome(cx);
+        shell.start(cx);
+        shell.welcome(cx);
+        shell
+    });
+    assert_eq!(driver.find(&names::WELCOME), None);
+    assert!(driver.find(&names::SIDEBAR).is_some());
 }

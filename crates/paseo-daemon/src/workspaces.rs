@@ -25,6 +25,7 @@ pub use filter::{Filter, Query};
 use labels::Labels;
 pub use labels::{LabelNews, LabelsError};
 pub use managed::Cleared;
+pub use repositories::Reading;
 use repositories::Repositories;
 
 pub struct Directory {
@@ -37,7 +38,7 @@ pub struct Directory {
     server_id: String,
     home: PathBuf,
     user_home: PathBuf,
-    repositories: Arc<Repositories>,
+    repositories: Repositories,
     /// The workspaces that are being put away, by id, and since when.
     archiving: StdMutex<HashMap<String, String>>,
 }
@@ -104,7 +105,7 @@ impl Directory {
             server_id,
             home: home.to_owned(),
             user_home,
-            repositories: Arc::new(Repositories::new(updates)),
+            repositories: Repositories::new(updates),
             archiving: StdMutex::default(),
         })
     }
@@ -227,7 +228,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_list_does_not_wait_for_git_and_clients_hear_what_it_says() {
+    async fn clients_hear_what_git_says_only_if_it_is_new() {
         let base = TestFolder::new();
         let repo = base.0.join("repo").to_string_lossy().into_owned();
         let git = |args: &[&str]| {
@@ -252,19 +253,16 @@ mod tests {
         let id = id.workspace.workspace_id;
 
         let (again, mut heard) = load(&base);
-        let show = async || {
-            let listed = again.list(&Filter::default()).await;
-            let shown = listed.iter().map(|entry| entry.workspace.clone());
-            again.look_at(shown.collect());
-            listed
-        };
-        assert_eq!(show().await[0].git, None);
+        assert_eq!(again.list(&Filter::default()).await[0].git, None);
+        assert_eq!(again.read_folder(&repo).await, Reading::New);
         assert_eq!(heard.recv().await, Some(Update::Workspace(id.clone())));
+        assert_eq!(again.read_folder(&repo).await, Reading::Same);
+        assert!(heard.try_recv().is_err());
         let git = again.find(&id).await.unwrap().git.unwrap();
         assert_eq!((git.branch.as_deref(), git.dirty), (Some("work"), false));
 
         std::fs::write(base.0.join("repo/new"), "").unwrap();
-        show().await;
+        again.read_again(&repo).await;
         heard.recv().await.unwrap();
         assert!(again.find(&id).await.unwrap().git.unwrap().dirty);
     }

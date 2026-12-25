@@ -6,14 +6,15 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, AnyView, App, Bounds, Context, CursorStyle, Div, FocusHandle, IntoElement,
     KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
-    ScrollEvent, ScrollSource, Subscription, Task, TouchEvent, TouchId, TouchPhase, Window,
-    actions, canvas, div, point, px,
+    ScrollEvent, ScrollSource, Subscription, Task, TouchEvent, TouchId, TouchPhase, WeakEntity,
+    Window, actions, canvas, div, point, px,
 };
 
 use crate::control::Press;
 use crate::device::Device;
 use crate::floating::Side;
 use crate::font;
+use crate::grab::{follow_mouse, moves_window};
 use crate::layout::{
     Header, Insets, Intent, Layout, Overlay, Placement, ToggleOwner, Viewport, arrange,
     sidebar_width,
@@ -21,12 +22,13 @@ use crate::layout::{
 use crate::names::{self, Named};
 use crate::pointer::Pointer;
 use crate::shortcut::Keyboard;
-use crate::sidebar::{self, moves_window};
+use crate::sidebar;
 use crate::slide::Slide;
 use crate::startup::splash;
 use crate::storage::{Kept, Panels};
 use crate::swipe::{self, Step, Swipe};
 use crate::theme::{self, ActiveTheme, Preference};
+use crate::welcome::welcome;
 use crate::window_buttons::{self, WindowButtons};
 
 actions!(shell, [ToggleSidebar, FocusNext, FocusPrevious]);
@@ -70,7 +72,7 @@ pub struct Screen {
 
 /// The root of every window. The screens come into it.
 pub struct Shell {
-    started: bool,
+    stage: Stage,
     screen: Option<Screen>,
     workspaces: Option<AnyView>,
     /// None to ask the window.
@@ -90,6 +92,15 @@ pub struct Shell {
     edge: Edge,
     focus: FocusHandle,
     _subscriptions: [Subscription; 3],
+}
+
+/// How far the start got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Starting,
+    /// There is no daemon to show.
+    Welcome,
+    Started,
 }
 
 /// Somebody holds the edge of the sidebar.
@@ -114,7 +125,7 @@ impl Shell {
         // Paseo's app for tablets starts without the sidebar.
         let panels = Panels::read(&*Kept::of(cx), !MOBILE_APP);
         Self {
-            started: false,
+            stage: Stage::Starting,
             screen: None,
             workspaces: None,
             window_buttons: None,
@@ -160,8 +171,16 @@ impl Shell {
 
     /// Replaces the logo with the screens.
     pub fn start(&mut self, cx: &mut Context<Self>) {
-        self.started = true;
+        self.stage = Stage::Started;
         cx.notify();
+    }
+
+    /// Replaces the logo with the ways to connect, as long as there is no daemon to show.
+    pub fn welcome(&mut self, cx: &mut Context<Self>) {
+        if self.stage == Stage::Starting {
+            self.stage = Stage::Welcome;
+            cx.notify();
+        }
     }
 
     /// Fills the main area, in place of what was there.
@@ -170,11 +189,23 @@ impl Shell {
         cx.notify();
     }
 
-    /// Puts the list of workspaces below its title in the sidebar. It scrolls by itself, and on a
-    /// phone it leaves room at its end for [`covered_end_of_list`].
+    /// Puts the list of workspaces into the sidebar. It fills all that scrolls there and scrolls by
+    /// itself. First comes [`Self::top_of_list`], then its title and the rows, and at the end room
+    /// for [`covered_end_of_list`].
     pub fn list_workspaces(&mut self, list: AnyView, cx: &mut Context<Self>) {
         self.workspaces = Some(list);
         cx.notify();
+    }
+
+    /// What scrolls away with the list of workspaces: on a phone the logo, its buttons and the usage,
+    /// and nothing in a wide window. It needs the list's full width.
+    pub fn top_of_list(cx: &mut Context<Self>) -> AnyView {
+        let shell = cx.entity();
+        cx.new(|cx| TopOfList {
+            _follow: cx.observe(&shell, |_, _, cx| cx.notify()),
+            shell: shell.downgrade(),
+        })
+        .into()
     }
 
     pub fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -378,6 +409,13 @@ impl Shell {
         Box::new(cx.listener(|shell, _, window, cx| shell.toggle_sidebar(window, cx)))
     }
 
+    fn press_close(shell: WeakEntity<Self>) -> Press {
+        Box::new(move |_, _, cx| {
+            // Without the shell there is nothing left to close.
+            let _ = shell.update(cx, |shell, cx| shell.cover(false, cx));
+        })
+    }
+
     fn docked_sidebar(&self, layout: &Layout, cx: &Context<Self>) -> impl IntoElement {
         let content = sidebar::wide(
             layout,
@@ -512,7 +550,6 @@ impl Shell {
     ) -> impl IntoElement {
         let place = self.slide.place();
         let width = layout.sidebar.region.width;
-        let close = || -> Press { Box::new(cx.listener(|shell, _, _, cx| shell.cover(false, cx))) };
         let theme = cx.theme();
         let content = if layout.compact {
             let above = match buttons {
@@ -524,8 +561,10 @@ impl Shell {
                 layout,
                 self.workspaces.clone(),
                 above,
-                !self.intent.touch,
-                close(),
+                || {
+                    let close = Self::press_close(cx.weak_entity());
+                    sidebar::top_of_list(layout, !self.intent.touch, close, theme)
+                },
                 theme,
             )
         } else {
@@ -548,7 +587,7 @@ impl Shell {
                     .absolute()
                     .size_full()
                     .bg(gpui::black().opacity(0.5 * place))
-                    .on_click(close()),
+                    .on_click(Self::press_close(cx.weak_entity())),
             )
             .child(
                 div()
@@ -664,6 +703,31 @@ fn end_momentum(window: &mut Window, cx: &mut App) {
     }
 }
 
+struct TopOfList {
+    shell: WeakEntity<Shell>,
+    _follow: Subscription,
+}
+
+impl Render for TopOfList {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let intent = self
+            .shell
+            .upgrade()
+            .map(|shell| shell.read(cx).intent.clone());
+        let intent = intent.unwrap_or_default();
+        let layout = arrange(&viewport(window), &intent);
+        div().w_full().flex_none().when(layout.compact, |top| {
+            let close = Shell::press_close(self.shell.clone());
+            top.child(sidebar::top_of_list(
+                &layout,
+                !intent.touch,
+                close,
+                cx.theme(),
+            ))
+        })
+    }
+}
+
 /// How much of the end of the list of workspaces lies below the buttons that float over it.
 pub fn covered_end_of_list(window: &Window) -> Pixels {
     let viewport = viewport(window);
@@ -703,12 +767,23 @@ impl Render for Shell {
             .bg(theme.colors.surface0)
             .text_color(theme.colors.foreground)
             .font_family(font::family())
-            .text_size(theme.font_sizes.base);
+            .text_size(theme.font_sizes.base)
+            .child(follow_mouse());
         let window_buttons = drawn.then(|| window_buttons::draw(window, theme));
         let grips = has_grips.then(window_buttons::grips).into_iter().flatten();
-        if !self.started {
+        let front = match self.stage {
+            Stage::Starting => Some(splash(theme).into_any_element()),
+            Stage::Welcome => {
+                let bottom = viewport(window).safe_area.bottom;
+                Some(welcome(layout.sizing, bottom, window, cx).into_any_element())
+            }
+            Stage::Started => None,
+        };
+        if let Some(front) = front {
             return root
-                .child(splash(theme))
+                .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
+                .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
+                .child(front)
                 .children(window_buttons)
                 .children(grips)
                 .into_any_element();

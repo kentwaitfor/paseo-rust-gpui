@@ -1,68 +1,156 @@
 //! What Git says about the folders of workspaces.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex as StdMutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
-use futures_util::future::join_all;
 use paseo_core::workspaces::{Checkout, Managed, Workspace, WorkspaceKind};
+use tokio::time::Instant;
 
 use super::{Directory, real_path};
 use crate::adapters::git;
 use crate::updates::{Update, Updates};
 
-/// Repositories to read at the same time.
-const READS_AT_ONCE: usize = 8;
+/// How long somebody looks at a folder after they did something there.
+const A_LOOK: Duration = Duration::from_secs(5 * 60);
 
-/// What the repository of each workspace, by id, looked like when it was last read.
+/// What repositories looked like when they were last read, by the folder of their workspaces.
 pub(super) struct Repositories {
-    seen: StdMutex<HashMap<String, git::Report>>,
+    seen: StdMutex<HashMap<String, Seen>>,
+    turns: AtomicU64,
+    /// Until when somebody looks at these folders.
+    looks: StdMutex<HashMap<String, Instant>>,
+    /// How many things that somebody follows are in these folders.
+    followed: Arc<StdMutex<HashMap<String, usize>>>,
     pub(super) updates: Arc<Updates>,
+}
+
+/// Somebody looks at a folder until this is dropped.
+pub struct Looking {
+    folder: String,
+    followed: Arc<StdMutex<HashMap<String, usize>>>,
+    updates: Arc<Updates>,
+}
+
+impl Drop for Looking {
+    fn drop(&mut self) {
+        let mut followed = locked(&self.followed);
+        if let Some(count) = followed.get_mut(&self.folder) {
+            *count -= 1;
+        }
+        followed.retain(|_, count| *count > 0);
+        drop(followed);
+        self.updates.looks.notify_one();
+    }
+}
+
+struct Seen {
+    /// When the reading began. One that began earlier can end later, and has old news.
+    turn: u64,
+    state: git::Report,
 }
 
 impl Repositories {
     pub(super) fn new(updates: Arc<Updates>) -> Self {
         Self {
             seen: StdMutex::default(),
+            turns: AtomicU64::default(),
+            looks: StdMutex::default(),
+            followed: Arc::default(),
             updates,
         }
     }
 
-    /// Reads a repository, and tells clients if it is not as before.
-    pub(super) async fn read(&self, workspace: &Workspace) {
-        if workspace.kind == WorkspaceKind::Directory {
-            return;
-        }
-        let Ok(Some(state)) = git::report(&workspace.cwd).await else {
-            return;
+    /// Reads the repository of these workspaces in one folder, and tells clients if it is not as
+    /// before.
+    pub(super) async fn read(&self, folder: &str, workspaces: &[String]) -> Reading {
+        let turn = self.turns.fetch_add(1, Ordering::Relaxed);
+        let Ok(Some(state)) = git::report(folder).await else {
+            return Reading::Failed;
         };
-        let before = self
-            .seen()
-            .insert(workspace.workspace_id.clone(), state.clone());
-        if before.as_ref() != Some(&state) {
-            let id = workspace.workspace_id.clone();
-            self.updates.publish(Update::Workspace(id));
+        {
+            let mut seen = locked(&self.seen);
+            let before = seen.get(folder);
+            if before.is_some_and(|before| before.turn > turn || before.state == state) {
+                return Reading::Same;
+            }
+            seen.insert(folder.to_owned(), Seen { turn, state });
         }
+        for id in workspaces {
+            self.updates.publish(Update::Workspace(id.clone()));
+        }
+        Reading::New
     }
 
-    pub(super) async fn read_all(&self, workspaces: &[Workspace]) {
-        for some in workspaces.chunks(READS_AT_ONCE) {
-            join_all(some.iter().map(|workspace| self.read(workspace))).await;
+    pub(super) fn of(&self, workspace: &Workspace) -> Option<git::Report> {
+        if workspace.kind == WorkspaceKind::Directory {
+            return None;
         }
+        self.state(&workspace.cwd)
     }
 
-    pub(super) fn seen(&self) -> std::sync::MutexGuard<'_, HashMap<String, git::Report>> {
-        // Every change is a single step, so the map is whole after a panic.
-        self.seen.lock().unwrap_or_else(PoisonError::into_inner)
+    fn state(&self, folder: &str) -> Option<git::Report> {
+        Some(locked(&self.seen).get(folder)?.state.clone())
     }
 }
 
+/// What came out of reading a repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reading {
+    New,
+    Same,
+    Failed,
+}
+
+fn locked<T>(map: &StdMutex<T>) -> MutexGuard<'_, T> {
+    // Every change is a single step, so the maps are whole after a panic.
+    map.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl Directory {
-    /// Reads the repositories of workspaces that a client got. This happens afterwards, so that a
-    /// list never waits for Git.
-    pub fn look_at(&self, shown: Vec<Workspace>) {
-        let repositories = Arc::clone(&self.repositories);
-        tokio::spawn(async move { repositories.read_all(&shown).await });
+    /// Somebody looks at this folder, so its repository is watched for a while.
+    pub fn look(&self, path: &str) {
+        let until = Instant::now() + A_LOOK;
+        locked(&self.repositories.looks).insert(self.absolute(path), until);
+        self.repositories.updates.looks.notify_one();
+    }
+
+    /// Somebody follows something in this folder.
+    pub fn keep_looking(&self, path: &str) -> Looking {
+        let folder = self.absolute(path);
+        let Repositories {
+            followed, updates, ..
+        } = &self.repositories;
+        *locked(followed).entry(folder.clone()).or_default() += 1;
+        updates.looks.notify_one();
+        Looking {
+            folder,
+            followed: Arc::clone(followed),
+            updates: Arc::clone(updates),
+        }
+    }
+
+    /// The folders that somebody looks at, and until when at least.
+    pub fn looks(&self) -> HashMap<String, Instant> {
+        let mut looks = locked(&self.repositories.looks);
+        let now = Instant::now();
+        looks.retain(|_, until| *until > now);
+        let mut looks = looks.clone();
+        let followed = locked(&self.repositories.followed);
+        looks.extend(followed.keys().map(|folder| (folder.clone(), now + A_LOOK)));
+        looks
+    }
+
+    /// What Git said about a folder when it was last read.
+    pub fn state_of(&self, folder: &str) -> Option<git::Report> {
+        self.repositories.state(folder)
+    }
+
+    /// Forgets what repositories looked like, except in these folders.
+    pub fn forget_others(&self, folders: &HashSet<&str>) {
+        locked(&self.repositories.seen).retain(|folder, _| folders.contains(folder.as_str()));
     }
 
     /// What Git says about a folder. One that Paseo made is only in a repository of its own, not
@@ -74,17 +162,24 @@ impl Directory {
         }
     }
 
-    /// Reads the repository of a folder again, after something was done to it. Clients hear of what is new.
+    /// Reads the repository of a folder again, after something was done to it. Clients hear of what
+    /// is new.
     pub async fn read_again(&self, path: &str) {
-        let path = self.absolute(path);
+        self.look(path);
+        self.read_folder(&self.absolute(path)).await;
+    }
+
+    /// Reads the repository of the workspaces in this folder.
+    pub async fn read_folder(&self, path: &str) -> Reading {
         let known = self.known.lock().await;
         let there = known.listed(true).into_iter();
-        let there: Vec<Workspace> = there
-            .filter(|workspace| workspace.cwd == path)
-            .cloned()
-            .collect();
+        let there = there.filter(|one| one.cwd == path && one.kind != WorkspaceKind::Directory);
+        let there: Vec<String> = there.map(|one| one.workspace_id.clone()).collect();
         drop(known);
-        self.repositories.read_all(&there).await;
+        match there.is_empty() {
+            true => Reading::Same,
+            false => self.repositories.read(path, &there).await,
+        }
     }
 
     /// The state of the repository around a folder. `None` if there is none.

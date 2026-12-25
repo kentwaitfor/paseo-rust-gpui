@@ -9,6 +9,7 @@ pub mod control;
 pub mod device;
 pub mod floating;
 mod font;
+mod grab;
 pub mod icon;
 pub mod layout;
 pub mod names;
@@ -21,6 +22,7 @@ mod startup;
 pub mod storage;
 mod swipe;
 pub mod theme;
+mod welcome;
 pub mod window_buttons;
 
 #[cfg(feature = "driver")]

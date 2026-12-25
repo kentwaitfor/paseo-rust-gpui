@@ -42,6 +42,8 @@ const RELEASE_FAILED: &str = "Subscription release failed";
 pub struct Settings {
     pub address: Address,
     pub introduction: Introduction,
+    /// The ID that the daemon has to have, if that is known. Another daemon does not count.
+    pub server_id: Option<String>,
     pub retry: Retry,
     /// How long the daemon has to take the client in.
     pub connect_patience: Duration,
@@ -85,6 +87,7 @@ impl Settings {
         Self {
             address,
             introduction,
+            server_id: None,
             retry: Retry::default(),
             connect_patience: Duration::from_secs(15),
             checks_regularly: true,
@@ -1103,6 +1106,15 @@ impl Connection {
 
     /// The daemon said who it is, which makes the connection usable.
     fn taken_in(&mut self, now: Moment, server: ServerInfo) {
+        let expected = self.settings.server_id.as_ref();
+        if let Some(expected) = expected.filter(|expected| **expected != server.server_id) {
+            let reason = format!(
+                "Connection resolved to {}, expected {expected}.",
+                server.server_id
+            );
+            self.drop_socket(1000, "Client closed");
+            return self.lose(now, &reason, false);
+        }
         let agreed = Agreed {
             chunks: server.can("binaryChunkingV1"),
             compressed: server.compresses() && self.compresses(),

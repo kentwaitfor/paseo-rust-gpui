@@ -2,7 +2,9 @@
 // comes and goes, and writes down what it asked for and what it then showed. The Rust client has to
 // do the same: see paseo-client/tests/connection/chats.rs.
 //
-//   node record-following.mjs <Paseo's source, at the version of the port> <file> [--stories 100] [--seed 1]
+//   node record-following.mjs <Paseo's source, at the version of the port> <file> [--stories 100] [--seed 1] [--disk]
+//
+// With --disk, the app keeps its chats, and starts again now and then with what it kept.
 
 import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -15,7 +17,9 @@ import { clock, playTheClock, randomFrom, settle } from "./played.mjs";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { stories: { type: "string", default: "100" }, seed: { type: "string", default: "1" } },
+  options: {
+    stories: { type: "string", default: "100" }, seed: { type: "string", default: "1" }, disk: { type: "boolean" },
+  },
 });
 const [source, file] = positionals;
 const require = createRequire(new URL("../../parity/package.json", import.meta.url));
@@ -23,6 +27,7 @@ const require = createRequire(new URL("../../parity/package.json", import.meta.u
 const app = await buildApp(source, `
   export { DirectorySync } from "@/runtime/directory-sync";
   export { getHostRuntimeStore } from "@/runtime/host-runtime";
+  export { ReplicaCache } from "@/runtime/replica-cache";
   export { selectAgentTimelineState, selectAgentUnsettledTurn, useSessionStore } from "@/stores/session-store";
   export { createTimelineReplica } from "@/timeline/viewed-timeline-sync";
   export { planTimelinePromptJump, planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
@@ -104,12 +109,38 @@ function follow(serverId, client) {
   return sync;
 }
 
+/** Has the rows of the original's cache, in place of its database. */
+function rowStore() {
+  const rows = new Map();
+  const keyOf = ({ serverId, kind, id }) => JSON.stringify([serverId, kind, id]);
+  const of = (serverId) => [...rows.values()].filter((row) => row.serverId === serverId);
+  return {
+    async open() {},
+    async read(serverId, kinds, ids) {
+      return of(serverId).filter(({ kind, id }) => kinds.includes(kind) && (!ids || ids.includes(id)));
+    },
+    async readIndex() { return []; },
+    async apply({ upserts, deletes }) {
+      for (const key of deletes) rows.delete(keyOf(key));
+      for (const row of upserts) rows.set(keyOf(row), row);
+    },
+    async deleteHost(serverId) { for (const row of of(serverId)) rows.delete(keyOf(row)); },
+    async renameHost(from, serverId) {
+      for (const row of of(from)) {
+        rows.delete(keyOf(row));
+        rows.set(keyOf({ ...row, serverId }), { ...row, serverId });
+      }
+    },
+    async clear() { rows.clear(); },
+  };
+}
+
 async function play(seed) {
   const random = randomFrom(seed);
   const pick = (list) => list[Math.floor(random() * list.length)];
   Object.assign(clock, { steady: 0, slept: 0 });
   clock.timers.clear();
-  const serverId = `srv_${seed}`;
+  let serverId = `srv_${seed}`;
 
   /** What the daemon has. */
   const agents = new Map();
@@ -160,32 +191,61 @@ async function play(seed) {
     sockets.push(socket);
     return socket;
   };
-  const client = new DaemonClient({
-    url: "ws://daemon.example/ws", clientId: "test", clientType: "cli", webSocketFactory: openSocket,
-    livenessHeartbeat: false, logger: { debug() {}, info() {}, warn() {}, error() {} },
-  });
-  const directory = new app.DirectorySync(serverId, { markAgentLoading() {}, markAgentReady() {}, markAgentError() {} });
+  // What reads from the disk waits until the story says that it is there.
+  const cache = values.disk && new app.ReplicaCache(rowStore(), { clearLegacyCache: async () => {} });
+  cache?.setHosts([serverId]);
+  let reads = [];
+  let readsDirectory = false;
+  const later = (name) => async (...args) => {
+    readsDirectory ||= name === "readDirectory";
+    await new Promise((resolve) => reads.push(resolve));
+    return cache[name](...args);
+  };
+  const now = (name) => (...args) => cache[name](...args);
+  const disk = cache && {
+    readDirectory: later("readDirectory"), readAgent: later("readAgent"), readWorkspace: later("readWorkspace"),
+    readTimeline: later("readTimeline"), commitTimeline: now("commitTimeline"),
+    commitDirectoryMutations: now("commitDirectoryMutations"), replaceDirectoryBaseline: now("replaceDirectoryBaseline"),
+  };
+  const noDisk = { readTimeline: async () => undefined, commitTimeline() {} };
+
   const host = app.getHostRuntimeStore();
-  host.directorySyncByServer.set(serverId, directory);
-  host.timelineReplicaByServer.set(serverId, app.createTimelineReplica({
-    serverId, storage: { readTimeline: async () => undefined, commitTimeline() {} }, prepareAgent: async () => {},
-  }));
   const store = useSessionStore.getState();
-  store.initializeSession(serverId, client, 1);
-  directory.setDemand({}, true);
-  const sync = follow(serverId, client);
-  let connections = 0;
-  client.subscribeConnectionStatus(({ status }) => {
-    const isOn = status === "connected";
-    if (isOn) {
-      connections += 1;
-      store.updateSessionServerInfo(serverId, { serverId, hostname: null, version: null, features });
-    }
-    directory.connectionChanged({
-      client, status: isOn ? "online" : "offline", source: { clientGeneration: 1, connectionEpoch: connections },
+  const startApp = () => {
+    const client = new DaemonClient({
+      url: "ws://daemon.example/ws", clientId: "test", clientType: "cli", webSocketFactory: openSocket,
+      livenessHeartbeat: false, logger: { debug() {}, info() {}, warn() {}, error() {} },
     });
-    sync.setConnected(isOn);
-  });
+    const directory = new app.DirectorySync(
+      serverId, { markAgentLoading() {}, markAgentReady() {}, markAgentError() {} }, disk || undefined,
+    );
+    host.directorySyncByServer.set(serverId, directory);
+    host.timelineReplicaByServer.set(serverId, app.createTimelineReplica({
+      serverId, storage: disk || noDisk, prepareAgent: async (id) => disk && directory.prepareAgentRoute(id),
+    }));
+    store.initializeSession(serverId, client, 1);
+    directory.setDemand({}, true);
+    const sync = follow(serverId, client);
+    let connections = 0;
+    client.subscribeConnectionStatus(({ status }) => {
+      const isOn = status === "connected";
+      if (isOn) {
+        connections += 1;
+        store.updateSessionServerInfo(serverId, { serverId, hostname: null, version: null, features });
+      }
+      directory.connectionChanged({
+        client, status: isOn ? "online" : "offline", source: { clientGeneration: 1, connectionEpoch: connections },
+      });
+      sync.setConnected(isOn);
+    });
+    return { client, directory, sync };
+  };
+  let { client, directory, sync } = startApp();
+  const stopApp = () => {
+    sync.dispose();
+    directory.dispose();
+    store.clearSession(serverId);
+  };
 
   const last = () => sockets.length - 1;
   const isOpen = () => sockets.length > 0 && sockets[last()].readyState < 2;
@@ -354,12 +414,45 @@ async function play(seed) {
       return client.isConnected ? told : nothing;
     }],
     [2.5, () => client.isConnected, tellAgent],
-    [0.6, isOpen, () => ({ act: "closed", socket: last(), code: 1006, reason: "" })],
+    [30, () => reads.length > 0, () => ({ act: "disk" })],
+    [cache ? 1.5 : 0, () => cache, () => ({ act: "restart" })],
+    // The original asks for the whole directory twice if it loses the connection while it reads that
+    // from the disk. The port asks once, so this does not happen here.
+    [0.6, () => isOpen() && !readsDirectory, () => ({ act: "closed", socket: last(), code: 1006, reason: "" })],
   ];
-  const perform = (step) => {
+  let starts = 0;
+  const perform = async (step) => {
     const socket = sockets[step.socket];
     switch (step.act) {
       case "wait": return clock.advance(step.time);
+      case "disk":
+        readsDirectory = false;
+        while (reads.length > 0) {
+          for (const read of reads.splice(0)) read();
+          await settle();
+        }
+        return;
+      case "restart": {
+        stopApp();
+        await cache.flush();
+        await settle();
+        // Nobody hears what an app says as it ends.
+        asked = [];
+        clock.timers.clear();
+        for (const id of NAMES) app.rejectInitDeferred(app.getInitKey(serverId, id), new Error("gone"));
+        for (const list of [sockets, requests, reads]) list.length = 0;
+        listeners = {};
+        watches = [];
+        isInFront = true;
+        starts += 1;
+        readsDirectory = false;
+        const next = `srv_${seed}_${starts}`;
+        cache.reconcileServerId(serverId, next);
+        await cache.flush();
+        serverId = next;
+        ({ client, directory, sync } = startApp());
+        return;
+      }
       case "connect": return void client.connect().catch(() => {});
       case "show": return sync.replaceVisibleAgentIds(step.viewer, step.agents);
       case "keep_open": return sync.replaceOpenTabAgentIds(step.agents);
@@ -443,9 +536,7 @@ async function play(seed) {
     for (const { requestId } of inOrder) numbers.set(requestId, numbers.size);
     steps.push({ ...kept, sent: inOrder.map(({ request }) => request), chats });
   }
-  sync.dispose();
-  directory.dispose();
-  store.clearSession(serverId);
+  stopApp();
   return { seed, steps };
 }
 
