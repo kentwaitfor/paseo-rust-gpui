@@ -20,6 +20,21 @@ pub enum For<'a> {
     New(&'a str),
 }
 
+/// A name for an agent that is not there yet, in Paseo's shape. `now` is the time since 1970.
+pub fn new_draft(now: Duration) -> String {
+    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    const LENGTH: usize = 9;
+
+    let mut random = uuid::Uuid::new_v4().as_u128();
+    let mut digit = || {
+        let digit = DIGITS[(random % 36) as usize];
+        random /= 36;
+        char::from(digit)
+    };
+    let end: String = (0..LENGTH).map(|_| digit()).collect();
+    format!("draft_msg_{}_{end}", now.as_millis())
+}
+
 fn key(host: &str, whom: For<'_>) -> String {
     match whom {
         For::Agent(agent) => format!("agent:{host}:{agent}"),
@@ -89,6 +104,8 @@ fn write(item: &Item) -> Option<Value> {
     match item {
         // Only its bytes would help, and there is no place for them yet.
         Item::Picture(_) => None,
+        // As in Paseo, it is gone after a restart.
+        Item::Chat(_) => None,
         Item::File(file) => Some(json!({ "kind": "file", "attachment": file })),
         Item::Returned(attachment) => {
             Some(json!({ "kind": "agent_attachment", "attachment": attachment }))

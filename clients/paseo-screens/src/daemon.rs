@@ -7,6 +7,7 @@ use gpui::{App, Task};
 use paseo_chat::find::Page;
 use paseo_chat::outline::Prompts;
 use paseo_client::chat::Place;
+use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{ArchiveWish, Choice, Notice};
 use paseo_client::files::folders::Found;
 use paseo_client::files::{Read, ReadFile};
@@ -17,10 +18,10 @@ use paseo_client::upload::File;
 use paseo_client::{Failure, directory, terminals};
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentProfile, AgentRewindMode,
-    ListCommandsResponsePayloadCommandsItem, QueuedProviderSwitch, SessionInboundMessage,
-    SubscribeTerminalRequest, SubscribeTerminalResponsePayload, TerminalDefaultColors,
-    TerminalStreamExitPayload, UploadedFileAttachment,
+    ActiveTurnBehavior, AgentAttachment, AgentAttachmentText, AgentPermissionResponse,
+    AgentProfile, AgentRewindMode, ListCommandsResponsePayloadCommandsItem, QueuedProviderSwitch,
+    SessionInboundMessage, SubscribeTerminalRequest, SubscribeTerminalResponsePayload,
+    TerminalDefaultColors, TerminalStreamExitPayload, UploadedFileAttachment,
 };
 use paseo_terminal::session::Abilities;
 use paseo_workspaces::adding;
@@ -89,6 +90,10 @@ pub trait Daemon: AddsProjects {
     fn retry(&self, agent: &str);
     /// The user has seen that the agent is done or has failed.
     fn clear_attention(&self, agent: &str);
+    /// Starts an agent with its first prompt, and tells its ID.
+    fn start_agent(&self, new: NewAgent) -> Answer<String>;
+    /// Gets what a new agent has to know to go on from a chat.
+    fn fork_context(&self, agent: &str, boundary: Boundary) -> Answer<AgentAttachmentText>;
     /// Tells which terminals a workspace has, now and after each change, until the task is dropped.
     fn list_terminals(
         &self,
@@ -225,6 +230,8 @@ pub struct Told {
     pub lists_prompts: bool,
     /// Whether it keeps agent profiles, and an agent can go on with one.
     pub keeps_profiles: bool,
+    /// Whether it forks a chat after any row, and not only after a reply with an ID.
+    pub forks_by_row: bool,
     /// Whether it can add a workspace to a project without Git, and to none.
     pub adds_workspaces: bool,
     pub adds_loose_workspaces: bool,
