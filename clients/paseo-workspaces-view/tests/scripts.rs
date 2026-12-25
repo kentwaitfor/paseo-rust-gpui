@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{Context, Entity, Pixels, Size, Window, div, px, size};
@@ -201,6 +202,27 @@ fn a_press_waits_for_the_one_before() {
         own.driver.click(&script_button(button, script));
     }
     assert_eq!(own.heard.borrow().len(), 3);
+}
+
+#[test]
+fn the_button_after_a_press_waits_for_the_mouse_with_its_tooltip() {
+    let long = Duration::from_secs(1);
+    let mut own = Person::at_menu(scripts(vec![service()]));
+    let (stop, run) = (script_button("stop", "web"), script_button("start", "web"));
+    let tooltip = |button: &Name| Name::of(button.as_str(), "tooltip");
+    own.driver.hover(&stop);
+    own.driver.wait(long);
+    assert!(own.is_there(&tooltip(&stop)));
+    own.driver.click(&stop);
+    own.show(scripts(vec![stopped("web", None)]));
+    own.driver.hover(&run);
+    own.driver.wait(long);
+    assert!(own.is_there(&run));
+    assert!(!own.is_there(&tooltip(&run)));
+    own.driver.hover(&names::SCRIPTS_BUTTON);
+    own.driver.hover(&run);
+    own.driver.wait(long);
+    assert!(own.is_there(&tooltip(&run)));
 }
 
 #[test]
