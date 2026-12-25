@@ -1,0 +1,11 @@
+[package]
+name = "paseo-terminal"
+version.workspace = true
+description = "What a terminal of the clients does, without drawing it."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+paseo-protocol = { path = "../../crates/paseo-protocol" }
+serde_json = "1"
