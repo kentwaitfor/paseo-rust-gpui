@@ -2,7 +2,9 @@
 
 use std::fmt;
 
-use super::{Facts, GitHubFacts, GitLabFacts, MergeRules, Mergeable, PullRequest, is_running};
+use super::{
+    Facts, GitHubFacts, GitLabFacts, GiteaFacts, MergeRules, Mergeable, PullRequest, is_running,
+};
 
 /// How the commits get into the base branch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +76,13 @@ pub enum NotAllowed {
         "GitLab auto-merge requires an in-progress pipeline; without one the merge would run immediately"
     )]
     NothingRuns,
+    #[error("This pull request is already merged")]
+    IsMerged,
+    #[error("Gitea does not report this pull request as ready for direct merge")]
+    NotReadyOnGitea,
+    /// Paseo names a part of its own code here.
+    #[error("{0} is not supported on Gitea yet")]
+    NotOnGitea(&'static str),
 }
 
 /// The pull request of a checkout, with the number that its host knows it by.
@@ -123,6 +132,7 @@ impl Current {
             }
             // Only GitLab itself says no to this.
             (Some(Facts::GitLab(_)), Action::DoNotMerge) => Ok(()),
+            (Some(Facts::Gitea(facts)), action) => on_gitea(*facts, action),
             (None, Action::Merge(_)) => Err(NotAllowed::NoMergeFacts),
             (None, _) => Err(NotAllowed::NoAutoMergeFacts),
         }?;
@@ -175,6 +185,17 @@ fn merge_when_ready_on_gitlab(facts: &GitLabFacts) -> Result<(), NotAllowed> {
     check(!facts.will_be_merged, NotAllowed::IsEnabledOnGitLab)?;
     let runs = facts.pipeline.state.as_deref().is_some_and(is_running);
     check(runs, NotAllowed::NothingRuns)
+}
+
+fn on_gitea(facts: GiteaFacts, action: Action) -> Result<(), NotAllowed> {
+    match action {
+        Action::Merge(_) => {
+            check(!facts.is_merged, NotAllowed::IsMerged)?;
+            check(facts.can_be_merged, NotAllowed::NotReadyOnGitea)
+        }
+        Action::MergeWhenReady(_) => Err(NotAllowed::NotOnGitea("enablePullRequestAutoMerge")),
+        Action::DoNotMerge => Err(NotAllowed::NotOnGitea("disablePullRequestAutoMerge")),
+    }
 }
 
 fn check(is_fine: bool, reason: NotAllowed) -> Result<(), NotAllowed> {
