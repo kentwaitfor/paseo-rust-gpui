@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, App, Context, Entity, Global, KeyContext, KeyDownEvent, KeystrokeEvent,
@@ -97,9 +97,8 @@ pub fn find_own(press: &Press, actions: &[Action], cx: &mut App) -> Own {
     })
 }
 
-/// Since the app started.
 fn time(cx: &App) -> Duration {
-    cx.background_executor().now() - cx.global::<WindowKeys>().started
+    (cx.global::<WindowKeys>().time)(cx)
 }
 
 struct WindowKeys {
@@ -108,7 +107,8 @@ struct WindowKeys {
     due: RefCell<Option<Run>>,
     /// What runs if nothing in the window has a use for the key.
     left_over: RefCell<Option<Run>>,
-    started: Instant,
+    /// Since the app started.
+    time: Box<dyn Fn(&App) -> Duration>,
 }
 
 impl Global for WindowKeys {}
@@ -120,7 +120,7 @@ pub(super) fn init(cx: &mut App) {
         answering: RefCell::default(),
         due: RefCell::default(),
         left_over: RefCell::default(),
-        started,
+        time: Box::new(move |cx| cx.background_executor().now() - started),
     });
     cx.intercept_keystrokes(|event, window, cx| {
         if hear(event, window, cx) {
