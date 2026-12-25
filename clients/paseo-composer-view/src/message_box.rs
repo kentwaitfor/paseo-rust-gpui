@@ -129,6 +129,8 @@ pub enum BoxEvent {
     RetryQueue,
     /// Look for files with this text. [`MessageBox::found_files`] tells what came of it.
     SearchFiles(String),
+    /// The user begins to write a command, so the list of them is needed now.
+    ListCommands,
     /// Ask for the commands of the provider again.
     RetryCommands,
     /// Look for issues and pull requests with this text. [`MessageBox::found_references`] tells what
@@ -845,6 +847,11 @@ impl MessageBox {
             .update(cx, |own, cx| own.found(query, files, cx));
     }
 
+    /// Whether the user writes a command right now.
+    pub fn is_in_command(&self, cx: &App) -> bool {
+        self.completion.read(cx).is_command()
+    }
+
     fn typed(&self, cx: &App) -> Option<Typed> {
         let field = self.field.read(cx);
         Typed::at(field.text(), field.selection().start)
@@ -885,6 +892,7 @@ impl MessageBox {
                 self.take(pick, window, cx);
                 self.focus(window, cx);
             }
+            CompletionEvent::Command => cx.emit(BoxEvent::ListCommands),
             CompletionEvent::Search(query) => cx.emit(BoxEvent::SearchFiles(query.clone())),
             CompletionEvent::Retry => {
                 cx.emit(BoxEvent::RetryCommands);

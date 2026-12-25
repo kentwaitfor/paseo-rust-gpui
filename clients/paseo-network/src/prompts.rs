@@ -18,7 +18,8 @@ use paseo_protocol::{
     AgentTimelineListPromptsResponseMessagePayload, AgentTimelineSearchRequestMessage,
     AgentTimelineSearchRequestMessageType, AgentTimelineSearchResponseMessagePayload,
     CancelAgentRequestMessage, CancelAgentRequestMessageType, ListCommandsRequest,
-    ListCommandsRequestType, ListCommandsResponsePayloadCommandsItem, QueuedAgentMessagePayload,
+    ListCommandsRequestType, ListCommandsResponsePayloadCommandsItem,
+    ListProviderFeaturesRequestMessageDraftConfig, QueuedAgentMessagePayload,
     QueuedAgentMessagePayloadState, SendAgentMessageRequest,
     SendAgentMessageResponseMessagePayloadDeliveryStatus, UploadedFileAttachment,
     UploadedFileAttachmentRole,
@@ -216,16 +217,17 @@ impl Client {
         Err(refused::<AgentRewindRequestMessage>(why))
     }
 
-    /// The commands that the provider of an agent knows.
+    /// The commands that the provider of an agent knows. One that does not exist yet has a `setup`.
     pub async fn list_commands(
         &self,
         agent: &str,
+        setup: Option<ListProviderFeaturesRequestMessageDraftConfig>,
     ) -> Result<Vec<ListCommandsResponsePayloadCommandsItem>, Failure> {
         let answer = self
             .ask(ListCommandsRequest {
                 r#type: ListCommandsRequestType::default(),
                 agent_id: agent.into(),
-                draft_config: None,
+                draft_config: setup,
                 request_id: new_id(),
             })
             .await?;

@@ -8,6 +8,9 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 
 use crate::adapters::files;
 
+/// SQLite shortens the file with its latest changes to this size once they are in the database.
+const LARGEST_LOG: u64 = 64 * 1024 * 1024;
+
 /// The tables of one part of Paseo. Its version is the number of steps that were done.
 struct Module {
     name: &'static str,
@@ -99,6 +102,7 @@ impl Database {
              PRAGMA foreign_keys = ON;
              PRAGMA temp_store = MEMORY;",
         )?;
+        connection.pragma_update_and_check(None, "journal_size_limit", LARGEST_LOG, |_| Ok(()))?;
         let change = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         change.execute_batch(
             "CREATE TABLE IF NOT EXISTS schema_versions (module TEXT PRIMARY KEY, \
@@ -197,6 +201,10 @@ mod tests {
             Database::open(&path).unwrap();
         }
         let database = Database::open(&path).unwrap();
+        let limit = database.read(|sql| {
+            sql.pragma_query_value(None, "journal_size_limit", |row| row.get::<_, i64>(0))
+        });
+        assert_eq!(limit.unwrap(), 67_108_864);
         let versions = database.read(|sql| {
             sql.prepare("SELECT module, version, min_reader_version FROM schema_versions")?
                 .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?

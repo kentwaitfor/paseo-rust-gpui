@@ -3,10 +3,13 @@
 use std::time::Duration;
 
 use gpui::{Context, Window};
+use jiff::Timestamp;
 use paseo_client::Failure;
 use paseo_client::directory::{Agent, ArchiveWish, Wanted};
+use paseo_completion::Own;
+use paseo_composer::new_draft;
 use paseo_ui::toast::{self, Button, Toast};
-use paseo_workspaces::{ClosedTab, Loss, Subject, WorkspaceKey};
+use paseo_workspaces::{ClosedTab, DraftSetup, Loss, Subject, WorkspaceKey};
 use paseo_workspaces_view::REOPEN_CLOSED;
 
 use crate::daemon::{Answer, History};
@@ -83,6 +86,46 @@ impl Screens {
             tabs: closed,
             archived: count,
         });
+    }
+
+    /// Runs a command of Paseo itself. As in Paseo, nothing tells of the agent that is archived, or
+    /// that it could not be.
+    pub(crate) fn run(
+        &mut self,
+        id: &str,
+        command: Own,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = self.selected.clone() else {
+            return;
+        };
+        let setup = self.agent(id).and_then(DraftSetup::of);
+        let answer = self.daemon.archive(ArchiveWish::new(id, Wanted::Archived));
+        if let Some(tabs) = self.tabs.get_mut(&key) {
+            match command {
+                Own::Exit => tabs.close(&[Subject::Agent(id.into())]),
+                Own::Clear => {
+                    let now = Timestamp::now().as_duration().unsigned_abs();
+                    tabs.start_anew(id, &new_draft(now), setup);
+                }
+            }
+            tabs.leave(id);
+        }
+        let id = id.to_owned();
+        cx.spawn_in(window, async move |screens, cx| {
+            if answer.await.is_err() {
+                // The app may be closing.
+                let _ = screens.update_in(cx, |screens, window, cx| {
+                    if let Some(tabs) = screens.tabs.get_mut(&key) {
+                        tabs.stays(&id);
+                    }
+                    screens.show(window, cx);
+                });
+            }
+        })
+        .detach();
+        self.show(window, cx);
     }
 
     fn tell_archived(count: usize, window: &Window, cx: &mut Context<Self>) -> toast::Id {

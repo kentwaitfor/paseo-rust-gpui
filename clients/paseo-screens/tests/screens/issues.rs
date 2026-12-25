@@ -4,7 +4,7 @@ use super::*;
 
 impl App {
     /// The daemon tells where the repository comes from.
-    fn comes_from(&mut self, remote: &str) {
+    pub(crate) fn comes_from(&mut self, remote: &str) {
         let (remotes, remote) = (self.asked.remotes.clone(), remote.to_owned());
         self.driver
             .update(|_, cx| cx.defer(move |cx| tell(&remotes, "/", Some(remote), cx)));

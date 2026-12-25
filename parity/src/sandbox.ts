@@ -1,6 +1,7 @@
 import { accessSync, constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { DaemonProgram } from "./daemon.ts";
 import { hiddenPrograms } from "./programs.ts";
 
 /** The home folder of the user, also if HOME names one for a test. */
@@ -32,4 +33,11 @@ export function isInSandbox(): boolean {
   } catch {
     return true;
   }
+}
+
+/** The same program in the sandbox of the tests, with everything that it starts. Only macOS has one. */
+export function sandboxed(program: DaemonProgram, searchPath = process.env.PATH ?? ""): DaemonProgram {
+  if (process.platform !== "darwin") return program;
+  const args = ["-p", sandboxRules(searchPath), program.command, ...program.args];
+  return { ...program, command: "/usr/bin/sandbox-exec", args };
 }

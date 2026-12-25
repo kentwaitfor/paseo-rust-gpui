@@ -16,7 +16,7 @@ use paseo_client::creation::NewAgent;
 use paseo_client::prompts::Draft;
 use paseo_client::providers::Catalog;
 use paseo_composer::{For, Form, Known, LastUsed, Setup, Start, new_draft};
-use paseo_composer_view::{BoxEvent, Feed, MessageBox};
+use paseo_composer_view::{BoxEvent, Feed, MessageBox, ProfileAct};
 use paseo_ui::storage::{Storage, storage};
 use paseo_workspaces::{DraftSetup, Subject, WorkspaceKey};
 
@@ -87,6 +87,12 @@ fn known<'a>(
     }
 }
 
+/// The agent whose commands the user can write in the box.
+fn commanded(form: &Form, known: Known<'_>, folder: &str) -> Option<Setup> {
+    let has_folder = !folder.trim().is_empty();
+    form.commanded(known, folder).filter(|_| has_folder)
+}
+
 impl Screens {
     /// Opens a tab for one more agent in the open workspace.
     pub(crate) fn new_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -136,10 +142,21 @@ impl Screens {
             (None, None) => Form::default(),
         };
         form.follow(known, &self.new_agents.last);
-        let question = form.question(known, folder.as_deref().unwrap_or_default());
+        let folder = folder.unwrap_or_default();
+        let question = form.question(known, &folder);
+        let commanded = commanded(&form, known, &folder);
+        let controls = self.with_profiles(form.controls(known));
+        let is_in_command = |own: &Entity<MessageBox>| own.read(cx).is_in_command(cx);
+        if let Some(setup) = &commanded
+            && self.new_agents.box_of(draft).is_some_and(is_in_command)
+        {
+            self.follow_commands_of_new(draft, setup, false, window, cx);
+        }
         let feed = Feed {
-            controls: Some(form.controls(known)),
-            is_connected: known.is_connected,
+            controls: Some(controls),
+            is_connected: self.told.is_connected,
+            offers: self.offers_of_new(&folder, commanded.as_ref()),
+            repository: self.repository(&folder),
             is_locked: self
                 .new_agents
                 .all
@@ -171,6 +188,7 @@ impl Screens {
         if let Some(setup) = question {
             self.ask_for_options(draft, setup, window, cx);
         }
+        self.follow_repository(cx);
         self.greet(Subject::Draft(draft.into()), &own, window, cx);
     }
 
@@ -213,6 +231,7 @@ impl Screens {
             BoxEvent::Changed => {
                 let host = new.workspace.host.0.clone();
                 self.keep_draft(&host, For::New(draft), &own, cx);
+                self.follow_repository(cx);
             }
             BoxEvent::Attach(wanted) => Self::choose_attachments(own, *wanted, window, cx),
             BoxEvent::AttachPictures(paths) => {
@@ -245,20 +264,63 @@ impl Screens {
                 })
                 .detach();
             }
-            // Its box does not offer these yet.
-            BoxEvent::Profile(_)
-            | BoxEvent::SearchFiles(_)
-            | BoxEvent::SearchReferences(_)
-            | BoxEvent::ListedReferences
-            | BoxEvent::RetryCommands
-            | BoxEvent::Run(_) => {}
+            BoxEvent::Profile(act) => self.hear_profile_of_new(draft, act, window, cx),
+            BoxEvent::SearchFiles(query) => {
+                let folder = self.folder_of_new(draft).unwrap_or_default();
+                self.search_files(&own, &folder, query, cx);
+            }
+            BoxEvent::SearchReferences(text) => {
+                let folder = self.folder_of_new(draft).unwrap_or_default();
+                self.search_references(&own, &folder, text, cx);
+            }
+            BoxEvent::ListedReferences => self.follow_repository(cx),
+            BoxEvent::ListCommands => {
+                if let Some(setup) = self.commanded_by(draft) {
+                    self.follow_commands_of_new(draft, &setup, true, window, cx);
+                    self.refresh_new_agent(draft, window, cx);
+                }
+            }
+            BoxEvent::RetryCommands => {
+                if let Some(setup) = self.commanded_by(draft) {
+                    self.retry_commands_of_new(draft, setup, window, cx);
+                }
+            }
+            // Its box has no commands of Paseo.
+            BoxEvent::Run(_)
             // Nothing works or waits yet.
-            BoxEvent::Stop
+            | BoxEvent::Stop
             | BoxEvent::CancelSwitch
             | BoxEvent::Edit(_)
             | BoxEvent::SendNow(_)
             | BoxEvent::Cancel(_)
             | BoxEvent::RetryQueue => {}
+        }
+    }
+
+    fn commanded_by(&self, draft: &str) -> Option<Setup> {
+        let folder = self.folder_of_new(draft)?;
+        let known = known(&self.told, &self.providers, Some(&folder));
+        commanded(&self.new_agents.all.get(draft)?.form, known, &folder)
+    }
+
+    fn hear_profile_of_new(
+        &mut self,
+        draft: &str,
+        act: &ProfileAct,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match act {
+            ProfileAct::Apply(id) => {
+                if let Some(profile) = self.profiles.get(id).cloned() {
+                    self.change_new_agent(draft, window, cx, |form, known, last| {
+                        form.apply(known, last, &profile);
+                    });
+                }
+            }
+            ProfileAct::Create(seed) => self.create_profile(seed, window, cx),
+            // Nothing asks for these until there are settings for profiles.
+            ProfileAct::Edit(_) | ProfileAct::EditAll => {}
         }
     }
 
