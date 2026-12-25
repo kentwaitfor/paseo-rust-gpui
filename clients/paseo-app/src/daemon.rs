@@ -15,6 +15,7 @@ use jiff::Zoned;
 use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::chat::Place;
+use paseo_client::checkouts::branches::lists_worktrees;
 use paseo_client::connection::State;
 use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{self, ArchiveWish, Choice, Notice, WishNews};
@@ -48,6 +49,7 @@ use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 
 use crate::hosts::Hosts;
+use crate::workspaces::machine;
 use crate::{profiles, say};
 
 /// A page connects to the daemon that it came from.
@@ -107,8 +109,8 @@ fn introduction(storage: &dyn Storage, password: Option<&Password>) -> Introduct
 }
 
 /// The daemon as the screens see it.
-struct Connected {
-    client: Client,
+pub(crate) struct Connected {
+    pub(crate) client: Client,
     viewer: Viewer,
     cx: AsyncWindowContext,
     /// They come right after this.
@@ -201,7 +203,7 @@ fn archived(mut wish: Archiving) -> Answer<History> {
 }
 
 /// The screens and the task that follows the queue both need the same one.
-struct Shared(Rc<Connected>);
+pub(crate) struct Shared(Rc<Connected>);
 
 impl std::ops::Deref for Shared {
     type Target = Connected;
@@ -661,11 +663,12 @@ fn now(_: &App) -> Zoned {
     Zoned::now()
 }
 
-fn told(client: &Client, directory: directory::Shown) -> Told {
+fn told(client: &Client, machine: paseo_screens::Machine, directory: directory::Shown) -> Told {
     let status = client.status();
     let server = status.server.as_ref();
     let can = |feature| server.is_some_and(|server| server.can(feature));
     Told {
+        machine,
         host: server.map(|server| server.server_id.clone()),
         is_connected: status.state == State::Connected,
         has_times: can("workspaceSortTimes"),
@@ -676,6 +679,8 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
         forks_by_row: can("agentForkContextCursor"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
+        lists_worktrees: server.is_some_and(|server| lists_worktrees(server)),
+        chooses_actions: can("worktreeRefActions"),
         detaches: can("agentDetach"),
         shows_subagents: can("projectedSubagentTimeline"),
         terminals: Abilities {
@@ -692,6 +697,7 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
 fn show_screens(
     shell: &Entity<Shell>,
     client: &Client,
+    machine: paseo_screens::Machine,
     window: &mut Window,
     cx: &mut App,
 ) -> [Task<()>; 6] {
@@ -711,11 +717,11 @@ fn show_screens(
     let screens = screens.downgrade();
     let _ = connected.screens.set(screens.clone());
 
-    let (own, view) = (client.clone(), screens.clone());
+    let (own, view, here) = (client.clone(), screens.clone(), machine.clone());
     let mut directory = client.directory();
     let directories = window.spawn(cx, async move |cx| {
         while let Some(shown) = directory.changed().await {
-            let told = told(&own, shown);
+            let told = told(&own, here.clone(), shown);
             // There may be no window any more.
             let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
         }
@@ -728,7 +734,7 @@ fn show_screens(
         let mut has_changed = true;
         loop {
             if has_changed {
-                let told = told(&own, directory.shown());
+                let told = told(&own, machine.clone(), directory.shown());
                 let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
             }
             let Some(news) = news.recv().await else {
@@ -806,7 +812,7 @@ pub(crate) fn connect(
             Asked::DirectConnection => daemons.update(cx, |daemons, cx| {
                 daemons.ask_where(window, cx);
             }),
-            Asked::OpenSettings | Asked::ToggleSettings => {}
+            Asked::NewWorkspace | Asked::OpenSettings | Asked::ToggleSettings => {}
         })
         .detach();
 }
@@ -959,7 +965,9 @@ impl Daemons {
         let (Some(link), Some(shell)) = (self.links.get(&id), self.shell.upgrade()) else {
             return;
         };
-        self.shown = Some((id, show_screens(&shell, &link.client, window, cx)));
+        let label = self.hosts.label(&link.connection);
+        let machine = machine(&link.client, label, &link.connection);
+        self.shown = Some((id, show_screens(&shell, &link.client, machine, window, cx)));
         shell.update(cx, |shell, cx| shell.start(cx));
         self.tell_settings(cx);
     }

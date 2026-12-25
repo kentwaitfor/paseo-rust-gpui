@@ -14,6 +14,8 @@ pub const ADD_FILE: Name = Name::new("message-input-attachment-menu-item-file");
 pub const METER: Name = Name::new("context-window-meter");
 pub const METER_DETAILS: Name = Name::new("context-window-details");
 pub const ERROR: Name = Name::new("composer-error");
+/// Instead of the button that sends, for a new workspace.
+pub const CREATE: Name = Name::new("workspace-create-submit");
 pub const SWITCH: Name = Name::new("staged-provider-switch-banner");
 pub const SWITCH_CANCEL: Name = Name::new("cancel-staged-provider-switch");
 pub const CONTROLS: Name = Name::new("agent-controls-toolbar");

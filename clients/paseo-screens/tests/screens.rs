@@ -65,6 +65,8 @@ use serde_json::{Value, json};
 
 #[path = "screens/new_agent_box.rs"]
 mod new_agent_box;
+#[path = "screens/new_workspace.rs"]
+mod new_workspace;
 #[path = "screens/own_commands.rs"]
 mod own_commands;
 #[path = "screens/subagents.rs"]
@@ -79,6 +81,7 @@ const TIME: &str = "2026-01-01T00:00:00.000Z";
 
 /// Writes down what is asked of it, and says yes to everything unless it is `broken`.
 struct Asked {
+    page: new_workspace::AskedByPage,
     notes: RefCell<Vec<String>>,
     folders: RefCell<Vec<Option<String>>>,
     lists: Heard<List>,
@@ -108,6 +111,7 @@ struct Asked {
 impl Default for Asked {
     fn default() -> Self {
         Self {
+            page: Default::default(),
             notes: RefCell::default(),
             folders: RefCell::default(),
             lists: Heard::default(),

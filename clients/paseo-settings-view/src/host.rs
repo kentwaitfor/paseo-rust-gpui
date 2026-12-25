@@ -58,7 +58,7 @@ impl Machine {
         }
     }
 
-    const fn icon(self) -> Icon {
+    pub const fn icon(self) -> Icon {
         match self {
             Self::Server => Icon::Server,
             Self::Laptop => Icon::Laptop,

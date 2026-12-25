@@ -4,6 +4,7 @@
 //! starts from. [`source`] tells the daemon all of that.
 
 mod base;
+mod folder;
 mod projects;
 mod setup;
 
@@ -16,13 +17,13 @@ use paseo_protocol::{
 pub use base::{
     Action, Base, BaseId, Bases, Branch, Checkout, Kind, branch_name, number_of, usual_base,
 };
+pub use folder::folder_name;
 pub use projects::{Candidate, Candidates, Choice, Choosing, Offer, Wish};
 pub use setup::{Around, Existing, Held, Isolation, Place, Setup, existing, holder, without_home};
 
-/// Where the daemon makes the workspace.
+/// Where the daemon makes the workspace of a project.
 #[derive(Debug, Clone, PartialEq)]
 pub enum At {
-    NoProject,
     /// In this folder of the project.
     Folder(String),
     Worktree {
@@ -33,13 +34,16 @@ pub enum At {
     },
 }
 
-/// `project` counts only for a workspace that belongs to one.
+/// Without a project, in a folder of its own that the daemon makes.
+pub fn loose_source() -> Source {
+    Source::ManagedDirectory(Box::new(ManagedDirectory {
+        kind: Default::default(),
+    }))
+}
+
 pub fn source(at: At, project: &Candidate) -> Source {
     let id = Some(project.id.clone());
     match at {
-        At::NoProject => Source::ManagedDirectory(Box::new(ManagedDirectory {
-            kind: Default::default(),
-        })),
         At::Folder(path) => Source::Directory(Box::new(Directory {
             kind: Default::default(),
             path,
