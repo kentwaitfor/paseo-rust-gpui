@@ -34,7 +34,9 @@ const SPINNER: Pixels = px(20.);
 pub struct TextButton {
     name: Name,
     label: SharedString,
-    icon: Option<Icon>,
+    spoken: Option<SharedString>,
+    /// Without a size of its own, it has the one of the look.
+    icon: Option<(Icon, Option<Pixels>)>,
     look: Look,
     color: Option<Color>,
     is_disabled: bool,
@@ -47,6 +49,7 @@ impl TextButton {
         Self {
             name,
             label: label.into(),
+            spoken: None,
             icon: None,
             look,
             color: None,
@@ -64,9 +67,22 @@ impl TextButton {
         }
     }
 
+    /// What a screen reader says instead of the label.
+    #[must_use]
+    pub fn spoken(mut self, spoken: impl Into<SharedString>) -> Self {
+        self.spoken = Some(spoken.into());
+        self
+    }
+
     #[must_use]
     pub const fn icon(mut self, icon: Icon) -> Self {
-        self.icon = Some(icon);
+        self.icon = Some((icon, None));
+        self
+    }
+
+    #[must_use]
+    pub const fn icon_of(mut self, icon: Icon, size: Pixels) -> Self {
+        self.icon = Some((icon, Some(size)));
         self
     }
 
@@ -95,6 +111,7 @@ impl TextButton {
         let Self {
             name,
             label,
+            spoken,
             icon,
             look,
             color,
@@ -128,7 +145,7 @@ impl TextButton {
         let button = div()
             .named(name.clone())
             .role(Role::Button)
-            .aria_label(label.clone())
+            .aria_label(spoken.unwrap_or_else(|| label.clone()))
             .h(form::height(sizing))
             .map(|button| match sizing {
                 _ if !shows_label => button.w(form::height(sizing)),
@@ -159,10 +176,13 @@ impl TextButton {
             })
             .map(|button| match (is_running, icon) {
                 (true, icon) => {
-                    let size = icon.map_or(SPINNER, |_| glyph);
+                    let size = icon.map_or(SPINNER, |(_, size)| size.unwrap_or(glyph));
                     button.child(spinner_of(Name::of(name.as_str(), "spinner"), size, front))
                 }
-                (false, Some(icon)) => button.child(icon.draw(glyph, sizing).text_color(front)),
+                (false, Some((icon, size))) => {
+                    let icon = icon.draw(size.unwrap_or(glyph), sizing);
+                    button.child(icon.text_color(front))
+                }
                 (false, None) => button,
             })
             .children(shows_label.then_some(label));

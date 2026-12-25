@@ -12,4 +12,6 @@ paseo-hosts = { path = "../paseo-hosts" }
 paseo-ui = { path = "../paseo-ui" }
 
 [dev-dependencies]
+# On Linux there is only a font system together with a kind of window.
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
 paseo-ui = { path = "../paseo-ui", features = ["driver"] }

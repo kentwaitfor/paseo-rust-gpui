@@ -1,6 +1,6 @@
 //! Selects what `clients/compare/markdown-copies.ts` selected in the original, and copies it.
 
-use paseo_content::markdown::copy::{Spot, selection};
+use paseo_content::markdown::copy::{Plain, Spot, selection};
 use paseo_content::markdown::prepare::{ImageState, Options, prepare};
 use paseo_content::markdown::{Breaks, Kind, Node, parse};
 use serde_json::Value;
@@ -103,4 +103,35 @@ fn more_selections_are_copied_as_in_the_original() {
         differ.len(),
         differ.concat()
     );
+}
+
+/// What Chromium copies of this in a reply of the original, together with the reply after it.
+#[test]
+fn a_selection_of_several_messages_is_copied_as_a_browser_does() {
+    let source = "# Top\n\nFirst line  \nsecond line\nsoft *it* and [a link](https://a.b) `code`\n\n\
+        Another paragraph\n\n1. one\n2. two\n   - inner\n   - inner two\n3. three\n\n\
+        - loose\n\n  more\n\n- other\n\n- [x] done\n- [ ] open\n\n> quote one\n>\n> quote two\n\n---\n\n\
+        ```ts\nlet a = 1;\n\n  let b = 2;\n```\n\n| A | B |\n| - | - |\n| c | d |\n| e | f |\n\n\
+        > [!NOTE]\n> Said\n\nLast";
+    let everything = Spot::default()..Spot {
+        leaf: usize::MAX,
+        at: 0,
+    };
+    let mut plain = Plain::default();
+    plain.text("First prompt\n\n  with  spaces");
+    plain.document(&shown(source), everything.clone());
+    plain.document(&shown("Next"), everything.clone());
+    let expected = "First prompt\n\n  with  spaces\nTop\nFirst line\nsecond line\nsoft it and a link code\n\n\
+        Another paragraph\n\none\ntwo\ninner\ninner two\nthree\nloose\nmore\n\nother\ndone\nopen\n\n\
+        quote one\n\nquote two\n\nlet a = 1;\n\n  let b = 2;\n\nA\tB\nc\td\ne\tf\nNote\nSaid\n\nLast\n\nNext";
+    assert_eq!(plain.finish().as_deref(), Some(expected));
+
+    let source = "Para\n\n> after para\n>\n> > nested\n>\n> - in list\n\n# Head\n\n> after head\n\nPara\n\n\
+        ```\nafter para\n```\n\n```\nafter code\n```\n\n> after code\n\n\
+        - item\n\n  > in item\n\n  ```\n  code in item\n  ```\n- next\n\n![alt](https://a.b/c.png)\n\nEnd";
+    let mut plain = Plain::default();
+    plain.document(&shown(source), everything);
+    let expected = "Para\n\n\nafter para\n\n\nnested\n\nin list\nHead\n\nafter head\n\nPara\n\nafter para\n\n\
+        after code\n\n\nafter code\n\nitem\n\nin item\n\ncode in item\n\nnext\n\nEnd";
+    assert_eq!(plain.finish().as_deref(), Some(expected));
 }

@@ -150,6 +150,19 @@ pub fn area_in_card(
         .child(field.clone())
 }
 
+/// More about a field, below it, while nothing is wrong with it.
+pub fn hint(name: Name, text: &'static str, cx: &App) -> gpui::Div {
+    let theme = cx.theme();
+    let size = theme.font_sizes.sm;
+    let text = div()
+        .named(name)
+        .text_size(size)
+        .line_height((size * 1.4).round())
+        .text_color(theme.colors.foreground_muted)
+        .child(text);
+    div().child(text)
+}
+
 /// A field under what it is for, and what is wrong with it.
 pub fn labeled(
     label: &'static str,
@@ -187,10 +200,37 @@ pub fn labeled(
 /// The search at the end of a sheet. It is like the cards above it. `is_narrow` is for a window as
 /// narrow as a phone.
 pub fn search(
-    (frame_name, clear_name): (Name, Name),
+    names: (Name, Name),
     field: &Entity<TextField>,
     clear: Press,
     is_narrow: bool,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Stateful<gpui::Div> {
+    // Its glyph stands below those of the cards.
+    with_glyph(icon::MD, names, field, clear, sizing, window, cx)
+        .h(px(46.))
+        .when(is_narrow, Styled::px_4)
+}
+
+/// The search above a list, as high as the other fields.
+pub fn filter(
+    names: (Name, Name),
+    field: &Entity<TextField>,
+    clear: Press,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Stateful<gpui::Div> {
+    with_glyph(icon::SM, names, field, clear, sizing, window, cx)
+}
+
+fn with_glyph(
+    place: Pixels,
+    (frame_name, clear_name): (Name, Name),
+    field: &Entity<TextField>,
+    clear: Press,
     sizing: Sizing,
     window: &Window,
     cx: &App,
@@ -200,7 +240,7 @@ pub fn search(
         let drawing = drawing.draw(icon::SM, sizing);
         drawing.text_color(theme.colors.foreground_muted)
     };
-    let slot = div().flex_none().w_4().flex().justify_center();
+    let slot = div().flex_none().w(place).flex().justify_center();
     let text = div().flex_1().min_w_0().child(field.clone());
     let clear = (!field.read(cx).text().is_empty()).then(|| {
         let (size, hang) = match sizing {
@@ -225,9 +265,7 @@ pub fn search(
         Control::new(clear_name, button, Ring::Inside(radius::MD)).on_click(clear)
     });
     frame(frame_name, field, State::Usual, sizing, window, cx)
-        .h(px(46.))
         .w_full()
-        .when(is_narrow, Styled::px_4)
         .gap_2()
         .child(slot.child(glyph(Icon::Search)))
         .child(text)

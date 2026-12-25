@@ -92,3 +92,26 @@ test("a remote that wants the user to sign in is asked again only after the user
   await expect.poll(() => newest(), { timeout: 15_000 }).toBe("two");
   expect(count()).toBe(2);
 }, 60_000);
+
+test("a remote that wants the user to sign in is also asked again after an agent pushed", async () => {
+  publish("two");
+  const [calls, server] = [path.join(root, "calls"), path.join(root, "server")];
+  const answer = (what: string) => writeFileSync(server, `echo call >> '${calls}'\n${what}\n`);
+  const count = () => (existsSync(calls) ? readFileSync(calls, "utf8").split("\n").length - 1 : 0);
+  answer("echo 'git@example.com: Permission denied (publickey).' >&2; exit 255");
+  git(cwd, "config", "remote.origin.uploadpack", `sh '${server}'`);
+  const workspaceId = await show();
+  await expect.poll(count, { timeout: 15_000 }).toBe(1);
+  answer('exec git upload-pack "$@"');
+  const agent = await ctx.client.createAgent({ provider: "codex", cwd, workspaceId, title: "agent" });
+  const run = async (command: string) => {
+    await ctx.client.sendMessage(agent.id, `run: ${command}`);
+    await ctx.client.waitForFinish(agent.id, 15_000);
+  };
+  await run("echo git status");
+  await new Promise((resolve) => setTimeout(resolve, 3_000));
+  expect([count(), newest()]).toEqual([1, "one"]);
+  await run("echo git push");
+  await expect.poll(() => newest(), { timeout: 15_000 }).toBe("two");
+  expect(count()).toBe(2);
+}, 60_000);

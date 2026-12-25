@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { HOME, isInSandbox, sandboxRules } from "./sandbox.ts";
+import { Daemon, type DaemonProgram } from "./daemon.ts";
+import { HOME, isInSandbox, sandboxed, sandboxRules } from "./sandbox.ts";
 
 const skip = process.platform !== "darwin" && "only macOS has this sandbox";
 const folder = mkdtempSync(path.join(os.tmpdir(), "sandbox-test-"));
@@ -58,4 +59,24 @@ test("the user's home folder is safe, also if HOME names another one", { skip },
   const ask = `import(${module}).then((it) => console.log(it.HOME, it.isInSandbox()))`;
   const { printed } = await run(sandboxRules(""), "/usr/bin/env", `HOME=${folder}`, process.execPath, "-e", ask);
   assert.equal(printed, `${HOME} true`);
+});
+
+test("a daemon in the sandbox cannot start a provider's program", { skip }, async () => {
+  const marker = path.join(folder, "started");
+  writeFileSync(path.join(folder, "opencode"), `#!/bin/sh\n/usr/bin/touch '${marker}'\n`);
+  chmodSync(path.join(folder, "opencode"), 0o755);
+  // It listens only after it has tried to start the provider's program, through a shell with a PATH of its own.
+  const main = `
+    require("node:child_process").spawnSync("/bin/sh", ["-c", "PATH=${folder}; opencode"]);
+    new (require("ws").WebSocketServer)({ host: "127.0.0.1", port: process.env.PASEO_LISTEN.split(":")[1] });`;
+  const program: DaemonProgram = { name: "daemon", command: process.execPath, args: ["-e", main], cwd: import.meta.dirname };
+  const start = async (one: DaemonProgram) => {
+    const daemon = await Daemon.start(one, { userHome: folder, logFile: path.join(folder, "log") });
+    await daemon.stop();
+  };
+  await start(sandboxed(program, folder));
+  assert.equal(existsSync(marker), false);
+  // Without the sandbox, the same daemon does start it.
+  await start(program);
+  assert.equal(existsSync(marker), true);
 });

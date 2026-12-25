@@ -27,7 +27,7 @@ use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::header_in;
 use paseo_ui::shortcut::Shortcut;
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
-use paseo_workspaces::{Closing, Subject, Tab, can_close, row_scrolls, tab_widths};
+use paseo_workspaces::{Closing, Subject, Tab, row_scrolls, tab_widths};
 
 use crate::ago::ago;
 use crate::mark::{self, Backdrop};
@@ -48,13 +48,21 @@ const SPARE: f32 = 4.;
 const DELAY: Duration = Duration::from_millis(400);
 /// Of what a tab tells while a mouse rests on it.
 const DETAILS: Pixels = px(720.);
+const NEW_AGENT: Shortcut = Shortcut::same("A").shifted();
 const NEW_TERMINAL: Shortcut = Shortcut::control("⇧`", "Shift+`");
+/// Brings the tab back that closed last. A browser keeps the usual keys for its own tabs.
+pub const REOPEN_CLOSED: Shortcut = match cfg!(target_family = "wasm") {
+    true => Shortcut::alt("T").shifted(),
+    false => Shortcut::same("T").shifted(),
+};
 
 /// What the user wants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabsEvent {
     Select(Subject),
     New(NewTab),
+    /// The one that closed last comes back.
+    Reopen,
     /// The user has not confirmed it yet.
     Close(Closing, Subject),
     CopyId(Subject),
@@ -64,6 +72,7 @@ pub enum TabsEvent {
 /// What a new tab can be about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NewTab {
+    Agent,
     Terminal,
 }
 
@@ -74,6 +83,7 @@ pub struct TabsView {
     scroll: ScrollHandle,
     clock: Rc<dyn Fn(&App) -> Zoned>,
     new_tab: Entity<Menu<TabsEvent>>,
+    can_reopen: bool,
     /// Of the tab that had the last right click.
     of_tab: Option<(Entity<Menu<TabsEvent>>, Subscription)>,
     /// It looks as if the mouse were on it since its menu opened, until the mouse leaves it.
@@ -83,21 +93,42 @@ pub struct TabsView {
 
 impl EventEmitter<TabsEvent> for TabsView {}
 
+/// What the button for a new tab offers.
+fn new_tabs(can_reopen: bool) -> Vec<Entry<TabsEvent>> {
+    let item = |name: Name, label: &'static str, icon: Icon, event: TabsEvent| {
+        Item::new(name, label, event).icon_of(icon, icon::SM)
+    };
+    let agent = TabsEvent::New(NewTab::Agent);
+    let agent = item(names::NEW_AGENT, "Agent", Icon::SquarePen, agent).shortcut(NEW_AGENT);
+    let terminal = TabsEvent::New(NewTab::Terminal);
+    let terminal = item(
+        names::NEW_TERMINAL,
+        "Terminal",
+        Icon::SquareTerminal,
+        terminal,
+    );
+    let (label, event) = ("Reopen closed tab", TabsEvent::Reopen);
+    let reopen = item(names::REOPEN_CLOSED, label, Icon::RotateCcw, event);
+    vec![
+        agent.into(),
+        terminal.shortcut(NEW_TERMINAL).into(),
+        Entry::Separator,
+        reopen.shortcut(REOPEN_CLOSED).disabled(!can_reopen).into(),
+    ]
+}
+
 impl TabsView {
     /// `clock` tells the time where the user is.
     pub fn new(clock: impl Fn(&App) -> Zoned + 'static, cx: &mut Context<Self>) -> Self {
         let new_tab = cx.new(|cx| {
             let mut menu = Menu::new(names::NEW_TAB_MENU, Opens::Below, cx).least_width(px(200.));
-            let terminal = TabsEvent::New(NewTab::Terminal);
-            let terminal = Item::new(names::NEW_TERMINAL, "Terminal", terminal)
-                .icon_of(Icon::SquareTerminal, icon::SM)
-                .shortcut(NEW_TERMINAL);
-            menu.show(vec![terminal.into()], cx);
+            menu.show(new_tabs(false), cx);
             menu
         });
         Self {
             _new_tab: cx.subscribe(&new_tab, Self::hear_menu),
             new_tab,
+            can_reopen: false,
             of_tab: None,
             lit: None,
             tabs: vec![],
@@ -120,6 +151,15 @@ impl TabsView {
         }
         self.tabs = tabs;
         cx.notify();
+    }
+
+    /// Whether there is a tab to bring back.
+    pub fn can_reopen(&mut self, can_reopen: bool, cx: &mut Context<Self>) {
+        if self.can_reopen != can_reopen {
+            self.can_reopen = can_reopen;
+            self.new_tab
+                .update(cx, |menu, cx| menu.show(new_tabs(can_reopen), cx));
+        }
     }
 
     /// These have a spinner in place of their cross.
@@ -185,9 +225,9 @@ impl TabsView {
         };
         let row = self.tabs.iter().map(|tab| &tab.subject);
         let close = |name: &str, label: &'static str, icon: Icon, closing: Closing| {
-            let can_be_done = can_close(&closing.of(row.clone(), subject));
+            let has_any = !closing.of(row.clone(), subject).is_empty();
             let event = TabsEvent::Close(closing, subject.clone());
-            Entry::from(item(name, label, icon, event).disabled(!can_be_done))
+            Entry::from(item(name, label, icon, event).disabled(!has_any))
         };
         let copy = |name: &str, label: &'static str, id: &str| {
             let start: String = id.chars().take(7).collect();
@@ -195,6 +235,7 @@ impl TabsView {
             item(name, label, Icon::Copy, event).hint(start).into()
         };
         let mut entries = match subject {
+            Subject::Draft(_) => vec![],
             Subject::Agent(id) => vec![copy("copy-agent-id", "Copy agent id", id)],
             Subject::Terminal(id) => {
                 let rename = TabsEvent::Rename(subject.clone());
@@ -203,9 +244,12 @@ impl TabsView {
                     item("rename", "Rename", Icon::Pencil, rename).into(),
                 ]
             }
+            Subject::Subagent(_) => vec![],
         };
+        if !entries.is_empty() {
+            entries.push(Entry::Separator);
+        }
         entries.extend([
-            Entry::Separator,
             close(
                 "close-left",
                 "Close to the left",
@@ -351,8 +395,7 @@ impl TabsView {
             let (menu, close) = (tab.subject.clone(), tab.subject.clone());
             let left = tab.subject.clone();
             let button = button.on_click(Self::on_press(TabsEvent::Select(menu.clone()), cx));
-            let can_close = can_close(&[&tab.subject]);
-            let cross = can_close.then(|| self.draw_cross(tab, group.clone(), cx));
+            let cross = self.draw_cross(tab, group.clone(), cx);
             div()
                 .named(Name::of(group.as_ref(), "frame"))
                 .group(group)
@@ -371,15 +414,13 @@ impl TabsView {
                         view.open_menu(&menu, event, window, cx);
                     }),
                 )
-                .when(can_close, |frame| {
-                    frame.on_aux_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
-                        if event.is_middle_click() {
-                            cx.emit(TabsEvent::Close(Closing::Itself, close.clone()));
-                        }
-                    }))
-                })
+                .on_aux_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
+                    if event.is_middle_click() {
+                        cx.emit(TabsEvent::Close(Closing::Itself, close.clone()));
+                    }
+                }))
                 .child(button)
-                .children(cross)
+                .child(cross)
         });
         let inline = (!is_scrolling).then(|| {
             div()
@@ -445,8 +486,9 @@ impl Render for TabsView {
 /// While it has none, its tab is as wide as this needs.
 fn title(tab: &Tab) -> &str {
     let unnamed = match tab.subject {
-        Subject::Agent(_) => "Agent",
+        Subject::Agent(_) | Subject::Subagent(_) => "Agent",
         Subject::Terminal(_) => "Terminal",
+        Subject::Draft(_) => "New Agent",
     };
     tab.title.as_deref().unwrap_or(unnamed)
 }
@@ -458,10 +500,13 @@ fn text_width(text: &str, size: Pixels, window: &Window) -> Pixels {
     texts.shape_line(text.into(), size, &[run], None).width()
 }
 
-pub(crate) const fn icon_of(subject: &Subject) -> Icon {
-    match subject {
-        Subject::Agent(_) => Icon::Bot,
+pub(crate) fn icon_of(tab: &Tab) -> Icon {
+    match tab.subject {
         Subject::Terminal(_) => Icon::Terminal,
+        Subject::Draft(_) => Icon::SquarePen,
+        Subject::Agent(_) | Subject::Subagent(_) => {
+            Icon::of_provider(tab.provider.as_deref().unwrap_or_default())
+        }
     }
 }
 
@@ -509,7 +554,7 @@ fn draw_tab(
     };
     let whole = one_line(tab.title.as_deref().unwrap_or("Loading..."));
     let backdrop = Backdrop::of_tab(group.clone(), tab.is_selected, is_lit);
-    let icon = icon_of(&tab.subject);
+    let sign = icon_of(tab);
     let button = div()
         .named(name.clone())
         .role(Role::Button)
@@ -527,11 +572,17 @@ fn draw_tab(
             false if is_lit => button.bg(hovered),
             false => button.group_hover(group, move |button| button.bg(hovered)),
         })
-        .child(mark::tab(icon, tab.state, color, &backdrop, theme))
+        .child(mark::tab(
+            (sign, icon::SM),
+            tab.state,
+            color,
+            &backdrop,
+            theme,
+        ))
         .child(label);
     let details = match &tab.subject {
         Subject::Agent(id) => details_of_agent(id, tab, whole, now, window, theme),
-        Subject::Terminal(_) => div()
+        Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) => div()
             .text_size(base)
             .line_height(line_height(base, window))
             .text_color(foreground)

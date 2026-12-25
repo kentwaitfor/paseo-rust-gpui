@@ -8,15 +8,19 @@ use gpui::prelude::*;
 use gpui::{Context, Entity, Task, Window};
 use paseo_hosts::{Appearance, Direct, Endpoint, Machine, ServerId};
 use paseo_settings::Device;
-use paseo_settings::host::{Change, HostSettings, Tools};
+use paseo_settings::host::{Change, HostSettings, RESUME_PROMPT, Resume, Runtime, Tools};
 use paseo_settings::project::{File, ReadProblem, Revision, SaveProblem};
+use paseo_settings::providers::{Chosen, Model, Provider, Status};
 use paseo_settings::skills::{Saved, Selection, Skills, State};
+use paseo_settings::terminals::Profile;
 use paseo_settings_view::{
     AppPage, Choices, Host, HostPage, HostStore, Known, Leave, Page, Project, ProjectStore,
-    Projects, Reach, SettingsScreen, Speed, Way, names,
+    Projects, Reach, SettingsScreen, Speed, Tell, Updates, Way, names,
 };
+use paseo_shortcuts::Platform;
 use paseo_ui::names::Name;
 use paseo_ui::shell::Shell;
+use paseo_ui::shortcuts::pretend;
 use paseo_ui::storage::Memory;
 use paseo_ui::window_buttons::WindowButtons;
 use serde::Deserialize;
@@ -57,6 +61,10 @@ pub struct Settings {
     pub skills: RefCell<Skills>,
     /// What was agreed to with each selection.
     pub agreed: RefCell<Vec<Vec<String>>>,
+    /// The providers that the daemon looked for again.
+    pub looked: RefCell<Vec<String>>,
+    /// Whether each restart was to close the terminals.
+    pub restarts: RefCell<Vec<bool>>,
 }
 
 impl Default for Settings {
@@ -81,6 +89,8 @@ impl Default for Settings {
             refusal: Cell::default(),
             skills: skills.into(),
             agreed: RefCell::default(),
+            looked: RefCell::default(),
+            restarts: RefCell::default(),
         }
     }
 }
@@ -100,6 +110,25 @@ impl HostStore for Settings {
             return Task::ready(Err(why.into()));
         }
         self.changes.borrow_mut().push(change);
+        Task::ready(Ok(()))
+    }
+
+    fn restart(&self, closes_terminals: bool, _: &gpui::App) -> Task<Result<(), String>> {
+        self.restarts.borrow_mut().push(closes_terminals);
+        self.refusal
+            .take()
+            .map_or_else(|| Task::ready(Ok(())), |why| Task::ready(Err(why.into())))
+    }
+
+    fn update(&self, _: Tell, _: &gpui::App) -> Task<Result<String, String>> {
+        self.refusal.take().map_or_else(
+            || Task::ready(Ok("0.22.4".into())),
+            |why| Task::ready(Err(why.into())),
+        )
+    }
+
+    fn look_again(&self, provider: &str, _: &gpui::App) -> Task<Result<(), String>> {
+        self.looked.borrow_mut().push(provider.into());
         Task::ready(Ok(()))
     }
 
@@ -257,8 +286,81 @@ pub fn projects() -> Projects {
     }
 }
 
+/// Those that Paseo has at first.
+pub fn profiles() -> Vec<Profile> {
+    let own = [
+        ("claude", "Claude Code", "{{{prompt}}}"),
+        ("codex", "Codex", "{{{prompt}}}"),
+        ("opencode", "OpenCode", "--prompt={{{prompt}}}"),
+        ("pi", "Pi", "{{{prompt}}}"),
+    ];
+    let own = own.map(|(id, name, arg)| Profile {
+        id: id.into(),
+        name: name.into(),
+        command: id.into(),
+        args: vec![arg.into()],
+        icon: Some(id.into()),
+    });
+    own.into()
+}
+
+/// Those that the original had when it was measured. All real ones were turned off.
+fn providers(own_large: Model) -> Vec<Provider> {
+    let provider = |(id, label): (&str, &str), status, models| Provider {
+        id: id.into(),
+        label: label.into(),
+        is_on: true,
+        status,
+        models,
+        answered: Some(jiff::Timestamp::now().to_string()),
+        docs: None,
+    };
+    let missing = |own| provider(own, Status::Unavailable, vec![]);
+    let real = [
+        ("claude", "Claude"),
+        ("codex", "Codex"),
+        ("copilot", "Copilot"),
+        ("opencode", "OpenCode"),
+        ("pi", "Pi"),
+        ("omp", "Oh My Pi"),
+    ];
+    let mut all: Vec<_> = real.map(missing).into();
+    let six = (0..6).map(|at| Model {
+        id: at.to_string(),
+        ..own_large.clone()
+    });
+    let mock = ("mock", "Mock Load Test");
+    all.push(provider(mock, Status::Ready, six.collect()));
+    let more = [
+        ("mock-slow", "Mock Slow Provider"),
+        ("antigravity", "Antigravity"),
+        ("mistral-vibe", "Mistral Vibe"),
+        ("muse", "Muse Code"),
+    ];
+    all.extend(more.map(missing));
+    all.push(provider(("echo", "Echo"), Status::Ready, vec![own_large]));
+    let why = "ACP agent process exited before initialization completed (exit code 1)";
+    let failed = Status::Failed(Some(why.into()));
+    all.push(Provider {
+        answered: None,
+        ..provider(("broken", "Broken"), failed, vec![])
+    });
+    all
+}
+
 pub fn project_key(name: &str) -> String {
     format!("host:srv_parity:/{name}")
+}
+
+/// The one that the original was measured with.
+const SHORTCUT: &str = "paseo/settings.toggle";
+
+/// The keys that are pressed after that.
+pub fn keys(look: &str) -> &'static [&'static str] {
+    match look.trim_end_matches("-phone") {
+        "shortcut-recording" => &["ctrl-k", "cmd-b"],
+        _ => &[],
+    }
 }
 
 /// What opens the thing in the picture, one press after the other.
@@ -272,6 +374,16 @@ pub fn way(look: &str) -> Vec<Name> {
         "tool-groups" => vec![names::TOOLS_ROW],
         "prompt" => vec![names::EDIT_PROMPT],
         "skills" => vec![names::CHOOSE_SKILLS],
+        "resume" => vec![names::EDIT_RESUME],
+        "shortcut-menu" => vec![names::shortcut_actions(SHORTCUT)],
+        "shortcut-recording" => vec![
+            names::shortcut_actions(SHORTCUT),
+            names::bind_shortcut(SHORTCUT),
+        ],
+        "provider" => vec![names::provider("echo")],
+        "broken-provider" => vec![names::provider("broken")],
+        "add-model" => vec![names::provider("echo"), names::ADD_MODEL],
+        "profile" => vec![names::edit_profile("claude")],
         _ => vec![],
     }
 }
@@ -282,6 +394,12 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
     let has_left = Rc::new(Cell::new(false));
     let files = files();
     let settings = Rc::new(Settings::default());
+    // Also where the tests run on something else.
+    let browser = Platform {
+        is_mac: true,
+        is_desktop: false,
+    };
+    pretend(browser, cx);
     let mut shell = Shell::new(window, cx);
     shell.set_window_buttons(WindowButtons::Outside, cx);
     let own = cx.entity();
@@ -292,11 +410,34 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
         screen.set_known(known(), cx);
         screen.set_host_store(Some(settings.clone()), cx);
         let tools = Tools::new(true, true, |_| None);
+        let runtime = Runtime {
+            resume: Some(Resume {
+                is_on: true,
+                prompt: RESUME_PROMPT.into(),
+            }),
+            releases_idle: Some(true),
+        };
+        let own_large = Model {
+            id: "own/large".into(),
+            label: "Own large".into(),
+            description: None,
+        };
+        let echo = Chosen {
+            added: vec![own_large.clone()],
+            shown: vec![],
+        };
         let own = HostSettings {
+            providers: paseo_settings::providers::Choices {
+                of: [("echo".into(), echo)].into(),
+                has_shown: true,
+            },
+            runtime,
             tools,
+            terminal_profiles: Some(profiles()),
             ..HostSettings::default()
         };
         screen.set_host_settings(own, cx);
+        screen.set_providers(Ok(providers(own_large)), cx);
         screen.set_project_store(Some(files.clone()), cx);
         screen.set_projects(projects(), cx);
         screen
@@ -319,11 +460,14 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
 
 pub fn host(has_mcp_server: bool) -> Host {
     Host {
+        id: ServerId::new("parity").expect("an id"),
         label: "Parity".into(),
         machine: Machine::Server,
         reach: Reach::Online,
         has_mcp_server,
         has_skills: true,
+        keeps_terminals: true,
+        updates: Updates::No,
     }
 }
 

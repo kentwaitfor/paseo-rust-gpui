@@ -2,16 +2,26 @@
 
 use std::sync::Arc;
 
-use paseo_protocol::{DaemonFrame, SessionInboundMessage as Request, SessionOutboundMessage};
+use paseo_protocol::{
+    DaemonFrame, LegacyListAvailableEditorsResponseMessage,
+    LegacyListAvailableEditorsResponseMessagePayload, LegacyOpenInEditorResponseMessage,
+    LegacyOpenInEditorResponseMessagePayload, SessionInboundMessage as Request,
+    SessionOutboundMessage,
+};
 use paseo_terminals::Id;
 use serde_json::json;
 
 use super::{Reply, failed, not_done};
 use crate::adapters::log_file::LogFile;
+use crate::config::LogPlace;
 use crate::connections::outbox::Outbox;
 use crate::connections::server_info::{self, session, status};
 use crate::connections::{Daemon, diagnostics, pairing, password_requests, settings, voice};
 use crate::lifecycle::{Notice, TerminalFate};
+
+/// For clients from before the desktop app opened files itself.
+const NO_EDITORS: &str =
+    "Editor opening moved to the desktop app and is no longer supported by the daemon";
 
 /// Gives the request back if it is about something else.
 pub async fn answer(
@@ -27,6 +37,10 @@ pub async fn answer(
         }
         Request::SetDaemonConfigRequest(request) => {
             let answer = settings::change(daemon, *request).await.map(session);
+            answer.unwrap_or_else(|error| not_done(text, &error)).into()
+        }
+        Request::DaemonConfigReloadRequest(request) => {
+            let answer = settings::reload(daemon, *request).await.map(session);
             answer.unwrap_or_else(|error| not_done(text, &error)).into()
         }
         Request::DaemonAuthPasswordSetRequest(request) => {
@@ -50,7 +64,14 @@ pub async fn answer(
         Request::SetVoiceMode(request) => voice::switch(*request).into(),
         Request::Ping(request) => server_info::pong(*request).into(),
         Request::DaemonGetStatusRequest(request) => {
-            let providers = request.include_providers != Some(false);
+            let providers = match request.include_providers {
+                Some(false) => vec![],
+                _ => {
+                    let again = request.force_refresh == Some(true);
+                    let catalogs = daemon.agents.catalogs();
+                    daemon.installations.present(catalogs, again).await
+                }
+            };
             match server_info::details(daemon, request.request_id, providers) {
                 Ok(details) => {
                     SessionOutboundMessage::DaemonGetStatusResponse(Box::new(details)).into()
@@ -62,44 +83,108 @@ pub async fn answer(
             let answer = pairing::answer(daemon, *request).map(session);
             answer.unwrap_or_else(|error| not_done(text, &error)).into()
         }
+        Request::ListAvailableEditorsRequest(request) => {
+            SessionOutboundMessage::ListAvailableEditorsResponse(Box::new(
+                LegacyListAvailableEditorsResponseMessage {
+                    r#type: Default::default(),
+                    payload: LegacyListAvailableEditorsResponseMessagePayload {
+                        request_id: request.request_id,
+                        editors: vec![],
+                        error: Some(NO_EDITORS.into()),
+                    },
+                },
+            ))
+            .into()
+        }
+        Request::OpenInEditorRequest(request) => SessionOutboundMessage::OpenInEditorResponse(
+            Box::new(LegacyOpenInEditorResponseMessage {
+                r#type: Default::default(),
+                payload: LegacyOpenInEditorResponseMessagePayload {
+                    request_id: request.request_id,
+                    error: Some(NO_EDITORS.into()),
+                },
+            }),
+        )
+        .into(),
         Request::RestartServerRequest(request) => {
-            let reason = request.reason.filter(|reason| !reason.trim().is_empty());
-            let reason = reason.map(|reason| ("reason", reason));
-            let heard = noted("restart_requested", request.request_id, reason, outbox);
+            let id = request.request_id;
+            let given = request.reason.filter(|reason| !reason.trim().is_empty());
+            let reason = given.as_deref().unwrap_or("client_restart_rpc").trim();
+            let reason = reason.to_owned();
+            let given = given.map(|reason| ("reason", reason));
+            let heard = noted("restart_requested", id.clone(), given, outbox);
             outbox.frame(heard).await;
             let terminals = match request.kill_terminals {
                 Some(true) => TerminalFate::End,
                 _ => TerminalFate::Stay,
             };
-            dispatch(daemon, &Notice::Restart { terminals });
+            let about = Intent {
+                what: "restart",
+                id,
+                reason,
+                terminals,
+            };
+            Notice::Restart {
+                reason: about.reason.clone(),
+                terminals,
+            }
+            .send();
+            about.write(daemon, outbox);
             Reply::Nothing
         }
         Request::ShutdownServerRequest(request) => {
-            let heard = noted("shutdown_requested", request.request_id, None, outbox);
+            let id = request.request_id;
+            let heard = noted("shutdown_requested", id.clone(), None, outbox);
             outbox.frame(heard).await;
             let terminals = match request.keep_terminals {
                 Some(true) => TerminalFate::Stay,
                 _ => TerminalFate::End,
             };
-            dispatch(daemon, &Notice::Stop { terminals });
+            let reason = "client_shutdown_rpc".to_owned();
+            let about = Intent {
+                what: "shutdown",
+                id,
+                reason,
+                terminals,
+            };
+            Notice::Stop {
+                reason: about.reason.clone(),
+                terminals,
+            }
+            .send();
+            about.write(daemon, outbox);
             Reply::Nothing
         }
         other => return Err(other),
     })
 }
 
-/// Writes to the log itself, because the supervisor may be busy.
-fn dispatch(daemon: &Daemon, notice: &Notice) {
-    notice.send();
-    let line = json!({
-        "level": "info",
-        "time": format!("{:.3}", jiff::Timestamp::now()),
-        "pid": std::process::id(),
-        "name": "worker",
-        "msg": "Lifecycle intent dispatched",
-        "intent": notice,
-    });
-    LogFile::new(&daemon.home).write(format!("{line}\n").as_bytes());
+/// What a client asked the supervisor for.
+struct Intent {
+    what: &'static str,
+    id: String,
+    reason: String,
+    terminals: TerminalFate,
+}
+
+impl Intent {
+    /// Writes to the log itself, because the supervisor may be busy.
+    fn write(&self, daemon: &Daemon, outbox: &Outbox) {
+        let line = json!({
+            "level": "warn",
+            "time": format!("{:.3}", jiff::Timestamp::now()),
+            "pid": std::process::id(),
+            "name": "DaemonWorker",
+            "msg": "Lifecycle intent dispatched",
+            "type": self.what,
+            "clientId": outbox.session.client,
+            "requestId": self.id,
+            "reason": self.reason,
+            "keepTerminals": self.terminals.stay(),
+        });
+        let place = LogPlace::usual(&daemon.home);
+        LogFile::new(place).write(format!("{line}\n").as_bytes());
+    }
 }
 
 /// Tells the client that its request about the daemon itself was heard.

@@ -5,6 +5,7 @@
 mod action;
 mod changes;
 mod key;
+mod recorder;
 mod sections;
 mod shortcuts;
 mod table;
@@ -12,7 +13,8 @@ mod when;
 
 pub use action::Action;
 pub use changes::{CHANGES, Changes};
-pub use key::{Digit, Keys, Meeting, Modifier, Press, Unreadable};
+pub use key::{Digit, Keys, Meeting, Modifier, Press, Unreadable, written};
+pub use recorder::{Recorder, Verdict};
 pub use sections::{Row, Section};
 pub use shortcuts::{Actions, Conflict, Outcome, Shortcut, Shortcuts};
 pub use table::Id;

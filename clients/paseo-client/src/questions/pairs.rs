@@ -232,6 +232,8 @@ pairs! {
         => ProviderUsageListResponse(ProviderUsageListResponseMessage) = "provider.usage.list.response",
     UsageListReportsRequest(UsageListReportsRequestMessage) = "usage.list_reports.request"
         => UsageListReportsResponse(UsageListReportsResponseMessage) = "usage.list_reports.response",
+    RestartServerRequest(RestartServerRequestMessage) = "restart_server_request"
+        => Status(StatusMessage) = "status",
     DaemonUpdateRequest(DaemonUpdateRequestMessage) = "daemon.update.request"
         => DaemonUpdateResponse(DaemonUpdateResponse) = "daemon.update.response" within 300,
     FetchAgentTimelineRequest(FetchAgentTimelineRequestMessage) = "fetch_agent_timeline_request"

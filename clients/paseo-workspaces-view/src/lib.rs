@@ -5,6 +5,7 @@
 
 mod adding;
 mod ago;
+mod callout;
 mod empty;
 mod group;
 mod header;
@@ -13,13 +14,18 @@ mod meta;
 pub mod names;
 mod row;
 mod section;
+mod setup_panel;
 mod sizes;
 mod switcher;
 mod tabs;
+mod track;
 mod view;
 
 pub use adding::{AddProject, AddProjectEvent, Asks};
+pub use callout::{Callout, callout, subtitle};
 pub use header::HeaderView;
+pub use setup_panel::{Observed, SetupEvent, SetupPanel};
 pub use switcher::SwitcherView;
-pub use tabs::{NewTab, TabsEvent, TabsView};
+pub use tabs::{NewTab, REOPEN_CLOSED, TabsEvent, TabsView};
+pub use track::{Starter, Track, TrackEvent, TrackRow, TrackView};
 pub use view::{ListEvent, ListView};

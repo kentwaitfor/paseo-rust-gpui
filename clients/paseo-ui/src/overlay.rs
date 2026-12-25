@@ -13,12 +13,12 @@ struct Shares(Rc<()>);
 impl Global for Shares {}
 
 /// Whatever is open keeps it until it closes.
-pub(crate) struct Overlay {
+pub struct Overlay {
     _share: Rc<()>,
 }
 
 impl Overlay {
-    pub(crate) fn new(cx: &mut App) -> Self {
+    pub fn new(cx: &mut App) -> Self {
         Self {
             _share: cx.default_global::<Shares>().0.clone(),
         }

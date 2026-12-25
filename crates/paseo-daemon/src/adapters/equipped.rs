@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
-    About, Answer, Catalog, Change, Command, Config, Earlier, Prompt, RemoteServer, Session,
-    Setting, ToolServer,
+    About, Answer, Catalog, Change, Command, Config, Earlier, Prompt, RemoteServer, Request,
+    Session, Setting, ToolServer,
 };
 use paseo_core::timeline::Item;
 use serde_json::{Map, Value};
@@ -117,6 +117,10 @@ impl Provider for Equipped {
 
     fn program(&self) -> Option<PathBuf> {
         self.provider.program()
+    }
+
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        self.provider.is_there()
     }
 
     fn open(&self, mut opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
@@ -250,11 +254,15 @@ impl Handle for Holding {
         self.handle.interrupt(turn)
     }
 
+    fn end_program<'a>(&'a self, turn: &'a str) -> Option<BoxFuture<'a, ()>> {
+        self.handle.end_program(turn)
+    }
+
     fn answer<'a>(
         &'a self,
         request: &'a str,
         answer: &'a Answer,
-    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
         self.handle.answer(request, answer)
     }
 
@@ -266,7 +274,7 @@ impl Handle for Holding {
         self.handle.commands()
     }
 
-    fn aside<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Option<String>> {
+    fn aside<'a>(&'a self, text: &'a str) -> Option<BoxFuture<'a, Option<String>>> {
         self.handle.aside(text)
     }
 
@@ -284,6 +292,18 @@ impl Handle for Holding {
 
     fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
         self.handle.stop_work(id)
+    }
+
+    fn waiting(&self) -> Vec<Request> {
+        self.handle.waiting()
+    }
+
+    fn can_stop(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        self.handle.can_stop()
+    }
+
+    fn stays_after_end(&self) -> bool {
+        self.handle.stays_after_end()
     }
 
     fn is_over(&self) -> bool {
@@ -338,7 +358,7 @@ mod tests {
             &'a self,
             _request: &'a str,
             _answer: &'a Answer,
-        ) -> BoxFuture<'a, Result<(), ProviderError>> {
+        ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
             unreachable!()
         }
 

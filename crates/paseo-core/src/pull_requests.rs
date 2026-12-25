@@ -10,6 +10,7 @@ mod gitea;
 mod github;
 mod gitlab;
 mod looks;
+mod merges;
 mod merging;
 mod pipelines;
 mod timeline;
@@ -20,6 +21,7 @@ pub use gitea::GiteaFacts;
 pub use github::{AutoMerge, GitHubFacts, MergeRules};
 pub use gitlab::{GitLabFacts, PipelineFacts};
 pub use looks::{Budget, Looks, Outcome};
+pub use merges::Merges;
 pub use merging::{Action, Allowed, Current, Method, NotAllowed};
 pub use pipelines::{Pipeline, PipelineJob, Stage, Standing, is_running};
 pub use timeline::{
@@ -99,6 +101,8 @@ pub struct PullRequest {
     pub base: String,
     /// The branch that has them.
     pub head: String,
+    /// The newest of them.
+    pub commit: Option<String>,
     /// Where the pull request is. `None` if its address does not say.
     pub repository: Option<ProjectPath>,
     pub mergeable: Mergeable,
@@ -129,8 +133,6 @@ impl PullRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     pub pull_request: PullRequest,
-    /// Its newest commit.
-    pub commit: Option<String>,
     /// Who has the branch.
     pub owner: Option<String>,
     pub updated_at: String,
@@ -152,7 +154,7 @@ pub fn pick(
     };
     let mut fitting: Vec<_> = candidates.into_iter().filter(fits).collect();
     fitting.sort_by_cached_key(|one| {
-        let has_commit = commit.is_some() && one.commit.as_deref() == commit;
+        let has_commit = commit.is_some() && one.pull_request.commit.as_deref() == commit;
         Reverse((
             one.pull_request.is_open(),
             has_commit,
@@ -164,28 +166,32 @@ pub fn pick(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    pub fn pull_request(number: u64, state: &str) -> PullRequest {
+        PullRequest {
+            number: Some(number),
+            url: format!("https://code.example/team/app/pull/{number}"),
+            title: String::new(),
+            state: state.into(),
+            is_merged: state == "merged",
+            is_draft: false,
+            base: "main".into(),
+            head: "work".into(),
+            commit: Some(format!("c{number}")),
+            repository: ProjectPath::read("team/app"),
+            mergeable: Mergeable::Unknown,
+            checks: vec![],
+            said_of_checks: None,
+            review: None,
+            facts: None,
+        }
+    }
 
     fn candidate(number: u64, state: &str, owner: &str, day: u32) -> Candidate {
         Candidate {
-            pull_request: PullRequest {
-                number: Some(number),
-                url: String::new(),
-                title: String::new(),
-                state: state.into(),
-                is_merged: state == "merged",
-                is_draft: false,
-                base: "main".into(),
-                head: "work".into(),
-                repository: ProjectPath::read("team/app"),
-                mergeable: Mergeable::Unknown,
-                checks: vec![],
-                said_of_checks: None,
-                review: None,
-                facts: None,
-            },
-            commit: Some(format!("c{number}")),
+            pull_request: pull_request(number, state),
             owner: Some(owner.into()),
             updated_at: format!("2026-01-{day:02}T00:00:00Z"),
         }

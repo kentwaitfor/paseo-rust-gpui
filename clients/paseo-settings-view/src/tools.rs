@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Entity, SharedString, Task, WeakEntity, Window, div};
-use paseo_settings::host::{Change, HostSettings, ToolGroup};
+use gpui::{AnyElement, App, Context, Div, Entity, SharedString, Task, WeakEntity, Window, div};
+use paseo_settings::host::{Change, HostSettings, Phase, ToolGroup};
 use paseo_settings::skills::{Saved, Selection, Skills};
 use paseo_ui::card::{
     Folding, Hint, Room, card, folding_row, line, nested_row, row, rows, section, text_name,
@@ -20,9 +20,21 @@ use crate::names;
 use crate::prompt_sheet::PromptSheet;
 use crate::skills::SkillsCard;
 
+/// Hears how far an update is.
+pub type Tell = Rc<dyn Fn(Phase, &mut App)>;
+
 /// Reaches a daemon to change its settings. An error is what a person reads.
 pub trait HostStore {
     fn change(&self, change: Change, cx: &App) -> Task<Result<(), String>>;
+
+    /// Ends once another process of the daemon answers, which can take minutes.
+    fn restart(&self, closes_terminals: bool, cx: &App) -> Task<Result<(), String>>;
+
+    /// Ends with the version that runs then. `tell` hears how far it is.
+    fn update(&self, tell: Tell, cx: &App) -> Task<Result<String, String>>;
+
+    /// Lets the daemon look again how a provider is. What it finds comes with the providers.
+    fn look_again(&self, provider: &str, cx: &App) -> Task<Result<(), String>>;
 
     fn skills(&self, cx: &App) -> Task<Result<Skills, String>>;
 
@@ -271,12 +283,13 @@ const fn texts(group: ToolGroup) -> (&'static str, &'static str) {
 }
 
 /// In place of what only a connected host shows.
-fn unavailable(text: &'static str, window: &Window, cx: &App) -> impl IntoElement + use<> {
+pub(crate) fn unavailable(text: impl Into<SharedString>, window: &Window, cx: &App) -> Div {
+    let text = text.into();
     let theme = cx.theme();
     let size = theme.font_sizes.base;
     card(theme).p_4().flex().justify_center().child(
         div()
-            .named(text_name(text))
+            .named(text_name(&text))
             .text_size(size)
             .line_height(line(size, window))
             .text_color(theme.colors.foreground_muted)

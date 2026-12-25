@@ -10,8 +10,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Empty, Entity, EventEmitter, FocusHandle, Keystroke,
-    Pixels, ScrollHandle, SharedString, Stateful, Subscription, UniformListScrollHandle,
-    WeakEntity, Window, div,
+    Pixels, ScrollHandle, SharedString, Stateful, Subscription, WeakEntity, Window, div,
 };
 use paseo_client::directory::Choice;
 use paseo_composer::controls::{Controls, Escape, Page, Selection, Subject};
@@ -23,7 +22,9 @@ use paseo_ui::pointer::Pointer;
 use paseo_ui::sheet::{Done, Filling};
 use paseo_ui::text_field::{Kind, TextField, TextFieldEvent};
 
-use super::models::{follow, is_toggle, start};
+use super::models::is_toggle;
+use super::profiles::{Act, ProfileAct};
+use super::rows::Rows;
 use super::{Row, RowEvent};
 use crate::names;
 use crate::sizes::is_compact;
@@ -42,8 +43,13 @@ pub(super) struct Sheet {
     search: Option<Search>,
     /// Of the page, unless that is a list of models.
     scroll: ScrollHandle,
-    rows: UniformListScrollHandle,
-    /// Where the models of the open provider were drawn.
+    /// Of the models.
+    rows: Rows,
+    /// Of the profiles on the first page.
+    profiles: Rows,
+    /// Whether they are to see there.
+    shows_profiles: bool,
+    /// Where the list was drawn that scrolls by itself on a page that also does.
     place: Rc<Cell<Bounds<Pixels>>>,
     /// Of the whole page, so that keys are heard while nothing in it has the focus.
     focus: FocusHandle,
@@ -76,7 +82,10 @@ impl Sheet {
             stack,
             search: None,
             scroll: ScrollHandle::new(),
-            rows: UniformListScrollHandle::new(),
+            rows: Rows::default(),
+            profiles: Rows::default(),
+            // They are open only for a new agent, which has no sheet yet.
+            shows_profiles: false,
             place: Rc::default(),
             focus: cx.focus_handle(),
             _row: cx.observe_release(row, |_, _, cx| cx.emit(Done)),
@@ -107,19 +116,20 @@ impl Sheet {
         };
         if list(&before) != list(&self.stack) {
             self.start_rows();
-        } else if let Some(active) = self.stack.active
+        } else if let (Some(pane), Some(active)) = (&self.stack.pane, self.stack.active)
             && before.active != self.stack.active
         {
-            follow(&self.rows, active);
+            self.rows.follow(pane, active);
         }
         cx.notify();
     }
 
     /// Another list opens with the chosen model in view.
     fn start_rows(&mut self) {
-        self.rows = UniformListScrollHandle::new();
-        let count = self.stack.items().len();
-        start(&self.rows, self.stack.chosen, count, stack::OPEN);
+        self.rows = match &self.stack.pane {
+            Some(pane) => Rows::open(pane, self.stack.chosen, stack::OPEN),
+            None => Rows::default(),
+        };
     }
 
     fn go_to(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
@@ -171,6 +181,9 @@ impl Sheet {
     /// The name of the search on a page, and what it says.
     fn search_of(&self, page: &Page) -> Option<(Name, &'static str)> {
         match page {
+            Page::Models if self.controls.models.has_profiles() => {
+                Some((names::STACK_SEARCH, "Search models and profiles..."))
+            }
             Page::Models if self.controls.models.can_switch => {
                 Some((names::STACK_SEARCH, "Search all models..."))
             }
@@ -222,6 +235,8 @@ impl Sheet {
             Outcome::NotHeard => return false,
             Outcome::Moved => self.changed(cx),
             Outcome::Chosen { provider, model } => self.pick(&provider, &model, window, cx),
+            Outcome::Applied(id) => self.act(ProfileAct::Apply(id), cx),
+            Outcome::CreateProfile => self.act(ProfileAct::EditAll, cx),
         }
         true
     }
@@ -242,6 +257,28 @@ impl Sheet {
             .row
             .update(cx, |_, cx| Row::choose_model(provider, model, cx));
         self.go_home(window, cx);
+    }
+
+    /// Every one of them closes the sheet. Whoever makes a profile of a model wants the model too.
+    fn act(&self, act: ProfileAct, cx: &mut Context<Self>) {
+        if !self.is_connected {
+            return;
+        }
+        let _ = self.row.update(cx, |_, cx| {
+            if let ProfileAct::Create(seed) = &act {
+                Row::choose_model(&seed.provider, &seed.model, cx);
+            }
+            cx.emit(RowEvent::Profile(act));
+        });
+        cx.emit(Done);
+    }
+
+    fn acts(cx: &Context<Self>) -> Act {
+        let own = cx.weak_entity();
+        Rc::new(move |act, _, cx| {
+            // It is there for as long as somebody can press something in it.
+            let _ = own.update(cx, |own, cx| own.act(act, cx));
+        })
     }
 
     /// On a page of its own, a choice leads back to the first one.
@@ -356,7 +393,7 @@ impl Filling for Sheet {
 
     fn scroll(&self) -> Option<ScrollHandle> {
         Some(if self.page == Page::Models && self.is_one_list() {
-            self.rows.0.borrow().base_handle.clone()
+            self.rows.handle()
         } else {
             self.scroll.clone()
         })
@@ -364,7 +401,11 @@ impl Filling for Sheet {
 
     fn apart(&self) -> Option<Bounds<Pixels>> {
         let has_list = matches!(self.stack.pane, Some(Pane::Models(..)));
-        let is_apart = self.page == Page::Models && !self.is_one_list() && has_list;
+        let is_apart = match self.page {
+            Page::Home => self.shows_profiles && self.controls.models.profiles.is_some(),
+            Page::Models => !self.is_one_list() && has_list,
+            Page::Modes | Page::Picks(_) => false,
+        };
         is_apart.then(|| self.place.get())
     }
 

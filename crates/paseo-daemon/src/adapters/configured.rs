@@ -11,7 +11,7 @@ use paseo_core::agents::{
 use serde_json::{Map, Value};
 
 use super::program::Launch;
-use super::{acp, antigravity, claude, codex, mock, opencode};
+use super::{acp, antigravity, claude, codex, mock, omp, opencode};
 use crate::config::{ModelSettings, ProviderSettings};
 use crate::providers::{
     Installation, Levels, Opened, Opening, Pages, Past, Provider, ProviderError, Search,
@@ -28,7 +28,7 @@ pub fn providers(
     let mut providers = IndexMap::new();
     let mut changes = IndexMap::new();
     let test = development.then_some(mock::ID);
-    let own = [claude::ID, codex::ID, opencode::ID]
+    let own = [claude::ID, codex::ID, opencode::ID, omp::ID]
         .into_iter()
         .chain(test);
     for id in own.chain([antigravity::ID]) {
@@ -122,6 +122,7 @@ impl Configured {
                     .collect(),
             }),
             mock::ID => Box::new(mock::Mock::default()),
+            omp::ID if id == base => Box::new(omp::Omp),
             opencode::ID => Box::new(opencode::OpenCode {
                 launch,
                 instructions: instructions.into(),
@@ -186,7 +187,7 @@ impl Provider for Configured {
             label: settings.label.clone().unwrap_or(about.label),
             description: settings.description.clone().unwrap_or(about.description),
             custom: self.custom || about.custom,
-            disabled: settings.enabled == Some(false),
+            disabled: settings.enabled.map_or(about.disabled, |on| !on),
             shown_models,
             ..about
         }
@@ -236,6 +237,10 @@ impl Provider for Configured {
 
     fn program(&self) -> Option<PathBuf> {
         self.provider.program()
+    }
+
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        self.provider.is_there()
     }
 
     fn open(&self, mut opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
@@ -413,11 +418,12 @@ mod tests {
         }));
         assert_eq!(
             providers.keys().collect::<Vec<_>>(),
-            ["claude", "codex", "opencode", "antigravity", "work"]
+            ["claude", "codex", "opencode", "omp", "antigravity", "work"]
         );
         let about = |id: &str| providers[id].about();
         assert_eq!((about("work").custom, about("work").disabled), (true, true));
         assert_eq!(about("work").label, "Work");
+        assert!(about("omp").disabled && !about("codex").disabled);
         assert_eq!(about("work").description, about("claude").description);
         assert_eq!(
             (&*about("codex").label, about("codex").custom),

@@ -99,8 +99,12 @@ impl Handle for QuietHandle {
         Box::pin(async { Ok(()) })
     }
 
-    fn answer<'a>(&'a self, _: &'a str, _: &'a Answer) -> BoxFuture<'a, Result<(), ProviderError>> {
-        Box::pin(async { Ok(()) })
+    fn answer<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a Answer,
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
+        Box::pin(async { Ok(None) })
     }
 
     fn change<'a>(&'a self, _: &'a Change) -> BoxFuture<'a, Result<Changed, ProviderError>> {

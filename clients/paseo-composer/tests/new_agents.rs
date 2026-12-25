@@ -67,6 +67,10 @@ impl Story {
             let [provider, model] = ["provider", "model"].map(|key| pick[key].as_str().unwrap());
             self.form.pick(known, &mut self.last, provider, model);
         }
+        if let Some(profile) = step.get("profile") {
+            let profile = serde_json::from_value(profile.clone()).unwrap();
+            self.form.apply(known, &mut self.last, &profile);
+        }
         let mode = text(&step["mode"]).map(Choice::Mode);
         let thinking = text(&step["thinking"]).map(Choice::Thinking);
         let option = step
@@ -106,6 +110,7 @@ impl Story {
                 "systemPrompt": agent.system_prompt.unwrap_or_default(),
                 "options": agent.options,
             },
+            "commands": self.form.commanded(known, "/repo"),
             "shown": self.form.options().options,
             "problem": self.form.problem(known, "go", false, Some("/repo")),
             "last": last,

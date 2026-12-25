@@ -9,9 +9,13 @@ use paseo_attachments::{Item, picture_type};
 use paseo_client::upload::File;
 use paseo_composer_view::{MessageBox, Wanted};
 use paseo_ui::drop_zone::DropZone;
+use paseo_ui::toast::{self, Toast};
 
 use crate::screens::Screens;
 
+/// Paseo says this only on a phone, and nothing elsewhere.
+const FAILED_TO_SELECT: &str = "Failed to select image";
+pub(crate) const FAILED_TO_PASTE: &str = "Failed to paste image";
 const UNKNOWN_TYPE: &str = "application/octet-stream";
 
 fn name_of(path: &Path) -> String {
@@ -64,22 +68,26 @@ impl Screens {
             let _ = screens.update_in(cx, |screens, window, cx| match (chosen, wanted) {
                 (Ok(None), _) => {}
                 (Ok(Some(paths)), Wanted::Files) => screens.attach_files(own, paths, window, cx),
-                (Ok(Some(paths)), _) => Self::attach_pictures(own, paths, window, cx),
+                (Ok(Some(paths)), _) => {
+                    Self::attach_pictures(own, paths, FAILED_TO_SELECT, window, cx);
+                }
                 (Err(_), wanted) => {
                     let why = match wanted {
                         Wanted::Files => "Failed to upload file",
-                        _ => "Failed to select image",
+                        _ => FAILED_TO_SELECT,
                     };
-                    own.update(cx, |own, cx| own.fail(why.into(), cx));
+                    toast::show(Toast::error(why), cx);
                 }
             });
         })
         .detach();
     }
 
+    /// Says `failed` if one of them can't be read.
     pub(crate) fn attach_pictures(
         own: Entity<MessageBox>,
         paths: Vec<PathBuf>,
+        failed: &'static str,
         window: &Window,
         cx: &Context<Self>,
     ) {
@@ -89,7 +97,9 @@ impl Screens {
             let pictures = read.await;
             own.update(cx, |own, cx| match pictures {
                 Ok(pictures) => own.add(pictures, cx),
-                Err(_) => own.fail("Failed to select image".into(), cx),
+                Err(_) => {
+                    toast::show(Toast::error(failed), cx);
+                }
             });
         })
         .detach();
@@ -123,7 +133,7 @@ impl Screens {
                 let files = files.into_iter().map(Item::File).collect();
                 own.uploaded(&upload, files, cx);
                 if let Some(why) = why {
-                    own.fail(why, cx);
+                    toast::show(Toast::error(why), cx);
                 }
             });
         })
@@ -133,14 +143,14 @@ impl Screens {
     /// Takes files that are dropped anywhere on this chat into its box.
     pub(crate) fn with_drops(
         &self,
-        agent: &str,
+        name: &str,
+        own: Option<Entity<MessageBox>>,
         chat: impl IntoElement,
         cx: &Context<Self>,
     ) -> DropZone {
-        let own = self.boxes.of(agent).cloned();
         let is_refusing = own.as_ref().is_none_or(|own| own.read(cx).is_busy());
         let screens = cx.weak_entity();
-        let zone = DropZone::new(format!("drop-{agent}"), chat, move |paths, window, cx| {
+        let zone = DropZone::new(format!("drop-{name}"), chat, move |paths, window, cx| {
             let Some(own) = own.clone() else { return };
             // The app is closing if they are gone.
             let _ = screens.update(cx, |screens, cx| screens.take_drop(own, paths, window, cx));
@@ -165,7 +175,7 @@ impl Screens {
         }
         if !own.read(cx).is_connected() {
             let why = "Daemon client is disconnected";
-            own.update(cx, |own, cx| own.fail(why.into(), cx));
+            toast::show(Toast::error(why), cx);
             return;
         }
         own.update(cx, |own, cx| own.focus(window, cx));
