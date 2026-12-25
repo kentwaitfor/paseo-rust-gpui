@@ -50,7 +50,8 @@ impl ManageLabels {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| {
             let label = "Search labels";
-            let mut field = TextField::new(names::MANAGER_SEARCH, label, Kind::Line, window, cx);
+            let mut field = TextField::new(names::MANAGER_SEARCH, label, Kind::Line, window, cx)
+                .clear_placeholder();
             field.set_placeholder(label, cx);
             field
         });
@@ -145,6 +146,10 @@ impl ManageLabels {
         self.name.update(cx, |field, cx| {
             field.set_text(label.name.as_str(), window, cx);
         });
+        // As in the original, the field is empty when the user comes back, though the list still has only
+        // what was looked for.
+        self.search
+            .update(cx, |field, cx| field.set_text("", window, cx));
         self.leave_page(window, cx);
         self.changed(cx);
     }
@@ -382,7 +387,7 @@ impl Filling for ManageLabels {
             .disabled(is_disabled)
             .draw(sizing, window, cx)
             .on_click(Box::new(cx.listener(|sheet, _, _, cx| sheet.delete(cx))));
-        let save = TextButton::new(names::MANAGER_SAVE, "Save", Look::Main)
+        let save = TextButton::new(names::MANAGER_SAVE, "Save", Look::Second)
             .disabled(is_disabled || !has_change)
             .running(self.managing.is_busy())
             .draw(sizing, window, cx)

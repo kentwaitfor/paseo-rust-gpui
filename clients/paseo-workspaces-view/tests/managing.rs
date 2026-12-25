@@ -187,9 +187,19 @@ fn a_search_shows_only_the_labels_that_fit() {
     own.driver.type_text("UR");
     own.settle();
     assert!(own.lists("Urgent") && !own.lists("bug"));
+
+    // A fault of the original: the field is empty after the page of a label, and the list is not whole.
+    own.edit("Urgent");
+    own.click(&shell::SHEET_BACK);
+    assert!(own.lists("Urgent") && !own.lists("bug"));
+    own.driver.click(&names::MANAGER_SEARCH);
+    own.driver.type_text("b");
+    own.settle();
+    assert!(own.lists("bug") && !own.lists("Urgent"));
+
     own.click(&shell::SHEET_CLOSE);
     own.show();
-    assert!(own.lists("bug"));
+    assert!(own.lists("bug") && own.lists("Urgent"));
 }
 
 #[test]
