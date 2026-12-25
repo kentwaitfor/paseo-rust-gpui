@@ -175,16 +175,6 @@ fn arrangement(look: &Look) -> Arrangement {
     own
 }
 
-fn sort_word(sort: Sort) -> &'static str {
-    match sort {
-        Sort::Manual => "manual",
-        Sort::Created => "created",
-        Sort::LastPrompt => "lastPrompt",
-        Sort::State => "status",
-        Sort::StateChange => "statusChange",
-    }
-}
-
 fn choices(list: &List, arrangement: &Arrangement) -> Value {
     let own = &list.choices;
     let projects = own.projects.iter();
@@ -201,9 +191,9 @@ fn choices(list: &List, arrangement: &Arrangement) -> Value {
         "activeProjects": own.filter.projects.iter().map(|key| &key.0).collect::<Vec<_>>(),
         "activeLabels": labels.collect::<Vec<_>>(),
         "hasTimes": own.has_times,
-        "sort": arrangement.shown_sort().map(sort_word),
-        "sorts": sorts.map(|sort| sort_word(*sort)).collect::<Vec<_>>(),
-        "needTimes": needy.map(|sort| sort_word(*sort)).collect::<Vec<_>>(),
+        "sort": arrangement.shown_sort().map(Sort::word),
+        "sorts": sorts.map(|sort| sort.word()).collect::<Vec<_>>(),
+        "needTimes": needy.map(|sort| sort.word()).collect::<Vec<_>>(),
     })
 }
 

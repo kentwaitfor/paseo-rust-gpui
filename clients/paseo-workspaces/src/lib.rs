@@ -31,7 +31,7 @@ pub use archiving::{
     ToArchive, deeper_first, describe_loss, question_before_archiving,
     question_before_archiving_some,
 };
-pub use arrangement::{Arrangement, Fold, Grouping, Order, Sort};
+pub use arrangement::{Arrange, Arrangement, Fold, Grouping, Order, Sort};
 pub use change::{ChangeRequest, ChangeState, CheckKind, Checks};
 pub use filter::{Filter, Labelled};
 pub use key::{HostId, ProjectHome, ProjectKey, WorkspaceKey};
@@ -46,7 +46,7 @@ pub use project::{Host, Told};
 pub use removing::{Impact, Loss, REMOVE_TITLE, active_workspaces, question_before_removing};
 pub use renaming::{Renaming, Written};
 pub use selecting::Selection;
-pub use shown::{ChecksDisplay, Detail, RowItem, RowItems, Shown, TitleSource, Trailing};
+pub use shown::{ChecksDisplay, Detail, RowItem, RowItems, Show, Shown, TitleSource, Trailing};
 pub use state::State;
 pub use tabs::{Subject, Tab, Tabs, tab_widths};
 pub use workspace::{Heading, Kind, Service, Workspace};

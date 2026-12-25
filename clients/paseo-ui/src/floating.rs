@@ -1,5 +1,8 @@
 //! What floats beside something else, over everything, and stays in the window.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ElementId, GlobalElementId, InspectorElementId,
@@ -135,6 +138,7 @@ pub(crate) fn beside_at(spot: Spot, content: impl IntoElement) -> Beside {
     Beside {
         spot,
         anchor: None,
+        first: None,
         behind: None,
         content: Some(Box::new(|_, _, _| content)),
     }
@@ -148,6 +152,7 @@ pub(crate) fn beside_with(
     Beside {
         spot,
         anchor: None,
+        first: None,
         behind: None,
         content: Some(Box::new(make)),
     }
@@ -166,15 +171,20 @@ pub(crate) fn over(
     Beside {
         spot,
         anchor: None,
+        first: None,
         behind: Some(behind.into_any_element()),
         content: Some(Box::new(make)),
     }
 }
 
+/// Where an anchor was when something opened beside it, in a window of this size.
+pub(crate) type First = Rc<Cell<Option<(Size<Pixels>, Bounds<Pixels>)>>>;
+
 pub(crate) struct Beside {
     spot: Spot,
     /// None for the element that this is a child of.
     anchor: Option<Bounds<Pixels>>,
+    first: Option<First>,
     behind: Option<AnyElement>,
     content: Option<Make>,
 }
@@ -184,6 +194,14 @@ impl Beside {
     pub(crate) fn opened_at(self, place: Option<Point<Pixels>>) -> Self {
         Self {
             anchor: place.map(|place| Bounds::new(place, Size::default())),
+            ..self
+        }
+    }
+
+    /// It stays where the anchor was at first, until the window has another size.
+    pub(crate) fn stays_at(self, first: First) -> Self {
+        Self {
+            first: Some(first),
             ..self
         }
     }
@@ -241,8 +259,14 @@ impl Element for Beside {
         let Some(make) = self.content.take() else {
             return;
         };
-        let bounds = self.anchor.unwrap_or(bounds);
         let area = window.viewport_size();
+        let first = self.first.as_ref().map(|first| {
+            let known = first.get().filter(|(own, _)| *own == area);
+            let (_, place) = known.unwrap_or((area, bounds));
+            first.set(Some((area, place)));
+            place
+        });
+        let bounds = self.anchor.or(first).unwrap_or(bounds);
         if let Some(mut behind) = self.behind.take() {
             behind.layout_as_root(area.map(AvailableSpace::Definite), window, cx);
             window.defer_draw(behind, Point::default(), 1, None);

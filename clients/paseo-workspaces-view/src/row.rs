@@ -4,13 +4,13 @@ use gpui::prelude::*;
 use gpui::{
     App, Div, Entity, MouseButton, MouseDownEvent, Role, SharedString, Toggled, Window, div, px,
 };
-use jiff::Zoned;
+use paseo_content::diff::compact;
 use paseo_ui::control::{Control, Press, Ring};
 use paseo_ui::icon::Icon;
 use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::Named;
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
-use paseo_workspaces::{Row, State, Workspace};
+use paseo_workspaces::{Row, RowItem, State, Trailing, Workspace};
 
 use crate::ago::ago;
 use crate::mark::{self, Backdrop};
@@ -19,6 +19,7 @@ use crate::meta::{self, service_label, shown_service};
 use crate::names;
 use crate::renaming::TitleField;
 use crate::sizes::{END, GAP, Item, PADDING, Sizes, TITLE_LINE};
+use crate::view::Look;
 
 pub(crate) type Heard<E> = Box<dyn Fn(&E, &mut Window, &mut App)>;
 
@@ -53,10 +54,10 @@ pub(crate) fn row(
     is_selected: bool,
     presses: Presses,
     extras: Extras,
-    sizes: Sizes,
-    now: &Zoned,
+    look: &Look,
     cx: &App,
 ) -> Control {
+    let (sizes, shown) = (look.sizes, &look.shown);
     let theme = cx.theme();
     let own = &*row.workspace;
     let name = names::row(&own.key);
@@ -74,7 +75,7 @@ pub(crate) fn row(
         Some(field) => div().flex_1().min_w_0().child(field).into_any_element(),
         None => {
             let is_bright = extras.has_open_menu || extras.is_picked == Some(true);
-            title(own, is_bright, &backdrop, theme).into_any_element()
+            title(own, is_bright, look, &backdrop, theme).into_any_element()
         }
     };
     // Elsewhere the menu has its place, but nobody needs that now.
@@ -97,8 +98,8 @@ pub(crate) fn row(
         .items_start()
         .gap_2()
         .child(title)
-        .child(at_end(own, &backdrop, actions, has_time, sizes, now, theme));
-    let details = meta::meta(own, presses.open_change, sizes, cx);
+        .child(at_end(own, &backdrop, actions, has_time, look, theme));
+    let details = meta::meta(row, shown, presses.open_change, sizes, cx);
     let element = div()
         .group(backdrop.item.clone())
         .named(name.clone())
@@ -108,7 +109,7 @@ pub(crate) fn row(
                 .role(Role::CheckBox)
                 .aria_toggled(Toggled::from(is_picked)),
         })
-        .aria_label(label(row, sizes))
+        .aria_label(label(row, look))
         .flex_none()
         .min_h(sizes.height(Item::Row))
         .mb(GAP)
@@ -162,13 +163,13 @@ pub(crate) fn row(
 }
 
 /// All that a screen reader says of it.
-fn label(row: &Row, sizes: Sizes) -> String {
+fn label(row: &Row, look: &Look) -> String {
     let own = &*row.workspace;
     let parts = [
         row.project.clone(),
-        Some(own.name.clone()),
+        Some(look.shown.title(own).to_owned()),
         own.change.as_ref().map(|change| change.label()),
-        shown_service(own, sizes).map(service_label),
+        shown_service(own, look.sizes).map(service_label),
         (own.state != State::Done).then(|| own.state.label().to_owned()),
     ];
     let parts: Vec<_> = parts.into_iter().flatten().collect();
@@ -187,7 +188,13 @@ fn leading(row: &Row, backdrop: &Backdrop, sizes: Sizes, theme: &Theme) -> gpui:
     }
 }
 
-fn title(own: &Workspace, is_bright: bool, backdrop: &Backdrop, theme: &Theme) -> impl IntoElement {
+fn title(
+    own: &Workspace,
+    is_bright: bool,
+    look: &Look,
+    backdrop: &Backdrop,
+    theme: &Theme,
+) -> impl IntoElement {
     let title = div()
         .flex_1()
         .min_w_0()
@@ -203,7 +210,7 @@ fn title(own: &Workspace, is_bright: bool, backdrop: &Backdrop, theme: &Theme) -
             .opacity(if is_bright { 1. } else { 0.76 })
             .group_hover(backdrop.item.clone(), |title| title.opacity(1.))
     };
-    title.child(SharedString::from(own.name.clone()))
+    title.child(SharedString::from(look.shown.title(own).to_owned()))
 }
 
 /// What the mouse finds at the end of a row.
@@ -218,12 +225,12 @@ fn at_end(
     backdrop: &Backdrop,
     actions: Option<Actions>,
     has_time: bool,
-    sizes: Sizes,
-    now: &Zoned,
+    look: &Look,
     theme: &Theme,
 ) -> Div {
+    let has = |item| look.shown.items.has(item);
     let colors = &theme.colors;
-    let waits = (own.waits_for > 0).then(|| {
+    let waits = (own.waits_for > 0 && has(RowItem::Waiting)).then(|| {
         let drawing = mark::waiting_icon(icon::XS);
         meta::count(
             drawing,
@@ -233,8 +240,8 @@ fn at_end(
         )
         .named(names::waiting_count(&own.key))
     });
-    let beats = (own.heartbeats > 0).then(|| {
-        let drawing = Icon::HeartPulse.draw(icon::XS, sizes.sizing);
+    let beats = (own.heartbeats > 0 && has(RowItem::Heartbeats)).then(|| {
+        let drawing = Icon::HeartPulse.draw(icon::XS, look.sizes.sizing);
         let many = if own.heartbeats == 1 { "" } else { "s" };
         meta::count(drawing, own.heartbeats, colors.foreground_muted, theme)
             .named(names::heartbeats(&own.key))
@@ -248,7 +255,7 @@ fn at_end(
         .children(waits)
         .children(beats)
         .child(
-            slot(own, backdrop, has_time, now, theme).when_some(actions, |slot, actions| {
+            slot(own, backdrop, has_time, look, theme).when_some(actions, |slot, actions| {
                 slot.children(actions.scrim).child(
                     div()
                         .absolute()
@@ -263,34 +270,25 @@ fn at_end(
         )
 }
 
-/// The time. Without a mouse to find it with, the menu of the row has its place.
-fn slot(own: &Workspace, backdrop: &Backdrop, has_time: bool, now: &Zoned, theme: &Theme) -> Div {
+/// The time, or how much changed. Without a mouse to find it with, the menu of the row has its
+/// place.
+fn slot(own: &Workspace, backdrop: &Backdrop, has_time: bool, look: &Look, theme: &Theme) -> Div {
     let colors = &theme.colors;
-    let time = own.since.filter(|_| has_time).map(|since| {
-        let color = match backdrop.is_selected {
-            true => colors.foreground_sidebar_selected,
-            false => colors.foreground_extra_muted,
-        };
-        let (hovered, pressed) = (
-            colors.foreground_sidebar_hover,
-            colors.foreground_sidebar_selected,
-        );
+    let trailing = match look.shown.trailing {
+        Trailing::Time => own
+            .since
+            .map(|since| time(ago(since, &look.now).0, backdrop, theme).into_any_element()),
+        Trailing::Diff => own.diff.map(|own| diff(own, theme).into_any_element()),
+        Trailing::None => None,
+    };
+    let trailing = trailing.filter(|_| has_time).map(|own_text| {
         div()
-            .named(names::TIMESTAMP)
             // It ends where the icons at the end of other items end.
             .mr(-TIME_BEYOND)
-            .whitespace_nowrap()
-            .text_size(theme.font_sizes.sm)
-            .line_height(TITLE_LINE)
-            .text_color(color)
-            .when(own.is_archiving, |time| time.opacity(0.))
-            .when(!backdrop.is_selected, |time| {
-                time.group_hover(backdrop.item.clone(), move |time| time.text_color(hovered))
-                    .group_active(backdrop.item.clone(), move |time| time.text_color(pressed))
-            })
-            .child(ago(since, now).0)
+            .when(own.is_archiving, |text| text.opacity(0.))
+            .child(own_text)
     });
-    let is_wide = time.is_some() || !has_time;
+    let is_wide = trailing.is_some() || !has_time;
     let spinner = own.is_archiving.then(|| {
         div()
             .named(names::ARCHIVING)
@@ -317,7 +315,49 @@ fn slot(own: &Workspace, backdrop: &Backdrop, has_time: bool, now: &Zoned, theme
         .flex()
         .flex_col()
         .items_end()
-        .children(time)
+        .children(trailing)
         .children(covers_title.then(|| menu::scrim(backdrop, false, theme)))
         .children(spinner)
+}
+
+fn time(text: String, backdrop: &Backdrop, theme: &Theme) -> impl IntoElement {
+    let colors = &theme.colors;
+    let color = match backdrop.is_selected {
+        true => colors.foreground_sidebar_selected,
+        false => colors.foreground_extra_muted,
+    };
+    let (hovered, pressed) = (
+        colors.foreground_sidebar_hover,
+        colors.foreground_sidebar_selected,
+    );
+    div()
+        .named(names::TIMESTAMP)
+        .whitespace_nowrap()
+        .text_size(theme.font_sizes.sm)
+        .line_height(TITLE_LINE)
+        .text_color(color)
+        .when(!backdrop.is_selected, |time| {
+            time.group_hover(backdrop.item.clone(), move |time| time.text_color(hovered))
+                .group_active(backdrop.item.clone(), move |time| time.text_color(pressed))
+        })
+        .child(text)
+}
+
+/// How many lines are new and gone.
+fn diff((new, gone): (u64, u64), theme: &Theme) -> impl IntoElement {
+    let signals = &theme.colors.signals;
+    let count = |sign: char, count, color| {
+        let text = format!("{sign}{}", compact(count));
+        div().text_color(color).child(text)
+    };
+    div()
+        .named(names::DIFF)
+        .h(TITLE_LINE)
+        .flex()
+        .items_center()
+        .gap_1()
+        .whitespace_nowrap()
+        .text_size(theme.font_sizes.sm)
+        .child(count('+', new, signals.status_success))
+        .child(count('-', gone, signals.status_danger))
 }

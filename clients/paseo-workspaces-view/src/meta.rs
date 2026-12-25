@@ -5,9 +5,11 @@ use gpui::{App, Div, MouseButton, Role, SharedString, Stateful, div, px};
 use paseo_ui::color::Color;
 use paseo_ui::control::Press;
 use paseo_ui::icon::Icon;
-use paseo_ui::names::Named;
+use paseo_ui::names::{Name, Named};
 use paseo_ui::theme::{ActiveTheme, Theme, icon};
-use paseo_workspaces::{ChangeRequest, ChangeState, Checks, Service, Workspace};
+use paseo_workspaces::{
+    ChangeRequest, ChangeState, Checks, Detail, Row, Service, Shown, Workspace,
+};
 
 use crate::labels::chips;
 use crate::mark;
@@ -15,14 +17,41 @@ use crate::names;
 use crate::sizes::{LINE, Sizes, TITLE_LINE};
 
 /// `None` if there is nothing. `open_change` opens the page of the pull request.
-pub(crate) fn meta(own: &Workspace, open_change: Press, sizes: Sizes, cx: &App) -> Option<Div> {
+pub(crate) fn meta(
+    row: &Row,
+    shown: &Shown,
+    open_change: Press,
+    sizes: Sizes,
+    cx: &App,
+) -> Option<Div> {
     let theme = cx.theme();
-    let change = own.change.as_ref();
-    let checks = change.and_then(|change| change.checks);
-    let service = shown_service(own, sizes);
-    if change.is_none() && service.is_none() && own.labels.is_empty() {
+    let mut details = shown.details(row);
+    details.retain(|own| !matches!(own, Detail::Service(_)) || !sizes.is_touch());
+    if details.is_empty() {
         return None;
     }
+    let mut open_change = Some(open_change);
+    let details = details.into_iter().enumerate();
+    let details = details.filter_map(|(place, own)| {
+        Some(match own {
+            Detail::Branch(name) => {
+                identity(names::BRANCH, Icon::GitBranch, name, sizes, theme).into_any_element()
+            }
+            Detail::Project(name) => {
+                identity(names::PROJECT, Icon::Folder, name, sizes, theme).into_any_element()
+            }
+            // There is only one.
+            Detail::Change(own) => {
+                change(own, open_change.take()?, sizes, theme).into_any_element()
+            }
+            Detail::Checks {
+                checks: own,
+                has_text,
+            } => checks(own, has_text, sizes, theme).into_any_element(),
+            Detail::Service(own) => service(own, sizes, theme).into_any_element(),
+            Detail::Labels(own) => chips(own, place == 0, theme).into_any_element(),
+        })
+    });
     let line = div()
         .flex()
         .items_center()
@@ -30,13 +59,7 @@ pub(crate) fn meta(own: &Workspace, open_change: Press, sizes: Sizes, cx: &App) 
         .min_w_0()
         .text_size(theme.font_sizes.sm)
         .line_height(LINE)
-        .children(change.map(|change| self::change(change, open_change, sizes, theme)))
-        .children(checks.map(|checks| self::checks(checks, sizes, theme)))
-        .children(service.map(|service| self::service(service, sizes, theme)))
-        .children((!own.labels.is_empty()).then(|| {
-            let is_first = change.is_none() && service.is_none();
-            chips(&own.labels, is_first, theme)
-        }));
+        .children(details);
     Some(line)
 }
 
@@ -116,7 +139,7 @@ fn change(change: &ChangeRequest, open: Press, sizes: Sizes, theme: &Theme) -> S
         .child(format!("{}{word}", change.number))
 }
 
-fn checks(checks: Checks, sizes: Sizes, theme: &Theme) -> Stateful<Div> {
+fn checks(checks: Checks, has_text: bool, sizes: Sizes, theme: &Theme) -> Stateful<Div> {
     let (size, sizing) = (icon::XS, sizes.sizing);
     let (drawing, color, word) = match checks {
         Checks::Passed => (
@@ -140,7 +163,21 @@ fn checks(checks: Checks, sizes: Sizes, theme: &Theme) -> Stateful<Div> {
         .aria_label(format!("Checks {word}"))
         .text_color(color)
         .child(drawing.text_color(color))
-        .child(word)
+        .children(has_text.then_some(word))
+}
+
+/// The name of its branch or project. It gets shorter if there is no room.
+fn identity(name: Name, drawing: Icon, text: &str, sizes: Sizes, theme: &Theme) -> Stateful<Div> {
+    let muted = theme.colors.foreground_muted;
+    div()
+        .named(name)
+        .flex()
+        .items_center()
+        .gap(px(3.))
+        .min_w_0()
+        .text_color(muted)
+        .child(drawing.draw(icon::XS, sizes.sizing).text_color(muted))
+        .child(div().min_w_0().truncate().child(text.to_owned()))
 }
 
 /// Its name can be long, so it is what gets shorter if there is no room.

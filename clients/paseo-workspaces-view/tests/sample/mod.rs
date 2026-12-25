@@ -15,10 +15,10 @@ use paseo_ui::shell::Shell;
 use paseo_ui::theme::Preference;
 use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::{
-    Abilities, Activities, Arrangement, Catalog, Grouping, Host, HostId, List, Told, WorkspaceKey,
-    list,
+    Abilities, Activities, Arrangement, Catalog, Grouping, Host, HostId, List, Shown, Told,
+    WorkspaceKey, list,
 };
-use paseo_workspaces_view::{ListEvent, ListView};
+use paseo_workspaces_view::{Display, ListEvent, ListView};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -76,7 +76,10 @@ pub fn named(id: &str) -> Name {
 /// Does with the list what the app does.
 pub struct App {
     measured: Measured,
-    arrangement: Arrangement,
+    pub arrangement: Arrangement,
+    pub shown: Shown,
+    /// The daemon can tell when a workspace was made and last used.
+    pub has_times: bool,
     selected: Option<WorkspaceKey>,
     is_empty: bool,
     pub view: Entity<ListView>,
@@ -107,7 +110,7 @@ impl App {
             told: Some(told),
             activities: &Activities::default(),
             is_connected: true,
-            has_times: true,
+            has_times: self.has_times,
             adds_workspaces: true,
             adds_loose_workspaces: true,
             can: Abilities {
@@ -131,6 +134,8 @@ impl App {
             ListEvent::Open(key) => self.selected = Some(key.clone()),
             ListEvent::Fold(fold) => self.arrangement.toggle(fold.clone()),
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
+            ListEvent::Arrange(choice) => self.arrangement.apply(choice),
+            ListEvent::Show(choice) => self.shown.apply(*choice),
             _ => return,
         }
         self.show(cx);
@@ -154,6 +159,7 @@ impl App {
         let (list, selected) = (self.list(), self.selected.clone());
         self.view.update(cx, |view, cx| {
             view.show_labels(&self.labels, cx);
+            view.show_display(Display::new(&self.arrangement, &self.shown), cx);
             view.show(list, selected, cx);
         });
     }
@@ -211,6 +217,8 @@ pub fn shell(
             let mut app = App {
                 measured,
                 arrangement,
+                shown: Shown::default(),
+                has_times: true,
                 selected: None,
                 labels: Catalog::default(),
                 archiving: BTreeSet::new(),

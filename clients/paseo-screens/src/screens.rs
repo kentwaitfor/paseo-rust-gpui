@@ -23,9 +23,11 @@ use paseo_ui::layout::Viewport;
 use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
+use paseo_workspaces::Shown;
 use paseo_workspaces::{
     Activities, Arrangement, Heading, Host, HostId, List, Subject, Tabs, WorkspaceKey, list,
 };
+use paseo_workspaces_view::Display;
 use paseo_workspaces_view::{HeaderView, ListEvent, ListView, TabsEvent, TabsView};
 
 use crate::adding::Projects;
@@ -37,6 +39,7 @@ use crate::importing::Sessions;
 use crate::labels::Labels;
 use crate::removing::Removals;
 use crate::selecting::Selecting;
+use crate::sidebar_view;
 use crate::terminal::TerminalPane;
 use crate::{last, names, waiting};
 
@@ -51,6 +54,10 @@ pub struct Screens {
     pub(crate) loaded: chats::Shown,
     activities: Activities,
     arrangement: Arrangement,
+    /// What rows show.
+    shown: Shown,
+    /// What is kept with the arrangement.
+    arranged: sidebar_view::Rest,
     /// The open workspace.
     pub(crate) selected: Option<WorkspaceKey>,
     /// Of every workspace that was open since the app started.
@@ -100,6 +107,7 @@ impl Screens {
         let top = Shell::top_of_list(cx);
         let (weak, own_shell) = (cx.weak_entity(), cx.entity());
         let selected = last::read(&*storage(cx));
+        let (arrangement, arranged) = sidebar_view::read(&*storage(cx));
         let screens = cx.new(|cx| {
             let nothing = nothing();
             let time = clock.clone();
@@ -120,7 +128,9 @@ impl Screens {
                 told: Told::default(),
                 loaded: chats::Shown::default(),
                 activities: Activities::default(),
-                arrangement: Arrangement::default(),
+                arrangement,
+                shown: Shown::default(),
+                arranged,
                 selected: None,
                 tabs: BTreeMap::new(),
                 chats: BTreeMap::new(),
@@ -280,10 +290,12 @@ impl Screens {
         let list = self.list();
         let (selected, labels) = (self.selected.clone(), self.catalog());
         self.follow_selection(cx);
+        let display = Display::new(&self.arrangement, &self.shown);
         let selection = self.selecting.as_ref().map(Selecting::selection);
         self.list.update(cx, |view, cx| {
             view.show_selection(selection, cx);
             view.show_labels(&labels, cx);
+            view.show_display(display, cx);
             view.show(list, selected, cx);
         });
 
@@ -547,8 +559,13 @@ impl Screens {
             ListEvent::Label(key, own) => self.label(key, own, window, cx),
             ListEvent::Rename(key, title) => self.rename(key, title.clone(), cx),
             ListEvent::ImportSession => self.ask_for_session(None, window, cx),
+            ListEvent::Arrange(choice) => {
+                self.arrangement.apply(choice);
+                sidebar_view::write(&*storage(cx), &self.arrangement, &self.arranged);
+            }
+            ListEvent::Show(choice) => self.shown.apply(*choice),
             // These have no screens yet.
-            ListEvent::NewWorkspace(_) | ListEvent::ClearFilters => return,
+            ListEvent::NewWorkspace(_) | ListEvent::ManageLabels => return,
         }
         self.show(window, cx);
     }

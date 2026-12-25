@@ -106,6 +106,18 @@ pub enum TitleSource {
     Branch,
 }
 
+impl TitleSource {
+    pub const ALL: [Self; 2] = [Self::Title, Self::Branch];
+
+    /// As the original writes it.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Title => "title",
+            Self::Branch => "branch",
+        }
+    }
+}
+
 /// What stands at the end of the line of the title.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Trailing {
@@ -116,19 +128,23 @@ pub enum Trailing {
     None,
 }
 
-impl Trailing {
-    /// There is room for one. The same again takes it away.
-    pub fn toggle(&mut self, own: Self) {
-        *self = if *self == own { Self::None } else { own };
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Shown {
     pub title: TitleSource,
     pub items: RowItems,
     pub checks: ChecksDisplay,
     pub trailing: Trailing,
+}
+
+/// One thing that the user chooses for the rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Show {
+    Title(TitleSource),
+    /// Shows it, or no longer.
+    Item(RowItem),
+    Checks(ChecksDisplay),
+    /// There is room for one. The same again takes it away.
+    Trailing(Trailing),
 }
 
 /// A part of the line below the title.
@@ -143,6 +159,16 @@ pub enum Detail<'a> {
 }
 
 impl Shown {
+    pub fn apply(&mut self, choice: Show) {
+        match choice {
+            Show::Title(title) => self.title = title,
+            Show::Item(item) => self.items.toggle(item),
+            Show::Checks(checks) => self.checks = checks,
+            Show::Trailing(own) if self.trailing == own => self.trailing = Trailing::None,
+            Show::Trailing(own) => self.trailing = own,
+        }
+    }
+
     pub fn title<'a>(&self, own: &'a Workspace) -> &'a str {
         match (self.title, &own.branch) {
             (TitleSource::Branch, Some(branch)) => branch,

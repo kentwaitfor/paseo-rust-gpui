@@ -316,3 +316,56 @@ fn encoded(text: &str) -> String {
         all
     })
 }
+
+/// The menu for what the list shows, and how.
+pub const DISPLAY: Name = Name::new("sidebar-display-preferences-content");
+pub const DISPLAY_GROUPING: Name = Name::new("sidebar-display-grouping");
+pub const DISPLAY_SORT: Name = Name::new("sidebar-display-sort");
+/// In place of the orders that a daemon is too old for.
+pub const DISPLAY_OLD_DAEMON: Name = Name::new("sidebar-sort-update-host");
+pub const DISPLAY_TITLE: Name = Name::new("sidebar-display-title-source");
+pub const DISPLAY_SHOW: Name = Name::new("sidebar-display-show");
+pub const DISPLAY_CHECKS: Name = Name::new("sidebar-display-checks");
+pub const DISPLAY_PROJECTS: Name = Name::new("sidebar-display-project-filter");
+pub const ALL_PROJECTS: Name = Name::new("sidebar-project-filter-all");
+pub const DISPLAY_LABELS: Name = Name::new("sidebar-display-label-filter");
+pub const UNLABELLED: Name = Name::new("sidebar-label-filter-option-unlabelled");
+pub const CLEAR_LABELS: Name = Name::new("sidebar-label-filter-clear");
+pub const MANAGE_LABELS: Name = Name::new("sidebar-label-manage");
+pub const DISPLAY_BACKGROUND: Name = Name::new("sidebar-display-background");
+/// In the row of a workspace.
+pub const BRANCH: Name = Name::new("sidebar-workspace-branch");
+pub const PROJECT: Name = Name::new("sidebar-workspace-project");
+pub const DIFF: Name = Name::new("sidebar-workspace-diff-stat");
+
+pub fn grouping(word: &str) -> Name {
+    Name::of("sidebar-grouping", word)
+}
+
+pub fn sort(word: &str) -> Name {
+    Name::of("sidebar-sort", word)
+}
+
+pub fn title_source(word: &str) -> Name {
+    Name::of("sidebar-workspace-title-source", word)
+}
+
+pub fn row_item(word: &str) -> Name {
+    Name::of("sidebar-row-item", word)
+}
+
+pub fn checks_display(word: &str) -> Name {
+    Name::of("sidebar-checks-display", word)
+}
+
+pub fn trailing(word: &str) -> Name {
+    Name::of("sidebar-workspace-trailing", word)
+}
+
+pub fn project_choice(key: &ProjectKey) -> Name {
+    Name::of("sidebar-project-filter", &key.0)
+}
+
+pub fn label_filter(name: &str) -> Name {
+    Name::of("sidebar-label-filter-option", name)
+}

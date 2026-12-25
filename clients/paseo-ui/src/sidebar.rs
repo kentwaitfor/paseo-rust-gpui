@@ -93,7 +93,13 @@ pub(crate) fn compact(
 }
 
 /// What a phone has over the list of workspaces. It scrolls away with it.
-pub(crate) fn top_of_list(layout: &Layout, has_mouse: bool, close: Press, theme: &Theme) -> Div {
+pub(crate) fn top_of_list(
+    layout: &Layout,
+    has_mouse: bool,
+    close: Press,
+    display: Press,
+    theme: &Theme,
+) -> Div {
     let inset = layout.sidebar.region.insets.right;
     div()
         .w_full()
@@ -102,7 +108,7 @@ pub(crate) fn top_of_list(layout: &Layout, has_mouse: bool, close: Press, theme:
             div()
                 .pt_2()
                 .mb(px(2.))
-                .child(logo_line(inset, has_mouse, close, theme)),
+                .child(logo_line(inset, has_mouse, close, display, theme)),
         )
         .child(
             div()
@@ -349,7 +355,7 @@ fn footer(layout: &Layout, theme: &Theme) -> Div {
     )
 }
 
-fn logo_line(inset: f32, has_mouse: bool, close: Press, theme: &Theme) -> Div {
+fn logo_line(inset: f32, has_mouse: bool, close: Press, display: Press, theme: &Theme) -> Div {
     let button = |named, icon| floating_button(named, icon, theme);
     div()
         .h(px(48.))
@@ -374,10 +380,13 @@ fn logo_line(inset: f32, has_mouse: bool, close: Press, theme: &Theme) -> Div {
         .child(
             capsule(theme)
                 .named(names::SIDEBAR_TOP_CAPSULE)
-                .child(button(
-                    (names::SIDEBAR_DISPLAY, "Display preferences"),
-                    Icon::ListFilter,
-                ))
+                .child(
+                    button(
+                        (names::SIDEBAR_DISPLAY, "Display preferences"),
+                        Icon::ListFilter,
+                    )
+                    .on_click(display),
+                )
                 .child(button((names::SIDEBAR_HOSTS, "Hosts"), Icon::Server))
                 .when(has_mouse, |capsule| {
                     capsule.child(

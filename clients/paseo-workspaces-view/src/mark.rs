@@ -433,7 +433,7 @@ const IDENTITIES: [Color; 10] = [
 ];
 
 /// The color that a project has everywhere.
-fn identity(key: &str) -> Color {
+pub(crate) fn identity(key: &str) -> Color {
     let first_unit = |letter: char| u32::from(letter.encode_utf16(&mut [0; 2])[0]);
     let hash = key
         .chars()
