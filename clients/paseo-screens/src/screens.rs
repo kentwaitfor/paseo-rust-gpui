@@ -847,6 +847,7 @@ impl Screens {
         };
         if let Some(chat) = self.chats.get(&agent) {
             let whole = div()
+                .relative()
                 .size_full()
                 .flex()
                 .flex_col()
@@ -886,6 +887,8 @@ fn nothing() -> List {
 
 impl Render for Screens {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The window may have another width now.
+        self.make_room(window, cx);
         div()
             .size_full()
             .flex()

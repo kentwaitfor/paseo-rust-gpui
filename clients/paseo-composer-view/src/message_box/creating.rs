@@ -38,6 +38,7 @@ impl MessageBox {
         if self.is_blocked(cx) {
             return;
         }
+        self.set_large(false, cx);
         let (text, items) = (self.text(cx).trim().to_owned(), self.items().to_vec());
         self.error = None;
         self.sending = Some(Sending {
