@@ -35,11 +35,15 @@ struct Chat {
 
 impl Chat {
     fn open(size: Size<Pixels>, feed: Feed) -> Self {
+        Self::open_as(size, feed, |view| view)
+    }
+
+    fn open_as(size: Size<Pixels>, feed: Feed, made: fn(ChatView) -> ChatView) -> Self {
         let asked = Rc::new(Cell::new(0));
         let files = Rc::<RefCell<Vec<String>>>::default();
         let mut entity = None;
         let mut driver = Driver::open(size, Preference::Auto, |_, cx| {
-            let view = ChatView::new(feed, |_| at(100_000), cx);
+            let view = made(ChatView::new(feed, |_| at(100_000), cx));
             let (asked, wanted) = (asked.clone(), files.clone());
             cx.subscribe_self(move |_, event, _| match event {
                 ChatEvent::LoadOlder => asked.set(asked.get() + 1),
@@ -148,8 +152,22 @@ fn it_opens_at_the_end_and_stays_there() {
 }
 
 #[test]
+fn what_floats_over_the_end_hides_nothing() {
+    let mut plain = Chat::open(DESKTOP, feed(turns(1..9)));
+    let mut below = Chat::open_as(DESKTOP, feed(turns(1..9)), ChatView::below_a_bar);
+    let end = |chat: &mut Chat| chat.place(&answer(8)).bottom();
+    // The footer of the turn has room for the rest below it, as in Paseo.
+    assert_eq!(end(&mut plain) - end(&mut below), px(30.));
+    let button = |chat: &mut Chat| {
+        chat.scroll(400.);
+        chat.place(&names::TO_END).top()
+    };
+    assert_eq!(button(&mut plain) - button(&mut below), px(36.));
+}
+
+#[test]
 fn who_reads_above_is_not_moved_by_what_comes_in() {
-    let mut chat = Chat::open(DESKTOP, feed(turns(1..9)));
+    let mut chat = Chat::open_as(DESKTOP, feed(turns(1..9)), ChatView::below_a_bar);
     chat.scroll(400.);
     let before = chat.place(&question(6));
     chat.show(feed(turns(1..10)));

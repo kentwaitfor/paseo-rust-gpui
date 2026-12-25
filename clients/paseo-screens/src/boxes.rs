@@ -133,6 +133,7 @@ impl Screens {
         if let Some(agent) = self.shown_agent() {
             self.refresh_box(&agent, window, cx);
         }
+        self.show_track(window, cx);
     }
 
     /// The providers for this agent. `None` until they came.

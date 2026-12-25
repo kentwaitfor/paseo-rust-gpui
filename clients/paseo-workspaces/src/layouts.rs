@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use paseo_client::subagents::SubagentKey;
 use serde_json::{Map, Value, json};
 
 use crate::key::WorkspaceKey;
@@ -219,6 +220,10 @@ fn subject(tab: &Value) -> Option<Subject> {
     match target["kind"].as_str()? {
         "agent" => text_of(&target["agentId"]).map(Subject::Agent),
         "terminal" => text_of(&target["terminalId"]).map(Subject::Terminal),
+        "provider_subagent" => Some(Subject::Subagent(SubagentKey {
+            agent: text_of(&target["parentAgentId"])?,
+            id: text_of(&target["subagentId"])?,
+        })),
         _ => None,
     }
 }
@@ -227,6 +232,9 @@ fn target(subject: &Subject) -> Value {
     match subject {
         Subject::Agent(id) => json!({ "kind": "agent", "agentId": id }),
         Subject::Terminal(id) => json!({ "kind": "terminal", "terminalId": id }),
+        Subject::Subagent(SubagentKey { agent, id }) => {
+            json!({ "kind": "provider_subagent", "parentAgentId": agent, "subagentId": id })
+        }
     }
 }
 
@@ -234,5 +242,11 @@ fn tab_id(subject: &Subject) -> String {
     match subject {
         Subject::Agent(id) => format!("agent_{id}"),
         Subject::Terminal(id) => format!("terminal_{id}"),
+        Subject::Subagent(SubagentKey { agent, id }) => {
+            // JavaScript counts so.
+            let length = |text: &str| text.encode_utf16().count();
+            let (of_agent, of_id) = (length(agent), length(id));
+            format!("provider_subagent_{of_agent}_{agent}_{of_id}_{id}")
+        }
     }
 }

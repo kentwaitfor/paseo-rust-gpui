@@ -4,6 +4,7 @@ use gpui::{Pixels, SharedString};
 
 use crate::color::Color;
 use crate::icon::Icon;
+use crate::menu::row::Row;
 use crate::names::Name;
 use crate::shortcut::Shortcut;
 use crate::theme::icon;
@@ -12,6 +13,8 @@ use crate::theme::icon;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry<A> {
     Item(Box<Item<A>>),
+    /// One that draws itself.
+    Row(Row<A>),
     /// Above the items that belong together.
     Label(SharedString),
     Separator,

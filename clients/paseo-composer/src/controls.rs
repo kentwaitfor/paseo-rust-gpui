@@ -1,6 +1,7 @@
 //! What the user can choose for an agent below its box: the model, how much it thinks, the mode it
 //! works in, and the options that its provider has.
 
+mod facts;
 mod home;
 mod labels;
 pub(crate) mod models;
@@ -8,6 +9,7 @@ mod options;
 mod room;
 mod shown;
 
+pub use facts::facts;
 pub use home::{Block, Escape, HomeRow, Page, Pick, Selection, Subject};
 pub use labels::{mode_label, short_model_label, thinking_label};
 pub use models::{Chosen, Level, Model, Runs, model_name};

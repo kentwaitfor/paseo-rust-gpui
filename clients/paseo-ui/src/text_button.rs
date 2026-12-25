@@ -27,7 +27,7 @@ const SPINNER: Pixels = px(20.);
 pub struct TextButton {
     name: Name,
     label: SharedString,
-    icon: Option<Icon>,
+    icon: Option<(Icon, Pixels)>,
     look: Look,
     is_disabled: bool,
     is_running: bool,
@@ -46,8 +46,13 @@ impl TextButton {
     }
 
     #[must_use]
-    pub const fn icon(mut self, icon: Icon) -> Self {
-        self.icon = Some(icon);
+    pub const fn icon(self, icon: Icon) -> Self {
+        self.icon_of(icon, icon::MD)
+    }
+
+    #[must_use]
+    pub const fn icon_of(mut self, icon: Icon, size: Pixels) -> Self {
+        self.icon = Some((icon, size));
         self
     }
 
@@ -91,9 +96,10 @@ impl TextButton {
             .role(Role::Button)
             .aria_label(label.clone())
             .h(form::height(sizing))
+            // With the border that the original has around all of its buttons, seen or not.
             .px(match sizing {
-                Sizing::Pointer => px(16.),
-                Sizing::Touch => px(24.),
+                Sizing::Pointer => px(17.),
+                Sizing::Touch => px(25.),
             })
             .flex()
             .items_center()
@@ -110,10 +116,12 @@ impl TextButton {
             })
             .map(|button| match (is_running, icon) {
                 (true, icon) => {
-                    let size = icon.map_or(SPINNER, |_| icon::MD);
+                    let size = icon.map_or(SPINNER, |(_, size)| size);
                     button.child(spinner_of(Name::of(name.as_str(), "spinner"), size, front))
                 }
-                (false, Some(icon)) => button.child(icon.draw(icon::MD, sizing).text_color(front)),
+                (false, Some((icon, size))) => {
+                    button.child(icon.draw(size, sizing).text_color(front))
+                }
                 (false, None) => button,
             })
             .child(label);
