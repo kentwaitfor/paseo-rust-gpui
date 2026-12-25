@@ -11,6 +11,7 @@ use gpui::{
 };
 use paseo_content::diff::Stretch;
 use paseo_content::source::Spot;
+use paseo_content::source::search::Query;
 
 use super::super::code::Pieces;
 use super::super::face::Fonts;
@@ -240,6 +241,8 @@ struct Painter<'a> {
     indent: f32,
     colors: &'a [Pieces],
     selected: Option<Range<usize>>,
+    /// What is marked, because the person looks for it.
+    marked: Option<&'a Query>,
     composing: Option<Range<usize>>,
     /// Where the caret is, while it can be seen.
     caret: Option<Spot>,
@@ -271,6 +274,7 @@ impl<'a> Painter<'a> {
             indent: source.indent(),
             colors: &source.colors,
             selected: Some(source.buffer.selection().range()).filter(|range| !range.is_empty()),
+            marked: source.finding.marked(),
             composing: source.buffer.composing(),
             caret: (source.blink.is_some() && source.is_caret_lit).then(|| source.spot()),
             cursor,
@@ -292,7 +296,10 @@ impl<'a> Painter<'a> {
         let inner =
             Bounds::from_corners(point(left, self.bounds.top()), self.bounds.bottom_right());
         window.with_content_mask(Some(ContentMask { bounds: inner }), |window| {
-            window.paint_layer(|window| self.marks(lines.clone(), window));
+            window.paint_layer(|window| {
+                self.marks(lines.clone(), window);
+                self.matches(lines.clone(), window);
+            });
             window.paint_layer(|window| {
                 for line in lines.clone() {
                     self.line(line, seen, window);
@@ -395,6 +402,43 @@ impl<'a> Painter<'a> {
             let area = [from, self.y(top), (to - from).max(0.)];
             let bottom = self.y(bottom);
             self.fill(area, bottom, self.style.selected.ground, window);
+        }
+    }
+
+    fn matches(&self, lines: Range<usize>, window: &mut Window) {
+        let Some(query) = self.marked.filter(|_| !lines.is_empty()) else {
+            return;
+        };
+        let document = &self.laid.document;
+        let text = document.text();
+        let shown = text.range(lines.start).start..text.range(lines.end - 1).end;
+        let (above, high) = self.letters();
+        for found in query.matches(text, shown) {
+            let is_chosen = self.selected.as_ref() == Some(&found.range);
+            let line = text.line_at(found.range.start);
+            for mark in document.marks(&found.range, line..line + 1) {
+                let from = self.left() + mark.from as f32;
+                let to = mark.to.map_or(from, |to| self.left() + to as f32);
+                let top = self.y(mark.y) + above;
+                let area = [from, top, to - from];
+                self.fill(area, top + high, self.style.selected.ground, window);
+                if is_chosen {
+                    self.frame(area, top + high, window);
+                }
+            }
+        }
+    }
+
+    /// A line around an area.
+    fn frame(&self, [x, top, width]: [f32; 3], bottom: f32, window: &mut Window) {
+        let (left, right) = (x - 1., x + width);
+        for (area, bottom) in [
+            ([left, top - 1., width + 2.], top),
+            ([left, bottom, width + 2.], bottom + 1.),
+            ([left, top, 1.], bottom),
+            ([right, top, 1.], bottom),
+        ] {
+            self.fill(area, bottom, self.cursor, window);
         }
     }
 

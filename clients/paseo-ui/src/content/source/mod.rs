@@ -2,6 +2,7 @@
 
 mod colors;
 mod editing;
+mod finding;
 mod input;
 mod keys;
 mod page;
@@ -29,6 +30,8 @@ use crate::scrollbar::Bar;
 use crate::shell::{FocusNext, FocusPrevious};
 use crate::theme::ActiveTheme;
 use editing::MARGIN;
+use finding::Finding;
+pub use finding::{Chosen, Covered};
 use ruler::{Measure, fixed_width};
 
 /// What an arrow key scrolls.
@@ -97,6 +100,18 @@ pub enum SourceEvent {
     Edited,
     /// They want it to be saved at once.
     Saves,
+    /// They want to look for something, but nobody said what.
+    Finds,
+    /// They are done with that.
+    StopsFinding,
+}
+
+/// What the page is scrolled to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Follows {
+    Caret,
+    /// All of it, if there is room.
+    Selection,
 }
 
 type Clock = Box<dyn Fn(&App) -> Duration>;
@@ -107,6 +122,8 @@ struct Laid {
     fixed: Option<f64>,
     /// What is beside the lines.
     gutter: f32,
+    /// Where the letters are in a row, and how high they are.
+    letters: (f32, f32),
 }
 
 /// Shows a text that can be selected, and also changed if the owner allows it. It fills its parent, and scrolls on its
@@ -135,7 +152,8 @@ pub struct Source {
     /// Where the caret wants to be while it goes up and down through shorter rows.
     wanted_x: Option<f64>,
     /// It has moved and has to be seen.
-    follows_caret: bool,
+    follows: Option<Follows>,
+    finding: Finding,
     has_focus: bool,
     is_caret_lit: bool,
     blink: Option<Task<()>>,
@@ -177,7 +195,8 @@ impl Source {
             drag: None,
             ends_row: false,
             wanted_x: None,
-            follows_caret: false,
+            follows: None,
+            finding: Finding::default(),
             has_focus: false,
             is_caret_lit: false,
             blink: None,
@@ -247,6 +266,7 @@ impl Source {
         self.drag = None;
         self.ends_row = false;
         self.wanted_x = None;
+        self.finding.count(self.buffer.text());
         self.color(cx);
         cx.notify();
         true
@@ -334,8 +354,9 @@ impl Source {
                 document.settle(&mut self.scroll, view, seen.clone(), &ruler);
             }
         }
-        if std::mem::take(&mut self.follows_caret) {
-            self.show_caret(&mut document, view, room.width - px(gutter), &ruler);
+        if let Some(what) = self.follows.take() {
+            let room = gpui::size(room.width - px(gutter), room.height);
+            self.follow(what, &mut document, room, &ruler);
         }
         let most = (document.height() - view).max(0.);
         self.scroll = self.scroll.clamp(0., most);
@@ -346,36 +367,52 @@ impl Source {
             font,
             fixed,
             gutter,
+            letters: fonts.letters(face, setting.line_height as f32),
         });
         self.keep_in_page();
     }
 
-    /// Scrolls no further than the caret needs.
-    fn show_caret(&mut self, document: &mut Document, view: f64, width: Pixels, ruler: &Measure) {
-        let spot = self.spot();
+    /// Scrolls no further than it needs.
+    fn follow(
+        &mut self,
+        what: Follows,
+        document: &mut Document,
+        room: Size<Pixels>,
+        ruler: &Measure,
+    ) {
+        let caret = self.spot();
+        let other = match what {
+            Follows::Caret => caret,
+            Follows::Selection => Spot::at(self.buffer.selection().anchor),
+        };
+        let (view, width) = (f64::from(room.height), f64::from(room.width));
         let row = document.setting().line_height as f32;
         let (above, high) = ruler.fonts.letters(ruler.face, row);
-        let near = |scroll: &mut f64, room: f64, from: f64, to: f64| {
-            if from < *scroll + MARGIN {
-                *scroll = from - MARGIN;
-            } else if to > *scroll + room - MARGIN {
-                *scroll = to - room + MARGIN;
+        let near = |scroll: &mut f64, seen: Range<f64>, from: f64, to: f64| {
+            if from < *scroll + seen.start + MARGIN {
+                *scroll = from - seen.start - MARGIN;
+            } else if to > *scroll + seen.end - MARGIN {
+                *scroll = to - seen.end + MARGIN;
             }
         };
+        let Covered { top, bottom } = self.finding.covered;
         // Once what is around it was measured, it is known where it is.
         for _ in 0..2 {
-            document.measure_at(spot.place, ruler);
-            let (x, y) = document.position(spot);
-            let top = y + f64::from(above);
-            near(&mut self.scroll, view, top, top + f64::from(high));
+            document.measure_at(other.place, ruler);
+            document.measure_at(caret.place, ruler);
+            let ends = [document.position(other), document.position(caret)];
+            let from = ends[0].1.min(ends[1].1) + f64::from(above);
+            let to = ends[0].1.max(ends[1].1) + f64::from(above + high);
+            near(&mut self.scroll, top..view - bottom, from, to);
             let most = (document.height() - view).max(0.);
             self.scroll = self.scroll.clamp(0., most);
             if document.setting().wrap.is_none() {
-                let x = x + f64::from(self.indent());
-                near(&mut self.sideways, width.into(), x, x);
+                let ends = ends.map(|(x, _)| x + f64::from(self.indent()));
+                let (from, to) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
+                near(&mut self.sideways, 0. ..width, from, to);
                 self.sideways = self.sideways.max(0.);
             }
-            let seen = self.sideways..self.sideways + f64::from(width);
+            let seen = self.sideways..self.sideways + width;
             document.settle(&mut self.scroll, view, seen, ruler);
         }
     }

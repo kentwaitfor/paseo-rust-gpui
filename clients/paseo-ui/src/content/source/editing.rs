@@ -10,7 +10,7 @@ use paseo_content::source::commands::{self, Direction};
 use super::super::face::Fonts;
 use super::keys::{Command, Erased, Goal, command};
 use super::ruler::Measure;
-use super::{Laid, Source, SourceEvent, colors};
+use super::{Follows, Laid, Source, SourceEvent, colors};
 use crate::shortcut::Keyboard;
 
 use Direction::{Ahead, Back};
@@ -76,6 +76,10 @@ impl Source {
         }
         if command == Command::Collapse {
             self.leaves_until = (self.clock)(cx) + LEAVING;
+            if self.finding.is_open() {
+                cx.stop_propagation();
+                return cx.emit(SourceEvent::StopsFinding);
+            }
             if self.buffer.selection().is_empty() {
                 return;
             }
@@ -157,6 +161,8 @@ impl Source {
                 return self.changed(cx);
             }
             Command::Save => return cx.emit(SourceEvent::Saves),
+            Command::Find(Ahead) => return self.find_next(cx),
+            Command::Find(Back) => return self.find_previous(cx),
         };
         if let Some(edit) = edit {
             self.edit(edit, cx);
@@ -180,7 +186,7 @@ impl Source {
         self.edit(edit, cx);
     }
 
-    fn edit(&mut self, edit: Edit, cx: &mut Context<Self>) {
+    pub(super) fn edit(&mut self, edit: Edit, cx: &mut Context<Self>) {
         let now = (self.clock)(cx);
         self.buffer.edit(edit, now);
         self.changed(cx);
@@ -198,6 +204,7 @@ impl Source {
                 }
             }
             self.colors = own.into();
+            self.finding.count(self.buffer.text());
             self.color(cx);
             cx.emit(SourceEvent::Edited);
         }
@@ -208,7 +215,7 @@ impl Source {
     pub(super) fn moved(&mut self, ends_row: bool, cx: &mut Context<Self>) {
         self.ends_row = ends_row;
         self.wanted_x = None;
-        self.follows_caret = true;
+        self.follows = Some(Follows::Caret);
         self.light(cx);
     }
 

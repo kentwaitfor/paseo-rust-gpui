@@ -63,3 +63,5 @@ pub const FILE_STATUS: Name = Name::new("file-editor-status");
 pub const FILE_SAVING: Name = Name::new("file-editor-saving");
 pub const FILE_OVERWRITE: Name = Name::new("file-overwrite");
 pub const FILE_RELOAD: Name = Name::new("file-reload");
+/// Not in Paseo, where it has only a label.
+pub const FILE_FIND: Name = Name::new("file-find");

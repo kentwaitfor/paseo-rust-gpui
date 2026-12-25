@@ -22,7 +22,7 @@ impl Keyboard {
         Self::Other
     };
 
-    pub(crate) fn of(cx: &App) -> Self {
+    pub fn of(cx: &App) -> Self {
         *cx.global()
     }
 }

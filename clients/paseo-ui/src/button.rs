@@ -13,6 +13,7 @@ use crate::layout::Sizing;
 use crate::names::{Name, Named};
 use crate::shortcut::{Keyboard, Shortcut};
 use crate::theme::{ActiveTheme, Theme, icon, radius};
+use crate::tight::tight;
 
 /// Where a button is, which decides its size and shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,7 +150,7 @@ pub fn ghost_button(
         .text_color(theme.colors.foreground_muted)
         .hover(move |button| button.text_color(bright))
         .active(|button| button.opacity(0.85))
-        .child(label);
+        .child(tight(label));
     Control::new(name, button, Ring::Around(radius::FULL))
 }
 

@@ -300,6 +300,13 @@ impl Control {
         self
     }
 
+    /// Tells screen readers whether what it opens is open.
+    #[must_use]
+    pub fn expanded(mut self, is_expanded: bool) -> Self {
+        self.button = self.button.aria_expanded(is_expanded);
+        self
+    }
+
     pub fn tooltip(mut self, tooltip: Tooltip) -> Self {
         self.hint = Some(Hint::Tooltip(tooltip));
         self
@@ -368,7 +375,9 @@ impl RenderOnce for Control {
         let ring = has_keyboard.then(|| ring.draw(cx.theme())).flatten();
         let button = button.relative();
         let button = if is_disabled {
-            button
+            // It keeps the keyboard if it has it, so that what is around it still hears the keys.
+            let is_focused = focus.is_focused(window);
+            button.when(is_focused, |button| button.track_focus(focus))
         } else {
             button.track_focus(focus).cursor_pointer().children(ring)
         };
