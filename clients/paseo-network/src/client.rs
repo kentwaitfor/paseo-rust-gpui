@@ -195,9 +195,15 @@ impl Client {
     }
 
     pub async fn ask<A: Ask>(&self, asked: A) -> Result<Reply<A>, Failure> {
-        let question = asked.into();
-        let answer = self.order(|answered| Order::Ask(question, answered)).await;
-        answer.map(Reply::new)
+        self.ask_any(asked.into()).await.map(Reply::new)
+    }
+
+    /// For questions whose kind is only known when the program runs.
+    pub(crate) async fn ask_any(
+        &self,
+        question: Question,
+    ) -> Result<Arc<SessionOutboundMessage>, Failure> {
+        self.order(|answered| Order::Ask(question, answered)).await
     }
 
     /// Tells the daemon something that has no answer.

@@ -3,6 +3,10 @@
 use percent_encoding::percent_decode_str;
 use url::Url;
 
+mod cloning;
+
+pub use cloning::{BadSource, Protocol, Source, is_github_name};
+
 /// How Git reaches a repository.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
