@@ -15,6 +15,7 @@ pub enum Icon {
     ArrowDownUp,
     ArrowLeft,
     ArrowLeftToLine,
+    ArrowLeft,
     ArrowRight,
     ArrowRightLeft,
     ArrowRightToLine,
