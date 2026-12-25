@@ -9,6 +9,12 @@ const PROVIDER_PROGRAMS = new Set([
   ...["goose", "hermes", "vibe-acp", "muse", "fx", "hoplite"],
 ]);
 
+/** Programs that talk to code hosts with the user's sign-in there. */
+const CODE_HOST_PROGRAMS = ["gh", "glab", "tea"];
+
+/** All programs that a daemon under test must not find. */
+const HIDDEN_PROGRAMS = new Set([...PROVIDER_PROGRAMS, ...CODE_HOST_PROGRAMS]);
+
 /** Where people install programs. A login shell can add these folders to a PATH that does not have them. */
 const USUAL_FOLDERS = [path.join(os.homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
 
@@ -24,8 +30,8 @@ export function installedProviders(searchPath: string): string[] {
 const standIns = new Map<string, string>();
 
 /**
- * The same PATH without the providers' programs, so that a daemon finds no real one. A folder with such a program is
- * replaced by a folder of links to everything else in it. To a daemon, the providers are not installed.
+ * The same PATH without the providers' programs and those for code hosts, so that a daemon finds no real one. A folder
+ * with such a program is replaced by a folder of links to everything else in it. To a daemon, they are not installed.
  */
 export function withoutProviders(searchPath: string): string {
   return searchPath
@@ -43,11 +49,11 @@ function withoutProvidersIn(folder: string): string {
     // Programs cannot be found in it either.
     return folder;
   }
-  if (!names.some((name) => PROVIDER_PROGRAMS.has(name))) return folder;
+  if (!names.some((name) => HIDDEN_PROGRAMS.has(name))) return folder;
   const standIn = mkdtempSync(path.join(os.tmpdir(), "without-providers-"));
   process.once("exit", () => rmSync(standIn, { recursive: true, force: true }));
   for (const name of names) {
-    if (!PROVIDER_PROGRAMS.has(name)) symlinkSync(path.resolve(folder, name), path.join(standIn, name));
+    if (!HIDDEN_PROGRAMS.has(name)) symlinkSync(path.resolve(folder, name), path.join(standIn, name));
   }
   standIns.set(folder, standIn);
   return standIn;
