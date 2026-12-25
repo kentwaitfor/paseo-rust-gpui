@@ -514,3 +514,48 @@ fn an_unfinished_link_leads_nowhere() {
     person.clicks("a page", 1);
     assert_eq!(person.followed.take()[0].0.url, "https://a.b");
 }
+
+#[test]
+fn what_an_agent_writes_comes_at_an_even_pace() {
+    let mut person = Person::reads(&["Hello"]);
+    let text = person.texts[0].clone();
+    let whole = "Hello, this is a long answer that arrives all at once";
+    person.driver.update(|window, cx| {
+        text.update(cx, |text, cx| {
+            let options = Options::default();
+            text.grow(whole, Growth::Growing, options, window, cx);
+        });
+    });
+    let mut shown = |wait: u64| {
+        person.driver.wait(Duration::from_millis(wait));
+        let text = person.texts[0].clone();
+        person.driver.update(|_, cx| text.read(cx).source())
+    };
+    let mut last = shown(0).len();
+    let mut steps = 0;
+    while last < whole.len() {
+        let now = shown(17);
+        assert!(whole.starts_with(&now));
+        assert!(now.len() > last && now.len() <= last + 6, "{now}");
+        last = now.len();
+        steps += 1;
+    }
+    assert!(steps > 10, "{steps}");
+}
+
+#[test]
+fn a_line_can_end_between_a_long_link_and_what_follows() {
+    let mut breaks = 0;
+    for length in 40..110 {
+        let mut person = Person::reads(&[&format!(
+            "a [{}Z](https://example.com),,,, or",
+            "n".repeat(length)
+        )]);
+        let (link, after) = (person.find("Z"), person.find(",,,, or"));
+        if after.y > link.y {
+            assert_eq!(after.x, px(0.), "{length}");
+            breaks += 1;
+        }
+    }
+    assert!(breaks > 0, "no commas came to another line");
+}

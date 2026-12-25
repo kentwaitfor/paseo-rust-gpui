@@ -1,0 +1,422 @@
+//! The small marks that lead the items: how a workspace is, and which project it belongs to.
+
+use std::f32::consts::TAU;
+
+use gpui::prelude::*;
+use gpui::{AnyElement, Div, Pixels, SharedString, Stateful, StyleRefinement, Svg, div, px, svg};
+use paseo_ui::color::Color;
+use paseo_ui::icon::Icon;
+use paseo_ui::layout::Sizing;
+use paseo_ui::loader::RunningRing;
+use paseo_ui::names::Named;
+use paseo_ui::theme::Theme;
+use paseo_workspaces::{Kind, ProjectKey, State, Workspace};
+
+use crate::names;
+use crate::sizes::{Sizes, TITLE_LINE};
+
+const DOT: Pixels = px(6.);
+const ALERT: Pixels = px(12.);
+/// The place of a mark that something goes round in.
+const RING_FRAME: Pixels = px(14.);
+/// On the picture of a project, over its corner.
+const BADGE: Pixels = px(12.);
+const BADGE_BEYOND: Pixels = px(4.);
+
+/// What the item paints behind a mark, which cuts itself out of the picture below with it.
+#[derive(Debug, Clone)]
+pub(crate) struct Backdrop {
+    /// The item, by the name of its group.
+    pub(crate) item: SharedString,
+    pub(crate) is_selected: bool,
+    is_tab: bool,
+}
+
+impl Backdrop {
+    pub(crate) fn of_item(item: SharedString, is_selected: bool) -> Self {
+        Self {
+            item,
+            is_selected,
+            is_tab: false,
+        }
+    }
+
+    pub(crate) fn of_tab(item: SharedString, is_selected: bool) -> Self {
+        Self {
+            item,
+            is_selected,
+            is_tab: true,
+        }
+    }
+
+    /// As it is, under a mouse, and pressed or selected. A press does not change a tab.
+    fn colors(&self, theme: &Theme) -> [Color; 3] {
+        let colors = &theme.colors;
+        let [plain, hovered, pressed] = match self.is_tab {
+            true => [colors.surface0, colors.surface_hover, colors.surface_hover],
+            false => [
+                colors.surface_sidebar,
+                colors.surface_sidebar_hover,
+                colors.surface_sidebar_selected,
+            ],
+        };
+        match (self.is_selected, self.is_tab) {
+            (false, _) => [plain, hovered, pressed],
+            (true, false) => [pressed; 3],
+            (true, true) => [colors.surface_selected; 3],
+        }
+    }
+
+    /// `paint` gives the mark a color.
+    fn behind(
+        &self,
+        mark: Stateful<Div>,
+        paint: impl Fn(StyleRefinement, Color) -> StyleRefinement + Copy + 'static,
+        theme: &Theme,
+    ) -> Stateful<Div> {
+        let [plain, hovered, pressed] = self.colors(theme);
+        let mut mark = mark;
+        *mark.style() = paint(mark.style().clone(), plain);
+        mark.group_hover(self.item.clone(), move |mark| paint(mark, hovered))
+            .group_active(self.item.clone(), move |mark| paint(mark, pressed))
+    }
+}
+
+/// `None` where there is nothing to tell.
+fn color(state: State, theme: &Theme) -> Option<Color> {
+    let colors = &theme.colors;
+    match state {
+        State::NeedsInput => Some(colors.signals.status_dot_warning),
+        State::Failed => Some(colors.signals.status_dot_danger),
+        State::Attention => Some(colors.signals.status_dot_success),
+        State::Running | State::Waiting => Some(colors.signals.status_dot_running),
+        State::Done => None,
+    }
+}
+
+fn dot(size: Pixels, color: Color) -> Div {
+    div().size(size).flex_none().rounded_full().bg(color)
+}
+
+/// In the middle of a place as high as the title beside it.
+fn slot(sizes: Sizes) -> Div {
+    div()
+        .relative()
+        .w(sizes.icon())
+        .h(TITLE_LINE)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+}
+
+fn drawing(inner: &str, box_size: f32, size: Pixels) -> Svg {
+    let file = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {box_size} {box_size}" fill="none" stroke-linecap="round" stroke-linejoin="round">{inner}</svg>"#
+    );
+    svg().data(file.as_bytes()).size(size).flex_none()
+}
+
+/// Eight short arcs. Their stroke is as thick at every size.
+fn dashes(size: Pixels, radius: Pixels) -> Svg {
+    let (size, radius) = (f32::from(size), f32::from(radius));
+    let dash = TAU * radius / 16.;
+    let middle = size / 2.;
+    let ring = format!(
+        r##"<circle cx="{middle}" cy="{middle}" r="{radius}" stroke="#000" stroke-width="1.5" stroke-linecap="butt" stroke-dasharray="{dash} {dash}" transform="rotate(-101.25 {middle} {middle})"/>"##
+    );
+    drawing(&ring, size, px(size))
+}
+
+/// As large as an icon of this size, for beside them.
+pub(crate) fn waiting_icon(size: Pixels) -> Svg {
+    dashes(size, size * 10. / 24.)
+}
+
+fn waiting_ring() -> Svg {
+    dashes(px(10.), px(4.25))
+}
+
+const fn stroke(sizing: Sizing) -> f32 {
+    match sizing {
+        Sizing::Pointer => 1.5,
+        Sizing::Touch => 1.75,
+    }
+}
+
+/// A circle like those of the icons, with something in it.
+fn circle(inner: &str, size: Pixels, sizing: Sizing) -> Svg {
+    let stroke = stroke(sizing);
+    let radius = (24. - stroke) / 2.;
+    let ring = format!(
+        r##"<g stroke="#000" stroke-width="{stroke}"><circle cx="12" cy="12" r="{radius}"/>{inner}</g>"##
+    );
+    drawing(&ring, 24., size)
+}
+
+pub(crate) fn passed(size: Pixels, sizing: Sizing) -> Svg {
+    circle(r#"<path d="M8 12.5L11 15.5L16.5 9"/>"#, size, sizing)
+}
+
+pub(crate) fn failed(size: Pixels, sizing: Sizing) -> Svg {
+    let cross = r#"<path d="M8.5 8.5L15.5 15.5M15.5 8.5L8.5 15.5"/>"#;
+    circle(cross, size, sizing)
+}
+
+/// A pie of which so many quarters are there.
+pub(crate) fn pie(quarters: usize, size: Pixels, sizing: Sizing) -> Svg {
+    let end = match quarters {
+        0 => return circle("", size, sizing),
+        1 => "0 0 1 19 12",
+        2 => "0 0 1 12 19",
+        3 => "0 1 1 5 12",
+        _ => "0 1 1 12 19A7 7 0 0 1 12 5",
+    };
+    let pie = format!(r##"<path d="M12 12L12 5A7 7 {end}Z" fill="#000" stroke="none"/>"##);
+    circle(&pie, size, sizing)
+}
+
+fn alert(sizing: Sizing, theme: &Theme) -> Div {
+    let circle = drawing(
+        r##"<circle cx="12" cy="12" r="10" fill="#000"/>"##,
+        24.,
+        ALERT,
+    );
+    let place = |drawing: Svg| drawing.absolute().inset_0();
+    div()
+        .relative()
+        .size(ALERT)
+        .flex_none()
+        .child(place(circle).text_color(theme.colors.signals.status_dot_warning))
+        .child(place(Icon::CircleAlert.draw(ALERT, sizing)).text_color(theme.colors.surface0))
+}
+
+fn ring_frame() -> Div {
+    div()
+        .size(RING_FRAME)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+}
+
+/// How a workspace is, before its title.
+pub(crate) fn status(own: &Workspace, sizes: Sizes, theme: &Theme) -> Stateful<Div> {
+    let running = theme.colors.signals.status_dot_running;
+    let mark = match own.state {
+        State::Running => ring_frame().child(RunningRing::new(running)),
+        State::Waiting => ring_frame().child(
+            div()
+                .named(names::WAITING_RING)
+                .child(waiting_ring().text_color(running)),
+        ),
+        State::NeedsInput => alert(sizes.sizing, theme),
+        State::Attention => dot(DOT, theme.colors.signals.status_dot_success),
+        // Without it, the row would look like the header of a project.
+        State::Done => dot(DOT, theme.colors.foreground_extra_muted).opacity(0.3),
+        State::Failed => div().child(
+            kind(own.kind)
+                .draw(sizes.small_icon(), sizes.sizing)
+                .text_color(theme.colors.foreground_muted),
+        ),
+    };
+    let badge = (own.state == State::Failed).then(|| {
+        dot(DOT + px(2.), theme.colors.signals.status_dot_danger)
+            .absolute()
+            .right_0()
+            .bottom_0()
+            .border_1()
+            .border_color(theme.colors.surface0)
+    });
+    slot(sizes)
+        .child(mark)
+        .children(badge)
+        .named(names::status(own.state))
+}
+
+const fn kind(kind: Kind) -> Icon {
+    match kind {
+        Kind::Folder => Icon::Folder,
+        Kind::LocalCheckout => Icon::Monitor,
+        Kind::Worktree => Icon::FolderGit2,
+    }
+}
+
+/// The picture of a project, with how it is in the corner.
+pub(crate) fn project(
+    (key, name): (&ProjectKey, &str),
+    state: Option<State>,
+    backdrop: &Backdrop,
+    sizes: Sizes,
+    theme: &Theme,
+) -> Div {
+    let size = sizes.icon();
+    let tile = div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded((size / 4.).round())
+        .bg(identity(&key.0))
+        .text_size(px(9.))
+        .line_height(px(11.))
+        .text_color(Color::WHITE)
+        .children(initial(name));
+    let badge = state.and_then(|state| badge(state, backdrop, sizes.sizing, theme));
+    slot(sizes).child(
+        div()
+            .relative()
+            .size(size)
+            .flex_none()
+            .child(tile)
+            .children(badge),
+    )
+}
+
+fn badge(state: State, backdrop: &Backdrop, sizing: Sizing, theme: &Theme) -> Option<AnyElement> {
+    let color = color(state, theme)?;
+    let (frame, mark) = match state {
+        State::Running => (ring_frame(), RunningRing::new(color).into_any_element()),
+        State::Waiting => (
+            ring_frame(),
+            waiting_ring().text_color(color).into_any_element(),
+        ),
+        State::NeedsInput => (div(), alert(sizing, theme).into_any_element()),
+        _ => (div(), dot(DOT, color).into_any_element()),
+    };
+    let is_ring = matches!(state, State::Running | State::Waiting);
+    // Around the same middle.
+    let (size, beyond) = if is_ring {
+        (RING_FRAME, BADGE_BEYOND + (RING_FRAME - BADGE) / 2.)
+    } else {
+        (BADGE, BADGE_BEYOND)
+    };
+    let badge = frame
+        .absolute()
+        .right(-beyond)
+        .bottom(-beyond)
+        .size(size)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .child(mark)
+        .named(names::PROJECT_BADGE)
+        .role(gpui::Role::Status)
+        .aria_label(state.label());
+    Some(
+        backdrop
+            .behind(badge, |mark, color| mark.bg(color), theme)
+            .into_any_element(),
+    )
+}
+
+/// The icon of an agent, with how it is in the corner.
+pub(crate) fn agent(state: Option<State>, icon: Color, backdrop: &Backdrop, theme: &Theme) -> Div {
+    const SIZE: Pixels = px(14.);
+    let hovered = theme.colors.foreground;
+    let corner = |beyond: Pixels| div().absolute().right(-beyond).bottom(-beyond);
+    let ring = |drawing: AnyElement, label: &'static str| {
+        let ring = corner(px(5.))
+            .rounded_full()
+            .child(ring_frame().child(drawing));
+        let ring = ring.named(names::TAB_BADGE).role(gpui::Role::Status);
+        backdrop.behind(ring.aria_label(label), |mark, color| mark.bg(color), theme)
+    };
+    let dot = |color: Color| {
+        let dot = corner(px(2.)).size(DOT + px(2.)).rounded_full();
+        let dot = dot.bg(color).border_1().named(names::TAB_BADGE);
+        backdrop.behind(dot, |mark, color| mark.border_color(color), theme)
+    };
+    let badge = state.and_then(|state| {
+        let color = color(state, theme)?;
+        Some(match state {
+            State::Running => ring(RunningRing::new(color).into_any_element(), "Agent running"),
+            State::Waiting => ring(
+                waiting_ring().text_color(color).into_any_element(),
+                "Agent waiting",
+            ),
+            State::NeedsInput => corner(px(3.))
+                .child(alert(Sizing::Pointer, theme))
+                .named(names::TAB_BADGE),
+            State::Failed | State::Attention | State::Done => dot(color),
+        })
+    });
+    let icon = Icon::Bot.draw(SIZE, Sizing::Pointer).text_color(icon);
+    let icon = icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered));
+    let place = div().relative().size(SIZE).flex_none();
+    place.child(icon).children(badge)
+}
+
+/// What stands before the name of a state.
+pub(crate) fn state(state: State, sizes: Sizes, theme: &Theme) -> Svg {
+    let (size, sizing) = (sizes.small_icon(), sizes.sizing);
+    let drawing = match state {
+        State::NeedsInput => Icon::CircleAlert.draw(size, sizing),
+        State::Failed => Icon::CircleX.draw(size, sizing),
+        State::Attention | State::Done => Icon::CircleCheck.draw(size, sizing),
+        State::Running => pie(2, size, sizing),
+        State::Waiting => waiting_icon(size),
+    };
+    drawing.text_color(color(state, theme).unwrap_or(theme.colors.foreground_muted))
+}
+
+/// The order is part of it: with another one, every project would change its color.
+const IDENTITIES: [Color; 10] = [
+    Color::hex(0x7a6aa8),
+    Color::hex(0x3d7ea6),
+    Color::hex(0x388068),
+    Color::hex(0xa4673a),
+    Color::hex(0xb05c80),
+    Color::hex(0x6a70b8),
+    Color::hex(0x368080),
+    Color::hex(0xb06260),
+    Color::hex(0x8f7838),
+    Color::hex(0x5179b0),
+];
+
+/// The color that a project has everywhere.
+fn identity(key: &str) -> Color {
+    let first_unit = |letter: char| u32::from(letter.encode_utf16(&mut [0; 2])[0]);
+    let hash = key
+        .chars()
+        .map(first_unit)
+        .fold(0_u32, |hash, unit| hash.wrapping_mul(31).wrapping_add(unit));
+    IDENTITIES[hash as usize % IDENTITIES.len()]
+}
+
+/// Of the last part of a name such as "owner/repository".
+fn initial(name: &str) -> Option<String> {
+    let last = name.trim().rsplit('/').find(|part| !part.is_empty());
+    let first = last.unwrap_or(name).trim().chars().next()?;
+    first.to_uppercase().next().map(String::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_is_known_by_its_letter_and_color() {
+        for (name, letter) in [
+            ("owner/repository", Some("R")),
+            ("ärger", Some("Ä")),
+            (" x/ ", Some("X")),
+            ("//", Some("/")),
+            ("a/ß", Some("S")),
+            ("", None),
+        ] {
+            assert_eq!(initial(name).as_deref(), letter, "{name:?}");
+        }
+        // The original gives these the same.
+        for (key, color) in [
+            ("", 0),
+            ("remote:github.com/a/b", 7),
+            ("/work/ä", 3),
+            ("😀", 7),
+        ] {
+            assert!(identity(key) == IDENTITIES[color], "{key:?}");
+        }
+    }
+}

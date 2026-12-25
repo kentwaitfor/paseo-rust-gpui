@@ -1,17 +1,19 @@
 //! Does one step of the preparation of a text and writes the result as `compare/preparation.mjs` does for Paseo.
 
-use std::ops::Range;
+use std::{ops::Range, time::Duration};
 
 use paseo_content::{
+    changes,
     links::{
         Context, FileTarget, Finder, Link, PicturePlace, classify, looks_like_file, picture_place,
     },
     markdown::{
         Breaks, parse,
         prepare::{
-            Destinations, ImageState, Options, PENDING_IMAGE, Prepared, Splitter, Stabilizer,
-            adapt, blocks, normalize, prepare,
+            Destinations, Growth, ImageState, Options, PENDING_IMAGE, Prepared, Splitter,
+            Stabilizer, adapt, blocks, normalize, prepare,
         },
+        reveal::Reveal,
         syntax::{Extensions, Kind, NodeId, Tree, outline},
     },
 };
@@ -60,6 +62,12 @@ pub fn run(case: &Value) -> Value {
             common::to_json(&document)
         }
         "stream" => stream(text),
+        "unified" => changed(&changes::parse(text)),
+        "compared" => {
+            let (before, after) = text.split_once('\0').expect("two texts");
+            changed(&changes::compare(before, after))
+        }
+        "reveal" => revealed(text, options),
         step => panic!("no such step: {step}"),
     }
 }
@@ -222,6 +230,64 @@ fn source(text: &str, options: &Value) -> Value {
         })
         .collect();
     json!([rendered(&prepared), images])
+}
+
+/// What is shown of a text that comes in lumps, after each of them and after each frame.
+fn changed(lines: &[changes::Line]) -> Value {
+    let line = |line: &changes::Line| {
+        let kind = match line.kind {
+            changes::Kind::Added => "add",
+            changes::Kind::Removed => "remove",
+            changes::Kind::Context => "context",
+            changes::Kind::Header => "header",
+        };
+        json!([
+            kind,
+            line.text,
+            Places::new(&line.text).ranges(&line.changed)
+        ])
+    };
+    lines.iter().map(line).collect()
+}
+
+fn revealed(text: &str, options: &Value) -> Value {
+    let numbers = |list: &Value| -> Vec<u64> {
+        let list = list.as_array().expect("a list").iter();
+        list.map(|number| number.as_u64().expect("a number"))
+            .collect()
+    };
+    let mut reveal = Reveal::new("");
+    let mut shown = Vec::new();
+    let (mut end, mut now) = (0, 0);
+    for (lump, frames) in options["lumps"]
+        .as_array()
+        .expect("lumps")
+        .iter()
+        .map(|lump| {
+            (
+                lump[0].as_u64().expect("a number") as usize,
+                numbers(&lump[1]),
+            )
+        })
+    {
+        end += text[end..]
+            .chars()
+            .take(lump)
+            .map(char::len_utf8)
+            .sum::<usize>();
+        reveal.set_text(&text[..end], Growth::Growing);
+        shown.push(reveal.shown().to_owned());
+        for wait in frames {
+            now += wait;
+            if !reveal.is_settled() {
+                reveal.advance(Duration::from_millis(now));
+            }
+            shown.push(reveal.shown().to_owned());
+        }
+    }
+    reveal.set_text(text, Growth::Complete);
+    shown.push(reveal.shown().to_owned());
+    json!(shown)
 }
 
 /// Reads a text as it grows, one character after the other, and then without its start.

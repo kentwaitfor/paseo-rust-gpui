@@ -12,6 +12,7 @@ mod key;
 mod list;
 mod project;
 mod state;
+mod tabs;
 mod workspace;
 
 pub use activity::{Activities, Activity};
@@ -21,4 +22,5 @@ pub use key::{HostId, ProjectKey, WorkspaceKey};
 pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
 pub use project::{Host, Told};
 pub use state::State;
-pub use workspace::{Service, Workspace};
+pub use tabs::{Tab, Tabs, tab_widths};
+pub use workspace::{Heading, Kind, Service, Workspace};

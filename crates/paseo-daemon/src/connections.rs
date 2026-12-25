@@ -5,6 +5,7 @@ mod agent_making;
 mod agent_requests;
 mod archives;
 mod change_requests;
+mod clearing;
 mod config_requests;
 mod creations;
 mod describe;
@@ -24,6 +25,7 @@ mod lists;
 mod naming;
 mod order;
 mod outbox;
+mod pairing;
 mod password_requests;
 mod project_requests;
 mod projectless;
@@ -45,12 +47,14 @@ mod subscription_id;
 pub mod terminal_reports;
 mod terminal_streams;
 mod terminal_tools;
+mod timeline_requests;
 mod tool_requests;
 mod voice;
 pub mod watching;
 pub mod web_app;
 mod wire;
 mod workspace_requests;
+mod worktree_archives;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -104,6 +108,7 @@ pub type Lanes = lanes::Lanes<workspace_requests::Put>;
 
 pub use guard::Peer;
 pub use lists::Lists;
+pub use pairing::Pairing;
 pub use screens::Screens;
 pub use server_info::ServerIdentity;
 pub use sessions::Sessions;
@@ -155,6 +160,7 @@ pub struct Daemon {
     /// The address that clients reach.
     pub listen: String,
     pub stopping: Stopping,
+    pub pairing: Pairing,
     pub web_app: WebApp,
 }
 

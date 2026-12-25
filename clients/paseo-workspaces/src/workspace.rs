@@ -2,8 +2,8 @@
 
 use paseo_client::chat::Time;
 use paseo_protocol::{
-    CreationSnapshotWorkspace, WorkspaceScriptHealth, WorkspaceScriptLifecycle,
-    WorkspaceScriptPayload, WorkspaceScriptPayloadType,
+    CreationSnapshotWorkspace, CreationSnapshotWorkspaceWorkspaceKind, WorkspaceScriptHealth,
+    WorkspaceScriptLifecycle, WorkspaceScriptPayload, WorkspaceScriptPayloadType,
 };
 
 use crate::activity::Activity;
@@ -18,6 +18,7 @@ pub struct Workspace {
     pub project: Option<ProjectKey>,
     pub project_name: Option<String>,
     pub name: String,
+    pub kind: Kind,
     pub branch: Option<String>,
     pub state: State,
     /// Since when it is in this state.
@@ -33,6 +34,59 @@ pub struct Workspace {
     pub(crate) last_prompt: Option<Time>,
     /// As the daemon writes it.
     pub(crate) pinned: Option<String>,
+}
+
+/// What stands above an open workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heading {
+    pub title: String,
+    /// The name of its project.
+    pub project: Option<String>,
+}
+
+impl Heading {
+    pub fn of(said: &CreationSnapshotWorkspace) -> Self {
+        Self {
+            title: said.name.clone(),
+            project: project_name(said),
+        }
+    }
+
+    /// The project does not only repeat the title.
+    pub fn is_project_news(&self) -> bool {
+        let plain = |text: &str| text.trim().to_lowercase();
+        let title = plain(&self.title);
+        let project = self.project.as_deref().map(plain);
+        project.is_some_and(|project| project.is_empty() || project != title)
+    }
+}
+
+fn project_name(said: &CreationSnapshotWorkspace) -> Option<String> {
+    let id = said.project_id.as_deref()?;
+    let own = said.project_custom_name.clone().flatten();
+    let name = own.or_else(|| said.project_display_name.clone());
+    Some(name.unwrap_or_else(|| name_from_id(id).into()))
+}
+
+/// What its folder is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Folder,
+    /// The user's own copy of a repository.
+    LocalCheckout,
+    /// A copy that was made beside it with `git worktree`.
+    Worktree,
+}
+
+impl From<CreationSnapshotWorkspaceWorkspaceKind> for Kind {
+    fn from(said: CreationSnapshotWorkspaceWorkspaceKind) -> Self {
+        use CreationSnapshotWorkspaceWorkspaceKind as Said;
+        match said {
+            Said::LocalCheckout => Self::LocalCheckout,
+            Said::Worktree => Self::Worktree,
+            Said::Directory | Said::Checkout => Self::Folder,
+        }
+    }
 }
 
 /// A program of the workspace that others can reach, such as a web server.
@@ -69,12 +123,9 @@ impl Workspace {
                 id: said.id.clone(),
             },
             project,
-            project_name: said.project_id.as_deref().map(|id| {
-                flat(&said.project_custom_name)
-                    .or_else(|| said.project_display_name.clone())
-                    .unwrap_or_else(|| name_from_id(id).into())
-            }),
+            project_name: project_name(said),
             name: said.name.clone(),
+            kind: said.workspace_kind.into(),
             branch: branch
                 .map(|branch| branch.trim().to_owned())
                 .filter(|branch| !branch.is_empty() && branch != "HEAD"),
@@ -122,4 +173,25 @@ fn name_from_id(id: &str) -> &str {
         None => last(),
     };
     name.unwrap_or(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_that_repeats_the_title_is_no_news() {
+        for (title, project, is_news) in [
+            ("main", Some("repo"), true),
+            ("Repo ", Some("repo"), false),
+            ("main", None, false),
+            ("", Some(""), true),
+        ] {
+            let heading = Heading {
+                title: title.into(),
+                project: project.map(Into::into),
+            };
+            assert_eq!(heading.is_project_news(), is_news, "{title:?} {project:?}");
+        }
+    }
 }

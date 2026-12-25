@@ -3,12 +3,14 @@
 //! The rules are those of [`paseo_client::Connection`]. A [`Client`] runs one, and gives the app
 //! something to call from any task, whatever executor it runs on.
 
+mod checkouts;
 mod client;
 mod network;
 mod prompts;
 mod shelf;
 #[cfg(not(target_family = "wasm"))]
 mod sqlite;
+mod terminals;
 
 #[cfg(target_family = "wasm")]
 mod browser;
@@ -17,9 +19,11 @@ mod indexed;
 #[cfg(not(target_family = "wasm"))]
 mod native;
 
+pub use checkouts::{Checkout, Progresses, Watched};
 pub use client::{
     Client, Early, Event, Followed, FollowedChats, Intended, News, Reply, Status, Subscription,
     Synced, Viewer,
 };
 pub use prompts::{Delivered, Missed, Queue, Shows, Undelivered};
 pub use shelf::{Kept, Shelf, StoreError};
+pub use terminals::{NewTerminal, WorkspaceTerminals};

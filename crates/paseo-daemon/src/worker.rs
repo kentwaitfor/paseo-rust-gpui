@@ -21,8 +21,8 @@ use crate::agents::Agents;
 use crate::catalogs::{self, Catalogs, Known};
 use crate::config::{Config, Settings, catalog_limit};
 use crate::connections::{
-    self, Creations, Daemon, Downloads, Lists, Peer, Screens, ServerIdentity, Sessions, WebApp,
-    agent_door, settings, terminal_reports,
+    self, Creations, Daemon, Downloads, Lists, Pairing, Peer, Screens, ServerIdentity, Sessions,
+    WebApp, agent_door, settings, terminal_reports,
 };
 use crate::icons::Icons;
 use crate::installations::Installations;
@@ -87,7 +87,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         })
     };
     let known = make(&config.settings).context("config.json: agents.providers")?;
-    identity::key_pair(&config.home)?;
+    let public_key = identity::key_pair(&config.home)?;
     opencode::unpack_first(&config.home).context("cannot write the plugin for OpenCode")?;
     let storage = Storage::open(&config.home)?;
     let user_home = config.user_home.to_string_lossy().into_owned();
@@ -151,6 +151,10 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         workspaces,
         listen: listen.clone(),
         stopping: stopping.clone(),
+        pairing: Pairing {
+            public_key,
+            relay: config.relay,
+        },
         web_app: WebApp {
             folder: config.web_app,
             proxies: config.proxies,

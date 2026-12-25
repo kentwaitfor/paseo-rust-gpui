@@ -8,6 +8,7 @@ pub mod address;
 pub mod cache;
 pub mod chat;
 pub mod chats;
+pub mod checkouts;
 pub mod connection;
 pub mod directory;
 pub mod frames;
@@ -16,6 +17,7 @@ mod liveness;
 pub mod prompts;
 pub mod questions;
 pub mod synced;
+pub mod terminals;
 pub mod time;
 pub mod upload;
 
