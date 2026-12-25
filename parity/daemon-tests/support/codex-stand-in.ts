@@ -57,6 +57,15 @@ export class CodexStandIn {
     writeFileSync(path.join(this.#folder, "stand-in-skills.json"), JSON.stringify(skills));
   }
 
+  /** The program can make plans from now on. "PLAN a | b" and "PROPOSE text" let it do so. */
+  offerPlans(): void {
+    const modes = [
+      { name: "Plan", mode: "plan" },
+      { name: "Code", mode: "default" },
+    ];
+    writeFileSync(path.join(this.#folder, "stand-in-modes.json"), JSON.stringify(modes));
+  }
+
   /** Adds text to the message of a turn that was started with the prompt SAY_WHAT_THE_TEST_SAYS. */
   say(text: string): void {
     this.#append("stand-in-say", text);
