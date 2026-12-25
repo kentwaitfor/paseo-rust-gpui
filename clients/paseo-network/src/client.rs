@@ -24,8 +24,9 @@ use paseo_client::time::Moment;
 use paseo_client::upload::File;
 use paseo_client::{Ask, Connection, Failure, Question, Settings, State};
 use paseo_protocol::{
-    AgentSnapshotPayload, FileUploadRequest, FileUploadResponsePayload, SessionInboundMessage,
-    SessionOutboundMessage, SubscribeTerminalResponsePayload, UploadedFileAttachment,
+    AgentSnapshotPayload, FileUploadRequest, FileUploadResponsePayload, MutableDaemonConfig,
+    MutableDaemonConfigPatch, SessionInboundMessage, SessionOutboundMessage,
+    SubscribeTerminalResponsePayload, UploadedFileAttachment,
 };
 use tokio::sync::mpsc::{
     UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel,
@@ -112,6 +113,7 @@ pub(crate) enum Order {
     WithFiles(FileWork),
     WithTerminals(TerminalWork),
     FollowConfig,
+    ChangeConfig(daemon_config::Change, daemon_config::Written),
 }
 
 /// Names a subscription before the connection knows of it.
@@ -322,6 +324,24 @@ impl Client {
         FollowedConfig {
             shown: self.config.clone(),
         }
+    }
+
+    /// Changes the settings of the daemon, once the changes before this one are written. `change`
+    /// gets the newest settings, and says nothing if there is nothing to do any more. False if
+    /// nothing was written, also because the settings are not known yet.
+    pub async fn change_daemon_config(
+        &self,
+        change: impl FnOnce(&MutableDaemonConfig) -> Option<MutableDaemonConfigPatch> + Send + 'static,
+    ) -> Result<bool, Failure> {
+        let (sender, written) = oneshot::channel();
+        let tell = Box::new(move |result| {
+            // Nobody may wait for it any more.
+            let _ = sender.send(result);
+        });
+        let _ = self
+            .orders
+            .send(Order::ChangeConfig(Box::new(change), tell));
+        written.await.unwrap_or(Err(Failure::Closed))
     }
 
     /// For a part of the interface that shows chats.
@@ -1040,6 +1060,10 @@ impl<N: Network> Driver<N> {
                 self.directory.hurry_archiving(now, &mut self.connection);
             }
             Order::FollowConfig => self.config.follow(now, &mut self.connection),
+            Order::ChangeConfig(change, written) => {
+                self.config
+                    .change(now, &mut self.connection, change, written);
+            }
             Order::WithTerminals(act) => act(&mut self.terminals, &mut self.connection, now),
             Order::WithChats(act) => {
                 let mut around = Around {
