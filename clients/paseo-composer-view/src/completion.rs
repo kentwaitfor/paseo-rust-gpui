@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
@@ -22,6 +22,7 @@ use paseo_ui::layout::Sizing;
 use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::Named;
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
+use web_time::Instant;
 
 use crate::names;
 use crate::sizes::{Sizes, is_compact};

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{Context, Window};
 use paseo_client::Failure;
@@ -16,6 +16,7 @@ use paseo_protocol::{
     ListCommandsResponsePayloadCommandsItemKind as CommandKind, ProviderSnapshotEntry,
     ProviderSnapshotEntryStatus,
 };
+use web_time::Instant;
 
 use crate::screens::Screens;
 

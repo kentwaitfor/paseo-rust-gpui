@@ -4117,6 +4117,7 @@ dependencies = [
  "paseo-protocol",
  "paseo-ui",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]
@@ -4228,6 +4229,7 @@ dependencies = [
  "paseo-workspaces-view",
  "serde",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]
