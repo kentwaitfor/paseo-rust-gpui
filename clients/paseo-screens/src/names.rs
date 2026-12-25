@@ -32,6 +32,13 @@ pub const TERMINAL_PROBLEM: Name = Name::new("terminal-stream-error");
 pub const AGENT_ARCHIVED: Name = Name::new("agent-archived-toast");
 pub const UNDO_ARCHIVE: Name = Name::new("agent-archived-toast-undo");
 
+pub const ARCHIVED: Name = Name::new("agent-archived-callout");
+pub const UNARCHIVING: Name = Name::new("agent-unarchiving-callout");
+/// These two have no names in Paseo.
+pub const UNARCHIVE: Name = Name::new("agent-unarchive-button");
+pub const UNARCHIVING_SPINNER: Name = Name::new("agent-unarchiving-spinner");
+pub const UNARCHIVE_ERROR: Name = Name::new("agent-unarchive-error");
+
 pub fn rename_terminal(id: &str) -> Name {
     Name::of("workspace-tab-rename-modal-terminal", id)
 }

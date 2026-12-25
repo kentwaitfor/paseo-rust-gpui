@@ -57,6 +57,8 @@ use serde_json::{Value, json};
 
 #[path = "screens/adding.rs"]
 mod adding;
+#[path = "screens/archived.rs"]
+mod archived;
 #[path = "screens/archiving.rs"]
 mod archiving;
 #[path = "screens/attention.rs"]
@@ -728,7 +730,11 @@ impl App {
     }
 
     fn tell_while(&mut self, agents: Vec<Agent>, is_connected: bool) {
-        self.follow(Told {
+        self.follow(Self::told(agents, is_connected));
+    }
+
+    fn told(agents: Vec<Agent>, is_connected: bool) -> Told {
+        Told {
             host: Some("host".into()),
             is_connected,
             has_times: true,
@@ -751,7 +757,7 @@ impl App {
             keeps_profiles: true,
             directory: directory(agents),
             ..Told::default()
-        });
+        }
     }
 
     fn follow(&mut self, told: Told) {
