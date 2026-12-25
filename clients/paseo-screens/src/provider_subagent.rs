@@ -74,10 +74,11 @@ impl Screens {
             view
         });
         let own = key.clone();
-        cx.subscribe_in(&view, window, move |screens, _, event, _, _| match event {
+        cx.subscribe_in(&view, window, move |screens, _, event, _, cx| match event {
             ChatEvent::LoadOlder => screens.daemon.load_older_of_subagent(&own),
             // There is no view of a file yet, and a provider's subagent asks nobody.
             ChatEvent::OpenFile(_) | ChatEvent::Answer { .. } => {}
+            ChatEvent::OpenPage(url) => cx.open_url(url),
         })
         .detach();
         self.subagents.chats.insert(key, view);
