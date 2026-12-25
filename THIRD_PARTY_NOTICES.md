@@ -53,6 +53,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-chat/tests/original-calls.jsonl` | What Paseo's app told of 200 random tool calls, recorded from its source |
 | `clients/paseo-chat/tests/original-older.jsonl` | When Paseo's app loaded older messages in 30 random stories, recorded from its source |
 | `clients/paseo-chat-view/src` | Written in Rust after the chat screen of Paseo's app, with its texts, sizes and test IDs |
+| `clients/paseo-composer/src` | Written in Rust after the parts of Paseo's app that decide what its message box does, with their texts |
+| `clients/paseo-composer-view/src` | Written in Rust after the message box of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the list of workspaces shows |
 | `clients/paseo-screens/src` | Written in Rust after the way Paseo's app opens a workspace and shows that a chat loads, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, with its texts, sizes and test IDs |
@@ -76,6 +78,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-daemon/src/adapters/github/finding.rs` | The question about merging, and the order of the others, from Paseo's daemon |
 | `crates/paseo-daemon/src/adapters/github/batch.rs` | The questions about many pull requests at once, from Paseo's daemon |
 | `crates/paseo-core/src/pull_requests/looks.rs` | Written in Rust after the times at which Paseo's daemon asks GitHub again |
+| `crates/paseo-core/src/pull_requests/merging.rs`, `crates/paseo-daemon/src/adapters/github/acting.rs` | Written in Rust after the way Paseo's daemon opens and merges pull requests, with its rules and texts |
 | `docs/process-contract.md` | A description of the behavior of Paseo's daemon |
 | `crates/paseo-daemon/src/adapters/git/removing.rs`, `crates/paseo-daemon/src/adapters/git/making/again.rs`, `crates/paseo-daemon/src/connections/clearing.rs`, `crates/paseo-daemon/src/connections/worktree_archives.rs` | Written in Rust after the way Paseo deletes worktrees and makes them again, with its texts |
 | `crates/paseo-core/src/asking.rs`, `crates/paseo-core/src/git/wording.rs`, `crates/paseo-daemon/src/connections/wording.rs` | Written in Rust after the way Paseo lets a small model write commit messages and pull requests, with its texts |

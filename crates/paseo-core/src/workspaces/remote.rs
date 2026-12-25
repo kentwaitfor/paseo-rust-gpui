@@ -106,6 +106,7 @@ mod tests {
             branch: None,
             remote: remote.map(Into::into),
             main_root: main_root.map(Into::into),
+            ours: None,
         };
         let key = |path, checkout| project_key(path, &checkout, "srv");
         let github = Some("git@github.com:o/n");
