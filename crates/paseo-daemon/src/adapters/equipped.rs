@@ -7,6 +7,7 @@ use futures_util::future::BoxFuture;
 use paseo_core::agents::{
     About, Answer, Catalog, Change, Command, Earlier, Prompt, RemoteServer, Session, ToolServer,
 };
+use paseo_core::timeline::Item;
 use serde_json::{Map, Value};
 
 use crate::agent_keys::{AgentKey, AgentKeys, Holder};
@@ -255,6 +256,10 @@ impl Handle for Holding {
 
     fn is_over(&self) -> bool {
         self.handle.is_over()
+    }
+
+    fn repeated(&self) -> Option<Vec<Item>> {
+        self.handle.repeated()
     }
 
     fn close(&self) -> BoxFuture<'_, ()> {

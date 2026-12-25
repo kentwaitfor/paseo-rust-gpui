@@ -16,7 +16,7 @@ use paseo_core::agents::{
     About, Answer, Capabilities, Catalog, Change, Command, CommandKind, Earlier, Outcome, Prompt,
     Session,
 };
-use paseo_core::timeline::Cut;
+use paseo_core::timeline::{Cut, Item};
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
@@ -26,7 +26,7 @@ use self::catalog::{DEFAULT_MODE, DEFAULT_MODEL, models, modes, pace};
 use self::play::{Out, play};
 use self::script::{Replies, Script, delay};
 use crate::providers::{
-    Changed, Event, Extent, Handle, Opened, Opening, Past, Provider, ProviderError, Rewound,
+    Changed, Event, Extent, Handle, Opened, Opening, Past, Provider, ProviderError, Rewound, Row,
     Search, What, refuse_fixed_options,
 };
 
@@ -37,11 +37,11 @@ const FOLDER: &str = "/tmp/paseo-mock-load";
 
 #[derive(Default)]
 pub struct Mock {
-    /// The names of the user's messages in each conversation, as long as the daemon runs.
+    /// What was said in each conversation, as long as the daemon runs.
     said: StdMutex<HashMap<String, Said>>,
 }
 
-type Said = Arc<StdMutex<Vec<String>>>;
+type Said = Arc<StdMutex<Vec<Item>>>;
 
 impl Provider for Mock {
     fn about(&self) -> About {
@@ -117,13 +117,29 @@ impl Provider for Mock {
         Box::pin(async { Ok(Some(vec![])) })
     }
 
-    /// Any name will do, and nothing was said in the conversation yet.
+    /// Any name will do, and as in Paseo, nothing is known of the conversation then.
     fn past<'a>(
         &'a self,
         _: &'a str,
         _: &'a str,
     ) -> BoxFuture<'a, Result<Option<Past>, ProviderError>> {
         Box::pin(async { Ok(Some(Past::default())) })
+    }
+
+    fn replay<'a>(
+        &'a self,
+        session: &'a str,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<Past, ProviderError>> {
+        let said = lock(&self.said).get(session).map(|said| lock(said).clone());
+        let rows = said.unwrap_or_default().into_iter();
+        let rows = rows.map(|item| Row { item, at: None }).collect();
+        Box::pin(async {
+            Ok(Past {
+                rows,
+                ..Past::default()
+            })
+        })
     }
 }
 
@@ -150,6 +166,14 @@ struct Conversation {
 
 fn lock<T>(shared: &StdMutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The name of a message of the user.
+fn name(item: &Item) -> Option<&str> {
+    match item {
+        Item::UserMessage { message_id, .. } => message_id.as_deref(),
+        _ => None,
+    }
 }
 
 struct State {
@@ -228,16 +252,15 @@ impl Handle for Conversation {
                 Script::Ask(request) => Some(request.id.clone()),
                 _ => None,
             };
-            let out = Out::new(self.events.clone(), turn);
+            let out = Out::new(self.events.clone(), turn, Arc::clone(&self.said));
             let (copy, wait) = (out.clone(), delay(text));
             let (pace, pause) = (pace(&state.model), state.pause);
-            let (said, messages) = (Arc::clone(&self.said), prompt.ids.clone());
+            let messages = prompt.ids.clone();
             let words = text.to_owned();
             let task = tokio::spawn(async move {
                 tokio::time::sleep(wait).await;
                 if script != Script::Silence {
                     let name = Uuid::new_v4().to_string();
-                    lock(&said).push(name.clone());
                     let named = What::Named {
                         messages,
                         name,
@@ -322,7 +345,7 @@ impl Handle for Conversation {
                 return Err(ProviderError(error.clone()));
             }
             let mut said = lock(&self.said);
-            let Some(place) = said.iter().position(|name| name == message) else {
+            let Some(place) = said.iter().position(|item| name(item) == Some(message)) else {
                 return Err(ProviderError(format!(
                     "Mock rewind target {message} was not found in session history"
                 )));
@@ -339,8 +362,9 @@ impl Handle for Conversation {
     }
 
     fn messages(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>> {
-        let said = lock(&self.said).clone();
-        Box::pin(async move { Ok(said) })
+        let said = lock(&self.said);
+        let names = said.iter().filter_map(name).map(str::to_owned).collect();
+        Box::pin(async move { Ok(names) })
     }
 
     fn commands(&self) -> BoxFuture<'_, Result<Option<Vec<Command>>, ProviderError>> {

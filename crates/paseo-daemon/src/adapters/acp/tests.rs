@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use paseo_core::agents::{Answer, Change, Config, Mode, Outcome, Session};
+use paseo_core::agents::{Answer, Change, Config, Mode, Outcome, Prompt, Session};
 use paseo_core::timeline::{Item, ToolStatus};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -523,8 +523,14 @@ async fn an_agent_goes_on_with_an_earlier_conversation() {
     let opened = acp(LOADING).open(earlier()).await.unwrap();
     let mut events = opened.events;
     assert_eq!(opened.session.id, "s");
-    // What it repeats is no news.
+    // What it repeats is no news, but a reload asks for it.
     assert_eq!(said(&[next(&mut events).await]), "new");
+    let repeated = opened.handle.repeated().unwrap();
+    let [Item::AssistantMessage { text, .. }] = &repeated[..] else {
+        panic!("{repeated:?}");
+    };
+    assert_eq!(text, "old");
+    assert_eq!(opened.handle.repeated(), Some(vec![]));
     let refused = acp("").open(earlier()).await;
     let want = "acp does not support ACP session resume";
     assert_eq!(refused.err().unwrap().0, want);
@@ -535,6 +541,27 @@ async fn an_agent_goes_on_with_an_earlier_conversation() {
     opened.handle.prompt("1", &"x".into()).await.unwrap();
     turn(&mut events).await;
     assert_eq!(events.recv().await, None);
+}
+
+#[tokio::test]
+async fn a_message_keeps_the_name_that_the_app_gave_it() {
+    let script =
+        "case $method in session/prompt) answer '{\"stopReason\":\"end_turn\"}'; continue ;; esac";
+    let opened = open(script, Config::default()).await;
+    let mut events = opened.events;
+    let note = json!({ "type": "text", "text": ", with words" });
+    let prompt = Prompt {
+        ids: vec!["one".into()],
+        ..Prompt::new("Look", vec![], vec![note])
+    };
+    opened.handle.prompt("1", &prompt).await.unwrap();
+    let (events, _) = turn(&mut events).await;
+    let named = What::Named {
+        messages: vec!["one".into()],
+        name: "one".into(),
+        text: "Look, with words".into(),
+    };
+    assert!(events.iter().any(|event| event.what == named), "{events:?}");
 }
 
 #[tokio::test]

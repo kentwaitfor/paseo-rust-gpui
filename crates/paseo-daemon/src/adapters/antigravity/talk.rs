@@ -504,7 +504,7 @@ impl Handle for Talk {
         Box::pin(async move {
             self.check_open()?;
             let number = self.server.next_number();
-            self.with(|conversation| conversation.begin(turn, number))
+            self.with(|conversation| conversation.begin(turn, number, prompt))
                 .await;
             let params = self.message(prompt);
             let sent = self.server.ask_in_order(number, "session/prompt", &params);
@@ -531,6 +531,7 @@ impl Handle for Talk {
                 let takes = conversation.takes_more(turn);
                 if takes {
                     conversation.add(number, params, Instant::now());
+                    conversation.name(prompt);
                 }
                 takes
             };

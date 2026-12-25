@@ -31,6 +31,7 @@ use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
 pub use self::callers::ambiguous;
+pub use self::live::Refreshed;
 use self::live::{Live, RewindError};
 use crate::adapters::storage::{Listed, Storage, digest};
 use crate::adapters::uploads::{Content, UploadError, Uploads, Words};
@@ -2186,7 +2187,9 @@ mod tests {
         agents.finish("k", None).await.unwrap();
         agents.archive("k").await.unwrap();
         for _ in 0..2 {
-            assert_eq!(agents.refresh("k").await.unwrap(), 2);
+            // The provider's own copy does not have the message that is here.
+            let refreshed = agents.refresh("k").await.unwrap();
+            assert_eq!((refreshed.rows, refreshed.diverged), (2, true));
         }
         agents.send("k", "more", None, When::Now).await.unwrap();
         agents.finish("k", None).await.unwrap();

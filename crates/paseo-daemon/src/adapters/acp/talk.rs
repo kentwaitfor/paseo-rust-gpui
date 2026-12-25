@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{Answer, Block, Change, Command, Outcome, Prompt, Saved, written};
+use paseo_core::timeline::Item;
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 use uuid::Uuid;
@@ -435,7 +436,7 @@ impl Handle for Talk {
             let number = self.server.next_number();
             let (session, happened) = {
                 let mut conversation = lock(&self.conversation);
-                conversation.begin(turn, number);
+                conversation.begin(turn, number, prompt);
                 (conversation.session().to_owned(), conversation.take())
             };
             self.pass_on(happened).await;
@@ -450,6 +451,10 @@ impl Handle for Talk {
                 self.failed(error)
             })
         })
+    }
+
+    fn repeated(&self) -> Option<Vec<Item>> {
+        Some(lock(&self.conversation).repeated())
     }
 
     fn can_steer(&self) -> bool {

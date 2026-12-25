@@ -12,10 +12,10 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
-use super::FOLDER;
 use super::catalog::Pace;
 use super::script::{Large, Script, Update};
 use super::texts::{Piece, round, tokens, written_round};
+use super::{FOLDER, Said, lock};
 use crate::providers::{Event, What};
 
 const CONTEXT_WINDOW: u64 = 128_000;
@@ -29,18 +29,32 @@ pub struct Out {
     events: mpsc::Sender<Event>,
     pub turn: String,
     message: String,
+    /// What the conversation holds.
+    said: Said,
 }
 
 impl Out {
-    pub fn new(events: mpsc::Sender<Event>, turn: &str) -> Self {
+    pub fn new(events: mpsc::Sender<Event>, turn: &str, said: Said) -> Self {
         Self {
             events,
             turn: turn.into(),
             message: Uuid::new_v4().to_string(),
+            said,
         }
     }
 
     pub async fn send(&self, what: What) {
+        let said = match &what {
+            What::Item(item) => Some(item.clone()),
+            What::Named { name, text, .. } => Some(Item::UserMessage {
+                text: text.clone(),
+                message_id: Some(name.clone()),
+                client_message_id: None,
+                images: vec![],
+            }),
+            _ => None,
+        };
+        lock(&self.said).extend(said);
         let turn = self.turn.clone();
         let _ = self.events.send(Event { turn, what }).await;
     }

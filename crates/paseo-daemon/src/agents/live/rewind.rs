@@ -169,7 +169,7 @@ impl Live {
         Ok(conversations.set_rewind(&state.agent.id, intent)?)
     }
 
-    async fn open_intent(&self) -> Result<Option<Intent>, AgentError> {
+    pub(super) async fn open_intent(&self) -> Result<Option<Intent>, AgentError> {
         let state = self.state.lock().await;
         Ok(self.storage.conversations.rewind(&state.agent.id)?)
     }

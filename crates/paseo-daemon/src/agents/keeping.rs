@@ -9,7 +9,7 @@ use paseo_core::agents::news::End;
 use paseo_core::agents::{Agent, Visibility, is_full_id, named, patch};
 use serde_json::{Map, Value};
 
-use super::live::Live;
+use super::live::{Live, Refreshed};
 use super::{AgentError, Agents, in_background, now, now_after};
 use crate::updates::Update;
 
@@ -174,8 +174,8 @@ impl Agents {
         }
     }
 
-    /// Opens an agent's conversation anew. Returns the number of its rows.
-    pub async fn refresh(&self, id: &str) -> Result<usize, AgentError> {
+    /// Opens an agent's conversation anew.
+    pub async fn refresh(&self, id: &str) -> Result<Refreshed, AgentError> {
         self.find(id).await?.refresh().await
     }
 

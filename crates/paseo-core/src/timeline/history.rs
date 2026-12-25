@@ -295,7 +295,11 @@ impl History {
             }
         } else {
             let prompt = match &item {
-                Item::UserMessage { text, .. } => Some(text.clone()),
+                Item::UserMessage {
+                    text,
+                    client_message_id: Some(_),
+                    ..
+                } => Some(text.clone()),
                 _ => None,
             };
             self.entries.push(Entry {

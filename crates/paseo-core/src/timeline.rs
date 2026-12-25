@@ -5,6 +5,7 @@ mod grouping;
 mod history;
 mod limits;
 pub mod plain_text;
+mod reload;
 mod retelling;
 mod rewind;
 
@@ -16,6 +17,7 @@ pub use grouping::{Grouping, WINDOW};
 pub use history::{
     Appended, Entry, History, Metric, Page, Part, Range, Retired, Retirement, epoch_for,
 };
+pub use reload::Difference;
 pub use retelling::{End, activity, items_until, retell};
 pub use rewind::{Cut, Intent, Verdict};
 
