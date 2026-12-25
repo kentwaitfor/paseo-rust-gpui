@@ -4,7 +4,7 @@ use paseo_core::pull_requests::{
     Access, Annotation, CheckDetails, Entry, Job, Kind, LogEnd, NoTimeline, NoTimelineReason,
     Remark, Timeline, Verdict,
 };
-use paseo_core::remotes::Repository;
+use paseo_core::remotes::{Repository, is_github_name};
 use paseo_protocol::{
     CheckoutCheckDetails, CheckoutCheckDetailsAnnotationsItem, CheckoutCheckDetailsFailedJobsItem,
     CheckoutCheckDetailsOutput, CheckoutDiffGetResponsePayloadError as WireError,
@@ -61,12 +61,21 @@ pub async fn answer(daemon: &Daemon, request: Request) -> Result<Reply, Request>
 }
 
 /// The code host of a folder.
-async fn there(daemon: &Daemon, cwd: &str) -> Result<There, WireError> {
+pub(super) async fn there(daemon: &Daemon, cwd: &str) -> Result<There, WireError> {
     let folder = daemon.workspaces.absolute(cwd);
     let report = daemon.workspaces.repository(&folder).await;
     let report = report.map_err(|error| unknown(&error))?;
     let there = daemon.code_hosts.find(&folder, report.as_ref(), cwd).await;
     there.map_err(|error| unknown(&error))
+}
+
+/// Paseo's word for why the user cannot ask.
+pub(super) fn why_no_access(access: Access) -> &'static str {
+    match access {
+        Access::NoProgram => "cli_missing",
+        Access::NoRemote => "no_remote",
+        _ => "unauthenticated",
+    }
 }
 
 async fn timeline(
@@ -91,13 +100,7 @@ async fn timeline(
             error: Some(error),
             request_id: Some(request.request_id),
             github_features_enabled: Some(access.is_none()),
-            auth_state: access.map(|access| {
-                json!(match access {
-                    Access::NoProgram => "cli_missing",
-                    Access::NoRemote => "no_remote",
-                    _ => "unauthenticated",
-                })
-            }),
+            auth_state: access.map(|access| json!(why_no_access(access))),
         }),
     }
 }
@@ -131,17 +134,13 @@ async fn find_timeline(
 
 /// The pull request that is meant. `None` if there can be none like this.
 fn named(request: &PullRequestTimelineRequest) -> Option<(Repository, u64)> {
-    let is_name = |name: &str| {
-        let is_fine = |byte: u8| byte.is_ascii_alphanumeric() || b"._-".contains(&byte);
-        !name.is_empty() && name.bytes().all(is_fine)
-    };
     let asked = request.pr_number.0;
     let is_whole = asked.fract() == 0.0 && asked > 0.0;
     let repository = Repository {
         owner: request.repo_owner.clone(),
         name: request.repo_name.clone(),
     };
-    let is_fine = is_whole && is_name(&repository.owner) && is_name(&repository.name);
+    let is_fine = is_whole && is_github_name(&repository.owner) && is_github_name(&repository.name);
     is_fine.then_some((repository, asked as u64))
 }
 
