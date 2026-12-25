@@ -243,7 +243,7 @@ impl Screens {
                     own.put_back("", vec![], window, cx);
                 }
             });
-        } else if self.has_workspace_draft(whom, text) {
+        } else if self.has_workspace_draft(whom, text, cx) {
             self.forget_workspace_draft(whom, cx);
         }
     }

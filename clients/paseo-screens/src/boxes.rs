@@ -7,9 +7,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Div, Entity, KeystrokeEvent, Pixels, Task, WeakEntity, Window, canvas, div, px,
+    App, Context, Div, Entity, KeystrokeEvent, Pixels, WeakEntity, Window, canvas, div, px,
 };
-use jiff::Timestamp;
 use paseo_attachments::{Item, split};
 use paseo_chat_view::{Provider, Sides, reported};
 use paseo_client::Failure;
@@ -20,15 +19,14 @@ use paseo_client::providers::Catalog;
 use paseo_client::synced::{AgentQueue, Shown};
 use paseo_composer::controls::Controls;
 use paseo_composer::{
-    Context as Held, Drafts, For, Names, SendBehavior, Situation, Switching, describe, in_chat,
-    present, provider_label, sent,
+    Context as Held, For, Names, SendBehavior, Situation, Switching, describe, in_chat, present,
+    provider_label, sent,
 };
 use paseo_composer_view::{BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox, Purpose};
 use paseo_protocol::{ActiveTurnBehavior, ProviderSnapshotEntry, QueuedProviderSwitch};
 use paseo_ui::layout::Viewport;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shortcut::Keyboard;
-use paseo_ui::storage::{Storage, storage};
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::{Subject, WorkspaceKey};
@@ -39,24 +37,21 @@ use crate::daemon::{Answer, Delivery, Switched, Waited, Withdrawn};
 use crate::offers::{Known, Whose};
 use crate::references::Followed;
 use crate::screens::Screens;
+use crate::unsent::Unsent;
 
 pub(crate) const SPACE: Pixels = px(16.);
 /// A warning of a provider is to be read before it goes.
 const WARNING: Duration = Duration::from_secs(5);
-/// So long after the last key, what is written is kept.
-const REST: Duration = Duration::from_millis(200);
 
 pub(crate) struct Boxes {
     /// By the agents. What is written stays while the user is elsewhere.
     all: BTreeMap<String, Entity<MessageBox>>,
-    drafts: Drafts,
-    /// The pictures of the drafts whose bytes are kept, by ID.
-    pictures: BTreeSet<String>,
+    /// What is written in them.
+    unsent: Entity<Unsent>,
     /// The commands that they offer.
     pub(crate) commands: BTreeMap<Whose, Known>,
     /// The repository of the agent whose chat is to see.
     pub(crate) repository: Option<Followed>,
-    _save: Option<Task<()>>,
     /// The other providers that agents go on with. They stay for as long as the app runs.
     switching: BTreeMap<String, Switching>,
     /// The messages that wait for the agent whose chat is to see.
@@ -71,23 +66,13 @@ pub(crate) struct Boxes {
     covered: Option<WeakEntity<MessageBox>>,
 }
 
-fn since_1970() -> Duration {
-    Timestamp::now().as_duration().unsigned_abs()
-}
-
 impl Boxes {
-    pub(crate) fn new(storage: &dyn Storage) -> Self {
-        let drafts = storage.read(Drafts::NAME);
-        let drafts = Drafts::read(drafts.as_deref(), |id| storage.read_bytes(id));
-        // Some may be left from the last time.
-        storage.keep_bytes(&drafts.pictures().map(|(id, _)| id).collect());
+    pub(crate) fn new(unsent: Entity<Unsent>) -> Self {
         Self {
             all: BTreeMap::new(),
-            pictures: drafts.pictures().map(|(id, _)| id.into()).collect(),
-            drafts,
+            unsent,
             commands: BTreeMap::new(),
             repository: None,
-            _save: None,
             switching: BTreeMap::new(),
             queue: None,
             greeted: None,
@@ -95,33 +80,6 @@ impl Boxes {
             hides_header: false,
             covered: None,
         }
-    }
-
-    /// Together with what other windows of the app have kept since then.
-    fn joined(&self, storage: &dyn Storage) -> Drafts {
-        let there = storage.read(Drafts::NAME);
-        let there = Drafts::read(there.as_deref(), |id| match self.drafts.picture(id) {
-            Some(bytes) => Some(bytes.to_vec()),
-            None => storage.read_bytes(id),
-        });
-        self.drafts.join(there, since_1970())
-    }
-
-    /// A picture is there before a message names it, and goes after the last one.
-    fn save(&mut self, storage: &dyn Storage) {
-        self.drafts = self.joined(storage);
-        let now: BTreeMap<_, _> = self.drafts.pictures().collect();
-        for (id, bytes) in &now {
-            if !self.pictures.contains(*id) {
-                storage.write_bytes(id, bytes);
-            }
-        }
-        storage.write(Drafts::NAME, &self.drafts.write());
-        let now: BTreeSet<_> = now.into_keys().collect();
-        if self.pictures.iter().any(|id| !now.contains(&**id)) {
-            storage.keep_bytes(&now);
-        }
-        self.pictures = now.into_iter().map(Into::into).collect();
     }
 
     pub(crate) fn sides(&self) -> Sides {
@@ -369,10 +327,13 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<MessageBox> {
-        let drafts = self.boxes.joined(&*storage(cx));
-        let draft = drafts.of(host, whom);
+        let unsent = self.boxes.unsent.clone();
+        let (text, items) = unsent.update(cx, |unsent, cx| unsent.look(host, whom, cx));
         let album = self.album.clone();
-        let own = cx.new(|cx| MessageBox::new(whom.id(), feed, draft, album, window, cx));
+        let own = cx.new(|cx| {
+            let draft = (&*text, items);
+            MessageBox::new(whom.id(), feed, draft, album, window, cx)
+        });
         cx.subscribe_in(&own, window, |screens, _, Enlarge(picture), window, cx| {
             screens.enlarge(picture.clone(), window, cx);
         })
@@ -761,15 +722,36 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         let own = own.read(cx);
-        let (text, items) = (own.text(cx), own.items());
-        let now = since_1970();
-        self.boxes.drafts.edit(host, whom, text, items, now);
-        self.write_drafts(cx);
+        let (text, items) = (own.text(cx).to_owned(), own.items().to_vec());
+        self.edit_draft(host, whom, (&text, &items), cx);
+    }
+
+    fn edit_draft(
+        &self,
+        host: &str,
+        whom: For<'_>,
+        written: (&str, &[Item]),
+        cx: &mut Context<Self>,
+    ) {
+        let by = cx.entity_id();
+        self.boxes
+            .unsent
+            .update(cx, |unsent, cx| unsent.edit(by, host, whom, written, cx));
+    }
+
+    /// The boxes of this window, each with the key of its draft.
+    pub(crate) fn drafted(&self) -> Vec<(String, Entity<MessageBox>)> {
+        let host = self.told.host.as_deref();
+        let agents = host.into_iter().flat_map(|host| {
+            let all = self.boxes.all.iter();
+            all.map(move |(agent, own)| (For::Agent(agent).key(host), own.clone()))
+        });
+        agents.chain(self.new_agents.drafted()).collect()
     }
 
     /// Whether there is something that was written before and not sent.
-    pub(crate) fn has_kept(&self, host: &str, whom: For<'_>) -> bool {
-        let (text, items) = self.boxes.drafts.of(host, whom);
+    pub(crate) fn has_kept(&self, host: &str, whom: For<'_>, cx: &App) -> bool {
+        let (text, items) = self.boxes.unsent.read(cx).draft(host, whom);
         !text.is_empty() || !items.is_empty()
     }
 
@@ -781,29 +763,17 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         let (host, whom) = (&workspace.host.0, For::New(draft));
-        self.boxes.drafts.edit(host, whom, "", &[], since_1970());
-        self.write_drafts(cx);
+        self.edit_draft(host, whom, ("", &[]), cx);
     }
 
     /// The new workspace has it now.
     pub(crate) fn forget_workspace_draft(&mut self, whom: For<'_>, cx: &mut Context<Self>) {
-        self.boxes.drafts.edit("", whom, "", &[], since_1970());
-        self.write_drafts(cx);
+        self.edit_draft("", whom, ("", &[]), cx);
     }
 
     /// Whether nothing else is kept for a new workspace.
-    pub(crate) fn has_workspace_draft(&self, whom: For<'_>, text: &str) -> bool {
-        self.boxes.drafts.of("", whom).0 == text
-    }
-
-    fn write_drafts(&mut self, cx: &mut Context<Self>) {
-        self.boxes._save = Some(cx.spawn(async move |screens, cx| {
-            cx.background_executor().timer(REST).await;
-            let _ = screens.update(cx, |screens, cx| {
-                let storage = storage(cx);
-                screens.boxes.save(&*storage);
-            });
-        }));
+    pub(crate) fn has_workspace_draft(&self, whom: For<'_>, text: &str, cx: &App) -> bool {
+        self.boxes.unsent.read(cx).draft("", whom).0 == text
     }
 
     /// What is below the chat: the box, or what an archived agent has in its place.

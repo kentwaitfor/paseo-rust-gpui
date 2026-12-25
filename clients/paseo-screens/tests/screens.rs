@@ -715,6 +715,8 @@ impl Daemon for Asked {
     }
 }
 
+type View = Box<dyn FnOnce(&mut gpui::Window, &mut gpui::Context<Shell>) -> Shell>;
+
 struct App {
     driver: Driver,
     screens: Entity<Screens>,
@@ -743,11 +745,20 @@ impl App {
     }
 
     fn open_on(device: Device, size: Size<Pixels>) -> Self {
+        Self::open_with(|view| {
+            Driver::open_on(device, size, Preference::Auto, move |window, cx| {
+                paseo_screens::init(cx);
+                view(window, cx)
+            })
+        })
+    }
+
+    /// `open` makes a window with this view.
+    fn open_with(open: impl FnOnce(View) -> Driver) -> Self {
         let asked = Rc::new(Asked::default());
         let handle = Rc::new(RefCell::new(None));
         let (daemon, out) = (asked.clone(), handle.clone());
-        let driver = Driver::open_on(device, size, Preference::Auto, move |window, cx| {
-            paseo_screens::init(cx);
+        let driver = open(Box::new(move |window, cx| {
             let mut shell = Shell::new(window, cx);
             shell.set_window_buttons(WindowButtons::Outside, cx);
             let clock = |_: &gpui::App| Timestamp::UNIX_EPOCH.to_zoned(TimeZone::UTC);
@@ -755,7 +766,7 @@ impl App {
             out.replace(Some(screens));
             shell.start(cx);
             shell
-        });
+        }));
         let screens = handle.take().expect("it was opened");
         Self {
             driver,

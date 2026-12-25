@@ -41,12 +41,30 @@ impl Driver {
         preference: Preference,
         view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> Self {
-        let mut app = TestAppContext::single();
+        let app = TestAppContext::single();
         app.update(|cx| {
             shell::init(preference, device, cx);
             // A test has no system to ask.
             question::draw_in_window(cx);
         });
+        Self::open_in(app, size, view)
+    }
+
+    /// One more window of the same app, in front of this one.
+    pub fn open_beside<V: Render + 'static>(
+        &self,
+        size: Size<Pixels>,
+        view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+    ) -> Self {
+        let app: &TestAppContext = &self.window;
+        Self::open_in(app.clone(), size, view)
+    }
+
+    fn open_in<V: Render + 'static>(
+        mut app: TestAppContext,
+        size: Size<Pixels>,
+        view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+    ) -> Self {
         let window = app.open_window(size, view);
         let mut window = VisualTestContext::from_window(window.into(), &app);
         // Then the window also tells what a screen reader would hear.

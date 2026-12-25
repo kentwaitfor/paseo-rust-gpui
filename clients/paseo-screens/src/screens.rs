@@ -32,8 +32,8 @@ use paseo_ui::toast::Notice;
 use paseo_workspaces::Shown;
 use paseo_workspaces::new_workspace::Candidate;
 use paseo_workspaces::{
-    Activities, Arrangement, ClosedTabs, Heading, Host, HostId, Layouts, List, Subject, Tabs,
-    WorkspaceKey, list,
+    Activities, Arrangement, ClosedTabs, Heading, Host, HostId, List, Subject, Tabs, WorkspaceKey,
+    list,
 };
 use paseo_workspaces_view::{
     Display, HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
@@ -46,6 +46,7 @@ use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
 use crate::importing::Sessions;
+use crate::kept_tabs::KeptTabs;
 use crate::labels::Labels;
 use crate::managing;
 use crate::new_agent::NewAgents;
@@ -60,6 +61,7 @@ use crate::sidebar_view;
 use crate::subagents::Subagents;
 use crate::terminal::TerminalPane;
 use crate::terminals::{Making, copy_id};
+use crate::unsent::Unsent;
 use crate::web::Web;
 use crate::workspace_archives::Archives;
 use crate::{last, names, waiting};
@@ -104,7 +106,7 @@ pub struct Screens {
     /// Of every workspace that was open since the app started.
     pub(crate) tabs: BTreeMap<WorkspaceKey, Tabs>,
     /// The tabs as they are kept for the next start.
-    layouts: Layouts,
+    layouts: KeptTabs,
     /// By the agents. Each one stays where the user scrolled it, as long as it has a tab.
     pub(crate) chats: BTreeMap<String, Entity<ChatView>>,
     /// The terminals of each workspace that was open, as they were when it was last.
@@ -158,7 +160,7 @@ pub struct Screens {
     kept_open: BTreeSet<String>,
     /// What the open chat waits for.
     pub(crate) notice: Entity<Notice>,
-    _subscriptions: [Subscription; 11],
+    _subscriptions: [Subscription; 12],
 }
 
 impl Screens {
@@ -176,7 +178,7 @@ impl Screens {
         let top = Shell::top_of_list(cx);
         let (weak, own_shell) = (cx.weak_entity(), cx.entity());
         let selected = last::read(&*storage(cx));
-        let layouts = Layouts::read(storage(cx).read(Layouts::NAME).as_deref());
+        let (layouts, unsent) = (KeptTabs::of(cx), Unsent::of(cx));
         let (mut arrangement, arranged) = sidebar_view::read(&*storage(cx));
         arrangement.order = sidebar_order::read(&*storage(cx));
         let screens = cx.new(|cx| {
@@ -202,6 +204,7 @@ impl Screens {
                     cx.subscribe_in(&row, window, Self::hear_tabs),
                     cx.subscribe_in(&subagents.view, window, Self::hear_track),
                     cx.subscribe_in(&switcher, window, Self::hear_tabs),
+                    cx.subscribe_in(&unsent, window, Self::follow_unsent),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
                     cx.subscribe_in(&own_shell, window, Self::hear_shell),
@@ -253,7 +256,7 @@ impl Screens {
                 album: cx.new(|_| Album::new(Rc::new(ask), Rc::new(load))),
                 lightbox: cx.new(|cx| Lightbox::new(cx)),
                 enlarged_in: None,
-                boxes: Boxes::new(&*storage(cx)),
+                boxes: Boxes::new(unsent),
                 new_agents: NewAgents::new(&*storage(cx)),
                 providers: BTreeMap::new(),
                 subagents,
@@ -518,13 +521,7 @@ impl Screens {
 
     fn keep_tabs(&mut self, cx: &App) {
         let now = (self.clock)(cx).timestamp().as_millisecond();
-        let mut has_news = false;
-        for tabs in self.tabs.values() {
-            has_news |= self.layouts.keep(tabs, now);
-        }
-        if has_news {
-            storage(cx).write(Layouts::NAME, &self.layouts.text());
-        }
+        self.layouts.keep(self.tabs.values(), now, cx);
     }
 
     /// What the daemon says of the open workspace.

@@ -63,6 +63,14 @@ impl NewAgents {
         self.all.get(draft).map(|new| &new.own)
     }
 
+    /// Their boxes, each with the key of its draft.
+    pub(crate) fn drafted(&self) -> impl Iterator<Item = (String, Entity<MessageBox>)> {
+        self.all.iter().map(|(draft, new)| {
+            let (host, whom) = whom(new.workspace.as_ref(), new.page.as_ref(), draft);
+            (whom.key(host), new.own.clone())
+        })
+    }
+
     pub(crate) fn keep(&mut self, drafts: &BTreeSet<String>) {
         self.all.retain(|draft, _| drafts.contains(draft));
     }
@@ -563,7 +571,7 @@ impl Screens {
             return !own.text(cx).is_empty() || own.items().iter().any(is_own);
         }
         let host = self.selected.as_ref().map(|key| &*key.host.0);
-        host.is_some_and(|host| self.has_kept(host, For::New(draft)))
+        host.is_some_and(|host| self.has_kept(host, For::New(draft), cx))
     }
 
     pub(crate) fn draw_new_agent(
