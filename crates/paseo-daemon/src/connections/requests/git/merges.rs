@@ -106,7 +106,8 @@ async fn merge_from(
     let folder = request.cwd.clone();
     let base = request.base_ref;
     let only_clean = request.require_clean_target != Some(false);
-    let work = async move { git::merge_from(&folder, base.as_deref(), only_clean).await };
+    let all = daemon.workspaces.all_worktrees().to_owned();
+    let work = async move { git::merge_from(&folder, base.as_deref(), only_clean, &all).await };
     let error = act(daemon, &request.cwd, work).await.err();
     if error.is_none() {
         ask_again(daemon, &request.cwd);
@@ -155,7 +156,8 @@ async fn try_merge_into(
         Some(CheckoutMergeRequestStrategy::Squash) => Merge::Squashed,
         _ => Merge::Whole,
     };
-    let work = async move { git::merge_into(&folder, &base, how).await };
+    let all = daemon.workspaces.all_worktrees().to_owned();
+    let work = async move { git::merge_into(&folder, &base, how, &all).await };
     let place = act(daemon, &request.cwd, work).await?;
     ask_again(daemon, &place);
     if place != request.cwd {
