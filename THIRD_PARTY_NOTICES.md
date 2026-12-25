@@ -29,8 +29,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-daemon/src/agent_tools/recorded.json` | Requests to a server built with Paseo's tools, and its answers |
 | `crates/paseo-daemon/src/adapters/opencode`, except its `plugin` folder | Written in Rust after Paseo's adapter for OpenCode 2, with its texts and settings |
 | `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, `crates/paseo-daemon/src/adapters/opencode/plugin/state.mjs` | Paseo's plugin for OpenCode, copied without changes from its published server, because both daemons keep it in the same folder of the user |
-| `clients/paseo-client/src`, `clients/paseo-network/src` | Written in Rust after Paseo's client library, with its texts |
-| `clients/paseo-client/tests` | Written in Rust after Paseo's tests of its client library. `original.jsonl` and `original-lists.jsonl` record what the published `@getpaseo/client` package did |
+| `clients/paseo-client/src`, `clients/paseo-network/src` | Written in Rust after Paseo's client library and the part of its app that keeps projects, workspaces and agents, with their texts |
+| `clients/paseo-client/tests` | Written in Rust after Paseo's tests of its client library. `original.jsonl` and `original-lists.jsonl` record what the published `@getpaseo/client` package did, and `original-directory.jsonl` what the app did |
 | `docs/process-contract.md` | A description of the behavior of Paseo's daemon |
 | `parity/daemon-tests/tests`, `parity/daemon-tests/support`, `parity/daemon-tests/stand-ins/replies.ts` | Paseo's own tests of its daemon and their helpers, changed so that the daemon is a separate program |
 

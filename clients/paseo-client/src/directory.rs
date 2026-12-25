@@ -1,0 +1,600 @@
+//! The projects, workspaces and agents of a daemon, kept up to date.
+//!
+//! After each connection the directory asks for what changed since it was last up to date, page by
+//! page. What the daemon tells meanwhile waits, and then goes on top. What is there stays to see
+//! until then, also without a connection.
+
+mod agents;
+mod place;
+mod refresh;
+mod workspaces;
+
+pub use agents::{Agent, Agents, Placement};
+pub use workspaces::{Intent, IntentId, Workspaces};
+
+use paseo_protocol::{
+    AgentUpdateMessagePayload, FetchAgentsRequestMessage, FetchAgentsRequestMessagePage,
+    FetchAgentsRequestMessageScope, FetchAgentsRequestMessageSortItem,
+    FetchAgentsRequestMessageSortItemDirection, FetchAgentsRequestMessageSortItemKey,
+    FetchAgentsRequestMessageSubscribe, FetchAgentsRequestMessageSync,
+    FetchWorkspacesRequestMessage, FetchWorkspacesRequestMessagePage,
+    FetchWorkspacesRequestMessageSortItem, FetchWorkspacesRequestMessageSortItemDirection,
+    FetchWorkspacesRequestMessageSortItemKey, FetchWorkspacesRequestMessageSubscribe,
+    ProjectListRequestMessage, SessionEventSubscription, SessionEventsSetSubscriptionRequest,
+    SessionOutboundMessage,
+};
+
+use crate::connection::{Connection, Effect, QuestionId, State, SubscriptionId};
+use crate::questions::{Failure, Question};
+use crate::time::Moment;
+use place::{Place, advance};
+use refresh::{AgentsRefresh, WorkspacesRefresh};
+use workspaces::Change;
+
+const PAGE: i64 = 200;
+
+/// How far one half of the directory is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Progress {
+    /// Nothing asked for it since the last connection.
+    #[default]
+    Waiting,
+    Loading,
+    Ready,
+    Failed(Failure),
+}
+
+/// What there is to see right now. Copies cost little.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Shown {
+    pub agents: Agents,
+    pub workspaces: Workspaces,
+    pub agents_progress: Progress,
+    pub workspaces_progress: Progress,
+}
+
+/// Keeps the directory of one daemon up to date over its connection, for as long as it is wanted.
+///
+/// Hand every effect of the connection to [`Directory::hear`].
+#[derive(Default)]
+pub struct Directory {
+    shown: Shown,
+    has_changed: bool,
+    places: Places,
+    wanted: bool,
+    session: Option<Session>,
+}
+
+/// Up to where each kind is known without a gap.
+#[derive(Debug, Clone, Default)]
+struct Places {
+    agents: Option<Place>,
+    projects: Option<Place>,
+    workspaces: Option<Place>,
+}
+
+/// What runs over the current connection.
+struct Session {
+    can: Can,
+    subscriptions: Subscriptions,
+    agents: Option<Running<AgentsRefresh>>,
+    workspaces: Option<Running<WorkspacesRefresh>>,
+    projects: Option<QuestionId>,
+    /// Pages of agents for refreshes that are given up. If they fail, the original says so, even
+    /// though the next refresh runs.
+    old_pages: Vec<QuestionId>,
+    /// One half of the last refresh failed.
+    has_failed: bool,
+    /// A refresh was complete. Before that, a change says nothing about what came before it.
+    is_complete: bool,
+}
+
+/// What the daemon knows to do.
+#[derive(Debug, Clone, Copy)]
+struct Can {
+    list_projects: bool,
+    sync: bool,
+    background: bool,
+}
+
+struct Subscriptions {
+    agents: SubscriptionId,
+    workspaces: SubscriptionId,
+    events: [SubscriptionId; 2],
+}
+
+struct Running<T> {
+    refresh: T,
+    /// The next page. The first comes with the subscription.
+    page: Option<QuestionId>,
+}
+
+impl Directory {
+    pub fn shown(&self) -> &Shown {
+        &self.shown
+    }
+
+    /// Whether anything is different since the last call.
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.has_changed)
+    }
+
+    pub fn set_wanted(&mut self, now: Moment, connection: &mut Connection, wanted: bool) {
+        if self.wanted == wanted {
+            return;
+        }
+        self.wanted = wanted;
+        if wanted {
+            self.start(now, connection);
+        } else {
+            self.stop(now, connection);
+        }
+    }
+
+    /// Asks for what is new again, unless that runs already.
+    pub fn refresh(&mut self, now: Moment, connection: &mut Connection) {
+        let runs = |one: &Session| one.agents.is_some() || one.workspaces.is_some();
+        let Some(old) = self.session.take_if(|one| !runs(one) || one.has_failed) else {
+            return;
+        };
+        let page = old.workspaces.as_ref().and_then(|one| one.page);
+        for question in [old.projects, page].into_iter().flatten() {
+            connection.forget(question);
+        }
+        let own = old.subscriptions;
+        let mut session = self.ask(now, connection, old.can, own.events);
+        connection.unsubscribe(now, own.agents);
+        connection.unsubscribe(now, own.workspaces);
+        session.is_complete = old.is_complete;
+        session.old_pages = old.old_pages;
+        // What waited for the last attempt waits for this one.
+        if let (Some(old), Some(new)) = (old.workspaces, &mut session.workspaces) {
+            new.refresh.held = old.refresh.held;
+        }
+        if let (Some(old), Some(new)) = (old.agents, &mut session.agents) {
+            new.refresh.held = old.refresh.held;
+            match old.page {
+                Some(page) => session.old_pages.push(page),
+                // The original takes the end of its own old subscription for a failure of the new.
+                None => {
+                    self.shown.agents_progress = Progress::Failed(Failure::Lost {
+                        reason: "Subscription released".into(),
+                        sent: true,
+                    });
+                }
+            }
+        }
+        self.session = Some(session);
+    }
+
+    /// Shows what the user wants of a workspace, before the daemon follows.
+    pub fn intend(&mut self, workspace: &str, intent: Intent) -> IntentId {
+        self.has_changed = true;
+        self.shown.workspaces.intend(workspace, intent)
+    }
+
+    pub fn agreed(&mut self, id: &IntentId) {
+        self.shown.workspaces.agreed(id);
+    }
+
+    pub fn refused(&mut self, id: &IntentId) {
+        self.has_changed = true;
+        self.shown.workspaces.refused(id);
+    }
+
+    /// Takes what is for the directory, and gives back everything else.
+    pub fn hear(
+        &mut self,
+        now: Moment,
+        connection: &mut Connection,
+        effect: Effect,
+    ) -> Option<Effect> {
+        match &effect {
+            Effect::Interrupted | Effect::State(State::Closed) => {
+                self.stop(now, connection);
+                return Some(effect);
+            }
+            Effect::State(State::Connected) => {
+                self.start(now, connection);
+                return Some(effect);
+            }
+            _ => {}
+        }
+        let Some(session) = &mut self.session else {
+            return Some(effect);
+        };
+        let own = &session.subscriptions;
+        match effect {
+            Effect::Snapshot(id, message) if id == own.agents => {
+                self.agents_page(now, connection, &message);
+            }
+            Effect::Snapshot(id, message) if id == own.workspaces => {
+                self.workspaces_page(now, connection, &message);
+            }
+            Effect::Snapshot(id, _) | Effect::Refused(id, _) if own.events.contains(&id) => {}
+            Effect::Refused(id, failure) if id == own.agents => self.agents_failed(failure),
+            Effect::Refused(id, failure) if id == own.workspaces => {
+                self.workspaces_failed(failure);
+            }
+            Effect::Update(id, message)
+                if id == own.agents || id == own.workspaces || own.events.contains(&id) =>
+            {
+                self.update(&message);
+            }
+            Effect::Answer(id, answer) if session.projects == Some(id) => {
+                session.projects = None;
+                match answer {
+                    Ok(message) => self.projects(now, connection, &message),
+                    Err(failure) => self.workspaces_failed(failure),
+                }
+            }
+            Effect::Answer(id, answer)
+                if session.agents.as_ref().and_then(|one| one.page) == Some(id) =>
+            {
+                match answer {
+                    Ok(message) => self.agents_page(now, connection, &message),
+                    Err(failure) => self.agents_failed(failure),
+                }
+            }
+            Effect::Answer(id, answer)
+                if session.workspaces.as_ref().and_then(|one| one.page) == Some(id) =>
+            {
+                match answer {
+                    Ok(message) => self.workspaces_page(now, connection, &message),
+                    Err(failure) => self.workspaces_failed(failure),
+                }
+            }
+            Effect::Answer(id, answer) if session.old_pages.contains(&id) => {
+                session.old_pages.retain(|page| *page != id);
+                if let Err(failure) = answer {
+                    self.shown.agents_progress = Progress::Failed(failure);
+                    self.has_changed = true;
+                }
+            }
+            other => return Some(other),
+        }
+        None
+    }
+
+    fn start(&mut self, now: Moment, connection: &mut Connection) {
+        if !self.wanted || self.session.is_some() || connection.state() != &State::Connected {
+            return;
+        }
+        let Some(server) = connection.server() else {
+            return;
+        };
+        let can = Can {
+            list_projects: server.can("projectList"),
+            sync: server.can("directorySync"),
+            background: server.can("backgroundWorkspaces"),
+        };
+        let mut events = |event| {
+            let request = SessionEventsSetSubscriptionRequest {
+                r#type: Default::default(),
+                request_id: String::new(),
+                events: vec![event],
+                notifications: None,
+            };
+            connection.subscribe(now, request)
+        };
+        let events = [
+            events(SessionEventSubscription::ProjectUpdate),
+            events(SessionEventSubscription::ScriptStatusUpdate),
+        ];
+        self.session = Some(self.ask(now, connection, can, events));
+    }
+
+    fn ask(
+        &mut self,
+        now: Moment,
+        connection: &mut Connection,
+        can: Can,
+        events: [SubscriptionId; 2],
+    ) -> Session {
+        let agents = connection.subscribe(now, ask_agents(can, self.places.agents.as_ref(), None));
+        let projects = can.list_projects.then(|| {
+            let request = ProjectListRequestMessage {
+                r#type: Default::default(),
+                request_id: String::new(),
+                sync: can.sync.then(|| sync(self.places.projects.as_ref())),
+            };
+            connection.ask(now, request)
+        });
+        let workspaces = connection.subscribe(
+            now,
+            ask_workspaces(can, self.places.workspaces.as_ref(), None),
+        );
+        self.shown.agents_progress = Progress::Loading;
+        self.shown.workspaces_progress = Progress::Loading;
+        self.has_changed = true;
+        Session {
+            can,
+            subscriptions: Subscriptions {
+                agents,
+                workspaces,
+                events,
+            },
+            agents: Some(Running {
+                refresh: AgentsRefresh::default(),
+                page: None,
+            }),
+            workspaces: Some(Running {
+                refresh: WorkspacesRefresh::new(&self.shown.workspaces, !can.list_projects),
+                page: None,
+            }),
+            projects,
+            old_pages: vec![],
+            has_failed: false,
+            is_complete: false,
+        }
+    }
+
+    /// Ends what runs. What waited for it still counts, but there may be a gap before it.
+    fn stop(&mut self, now: Moment, connection: &mut Connection) {
+        let Some(session) = self.session.take() else {
+            return;
+        };
+        let own = session.subscriptions;
+        for id in [own.agents, own.workspaces].into_iter().chain(own.events) {
+            connection.unsubscribe(now, id);
+        }
+        for question in [
+            session.projects,
+            session.agents.as_ref().and_then(|one| one.page),
+            session.workspaces.as_ref().and_then(|one| one.page),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(session.old_pages)
+        {
+            connection.forget(question);
+        }
+        for update in session.agents.into_iter().flat_map(|one| one.refresh.held) {
+            self.shown.agents.apply(update);
+        }
+        for change in session
+            .workspaces
+            .into_iter()
+            .flat_map(|one| one.refresh.held)
+        {
+            self.shown.workspaces.apply(change);
+        }
+        self.shown.agents_progress = Progress::Waiting;
+        self.shown.workspaces_progress = Progress::Waiting;
+        self.has_changed = true;
+    }
+
+    fn agents_page(
+        &mut self,
+        now: Moment,
+        connection: &mut Connection,
+        message: &SessionOutboundMessage,
+    ) {
+        let SessionOutboundMessage::FetchAgentsResponse(answer) = message else {
+            return;
+        };
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let Some(running) = &mut session.agents else {
+            return;
+        };
+        let info = &answer.payload.page_info;
+        let next = info.next_cursor.as_deref().filter(|_| info.has_more);
+        running.refresh.page(&answer.payload);
+        running.page =
+            next.map(|cursor| connection.ask(now, ask_agents(session.can, None, Some(cursor))));
+        if running.page.is_some() {
+            return;
+        }
+        if let Some(running) = session.agents.take() {
+            running
+                .refresh
+                .finish(&mut self.shown.agents, &mut self.places.agents);
+            session.finished_one();
+            self.shown.agents_progress = Progress::Ready;
+            self.has_changed = true;
+        }
+    }
+
+    fn projects(
+        &mut self,
+        now: Moment,
+        connection: &mut Connection,
+        message: &SessionOutboundMessage,
+    ) {
+        if let SessionOutboundMessage::ProjectListResponse(answer) = message
+            && let Some(running) = self
+                .session
+                .as_mut()
+                .and_then(|one| one.workspaces.as_mut())
+        {
+            let early = running.refresh.projects(&answer.payload);
+            if let Some(page) = early {
+                self.workspaces_page(now, connection, &page);
+            }
+        }
+    }
+
+    fn workspaces_page(
+        &mut self,
+        now: Moment,
+        connection: &mut Connection,
+        message: &SessionOutboundMessage,
+    ) {
+        let SessionOutboundMessage::FetchWorkspacesResponse(answer) = message else {
+            return;
+        };
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let Some(running) = &mut session.workspaces else {
+            return;
+        };
+        if !running.refresh.page(message, &answer.payload) {
+            return;
+        }
+        let info = &answer.payload.page_info;
+        let next = info.next_cursor.as_deref().filter(|_| info.has_more);
+        let from = self.places.workspaces.as_ref();
+        running.page =
+            next.map(|cursor| connection.ask(now, ask_workspaces(session.can, from, Some(cursor))));
+        if running.page.is_some() {
+            return;
+        }
+        if let Some(running) = session.workspaces.take() {
+            running
+                .refresh
+                .finish(&mut self.shown.workspaces, &mut self.places);
+            session.finished_one();
+            self.shown.workspaces_progress = Progress::Ready;
+            self.has_changed = true;
+        }
+    }
+
+    fn agents_failed(&mut self, failure: Failure) {
+        if let Some(session) = &mut self.session
+            && let Some(running) = session.agents.take()
+        {
+            session.has_failed = true;
+            for update in running.refresh.held {
+                self.shown.agents.apply(update);
+            }
+            self.shown.agents_progress = Progress::Failed(failure);
+            self.has_changed = true;
+        }
+    }
+
+    fn workspaces_failed(&mut self, failure: Failure) {
+        if let Some(session) = &mut self.session
+            && let Some(running) = session.workspaces.take()
+        {
+            session.has_failed = true;
+            for change in running.refresh.held {
+                self.shown.workspaces.apply(change);
+            }
+            self.shown.workspaces_progress = Progress::Failed(failure);
+            self.has_changed = true;
+        }
+    }
+
+    fn update(&mut self, message: &SessionOutboundMessage) {
+        match message {
+            SessionOutboundMessage::AgentUpdate(update) => {
+                self.update_agent(update.payload.clone());
+            }
+            SessionOutboundMessage::WorkspaceUpdate(update) => {
+                self.change(Change::Workspace(update.payload.clone()));
+            }
+            SessionOutboundMessage::ProjectUpdate(update) => {
+                self.change(Change::Project(update.payload.clone()));
+            }
+            SessionOutboundMessage::ScriptStatusUpdate(update) => {
+                self.change(Change::Scripts(update.payload.clone()));
+            }
+            _ => {}
+        }
+    }
+
+    fn update_agent(&mut self, update: AgentUpdateMessagePayload) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        if let Some(running) = &mut session.agents {
+            return running.refresh.held.push(update);
+        }
+        if session.is_complete {
+            advance(&mut self.places.agents, Place::of_agent(&update));
+        }
+        self.shown.agents.apply(update);
+        self.has_changed = true;
+    }
+
+    fn change(&mut self, change: Change) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        if let Some(running) = &mut session.workspaces {
+            return running.refresh.held.push(change);
+        }
+        if session.is_complete {
+            self.places.follow(&change);
+        }
+        self.shown.workspaces.apply(change);
+        self.has_changed = true;
+    }
+}
+
+impl Session {
+    fn finished_one(&mut self) {
+        self.is_complete |= self.agents.is_none() && self.workspaces.is_none() && !self.has_failed;
+    }
+}
+
+impl Places {
+    fn follow(&mut self, change: &Change) {
+        match change {
+            Change::Workspace(update) => advance(&mut self.workspaces, Place::of_workspace(update)),
+            Change::Project(update) => advance(&mut self.projects, Place::of_project(update)),
+            Change::Scripts(_) => {}
+        }
+    }
+}
+
+fn sync(place: Option<&Place>) -> FetchAgentsRequestMessageSync {
+    FetchAgentsRequestMessageSync {
+        generation: place.map(|place| place.generation.clone()),
+        after_seq: place.map(|place| place.seq),
+    }
+}
+
+fn ask_agents(can: Can, from: Option<&Place>, cursor: Option<&str>) -> Question {
+    FetchAgentsRequestMessage {
+        r#type: Default::default(),
+        request_id: String::new(),
+        scope: Some(FetchAgentsRequestMessageScope::Active),
+        include_background: can.background.then_some(true),
+        filter: None,
+        order: None,
+        sort: Some(vec![FetchAgentsRequestMessageSortItem {
+            key: FetchAgentsRequestMessageSortItemKey::UpdatedAt,
+            direction: FetchAgentsRequestMessageSortItemDirection::Desc,
+        }]),
+        page: Some(FetchAgentsRequestMessagePage {
+            limit: PAGE,
+            cursor: cursor.map(Into::into),
+        }),
+        subscribe: cursor
+            .is_none()
+            .then_some(FetchAgentsRequestMessageSubscribe {
+                subscription_id: None,
+            }),
+        sync: (can.sync && cursor.is_none()).then(|| sync(from)),
+    }
+    .into()
+}
+
+/// Unlike for agents, every page has to say from where on the changes count.
+fn ask_workspaces(can: Can, from: Option<&Place>, cursor: Option<&str>) -> Question {
+    FetchWorkspacesRequestMessage {
+        r#type: Default::default(),
+        request_id: String::new(),
+        include_background: can.background.then_some(true),
+        filter: None,
+        sort: Some(vec![FetchWorkspacesRequestMessageSortItem {
+            key: FetchWorkspacesRequestMessageSortItemKey::ActivityAt,
+            direction: FetchWorkspacesRequestMessageSortItemDirection::Desc,
+        }]),
+        page: Some(FetchWorkspacesRequestMessagePage {
+            limit: PAGE,
+            cursor: cursor.map(Into::into),
+        }),
+        subscribe: cursor
+            .is_none()
+            .then_some(FetchWorkspacesRequestMessageSubscribe {
+                subscription_id: None,
+            }),
+        sync: can.sync.then(|| sync(from)),
+    }
+    .into()
+}

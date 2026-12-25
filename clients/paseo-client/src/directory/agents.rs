@@ -1,0 +1,129 @@
+//! The agents that are not archived.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use paseo_protocol::{
+    AgentSnapshotPayload, AgentUpdateMessagePayload, FetchAgentsResponseMessagePayloadEntriesItem,
+    ProjectPlacementPayload,
+};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Agent {
+    pub said: AgentSnapshotPayload,
+    pub placement: Placement,
+}
+
+/// Where an agent belongs.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Placement {
+    Project(Box<ProjectPlacementPayload>),
+    /// Its workspace belongs to no project.
+    Nowhere,
+    /// The daemon did not say. Its folder is all there is to go by.
+    Unsaid,
+}
+
+impl From<Option<ProjectPlacementPayload>> for Placement {
+    fn from(said: Option<ProjectPlacementPayload>) -> Self {
+        said.map_or(Self::Nowhere, |project| Self::Project(Box::new(project)))
+    }
+}
+
+/// Copies share their agents, so they cost little.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Agents(Arc<BTreeMap<String, Arc<Agent>>>);
+
+impl Agents {
+    pub fn get(&self, id: &str) -> Option<&Agent> {
+        self.0.get(id).map(|agent| &**agent)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Agent> {
+        self.0.values().map(|agent| &**agent)
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.0 = Arc::default();
+    }
+
+    /// Takes an agent from a page of the directory, whatever was known of it.
+    pub(super) fn put(&mut self, entry: &FetchAgentsResponseMessagePayloadEntriesItem) {
+        let agent = Agent {
+            said: entry.agent.clone(),
+            placement: entry.project.clone().into(),
+        };
+        Arc::make_mut(&mut self.0).insert(entry.agent.id.clone(), Arc::new(agent));
+    }
+
+    pub(super) fn remove(&mut self, id: &str) {
+        if self.0.contains_key(id) {
+            Arc::make_mut(&mut self.0).remove(id);
+        }
+    }
+
+    /// A change that waited for a page. Unlike a later one, it has the last word on the workspace.
+    pub(super) fn apply_to_page(&mut self, update: AgentUpdateMessagePayload) {
+        self.take(update, false);
+    }
+
+    pub(super) fn apply(&mut self, update: AgentUpdateMessagePayload) {
+        self.take(update, true);
+    }
+
+    fn take(&mut self, update: AgentUpdateMessagePayload, keeps_workspace: bool) {
+        let update = match update {
+            AgentUpdateMessagePayload::Remove(gone) => return self.remove(&gone.agent_id),
+            AgentUpdateMessagePayload::Upsert(update) => *update,
+        };
+        let id = update.agent.id.clone();
+        let agent = match self.get(&id) {
+            Some(known) if is_older(&update.agent, &known.said) => {
+                match with_numbers_of(known, update.agent) {
+                    Some(agent) => agent,
+                    None => return,
+                }
+            }
+            known => {
+                let mut said = update.agent;
+                if keeps_workspace && said.workspace_id.is_none() {
+                    said.workspace_id = known.and_then(|known| known.said.workspace_id.clone());
+                }
+                let placement = match (update.project, known) {
+                    (Some(said), _) => said.into(),
+                    (None, Some(known)) => known.placement.clone(),
+                    (None, None) => Placement::Unsaid,
+                };
+                Agent { said, placement }
+            }
+        };
+        Arc::make_mut(&mut self.0).insert(id, Arc::new(agent));
+    }
+}
+
+/// The daemon writes all times alike, so they compare as text.
+fn is_older(update: &AgentSnapshotPayload, known: &AgentSnapshotPayload) -> bool {
+    update.updated_at < known.updated_at
+}
+
+/// The daemon reports usage without a new time, so an update that looks older can still have the
+/// newest numbers. `None` if they are the same.
+fn with_numbers_of(known: &Agent, update: AgentSnapshotPayload) -> Option<Agent> {
+    let usage = update
+        .last_usage
+        .filter(|usage| known.said.last_usage.as_ref() != Some(usage));
+    let metrics = update
+        .session_metrics
+        .filter(|metrics| known.said.session_metrics.as_ref() != Some(metrics));
+    if usage.is_none() && metrics.is_none() {
+        return None;
+    }
+    let mut agent = known.clone();
+    if usage.is_some() {
+        agent.said.last_usage = usage;
+    }
+    if metrics.is_some() {
+        agent.said.session_metrics = metrics;
+    }
+    Some(agent)
+}

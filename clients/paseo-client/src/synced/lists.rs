@@ -210,7 +210,10 @@ impl Lists {
         effect: Effect,
     ) -> Option<Effect> {
         match effect {
-            Effect::Interrupted => self.tell_all(now, connection, || Heard::Interrupted),
+            Effect::Interrupted => {
+                self.tell_all(now, connection, || Heard::Interrupted);
+                return Some(effect);
+            }
             Effect::State(State::Connected) => {
                 self.tell_all(now, connection, || Heard::Connected);
                 return Some(effect);
