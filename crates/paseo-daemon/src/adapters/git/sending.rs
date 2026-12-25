@@ -4,10 +4,11 @@ use paseo_core::git::{Config, Place, Push, Refusal, push};
 
 use super::branches::{NotDone, need_repository};
 use super::command::{Call, Failure, run};
+use super::diffs::Unread;
 use super::making::is_made;
 use super::merging::change;
 use super::report::goes_up;
-use super::{branch, git, read_refs};
+use super::{branch, git, refs_of_checkout};
 
 /// Gets the commits of the branch that the current one follows.
 pub async fn pull(folder: &str) -> Result<(), NotDone> {
@@ -61,14 +62,19 @@ pub struct Sent {
     pub base: String,
 }
 
-/// Sends the current branch to `origin`, whatever else is set up for it. Without `base`, the main branch shall get
-/// its commits.
-pub async fn send_for_request(folder: &str, base: Option<&str>) -> Result<Sent, NotDone> {
+/// Sends the current branch to `origin`, whatever else is set up for it. Without `base`, the branch that Paseo wrote
+/// down for this worktree shall get its commits, or else the main branch. `all` has the worktrees that Paseo made.
+pub async fn send_for_request(
+    folder: &str,
+    base: Option<&str>,
+    all: &Path,
+) -> Result<Sent, NotDone> {
     need_repository(folder).await?;
     let own = git(folder, &["rev-parse", "--absolute-git-dir"]).await;
     let branch = branch(folder, &own.unwrap_or_default()).await;
-    let refs = read_refs(folder).await?;
+    let refs = refs_of_checkout(folder, all).await?;
     let main = || refs.base(None).map(|base| base.branch);
+    let base = refs.asked(base).map_err(Unread::from)?;
     let base = base.map(str::to_owned).or_else(main);
     let branch = branch.ok_or(NotDone::NoHead)?;
     let base = base.filter(|base| !base.is_empty());
