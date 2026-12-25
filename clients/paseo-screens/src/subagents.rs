@@ -223,6 +223,7 @@ impl Screens {
         if let Some(tabs) = self.open_tabs() {
             tabs.go_to(Subject::Agent(id.into()));
         }
+        self.attention.focus();
         self.show(window, cx);
     }
 

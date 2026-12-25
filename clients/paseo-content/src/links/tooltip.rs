@@ -116,6 +116,13 @@ mod tests {
     }
 
     #[test]
+    fn links_to_programs_say_where_they_lead_too() {
+        for url in ["vscode://file/tmp/a.ts", "paseo://h/srv-1/agent/agent-2"] {
+            assert_eq!(shown(url, None, "here", None), both("", url));
+        }
+    }
+
+    #[test]
     fn some_links_do_nothing() {
         let is_inert = |url| {
             Written {
