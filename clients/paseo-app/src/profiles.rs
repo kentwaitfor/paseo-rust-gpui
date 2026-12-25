@@ -1,12 +1,17 @@
 //! The agent profiles of a daemon. They are a part of its settings.
 
-use gpui::{App, Task, WeakEntity, Window};
+use gpui::{App, Entity, Task, WeakEntity, Window};
 use jiff::Timestamp;
 use paseo_composer::profiles;
+use paseo_composer::profiles::roster::Change;
+use paseo_composer::{Available, Setup};
 use paseo_network::Client;
+use paseo_profiles_view::{ProfileStore, ProfilesPage};
 use paseo_protocol::AgentProfile;
 use paseo_screens::{Answer, Screens};
 
+use crate::daemon::{available, why};
+use crate::project_config::Remote;
 use crate::say;
 
 /// It has the form of Paseo's.
@@ -42,6 +47,52 @@ pub(crate) fn remove(client: &Client, id: &str) -> Answer<bool> {
     Box::pin(async move {
         let remove = move |config: &_| profiles::remove(&id, config);
         client.change_daemon_config(remove).await
+    })
+}
+
+impl ProfileStore for Remote {
+    fn new_id(&self) -> String {
+        new_id()
+    }
+
+    fn change(&self, change: Change, cx: &App) -> Task<Result<bool, String>> {
+        let client = self.0.clone();
+        cx.spawn(async move |_| {
+            let written = client.change_daemon_config(|config| change.patch(config));
+            written.await.map_err(why)
+        })
+    }
+
+    fn options(&self, setup: Setup, cx: &App) -> Task<Result<Available, String>> {
+        let client = self.0.clone();
+        cx.spawn(async move |_| available(&client, setup).await.map_err(why))
+    }
+
+    fn look_again(&self, provider: &str, cx: &App) -> Task<Result<(), String>> {
+        let (client, provider) = (self.0.clone(), provider.to_owned());
+        cx.spawn(async move |_| client.retry_provider("", provider).await.map_err(why))
+    }
+}
+
+/// Shows the profiles of a daemon and what they can be made of on the page in the settings, as long
+/// as the task is kept.
+pub(crate) fn show(client: &Client, page: &Entity<ProfilesPage>, cx: &mut App) -> Task<()> {
+    let store = std::rc::Rc::new(Remote(client.clone()));
+    page.update(cx, |page, cx| page.set_store(Some(store), cx));
+    let mut settings = client.daemon_config();
+    let page = page.downgrade();
+    cx.spawn(async move |cx| {
+        // They may be known already.
+        let mut next = Some(settings.shown());
+        while let Some(shown) = next {
+            let kept = shown.config.as_ref();
+            let kept = kept.map(|config| config.agent_profiles.clone().unwrap_or_default());
+            let told = page.update(cx, |page, cx| page.set_profiles(kept, cx));
+            if told.is_err() {
+                break;
+            }
+            next = settings.changed().await;
+        }
     })
 }
 

@@ -122,12 +122,7 @@ pub(crate) fn is_compact(window: &Window) -> bool {
 }
 
 /// Goes to what is next inside, and never leaves it.
-pub(crate) fn focus_beside(
-    inside: &FocusHandle,
-    backwards: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
+pub fn focus_beside(inside: &FocusHandle, backwards: bool, window: &mut Window, cx: &mut App) {
     let start = window.focused(cx);
     let mut first = None;
     loop {
