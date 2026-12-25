@@ -20,6 +20,8 @@ pub struct Frame {
     /// Now they are written down for the graphics card.
     pub painting: Instant,
     pub done: Instant,
+    /// The window has handed them to the graphics card. Without one, the processor has drawn them by then.
+    pub shown: Instant,
 }
 
 pub type Frames = Rc<RefCell<Vec<Frame>>>;
@@ -86,11 +88,18 @@ impl Element for Timed {
         cx: &mut App,
     ) {
         self.content.paint(window, cx);
-        self.frames.borrow_mut().push(Frame {
-            begun: self.begun,
-            placed: *placed,
-            painting: *painting,
-            done: Instant::now(),
-        });
+        let (begun, placed, painting, done) = (self.begun, *placed, *painting, Instant::now());
+        let frames = self.frames.clone();
+        // The window shows the frame before it does anything else.
+        cx.spawn(async move |_| {
+            frames.borrow_mut().push(Frame {
+                begun,
+                placed,
+                painting,
+                done,
+                shown: Instant::now(),
+            });
+        })
+        .detach();
     }
 }

@@ -299,6 +299,10 @@ impl Plugin {
             Ok(value) => Ok(value),
             Err(error) => {
                 self.log("error", error);
+                // What is left of the plugin could not do anything anymore.
+                if self.runtime.memory_usage().malloc_size as usize > MEMORY_LIMIT / 10 * 9 {
+                    return Err(format!("it used more than {} MB", MEMORY_LIMIT >> 20));
+                }
                 Ok(R::default())
             }
         }

@@ -1,9 +1,9 @@
 //! A small stand-in for the app around a plugin: as much of it as the plugins here need.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, SharedString, Task, Window, deferred, div, px, svg};
+use gpui::{App, Context, Entity, Pixels, Point, SharedString, Task, Window, deferred, div, point, px, svg};
 use paseo_ui::theme::ActiveTheme;
 use serde_json::{Map, Value, json};
 
@@ -11,6 +11,7 @@ use crate::chat::Chat;
 use crate::engine::Ask;
 use crate::icons;
 use crate::plugin::{Host, Plugin};
+use crate::timed::{Frames, timed};
 use crate::view::Surface;
 use crate::words;
 
@@ -61,6 +62,10 @@ pub struct Desk {
     pub sent: Vec<String>,
     screen: Option<String>,
     toast: Option<Toast>,
+    /// How often the app's own button was pressed.
+    pub presses: usize,
+    /// How long each frame took, while somebody wants to know.
+    pub frames: Option<Frames>,
 }
 
 struct Toast {
@@ -70,7 +75,7 @@ struct Toast {
 }
 
 /// How high the title and the tabs of a workspace are.
-const TABS: gpui::Pixels = px(72.);
+const TABS: Pixels = px(72.);
 /// How long Paseo shows one.
 const TOAST: Duration = Duration::from_millis(2200);
 
@@ -132,6 +137,8 @@ impl Desk {
             sent: Vec::new(),
             screen,
             toast: None,
+            presses: 0,
+            frames: None,
         }
     }
 
@@ -169,7 +176,8 @@ impl Desk {
     }
 }
 
-fn state(is_focused: bool, prompt: &str, metadata: &Map<String, Value>, screen: Option<&str>, cx: &App) -> String {
+/// What a plugin knows about the app, as JSON.
+pub fn state(is_focused: bool, prompt: &str, metadata: &Map<String, Value>, screen: Option<&str>, cx: &App) -> String {
     let theme = cx.theme();
     let (colors, sizes) = (&theme.colors, &theme.font_sizes);
     let signals = &colors.signals;
@@ -281,6 +289,7 @@ impl Host for Desk {
 
 impl Render for Desk {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let begun = Instant::now();
         let colors = &cx.theme().colors;
         let sidebar = div()
             .w(px(320.))
@@ -290,7 +299,8 @@ impl Render for Desk {
             .bg(colors.surface_sidebar)
             .border_r_1()
             .border_color(colors.border)
-            .child(self.sidebar.clone());
+            .child(self.sidebar.clone())
+            .when(self.frames.is_some(), |sidebar| sidebar.child(self.button(cx)));
         let main = div().relative().flex_1().min_w_0().h_full().flex().flex_col();
         let main = match &self.place {
             _ if self.has_panel => main
@@ -305,7 +315,7 @@ impl Render for Desk {
                 .child(self.composer(cx)),
             Place::Chat => main.pt(px(88.)).child(self.chat.clone()),
         };
-        div()
+        let whole = div()
             .size_full()
             .relative()
             .flex()
@@ -318,11 +328,34 @@ impl Render for Desk {
             .children(self.toast.as_ref().map(|toast| {
                 // Above dialogs, too.
                 deferred(draw_toast(toast, cx)).with_priority(5)
-            }))
+            }));
+        match &self.frames {
+            Some(frames) => timed(begun, frames.clone(), whole).into_any_element(),
+            None => whole.into_any_element(),
+        }
     }
 }
 
+/// Where the app's own button is.
+pub const BUTTON: Point<Pixels> = point(px(100.), px(300.));
+
 impl Desk {
+    /// A button of the app itself that does the same as the one of `measure/probe.js`.
+    fn button(&self, cx: &Context<Self>) -> gpui::Div {
+        let button = div()
+            .id("own")
+            .p(px(10.))
+            .rounded(px(8.))
+            .border_1()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.presses += 1;
+                cx.notify();
+            }))
+            .child("Count");
+        let button = div().child(button).child(format!("Counted {}", self.presses));
+        button.absolute().left(px(20.)).top(BUTTON.y - px(18.)).w(px(200.))
+    }
+
     /// The controls of the app itself are left out.
     fn composer(&self, cx: &Context<Self>) -> gpui::Div {
         let colors = &cx.theme().colors;

@@ -48,6 +48,10 @@ impl Hands {
         self.desk(|desk, _, cx| look(desk.plugin.read(cx)))
     }
 
+    pub fn plugin_and_app<R>(&mut self, look: impl FnOnce(&Plugin, &gpui::App) -> R) -> R {
+        self.desk(|desk, _, cx| look(desk.plugin.read(cx), cx))
+    }
+
     /// Waits for what a person would call by this name, and says where it is. What came last wins.
     pub async fn find(&mut self, name: &str) -> Bounds<Pixels> {
         for _ in 0..200 {
