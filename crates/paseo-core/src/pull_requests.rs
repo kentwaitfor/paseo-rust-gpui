@@ -6,6 +6,7 @@ use crate::remotes::ProjectPath;
 
 mod checks;
 mod details;
+mod gitea;
 mod github;
 mod gitlab;
 mod looks;
@@ -15,6 +16,7 @@ mod timeline;
 
 pub use checks::{Check, CheckResult, Checks, Run, Trait, lasted, newest};
 pub use details::{Annotation, CheckDetails, Job, LogEnd, Output};
+pub use gitea::GiteaFacts;
 pub use github::{AutoMerge, GitHubFacts, MergeRules};
 pub use gitlab::{GitLabFacts, PipelineFacts};
 pub use looks::{Budget, Looks, Outcome};
@@ -80,6 +82,8 @@ pub enum Review {
 pub enum Facts {
     GitHub(GitHubFacts),
     GitLab(GitLabFacts),
+    /// Also for Forgejo.
+    Gitea(GiteaFacts),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

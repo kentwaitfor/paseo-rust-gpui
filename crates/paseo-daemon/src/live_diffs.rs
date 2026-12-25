@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures_util::future::join_all;
-use paseo_core::git::{Entry, Followed};
+use paseo_core::git::{Entry, Followed, Urgency};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::{Instant, sleep, sleep_until};
 
@@ -188,7 +188,7 @@ impl Reader {
                 return;
             }
             if due == Due::Check {
-                due = self.shown.check().await;
+                due = git::with_urgency(Urgency::Background, self.shown.check()).await;
             }
             if due == Due::Read {
                 due = self.read(&mut news).await;
