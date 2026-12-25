@@ -28,6 +28,12 @@ impl Address {
         self.0.as_str()
     }
 
+    /// The name or number of the machine, as a URL has it.
+    pub fn host(&self) -> &str {
+        // Without one it would not be an address.
+        self.0.host_str().unwrap_or_default()
+    }
+
     /// Whether what is sent there never leaves this machine.
     pub fn is_local(&self) -> bool {
         match self.0.host() {
@@ -62,6 +68,17 @@ mod tests {
         ] {
             let parsed: Address = address.parse().unwrap();
             assert_eq!(parsed.is_local(), local, "{address}");
+        }
+    }
+
+    #[test]
+    fn its_host_fits_into_another_url() {
+        for (address, host) in [
+            ("ws://dev.example.com:6767/ws", "dev.example.com"),
+            ("ws://192.168.1.2/ws", "192.168.1.2"),
+            ("ws://[fd00::2]:6767/ws", "[fd00::2]"),
+        ] {
+            assert_eq!(address.parse::<Address>().unwrap().host(), host);
         }
     }
 

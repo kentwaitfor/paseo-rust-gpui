@@ -30,6 +30,8 @@ pub struct Tabs {
     recent: Vec<Subject>,
     /// The agents that the user asked for. They stay until the daemon knows better.
     asked: BTreeSet<String>,
+    /// The terminals of scripts that have just started, which no list has yet.
+    started: BTreeSet<String>,
 }
 
 /// What a tab shows.
@@ -55,6 +57,7 @@ impl Tabs {
             selected: None,
             recent: Vec::new(),
             asked: BTreeSet::new(),
+            started: BTreeSet::new(),
         }
     }
 
@@ -71,6 +74,7 @@ impl Tabs {
             recent: selected.iter().cloned().collect(),
             selected,
             asked,
+            started: BTreeSet::new(),
         }
     }
 
@@ -125,6 +129,18 @@ impl Tabs {
         self.show(Some(subject));
     }
 
+    /// Goes to the terminal of a script that has just started. Its tab stays although no list has it
+    /// yet, until [`Self::forget_started`].
+    pub fn go_to_started(&mut self, terminal: String) {
+        self.started.insert(terminal.clone());
+        self.go_to(Subject::Terminal(terminal));
+    }
+
+    /// There is a new list of terminals, which has all that have started before.
+    pub fn forget_started(&mut self) {
+        self.started.clear();
+    }
+
     /// The user is done with these.
     pub fn close(&mut self, subjects: &[Subject]) {
         self.close_unless(|subject| !subjects.contains(subject));
@@ -168,12 +184,16 @@ impl Tabs {
     /// tab by themselves.
     pub fn follow_terminals(&mut self, list: &terminals::List, scripts: &[WorkspaceScriptPayload]) {
         if list.progress == Progress::Ready {
+            let started = self.started.clone();
             self.close_unless(|subject| match subject {
                 Subject::Agent(_) => true,
-                Subject::Terminal(id) => list.get(id).is_some(),
+                Subject::Terminal(id) => list.get(id).is_some() || started.contains(id),
             });
         }
         let runs_script = |id: &String| {
+            if self.started.contains(id) {
+                return true;
+            }
             let mut terminals = scripts.iter().map(|script| &script.terminal_id);
             terminals.any(|own| own.as_ref().and_then(Option::as_ref) == Some(id))
         };
@@ -487,6 +507,20 @@ mod tests {
         assert_eq!(tabs.open().len(), 2);
         tabs.follow_terminals(&list(Progress::Ready, &[]), &[]);
         assert_eq!((tabs.open().len(), tabs.selected()), (0, None));
+    }
+
+    #[test]
+    fn the_tab_of_a_script_that_starts_waits_for_the_next_list() {
+        let mut tabs = tabs();
+        let before = list(Progress::Ready, &[]);
+        tabs.go_to_started("t".into());
+        tabs.follow_terminals(&before, &[]);
+        assert_eq!(tabs.selected(), Some(&Subject::Terminal("t".into())));
+        tabs.forget_started();
+        tabs.follow_terminals(&list(Progress::Ready, &["t"]), &[]);
+        assert_eq!(tabs.open().len(), 1);
+        tabs.follow_terminals(&before, &[]);
+        assert!(tabs.open().is_empty());
     }
 
     #[test]

@@ -11,11 +11,13 @@ mod mark;
 mod meta;
 pub mod names;
 mod row;
+mod scripts;
 mod section;
 mod sizes;
 mod tabs;
 mod view;
 
 pub use header::HeaderView;
+pub use scripts::{Scripts, ScriptsEvent, ScriptsView};
 pub use tabs::{NewTab, NewTabs, TabsEvent, TabsView, TerminalProfile};
 pub use view::{ListEvent, ListView};

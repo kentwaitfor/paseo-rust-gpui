@@ -45,6 +45,7 @@ const ROOM_AGAIN: Duration = Duration::from_millis(10);
 /// A connection to one daemon. Copies share it, and it closes when the last one is gone.
 #[derive(Clone)]
 pub struct Client {
+    address: Arc<Address>,
     pub(crate) orders: UnboundedSender<Order>,
     status: watch::Receiver<Status>,
     directory: watch::Receiver<directory::Shown>,
@@ -151,6 +152,11 @@ impl Client {
         let (client, driver) = Driver::new(settings, crate::browser::Browser, kept);
         wasm_bindgen_futures::spawn_local(driver.run());
         client
+    }
+
+    /// Where it looks for the daemon.
+    pub fn address(&self) -> &Address {
+        &self.address
     }
 
     /// Waits until it is connected, or until nothing tries any more.
@@ -828,6 +834,7 @@ impl<N: Network> Driver<N> {
         let (shown_checkouts, checkouts) = watch::channel(checkouts::Shown::default());
         let (shown_terminals, terminals) = watch::channel(terminals::Shown::default());
         let (shown_config, config) = watch::channel(daemon_config::Shown::default());
+        let address = Arc::new(settings.address.clone());
         let (answers, answered) = unbounded_channel();
         let mut driver = Self {
             connection: Connection::new(settings),
@@ -869,6 +876,7 @@ impl<N: Network> Driver<N> {
             kept.read_directory(&driver.answers);
         }
         let client = Client {
+            address,
             orders: sender,
             status: watched,
             directory,

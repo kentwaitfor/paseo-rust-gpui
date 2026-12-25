@@ -44,7 +44,7 @@ fn opened(size: Size<Pixels>, heading: Option<Heading>, tabs: Vec<Tab>) -> (Driv
     let views = handle.clone();
     let driver = Driver::open(size, Preference::Auto, move |window, cx| {
         let header = cx.new(|cx| {
-            let mut header = HeaderView::default();
+            let mut header = HeaderView::new(cx);
             header.show(heading, cx);
             header
         });

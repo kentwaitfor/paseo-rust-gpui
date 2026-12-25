@@ -12,6 +12,7 @@ mod key_bar;
 mod last;
 pub mod names;
 mod screens;
+mod scripts;
 mod search;
 mod terminal;
 mod terminals;

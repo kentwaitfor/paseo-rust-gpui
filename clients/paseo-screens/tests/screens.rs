@@ -57,6 +57,13 @@ struct Asked {
     refuses: RefCell<Option<String>>,
 }
 
+/// What the original's daemon can do with terminals.
+const ALL: Abilities = Abilities {
+    restores: true,
+    owns_sizes: true,
+    owns_colors: true,
+};
+
 /// How long the daemon takes to answer.
 const WHILE: Duration = Duration::from_millis(100);
 
@@ -183,6 +190,16 @@ impl Daemon for Asked {
         self.note(format!("close all {}", ids.join(" ")));
     }
 
+    fn start_script(&self, workspace: &str, script: &str) -> Answer<Option<String>> {
+        self.note(format!("start {script} in {workspace}"));
+        self.answer(Some("run".into()))
+    }
+
+    fn stop_script(&self, script: &str, terminal: &str) -> Answer<()> {
+        self.note(format!("stop {script} in {terminal}"));
+        self.answer(())
+    }
+
     fn attach(
         &self,
         asked: SubscribeTerminalRequest,
@@ -299,11 +316,7 @@ impl App {
             host: Some("host".into()),
             is_connected,
             has_times: true,
-            terminals: Abilities {
-                restores: true,
-                owns_sizes: true,
-                owns_colors: true,
-            },
+            terminals: ALL,
             has_queue: true,
             directory: directory(agents),
             ..Told::default()
@@ -413,6 +426,11 @@ fn from<T: serde::de::DeserializeOwned>(said: Value) -> T {
 }
 
 fn directory(agents: Vec<Agent>) -> Shown {
+    directory_with(agents, &json!([]))
+}
+
+/// All workspaces have these scripts.
+fn directory_with(agents: Vec<Agent>, scripts: &Value) -> Shown {
     let project = |id: &str| {
         from(json!({
             "projectId": id, "projectDisplayName": id, "projectRootPath": "/",
@@ -425,7 +443,7 @@ fn directory(agents: Vec<Agent>) -> Shown {
             "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": "/",
             "projectKind": "git", "workspaceKind": "local_checkout", "name": id,
             "status": "done", "statusEnteredAt": null, "activityAt": null, "diffStat": null,
-            "archivingAt": null, "scripts": [], "createdAt": TIME,
+            "archivingAt": null, "scripts": scripts, "createdAt": TIME,
         }))
     };
     Shown {
@@ -676,7 +694,7 @@ fn with_terminals(terminals: &[&str]) -> App {
 fn wanted(app: &App) -> Vec<String> {
     let mut told = app.asked.take();
     told.retain(|told| {
-        ["create", "rename", "close"]
+        ["create", "rename", "close", "start", "stop"]
             .iter()
             .any(|start| told.starts_with(start))
     });
@@ -1281,4 +1299,100 @@ fn what_an_agent_asks_is_answered_in_its_chat() {
     assert_eq!(app.asked.take(), ["deny a r"]);
     app.driver.wait(Duration::from_millis(16));
     assert!(app.is_there(&chat::questions_error("r")));
+}
+
+fn script(name: &str, lifecycle: &str) -> Value {
+    json!({
+        "scriptName": name, "type": "service", "hostname": "h", "port": 3000,
+        "lifecycle": lifecycle, "health": null, "terminalId": "run",
+    })
+}
+
+/// The menu with the scripts of the open workspace, which has no tabs.
+fn with_scripts(scripts: &Value) -> App {
+    let mut app = with_terminals(&[]);
+    app.tell_scripts(scripts);
+    app.driver.click(&list::SCRIPTS_BUTTON);
+    app
+}
+
+impl App {
+    fn tell_scripts(&mut self, scripts: &Value) {
+        self.follow(Told {
+            host: Some("host".into()),
+            is_connected: true,
+            terminals: ALL,
+            machine: Some("127.0.0.1".into()),
+            directory: directory_with(vec![], scripts),
+            ..Told::default()
+        });
+    }
+
+    fn press_script(&mut self, button: &str) {
+        self.driver.click(&list::script_button(button, "web"));
+        self.driver.wait(Duration::ZERO);
+    }
+}
+
+#[test]
+fn a_script_that_starts_is_to_see() {
+    let mut app = with_scripts(&json!([script("web", "stopped")]));
+    app.press_script("start");
+    assert_eq!(wanted(&app), ["start web in one"]);
+    assert!(app.is_there(&terminal("run")));
+    // The daemon may tell something else before the list with its terminal.
+    app.tell_scripts(&json!([script("web", "running")]));
+    assert!(app.is_there(&terminal("run")));
+    assert!(!app.is_there(&list::script_button("view", "web")));
+    app.list("one", &["run", "t"]);
+    assert!(app.is_there(&terminal("run")));
+    app.driver
+        .click(&Name::new("workspace-scripts-menu-backdrop"));
+    app.driver.click(&terminal("t"));
+    app.show("t", granted("t"));
+    assert!(!app.is_there(&names::TERMINAL_LOADING));
+    app.driver.click(&list::SCRIPTS_BUTTON);
+    app.press_script("view");
+    // This one is to see again, and still waits for the daemon.
+    assert!(app.is_there(&names::TERMINAL_LOADING));
+    app.list("one", &["t"]);
+    assert!(!app.is_there(&terminal("run")));
+}
+
+#[test]
+fn a_script_restarts_once_it_has_stopped() {
+    let running = json!([script("web", "running")]);
+    let mut app = with_scripts(&running);
+    app.press_script("restart");
+    assert_eq!(wanted(&app), ["stop web in run"]);
+    app.tell_scripts(&running);
+    assert!(wanted(&app).is_empty());
+    app.tell_scripts(&json!([script("web", "stopped")]));
+    assert_eq!(wanted(&app), ["start web in one"]);
+    app.tell_scripts(&json!([script("web", "stopped")]));
+    assert!(wanted(&app).is_empty(), "only once");
+}
+
+#[test]
+fn a_script_that_can_t_be_stopped_does_not_restart() {
+    let mut app = with_scripts(&json!([script("web", "running")]));
+    app.asked.is_broken.set(true);
+    app.press_script("restart");
+    app.driver.wait(Duration::ZERO);
+    assert!(app.is_there(&TOAST));
+    app.asked.is_broken.set(false);
+    app.asked.take();
+    app.tell_scripts(&json!([script("web", "stopped")]));
+    assert!(wanted(&app).is_empty());
+}
+
+#[test]
+fn the_address_of_a_service_can_be_copied() {
+    let mut app = with_scripts(&json!([script("web", "running")]));
+    app.press_script("copy");
+    let copied = app.driver.update(|_, cx| cx.read_from_clipboard());
+    let copied = copied.and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("http://localhost:3000"));
+    assert!(app.is_there(&TOAST));
+    assert!(!app.is_there(&list::SCRIPTS_MENU));
 }

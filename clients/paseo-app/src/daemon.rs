@@ -296,6 +296,18 @@ impl Daemon for Shared {
         });
     }
 
+    fn start_script(&self, workspace: &str, script: &str) -> Answer<Option<String>> {
+        let client = self.client.clone();
+        let (workspace, script) = (workspace.to_owned(), script.to_owned());
+        Box::pin(async move { client.start_script(&workspace, &script).await })
+    }
+
+    fn stop_script(&self, script: &str, terminal: &str) -> Answer<()> {
+        let client = self.client.clone();
+        let (script, terminal) = (script.to_owned(), terminal.to_owned());
+        Box::pin(async move { client.stop_script(&script, &terminal).await })
+    }
+
     fn attach(
         &self,
         terminal: SubscribeTerminalRequest,
@@ -381,6 +393,7 @@ fn told(client: &Client, directory: &Followed, config: &FollowedConfig) -> Told 
             owns_colors: can("terminal-palette-ownership"),
         },
         profiles: Profile::all(profiles),
+        machine: Some(client.address().host().to_owned()),
         directory: directory.shown(),
     }
 }

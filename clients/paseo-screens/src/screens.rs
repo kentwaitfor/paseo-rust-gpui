@@ -31,6 +31,7 @@ use paseo_workspaces_view::{HeaderView, ListEvent, ListView, NewTab, TabsEvent, 
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
+use crate::scripts::Runs;
 use crate::terminal::TerminalPane;
 use crate::terminals::{Making, copy_id};
 use crate::{last, names, waiting};
@@ -64,16 +65,18 @@ pub struct Screens {
     pub(crate) making: BTreeMap<WorkspaceKey, Making>,
     /// The tabs whose question is open.
     pub(crate) closing: BTreeSet<Subject>,
+    /// The scripts that the user starts and stops.
+    pub(crate) runs: Runs,
     pub(crate) boxes: Boxes,
     attention: Attention,
     window: AnyWindowHandle,
     list: Entity<ListView>,
-    header: Entity<HeaderView>,
+    pub(crate) header: Entity<HeaderView>,
     pub(crate) row: Entity<TabsView>,
     /// What the daemon knows of this.
     viewed: Option<String>,
     kept_open: BTreeSet<String>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl Screens {
@@ -97,11 +100,14 @@ impl Screens {
             let list = cx.new(|_| ListView::new(top, nothing, move |cx| time(cx)));
             let time = clock.clone();
             let row = cx.new(|cx| TabsView::new(move |cx| time(cx), cx));
+            let header = cx.new(HeaderView::new);
+            let scripts = header.read(cx).scripts().clone();
             Self::hear_keys(window, cx);
             let mut screens = Self {
                 _subscriptions: [
                     cx.subscribe_in(&list, window, Self::hear_list),
                     cx.subscribe_in(&row, window, Self::hear_tabs),
+                    cx.subscribe_in(&scripts, window, Self::hear_scripts),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
                 ],
@@ -121,11 +127,12 @@ impl Screens {
                 terminals: BTreeMap::new(),
                 making: BTreeMap::new(),
                 closing: BTreeSet::new(),
+                runs: Runs::default(),
                 window: window.window_handle(),
                 boxes: Boxes::new(&*storage(cx)),
                 attention: Attention::default(),
                 list,
-                header: cx.new(|_| HeaderView::default()),
+                header,
                 row,
                 viewed: None,
                 kept_open: BTreeSet::new(),
@@ -248,6 +255,7 @@ impl Screens {
     /// Brings everything up to date that is to see.
     pub(crate) fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.make_terminal(window, cx);
+        self.restart_scripts(window, cx);
         self.list_terminals(cx);
         self.follow_agents();
         self.follow_terminals();
@@ -261,6 +269,7 @@ impl Screens {
         let heading = heading.and_then(|key| self.told.directory.workspaces.get(&key.id));
         let heading = heading.map(Heading::of);
         self.header.update(cx, |view, cx| view.show(heading, cx));
+        self.show_scripts(cx);
 
         let none = terminals::List::default();
         let tabs = self.selected.as_ref().and_then(|key| {
@@ -318,6 +327,9 @@ impl Screens {
                 let _ = window.update(cx, |_, window, cx| {
                     screens.update(cx, |screens, cx| {
                         screens.lists.insert(key.clone(), list);
+                        if let Some(tabs) = screens.tabs.get_mut(&key) {
+                            tabs.forget_started();
+                        }
                         screens.show(window, cx);
                     })
                 });
