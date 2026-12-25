@@ -48,7 +48,7 @@ use crate::rewind::Rewind;
 use crate::texts::{Shelf, Texts, TextsEvent};
 use crate::when::when;
 use crate::work::{Wish, Work};
-use crate::{names, notes, row, tasks};
+use crate::{names, notes, row, tasks, text};
 
 /// So close to the end, the button that goes there is not needed.
 const NEAR_END: Pixels = px(64.);
@@ -713,7 +713,8 @@ impl ChatView {
             attached_to(&self.rows()[at].item).is_some(),
             !text.trim().is_empty(),
         );
-        let grows = message::hidden_height(text, above, self.width, window, cx);
+        let letters = self.shelf(id).letters(0, text, text::of_message(cx));
+        let grows = message::hidden_height(&letters, above, self.width, window, cx);
         let grows = if self.long.remove(id) {
             -grows
         } else {
@@ -828,6 +829,7 @@ impl ChatView {
             let prompt = Prompt {
                 id,
                 text,
+                letters: self.shelf(id).letters(0, text, text::of_message(cx)),
                 attached,
                 when: when(time_of(&placed.item), &(self.clock)(cx)),
                 is_sending: self.feed.open.sending.iter().any(|sent| sent == id),
@@ -865,7 +867,7 @@ impl ChatView {
                 .call(row, true, window, cx)
                 .unwrap_or_else(|| div().into_any_element()),
             Content::Tasks(list) => tasks::tasks(id, list, is_open, work.toggle(fold), window, cx),
-            Content::Notice(notice) => notes::notice(id, notice, cx),
+            Content::Notice(notice) => notes::notice(id, notice, &self.shelf(id), cx),
             Content::Compaction(compaction) => notes::compaction(id, compaction, window, cx),
             Content::ProviderSwitch(switch) => {
                 let toggle = work.toggle(fold);
