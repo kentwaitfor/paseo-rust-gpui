@@ -1,6 +1,6 @@
 // Parts of the original app. Nobody publishes it as a package, so they are built from its source.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -56,9 +56,9 @@ export const partly = (parts, before = "") =>
 /**
  * Builds these parts of the app from its source. What has to do with a screen or a disk is left out, unless `standIns`
  * has code for it, by the name of the package, or by the name in `@/` for a file of the app. `screens` names the files
- * that draw something and are wanted anyway.
+ * that draw something and are wanted anyway. `hidden` names, by such a file, what it keeps for itself and is wanted.
  */
-export async function buildApp(source, exports, standIns = {}, screens = []) {
+export async function buildApp(source, exports, standIns = {}, screens = [], hidden = {}) {
   const app = path.resolve(source, "packages/app/src");
   const plugin = {
     name: "paseo",
@@ -80,7 +80,14 @@ export async function buildApp(source, exports, standIns = {}, screens = []) {
       build.onLoad({ filter: /.*/, namespace: "store" }, () => ({ contents: STORE }));
       build.onLoad({ filter: /.*/, namespace: "stand-in" }, ({ path: name }) => ({ contents: standIns[name], resolveDir: app }));
       build.onLoad({ filter: /.*/, namespace: "nothing" }, () => NOTHING);
-      build.onLoad({ filter: /\.tsx$/ }, ({ path: file }) => (screens.includes(path.basename(file)) ? undefined : NOTHING));
+      build.onLoad({ filter: /\.tsx$/ }, ({ path: file }) => {
+        const name = path.basename(file);
+        if (Object.hasOwn(hidden, name)) {
+          const own = readFileSync(file, "utf8");
+          return { contents: `${own}\nexport { ${hidden[name].join(", ")} };`, loader: "tsx" };
+        }
+        return screens.includes(name) ? undefined : NOTHING;
+      });
     },
   };
   const folder = mkdtempSync(path.join(os.tmpdir(), "paseo-app-"));

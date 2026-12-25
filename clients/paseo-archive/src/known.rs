@@ -42,8 +42,8 @@ pub trait Known<H> {
     /// Those that are connected.
     fn hosts(&self) -> Vec<Host<H>>;
     /// `None` until the host has told it.
-    fn latest_workspaces(&self, host: &H) -> Option<Latest<LatestWorkspace<H>>>;
-    fn latest_agents(&self, place: &Place<H>) -> Option<Latest<Rc<ArchivedAgent<H>>>>;
+    fn latest_workspaces(&self, host: &H) -> Option<Rc<Latest<LatestWorkspace<H>>>>;
+    fn latest_agents(&self, place: &Place<H>) -> Option<Rc<Latest<Rc<ArchivedAgent<H>>>>>;
     /// Whether the workspace is not archived.
     fn has_workspace(&self, place: &Place<H>) -> bool;
     fn has_agent(&self, host: &H, agent: &str) -> bool;
