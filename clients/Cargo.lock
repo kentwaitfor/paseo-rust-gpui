@@ -4158,6 +4158,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-editor-launcher"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-editors",
+]
+
+[[package]]
 name = "paseo-editors"
 version = "0.22.4-alpha.1"
 dependencies = [
