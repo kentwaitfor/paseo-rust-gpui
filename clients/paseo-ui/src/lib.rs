@@ -38,6 +38,7 @@ pub mod segments;
 pub mod sheet;
 pub mod shell;
 pub mod shortcut;
+pub mod shortcuts;
 mod sidebar;
 mod slide;
 pub mod slider;
