@@ -1,0 +1,90 @@
+[
+ [
+  "a.js",
+  "(",
+  "a, ",
+  400,
+  "b).name()",
+  "f80b78d7fdb0673e"
+ ],
+ [
+  "a.py",
+  "(",
+  "a, ",
+  400,
+  "b).name()",
+  "78bab785ef073ae3"
+ ],
+ [
+  "a.cpp",
+  "l//p\n\n",
+  "// A comment that is as long as many others.\n",
+  24,
+  "\n#ifdef A_NAME\n\nANOTHER_NAME::p",
+  "e6800b38733a05f8"
+ ],
+ [
+  "a.cpp",
+  "l//p\n\n",
+  "// A comment that is as long as many others.\n",
+  21,
+  "\n#ifdef A_NAMEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE\n\nANOTHER_NAME::p",
+  "d4d64d3dc06bf6e0"
+ ],
+ [
+  "a.yaml",
+  " #",
+  "\n",
+  1,
+  ":",
+  "a7d4c92f440ca4af"
+ ],
+ [
+  "a.js",
+  "",
+  "a + ",
+  2000,
+  "b",
+  "cdf9b795aa7a7fa3"
+ ],
+ [
+  "a.java",
+  "x = ",
+  "f(",
+  1500,
+  "1",
+  "b76134e5cbfbdd9f"
+ ],
+ [
+  "a.json",
+  "",
+  "\"${",
+  3000,
+  "",
+  "c962048b78899ff6"
+ ],
+ [
+  "a.json",
+  "",
+  "{\"a\": [",
+  3000,
+  "1",
+  "5756c22ebf837cc9"
+ ],
+ [
+  "a.py",
+  "",
+  "{\n ",
+  3000,
+  "1",
+  "e5b75ebf98ea82c9"
+ ],
+ [
+  "a.php",
+  "<?php ",
+  "x?:",
+  3000,
+  "1",
+  "babe76356baaa6b1"
+ ]
+]

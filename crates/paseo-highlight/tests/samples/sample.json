@@ -1,0 +1,2 @@
+{ "name": "x", "list": [1, -2.5e+3, true, false, null, "a\u00e9\n"], "nested": { "a": {}, "b": [] }, // no comments
+  trailing: 'x', }

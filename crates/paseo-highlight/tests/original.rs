@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use paseo_highlight::{
-    Appearance, Highlighting, Language, MAX_SOURCE_BYTES, Step, Style, Styles, Theme,
+    Appearance, Highlighting, Language, Line, MAX_SOURCE_BYTES, Step, Style, Styles, Theme,
 };
 use paseo_highlight::{highlight, highlight_unless};
 use serde_json::{Value, json};
@@ -80,6 +80,114 @@ fn lines(code: &str, file: &str) -> Value {
                 .collect()
         })
         .collect()
+}
+
+/// The lines in the short form of the recorded colors.
+fn compact(lines: &[Line]) -> Value {
+    lines
+        .iter()
+        .map(|line| {
+            line.iter()
+                .map(|token| {
+                    json!([
+                        token.text,
+                        token.styles.as_ref().map(|styles| styles.to_string())
+                    ])
+                })
+                .collect::<Value>()
+        })
+        .collect()
+}
+
+/// FNV-1a, as in `compare/record.mjs`.
+fn hash(value: &Value) -> String {
+    let hash = value
+        .to_string()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    format!("{hash:x}")
+}
+
+#[test]
+fn code_has_the_same_colors() {
+    let samples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/samples");
+    let recorded = recorded(include_str!("original-colors.json"));
+    for case in recorded.as_array().expect("a list") {
+        let file = case["file"].as_str().expect("a name");
+        let code = std::fs::read_to_string(samples.join(file)).expect("a sample");
+        let lines = compact(&highlight(&code, file));
+        let (lines, original) = (lines.as_array(), case["lines"].as_array());
+        let (lines, original) = (lines.expect("lines"), original.expect("lines"));
+        for (index, (line, original)) in lines.iter().zip(original).enumerate() {
+            assert_eq!(line, original, "{file}, line {}", index + 1);
+        }
+        assert_eq!(lines.len(), original.len(), "{file}");
+
+        let mut work = Highlighting::new(&code, Language::of_file(file)).first_lines(3);
+        let first = loop {
+            match work.step() {
+                Step::Working => {}
+                Step::FirstLines(lines) | Step::Done(lines) => break lines,
+            }
+        };
+        assert_eq!(
+            hash(&compact(&first)),
+            case["firstLines"],
+            "the first lines of {file}"
+        );
+
+        for (index, broken) in case["broken"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .enumerate()
+        {
+            let code = broken[1].as_str().expect("code");
+            let lines = compact(&highlight(code, file));
+            assert_eq!(
+                hash(&lines),
+                broken[0],
+                "broken code {index} of {file}: {lines}"
+            );
+        }
+    }
+}
+
+#[test]
+fn long_and_deeply_nested_code_has_the_same_colors() {
+    let recorded = recorded(include_str!("original-long.json"));
+    for case in recorded.as_array().expect("a list") {
+        let text = |index: usize| case[index].as_str().expect("a text");
+        let count = case[3].as_u64().expect("a number") as usize;
+        let code = [text(1), &text(2).repeat(count), text(4)].concat();
+        let colors = hash(&compact(&highlight(&code, text(0))));
+        assert_eq!(colors, case[5], "{} times {:?}", count, text(2));
+    }
+}
+
+#[test]
+fn deeply_nested_code_needs_little_memory_on_the_stack() {
+    let work = || {
+        for (file, piece) in [
+            ("a.js", "[("),
+            ("a.py", "(["),
+            ("a.json", "[{\"a\":"),
+            ("a.xml", "<a>"),
+            ("a.yaml", "[{a: "),
+            ("a.yaml", "- "),
+            ("a.rs", "{("),
+        ] {
+            highlight(&piece.repeat(5000), file);
+        }
+    };
+    let thread = std::thread::Builder::new().stack_size(256 * 1024);
+    thread
+        .spawn(work)
+        .expect("a thread")
+        .join()
+        .expect("colors");
 }
 
 #[test]
