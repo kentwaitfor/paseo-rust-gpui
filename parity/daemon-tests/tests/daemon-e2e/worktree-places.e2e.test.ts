@@ -196,6 +196,20 @@ test.each(["a link", "a link above it", "other upper and lower case"])(
   },
 );
 
+test.each(["worktrees", "links"])("a worktree that was made by hand and opened by a link in `%s`", async (name) => {
+  const { folder } = await worktree();
+  const byHand = path.join(path.dirname(folder), "by-hand");
+  git(repository, "worktree", "add", "-q", "-b", "by-hand", byHand);
+  const link = path.join(root, name, "link");
+  mkdirSync(path.dirname(link));
+  symlinkSync(byHand, link);
+  // Paseo only looks for the name in the path that was opened.
+  const goes = name === "worktrees";
+  expect(await archive(await opened(link))).toMatchObject({ error: null, removedDirectory: goes });
+  expect(existsSync(byHand)).toBe(!goes);
+  expect(existsSync(folder)).toBe(true);
+});
+
 test("a repository of its own next to a worktree goes with its workspace only by force", async () => {
   const { folder } = await worktree();
   const near = path.dirname(folder);
