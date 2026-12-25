@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ContentMask, Hsla, IntoElement, Pixels, Point, Rgba, SharedString, Size, Styled,
-    TextRun, TransformationMatrix, Window, canvas, fill, point, px, size,
+    App, Bounds, ContentMask, FontId, Hsla, IntoElement, Pixels, Point, Rgba, SharedString, Size,
+    Styled, TextRun, TransformationMatrix, Window, canvas, fill, point, px, size,
 };
 use paseo_terminal::drawing::{Area, CellSize, Drawn, Frame, Gap, Ink, Letters};
 use paseo_terminal::drawn::{self, Phase};
@@ -208,6 +208,7 @@ impl Painter<'_> {
                         inside,
                         self.points(self.cell.baseline as f32) + glyph.position.y,
                     );
+                let (origin, size) = self.fitting(letters, run.font_id, origin, window);
                 // A letter that can't be drawn leaves its cell empty.
                 let _ = if glyph.is_emoji {
                     window.paint_emoji(origin, run.font_id, glyph.id, size)
@@ -216,6 +217,39 @@ impl Painter<'_> {
                 };
             }
         }
+    }
+
+    /// Where a letter goes and how large it is. xterm.js makes a character that is much wider than
+    /// its cell only narrower. GPUI can't do that, so it gets smaller as a whole, around its middle.
+    fn fitting(
+        &self,
+        letters: &Letters,
+        font: FontId,
+        origin: Point<Pixels>,
+        window: &Window,
+    ) -> (Point<Pixels>, Pixels) {
+        let size = px(self.font.size());
+        let bounds = letters.has_to_fit().and_then(|character| {
+            let texts = window.text_system();
+            texts.typographic_bounds(font, size, character).ok()
+        });
+        let Some(bounds) = bounds else {
+            return (origin, size);
+        };
+        let width = f32::from(bounds.size.width) * self.cell.scale;
+        let part = Letters::shrinks_to(width, self.cell);
+        // These count upwards from the line on which letters stand. On Linux and in browsers GPUI
+        // tells how much space a character takes, but not where it is. Most symbols are as high as
+        // the middle of a capital letter.
+        let middle = if bounds.origin == Point::default() {
+            let texts = window.text_system();
+            let usual = texts.resolve_font(&self.font.font(false, false));
+            texts.cap_height(usual, size) / 2.
+        } else {
+            bounds.origin.y + bounds.size.height / 2.
+        };
+        let moved = point(bounds.origin.x, -middle) * (1. - part);
+        (origin + moved, size * part)
     }
 }
 

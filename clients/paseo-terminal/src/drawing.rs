@@ -128,6 +128,39 @@ pub struct Letters {
     pub ink: Ink,
 }
 
+impl Letters {
+    /// The character, if it has to fit into its cell and may get smaller for that.
+    pub fn has_to_fit(&self) -> Option<char> {
+        let mut all = self.text.chars();
+        let (one, None) = (all.next()?, all.next()) else {
+            return None;
+        };
+        let stays = matches!(one,
+            '\0'..='\u{ff}'
+            // Emoji, as xterm.js knows them.
+            | '\u{1f600}'..='\u{1f64f}'
+            | '\u{1f300}'..='\u{1f5ff}'
+            | '\u{1f680}'..='\u{1f6ff}'
+            | '\u{2600}'..='\u{27bf}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{1f900}'..='\u{1f9ff}'
+            | '\u{1f1e6}'..='\u{1f1ff}'
+            // The symbols of prompts.
+            | '\u{e000}'..='\u{f8ff}');
+        (self.cells == 1 && !stays).then_some(one)
+    }
+
+    /// How small a character gets that is this wide, in pixels. 1 leaves it as it is.
+    pub fn shrinks_to(width: f32, cell: &CellSize) -> f32 {
+        const TOO_WIDE: f32 = 1.5;
+        if width.ceil() <= (cell.width as f32 * TOO_WIDE).ceil() {
+            return 1.;
+        }
+        // A pixel stays free, which makes it easier to read.
+        (cell.width as f32 - 1.) / width
+    }
+}
+
 /// A character that the terminal draws itself, in one cell.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Drawn {

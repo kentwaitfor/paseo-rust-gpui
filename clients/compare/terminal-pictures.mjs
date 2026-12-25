@@ -30,7 +30,7 @@ const screens = {
   styles: [...styles, ...lines].map((style) => `${E}${style}mThe quick gypsy ${E}42m_jumps|${E}0m over`).join("\r\n"),
   lines: rows(range(0x2500, 0x259f)) + "\r\n" + ["╭──┬──╮", "│▒▒│░░│", "├──┼──┤", "│▓▓│██│", "╰──┴──╯", "╔══╦══╗", "║▀▀║▄▄║", "╚══╩══╝"].join("\r\n"),
   symbols: rows(range(0x2800, 0x28ff)) + "\r\n" + rows(range(0x1fb00, 0x1fbaf).filter((one) => one !== "\u{1fb93}")) + "\r\n" + range(0xe0b0, 0xe0bf).join(" "),
-  letters: ["abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789 !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", "éàüñçßøåæ e\u0301 a\u0308 ﬁ → ← ✓ ✗ … € £", "中文 日本語 한국어 全角", "😀 👍🏽 ❤️ 🇩🇪 👨‍👩‍👧", `${E}1mbold ${E}3mboth${E}0m ${E}3mitalic`].join("\r\n"),
+  letters: ["abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789 !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", "éàüñçßøåæ e\u0301 a\u0308 ﬁ → ← ✓ ✗ … € £", "中文 日本語 한국어 全角", "😀 👍🏽 ❤️ 🇩🇪 👨‍👩‍👧", "① ⑳ ⏺ ⟶ ⟹ ㉈ ∰ ℻ ‱ ⸺ ⏩", `${E}1mbold ${E}3mboth${E}0m ${E}3mitalic`].join("\r\n"),
 };
 const cursors = { bar: "abc\r\ndef", block: `${E}2 qabc\r\ndef${E}2D`, line: `${E}4 qabc\r\ndef${E}2D`, wide: `${E}2 q中文${E}4D`, away: `${E}2 qabc${E}2D` };
 const pictures = [
