@@ -35,6 +35,7 @@ use paseo_core::agents::{
     About, Answer, Block, Capabilities, Catalog, Change, Command, Config, Earlier, Mode, Picture,
     Prompt, Session, Setting, written,
 };
+use paseo_core::program_updates::{self, Check};
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, MutexGuard, OwnedMutexGuard, mpsc};
 use uuid::Uuid;
@@ -48,9 +49,11 @@ use self::requests::Ask;
 use self::setup::Version;
 use super::installed::{self, Printed};
 use super::program::{self, Launch};
+use super::releases::Releases;
+use super::updater;
 use crate::providers::{
-    Changed, Event, Extent, Handle, Installation, Levels, Opened, Opening, Pages, Past, Provider,
-    ProviderError, Rewound, Search, THINKING_LATER, What,
+    Changed, Checker, Event, Extent, Handle, Installation, Levels, Opened, Opening, Pages, Past,
+    Provider, ProviderError, Report, Rewound, Search, Stop, THINKING_LATER, Updater, What,
 };
 
 /// How long Claude Code has to stop something in the background.
@@ -63,6 +66,8 @@ const PAGES: Pages = Pages {
     install: "https://code.claude.com/docs/en/setup#install-claude-code",
     update: Some("https://code.claude.com/docs/en/setup#update-claude-code"),
 };
+
+const MISSING: &str = "Claude Code is not installed";
 
 const CAPABILITIES: Capabilities = Capabilities {
     streaming: true,
@@ -139,6 +144,14 @@ impl Provider for Claude {
 
     fn inspect(&self) -> BoxFuture<'_, Result<Installation, ProviderError>> {
         Box::pin(self.look())
+    }
+
+    fn checker(&self) -> Option<&dyn Checker> {
+        Some(self)
+    }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
     }
 
     fn report(&self) -> BoxFuture<'_, Option<String>> {
@@ -262,6 +275,41 @@ impl Installed {
                 String::from_utf8_lossy(&printed.stderr)
             )),
         }))
+    }
+}
+
+impl Checker for Claude {
+    fn check(&self, installed: Option<String>) -> BoxFuture<'_, Result<Check, ProviderError>> {
+        Box::pin(async {
+            let Some(installed) = installed else {
+                let why = "The configured command does not report its version";
+                return Ok(Check::Unknown(why.into()));
+            };
+            let Some(program) = updater::real_path(&self.launch).await else {
+                return Ok(Check::Unknown(MISSING.into()));
+            };
+            let folder = setup::folder(&self.launch);
+            let channel = setup::update_channel(folder.as_deref()).await;
+            let latest = Releases::usual().claude(&program, channel).await?;
+            Ok(program_updates::compare(Some(&installed), &latest))
+        })
+    }
+}
+
+impl Updater for Claude {
+    fn update<'a>(
+        &'a self,
+        report: Report<'a>,
+        stop: Stop,
+    ) -> BoxFuture<'a, Result<program_updates::Outcome, ProviderError>> {
+        Box::pin(async move {
+            if self.launch.find().is_none() {
+                return Ok(program_updates::Outcome::Failed(MISSING.into()));
+            }
+            let done = updater::updated_for_new_agents(NAME);
+            let shown = self.launch.path();
+            updater::run(&self.launch, &shown, "update", done, report, stop).await
+        })
     }
 }
 

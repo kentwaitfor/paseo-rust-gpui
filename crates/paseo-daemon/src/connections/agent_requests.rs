@@ -90,7 +90,7 @@ pub enum ListError {
     #[error(transparent)]
     Terminals(#[from] Newer),
     #[error(transparent)]
-    Setup(#[from] NeedsNewer),
+    Old(#[from] NeedsNewer),
 }
 
 impl From<Missing> for ListError {

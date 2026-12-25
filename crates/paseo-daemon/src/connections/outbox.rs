@@ -33,6 +33,7 @@ mod icons;
 mod labels;
 mod looks;
 mod notices;
+mod programs;
 mod setups;
 mod terminals;
 mod workspaces;
@@ -139,6 +140,7 @@ struct Wanted {
     /// Creations, by kind and by the key that the client gave them.
     creations: Vec<(String, CreationSnapshotKind, String)>,
     setups: Vec<setups::WantedSetup>,
+    programs: Vec<programs::WantedProgram>,
     /// Lists of clients, and whether they have programs too.
     clients: Vec<(String, bool)>,
     /// Copies of the labels, and the last change that each one has.
@@ -322,6 +324,7 @@ impl Outbox {
             wanted.events.len(),
             wanted.creations.len(),
             wanted.setups.len(),
+            wanted.programs.len(),
             wanted.clients.len(),
             wanted.files.len(),
             wanted.terminals.len(),
@@ -371,6 +374,9 @@ impl Outbox {
         wanted.notifying.retain(|(id, _)| id != subscription);
         wanted.creations.retain(|(id, ..)| id != subscription);
         wanted.setups.retain(|one| one.subscription != subscription);
+        wanted
+            .programs
+            .retain(|one| one.subscription != subscription);
         wanted.clients.retain(|(id, _)| id != subscription);
         wanted.timelines.retain(|(id, _)| id != subscription);
         wanted.files.retain(|(id, _)| id != subscription);
@@ -450,6 +456,7 @@ impl Outbox {
             Update::Clients => self.client_list(daemon),
             Update::Creation(at) => self.creation(at),
             Update::Setup(news) => self.setup(news),
+            Update::Program(news) => self.program(news),
             Update::Notice(notice) => match self.form.old {
                 Some(old) => self.old_notice(old, notice, daemon).await,
                 None => self.notice(notice, daemon),

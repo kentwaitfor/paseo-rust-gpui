@@ -8,6 +8,7 @@ use paseo_protocol::CreationSnapshot;
 use tokio::sync::{Notify, mpsc};
 
 use crate::catalogs::Offer;
+use crate::program_updates::UpdateNews;
 use crate::setups::SetupNews;
 use crate::workspaces::LabelNews;
 
@@ -85,6 +86,8 @@ pub enum Update {
     Creation(Box<CreationSnapshot>),
     /// The setup of a new worktree came further.
     Setup(Box<SetupNews>),
+    /// The update of a provider's program came further.
+    Program(Box<UpdateNews>),
     /// The terminals in this folder are not as before.
     Terminals {
         cwd: String,

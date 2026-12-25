@@ -16,6 +16,7 @@ mod subagents;
 mod texts;
 mod tool_servers;
 
+use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -24,6 +25,7 @@ use paseo_core::agents::{
     About, Answer, Block, Capabilities, Catalog, Change, Earlier, Mode, Outcome, Prompt, Session,
     ToolPolicy, ToolServers, patch, written,
 };
+use paseo_core::program_updates::{self, Check};
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use uuid::Uuid;
@@ -38,9 +40,11 @@ use self::setup::{Defaults, Offer, Preset, Version, some_choice};
 use super::child::{Refusal, lock};
 use super::installed;
 use super::program::Launch;
+use super::releases::Releases;
+use super::updater;
 use crate::providers::{
-    Changed, Event, Extent, Handle, Installation, Opened, Opening, Pages, Past, Provider,
-    ProviderError, Rewound, Search, THINKING_LATER, What,
+    Changed, Checker, Event, Extent, Handle, Installation, Opened, Opening, Pages, Past, Provider,
+    ProviderError, Report, Rewound, Search, Stop, THINKING_LATER, Updater, What,
 };
 
 pub const ID: &str = "codex";
@@ -72,6 +76,8 @@ const PAGES: Pages = Pages {
     install: "https://developers.openai.com/codex/cli",
     update: Some("https://developers.openai.com/codex/cli"),
 };
+
+const MISSING: &str = "Codex is not installed";
 
 pub struct Codex {
     /// The usual program is `codex`.
@@ -119,6 +125,14 @@ impl Provider for Codex {
 
     fn inspect(&self) -> BoxFuture<'_, Result<Installation, ProviderError>> {
         Box::pin(self.look())
+    }
+
+    fn checker(&self) -> Option<&dyn Checker> {
+        Some(self)
+    }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
     }
 
     fn report(&self) -> BoxFuture<'_, Option<String>> {
@@ -274,6 +288,50 @@ async fn archive(server: &Server, thread: &str, away: bool) -> Result<(), Refusa
 /// An installed Codex. Its version is not known if it prints something new.
 struct Installed {
     known: Option<Version>,
+}
+
+impl Checker for Codex {
+    fn check(&self, installed: Option<String>) -> BoxFuture<'_, Result<Check, ProviderError>> {
+        Box::pin(async move {
+            let Some(program) = updater::real_path(&self.launch).await else {
+                return Ok(Check::Unknown(MISSING.into()));
+            };
+            let latest = Releases::usual().codex(&program).await?;
+            Ok(program_updates::compare(installed.as_deref(), &latest))
+        })
+    }
+}
+
+impl Updater for Codex {
+    fn update<'a>(
+        &'a self,
+        report: Report<'a>,
+        stop: Stop,
+    ) -> BoxFuture<'a, Result<program_updates::Outcome, ProviderError>> {
+        Box::pin(async move {
+            let Some(program) = updater::real_path(&self.launch).await else {
+                return Ok(program_updates::Outcome::Failed(MISSING.into()));
+            };
+            let mut launch = self.launch.clone();
+            if let Some(home) = home_of(&program) {
+                launch.environment.insert("CODEX_HOME".into(), home);
+            }
+            let shown = match launch.is_chosen {
+                true => launch.name().to_owned(),
+                false => launch.path(),
+            };
+            let done = updater::updated_for_new_agents("Codex");
+            updater::run(&launch, &shown, "update", done, report, stop).await
+        })
+    }
+}
+
+/// The folder of Codex that a program of its own installer belongs to. Its updater finds itself only there, also if
+/// the user keeps the account in another folder.
+fn home_of(program: &Path) -> Option<String> {
+    let program = program.to_str()?;
+    let end = program.rfind("/packages/standalone/")?;
+    (end > 0).then(|| program[..end].to_owned())
 }
 
 impl Codex {

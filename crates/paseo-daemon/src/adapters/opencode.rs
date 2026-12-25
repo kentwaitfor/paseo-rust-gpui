@@ -39,6 +39,7 @@ use paseo_core::agents::{
     About, Answer, Capabilities, Catalog, Change, Command, Config, Earlier, Mode, Prompt, Saved,
     Session, Setting,
 };
+use paseo_core::program_updates;
 use paseo_core::timeline::Item;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex as AsyncMutex, OnceCell, mpsc};
@@ -56,9 +57,10 @@ use self::timeline::{Step, Timeline};
 use super::child::lock;
 use super::installed as program_text;
 use super::program::{Launch, installed};
+use super::updater;
 use crate::providers::{
     Changed, Event, Extent, Handle, Installation, Opened, Opening, Pages, Past, Provider,
-    ProviderError, Rewound, Row, Search,
+    ProviderError, Report, Rewound, Row, Search, Stop, Updater,
 };
 
 pub const ID: &str = "opencode";
@@ -78,6 +80,9 @@ const PAGES: Pages = Pages {
     install: "https://opencode.ai/docs/",
     update: None,
 };
+
+const UPDATED: &str = "OpenCode is updated. Restart the Paseo daemon to use the new version; \
+                       agents keep the running OpenCode server until then.";
 
 const CAPABILITIES: Capabilities = Capabilities {
     streaming: true,
@@ -132,6 +137,32 @@ impl Default for Shared {
             choice: OnceCell::new(),
             current: AsyncMutex::default(),
         }
+    }
+}
+
+/// It has no [`Checker`](crate::providers::Checker), because only OpenCode itself knows how it was installed.
+impl Updater for OpenCode {
+    fn update<'a>(
+        &'a self,
+        report: Report<'a>,
+        stop: Stop,
+    ) -> BoxFuture<'a, Result<program_updates::Outcome, ProviderError>> {
+        Box::pin(async move {
+            if self.launch.find().is_none() {
+                let missing = "OpenCode is not installed".into();
+                return Ok(program_updates::Outcome::Failed(missing));
+            }
+            let shown = self.launch.path();
+            updater::run(
+                &self.launch,
+                &shown,
+                "upgrade",
+                UPDATED.into(),
+                report,
+                stop,
+            )
+            .await
+        })
     }
 }
 
@@ -723,6 +754,10 @@ impl Provider for OpenCode {
 
     fn inspect(&self) -> BoxFuture<'_, Result<Installation, ProviderError>> {
         Box::pin(self.look())
+    }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
     }
 
     fn report(&self) -> BoxFuture<'_, Option<String>> {

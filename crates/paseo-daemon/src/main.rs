@@ -18,6 +18,7 @@ mod lifecycle;
 mod live_diffs;
 mod older_agents;
 mod passwords;
+mod program_updates;
 mod project_configs;
 mod providers;
 mod scripts;

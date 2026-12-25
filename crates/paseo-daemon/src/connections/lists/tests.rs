@@ -74,7 +74,7 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         workspaces: workspaces.unwrap(),
         agents,
         icons: Icons::new(&folder.0),
-        installations: Installations::default(),
+        installations: Arc::new(Installations::new(Arc::clone(&updates))),
         code_hosts: Default::default(),
         creations: Creations::new(folder.0.join("creations"), Arc::default()),
         diffs: Arc::default(),

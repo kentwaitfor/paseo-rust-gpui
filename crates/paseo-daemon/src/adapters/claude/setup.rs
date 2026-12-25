@@ -1,7 +1,7 @@
 //! What Claude Code offers to choose from, and what each choice means in its own words.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use paseo_core::agents::{Config, Mode, Setting};
 use serde_json::{Map, Value, json};
@@ -150,6 +150,22 @@ pub fn folder(launch: &Launch) -> Option<PathBuf> {
     chosen.or_else(|| Some(std::env::home_dir()?.join(".claude")))
 }
 
+/// Where Claude Code looks for its updates. Nothing else in its settings is looked at.
+pub async fn update_channel(folder: Option<&Path>) -> &'static str {
+    let settings = match folder {
+        Some(folder) => tokio::fs::read(folder.join("settings.json")).await.ok(),
+        None => None,
+    };
+    let settings: Value = settings
+        .and_then(|text| serde_json::from_slice(&text).ok())
+        .unwrap_or_default();
+    match settings["autoUpdatesChannel"].as_str() {
+        Some("stable") => "stable",
+        Some("rc") => "rc",
+        _ => "latest",
+    }
+}
+
 /// The options for the Agent SDK, apart from the system prompt, the mode, the conversation and what only the helper
 /// can add.
 pub fn options(
@@ -250,6 +266,24 @@ mod tests {
         assert_eq!(Version::parse("2.1.354 (Claude Code)\n"), known);
         assert_eq!(Version::parse("claude v2.1.354"), known);
         assert_eq!(Version::parse("next"), None);
+    }
+
+    #[tokio::test]
+    async fn updates_come_from_the_channel_in_the_settings() {
+        let folder = crate::adapters::files::TestFolder::new();
+        let channel = async |settings: &str| {
+            std::fs::write(folder.0.join("settings.json"), settings).unwrap();
+            update_channel(Some(&folder.0)).await
+        };
+        assert_eq!(
+            channel(r#"{"autoUpdatesChannel":"stable"}"#).await,
+            "stable"
+        );
+        assert_eq!(channel(r#"{"autoUpdatesChannel":"rc"}"#).await, "rc");
+        assert_eq!(channel(r#"{"autoUpdatesChannel":"../x"}"#).await, "latest");
+        assert_eq!(channel("[]").await, "latest");
+        assert_eq!(channel("{").await, "latest");
+        assert_eq!(update_channel(None).await, "latest");
     }
 
     #[test]
