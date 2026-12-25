@@ -184,6 +184,8 @@ impl RenderOnce for RunningRing {
 /// How large a [`spinner`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpinnerSize {
+    /// Beside a row of small text.
+    Tiniest,
     Tiny,
     Small,
     Large,
@@ -192,6 +194,7 @@ pub enum SpinnerSize {
 /// A ring with a part that goes round, for anything that loads.
 pub fn spinner(name: Name, size: SpinnerSize, color: Color) -> impl IntoElement {
     let size = match size {
+        SpinnerSize::Tiniest => px(9.8),
         SpinnerSize::Tiny => px(14.),
         SpinnerSize::Small => px(20.),
         SpinnerSize::Large => px(36.),
@@ -199,6 +202,7 @@ pub fn spinner(name: Name, size: SpinnerSize, color: Color) -> impl IntoElement 
     spinner_of(name, size, color)
 }
 
+/// As [`spinner`], in another size.
 pub fn spinner_of(name: Name, size: Pixels, color: Color) -> impl IntoElement {
     const RING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="#000" stroke-width="4">
 <circle cx="16" cy="16" r="14" opacity="0.2"/>

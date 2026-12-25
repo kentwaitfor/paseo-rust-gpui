@@ -95,6 +95,26 @@ test("a phone that says nothing about its choices hears of ends", async () => {
   expect((await pushes.sent()).map((push) => push.tokens)).toEqual([[OPEN]]);
 }, 60_000);
 
+test("a phone hears once about a result that nobody has read", async () => {
+  await register(OPEN);
+  const { id } = await client.createAgent({ provider: "codex", cwd: daemon.workDir, title: "Agent" });
+  await client.sendMessage(id, "Say hello");
+  await vi.waitFor(async () => expect(await pushes.sent()).toHaveLength(1), WAIT);
+
+  const status = async () => (await client.fetchAgent({ agentId: id }))?.agent.status;
+  const ownTurn = async () => {
+    daemon.codex.ownTurn("start");
+    await vi.waitFor(async () => expect(await status()).toBe("running"), WAIT);
+    daemon.codex.ownTurn("end");
+    await vi.waitFor(async () => expect(await status()).toBe("idle"), WAIT);
+  };
+  await ownTurn();
+  await client.clearAgentAttention(id);
+  await ownTurn();
+  // The first turn of its own would have sent its message before this one.
+  await vi.waitFor(async () => expect(await pushes.sent()).toHaveLength(2), WAIT);
+});
+
 test("phones are known after a restart, until they are taken out", async () => {
   const before = Date.now();
   await register(OPEN, { events: { agentFinished: true }, plugins: { muted: ["b", " a ", "b", ""] } });

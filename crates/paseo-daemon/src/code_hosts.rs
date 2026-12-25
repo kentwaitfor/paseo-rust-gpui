@@ -4,30 +4,30 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use paseo_core::pull_requests::{Access, CheckDetails, NoTimeline, PullRequest, Search, Timeline};
-use paseo_core::remotes::{Address, Transport, is_github};
+use futures_util::future::join_all;
+use paseo_core::pull_requests::{Access, PullRequest, Search};
+use paseo_core::remotes::{Address, HostKind, Transport};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::adapters::git::Report;
-use crate::adapters::github::{self, Failure, GitHub};
+use crate::adapters::github::GitHub;
 use crate::adapters::ssh;
 
 mod acting;
 mod details;
-mod kept;
 mod looking;
+mod offers;
+mod port;
+mod searching;
 mod web;
 
 pub use acting::There;
-pub use details::AskedCheck;
-use kept::Kept;
+pub use port::{Answers, AskedCheck, CodeHost, Failure, Opened, Place, SearchRules, Tool, Wanted};
 pub use web::Web;
 
 /// How long an answer counts for somebody who asks about a folder that nobody follows.
 const FRESH: Duration = Duration::from_secs(30);
-/// Paseo's name for this kind of host.
-const GITHUB: &str = "github";
 /// How long to remember that a host is not one that we know. The user can sign in on it later.
 const UNKNOWN: Duration = Duration::from_secs(60);
 /// How long an address counts for whoever wants to do something, also if it is another one since. Paseo does this too.
@@ -38,8 +38,8 @@ const KEPT: Duration = Duration::from_secs(60 * 60);
 #[derive(Default)]
 pub struct CodeHosts {
     github: GitHub,
-    /// When each host was asked, and whether it is a GitHub.
-    hosts: Mutex<HashMap<String, (bool, Instant)>>,
+    /// When each host was asked, and what kind it is.
+    hosts: Mutex<HashMap<String, (Option<HostKind>, Instant)>>,
     /// What the names in addresses for SSH stand for.
     names: Mutex<HashMap<String, String>>,
     /// The last answers, by folder.
@@ -52,11 +52,27 @@ pub struct CodeHosts {
     followed: Mutex<HashSet<String>>,
     /// The addresses of `origin` that were used last to do something, by folder.
     addresses: Mutex<HashMap<String, (Option<String>, Instant)>>,
-    timelines: Kept<(String, u64), Result<Timeline, NoTimeline>>,
-    checks: Kept<AskedCheck, CheckDetails>,
     chores: Mutex<Vec<Chore>>,
     /// Tells whoever does the chores that there is something new.
     pub wake: Notify,
+}
+
+/// A host of a kind that we know.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Server {
+    kind: HostKind,
+    host: String,
+}
+
+impl Server {
+    /// `folder` has a repository from there, at `address`.
+    fn place(&self, folder: &str, address: Address) -> Place {
+        Place {
+            folder: folder.to_owned(),
+            host: Some(self.host.clone()).filter(|host| HostKind::of(host).is_none()),
+            origin: Some(address),
+        }
+    }
 }
 
 /// Something to do after an answer, for which nobody waits.
@@ -267,18 +283,19 @@ impl CodeHosts {
         let Some(address) = Address::read(&question.remote) else {
             return Said::none();
         };
-        let Some(host) = self.github_at(&address).await else {
-            // Signing in there with `gh` can make it a host that we know.
+        let Some(server) = self.server_at(&address).await else {
+            // Signing in there can make it a host that we know.
             return Said::only(Some(&address.host), Access::SignedOut);
         };
-        let place = place(folder, &address, host);
-        let kind = Some(GITHUB);
+        let place = server.place(folder, address);
+        let host = self.kind(server.kind);
+        let kind = Some(server.kind.id());
         let failed = |access, failure: &Failure| Said {
             error: Some(failure.to_string()),
             ..Said::only(kind, access)
         };
-        if let Err(failure) = self.github.sign_in(&place, again).await {
-            return match no_access(&failure) {
+        if let Err(failure) = host.prepare(&place, again).await {
+            return match failure.no_access() {
                 Some(access) => Said::only(kind, access),
                 None => failed(Access::Failed, &failure),
             };
@@ -292,41 +309,60 @@ impl CodeHosts {
                 },
             );
         };
-        match self.github.pull_request(&place, search).await {
+        match host.pull_request(&place, search).await {
             Ok(pull_request) => Said {
                 pull_request,
                 ..Said::only(kind, Access::SignedIn)
             },
-            Err(failure) => match no_access(&failure) {
+            Err(failure) => match failure.no_access() {
                 Some(access) => Said::only(kind, access),
                 None => failed(Access::SignedIn, &failure),
             },
         }
     }
 
-    /// The host of an address, if it has a GitHub.
-    async fn github_at(&self, address: &Address) -> Option<String> {
-        if is_github(&address.host) {
-            return Some(address.host.clone());
+    fn kind(&self, kind: HostKind) -> &dyn CodeHost {
+        match kind {
+            HostKind::GitHub => &self.github,
+        }
+    }
+
+    /// The host of an address, if it is of a kind that we know.
+    async fn server_at(&self, address: &Address) -> Option<Server> {
+        let known = |host: &str| {
+            Some(Server {
+                kind: HostKind::of(host)?,
+                host: host.to_owned(),
+            })
+        };
+        if let Some(server) = known(&address.host) {
+            return Some(server);
         }
         let host = match address.transport {
             Transport::Web => address.host.clone(),
             Transport::Ssh => self.meant_by(&address.host).await,
         };
-        if is_github(&host) {
-            return Some(host);
+        if let Some(server) = known(&host) {
+            return Some(server);
         }
-        let known = locked(&self.hosts).get(&host).copied();
-        let is_one = match known {
-            Some((is_one, at)) if is_one || at.elapsed() < UNKNOWN => is_one,
+        let kind = locked(&self.hosts).get(&host).copied();
+        let kind = match kind {
+            Some((kind, at)) if kind.is_some() || at.elapsed() < UNKNOWN => kind,
             _ => {
-                // A question that fails is asked again later, too.
-                let is_one = self.github.is_on(&host).await.unwrap_or(false);
-                locked(&self.hosts).insert(host.clone(), (is_one, Instant::now()));
-                is_one
+                let kind = self.find_kind(&host).await;
+                locked(&self.hosts).insert(host.clone(), (kind, Instant::now()));
+                kind
             }
         };
-        is_one.then_some(host)
+        Some(Server { kind: kind?, host })
+    }
+
+    /// A host of more than one kind counts as unknown.
+    async fn find_kind(&self, host: &str) -> Option<HostKind> {
+        let ask = HostKind::ALL.map(async |kind| self.kind(kind).is_on(host).await.then_some(kind));
+        let mut found = join_all(ask).await.into_iter().flatten();
+        let kind = found.next()?;
+        found.next().is_none().then_some(kind)
     }
 
     async fn meant_by(&self, name: &str) -> String {
@@ -337,23 +373,6 @@ impl CodeHosts {
         let host = ssh::host_of(name).await.unwrap_or_else(|| name.to_owned());
         locked(&self.names).insert(name.to_owned(), host.clone());
         host
-    }
-}
-
-fn place(folder: &str, address: &Address, host: String) -> github::Place {
-    github::Place {
-        folder: folder.to_owned(),
-        host: Some(host).filter(|host| !is_github(host)),
-        origin: address.repository(),
-    }
-}
-
-/// Why the user cannot ask, if that is something that only they can change.
-fn no_access(failure: &Failure) -> Option<Access> {
-    match failure {
-        Failure::NotInstalled => Some(Access::NoProgram),
-        Failure::SignedOut { .. } => Some(Access::SignedOut),
-        _ => None,
     }
 }
 

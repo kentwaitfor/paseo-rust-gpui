@@ -17,7 +17,7 @@ use gpui::{
     Role, SharedString, Task, Window, div, px,
 };
 
-use crate::font::lines;
+use crate::font::{self, lines};
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
 use crate::overlay::Overlay;
@@ -187,6 +187,8 @@ impl Render for Dialog {
             .child(div().mt_4().flex().gap_3().children(buttons));
         div()
             .size_full()
+            // It is drawn beside the shell, not in it, and a browser has no font for the system.
+            .font_family(font::family())
             .occlude()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::hear_key))

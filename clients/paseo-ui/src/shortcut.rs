@@ -27,41 +27,80 @@ impl Keyboard {
     }
 }
 
-/// A key that does something, mostly together with Command, or with Control where there is no such
-/// key.
+/// A key that does something, mostly together with others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shortcut {
     mac: &'static str,
     other: &'static str,
-    is_alone: bool,
+    with: With,
+    has_shift: bool,
+}
+
+/// What is held on a Mac. Other keyboards have Control for the first two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum With {
+    Command,
+    Control,
+    Nothing,
 }
 
 impl Shortcut {
+    pub const fn same(key: &'static str) -> Self {
+        Self::new(key, key)
+    }
+
+    /// With Command, or with Control where there is no such key.
     pub const fn new(mac: &'static str, other: &'static str) -> Self {
+        let with = With::Command;
         Self {
             mac,
             other,
-            is_alone: false,
+            with,
+            has_shift: false,
         }
     }
 
-    pub const fn same(key: &'static str) -> Self {
-        Self::new(key, key)
+    /// With Control everywhere.
+    pub const fn control(mac: &'static str, other: &'static str) -> Self {
+        let with = With::Control;
+        Self {
+            mac,
+            other,
+            with,
+            has_shift: false,
+        }
     }
 
     /// Without Command or Control.
     pub const fn alone(key: &'static str) -> Self {
         Self {
-            is_alone: true,
+            with: With::Nothing,
             ..Self::same(key)
         }
     }
 
+    pub const fn shifted(self) -> Self {
+        Self {
+            has_shift: true,
+            ..self
+        }
+    }
+
     pub fn written(self, keyboard: Keyboard) -> SharedString {
+        let with = match (self.with, keyboard) {
+            (With::Nothing, _) => "",
+            (With::Command, Keyboard::Mac) => "⌘",
+            (With::Control, Keyboard::Mac) => "⌃",
+            (With::Command | With::Control, Keyboard::Other) => "Ctrl+",
+        };
+        let (shift, key) = match keyboard {
+            Keyboard::Mac => ("⇧", self.mac),
+            Keyboard::Other => ("Shift+", self.other),
+        };
+        let shift = if self.has_shift { shift } else { "" };
         match keyboard {
-            _ if self.is_alone => self.mac.into(),
-            Keyboard::Mac => format!("⌘{}", self.mac).into(),
-            Keyboard::Other => format!("Ctrl+{}", self.other).into(),
+            Keyboard::Mac => format!("{shift}{with}{key}").into(),
+            Keyboard::Other => format!("{with}{shift}{key}").into(),
         }
     }
 
@@ -87,6 +126,15 @@ mod tests {
         let search = Shortcut::same("K");
         assert_eq!(search.written(Keyboard::Mac), "⌘K");
         assert_eq!(search.written(Keyboard::Other), "Ctrl+K");
+        let terminal = Shortcut::control("⇧`", "Shift+`");
+        assert_eq!(terminal.written(Keyboard::Mac), "⌃⇧`");
+        assert_eq!(terminal.written(Keyboard::Other), "Ctrl+Shift+`");
         assert_eq!(Shortcut::alone("Esc").written(Keyboard::Mac), "Esc");
+        let mode = Shortcut::alone("Tab").shifted();
+        assert_eq!(mode.written(Keyboard::Mac), "⇧Tab");
+        assert_eq!(mode.written(Keyboard::Other), "Shift+Tab");
+        let level = Shortcut::same("/").shifted();
+        assert_eq!(level.written(Keyboard::Mac), "⇧⌘/");
+        assert_eq!(level.written(Keyboard::Other), "Ctrl+Shift+/");
     }
 }

@@ -26,6 +26,8 @@ const [WIDTH, HEIGHT, SCALE] = [1200, 800, 2];
 /** Of a screen of its own. Another one may be in use by somebody else. */
 let display = "";
 const APP = path.join(import.meta.dirname, "../target/debug/paseo-app");
+/** The keys that X calls something else. */
+const KEYS: Record<string, string> = { Backspace: "BackSpace", Enter: "Return" };
 const COLORS = "for i in 0 1 2 3 4 5 6 7; do printf \"\\033[3${i}mcolor $i \\033[9${i}mbright\\033[0m \"; done; echo";
 
 const env = { PASEO_WEB_UI_ENABLED: "1", PATH: withoutProviders("/usr/bin:/bin") };
@@ -90,6 +92,41 @@ try {
   await both(() => page.mouse.click(...middle), "mousemove", ...middle.map((side) => String(side * SCALE)), "click", "1");
   await both(() => page.keyboard.type("hello\n"), "type", "world\n");
   await look("typed");
+  /** Moves both mice to an element of the original, and presses a button there if one is given. */
+  const point = async (testId: string, button?: "left" | "right"): Promise<void> => {
+    const { x: left, y: top, width, height } = await page.getByTestId(testId).first().boundingBox();
+    const place: [number, number] = [left + width / 2, top + height / 2];
+    const press = button ? ["click", button === "left" ? "1" : "3"] : [];
+    const move = () => (button ? page.mouse.click(...place, { button }) : page.mouse.move(...place));
+    await both(move, "mousemove", ...place.map((side) => String(Math.round(side * SCALE))), ...press);
+  };
+  const type = (keys: string) => both(() => page.keyboard.press(keys), "key", KEYS[keys] ?? keys);
+  const menu = `workspace-tab-context-terminal_${ids[1]}`;
+  await point(`workspace-tab-terminal_${ids[0]}`);
+  await look("cross");
+  await point("workspace-new-tab-button");
+  await look("new-tab-tooltip");
+  await point("workspace-new-tab-button", "left");
+  await look("new-tab-menu");
+  await type("Escape");
+  await point(`workspace-tab-terminal_${ids[1]}`, "right");
+  await look("tab-menu");
+  await point(`${menu}-copy-terminal-id`, "left");
+  await look("copied");
+  await delay(3_000);
+  await point(`workspace-tab-terminal_${ids[1]}`, "right");
+  await delay(500);
+  await point(`${menu}-rename`, "left");
+  await look("rename");
+  await type("Backspace");
+  await type("Enter");
+  await look("rename-empty");
+  // Return has ended the typing.
+  await point(`workspace-tab-rename-modal-terminal-${ids[1]}-input`, "left");
+  await both(() => page.keyboard.type("Build"), "type", "Build");
+  await look("rename-typed");
+  await type("Enter");
+  await look("renamed");
   x("xdotool", "windowsize", window, String(1000 * SCALE), String(600 * SCALE));
   await page.setViewportSize({ width: 1000, height: 600 });
   await look("smaller");

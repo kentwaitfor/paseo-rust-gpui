@@ -32,7 +32,7 @@ impl Rows {
         }
     }
 
-    fn know(self, item: &Item) -> bool {
+    pub fn know(self, item: &Item) -> bool {
         match item {
             Item::Notification(_) => self.notifications,
             Item::Plugin(_) => self.plugins,

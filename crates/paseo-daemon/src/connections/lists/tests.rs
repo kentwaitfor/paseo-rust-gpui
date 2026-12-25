@@ -140,7 +140,10 @@ impl Client {
                     let answered = serde_json::to_value(answered).unwrap();
                     return answered["payload"].clone();
                 }
-                Outgoing::Text(_) | Outgoing::Frame(_) | Outgoing::Bytes(..) => {
+                Outgoing::Text(_)
+                | Outgoing::Page(_)
+                | Outgoing::Frame(_)
+                | Outgoing::Bytes(..) => {
                     panic!("not a list")
                 }
             }
@@ -412,6 +415,7 @@ async fn an_old_client_hears_when_an_agent_in_its_list_needs_the_user() {
         reason: Reason::Finished,
         text: "done".into(),
         at: "t".into(),
+        unread_since: None,
         told: Default::default(),
     };
     let update = crate::updates::Update::Notice(Box::new(notice));

@@ -106,6 +106,11 @@ pub struct State {
     starting: Option<Starting>,
     /// The agent is about to move to another provider.
     moving: bool,
+    /// The last turn began with news about an agent that this one follows.
+    has_news: bool,
+    /// The turn whose end the user hears of when the count of awaited agents is right again. The
+    /// count only follows after the provider has the news, and a quick turn is over by then.
+    unheard: Option<String>,
     pub(super) subagents: Subagents,
     pub(super) storage: Arc<Storage>,
     /// The agent as it has to be saved. `None` after the daemon closed it.
@@ -185,6 +190,8 @@ impl Live {
                 settled: HashSet::new(),
                 starting: None,
                 moving: false,
+                has_news: false,
+                unheard: None,
                 subagents: Subagents::default(),
                 storage: Arc::clone(&storage),
                 saves: Some(saves),
@@ -1356,6 +1363,9 @@ impl Live {
             for row in rows {
                 state.record(row, Some(&turn));
             }
+            let is_news = |message: &Message| matches!(message.sender, Some(Sender::Notice(..)));
+            state.has_news = messages.iter().any(is_news);
+            state.unheard = None;
             state.starting = Some(Starting {
                 turn: turn.clone(),
                 at,
@@ -1556,6 +1566,8 @@ impl Live {
                     let at = now();
                     // If the user's message came first, this turn is only a part of the history.
                     if state.agent.start_unasked(turn.clone(), &at).is_ok() {
+                        state.has_news = false;
+                        state.unheard = None;
                         state.publish_agent();
                         state.publish_news(Some(&turn), at, News::Started);
                     }
@@ -2070,12 +2082,14 @@ impl State {
     fn end(&mut self, turn: &str, outcome: Outcome) {
         self.flush();
         let at = now();
+        let before = self.agent.attention().map(|attention| attention.reason);
         if !self.agent.end(turn, &outcome, &at) {
             return;
         }
         let starting = self.starting.take();
         let failed_before = starting.and_then(|starting| starting.failed_before);
-        let is_new = failed_before.is_none();
+        let failed_again = before == Some(Reason::Error);
+        let is_new = failed_before.is_none() && !failed_again;
         if let Some(attention) = failed_before {
             self.agent.attend_as_before(attention);
         }
@@ -2130,7 +2144,30 @@ impl State {
         self.publish_news(Some(turn), at, news);
         let reason = self.agent.attention().map(|attention| attention.reason);
         if let Some(reason) = reason.filter(|_| !next_turn && is_new) {
-            self.publish_notice(reason, turn);
+            // It goes on when the others are done, and the user hears of it then.
+            if reason == Reason::Finished && self.agent.awaits_others() {
+                self.unheard = self.has_news.then(|| turn.to_owned());
+            } else {
+                self.publish_notice(reason, turn);
+            }
+        }
+    }
+
+    /// Since when the end of the agent's work waits for the user.
+    fn finished_since(&self) -> Option<String> {
+        let attention = self.agent.attention()?;
+        (attention.reason == Reason::Finished).then(|| attention.since.clone())
+    }
+
+    /// The agent waits for this many others now.
+    pub(super) fn awaits(&mut self, others: usize) {
+        if !self.agent.awaits(others) {
+            return;
+        }
+        self.publish_agent();
+        let unheard = self.unheard.take().filter(|_| others == 0);
+        if let Some(turn) = unheard.filter(|_| self.finished_since().is_some()) {
+            self.publish_notice(Reason::Finished, &turn);
         }
     }
 
@@ -2154,6 +2191,7 @@ impl State {
             reason,
             text: notices::body(reason, message.as_deref(), request),
             at: now(),
+            unread_since: self.finished_since().filter(|_| reason == Reason::Finished),
             told: OnceLock::new(),
         })));
     }

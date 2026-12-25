@@ -1,0 +1,7 @@
+[package]
+name = "paseo-search"
+description = "How well a text fits what somebody searches for"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true

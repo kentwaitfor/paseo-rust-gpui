@@ -4,22 +4,45 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use gpui::{App, Task};
-use paseo_client::prompts::When;
+use paseo_client::directory::{Choice, Notice};
+use paseo_client::prompts::{Switch, When};
 use paseo_client::{Failure, directory, terminals};
+use paseo_composer::{Available, Setup};
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentPermissionResponse, SessionInboundMessage, SubscribeTerminalRequest,
-    SubscribeTerminalResponsePayload, TerminalStreamExitPayload,
+    ActiveTurnBehavior, AgentPermissionResponse, QueuedProviderSwitch, SessionInboundMessage,
+    SubscribeTerminalRequest, SubscribeTerminalResponsePayload, TerminalDefaultColors,
+    TerminalStreamExitPayload,
 };
 use paseo_terminal::session::Abilities;
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Failure>>>>;
 
-/// What came of taking back a message that waits.
+/// What came of a message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Delivery {
+    pub result: Result<(), Failure>,
+    /// This can also be if the message failed.
+    pub switched: Switched,
+}
+
+/// Whether an agent goes on with another provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Switched {
+    No,
+    /// It will, once the message had its turn.
+    Later,
+    To(String),
+}
+
+/// What came of taking back a message that waits.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Withdrawn {
-    /// It does not wait any more. This is its text.
-    Text(String),
+    /// It does not wait any more. This is what it said.
+    Message {
+        text: String,
+        switch: Option<QueuedProviderSwitch>,
+    },
     /// The agent gets it already.
     TooLate,
     /// Something else is done with it right now.
@@ -43,6 +66,19 @@ pub trait Daemon {
         hear: Hear<terminals::List>,
         cx: &mut App,
     ) -> Task<()>;
+    /// Starts the user's shell in a new terminal. `None` if the daemon made none and does not say
+    /// why. An error is for the user to read, here and below.
+    fn create_terminal(
+        &self,
+        place: terminals::Place,
+        colors: TerminalDefaultColors,
+        cx: &mut App,
+    ) -> Task<Result<Option<terminals::Terminal>, String>>;
+    fn rename_terminal(&self, id: &str, title: &str, cx: &mut App) -> Task<Result<(), String>>;
+    /// Ends the program in it. The terminal comes back if that fails.
+    fn close_terminal(&self, id: &str);
+    /// As above, but if it fails they come back only with the next change.
+    fn close_terminals(&self, ids: Vec<String>);
     /// Follows what a terminal shows, until the task is dropped.
     fn attach(
         &self,
@@ -52,7 +88,14 @@ pub trait Daemon {
     ) -> Task<()>;
     /// Something for a terminal. It keeps its place among these and what [`Self::attach`] asks.
     fn tell_terminal(&self, message: SessionInboundMessage);
-    fn send(&self, agent: &str, text: String, when: When) -> Answer<()>;
+    /// With `switch`, the agent goes on with another provider from the message on.
+    fn send(
+        &self,
+        agent: &str,
+        text: String,
+        switch: Option<Switch>,
+        when: When,
+    ) -> Pin<Box<dyn Future<Output = Delivery>>>;
     /// Stops the agent's turn.
     fn stop(&self, agent: &str) -> Answer<()>;
     /// Answers what the agent asked the user.
@@ -62,6 +105,16 @@ pub trait Daemon {
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn>;
     /// Sends a message that waits before its turn comes. False if there was nothing to send.
     fn send_now(&self, agent: &str, message: &str, if_working: ActiveTurnBehavior) -> Answer<bool>;
+    /// Chooses something for an agent, such as another model. The provider can have something to say
+    /// about it.
+    fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>>;
+    /// Tells [`Screens::follow_providers`](crate::Screens::follow_providers) from now on which
+    /// providers there are for agents in this folder, and in no other.
+    fn follow_providers(&self, folder: Option<&str>);
+    /// Looks again whether a provider works for agents in this folder.
+    fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()>;
+    /// Asks which options an agent would have.
+    fn options(&self, setup: Setup) -> Answer<Available>;
     /// Tries again to load the messages that wait.
     fn retry_queue(&self, agent: &str);
 }
@@ -90,6 +143,8 @@ pub struct Told {
     pub has_times: bool,
     /// Whether it keeps messages until the agent is done with its turn.
     pub has_queue: bool,
+    /// Whether an agent can go on with another provider.
+    pub switches_providers: bool,
     /// Whether it can add a workspace to a project without Git, and to none.
     pub adds_workspaces: bool,
     pub adds_loose_workspaces: bool,

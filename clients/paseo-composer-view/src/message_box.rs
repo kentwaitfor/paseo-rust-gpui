@@ -9,22 +9,25 @@ use gpui::{
     FocusHandle, Focusable, Keystroke, Pixels, Rgba, SharedString, Subscription, Window, div,
     ease_in_out, point, px,
 };
+use paseo_client::directory::Choice;
 use paseo_client::prompts::When;
+use paseo_composer::controls::Controls;
 use paseo_composer::{Arrow, Button, Context as Held, Queue, Recall, Situation};
 use paseo_ui::alert;
 use paseo_ui::color::Color;
 use paseo_ui::control::Press;
 use paseo_ui::font::line_height;
-use paseo_ui::layout::{Sizing, Viewport};
 use paseo_ui::names::Named;
 use paseo_ui::pointer::Pointer;
+use paseo_ui::shell::FocusPrevious;
 use paseo_ui::shortcut::{Keyboard, Shortcut};
 use paseo_ui::text_field::{Help, Kind, TextField, TextFieldEvent};
 use paseo_ui::theme::ActiveTheme;
 
-use crate::sizes::Sizes;
+use crate::controls::{Row, RowEvent, is_toggle};
+use crate::sizes::{Sizes, is_compact};
 use crate::waiting::{self, Tell};
-use crate::{disc, meter, names};
+use crate::{disc, meter, names, quiet};
 
 /// Browsers and desktops leave room for two lines, and an iPhone for one.
 const LEAST: Pixels = if cfg!(target_os = "ios") {
@@ -44,18 +47,22 @@ const FOCUS: Shortcut = Shortcut::same("L");
 /// All that the box shows of an agent.
 #[derive(Debug, Clone, Default)]
 pub struct Feed {
+    /// `None` as long as the agent is not known.
+    pub controls: Option<Controls>,
     pub is_connected: bool,
     /// The user has stopped the agent, but it still works.
     pub is_stopping: bool,
     pub situation: Situation,
     pub context: Held,
     pub queue: Queue,
+    /// That the agent goes on with another provider from the next message on.
+    pub switch: Option<String>,
     /// What the user has sent before, with the newest first.
     pub sent: Rc<[String]>,
 }
 
 /// What the user wants.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum BoxEvent {
     /// The text is another one.
     Changed,
@@ -65,6 +72,17 @@ pub enum BoxEvent {
         when: When,
     },
     Stop,
+    /// A model from the list. It can be one of another provider.
+    Pick {
+        provider: String,
+        model: String,
+    },
+    /// Something else for the agent, such as another mode.
+    Choose(Choice),
+    /// Stay with the provider that the agent has.
+    CancelSwitch,
+    /// Look again whether a provider works. [`MessageBox::retried`] ends it.
+    RetryProvider(String),
     /// These are for messages that wait, by their IDs.
     Edit(String),
     SendNow(String),
@@ -90,7 +108,8 @@ pub struct MessageBox {
     is_focused: bool,
     /// How often it got or lost the focus, so that only a change of it fades.
     fades: usize,
-    _heard: Subscription,
+    row: Entity<Row>,
+    _heard: [Subscription; 2],
 }
 
 impl EventEmitter<BoxEvent> for MessageBox {}
@@ -99,11 +118,6 @@ impl Focusable for MessageBox {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.field.focus_handle(cx)
     }
-}
-
-fn is_compact(window: &Window) -> bool {
-    let size = window.viewport_size();
-    Viewport::new(size.width.into(), size.height.into()).is_compact()
 }
 
 impl MessageBox {
@@ -124,8 +138,12 @@ impl MessageBox {
             field.set_text(text, window, cx);
             field
         });
+        let row = cx.new(|cx| Row::new(feed.controls.clone(), feed.is_connected, cx));
         Self {
-            _heard: cx.subscribe(&field, Self::hear_field),
+            _heard: [
+                cx.subscribe(&field, Self::hear_field),
+                cx.subscribe_in(&row, window, Self::hear_row),
+            ],
             feed,
             field,
             revision: 0,
@@ -134,11 +152,15 @@ impl MessageBox {
             recall: Recall::default(),
             is_focused: false,
             fades: 0,
+            row,
         }
     }
 
     /// Shows what is new.
     pub fn show(&mut self, feed: Feed, cx: &mut Context<Self>) {
+        self.row.update(cx, |row, cx| {
+            row.show(feed.controls.clone(), feed.is_connected, cx);
+        });
         self.feed = feed;
         cx.notify();
     }
@@ -164,6 +186,12 @@ impl MessageBox {
         self.changed(cx);
     }
 
+    /// Takes away what it says that went wrong.
+    pub fn forgive(&mut self, cx: &mut Context<Self>) {
+        self.error = None;
+        cx.notify();
+    }
+
     /// What came of the message. One that failed comes back, unless something else is written by
     /// now.
     pub fn sent(
@@ -180,6 +208,11 @@ impl MessageBox {
             self.fail(why, cx);
         }
         cx.notify();
+    }
+
+    /// The daemon has looked again at a provider.
+    pub fn retried(&mut self, cx: &mut Context<Self>) {
+        self.row.update(cx, |row, cx| row.retried(cx));
     }
 
     /// Says what went wrong, until the next message is sent.
@@ -215,9 +248,46 @@ impl MessageBox {
         }
     }
 
+    fn hear_row(
+        &mut self,
+        _: &Entity<Row>,
+        event: &RowEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            RowEvent::Pick { provider, model } => cx.emit(BoxEvent::Pick {
+                provider: provider.clone(),
+                model: model.clone(),
+            }),
+            RowEvent::Choose(choice) => cx.emit(BoxEvent::Choose(choice.clone())),
+            RowEvent::Retry(provider) => cx.emit(BoxEvent::RetryProvider(provider.clone())),
+            // On a phone, this would only bring the keyboard back.
+            RowEvent::Done if Pointer::of(cx).is_finger() => {}
+            RowEvent::Done => self.focus(window, cx),
+        }
+    }
+
     /// True keeps the key from the text.
     fn hear_key(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if is_toggle(key, cx) {
+            let models = self.row.read(cx).list_of_models();
+            let is_there = models.is_some();
+            if let Some(models) = models {
+                models.update(cx, |models, cx| models.toggle(window, cx));
+            }
+            return is_there;
+        }
         let keys = &key.modifiers;
+        let is_command = match Keyboard::of(cx) {
+            Keyboard::Mac => keys.platform && !keys.control,
+            Keyboard::Other => keys.control && !keys.platform,
+        };
+        // Some systems name the key by what it writes together with Shift.
+        let is_slash = key.key == "/" && keys.shift || key.key == "?";
+        if is_command && is_slash && !keys.alt {
+            return self.choose_next(Controls::next_level, cx);
+        }
         let is_plain = !keys.modified();
         let arrow = match key.key.as_str() {
             "up" => Arrow::Up,
@@ -239,6 +309,21 @@ impl MessageBox {
         let recalled = self.recall.press(arrow, text, &selected, &self.feed.sent);
         let Some(text) = recalled else { return false };
         self.replace(&text, window, cx);
+        true
+    }
+
+    /// False if there is no other choice.
+    fn choose_next(
+        &self,
+        next: impl Fn(&Controls) -> Option<Choice>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let controls = self.feed.controls.as_ref();
+        let controls = controls.filter(|_| self.feed.is_connected);
+        let Some(choice) = controls.and_then(next) else {
+            return false;
+        };
+        cx.emit(BoxEvent::Choose(choice));
         true
     }
 
@@ -299,10 +384,8 @@ impl MessageBox {
     fn draw_text(&self, is_compact: bool, window: &Window, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let size = theme.font_sizes.content;
-        let has_hint = !is_compact
-            && !Pointer::of(cx).is_finger()
-            && !self.is_focused
-            && self.text(cx).is_empty();
+        // Paseo's phone app has none, but its web page also has it on a phone.
+        let has_hint = !cfg!(target_os = "ios") && !self.is_focused && self.text(cx).is_empty();
         let hint = has_hint.then(|| {
             let size = theme.font_sizes.sm;
             let keys = FOCUS.written(Keyboard::of(cx));
@@ -316,8 +399,12 @@ impl MessageBox {
                 .opacity(0.5)
                 .child(format!("{keys} to focus"))
         });
-        // On a phone there is room for the button that makes the box larger.
-        let after = if is_compact { px(36.) } else { px(0.) };
+        // On a phone there is room for the button that makes the box larger, unless the hint is there.
+        let after = if is_compact && !has_hint {
+            px(36.)
+        } else {
+            px(0.)
+        };
         div()
             .min_h_0()
             .flex()
@@ -347,9 +434,16 @@ impl MessageBox {
             .flex()
             .items_center()
             .justify_end()
-            .gap(sizes.gap)
-            .child(meter::draw(feed.context, sizes, window, cx))
-            .child(button)
+            .when(feed.controls.is_some(), |row| row.child(self.row.clone()))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(sizes.gap)
+                    .child(meter::draw(feed.context, sizes, window, cx))
+                    .child(button),
+            )
     }
 
     /// The line around the box. It is an element of its own, because each fade needs a new name, and a
@@ -409,6 +503,12 @@ impl MessageBox {
             .border_color(Color::TRANSPARENT)
             .bg(theme.colors.surface1)
             .when(is_compact, |surface| surface.shadow(vec![shadow]))
+            // The window would go to what is before the text.
+            .on_action(cx.listener(|own, _: &FocusPrevious, _, cx| {
+                if !own.is_focused || !own.choose_next(Controls::next_mode, cx) {
+                    cx.propagate();
+                }
+            }))
             .child(self.draw_border(sizes, cx))
             .child(self.draw_text(is_compact, window, cx))
             .child(self.draw_buttons(sizes, window, cx))
@@ -447,18 +547,15 @@ impl Render for MessageBox {
             field.set_kind(kind(window), cx);
             field.set_placeholder(placeholder, cx);
         });
-        let is_touch = is_compact || Pointer::of(cx).is_finger();
-        let sizes = Sizes::of(if is_touch {
-            Sizing::Touch
-        } else {
-            Sizing::Pointer
-        });
+        let sizes = Sizes::now(window, cx);
         let own = cx.weak_entity();
         let tell: Tell = Rc::new(move |event, cx| {
             // The box may be gone by then.
             let _ = own.update(cx, |_, cx| cx.emit(event));
         });
         let queue = waiting::draw(&self.feed.queue, is_compact, sizes, &tell, window, cx);
+        let switch = self.feed.switch.clone();
+        let switch = switch.map(|what| quiet::switch(what.into(), sizes.sizing, &tell, window, cx));
         let error = self.error.clone();
         div()
             .w_full()
@@ -467,6 +564,7 @@ impl Render for MessageBox {
             .flex_col()
             .gap_3()
             .children(queue)
+            .children(switch)
             .children(error.map(|error| alert::error(names::ERROR, error, window, cx)))
             .child(self.draw_box(is_compact, sizes, window, cx))
     }

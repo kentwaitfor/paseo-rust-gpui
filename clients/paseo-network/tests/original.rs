@@ -15,7 +15,9 @@ use paseo_client::checkouts::{Action, ActionKind, CheckoutStatus, Fetched, Progr
 use paseo_client::connection::State;
 use paseo_client::creation::{Boundary, NewAgent, made_at_once};
 use paseo_client::daemon_config::Shown as DaemonSettings;
-use paseo_client::directory::{self, ArchiveWish, Intent, Placement, Progress, Wanted, WishNews};
+use paseo_client::directory::{
+    self, ArchiveWish, Choice, Intent, Placement, Progress, Wanted, WishNews,
+};
 use paseo_client::files::folders::{Change, EntryKind, Listed, NotChanged};
 use paseo_client::files::open::{News as FileEvent, Shown as ShownFile, Trouble};
 use paseo_client::files::{FileKind, Read, ReadFile};
@@ -26,12 +28,13 @@ use paseo_client::terminals::{List, Place};
 use paseo_client::upload::File;
 use paseo_client::{Failure, Settings};
 use paseo_network::{
-    Client, Event, FileNews, Followed, FollowedChats, FollowedConfig, NewTerminal, Queue, Shelf,
-    Shows, Subscription, Synced, Watched, WorkspaceTerminals,
+    Client, Event, FileNews, Followed, FollowedChats, FollowedConfig, NewTerminal, Providers,
+    Queue, Shelf, Shows, Subscription, Synced, Watched, WorkspaceTerminals,
 };
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentStatus, ArchiveWorkspaceRequest, CreateAgentRequestMessage,
-    FetchWorkspacesRequestMessage, OpenProjectRequest, SendAgentMessageRequest,
+    ActiveTurnBehavior, AgentSnapshotPayload, AgentStatus, ArchiveWorkspaceRequest,
+    CreateAgentRequestMessage, FetchWorkspacesRequestMessage, OpenProjectRequest,
+    ProviderSnapshotEntry, ProviderSnapshotEntryStatus, SendAgentMessageRequest,
     SessionOutboundMessage, SetDaemonConfigRequestMessage, SubscribeTerminalRequest, WSClientType,
     WorkspaceUpdateMessagePayload,
 };
@@ -1029,6 +1032,82 @@ async fn prompts_go_now_or_later() {
     daemon.end().await;
 }
 
+/// Waits until this provider is ready. No real provider may be on, or its program would start.
+async fn ready(providers: &mut Providers, id: &str) -> ProviderSnapshotEntry {
+    let ready = async {
+        loop {
+            let catalog = providers.changed().await.expect("an open client").unwrap();
+            for entry in catalog.iter().filter(|entry| entry.enabled != Some(false)) {
+                let stand_ins = ["mock", "mock-slow", "echo", "patient"];
+                assert!(
+                    stand_ins.contains(&&*entry.provider),
+                    "{} is on",
+                    entry.provider
+                );
+            }
+            let own = catalog.iter().find(|entry| entry.provider == id);
+            if let Some(own) = own.filter(|own| own.status == ProviderSnapshotEntryStatus::Ready) {
+                return own.clone();
+            }
+        }
+    };
+    let ready = tokio::time::timeout(PATIENCE, ready).await;
+    ready.expect("a provider that is ready")
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn an_agent_gets_another_model_and_mode() {
+    let daemon = Daemon::start(None).await;
+    let client = daemon.client("chooser", None);
+    let mut directory = client.directory();
+    client.connect().await.unwrap();
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-choices-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let workspace = open_project(&client, &folder).await;
+    create_agent(&client, &workspace, "mock", &folder).await;
+    looks(&mut directory, |shown| shown.agents.iter().count() == 1).await;
+    let shown = directory.shown();
+    let agent = shown.agents.iter().next().unwrap().said.id.clone();
+
+    let own = ready(&mut client.providers(folder.to_str()), "mock").await;
+    let modes: Vec<_> = own.modes.iter().flatten().map(|mode| &*mode.id).collect();
+    assert_eq!(modes, ["load-test", "approval-test"]);
+    let models = own.models.unwrap();
+    let slow = models.iter().find(|model| model.id == "ten-second-stream");
+    let levels = slow.and_then(|model| model.thinking_options.as_ref());
+    assert!(levels.unwrap().iter().any(|level| level.id == "high"));
+    // The catalog for another folder is the same, so only its name comes.
+    let again = ready(&mut client.providers(None), "mock").await;
+    assert_eq!(again.models.as_ref(), Some(&models));
+
+    // One after the other, but all of them show at once.
+    let choose = |choice| client.choose(&agent, choice);
+    let chosen = tokio::join!(
+        choose(Choice::Model("ten-second-stream".into())),
+        choose(Choice::Mode("approval-test".into())),
+        choose(Choice::Thinking("high".into())),
+    );
+    assert_eq!(chosen, (Ok(None), Ok(None), Ok(None)));
+    let has_all = |agent: &AgentSnapshotPayload| {
+        agent.model.as_deref() == Some("ten-second-stream")
+            && agent.current_mode_id.as_deref() == Some("approval-test")
+            && agent.thinking_option_id == Some(Some("high".into()))
+    };
+    let shown = directory.shown();
+    let said = &shown.agents.get(&agent).unwrap().said;
+    assert!(has_all(&shown.wanted.of(said)));
+    looks(&mut directory, |shown| {
+        has_all(&shown.agents.get(&agent).unwrap().said)
+    })
+    .await;
+
+    drop(client);
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
 #[tokio::test]
 #[ignore = "needs the original daemon"]
 async fn the_password_has_to_be_right() {
@@ -1417,6 +1496,21 @@ async fn the_settings_of_the_daemon_follow_each_change() {
     writer.connect().await.unwrap();
     writer.ask(change(false)).await.unwrap();
     until(&mut settings, |shown| archives(shown) == Some(false)).await;
+
+    // Neither of two changes at once undoes the other.
+    let add = |name: &'static str| {
+        client.change_daemon_config(move |config| {
+            let profiles = config.terminal_profiles.iter().flatten();
+            let mut all: Vec<_> = profiles.map(|one| json!(one)).collect();
+            all.push(json!({ "id": name, "name": name, "command": name }));
+            serde_json::from_value(json!({ "terminalProfiles": all })).ok()
+        })
+    };
+    let (one, two) = tokio::join!(add("one"), add("two"));
+    assert_eq!((one.unwrap(), two.unwrap()), (true, true));
+    let shown = settings.shown().config.unwrap();
+    let names = shown.terminal_profiles.iter().flatten().map(|one| &*one.id);
+    assert_eq!(names.rev().take(2).collect::<Vec<_>>(), ["two", "one"]);
 
     drop((settings, client, writer));
     daemon.end().await;

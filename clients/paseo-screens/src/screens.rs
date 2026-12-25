@@ -1,6 +1,6 @@
 //! The list of workspaces with the open one beside it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -11,9 +11,10 @@ use gpui::{
 };
 use jiff::Zoned;
 use paseo_chat::approval;
-use paseo_chat_view::{ChatEvent, ChatView, Feed, Known};
+use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, Provider};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
 use paseo_client::directory::{Agent, Progress};
+use paseo_client::providers::Catalog;
 use paseo_client::terminals;
 use paseo_protocol::{AgentSnapshotPayloadAttentionReason as Reason, CreationSnapshotWorkspace};
 use paseo_terminal::session::Place;
@@ -25,12 +26,15 @@ use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::{
     Activities, Arrangement, Heading, Host, HostId, List, Subject, Tabs, WorkspaceKey, list,
 };
-use paseo_workspaces_view::{HeaderView, ListEvent, ListView, TabsEvent, TabsView};
+use paseo_workspaces_view::{
+    HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
+};
 
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
 use crate::terminal::TerminalPane;
+use crate::terminals::{Making, copy_id};
 use crate::{last, names, waiting};
 
 type Clock = Rc<dyn Fn(&App) -> Zoned>;
@@ -39,33 +43,43 @@ type Clock = Rc<dyn Fn(&App) -> Zoned>;
 pub struct Screens {
     pub(crate) daemon: Rc<dyn Daemon>,
     clock: Clock,
-    shell: WeakEntity<Shell>,
+    pub(crate) shell: WeakEntity<Shell>,
     pub(crate) told: Told,
     pub(crate) loaded: chats::Shown,
     activities: Activities,
     arrangement: Arrangement,
     /// The open workspace.
-    selected: Option<WorkspaceKey>,
+    pub(crate) selected: Option<WorkspaceKey>,
     /// Of every workspace that was open since the app started.
-    tabs: BTreeMap<WorkspaceKey, Tabs>,
+    pub(crate) tabs: BTreeMap<WorkspaceKey, Tabs>,
     /// By the agents. Each one stays where the user scrolled it, as long as it has a tab.
     pub(crate) chats: BTreeMap<String, Entity<ChatView>>,
     /// The terminals of each workspace that was open, as they were when it was last.
-    lists: BTreeMap<WorkspaceKey, terminals::List>,
+    pub(crate) lists: BTreeMap<WorkspaceKey, terminals::List>,
     /// Keeps the list of the open one up to date.
     listed: Option<(terminals::Place, Task<()>)>,
     /// By their ids, those that are to see or were not long ago.
     terminals: BTreeMap<String, Entity<TerminalPane>>,
+    /// Those that the user wants and that are not there yet.
+    pub(crate) making: BTreeMap<WorkspaceKey, Making>,
+    /// The tabs whose question is open.
+    pub(crate) closing: BTreeSet<Subject>,
     pub(crate) boxes: Boxes,
+    /// By the folders. They stay for when the user comes back to one.
+    pub(crate) providers: BTreeMap<String, Catalog>,
+    /// What they are called, by the same folders.
+    pub(crate) labels: BTreeMap<String, Arc<HashMap<String, Provider>>>,
     attention: Attention,
     window: AnyWindowHandle,
     list: Entity<ListView>,
     header: Entity<HeaderView>,
-    row: Entity<TabsView>,
+    pub(crate) row: Entity<TabsView>,
+    switcher: Entity<SwitcherView>,
     /// What the daemon knows of this.
     viewed: Option<String>,
+    folder: Option<String>,
     kept_open: BTreeSet<String>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl Screens {
@@ -87,11 +101,14 @@ impl Screens {
             let time = clock.clone();
             let list = cx.new(|_| ListView::new(top, nothing, move |cx| time(cx)));
             let time = clock.clone();
-            let row = cx.new(|_| TabsView::new(move |cx| time(cx)));
+            let row = cx.new(|cx| TabsView::new(move |cx| time(cx), cx));
+            let switcher = cx.new(SwitcherView::new);
+            Self::hear_keys(window, cx);
             let mut screens = Self {
                 _subscriptions: [
                     cx.subscribe_in(&list, window, Self::hear_list),
                     cx.subscribe_in(&row, window, Self::hear_tabs),
+                    cx.subscribe_in(&switcher, window, Self::hear_tabs),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
                 ],
@@ -108,13 +125,19 @@ impl Screens {
                 lists: BTreeMap::new(),
                 listed: None,
                 terminals: BTreeMap::new(),
+                making: BTreeMap::new(),
+                closing: BTreeSet::new(),
                 window: window.window_handle(),
                 boxes: Boxes::new(&*storage(cx)),
+                providers: BTreeMap::new(),
+                labels: BTreeMap::new(),
                 attention: Attention::default(),
                 list,
-                header: cx.new(|_| HeaderView::default()),
+                header: cx.new(|_| HeaderView::new(switcher.clone())),
                 row,
+                switcher,
                 viewed: None,
+                folder: None,
                 kept_open: BTreeSet::new(),
             };
             if let Some(key) = selected {
@@ -125,7 +148,9 @@ impl Screens {
         });
         let own = screens.read(cx);
         let (list, header) = (own.list.clone(), own.header.clone());
-        let header = own.selected.is_some().then(|| header.into());
+        let own_is_open = own.selected.is_some();
+        let header = own_is_open.then(|| header.into());
+        shell.show_tabs(own_is_open, cx);
         shell.list_workspaces(list.into(), cx);
         let body = screens.clone().into();
         shell.show(Screen { header, body }, cx);
@@ -218,7 +243,7 @@ impl Screens {
         self.tabs.get_mut(self.selected.as_ref()?)
     }
 
-    fn shown_tab(&self) -> Option<&Subject> {
+    pub(crate) fn shown_tab(&self) -> Option<&Subject> {
         self.tabs.get(self.selected.as_ref()?)?.selected()
     }
 
@@ -231,7 +256,8 @@ impl Screens {
     }
 
     /// Brings everything up to date that is to see.
-    fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.make_terminal(window, cx);
         self.list_terminals(cx);
         self.follow_agents();
         self.follow_terminals();
@@ -250,8 +276,9 @@ impl Screens {
             let terminals = self.lists.get(key).unwrap_or(&none);
             Some(self.tabs.get(key)?.shown(|id| self.agent(id), terminals))
         });
-        self.row
-            .update(cx, |view, cx| view.show(tabs.unwrap_or_default(), cx));
+        let tabs = tabs.unwrap_or_default();
+        self.switcher.update(cx, |view, cx| view.show(&tabs, cx));
+        self.row.update(cx, |view, cx| view.show(tabs, cx));
 
         self.show_chats(window, cx);
         self.show_terminals(window, cx);
@@ -271,19 +298,14 @@ impl Screens {
     }
 
     /// What the daemon says of the open workspace.
-    fn workspace(&self) -> Option<&CreationSnapshotWorkspace> {
+    pub(crate) fn workspace(&self) -> Option<&CreationSnapshotWorkspace> {
         let key = self.selected.as_ref().filter(|_| self.is_here())?;
         self.told.directory.workspaces.get(&key.id)
     }
 
     /// Follows the terminals of the open workspace, and of no other.
     fn list_terminals(&mut self, cx: &mut Context<Self>) {
-        let place = self.workspace().and_then(|said| {
-            Some(terminals::Place {
-                workspace: said.id.clone(),
-                folder: said.workspace_directory.clone()?,
-            })
-        });
+        let place = self.place();
         if self.listed.as_ref().map(|(place, _)| place) == place.as_ref() {
             return;
         }
@@ -312,6 +334,10 @@ impl Screens {
         let Some(key) = self.selected.clone() else {
             return;
         };
+        // Its tab comes when all is known of it, and then it is to see at once.
+        if matches!(self.making.get(&key), Some(Making::Asked(_))) {
+            return;
+        }
         if let (Some(tabs), Some(list)) = (self.tabs.get_mut(&key), self.lists.get(&key)) {
             tabs.follow_terminals(list, scripts.as_deref().unwrap_or_default());
         }
@@ -358,14 +384,16 @@ impl Screens {
             Some((agent.said.id.clone(), title))
         });
         let asked = agent.map_or(&[][..], |agent| &agent.said.pending_permissions);
+        let folder = agent.map(|agent| agent.said.cwd.clone());
+        let labels = folder.as_ref().and_then(|folder| self.labels.get(folder));
         Feed {
             activity: Activity::of(agent, Some(&open)).in_chat(Some(&open)),
             waits_for_permission: !asked.is_empty(),
             approvals: asked.iter().filter_map(approval).collect(),
             known: Arc::new(Known {
-                folder: agent.map(|agent| agent.said.cwd.clone()),
+                providers: labels.cloned().unwrap_or_default(),
+                folder,
                 agents: agents.collect(),
-                ..Known::default()
             }),
             open,
         }
@@ -373,7 +401,7 @@ impl Screens {
 
     /// The open chat gets what is new, and those without a tab go. The others wait until the user
     /// comes back to them.
-    fn show_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.open_agents();
         self.chats.retain(|agent, _| open.contains(agent));
         self.boxes.keep(&open);
@@ -415,6 +443,7 @@ impl Screens {
             ChatEvent::LoadOlder => self.daemon.load_older(agent),
             // There is no view of a file yet.
             ChatEvent::OpenFile(_) => {}
+            ChatEvent::OpenPage(url) => cx.open_url(url),
             ChatEvent::Answer { request, response } => {
                 let answer = self.daemon.answer(agent, request, response.clone());
                 let (view, request) = (view.downgrade(), request.clone());
@@ -438,6 +467,12 @@ impl Screens {
         if self.viewed != viewed {
             self.daemon.view(viewed.as_deref());
             self.viewed = viewed;
+        }
+        let agent = self.viewed.as_deref().and_then(|id| self.agent(id));
+        let folder = agent.map(|agent| agent.said.cwd.clone());
+        if self.folder != folder {
+            self.daemon.follow_providers(folder.as_deref());
+            self.folder = folder;
         }
         let open = self.open_agents();
         if self.kept_open != open {
@@ -486,18 +521,28 @@ impl Screens {
         self.show(window, cx);
     }
 
-    fn hear_tabs(
+    /// Of the row and of the list in the header.
+    fn hear_tabs<V>(
         &mut self,
-        _: &Entity<TabsView>,
+        _: &Entity<V>,
         event: &TabsEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let TabsEvent::Select(tab) = event;
-        if let Some(tabs) = self.open_tabs() {
-            tabs.select(tab);
+        match event {
+            TabsEvent::Select(tab) => {
+                if let Some(tabs) = self.open_tabs() {
+                    tabs.select(tab);
+                }
+                self.show(window, cx);
+            }
+            TabsEvent::New(NewTab::Terminal) => self.new_terminal(window, cx),
+            TabsEvent::Close(closing, tab) => self.close_tabs(*closing, tab, window, cx),
+            TabsEvent::CopyId(tab) => copy_id(tab, cx),
+            TabsEvent::Rename(Subject::Terminal(id)) => self.rename_terminal(id, window, cx),
+            // It is still to come.
+            TabsEvent::Rename(Subject::Agent(_)) => {}
         }
-        self.show(window, cx);
     }
 
     /// Opens a workspace, and on a phone goes from the list to it.
@@ -516,9 +561,11 @@ impl Screens {
 
     fn show_in_shell(&self, header: Option<AnyView>, cx: &mut Context<Self>) {
         let body = cx.entity().into();
-        let _ = self
-            .shell
-            .update(cx, |shell, cx| shell.show(Screen { header, body }, cx));
+        let has_tabs = self.selected.is_some();
+        let _ = self.shell.update(cx, |shell, cx| {
+            shell.show_tabs(has_tabs, cx);
+            shell.show(Screen { header, body }, cx);
+        });
     }
 
     /// The daemon told them, or can't.
