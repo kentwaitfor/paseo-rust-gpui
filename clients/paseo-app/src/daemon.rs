@@ -38,8 +38,8 @@ use paseo_protocol::{
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, FromTerminal, Hear, History, Screens, Setup, Switched,
-    Told, Waited, Withdrawn,
+    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Screens, Setup,
+    Switched, Told, Waited, Web, Withdrawn,
 };
 use paseo_settings_view::{
     Host, HostChange, Known, Problem, Reach, SettingsScreen, Speed, Updates, Way,
@@ -551,6 +551,16 @@ fn is_near(connection: &Direct) -> bool {
     is_desktop && connection.endpoint.is_loopback()
 }
 
+struct Internet;
+
+impl Web for Internet {
+    fn load(&self, address: &str) -> Fetched {
+        let loading = paseo_network::load(address);
+        // The text shows that there is no picture, and an address may be private, so nothing is said.
+        Box::pin(async move { loading.await.ok().map(Into::into) })
+    }
+}
+
 /// The time zone is asked for each time, because people travel.
 fn now(_: &App) -> Zoned {
     Zoned::now()
@@ -608,7 +618,7 @@ fn show_screens(
     });
     let daemon = Rc::new(Shared(connected.clone()));
     let screens = shell.update(cx, |shell, cx| {
-        Screens::open(shell, daemon, now, window, cx)
+        Screens::open(shell, daemon, Rc::new(Internet), now, window, cx)
     });
     let screens = screens.downgrade();
     let _ = connected.screens.set(screens.clone());

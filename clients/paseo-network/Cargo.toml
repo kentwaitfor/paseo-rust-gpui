@@ -11,11 +11,15 @@ paseo-client = { path = "../paseo-client" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
 thiserror = "2"
 tokio = { version = "1", default-features = false, features = ["macros", "sync"] }
+url = "2"
 uuid = { version = "1", features = ["v4"] }
 web-time = "1.1"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+http-body-util = { version = "0.1", default-features = false }
+hyper = { version = "1", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 rusqlite = { version = "0.44.0", features = ["bundled", "fallible_uint"] }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
@@ -43,7 +47,9 @@ web-sys = { version = "0.3", features = [
   "IdbTransaction",
   "IdbTransactionMode",
   "MessageEvent",
+  "Response",
   "WebSocket",
+  "Window",
 ] }
 
 [dev-dependencies]
