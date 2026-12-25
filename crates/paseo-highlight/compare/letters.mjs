@@ -5,8 +5,8 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 
-/** Each set has a bit of its own, in this order. `languages/letters.rs` gives them names. */
-const SETS = [/\p{ID_Start}/u, /\p{ID_Continue}/u, /[\p{Ll}\p{Lm}\p{Lo}\p{Nl}\u1885\u1886\u2118\u212E\u309B\u309C]/u, /[\p{L}\p{N}]/u];
+/** Each set has a bit of its own, in this order. `languages/letters/mod.rs` gives them names. */
+const SETS = [/\p{ID_Start}/u, /\p{ID_Continue}/u, /[\p{Ll}\p{Lm}\p{Lo}\p{Nl}\u1885\u1886\u2118\u212E\u309B\u309C]/u, /[\p{L}\p{N}]/u, /[\p{S}\p{P}]/u];
 
 const changes = [];
 let before = -1;

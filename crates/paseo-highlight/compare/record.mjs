@@ -110,6 +110,11 @@ const long = [
   ["a.astro", "<p>", "a {b} ", 500, "</p>"],
   ["a.astro", "{", "`${", 40, "a"],
   ["a.vue", "<p>", "a {{ b }} ", 500, "</p>"],
+  ["a.md", "", "> ", 3000, "*a*"],
+  ["a.md", "", "- ", 1500, "*a*"],
+  ["a.md", "", "*a ", 1500, "b*"],
+  ["a.md", "", "![", 1000, "a](b)"],
+  ["a.md", "a <", "s@example.com", 20, ""],
   // At the end of the code there are several ways to go on, with nearly the same score.
   ["a.ex", "b]a~r//['''\n'''~U\"\"}\"e-x\"~s||b:1}\n\"a\" é\"\"\"", "he", 1, ""],
 ];

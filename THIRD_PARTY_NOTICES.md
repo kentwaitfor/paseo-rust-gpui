@@ -237,12 +237,13 @@ the icons that come from Feather:
 Copyright (C) 2018, 2020 and 2024 by Marijn Haverbeke and others\
 Copyright (C) 2020 by Marijn Haverbeke, Arun Srinivasan, and others (`@lezer/json`)
 
-`crates/paseo-highlight/src/lezer` and the `tokens.rs` files in `crates/paseo-highlight/src/languages` were written in
-Rust after it. The `grammar.rs` files there have the tables of its packages, written by
-`crates/paseo-highlight/compare/grammars.mjs`: `@lezer/lr` 1.4.8, `@lezer/common` 1.5.1, `@lezer/highlight` 1.2.3,
-`@lezer/cpp` 1.1.5, `@lezer/css` 1.3.1, `@lezer/go` 1.0.1, `@lezer/html` 1.3.13, `@lezer/java` 1.1.3, `@lezer/javascript` 1.5.4,
-`@lezer/json` 1.0.3, `@lezer/php` 1.0.5, `@lezer/python` 1.1.18, `@lezer/rust` 1.0.2, `@lezer/xml` 1.0.6 and
-`@lezer/yaml` 1.0.4. All are available under the MIT License, with the same text as above.
+`crates/paseo-highlight/src/lezer`, `crates/paseo-highlight/src/languages/markdown` and the `tokens.rs` files in
+`crates/paseo-highlight/src/languages` were written in Rust after it. The `grammar.rs` files there have the tables of
+its packages, written by `crates/paseo-highlight/compare/grammars.mjs`: `@lezer/lr` 1.4.8, `@lezer/common` 1.5.1,
+`@lezer/highlight` 1.2.3, `@lezer/cpp` 1.1.5, `@lezer/css` 1.3.1, `@lezer/go` 1.0.1, `@lezer/html` 1.3.13, `@lezer/java`
+1.1.3, `@lezer/javascript` 1.5.4, `@lezer/json` 1.0.3, `@lezer/markdown` 1.6.3, `@lezer/php` 1.0.5, `@lezer/python`
+1.1.18, `@lezer/rust` 1.0.2, `@lezer/xml` 1.0.6 and `@lezer/yaml` 1.0.4. All are available under the MIT License, with
+the same text as above.
 
 ## CodeMirror
 

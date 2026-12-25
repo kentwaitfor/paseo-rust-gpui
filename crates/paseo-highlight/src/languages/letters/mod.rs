@@ -14,6 +14,8 @@ pub enum Letters {
     SmallStart = 4,
     /// Any letter or number.
     Any = 8,
+    /// Punctuation and symbols.
+    Sign = 16,
 }
 
 impl Letters {
@@ -22,7 +24,7 @@ impl Letters {
         let Ok(code) = u32::try_from(code) else {
             return false;
         };
-        let after = table::CHANGES.partition_point(|change| change >> 4 <= code);
+        let after = table::CHANGES.partition_point(|change| change >> 5 <= code);
         table::CHANGES[after - 1] & self as u32 != 0
     }
 }
