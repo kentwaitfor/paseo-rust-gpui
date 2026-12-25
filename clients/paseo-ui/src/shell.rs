@@ -14,6 +14,7 @@ use crate::control::Press;
 use crate::device::Device;
 use crate::floating::Side;
 use crate::font;
+use crate::grab::{follow_mouse, moves_window};
 use crate::layout::{
     Header, Insets, Intent, Layout, Overlay, Placement, ToggleOwner, Viewport, arrange,
     sidebar_width,
@@ -21,7 +22,7 @@ use crate::layout::{
 use crate::names::{self, Named};
 use crate::pointer::Pointer;
 use crate::shortcut::Keyboard;
-use crate::sidebar::{self, moves_window};
+use crate::sidebar;
 use crate::slide::Slide;
 use crate::startup::splash;
 use crate::storage::{Kept, Panels};
@@ -721,7 +722,8 @@ impl Render for Shell {
             .bg(theme.colors.surface0)
             .text_color(theme.colors.foreground)
             .font_family(font::family())
-            .text_size(theme.font_sizes.base);
+            .text_size(theme.font_sizes.base)
+            .child(follow_mouse());
         let window_buttons = drawn.then(|| window_buttons::draw(window, theme));
         let grips = has_grips.then(window_buttons::grips).into_iter().flatten();
         let front = match self.stage {
