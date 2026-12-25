@@ -69,6 +69,10 @@ impl Files {
         }
     }
 
+    pub fn set_offers(&mut self, offers: Offers) {
+        self.offers = offers;
+    }
+
     pub fn set_closed(&mut self, closed: HashSet<String>, cx: &mut Context<Self>) {
         if self.closed != closed {
             self.closed = closed;

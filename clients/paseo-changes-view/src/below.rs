@@ -37,6 +37,10 @@ impl Below {
         self.is_running
     }
 
+    pub const fn has_problem(&self) -> bool {
+        self.problem.is_some()
+    }
+
     pub fn say(
         &mut self,
         problem: Option<SharedString>,

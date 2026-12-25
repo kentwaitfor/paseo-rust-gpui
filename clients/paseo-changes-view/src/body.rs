@@ -2,7 +2,7 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, Context, Div, Entity, EventEmitter, SharedString, Window, div, px,
+    AnyElement, AnyView, Context, Div, Entity, EventEmitter, Role, SharedString, Window, div, px,
 };
 use paseo_changes::Comparison;
 use paseo_ui::button::ghost_button;
@@ -29,6 +29,8 @@ pub enum Says {
     /// There are changes in the other comparison, if there is one.
     Empty(Option<Comparison>),
 }
+
+const EMPTY: &str = "No changes to display";
 
 /// Somebody wants to see this comparison instead.
 pub struct Switched(pub Comparison);
@@ -93,6 +95,8 @@ impl Render for Body {
                 .into_any_element(),
             Says::Failed(message) => page()
                 .named(names::MESSAGE)
+                .role(Role::Label)
+                .aria_label(message.clone())
                 .px_6()
                 .child(
                     text(message.clone())
@@ -142,8 +146,10 @@ impl Render for Body {
                 });
                 page()
                     .named(names::MESSAGE)
+                    .role(Role::Group)
+                    .aria_label(EMPTY)
                     .gap_2()
-                    .child(text("No changes".into()))
+                    .child(text(EMPTY.into()))
                     .children(button)
                     .into_any_element()
             }

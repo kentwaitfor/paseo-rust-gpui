@@ -330,3 +330,127 @@ fn on_a_phone_a_tree_leads_to_a_file() {
     person.driver.resize(size(px(1000.), px(700.)));
     assert!(!person.has(&names::JUMP));
 }
+
+#[test]
+fn after_a_problem_it_loads_the_branches_again() {
+    let mut person = Person::sees(told());
+    let said = |person: &mut Person| {
+        let heard = person.driver.heard(&names::BRANCHES_FAILED);
+        heard.and_then(|heard| heard.label)
+    };
+    let answers = |person: &mut Person, answer: Result<Vec<String>, String>| {
+        person.does(|panel, cx| panel.tell_branches(answer, cx));
+        person.settles();
+    };
+    let branches = || Ok(vec!["feature".into(), "main".into()]);
+    let opens = |person: &mut Person| {
+        person.driver.click(&names::BRANCH);
+        person.settles();
+    };
+    opens(&mut person);
+    assert_eq!(said(&mut person), None);
+    answers(&mut person, branches());
+    person.driver.press("escape");
+    person.settles();
+
+    opens(&mut person);
+    answers(&mut person, Err("no".into()));
+    let failed = "Could not load branches. Reopen the picker to try again.";
+    assert_eq!(said(&mut person).as_deref(), Some(failed));
+    // Those of the last answer are still there.
+    assert!(person.has(&branch(&names::BRANCHES, 1)));
+    person.driver.press("escape");
+    person.settles();
+
+    person.branches();
+    opens(&mut person);
+    assert_eq!(said(&mut person).as_deref(), Some("Loading..."));
+    assert_eq!(person.branches(), [BranchEvent::List]);
+    answers(&mut person, branches());
+    assert_eq!(said(&mut person), None);
+    assert!(person.has(&branch(&names::BRANCHES, 1)));
+}
+
+#[test]
+fn an_older_daemon_only_shows_the_base() {
+    let mut told = told();
+    let mut person = Person::sees(told.clone());
+    let label = person.driver.heard(&names::BASE).and_then(|it| it.label);
+    assert_eq!(label.as_deref(), Some("Change base"));
+    told.sets_base = false;
+    person.does(|panel, cx| panel.tell(told, cx));
+    assert!(!person.has(&names::BASE));
+}
+
+#[test]
+fn a_phone_changes_the_base_in_a_sheet() {
+    let phone = size(px(390.), px(844.));
+    let mut person = Person::sees_in(phone, Shows::Both, told());
+    person.driver.click(&names::BASE);
+    let bases = vec!["refs/heads/main".into(), "refs/heads/release".into()];
+    person.does(|panel, cx| panel.tell_bases("", Ok(bases), cx));
+    person.settles();
+    let release = person.driver.find(&branch(&names::BASES, 1));
+    assert!(release.expect("a row").size.width > px(300.));
+    person.branches();
+    person.driver.click(&branch(&names::BASES, 1));
+    let set = BranchEvent::SetBase("refs/heads/release".into());
+    assert_eq!(person.branches(), [set]);
+}
+
+#[test]
+fn many_commits_scroll_and_few_need_little_room() {
+    let mut told = told();
+    let file = |at: usize| {
+        Arc::new(File {
+            path: format!("dirty-{at:02}.txt"),
+            old_path: None,
+            change: Change::Added,
+            additions: 1,
+            deletions: 0,
+            body: Body::Binary,
+        })
+    };
+    told.diff = Diff::Files {
+        files: (0..50).map(file).collect(),
+        is_too_large: false,
+    };
+    told.commits = commits(100);
+    let mut person = Person::sees(told.clone());
+    let row = |at| pressed(&names::file(at));
+    person.driver.click(&names::COMMITS);
+    let heading = person.driver.find(&names::COMMITS);
+    let list = person.driver.find(&names::COMMIT_LIST).expect("a list");
+    let first = person.driver.find(&row(0)).expect("a file");
+    let last = commit("99abc");
+    let wheel = |place, person: &mut Person| {
+        person.driver.move_mouse(place);
+        person.driver.update(|window, cx| {
+            use gpui::InputEvent;
+            let event = gpui::ScrollEvent {
+                position: place,
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-9_000.))),
+                ..gpui::ScrollEvent::default()
+            };
+            window.dispatch_event(event.to_platform_input(), cx);
+        });
+        person.settles();
+    };
+    wheel(list.center(), &mut person);
+    let shown = person.driver.find(&last).expect("the last commit");
+    assert!(shown.bottom() <= list.bottom());
+    assert_eq!(person.driver.find(&names::COMMITS), heading);
+    assert_eq!(person.driver.find(&row(0)), Some(first));
+    wheel(first.center(), &mut person);
+    assert!(person.has(&row(49)));
+    assert_eq!(person.driver.find(&last), Some(shown));
+
+    told.commits = commits(5);
+    told.diff = Diff::default();
+    person.does(|panel, cx| panel.tell(told, cx));
+    person.settles();
+    let list = person.driver.find(&names::COMMIT_LIST).expect("a list");
+    assert!(person.has(&commit("0abc")) && person.has(&commit("4abc")));
+    assert!(list.size.height < px(200.));
+    assert_eq!(list.bottom(), px(700.));
+}
