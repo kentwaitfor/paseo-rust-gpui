@@ -42,11 +42,15 @@ pub(crate) fn wide(layout: &Layout, list: Option<AnyView>, toggle: Press, theme:
                 .flex_1()
                 .min_h_0()
                 .overflow_hidden()
-                .pt(px(10.))
-                .flex()
-                .flex_col()
-                .child(workspaces_header(Sizing::Pointer, theme))
-                .child(rest(list)),
+                .child(list.map_or_else(
+                    || {
+                        div()
+                            .pt(px(10.))
+                            .child(workspaces_header(Sizing::Pointer, theme))
+                            .into_any_element()
+                    },
+                    IntoElement::into_any_element,
+                )),
         )
         .child(footer(layout, theme))
 }
@@ -57,23 +61,39 @@ pub(crate) fn compact(
     layout: &Layout,
     list: Option<AnyView>,
     above: f32,
-    has_mouse: bool,
-    close: Press,
+    top: impl FnOnce() -> Div,
     theme: &Theme,
 ) -> Div {
     let insets = layout.sidebar.region.insets;
+    let content = list.map_or_else(
+        || {
+            div()
+                .child(top())
+                .child(workspaces_header(Sizing::Touch, theme))
+                .into_any_element()
+        },
+        IntoElement::into_any_element,
+    );
     div()
         .size_full()
         .relative()
-        .flex()
-        .flex_col()
         .pt(px(insets.top + above))
         .bg(theme.colors.surface_sidebar)
+        .child(div().size_full().overflow_hidden().child(content))
+        .child(floating_bar(insets.bottom, theme))
+}
+
+/// What a phone has over the list of workspaces. It scrolls away with it.
+pub(crate) fn top_of_list(layout: &Layout, has_mouse: bool, close: Press, theme: &Theme) -> Div {
+    let inset = layout.sidebar.region.insets.right;
+    div()
+        .w_full()
+        .flex_none()
         .child(
             div()
                 .pt_2()
                 .mb(px(2.))
-                .child(logo_line(insets.right, has_mouse, close, theme)),
+                .child(logo_line(inset, has_mouse, close, theme)),
         )
         .child(
             div()
@@ -82,14 +102,6 @@ pub(crate) fn compact(
                 .pb(px(2.))
                 .child(usage(Sizing::Touch, theme)),
         )
-        .child(workspaces_header(Sizing::Touch, theme))
-        .child(rest(list))
-        .child(floating_bar(insets.bottom, theme))
-}
-
-/// The place below the title, down to the end.
-fn rest(list: Option<AnyView>) -> Div {
-    div().flex_1().min_h_0().overflow_hidden().children(list)
 }
 
 /// Opens or closes the sidebar, in a wide window.
