@@ -1,6 +1,7 @@
 //! Changed lines that a client follows.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use paseo_core::git::Entry;
@@ -181,19 +182,20 @@ async fn messages(daemon: &Daemon, request: SubscribeCheckoutDiffRequest, outbox
         };
         outbox.send(Answer::SubscribeCheckoutDiffResponse(Box::new(answer)))
     };
-    let mut steps = match checkout(&folder, &request.compare).await {
-        Ok(Some(wanted)) => daemon.diffs.follow(wanted),
-        nothing => {
-            answer(Changes {
-                error: nothing.err().map(|error| not_begun(&error)),
-                ..Changes::default()
-            })
-            .await;
-            // There is nothing to follow, but the client still looks at the folder.
-            tokio::select! { _ = ended => {}, () = outbox.gone() => {} }
-            return;
-        }
-    };
+    let mut steps =
+        match checkout(&folder, &request.compare, daemon.workspaces.all_worktrees()).await {
+            Ok(Some(wanted)) => daemon.diffs.follow(wanted),
+            nothing => {
+                answer(Changes {
+                    error: nothing.err().map(|error| not_begun(&error)),
+                    ..Changes::default()
+                })
+                .await;
+                // There is nothing to follow, but the client still looks at the folder.
+                tokio::select! { _ = ended => {}, () = outbox.gone() => {} }
+                return;
+            }
+        };
     let mut collected = Collected::default();
     let mut told: Option<Changes> = None;
     loop {
@@ -245,15 +247,19 @@ async fn messages(daemon: &Daemon, request: SubscribeCheckoutDiffRequest, outbox
 async fn checkout(
     folder: &str,
     compare: &CheckoutDiffGetRequestCompare,
+    all: &Path,
 ) -> Result<Option<Wanted>, Unread> {
     let from = match compare.mode {
         Mode::Uncommitted => Start::At(From::Commit("HEAD".into())),
         Mode::Base | Mode::All => {
             let named = compare.base_ref.clone();
-            if base(folder, named.as_deref()).await?.is_none() {
+            if base(folder, named.as_deref(), all).await?.is_none() {
                 return Ok(None);
             }
-            Start::Base(named)
+            Start::Base {
+                named,
+                worktrees: all.to_owned(),
+            }
         }
     };
     Ok(Some(Wanted {
