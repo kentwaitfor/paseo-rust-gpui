@@ -6,6 +6,7 @@ mod background;
 mod conversation;
 mod form;
 mod history;
+mod hooks;
 mod instructions;
 mod items;
 mod options;

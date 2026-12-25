@@ -284,6 +284,20 @@ function questions(turn: string, prompt: string): Fields[] {
   return asked.length > 0 ? [item] : [];
 }
 
+/**
+ * What the user's own checks say about a message. Each line "HOOK blocked | feedback: Why" is one of them. Those at
+ * the beginning refuse the message, unless a line says "TAKEN".
+ */
+function runHooks(about: Fields, prompt: string): void {
+  for (const [, status, rest] of prompt.matchAll(/^HOOK (\w+)(?: \| (.+))?$/gm)) {
+    const entries = (rest?.split(" | ") ?? []).map((entry) => {
+      const [kind, text] = entry.split(": ");
+      return { kind, text };
+    });
+    notify("hook/completed", { ...about, run: { eventName: "userPromptSubmit", status, entries } });
+  }
+}
+
 function promptOf(params: Fields): string {
   const input = params.input as Array<{ type: string; text?: string }>;
   return input.map((part) => (part.type === "text" ? (part.text ?? "") : "")).join("");
@@ -296,9 +310,17 @@ function shown(turn: Turn, status: string): Fields {
 async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[]): Promise<void> {
   const about = { threadId: thread.id, turnId: turn.id };
   notify("turn/started", { threadId: thread.id, turn: shown(turn, "inProgress") });
+  const refused = prompt.startsWith("HOOK ");
+  if (refused) runHooks(about, prompt);
+  if (refused && !prompt.includes("\nTAKEN")) {
+    thread.turn = null;
+    notify("turn/completed", { threadId: thread.id, turn: shown(turn, "completed") });
+    return;
+  }
   const item = userMessage(turn.id, prompt);
   notify("item/started", { ...about, item });
   notify("item/completed", { ...about, item });
+  if (!refused) runHooks(about, prompt);
   for (const question of questions(turn.id, prompt)) {
     notify("item/started", { ...about, item: question });
     notify("item/completed", { ...about, item: question });

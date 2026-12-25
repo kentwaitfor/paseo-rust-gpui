@@ -8,6 +8,7 @@ use paseo_core::timeline::{Item, Task, ToolCall, ToolStatus};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
+use super::hooks::Admission;
 use super::items;
 use super::plans::{self, Plan};
 use super::questions::{self, QUESTIONS, Questions, Resolution};
@@ -75,6 +76,7 @@ struct Turn {
     /// The latest plan that Codex made in planning mode.
     plan: Option<String>,
     retry: Option<Retry>,
+    admission: Admission,
 }
 
 /// Codex lost its model for a moment. One line shows the latest try.
@@ -262,9 +264,14 @@ impl Conversation {
             let news = self.subagents.notice(thread, method, params);
             return events(self.current(), news);
         }
-        if ["item/started", "item/completed"].contains(&method)
-            && let Some(news) = self.subagents.item(&params["item"])
-        {
+        let is_item = ["item/started", "item/completed"].contains(&method);
+        if is_item && let Some(turn) = &mut self.turn {
+            let native = params["turnId"].as_str();
+            if native.is_none() || turn.is(native) {
+                turn.admission.saw(&params["item"]);
+            }
+        }
+        if is_item && let Some(news) = self.subagents.item(&params["item"]) {
             return events(self.current(), news);
         }
         if method == "thread/tokenUsage/updated" {
@@ -364,11 +371,13 @@ impl Conversation {
             "warning" => {
                 let message = text(&params["message"]).unwrap_or_default();
                 if self.warnings.insert(message.clone()) {
-                    let notification =
-                        json!({ "type": "notification", "level": "warning", "message": message });
-                    let fields = notification.as_object().cloned().unwrap_or_default();
-                    out.push(What::Item(Item::Other(fields)));
+                    out.push(What::Item(notification("warning", message)));
                 }
+            }
+            "hook/completed" if native.is_some() => {
+                let refusal = turn.admission.hook(&params["run"]);
+                let shown = refusal.map(|why| What::Item(notification("error", why)));
+                out.extend(shown);
             }
             "turn/completed" => return self.turn_ended(&params["turn"]),
             _ => tracing::trace!(method, "Codex said more than a conversation shows"),
@@ -481,6 +490,13 @@ impl Conversation {
         } else if ended["status"] == "interrupted" {
             Outcome::Canceled {
                 reason: "interrupted".into(),
+            }
+        } else if let Some(why) = self.turn.as_ref().and_then(|turn| turn.admission.refusal()) {
+            self.pending.clear();
+            Outcome::Failed {
+                error: why.into(),
+                code: None,
+                details: None,
             }
         } else {
             Outcome::Completed {
@@ -710,6 +726,17 @@ impl Conversation {
         let events = events(self.current(), line.into_iter().chain([answered]));
         Some((events, id, reply))
     }
+}
+
+/// A line of the daemon in the conversation.
+fn notification(level: &str, message: String) -> Item {
+    let fields = [
+        ("type", "notification".into()),
+        ("level", level.into()),
+        ("message", message.into()),
+    ];
+    let fields = fields.map(|(name, value): (&str, Value)| (name.to_owned(), value));
+    Item::Other(Map::from_iter(fields))
 }
 
 impl Turn {
