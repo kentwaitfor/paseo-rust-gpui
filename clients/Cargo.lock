@@ -4224,6 +4224,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-notifications"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-client",
+ "paseo-protocol",
+ "paseo-settings",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-protocol"
 version = "0.22.4-alpha.1"
 dependencies = [
