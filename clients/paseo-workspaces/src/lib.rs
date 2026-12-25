@@ -13,6 +13,7 @@ mod change;
 mod closing;
 mod collation;
 mod elsewhere;
+pub mod importing;
 mod key;
 mod layouts;
 mod list;

@@ -10,6 +10,7 @@ use crate::control::{Control, Ring};
 use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
+use crate::loader::{SpinnerSize, spinner};
 use crate::names::{Name, Named};
 use crate::shortcut::{Keyboard, Shortcut};
 use crate::theme::{ActiveTheme, Theme, icon, radius};
@@ -66,7 +67,7 @@ pub fn icon_button(
     sizing: Sizing,
     theme: &Theme,
 ) -> Control {
-    let (size, glyph) = place.sizes(sizing);
+    let glyph = place.glyph(sizing);
     // Its two boxes fill more of the square than the other icons.
     let glyph = match (drawing, place) {
         (Icon::Server, Place::Footer) => glyph - px(1.),
@@ -80,13 +81,25 @@ pub fn icon_button(
             })
         },
     );
+    button_around((name, label), drawing, place, sizing, theme)
+}
+
+/// The same around something else than an icon.
+pub(crate) fn button_around(
+    (name, label): (Name, impl Into<SharedString>),
+    content: impl IntoElement,
+    place: Place,
+    sizing: Sizing,
+    theme: &Theme,
+) -> Control {
     let ring = match place {
         Place::Header | Place::Row | Place::Block | Place::Picture => Ring::Inside(radius::MD),
         Place::Footer => Ring::Around(px(0.)),
         Place::Section => Ring::Missing,
         Place::Capsule | Place::Sheet => Ring::Inside(radius::FULL),
     };
-    let button = frame((name.clone(), label), place, size, theme).child(drawing);
+    let size = place.size(sizing);
+    let button = frame((name.clone(), label), place, size, theme).child(content);
     Control::new(name, button, ring)
 }
 
@@ -121,14 +134,30 @@ pub fn floating_button(
 
 /// A small text that can be pressed, without a frame.
 pub fn ghost_button(
+    named: (Name, impl Into<SharedString>),
+    sizing: Sizing,
+    window: &Window,
+    theme: &Theme,
+) -> Control {
+    running_ghost_button(named, false, sizing, window, theme)
+}
+
+/// While what it began `is_running`, something turns in it, and a press does nothing.
+pub fn running_ghost_button(
     (name, label): (Name, impl Into<SharedString>),
+    is_running: bool,
     sizing: Sizing,
     window: &Window,
     theme: &Theme,
 ) -> Control {
     let label = label.into();
     let size = theme.font_sizes.sm;
+    let muted = theme.colors.foreground_muted;
     let bright = theme.colors.foreground;
+    let ring = is_running.then(|| {
+        let name = Name::of(name.as_str(), "spinner");
+        spinner(name, SpinnerSize::Small, muted)
+    });
     let button = div()
         .named(name.clone())
         .role(Role::Button)
@@ -141,15 +170,20 @@ pub fn ghost_button(
         .flex_none()
         .flex()
         .items_center()
+        .gap_2()
         .rounded(radius::FULL)
         .text_size(size)
         .line_height(line_height(size, window))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.colors.foreground_muted)
-        .hover(move |button| button.text_color(bright))
-        .active(|button| button.opacity(0.85))
+        .text_color(muted)
+        .when(!is_running, |button| {
+            button
+                .hover(move |button| button.text_color(bright))
+                .active(|button| button.opacity(0.85))
+        })
+        .children(ring)
         .child(label);
-    Control::new(name, button, Ring::Around(radius::FULL))
+    Control::new(name, button, Ring::Around(radius::FULL)).disabled(is_running)
 }
 
 /// A button in a header, for something that is not an icon of Lucide.

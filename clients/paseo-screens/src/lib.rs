@@ -11,6 +11,7 @@ mod boxes;
 mod closing;
 mod daemon;
 mod files;
+mod importing;
 mod last;
 pub mod names;
 mod provider_subagent;
@@ -27,6 +28,7 @@ pub use archiving::ArchivesWorkspaces;
 pub use daemon::{
     Answer, Daemon, Delivery, FromTerminal, Hear, History, Switched, Told, Waited, Withdrawn,
 };
+pub use importing::{Imported, ImportsSessions};
 pub use last::last_host;
 pub use paseo_attachments::There;
 pub use paseo_composer::{Available, Setup};

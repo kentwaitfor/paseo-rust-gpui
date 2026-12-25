@@ -11,7 +11,8 @@ use gpui::{
     Window, actions, canvas, div, px, relative,
 };
 
-use super::{Gone, Leave, Panel, Stops, header, panel};
+use super::header::{Action, Beside, header_with, search_row};
+use super::{Gone, Leave, Panel, Stops, panel};
 use crate::control::Press;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
@@ -20,6 +21,7 @@ use crate::pointer::sizing;
 use crate::popup::{focus_beside, is_compact};
 use crate::shell::{AddProject, FocusNext, FocusPrevious, ToggleSidebar};
 use crate::slide::{ease, ease_out};
+use crate::text_field::TextField;
 use crate::theme::{ActiveTheme, radius};
 
 actions!(sheet, [CloseSheet]);
@@ -37,16 +39,37 @@ pub(crate) fn init(cx: &mut App) {
 pub trait Filling: EventEmitter<Done> + Sized + 'static {
     /// How much of a phone the sheet covers at first, and at most.
     const COVERS: [f32; 2] = [0.65, 0.9];
+    /// The most of a wide window that the dialog takes.
+    const WIDTH: Pixels = px(520.);
     /// How high the dialog is if that does not depend on what is in it. Then the body fills it, and
     /// scrolls by itself.
     const HEIGHT: Option<Pixels> = None;
-    /// The most of a wide window that the dialog takes.
-    const WIDTH: Pixels = px(520.);
     /// Whether it has pages. They take turns in the sheet and scroll by themselves, with the room
     /// around them that they want. The dialog is always as high as it can be then.
     const HAS_PAGES: bool = false;
 
     fn title(&self) -> SharedString;
+
+    /// What stands below the title.
+    fn subtitle(&self, _: Sizing, _: &Window, _: &Context<Self>) -> Option<AnyElement> {
+        None
+    }
+
+    /// A button beside the one that closes the sheet.
+    fn action(&self, _: &Context<Self>) -> Option<Action> {
+        None
+    }
+
+    /// A field to search in, below the title.
+    fn search(&self) -> Option<Entity<TextField>> {
+        None
+    }
+
+    /// Whether the dialog is as high as it can be now, and the body fills it and scrolls by itself.
+    /// A sheet on a phone still scrolls all of it.
+    fn is_long(&self) -> bool {
+        false
+    }
 
     /// What scrolls between the title and the footer.
     fn body(
@@ -289,14 +312,25 @@ impl<F: Filling> Form<F> {
             };
             Box::new(go) as Press
         });
-        let header = header(title, back, Self::press_close(cx), sizing, window, cx);
+        let is_filled = F::HEIGHT.is_some() || shape == Shape::Dialog && filling.is_long();
+        let search = filling.search();
+        let (subtitle, action) = self.filling.update(cx, |filling, cx| {
+            (filling.subtitle(sizing, window, cx), filling.action(cx))
+        });
+        let beside = Beside {
+            back,
+            subtitle,
+            action,
+            ..Beside::default()
+        };
+        let header = header_with(beside, title, Self::press_close(cx), sizing, window, cx)
+            .children(search.map(|field| search_row(field, window, cx)));
         let (body, footer) = self.filling.update(cx, |filling, cx| {
             let body = filling.body(sizing, window, cx).into_any_element();
             let footer = has_footer.then(|| filling.footer(sizing, window, cx).into_any_element());
             (body, footer)
         });
         let theme = cx.theme();
-        let is_filled = F::HEIGHT.is_some();
         let content = div()
             .id("sheet-body")
             .flex_grow(if shape == Shape::Sheet || is_filled || F::HAS_PAGES {
@@ -366,6 +400,9 @@ impl<F: Filling> Form<F> {
                 false => card.max_h(relative(HEIGHT)),
             })
             .when_some(F::HEIGHT, Styled::h)
+            .when(self.filling.read(cx).is_long(), |card| {
+                card.h(relative(HEIGHT))
+            })
             .flex_shrink(1.)
             .min_h_0()
             .occlude()
