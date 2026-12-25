@@ -9,3 +9,4 @@ mod original;
 mod prompts;
 mod questions;
 mod support;
+mod terminals;

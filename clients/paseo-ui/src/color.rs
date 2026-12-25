@@ -32,6 +32,11 @@ impl Color {
         Self { alpha, ..self }
     }
 
+    /// Its red, green and blue, and how opaque it is.
+    pub const fn parts(self) -> ([u8; 3], f32) {
+        (self.channels, self.alpha)
+    }
+
     /// Moves towards `goal` until it has this contrast with where it started, or is there.
     pub(crate) fn step(self, goal: Self, contrast: f64) -> Self {
         let (start, end) = (self.luminance(), goal.luminance());

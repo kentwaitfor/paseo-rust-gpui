@@ -8,7 +8,8 @@ mod daemon;
 mod last;
 pub mod names;
 mod screens;
+mod terminal;
 mod waiting;
 
-pub use daemon::{Daemon, Told};
+pub use daemon::{Daemon, FromTerminal, Hear, Told};
 pub use screens::Screens;

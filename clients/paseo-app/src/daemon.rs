@@ -2,18 +2,21 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Entity, ForegroundExecutor, Window};
+use gpui::{App, Entity, ForegroundExecutor, Task, Window};
 use jiff::Zoned;
+use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::connection::State;
 use paseo_client::directory;
 use paseo_client::hello::{ClientId, Introduction};
-use paseo_network::{Client, News, Viewer};
+use paseo_client::terminals;
+use paseo_network::{Client, Event, News, Viewer};
 use paseo_protocol::{
     ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId, SessionInboundMessage,
-    WSClientType,
+    SessionOutboundMessage, SubscribeTerminalRequest, WSClientType,
 };
-use paseo_screens::{Daemon, Screens, Told};
+use paseo_screens::{Daemon, FromTerminal, Hear, Screens, Told};
+use paseo_terminal::session::Abilities;
 use paseo_ui::shell::Shell;
 use paseo_ui::storage::Storage;
 
@@ -102,6 +105,55 @@ impl Daemon for Connected {
             })
             .detach();
     }
+
+    fn list_terminals(
+        &self,
+        place: terminals::Place,
+        mut hear: Hear<terminals::List>,
+        cx: &mut App,
+    ) -> Task<()> {
+        let mut terminals = self.client.terminals(place);
+        cx.spawn(async move |cx| {
+            while let Some(list) = terminals.changed().await {
+                cx.update(|cx| hear(list, cx));
+            }
+        })
+    }
+
+    fn attach(
+        &self,
+        terminal: SubscribeTerminalRequest,
+        mut hear: Hear<FromTerminal>,
+        cx: &mut App,
+    ) -> Task<()> {
+        let mut subscription = self.client.subscribe(terminal);
+        cx.spawn(async move |cx| {
+            while let Some(event) = subscription.next().await {
+                if let Some(told) = from_terminal(event) {
+                    cx.update(|cx| hear(told, cx));
+                }
+            }
+        })
+    }
+
+    fn tell_terminal(&self, message: SessionInboundMessage) {
+        self.client.tell_now(message);
+    }
+}
+
+fn from_terminal(event: Result<Event<SubscribeTerminalRequest>, Failure>) -> Option<FromTerminal> {
+    Some(match event {
+        Ok(Event::Snapshot(answer)) => FromTerminal::Answer(answer.payload.clone()),
+        Ok(Event::Update(message)) => match &*message {
+            SessionOutboundMessage::TerminalStreamExit(exit) => {
+                FromTerminal::Ended(exit.payload.clone())
+            }
+            _ => return None,
+        },
+        Ok(Event::Bytes(frame)) => FromTerminal::Frame(frame),
+        Err(Failure::Refused { error, .. }) => FromTerminal::Refused(error),
+        Err(failure) => FromTerminal::Refused(failure.to_string()),
+    })
 }
 
 /// The time zone is asked for each time, because people travel.
@@ -119,6 +171,11 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
         has_times: can("workspaceSortTimes"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
+        terminals: Abilities {
+            restores: can("terminal-restore-modes"),
+            owns_sizes: can("terminal-size-ownership"),
+            owns_colors: can("terminal-palette-ownership"),
+        },
         directory,
     }
 }
