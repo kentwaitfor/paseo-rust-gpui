@@ -8,6 +8,7 @@ use gpui::prelude::*;
 use gpui::{Entity, Pixels, Size, Task, px, size};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
+use paseo_ui::overlay;
 use paseo_ui::question::{self, NO, QUESTION, Question, YES};
 use paseo_ui::rename::Rename;
 use paseo_ui::shell::Shell;
@@ -62,11 +63,13 @@ fn a_question_waits_for_its_answer() {
     for (at, (way, expected)) in ways.into_iter().enumerate() {
         let answer = asked(&mut driver);
         assert!(driver.find(&QUESTION).is_some(), "{at}");
+        assert!(driver.update(|_, cx| overlay::is_open(cx)), "{at}");
         assert_eq!(answer.get(), None, "{at}");
         way(&mut driver);
         driver.wait(Duration::ZERO);
         assert_eq!(answer.get(), Some(expected), "{at}");
         assert!(driver.find(&QUESTION).is_none(), "{at}");
+        assert!(!driver.update(|_, cx| overlay::is_open(cx)), "{at}");
     }
 }
 

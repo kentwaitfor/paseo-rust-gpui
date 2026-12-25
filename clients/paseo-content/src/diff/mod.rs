@@ -30,6 +30,8 @@ use crate::changes::Kind;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
     pub path: String,
+    /// Where it was before, if it was moved.
+    pub old_path: Option<String>,
     pub change: Change,
     pub additions: u64,
     pub deletions: u64,

@@ -3,7 +3,9 @@
 //! A theme picks a few colors, and the others follow from them. `tests/original-themes.json` holds
 //! what Paseo makes of the same picks.
 
-use gpui::{App, BoxShadow, Global, Pixels, Window, WindowAppearance, point, px};
+use gpui::{
+    App, BoxShadow, Context, Global, Pixels, Subscription, Window, WindowAppearance, point, px,
+};
 
 use crate::color::Color;
 
@@ -703,6 +705,14 @@ pub fn init(preference: Preference, cx: &mut App) {
 pub fn prefer(preference: Preference, window: &Window, cx: &mut App) {
     cx.global_mut::<Active>().preference = preference;
     follow_system(window, cx);
+}
+
+/// Calls `act` whenever there may be another theme, for views that keep something of it.
+pub fn on_change<V: 'static>(
+    cx: &mut Context<V>,
+    act: impl FnMut(&mut V, &mut Context<V>) + 'static,
+) -> Subscription {
+    cx.observe_global::<Active>(act)
 }
 
 pub(crate) fn follow_system(window: &Window, cx: &mut App) {

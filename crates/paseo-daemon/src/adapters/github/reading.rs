@@ -4,14 +4,14 @@ use paseo_core::pull_requests::{
     AutoMerge, Candidate, Check, CheckResult, Facts, GitHubFacts, MergeRules, Mergeable,
     PullRequest, Review, Run, lasted, newest,
 };
-use paseo_core::remotes::Repository;
+use paseo_core::remotes::{ProjectPath, Repository};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use url::Url;
 
 /// Takes a value of a wrong kind for a missing one.
-fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
+pub(super) fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
     from: D,
 ) -> Result<T, D::Error> {
     let value = Value::deserialize(from)?;
@@ -69,7 +69,7 @@ impl Found {
         };
         let pull_request = PullRequest {
             number: self.number,
-            repository: repository(&self.url),
+            repository: repository(&self.url).map(ProjectPath::from),
             url: self.url,
             title: self.title,
             state,
@@ -253,7 +253,7 @@ impl Context {
 }
 
 /// Milliseconds since 1970, or 0 if there is no such time.
-fn moment(text: Option<&str>) -> i64 {
+pub(super) fn moment(text: Option<&str>) -> i64 {
     let at = text.and_then(|text| text.parse::<jiff::Timestamp>().ok());
     at.map_or(0, jiff::Timestamp::as_millisecond)
 }
