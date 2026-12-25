@@ -3,9 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, Task, Window};
+use gpui::{Context, Entity, Window};
 use paseo_chat_view::ChatView;
 use paseo_client::Failure;
+use paseo_client::chat::Task;
 use paseo_client::directory::{ArchiveWish, Wanted};
 use paseo_client::subagents::{self, SubagentKey};
 use paseo_composer::controls::facts;
@@ -105,10 +106,20 @@ impl Screens {
                 Parent::Agent(agent) => self.starter(agent),
                 Parent::Subagent { .. } => None,
             },
+            tasks: match parent {
+                Parent::Agent(agent) => self.tasks(agent),
+                Parent::Subagent { .. } => vec![],
+            },
             rows: rows.into_iter().map(|row| self.track_row(row)).collect(),
             detaches: self.told.detaches,
             failed: self.subagents.retries.get(parent).map(Retry::count),
         }
+    }
+
+    fn tasks(&self, agent: &str) -> Vec<Task> {
+        let chat = self.loaded.get(agent);
+        let open = chat.and_then(|chat| chat.open.as_ref());
+        open.map(|open| open.tasks.clone()).unwrap_or_default()
     }
 
     fn track_row(&self, row: Row) -> TrackRow {
@@ -320,7 +331,7 @@ fn doubt(
     yes: &'static str,
     window: &mut Window,
     cx: &mut Context<Screens>,
-) -> Task<bool> {
+) -> gpui::Task<bool> {
     question::ask(Question::new(doubt.title, doubt.message, yes), window, cx)
 }
 

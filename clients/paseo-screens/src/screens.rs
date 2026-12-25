@@ -82,8 +82,8 @@ pub struct Screens {
     pub(crate) album: Entity<Album>,
     /// One of them, over everything.
     lightbox: Entity<Lightbox>,
-    /// The agent in whose chat the large picture is.
-    enlarged_in: Option<String>,
+    /// The tab in whose chat the large picture is.
+    enlarged_in: Option<Subject>,
     pub(crate) boxes: Boxes,
     /// By the folders. They stay for when the user comes back to one.
     pub(crate) providers: BTreeMap<String, Catalog>,
@@ -239,6 +239,7 @@ impl Screens {
     ) {
         self.loaded = chats;
         self.show_chats(window, cx);
+        self.show_track(window, cx);
         self.clear_attention(window);
         cx.notify();
     }
@@ -488,12 +489,12 @@ impl Screens {
     ) {
         self.lightbox
             .update(cx, |lightbox, cx| lightbox.open(picture, window, cx));
-        self.enlarged_in = self.shown_agent();
+        self.enlarged_in = self.shown_tab().cloned();
     }
 
     /// A large picture goes with its chat.
     fn close_picture_of_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.enlarged_in.is_some() && self.enlarged_in != self.shown_agent() {
+        if self.enlarged_in.is_some() && self.enlarged_in.as_ref() != self.shown_tab() {
             self.enlarged_in = None;
             self.lightbox
                 .update(cx, |lightbox, cx| lightbox.close(window, cx));
