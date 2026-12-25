@@ -830,7 +830,8 @@ impl Handle for Conversation {
     }
 
     fn is_over(&self) -> bool {
-        lock(&self.talk.state).is_over()
+        let has_ended = |server: &Arc<Server>| !server.runs();
+        lock(&self.talk.state).is_over() || lock(&self.server).as_ref().is_some_and(has_ended)
     }
 
     fn close(&self) -> BoxFuture<'_, ()> {

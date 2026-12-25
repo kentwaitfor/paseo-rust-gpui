@@ -293,6 +293,11 @@ impl Program {
         Ok(Some((program, incoming)))
     }
 
+    /// Whether it has ended, even if its last message is still on the way.
+    pub fn has_ended(&self) -> bool {
+        self.group.leader_has_ended()
+    }
+
     pub fn send(&self, message: &Value) -> Result<(), Refusal> {
         let outgoing = lock(&self.outgoing);
         let sent = outgoing

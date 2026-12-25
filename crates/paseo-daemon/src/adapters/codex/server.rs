@@ -101,6 +101,11 @@ impl Server {
         self.0.send(&json!({ "id": id, "error": error }))
     }
 
+    /// See [`Program::has_ended`].
+    pub fn has_ended(&self) -> bool {
+        self.0.has_ended()
+    }
+
     /// Ends the server's input, which makes it save and end.
     pub async fn close(&self) {
         self.0.close(END_LIMIT).await;
