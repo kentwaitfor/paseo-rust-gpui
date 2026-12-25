@@ -259,8 +259,9 @@ impl FindBar {
     }
 }
 
-/// As the system's other apps have it. On a Mac, Control+F moves the caret.
-fn is_find(key: &Keystroke, keyboard: Keyboard) -> bool {
+/// Whether a key opens the bar, as the system's other apps have it. On a Mac, Control+F moves the
+/// caret.
+pub fn is_find(key: &Keystroke, keyboard: Keyboard) -> bool {
     let held = key.modifiers;
     let (main, other) = match keyboard {
         Keyboard::Mac => (held.platform, held.control),

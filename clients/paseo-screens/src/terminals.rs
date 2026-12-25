@@ -1,7 +1,9 @@
 //! What the user does with the tabs of terminals: opening and naming them.
 
 use gpui::prelude::*;
-use gpui::{App, ClipboardItem, Context, KeyBinding, NoAction, Task, WeakEntity, Window, actions};
+use gpui::{
+    App, ClipboardItem, Context, Entity, KeyBinding, NoAction, Task, WeakEntity, Window, actions,
+};
 use paseo_client::directory::Progress;
 use paseo_client::terminals::{Place, Terminal};
 use paseo_ui::rename::Rename;
@@ -12,9 +14,9 @@ use paseo_workspaces::{Subject, WorkspaceKey};
 
 use crate::names;
 use crate::screens::Screens;
-use crate::terminal::default_colors;
+use crate::terminal::{TerminalPane, default_colors};
 
-actions!(workspace, [NewTerminal, CloseTab]);
+actions!(workspace, [NewTerminal, CloseTab, Find]);
 
 /// Of the title of a terminal.
 const MOST_LETTERS: usize = 200;
@@ -31,7 +33,9 @@ pub fn init(cx: &mut App) {
         (false, true) => "cmd-w",
         (false, false) => "ctrl-w",
     };
+    let find = if is_mac { "cmd-f" } else { "ctrl-f" };
     cx.bind_keys([
+        KeyBinding::new(find, Find, None),
         KeyBinding::new(close, CloseTab, None),
         // The program in a terminal needs it.
         KeyBinding::new("ctrl-w", NoAction, Some("Terminal")),
@@ -66,6 +70,29 @@ impl Screens {
         }
         hear::<NewTerminal>(Self::new_terminal, window, cx);
         hear::<CloseTab>(Self::close_shown, window, cx);
+        let (window, screens) = (window.window_handle(), cx.weak_entity());
+        App::on_action(cx, move |_: &Find, cx| {
+            let pane = screens.read_with(cx, |screens, _| screens.shown_terminal());
+            let Some(pane) = pane.ok().flatten() else {
+                // Something else may have a use for the key.
+                cx.propagate();
+                return;
+            };
+            // The window is busy with the key.
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    pane.update(cx, |pane, cx| pane.open_search(window, cx));
+                });
+            });
+        });
+    }
+
+    /// Unless there is a question over it.
+    fn shown_terminal(&self) -> Option<Entity<TerminalPane>> {
+        match self.shown_tab()? {
+            Subject::Terminal(id) if self.closing.is_empty() => self.terminals.get(id).cloned(),
+            _ => None,
+        }
     }
 
     /// Where terminals of the open workspace start, if the daemon said so.

@@ -91,10 +91,11 @@ Copyright (c) 2014-2016, SourceLair Private Company\
 Copyright (c) 2012-2013, Christopher Jeffrey
 
 Parts of these files in `clients/paseo-terminal/src` were written in Rust after it: `blinking.rs`, `colors.rs`,
-`drawing.rs`, `drawn.rs`, `keyboard.rs`, `links.rs`, `mouse.rs`, `moving.rs`, `paste.rs`, `scrolling.rs`,
+`drawing.rs`, `drawn.rs`, `keyboard.rs`, `links.rs`, `mouse.rs`, `moving.rs`, `paste.rs`, `scrolling.rs`, `search.rs`,
 `selection.rs`, `size.rs` and `terminal.rs`. The shapes in `drawn-characters.txt` there are those of its package
 `@xterm/addon-webgl`, version 0.20.0-beta.329, Copyright (c) 2018, The xterm.js authors. How it finds links to web pages
-follows its add-on `@xterm/addon-web-links`, version 0.13.0-beta.213, Copyright (c) 2017, The xterm.js authors.
+follows its add-on `@xterm/addon-web-links`, version 0.13.0-beta.213, Copyright (c) 2017, The xterm.js authors. How it
+searches follows its add-on `@xterm/addon-search`, version 0.17.0-beta.213, Copyright (c) 2017, The xterm.js authors.
 Parts of `crates/paseo-screen/src/save.rs` and of `crates/paseo-screen/src/rio` were written in Rust after it too.
 Its add-on for grapheme clusters contains <https://github.com/PerBothner/unicode-properties>, Copyright 2018, under the
 same license. `crates/paseo-screen/src/rio/clusters.rs` was written in Rust after both, and `characters.rs` next to it is

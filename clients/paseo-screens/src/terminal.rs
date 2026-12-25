@@ -27,13 +27,14 @@ use paseo_ui::toast::{self, Toast};
 use crate::daemon::{Daemon, FromTerminal};
 use crate::files::{self, Files};
 use crate::names;
+use crate::search::Search;
 
 /// How many lines above the screen are kept. The user can't choose it yet.
 const HISTORY: u32 = 10_000;
 /// Until the terminal is drawn for the first time.
 const SIZE: Size = Size::new(24, 80).expect("both are more than zero");
 
-type View = TerminalView<SharedEngine>;
+pub(crate) type View = TerminalView<SharedEngine>;
 
 pub(crate) struct TerminalPane {
     daemon: Rc<dyn Daemon>,
@@ -46,6 +47,8 @@ pub(crate) struct TerminalPane {
     has_focused: bool,
     menu: Option<(Entity<Menu<Act>>, Subscription)>,
     files: Files,
+    /// It stays when it is closed, with the text.
+    pub(crate) search: Option<Search>,
     _others: [Subscription; 2],
 }
 
@@ -69,6 +72,7 @@ impl TerminalPane {
             has_focused: false,
             menu: None,
             files: Files::default(),
+            search: None,
             _others: [
                 theme::on_change(cx, Self::follow_theme),
                 cx.on_release(|pane, cx| {
@@ -92,6 +96,7 @@ impl TerminalPane {
         if daemon.is_none() {
             self.view = None;
             self.menu = None;
+            self.search = None;
             if self.files.cancel(cx) {
                 files::say_failed("Host is not connected", cx);
             }
@@ -157,8 +162,12 @@ impl TerminalPane {
                 self.paste_file(files::pasted(image), cx);
                 return;
             }
-            // These are still to come.
-            TerminalEvent::HeldUsed | TerminalEvent::Find => return,
+            TerminalEvent::Find => {
+                self.open_search(window, cx);
+                return;
+            }
+            // It is still to come.
+            TerminalEvent::HeldUsed => return,
         };
         self.obey(orders, cx);
     }
@@ -207,6 +216,20 @@ impl TerminalPane {
             MenuEvent::Chosen(Act::Paste) => self.change_view(cx, View::paste),
             MenuEvent::Chosen(Act::SelectAll) => self.change_view(cx, View::select_all),
         }
+    }
+
+    /// Also when it is open already: then the user can type another text.
+    pub(crate) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_ready = matches!(self.session.state(), Some(State::Attached(_)));
+        let Some((view, _)) = self.view.as_ref().filter(|_| is_ready) else {
+            return;
+        };
+        let search = self.search.get_or_insert_with(|| {
+            let view = view.clone();
+            Search::new(view, window, cx)
+        });
+        search.open(window, cx);
+        cx.notify();
     }
 
     /// Gives a file to the daemon and types where it is. Others that wait go first.
@@ -371,6 +394,7 @@ impl Render for TerminalPane {
                     .min_h_0()
                     .bg(colors.background)
                     .child(view.clone())
+                    .children(self.search.as_ref().and_then(Search::draw))
                     .children(loading)
                     .children(self.menu.as_ref().map(|(menu, _)| menu.clone())),
             )

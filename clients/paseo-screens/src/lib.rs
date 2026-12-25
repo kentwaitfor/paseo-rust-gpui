@@ -10,6 +10,7 @@ mod files;
 mod last;
 pub mod names;
 mod screens;
+mod search;
 mod terminal;
 mod terminals;
 mod waiting;
