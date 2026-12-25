@@ -8,7 +8,7 @@ use paseo_core::git::{NewName, Refusal, Search, Stash, Suggestion, plain_name};
 use super::command::{Call, Failure, run};
 use super::diffs::Unread;
 use super::report::{distance, report};
-use super::{Places, branch, git};
+use super::{Places, branch, git, notes};
 
 /// Why something was not done. The texts are Paseo's, because clients show them.
 #[derive(Debug, thiserror::Error)]
@@ -184,12 +184,15 @@ pub async fn switch(folder: &str, name: &str, all: &Path) -> Result<Source, NotD
 pub async fn rename(folder: &str, name: &NewName) -> Result<Option<String>, NotDone> {
     let missing = || NotDone::NoRepository(folder.to_owned());
     let places = Places::of(folder).await.ok_or_else(missing)?;
-    if branch(folder, &places.own).await.is_none() {
-        return Err(NotDone::OnNoBranch);
-    }
+    let before = branch(folder, &places.own).await;
+    let before = before.ok_or(NotDone::OnNoBranch)?;
     let rename = Call::new(folder, &["branch", "-m", name.as_str()]);
     rename.changes().run().await?;
-    Ok(branch(folder, &places.own).await)
+    let now = branch(folder, &places.own).await;
+    if let Some(now) = &now {
+        notes::rename(folder, &before, now).map_err(Failure::from)?;
+    }
+    Ok(now)
 }
 
 pub async fn stashes(folder: &str) -> Result<Vec<Stash>, NotDone> {

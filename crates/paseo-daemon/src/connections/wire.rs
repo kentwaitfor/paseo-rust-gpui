@@ -17,6 +17,8 @@ use paseo_protocol::WSHelloMessageCapabilities;
 pub const LARGEST: usize = 100 * 1024 * 1024;
 /// The largest frame that goes out.
 const FRAME: usize = 512 * 1024;
+/// The same for a client behind a relay. Encrypted it is as large as what a relay takes, 32 MiB.
+const RELAY_FRAME: usize = 25_156_584;
 /// Smaller messages are not worth compressing.
 const WORTHWHILE: usize = 1024;
 /// More than this is compressed apart, so that it does not hold up others.
@@ -42,6 +44,7 @@ pub struct Malformed;
 pub struct Wire {
     chunks: bool,
     compressed: bool,
+    over_relay: bool,
 }
 
 impl Wire {
@@ -51,6 +54,14 @@ impl Wire {
         Self {
             chunks: chunks == Some(&serde_json::Value::Bool(true)),
             compressed: codecs.is_some_and(|codecs| codecs.iter().any(|codec| codec == CODEC)),
+            over_relay: false,
+        }
+    }
+
+    pub fn over_relay(self) -> Self {
+        Self {
+            over_relay: true,
+            ..self
         }
     }
 
@@ -64,16 +75,17 @@ impl Wire {
             Message::Binary(bytes) => (BINARY, bytes.clone()),
             _ => return out.send(message).await,
         };
+        let frame = if self.over_relay { RELAY_FRAME } else { FRAME };
         if self.compressed && bytes.len() >= WORTHWHILE {
             let small = apart(bytes.clone(), |bytes| compress(&bytes)).await;
             let small = small.map_err(axum::Error::new)?;
             if small.len() + HEADER < bytes.len() {
-                let largest = if self.chunks { FRAME } else { usize::MAX };
+                let largest = if self.chunks { frame } else { usize::MAX };
                 return chunks(out, &small, kind, COMPRESSED, largest).await;
             }
         }
-        if self.chunks && bytes.len() > FRAME {
-            return chunks(out, &bytes, kind, 0, FRAME).await;
+        if self.chunks && bytes.len() > frame {
+            return chunks(out, &bytes, kind, 0, frame).await;
         }
         out.send(message).await
     }
@@ -219,10 +231,12 @@ mod tests {
     const ALL: Wire = Wire {
         chunks: true,
         compressed: true,
+        over_relay: false,
     };
     const CHUNKS: Wire = Wire {
         chunks: true,
         compressed: false,
+        over_relay: false,
     };
 
     async fn sent(wire: Wire, message: Message) -> Vec<Message> {

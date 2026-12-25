@@ -10,11 +10,12 @@ published program runs there. Only `paseo daemon start` is replaced, because it 
 
 ## Run
 
-Node 22.18 or later is needed. `parity` has the original daemon and its client, so install both folders.
+Node 22.19 or later is needed. `parity` has the original daemon and its client, so install both folders.
 
 ```sh
 (cd .. && npm ci)
 npm ci
+(cd ../relay && npm ci)                   # only for the tests of the relay
 (cd ../../crates/paseo-daemon/claude-helper && npm ci)
 cargo build --locked -p paseo-daemon --manifest-path ../../Cargo.toml
 npm test                                  # both daemons, and a list of what fails on each
@@ -29,6 +30,10 @@ provider sign-ins.
 A test that fails on the original is a fault in the test. The command ends with 1 if any test failed on either daemon.
 `PARITY_KEEP=1 npx vitest run` runs only the original and keeps each daemon's folder, with its log and everything that the
 stand-ins were asked. Set `PARITY_DAEMON` to a program to do that with another daemon.
+
+The tests of the relay start Paseo's own relay on your machine, with Cloudflare's `wrangler`. It has a folder and a port of
+its own and no account, and it sends nothing out. No test uses the hosted relay: `support/relay-context.ts` names the
+relay for each daemon, and all other daemons have it off.
 
 ## What the daemon gets
 
