@@ -264,11 +264,13 @@ pub(crate) struct Drawn {
     pub(crate) is_disabled: bool,
 }
 
+type PressDown = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+
 /// What the parts of the form do when they are pressed.
 pub(crate) struct Presses {
     pub(crate) tls: Press,
     /// Before the press takes the focus from another field.
-    pub(crate) tls_down: Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>,
+    pub(crate) tls_down: PressDown,
     pub(crate) eye: Press,
 }
 
