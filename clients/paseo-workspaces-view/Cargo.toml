@@ -1,0 +1,20 @@
+[package]
+name = "paseo-workspaces-view"
+description = "Draws the list of workspaces of the clients"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+jiff = { version = "0.2.46", default-features = false, features = ["std"] }
+paseo-client = { path = "../paseo-client" }
+paseo-ui = { path = "../paseo-ui" }
+paseo-workspaces = { path = "../paseo-workspaces" }
+
+[dev-dependencies]
+paseo-protocol = { path = "../../crates/paseo-protocol" }
+paseo-ui = { path = "../paseo-ui", features = ["driver"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
