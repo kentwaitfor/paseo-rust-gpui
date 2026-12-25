@@ -3,7 +3,6 @@
 use paseo_client::directory::{Shown, Workspaces};
 use paseo_screens::{Answer, Imported, ImportsSessions, Told};
 use paseo_ui::names::Name;
-use paseo_ui::question;
 use paseo_workspaces::importing::{self, Found, Question, Session, SessionKey};
 use paseo_workspaces_view::names as list;
 use serde_json::json;
