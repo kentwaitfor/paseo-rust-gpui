@@ -24,6 +24,7 @@ mod list;
 mod managing;
 pub mod new_workspace;
 mod project;
+mod reached;
 mod recent;
 mod removing;
 mod renaming;
