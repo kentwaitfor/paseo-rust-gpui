@@ -3944,6 +3944,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-highlight"
+version = "0.22.4-alpha.1"
+
+[[package]]
 name = "paseo-network"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4010,6 +4014,9 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "icu_segmenter",
+ "paseo-content",
+ "paseo-highlight",
  "paseo-ui",
  "serde",
  "serde_json",

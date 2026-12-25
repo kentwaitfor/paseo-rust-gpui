@@ -9,9 +9,11 @@ use crate::layout::Sizing;
 pub enum Icon {
     Archive,
     CalendarClock,
+    Check,
     CircleGauge,
     CircleQuestionMark,
     ClipboardPaste,
+    Copy,
     Ellipsis,
     ExternalLink,
     FolderPlus,
@@ -33,8 +35,10 @@ impl Icon {
         match self {
             Self::Archive => include_str!("../assets/icons/archive.svg"),
             Self::CalendarClock => include_str!("../assets/icons/calendar-clock.svg"),
+            Self::Check => include_str!("../assets/icons/check.svg"),
             Self::CircleGauge => include_str!("../assets/icons/circle-gauge.svg"),
             Self::CircleQuestionMark => include_str!("../assets/icons/circle-question-mark.svg"),
+            Self::Copy => include_str!("../assets/icons/copy.svg"),
             Self::Ellipsis => include_str!("../assets/icons/ellipsis.svg"),
             Self::FolderPlus => include_str!("../assets/icons/folder-plus.svg"),
             Self::ListFilter => include_str!("../assets/icons/list-filter.svg"),

@@ -10,6 +10,7 @@ use gpui::{
     actions, canvas, div, point, px,
 };
 
+use crate::content;
 use crate::control::Press;
 use crate::device::Device;
 use crate::floating::Side;
@@ -40,6 +41,7 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
     cx.set_global(Kept(device.storage));
     font::init(cx);
     theme::init(preference, cx);
+    content::init(keyboard, cx);
     let toggle = |keys| KeyBinding::new(keys, ToggleSidebar, None);
     cx.bind_keys([toggle(match keyboard {
         Keyboard::Mac => "cmd-b",
