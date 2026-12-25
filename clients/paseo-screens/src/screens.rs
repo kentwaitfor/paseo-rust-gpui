@@ -25,7 +25,7 @@ use paseo_ui::content::Bitmap;
 use paseo_ui::control::Press;
 use paseo_ui::layout::Viewport;
 use paseo_ui::lightbox::Lightbox;
-use paseo_ui::shell::{Asked, Screen, Shell};
+use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::new_workspace::Candidate;
@@ -37,6 +37,7 @@ use paseo_workspaces_view::{
     HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
 };
 
+use crate::adding::Projects;
 use crate::archiving::Undo;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
@@ -109,6 +110,7 @@ pub struct Screens {
     /// What the button of the last message about archived agents brings back.
     pub(crate) undo: Option<Undo>,
     attention: Attention,
+    pub(crate) projects: Projects,
     pub(crate) window: AnyWindowHandle,
     list: Entity<ListView>,
     header: Entity<HeaderView>,
@@ -134,7 +136,7 @@ impl Screens {
     ) -> Entity<Self> {
         let clock: Clock = Rc::new(clock);
         let top = Shell::top_of_list(cx);
-        let (weak, own) = (cx.weak_entity(), cx.entity());
+        let (weak, own_shell) = (cx.weak_entity(), cx.entity());
         let selected = last::read(&*storage(cx));
         let layouts = Layouts::read(storage(cx).read(Layouts::NAME).as_deref());
         let screens = cx.new(|cx| {
@@ -160,17 +162,13 @@ impl Screens {
             let subagents = Subagents::new(clock.clone(), cx);
             let mut screens = Self {
                 _subscriptions: [
-                    cx.subscribe_in(&own, window, |screens, _, asked: &Asked, window, cx| {
-                        if *asked == Asked::NewWorkspace {
-                            screens.new_workspace(window, cx);
-                        }
-                    }),
                     cx.subscribe_in(&list, window, Self::hear_list),
                     cx.subscribe_in(&row, window, Self::hear_tabs),
                     cx.subscribe_in(&switcher, window, Self::hear_tabs),
                     cx.subscribe_in(&subagents.view, window, Self::hear_track),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
+                    cx.subscribe_in(&own_shell, window, Self::hear_shell),
                     cx.observe_global_in::<Sending>(window, |screens, window, cx| {
                         screens.sending = Sending::of(cx);
                         if let Some(agent) = screens.shown_agent() {
@@ -213,6 +211,7 @@ impl Screens {
                 closed: ClosedTabs::default(),
                 undo: None,
                 attention: Attention::default(),
+                projects: Projects::default(),
                 list,
                 header: cx.new(|_| HeaderView::new(switcher.clone())),
                 row,
@@ -257,6 +256,7 @@ impl Screens {
         } else {
             self.show(window, cx);
         }
+        self.follow_sheet(window, cx);
     }
 
     /// Takes over what is in the open chats.
@@ -752,12 +752,13 @@ impl Screens {
             ListEvent::Fold(fold) => self.arrangement.toggle(fold.clone()),
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
             ListEvent::OpenPage(page) => cx.open_url(page),
+            ListEvent::AddProject => self.ask_for_project(window, cx),
             ListEvent::NewWorkspace(project) => {
                 self.new_workspace_in(project.as_ref(), window, cx);
                 return;
             }
             // These have no screens yet.
-            ListEvent::AddProject | ListEvent::ImportSession | ListEvent::ClearFilters => return,
+            ListEvent::ImportSession | ListEvent::ClearFilters => return,
         }
         self.show(window, cx);
     }

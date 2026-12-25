@@ -18,19 +18,18 @@ pub enum NotActed {
 
 /// A repository on a host that we know.
 pub struct There {
-    pub(super) kind: HostKind,
     pub(super) place: Place,
 }
 
 impl There {
     pub fn kind(&self) -> HostKind {
-        self.kind
+        self.place.kind
     }
 }
 
 impl CodeHosts {
     pub(super) fn at(&self, there: &There) -> &dyn CodeHost {
-        self.kind(there.kind)
+        self.kind(there.kind())
     }
 
     /// Where the repository of a folder is. `named` is what the client calls the folder.
@@ -48,10 +47,7 @@ impl CodeHosts {
         let server = self.server_at(&address).await.ok_or_else(no_host)?;
         let mut place = server.place(folder, address);
         place.origin = now.as_deref().and_then(Address::read);
-        Ok(There {
-            kind: server.kind,
-            place,
-        })
+        Ok(There { place })
     }
 
     fn remembered(&self, folder: &str, now: Option<String>) -> Option<String> {
@@ -65,8 +61,8 @@ impl CodeHosts {
     /// Something was done in a folder, so its address can be another one.
     pub fn forget(&self, folder: &str) {
         locked(&self.addresses).remove(folder);
-        for kind in HostKind::ALL {
-            self.kind(kind).forget(folder);
+        for adapter in self.adapters() {
+            adapter.forget(folder);
         }
     }
 

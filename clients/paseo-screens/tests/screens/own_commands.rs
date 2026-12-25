@@ -1,5 +1,6 @@
 //! The commands of Paseo itself, which are about the agent.
 
+use super::archiving::{archived, with_agents};
 use super::*;
 
 #[test]

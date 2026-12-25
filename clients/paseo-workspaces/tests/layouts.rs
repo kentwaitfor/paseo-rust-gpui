@@ -2,6 +2,7 @@
 //! `compare/record-layouts.mjs` recorded it.
 
 use paseo_client::directory::Progress;
+use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals::{List, Terminal};
 use paseo_workspaces::{DraftSetup, HostId, Layouts, Subject, Tabs, WorkspaceKey};
 use serde::Deserialize;
@@ -214,4 +215,25 @@ fn what_can_not_be_read_counts_as_nothing() {
         assert!(layouts.keep(&tabs, 0));
         assert_eq!(layouts.tabs(&key()).open(), tabs.open(), "{text}");
     }
+}
+
+#[test]
+fn the_tab_of_a_providers_subagent_comes_back() {
+    let subagent = Subject::Subagent(SubagentKey {
+        agent: "a".into(),
+        id: "tool é".into(),
+    });
+    let mut tabs = Tabs::new(key());
+    tabs.go_to(subagent.clone());
+    let mut layouts = Layouts::default();
+    assert!(layouts.keep(&tabs, 5));
+    let pane = &written(&layouts)["state"]["layoutByWorkspace"]["host:here"]["root"]["group"]["children"]
+        [0]["pane"];
+    assert_eq!(pane["focusedTabId"], "provider_subagent_1_a_6_tool é");
+    assert_eq!(
+        pane["tabs"][0]["target"],
+        json!({ "kind": "provider_subagent", "parentAgentId": "a", "subagentId": "tool é" })
+    );
+    let mut again = Layouts::read(Some(&layouts.text()));
+    assert_eq!(again.tabs(&key()).open(), [subagent]);
 }

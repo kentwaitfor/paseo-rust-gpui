@@ -13,10 +13,12 @@ use tokio::sync::{Notify, oneshot};
 use folders::Folders;
 use follower::{Follower, Message};
 use inventory::Inventory;
+use together::Together;
 
 mod folders;
 mod follower;
 mod inventory;
+mod together;
 
 /// Changes that come this close together are told together.
 const TOGETHER: Duration = Duration::from_millis(10);
@@ -108,14 +110,18 @@ pub async fn watch(
     watch.source = Some(match precision {
         Precision::Changes if whole => Source::System(straight(shared).await?),
         Precision::Exact if whole => {
-            let make = |shared: Arc<Shared>, mut watcher: RecommendedWatcher| {
+            let make = |shared: Arc<Shared>, news: mpsc::Sender<Message>| {
+                let mut watcher = alone(news)?;
                 watcher.watch(&shared.root, RecursiveMode::Recursive)?;
                 Ok(Inventory::new(shared, watcher, inventory::LIMIT))
             };
             Source::Follower(follow(shared, make).await?)
         }
         _ => {
-            let make = |shared, watcher| Ok(Folders::new(shared, watcher, folders::LIMIT));
+            let make = |shared, news| {
+                let member = Together::of_the_daemon()?.join(news);
+                Ok(Folders::new(shared, member, folders::LIMIT))
+            };
             Source::Follower(follow(shared, make).await?)
         }
     });
@@ -128,6 +134,13 @@ fn watcher(told: impl notify::EventHandler) -> notify::Result<RecommendedWatcher
         .with_follow_symlinks(false)
         .with_event_kinds(EventKindMask::CORE);
     RecommendedWatcher::new(told, config)
+}
+
+/// A watcher for a single follower.
+fn alone(news: mpsc::Sender<Message>) -> notify::Result<RecommendedWatcher> {
+    watcher(move |event| {
+        let _ = news.send(Message::Event(event));
+    })
 }
 
 /// Passes on what the system tells.
@@ -146,20 +159,15 @@ async fn straight(shared: Arc<Shared>) -> Result<RecommendedWatcher, WatchError>
 /// Starts to keep track of a folder, and waits for the first look at everything in it.
 async fn follow<F: Follower>(
     shared: Arc<Shared>,
-    make: impl FnOnce(Arc<Shared>, RecommendedWatcher) -> notify::Result<F> + Send + 'static,
+    make: impl FnOnce(Arc<Shared>, mpsc::Sender<Message>) -> notify::Result<F> + Send + 'static,
 ) -> Result<mpsc::Sender<Message>, WatchError> {
     let (sender, messages) = mpsc::channel();
     let (ready, is_ready) = oneshot::channel();
     let events = sender.clone();
-    let run = move || {
-        let watcher = watcher(move |event| {
-            let _ = events.send(Message::Event(event));
-        });
-        match watcher.and_then(|watcher| make(Arc::clone(&shared), watcher)) {
-            Ok(follower) => follower::run(follower, &messages, &shared, ready),
-            Err(error) => {
-                let _ = ready.send(Err(failed(&error)));
-            }
+    let run = move || match make(Arc::clone(&shared), events) {
+        Ok(follower) => follower::run(follower, &messages, &shared, ready),
+        Err(error) => {
+            let _ = ready.send(Err(failed(&error)));
         }
     };
     let thread = std::thread::Builder::new().name("watch".into());
