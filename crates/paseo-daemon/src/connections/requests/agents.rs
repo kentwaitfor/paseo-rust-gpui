@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use paseo_protocol::{SessionInboundMessage as Request, SessionOutboundMessage};
 
-use super::{Reply, broken, failed, refused, unless_missing};
+use super::{Reply, broken, failed, not_done, refused, unless_missing};
 use crate::connections::outbox::Outbox;
 use crate::connections::{
     Daemon, agent_requests, change_requests, import_requests, keeping_requests, queue_requests,
@@ -143,7 +143,11 @@ pub async fn answer(
                 // Old clients get this once, as news.
                 Ok(_) if outbox.form.old.is_some() => Reply::Nothing,
                 Ok(answer) => answer.into(),
-                Err(error) => failed(text, "handler_error", error).into(),
+                Err(error) => {
+                    let what = format!("Failed to respond to permission: {error}");
+                    outbox.log(&what).await;
+                    not_done(text, &error).into()
+                }
             }
         }
         Request::WaitForFinishRequest(request) => {
