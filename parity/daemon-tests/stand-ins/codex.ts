@@ -280,7 +280,7 @@ async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[
   notify("item/completed", { ...about, item });
   const command = commandIn(prompt);
   let outcome: "done" | "stopped" = "done";
-  if (prompt === "Emit a turn failure.") return fail(thread, turn);
+  if (prompt.startsWith("Emit a turn failure.")) return fail(thread, turn);
   if (prompt.includes("HOLD_CHILD")) outcome = await turn.stopped;
   else if (prompt === "SAY_WHAT_THE_TEST_SAYS") return sayWhatTheTestSays(thread, turn);
   else if (command) outcome = await runCommand(thread, turn, command);

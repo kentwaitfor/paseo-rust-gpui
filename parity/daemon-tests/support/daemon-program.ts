@@ -59,6 +59,8 @@ export interface TestDaemonOptions {
   tea?: boolean;
   /** Keep a list of the Git commands that the daemon runs. */
   logsGit?: boolean;
+  /** Listen on all interfaces, not only for this machine. */
+  everywhere?: boolean;
   /** More variables for the daemon. `undefined` takes one away. */
   env?: Record<string, string | undefined>;
 }
@@ -125,6 +127,7 @@ export class TestDaemon {
       const daemon = await Daemon.start(options.original ? originalDaemon() : daemonUnderTest(), {
         userHome,
         logFile: path.join(root, "daemon-output.log"),
+        everywhere: options.everywhere,
         env: defined({
           PATH: [programs, withoutProviders("/usr/bin:/bin:/usr/sbin:/sbin")].join(path.delimiter),
           // Daemons that connect to each other need different names, and one that restarts needs the same.
