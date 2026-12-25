@@ -30,6 +30,8 @@ pub(crate) struct Prompt<'a> {
     /// The same as it is shown.
     pub(crate) letters: Letters,
     pub(crate) attached: Option<Attached>,
+    /// Who wrote it, if that was another agent.
+    pub(crate) sender: Option<Control>,
     /// When it was sent, in words.
     pub(crate) when: String,
     /// The daemon does not have it yet.
@@ -48,7 +50,7 @@ impl Prompt<'_> {
         let has_text = !self.text.trim().is_empty();
         let name = names::prompt(self.id);
         let has_any = has_text || self.attached.is_some();
-        let rewind = self.rewind.take();
+        let (rewind, sender) = (self.rewind.take(), self.sender.take());
         let below = self.below(rewind, has_text, has_any, is_compact(window), cx);
         let bubble = self.bubble(has_text, width, cx);
         // The mouse can be anywhere over the message, but not beside it.
@@ -58,6 +60,7 @@ impl Prompt<'_> {
             .flex()
             .flex_col()
             .items_end()
+            .children(sender)
             .child(bubble)
             .child(below);
         div()

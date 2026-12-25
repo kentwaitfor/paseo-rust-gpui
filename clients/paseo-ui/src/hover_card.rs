@@ -9,7 +9,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, Global, Pixels, Point, Role,
-    SharedString, Stateful, Subscription, Task, WeakEntity, Window, div, px,
+    SharedString, Size, Stateful, Subscription, Task, WeakEntity, Window, div, px,
 };
 
 use crate::control::{Ring, Stage, card, faded};
@@ -179,6 +179,18 @@ impl HoverCard {
             let state = state.clone();
             trigger.on_click(move |_, _, cx| state.update(cx, State::press))
         });
+        // Escape leaves the keys here, so they can open it again.
+        let trigger = trigger.when(!is_finger, |trigger| {
+            let state = state.clone();
+            trigger.on_key_down(move |event, _, cx| {
+                let keys = &event.keystroke;
+                let opens = matches!(&*keys.key, "enter" | "space" | "down");
+                if opens && !keys.modifiers.modified() {
+                    state.update(cx, State::open);
+                    cx.stop_propagation();
+                }
+            })
+        });
         let Some(is_leaving) = leaving else {
             return trigger;
         };
@@ -196,7 +208,7 @@ impl HoverCard {
         };
         let over_card = hears(Part::Card);
         let shown = beside_made(spot, move |anchor, window, cx| {
-            state.update(cx, |state, cx| state.look_at(anchor, cx));
+            state.update(cx, |state, cx| state.look_at(anchor, window, cx));
             let pressed = state.clone();
             let whole = card(card_name, cx.theme())
                 .role(Role::Dialog)
@@ -236,6 +248,8 @@ struct State {
     is_dismissed: bool,
     /// Where the trigger was when the card came.
     anchor: Option<Bounds<Pixels>>,
+    /// How large the window was then.
+    size: Size<Pixels>,
     _escape: Option<Subscription>,
     _heard: [Subscription; 3],
 }
@@ -277,6 +291,7 @@ impl State {
             grace: None,
             is_dismissed: false,
             anchor: None,
+            size: Size::default(),
             _escape: None,
             _heard: heard,
         }
@@ -359,9 +374,17 @@ impl State {
         self.stage.update(cx, Stage::leave);
     }
 
-    /// It does not follow a trigger that scrolls away.
-    fn look_at(&mut self, anchor: Bounds<Pixels>, cx: &mut Context<Self>) {
-        if self.is_open(cx) && *self.anchor.get_or_insert(anchor) != anchor {
+    /// It does not follow a trigger that scrolls away, and does not stay in a window that gets
+    /// another size.
+    fn look_at(&mut self, anchor: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        if !self.is_open(cx) {
+            return;
+        }
+        let size = window.viewport_size();
+        if self.anchor.is_none() {
+            (self.anchor, self.size) = (Some(anchor), size);
+        }
+        if (self.anchor, self.size) != (Some(anchor), size) {
             cx.defer(|cx| {
                 if let Some(Current(own)) = cx.try_global::<Current>() {
                     let _ = own.clone().update(cx, Self::close);

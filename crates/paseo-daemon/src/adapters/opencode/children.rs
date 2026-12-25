@@ -67,14 +67,14 @@ impl Child {
 }
 
 /// Those that work now.
-type Active = HashMap<String, Value>;
+pub type Active = HashMap<String, Value>;
 
-async fn active(talk: &Talk) -> Result<Active, Failure> {
+pub async fn active(talk: &Talk) -> Result<Active, Failure> {
     let answer: Answer<Active> = talk.api.get("/api/session/active", &[]).await?;
     Ok(answer.data)
 }
 
-async fn session(talk: &Talk, id: &str) -> Result<Session, Failure> {
+pub async fn session(talk: &Talk, id: &str) -> Result<Session, Failure> {
     let path = format!("/api/session/{id}");
     let answer: Answer<Session> = talk.api.get(&path, &[]).await?;
     Ok(answer.data)

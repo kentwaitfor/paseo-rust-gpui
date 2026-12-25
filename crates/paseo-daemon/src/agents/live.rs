@@ -6,11 +6,13 @@ mod switch;
 
 use crate::adapters::uploads::Words;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
+use paseo_core::agents::idling::Open;
 use paseo_core::agents::letters::{Sender, delivered, shown};
 use paseo_core::agents::mailbox::{Haste, Mail, Mailbox, Next, Now, Release, Way};
 use paseo_core::agents::news::{End, about_message};
@@ -49,6 +51,9 @@ const STOP_ANSWER_LIMIT: Duration = Duration::from_secs(30);
 /// as over.
 const STOP_LIMIT: Duration = Duration::from_secs(2);
 
+/// Counts the conversations of all agents.
+static OPENED: AtomicU64 = AtomicU64::new(0);
+
 pub struct Live {
     /// Changes are published while this is locked, so that all listeners see one order.
     pub state: Mutex<State>,
@@ -63,6 +68,10 @@ pub struct Live {
     catalogs: Arc<Catalogs>,
     /// The provider's conversation, while it is open.
     handle: StdMutex<Option<Arc<dyn Handle>>>,
+    /// The number of the last conversation that was opened.
+    conversation: AtomicU64,
+    /// That one ended by itself. See [`Handle::stays_after_end`].
+    stays: AtomicBool,
     /// Takes over what the open conversation says, until it closes.
     follower: StdMutex<Option<JoinHandle<()>>>,
     /// Asks the follower to wait. See [`Live::quiet`].
@@ -202,6 +211,8 @@ impl Live {
             lane: Mutex::default(),
             catalogs,
             handle: StdMutex::default(),
+            conversation: AtomicU64::default(),
+            stays: AtomicBool::default(),
             follower: StdMutex::default(),
             pauses: StdMutex::default(),
             storage,
@@ -229,6 +240,9 @@ impl Live {
     /// Uses an open conversation until it closes.
     pub fn connect(self: &Arc<Self>, handle: Arc<dyn Handle>, events: mpsc::Receiver<Event>) {
         *lock(&self.handle) = Some(handle);
+        let number = OPENED.fetch_add(1, Ordering::Relaxed);
+        self.conversation.store(number, Ordering::Relaxed);
+        self.stays.store(false, Ordering::Relaxed);
         let (pauses, asked) = mpsc::unbounded_channel();
         *lock(&self.pauses) = Some(pauses);
         let follower = tokio::spawn(Arc::clone(self).follow(events, asked));
@@ -236,7 +250,7 @@ impl Live {
     }
 
     /// Waits until nothing else is done with the agent.
-    async fn alone(&self) -> (MutexGuard<'_, ()>, MutexGuard<'_, ()>) {
+    pub async fn alone(&self) -> (MutexGuard<'_, ()>, MutexGuard<'_, ()>) {
         (self.order.lock().await, self.lane.lock().await)
     }
 
@@ -713,6 +727,48 @@ impl Live {
     pub async fn put_down(&self) {
         let _lane = self.alone().await;
         self.shut().await;
+    }
+
+    /// `None` if the agent has no conversation. The caller holds the locks of the agent `held`, and
+    /// whoever holds those of another one is about to do something with it.
+    pub async fn as_open(&self, held: Option<&str>) -> Option<Open> {
+        let state = self.state.lock().await;
+        let agent = &state.agent;
+        if agent.status() == Status::Closed {
+            return None;
+        }
+        let is_held = held == Some(&agent.id);
+        let is_unused = || self.order.try_lock().is_ok() && self.lane.try_lock().is_ok();
+        let changed_at = agent.updated_at.parse::<jiff::Timestamp>().ok();
+        let changed_at = changed_at.and_then(|at| at.as_duration().try_into().ok());
+        Some(Open {
+            agent: agent.id.clone(),
+            conversation: self.conversation.load(Ordering::Relaxed),
+            parent: agent.parent().map(str::to_owned),
+            can_return: !agent.session.id.is_empty(),
+            changed_at: changed_at.unwrap_or_default(),
+            is_free: state.is_free() && (is_held || is_unused()),
+        })
+    }
+
+    /// Whether the provider has no use for its program. Most have none for one that ended.
+    pub async fn can_stop(&self) -> Result<bool, ProviderError> {
+        match self.handle() {
+            Some(handle) => handle.can_stop().await,
+            None => Ok(!self.stays.load(Ordering::Relaxed)),
+        }
+    }
+
+    /// Ends the provider's conversation, also if its program ended by itself. Only called with the
+    /// locks of [`Self::alone`] held.
+    pub async fn rest(&self) {
+        let was_open = self.shut_quietly().await;
+        let mut state = self.state.lock().await;
+        if !was_open {
+            state.agent.close();
+            self.changed.send_replace(());
+        }
+        state.publish_agent();
     }
 
     /// Ends the provider's conversation and saves the agent for the last time.
@@ -1719,7 +1775,9 @@ impl Live {
             return;
         }
         // The next message opens the conversation again.
-        *lock(&self.handle) = None;
+        let handle = lock(&self.handle).take();
+        let stays = handle.is_some_and(|handle| handle.stays_after_end());
+        self.stays.store(stays, Ordering::Relaxed);
         state.agent.provider_missing = self.catalogs.provider(&state.agent.provider).is_none();
         state.stop_subagents();
         state.forget_background();
@@ -1887,6 +1945,21 @@ impl State {
     pub fn busy(&self) -> bool {
         let expects = !self.queue.is_held() && !self.queue.is_empty();
         self.moving || self.agent.requests().is_empty() && (self.agent.works() || expects)
+    }
+
+    /// Whether nothing goes on and nothing waits, not even something that a stop holds.
+    fn is_free(&self) -> bool {
+        let agent = &self.agent;
+        let rests = matches!(agent.status(), Status::Idle | Status::Error);
+        let asks = !agent.requests().is_empty() || !self.answering.is_empty();
+        rests
+            && !asks
+            && !self.moving
+            && self.starting.is_none()
+            && self.queue.is_empty()
+            && agent.waits_for() == 0
+            && !self.subagents.work()
+            && agent.visibility != Visibility::Internal
     }
 
     /// Whether the provider may answer a command of the user beside the running turn. A command

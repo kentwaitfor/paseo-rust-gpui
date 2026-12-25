@@ -162,6 +162,10 @@ impl Settings {
         self.lock().get("enableTerminalAgentHooks") == Some(&Value::Bool(true))
     }
 
+    pub fn archives_after_merge(&self) -> bool {
+        self.lock().get("autoArchiveAfterMerge") == Some(&Value::Bool(true))
+    }
+
     /// What the file has now, also what clients cannot change.
     pub fn saved(&self) -> anyhow::Result<Value> {
         Ok(open_file(&self.file)?.unwrap_or_default())
@@ -184,6 +188,11 @@ impl Settings {
     /// How long a provider may take to say what it offers. `None` if the user chose nothing.
     pub fn catalog_limit(&self) -> Option<Duration> {
         catalog_limit(self.lock().get(LIMIT)?.as_u64()?)
+    }
+
+    /// Whether the program of an agent that does nothing for a while is stopped.
+    pub fn stops_idle_agents(&self) -> bool {
+        self.lock().get("idleRuntimeCleanup") != Some(&Value::Bool(false))
     }
 
     /// The user's own instructions for every agent. Empty if there are none.

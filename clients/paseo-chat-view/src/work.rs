@@ -103,7 +103,7 @@ impl Work<'_> {
                 let agent = target(call).and_then(|id| self.known.agents.get(&id));
                 let place = Place {
                     folder: self.known.folder.as_deref(),
-                    agent: agent.map(String::as_str),
+                    agent: agent.and_then(|agent| agent.title.as_deref()),
                 };
                 tell(call, place)
             }
