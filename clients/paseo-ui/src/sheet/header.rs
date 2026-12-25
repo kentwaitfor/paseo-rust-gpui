@@ -4,12 +4,13 @@ use gpui::prelude::*;
 use gpui::{App, Div, FontWeight, SharedString, Window, div, px};
 
 use crate::button::{Place, icon_button};
+use crate::color::Color;
 use crate::control::{Press, Tooltip};
 use crate::floating::Side;
 use crate::font::lines;
 use crate::icon::Icon;
 use crate::layout::Sizing;
-use crate::names;
+use crate::names::{self, Name};
 use crate::theme::{ActiveTheme, icon};
 
 /// The title, with the button that closes the sheet, and the one that goes `back` to what was in it
@@ -22,15 +23,16 @@ pub(crate) fn header(
     window: &Window,
     cx: &App,
 ) -> Div {
+    let close = (names::SHEET_CLOSE, close);
     header_with(None, title, back, close, sizing, window, cx)
 }
 
-/// It begins with an icon.
+/// It begins with an icon, and its button to close has a name of its own.
 pub(super) fn header_with(
-    icon: Option<Icon>,
+    icon: Option<(Icon, Color)>,
     title: SharedString,
     back: Option<Press>,
-    close: Press,
+    (close_name, close): (Name, Press),
     sizing: Sizing,
     window: &Window,
     cx: &App,
@@ -38,7 +40,7 @@ pub(super) fn header_with(
     let theme = cx.theme();
     // Their icons are where the content begins and ends, so the buttons go beyond that.
     let hang = -(Place::Sheet.size(sizing) - Place::Sheet.glyph(sizing)) / 2.;
-    let named = (names::SHEET_CLOSE, "Close");
+    let named = (close_name, "Close");
     let muted = theme.colors.foreground_muted;
     let close = icon_button(named, Icon::X, muted, Place::Sheet, sizing, theme)
         .tooltip(Tooltip::new("Close", Side::Bottom))
@@ -65,7 +67,7 @@ pub(super) fn header_with(
         .flex()
         .items_center()
         .gap_2()
-        .children(icon.map(|icon| icon.draw(icon::MD, sizing).text_color(muted)))
+        .children(icon.map(|(icon, color)| icon.draw(icon::MD, sizing).text_color(color)))
         .children(back)
         .child(title)
         .child(div().flex_none().my(hang).mr(hang).child(close));

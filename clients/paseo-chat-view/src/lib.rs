@@ -6,6 +6,7 @@
 mod approval;
 mod attached;
 mod badge;
+mod call_sheet;
 mod copy;
 mod details;
 mod edits;
