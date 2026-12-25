@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use axum::Extension;
-use tokio::net::TcpListener;
+use axum::serve::{ListenerExt, TapIo};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::adapters::catalog_file::CatalogFile;
@@ -127,7 +128,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     });
     let routes = connections::routes(Arc::clone(&daemon));
     let strangers = axum::serve(
-        network,
+        without_delay(network),
         routes
             .clone()
             .layer(Extension(Peer::Network))
@@ -139,7 +140,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let servers = tokio::spawn(async { tokio::try_join!(strangers, owner) });
     if let Some(own_door) = own_door {
         let routes = agent_door::alone(Arc::clone(&daemon));
-        let door = axum::serve(own_door, routes).with_graceful_shutdown(begun(stopping.follow()));
+        let door = axum::serve(without_delay(own_door), routes)
+            .with_graceful_shutdown(begun(stopping.follow()));
         tokio::spawn(door.into_future());
     }
     stop_on_signals(stopping.clone())?;
@@ -177,6 +179,16 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Small messages leave at once, as from Node's servers. Otherwise the system holds one back until
+/// the client has confirmed the message before it.
+fn without_delay(listener: TcpListener) -> TapIo<TcpListener, fn(&mut TcpStream)> {
+    listener.tap_io(|connection| {
+        if let Err(error) = connection.set_nodelay(true) {
+            tracing::warn!(%error, "small messages to a client may be late");
+        }
+    })
+}
+
 fn stop_on_signals(stopping: Stopping) -> anyhow::Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -188,4 +200,21 @@ fn stop_on_signals(stopping: Stopping) -> anyhow::Result<()> {
         stopping.begin();
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::serve::Listener;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn sends_small_messages_to_clients_at_once() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut listener = without_delay(listener);
+        let _client = TcpStream::connect(address).await.unwrap();
+        let (connection, _) = listener.accept().await;
+        assert!(connection.nodelay().unwrap());
+    }
 }
