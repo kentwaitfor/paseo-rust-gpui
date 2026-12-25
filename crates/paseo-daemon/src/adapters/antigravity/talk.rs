@@ -12,9 +12,9 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 use super::conversation::{Conversation, Happened, State};
 use super::setup::{ASKS, FULL_ACCESS};
 use super::subagents::Subagents;
-use super::{CLOSE_LIMIT, ended, refused};
+use super::{CLOSE_LIMIT, ended, not_offered, refused};
 use crate::adapters::acp::offer::{MODE, MODEL, THINKING};
-use crate::adapters::acp::server::{Incoming, Refused, Server};
+use crate::adapters::acp::server::{Incoming, Server};
 use crate::adapters::acp::talk::block;
 use crate::adapters::child::{Refusal, lock};
 use crate::providers::{Changed, Event, Handle, ProviderError};
@@ -387,7 +387,7 @@ impl Talk {
                 lock(&self.conversation).ask_form(id, &params, now);
             }
             Incoming::Request { id, method, .. } => {
-                self.server.answer(&id, Err(Refused::Unknown(method)));
+                self.server.answer(&id, not_offered(method));
             }
             Incoming::Notice { method, params } if method == "session/update" => {
                 lock(&self.conversation).update(&params, now);
