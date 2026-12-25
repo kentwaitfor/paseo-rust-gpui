@@ -34,11 +34,22 @@ pub async fn worktrees(folder: &str) -> Result<Vec<Place>, Failure> {
 }
 
 /// Whether a folder is in one of the worktrees that Paseo keeps in `all`.
-pub(super) fn is_within(folder: &str, all: &Path) -> bool {
+fn is_within(folder: &str, all: &Path) -> bool {
     let all = real(&all.to_string_lossy());
     let real = real(folder);
     let below = Path::new(&real).strip_prefix(&all);
     below.is_ok_and(|below| below.components().count() > 1)
+}
+
+/// Whether Paseo takes a folder for its own by its place alone. It looks only at paths with this name in them, so
+/// that a chosen folder with another name has only the worktrees with a note.
+pub(super) fn is_placed(folder: &str, all: &Path) -> bool {
+    folder.contains("/worktrees/") && is_within(folder, all)
+}
+
+/// Whether a folder is the one with all worktrees, or in it.
+pub(super) fn is_below(folder: &str, all: &Path) -> bool {
+    Path::new(&real(folder)).starts_with(real(&all.to_string_lossy()))
 }
 
 pub(super) fn real(path: &str) -> String {

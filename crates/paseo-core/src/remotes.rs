@@ -3,6 +3,10 @@
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use url::Url;
 
+mod cloning;
+
+pub use cloning::{BadSource, Protocol, Source, is_github_name};
+
 /// What `encodeURIComponent` changes in JavaScript.
 const UNPLAIN: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')

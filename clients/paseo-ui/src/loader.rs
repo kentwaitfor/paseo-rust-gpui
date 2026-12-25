@@ -199,7 +199,7 @@ pub fn spinner(name: Name, size: SpinnerSize, color: Color) -> impl IntoElement 
     spinner_of(name, size, color)
 }
 
-pub(crate) fn spinner_of(name: Name, size: Pixels, color: Color) -> impl IntoElement {
+pub fn spinner_of(name: Name, size: Pixels, color: Color) -> impl IntoElement {
     const RING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="#000" stroke-width="4">
 <circle cx="16" cy="16" r="14" opacity="0.2"/>
 <circle cx="16" cy="16" r="14" stroke-dasharray="80" stroke-dashoffset="60"/>

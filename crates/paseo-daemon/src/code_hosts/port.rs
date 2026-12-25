@@ -8,6 +8,7 @@ use paseo_core::pull_requests::{
     Access, Allowed, CheckDetails, NewRequest, NoTimeline, PullRequest, Search, Timeline,
 };
 use paseo_core::remotes::{Address, ProjectPath, Repository};
+use paseo_core::tickets::{Kind, Ticket};
 use serde::Deserialize;
 
 /// A repository on a code host, and the user's copy of it.
@@ -57,6 +58,15 @@ pub struct AskedCheck {
     pub run: Option<i64>,
     pub workflow_run: Option<i64>,
     pub pull_request: Option<i64>,
+}
+
+/// What Paseo does differently for some kinds of hosts when it searches them.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SearchRules {
+    /// If only the issues or only the pull requests can be read, nobody hears of the others.
+    pub can_be_incomplete: bool,
+    /// Whoever searches for a number wants the ticket with this number first.
+    pub number_first: bool,
 }
 
 /// A program that talks to a kind of code host, with the words for it in messages.
@@ -196,6 +206,19 @@ pub trait CodeHost: Send + Sync {
         place: &'a Place,
         asked: &'a AskedCheck,
     ) -> BoxFuture<'a, Result<CheckDetails, Failure>>;
+
+    /// Searches the issues or the pull requests of a repository.
+    fn tickets<'a>(
+        &'a self,
+        place: &'a Place,
+        kind: Kind,
+        asked: &'a str,
+        most: Option<i64>,
+    ) -> BoxFuture<'a, Result<Vec<Ticket>, Failure>>;
+
+    fn search_rules(&self) -> SearchRules {
+        SearchRules::default()
+    }
 
     /// Something was done in a folder, so what is remembered about it is old.
     fn forget(&self, _folder: &str) {}

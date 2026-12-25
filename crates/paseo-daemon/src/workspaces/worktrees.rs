@@ -37,8 +37,8 @@ pub struct Own {
     pub repository: String,
 }
 
-/// The worktree of a workspace, if the daemon wrote down that it made it. Where a folder is says nothing about
-/// who made it.
+/// The worktree of a workspace, if it goes with it. As in Paseo, one that somebody made by hand goes too if it is
+/// where Paseo keeps its worktrees, or if it has Paseo's note (issue 316).
 pub fn own(workspace: &Workspace) -> Option<Own> {
     let (Some(root), Some(repository)) = (&workspace.worktree_root, &workspace.main_repo_root)
     else {

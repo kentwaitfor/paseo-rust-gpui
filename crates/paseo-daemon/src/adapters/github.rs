@@ -12,10 +12,13 @@ use paseo_core::pull_requests::{
     Access, Allowed, CheckDetails, NewRequest, NoTimeline, PullRequest, Search, Timeline,
 };
 use paseo_core::remotes::{ProjectPath, Repository};
+use paseo_core::tickets::{Kind, Ticket, query};
 
 use super::host_program::{Call, HostProgram};
 use super::program::Launch;
-use crate::code_hosts::{Answers, AskedCheck, CodeHost, Failure, Opened, Place, Tool, Wanted};
+use crate::code_hosts::{
+    Answers, AskedCheck, CodeHost, Failure, Opened, Place, SearchRules, Tool, Wanted,
+};
 
 mod acting;
 mod batch;
@@ -25,9 +28,12 @@ mod kept;
 mod offered;
 mod pictures;
 mod reading;
+mod repositories;
+mod tickets;
 mod writing;
 
 use kept::Kept;
+pub use repositories::Hosted;
 
 const TOOL: Tool = Tool {
     brand: "GitHub",
@@ -36,6 +42,8 @@ const TOOL: Tool = Tool {
 
 /// How long a sign-in counts without asking again.
 const FRESH: Duration = Duration::from_secs(30);
+/// How many results a search has if nobody says it.
+const USUAL: i64 = 20;
 /// `gh` fails if it wants to know something, and does not try to ask.
 const NO_QUESTIONS: (&str, &str) = ("GH_PROMPT_DISABLED", "1");
 /// For a question that only finds out what a host is.
@@ -51,6 +59,7 @@ pub struct GitHub {
     timelines: Kept<(String, u64), Result<Timeline, NoTimeline>>,
     checks: Kept<(String, checks::Asked), CheckDetails>,
     offers: Kept<(String, u64), Offered>,
+    searches: Kept<(String, Kind, String, i64), Vec<Ticket>>,
 }
 
 impl Default for GitHub {
@@ -75,6 +84,7 @@ impl GitHub {
             timelines: Kept::default(),
             checks: Kept::default(),
             offers: Kept::default(),
+            searches: Kept::default(),
         }
     }
 
@@ -239,10 +249,35 @@ impl CodeHost for GitHub {
         .boxed()
     }
 
+    fn tickets<'a>(
+        &'a self,
+        place: &'a Place,
+        kind: Kind,
+        asked: &'a str,
+        most: Option<i64>,
+    ) -> BoxFuture<'a, Result<Vec<Ticket>, Failure>> {
+        async move {
+            let query = query(asked, place.host.as_deref());
+            let most = most.unwrap_or(USUAL);
+            let ask = async || self.tickets(place, kind, query, most).await;
+            let key = (place.folder.clone(), kind, query.to_owned(), most);
+            self.searches.get(key, ask).await
+        }
+        .boxed()
+    }
+
+    fn search_rules(&self) -> SearchRules {
+        SearchRules {
+            can_be_incomplete: true,
+            ..Default::default()
+        }
+    }
+
     fn forget(&self, folder: &str) {
         self.timelines.forget(|(one, _)| one == folder);
         self.checks.forget(|(one, _)| one == folder);
         self.offers.forget(|(one, _)| one == folder);
+        self.searches.forget(|(one, ..)| one == folder);
     }
 }
 

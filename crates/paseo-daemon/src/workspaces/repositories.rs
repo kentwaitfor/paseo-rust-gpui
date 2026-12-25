@@ -163,10 +163,17 @@ impl Directory {
     /// What Git says about a folder. One that Paseo made is only in a repository of its own, not
     /// in one around the data folder.
     pub(super) async fn checkout(&self, path: &str) -> Result<Checkout, git::UnreadNote> {
-        match self.has_repository(path) {
-            true => git::checkout(path, &self.worktrees).await,
-            false => Ok(Checkout::None),
+        if !self.has_repository(path) {
+            return Ok(Checkout::None);
         }
+        let mut checkout = git::checkout(path, &self.worktrees).await?;
+        // What is in a folder that Paseo made for a workspace goes only with that folder.
+        if let Checkout::Git { ours, .. } = &mut checkout
+            && self.managed(path, &real_path(path)) != Managed::Outside
+        {
+            *ours = None;
+        }
+        Ok(checkout)
     }
 
     /// Reads the repository of a folder again, after something was done to it. Clients hear of what
