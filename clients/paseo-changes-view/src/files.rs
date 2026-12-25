@@ -5,15 +5,15 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, Pixels, Point,
-    ScrollHandle, Subscription, UniformListScrollHandle, Window, uniform_list,
+    AnyElement, Context, Entity, EventEmitter, Pixels, Point, ScrollHandle, Subscription,
+    UniformListScrollHandle, Window, uniform_list,
 };
 use paseo_changes::{Row, Tree};
 use paseo_content::diff::{Change, File};
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::file_icon::FileIcon;
 use paseo_ui::file_menu::{FileAction, Kind, Offers, file_menu};
-use paseo_ui::menu::{Menu, MenuEvent};
+use paseo_ui::menu::{AsksForMenu, Menu, MenuEvent};
 use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::sizing;
 use paseo_ui::theme::ActiveTheme;
@@ -199,11 +199,11 @@ impl Files {
         };
         let menu = {
             let (row, path) = (row.clone(), path.clone());
-            cx.listener(move |files, event: &MouseDownEvent, window, cx| {
-                files.open_menu((&row, &path, kind), event.position, window, cx);
+            cx.processor(move |files, at, window, cx| {
+                files.open_menu((&row, &path, kind), at, window, cx);
             })
         };
-        let element = element.on_mouse_down(MouseButton::Right, menu);
+        let element = element.on_menu(menu);
         // Paseo has a tooltip with the path there, but it never comes.
         let control = Control::new(tree::pressed(&row), element, Ring::Missing);
         let path = path.clone();

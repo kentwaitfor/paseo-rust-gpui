@@ -5,9 +5,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent,
-    Pixels, Point, PromptButton, PromptLevel, Role, ScrollHandle, SharedString, Stateful,
-    Subscription, Task, Window, div, px,
+    AnyElement, App, Context, Div, Entity, EventEmitter, FontWeight, Pixels, Point, PromptButton,
+    PromptLevel, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
 use paseo_files::{
     Answer, Change, Folders, Found, Kind, Link, Matches, Preferences, ROOT, Request, Row, Search,
@@ -21,7 +20,7 @@ use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::{Sizing, Viewport};
 use paseo_ui::loader::{SpinnerSize, spinner, spinner_of};
-use paseo_ui::menu::{Menu, MenuEvent};
+use paseo_ui::menu::{AsksForMenu, Menu, MenuEvent};
 use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::sizing;
 use paseo_ui::search_field::{Changed, SearchField};
@@ -417,12 +416,11 @@ impl Files {
         let theme = cx.theme();
         let is_selected = self.tree.selected() == Some(path);
         let own = (row.clone(), path.to_owned());
-        let menu = cx.listener(move |files, event: &MouseDownEvent, window, cx| {
-            cx.stop_propagation();
-            files.open_menu(&own.0, (&own.1, kind), event.position, window, cx);
+        let menu = cx.processor(move |files, at, window, cx| {
+            files.open_menu(&own.0, (&own.1, kind), at, window, cx);
         });
         let element = tree::row(row, depth, is_selected, theme);
-        let element = fill(element).on_mouse_down(MouseButton::Right, menu);
+        let element = fill(element).on_menu(menu);
         let path = path.to_owned();
         let press = cx.listener(move |files, _, window, cx| files.press(&path, kind, window, cx));
         Control::new(tree::pressed(row), element, Ring::Missing)
@@ -631,17 +629,13 @@ impl Files {
                 |at, window, cx| self.tree_row(at, window, cx),
             )
         };
-        let area = div().size_full().child(content);
-        let creates = self.creates_here();
-        area.when(creates, |area| {
-            area.on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|files, event: &MouseDownEvent, window, cx| {
-                    let on = (ROOT, Kind::Folder);
-                    files.open_menu(&names::EMPTY_AREA, on, event.position, window, cx);
-                }),
-            )
+        let area = div().size_full();
+        area.when(self.creates_here(), |area| {
+            area.on_menu(cx.processor(|files, at, window, cx| {
+                files.open_menu(&names::EMPTY_AREA, (ROOT, Kind::Folder), at, window, cx);
+            }))
         })
+        .child(content)
     }
 
     fn matches(&self, is_compact: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

@@ -242,6 +242,23 @@ fn deleting_is_asked_about_first() {
 }
 
 #[test]
+fn a_finger_that_rests_opens_the_menu() {
+    let mut person = Person::with(&PATHS);
+    let item = |row: &Name, action| Name::of(row.as_str(), action);
+    let row = names::row(2);
+    person.driver.rest(&pressed(&row));
+    person.driver.wait(Duration::from_millis(400));
+    // The menu is still there after the finger was lifted, and the file was not opened.
+    assert!(person.sees(&item(&row, "rename")));
+    assert_eq!(person.heard(), []);
+    person.driver.press("escape");
+    person.driver.wait(Duration::from_millis(400));
+    person.driver.rest(&names::TREE);
+    person.driver.wait(Duration::from_millis(400));
+    assert!(person.sees(&item(&names::EMPTY_AREA, "new-file")));
+}
+
+#[test]
 fn the_menu_offers_what_makes_sense() {
     let mut person = Person::with(&PATHS);
     let item = |row: &Name, action| Name::of(row.as_str(), action);

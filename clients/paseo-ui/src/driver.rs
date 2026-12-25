@@ -147,6 +147,18 @@ impl Driver {
         self.finger_at = position;
     }
 
+    /// Rests a finger on something for longer than a press takes, and lifts it.
+    pub fn rest(&mut self, name: &Name) {
+        let place = self.find(name).expect("nothing has this name").center();
+        self.rest_at(place);
+    }
+
+    pub fn rest_at(&mut self, place: Point<Pixels>) {
+        self.touch(place, &[], Duration::ZERO);
+        self.wait(Duration::from_millis(501));
+        self.lift(false);
+    }
+
     /// Lifts the finger, or lets the system take it away.
     pub fn lift(&mut self, cancelled: bool) {
         let phase = if cancelled {
