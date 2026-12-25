@@ -3,7 +3,7 @@
 use paseo_client::chat::Image;
 use paseo_protocol::{AgentAttachment, AgentAttachmentText};
 
-use crate::entry::{Entry, Glyph, Kind, Source};
+use crate::entry::{Entry, Glyph, Kind, Source, There};
 use crate::files::file_type;
 
 /// The pictures come first.
@@ -25,7 +25,7 @@ fn picture(image: &Image) -> Entry {
         ),
         Image::Uploaded(there) => Entry::picture(
             format!("image:{}", there.id),
-            Source::Daemon(there.path.clone()),
+            Source::Daemon(There::at(there.path.as_str())),
             Some(&there.file_name),
             &there.mime_type,
         ),

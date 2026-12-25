@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 gpui = { version = "=0.3.0", default-features = false }
 jiff = { version = "0.2.46", default-features = false, features = ["std"] }
+paseo-attachments = { path = "../paseo-attachments" }
 paseo-attachments-view = { path = "../paseo-attachments-view" }
 paseo-chat = { path = "../paseo-chat" }
 paseo-chat-view = { path = "../paseo-chat-view" }

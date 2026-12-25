@@ -16,7 +16,7 @@ use paseo_ui::pointer::Pointer;
 use paseo_ui::popover::{Opens, Popover, PopoverEvent};
 use paseo_ui::theme::radius;
 
-use crate::album::{Album, key};
+use crate::album::{Album, Key};
 use crate::chip::{BETWEEN, Chip, HEIGHT, natural_width};
 use crate::lead::Face;
 use crate::list::List;
@@ -54,8 +54,7 @@ pub struct Line {
     /// Measured, for [`Room::Whole`].
     width: Option<Pixels>,
     album: Entity<Album>,
-    /// By their keys in the album.
-    pictures: HashMap<String, Picture>,
+    pictures: HashMap<Key, Picture>,
     list: Entity<Popover>,
     listed: Listed,
     _heard: [Subscription; 2],
@@ -104,11 +103,11 @@ impl Line {
         let mut old = std::mem::take(&mut self.pictures);
         for entry in &self.entries {
             if let Lead::Picture(source) = &entry.lead {
-                let key = key(source);
-                let picture = old.remove(key);
+                let key = Key::of(source);
+                let picture = old.remove(&key);
                 let picture = picture
                     .unwrap_or_else(|| self.album.update(cx, |album, cx| album.ask(source, cx)));
-                self.pictures.insert(key.into(), picture);
+                self.pictures.insert(key, picture);
             }
         }
         let is_left = match &self.listed {
@@ -135,7 +134,7 @@ impl Line {
             let Lead::Picture(source) = &entry.lead else {
                 continue;
             };
-            let own = self.pictures.get_mut(key(source));
+            let own = self.pictures.get_mut(&Key::of(source));
             let own = own.filter(|own| matches!(own, Picture::Pending));
             let Some(own) = own else { continue };
             match album.read(cx).get(source) {
@@ -155,7 +154,7 @@ impl Line {
         match &entry.lead {
             Lead::Glyph(glyph) => Face::Glyph(*glyph),
             Lead::Picture(source) => {
-                let picture = self.pictures.get(key(source));
+                let picture = self.pictures.get(&Key::of(source));
                 Face::Picture(picture.cloned().unwrap_or_default())
             }
         }

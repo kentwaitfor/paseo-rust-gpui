@@ -15,6 +15,7 @@ pub mod form;
 mod grab;
 pub mod icon;
 pub mod layout;
+pub mod lightbox;
 pub mod loader;
 pub mod menu;
 pub mod names;

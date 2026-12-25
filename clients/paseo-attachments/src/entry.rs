@@ -45,8 +45,24 @@ pub enum Glyph {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Source {
     Here(Picture),
-    /// The daemon has it, under this path.
-    Daemon(String),
+    /// The daemon has it.
+    Daemon(There),
+}
+
+/// A file on the daemon's machine.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct There {
+    /// Where to look for it, if the path is not a full one.
+    pub folder: Option<String>,
+    pub path: String,
+}
+
+impl There {
+    /// `path` is a full one.
+    pub fn at(path: impl Into<String>) -> Self {
+        let path = path.into();
+        Self { folder: None, path }
+    }
 }
 
 /// What the summary counts it as.
@@ -177,7 +193,7 @@ mod tests {
     }
 
     fn picture(name: Option<&str>) -> Entry {
-        let source = Source::Daemon("/a".into());
+        let source = Source::Daemon(There::at("/a"));
         Entry::picture("a".into(), source, name, "image/png")
     }
 

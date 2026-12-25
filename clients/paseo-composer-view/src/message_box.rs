@@ -484,7 +484,8 @@ impl MessageBox {
         let shadow = BoxShadow {
             color: shadow.color.into(),
             offset: point(px(0.), shadow.drop),
-            blur_radius: shadow.blur,
+            // GPUI's is how far half of it reaches, and that of a browser is twice as much.
+            blur_radius: shadow.blur / 2.,
             spread_radius: px(0.),
             inset: false,
         };

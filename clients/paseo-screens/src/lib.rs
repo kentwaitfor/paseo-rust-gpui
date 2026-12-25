@@ -12,5 +12,6 @@ mod screens;
 mod waiting;
 
 pub use daemon::{Answer, Daemon, Delivery, Switched, Told, Withdrawn};
+pub use paseo_attachments::There;
 pub use paseo_composer::{Available, Setup};
 pub use screens::Screens;

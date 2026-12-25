@@ -80,7 +80,7 @@ pub trait Daemon {
     fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()>;
     /// Asks which options an agent would have.
     fn options(&self, setup: Setup) -> Answer<Available>;
-    /// Gets a file that somebody attached to a message.
+    /// Gets a file from its machine.
     fn read_file(&self, file: ReadFile) -> Answer<Read>;
     /// Tries again to load the messages that wait.
     fn retry_queue(&self, agent: &str);

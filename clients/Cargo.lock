@@ -4088,6 +4088,7 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
  "jiff",
+ "paseo-attachments",
  "paseo-attachments-view",
  "paseo-chat",
  "paseo-chat-view",
@@ -4141,6 +4142,7 @@ dependencies = [
  "serde",
  "serde_json",
  "unicode-segmentation",
+ "web-time",
 ]
 
 [[package]]

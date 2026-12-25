@@ -614,3 +614,15 @@ fn attachments_count_for_a_long_prompt() {
     // The button is there as well.
     assert!(after > chat.place(&plain).size.height + px(36.));
 }
+
+#[test]
+fn a_picture_in_a_reply_comes_from_the_daemon() {
+    let text = "Look:\n\n![A drawing](/work/drawing.svg)";
+    let mut chat = Chat::open(DESKTOP, feed(vec![prompt(1, 1, "Draw"), reply(2, 1, text)]));
+    chat.settle();
+    let place = chat.place(&names::reply("row-2"));
+    // It is 40 by 20, and in the lower half.
+    chat.driver
+        .click_at(place.origin + point(px(10.), place.size.height - px(10.)));
+    assert_eq!(*chat.files.borrow(), ["a picture"]);
+}

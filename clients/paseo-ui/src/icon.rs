@@ -65,6 +65,7 @@ pub enum Icon {
     QrCode,
     RotateCcw,
     Scissors,
+    Scan,
     Search,
     Server,
     Settings,
@@ -85,6 +86,8 @@ pub enum Icon {
     Wrench,
     X,
     Zap,
+    ZoomIn,
+    ZoomOut,
 }
 
 impl Icon {
@@ -148,6 +151,7 @@ impl Icon {
             Self::QrCode => include_str!("../assets/icons/qr-code.svg"),
             Self::RotateCcw => include_str!("../assets/icons/rotate-ccw.svg"),
             Self::Scissors => include_str!("../assets/icons/scissors.svg"),
+            Self::Scan => include_str!("../assets/icons/scan.svg"),
             Self::Search => include_str!("../assets/icons/search.svg"),
             Self::Server => include_str!("../assets/icons/server.svg"),
             Self::Settings => include_str!("../assets/icons/settings.svg"),
@@ -168,6 +172,8 @@ impl Icon {
             Self::Wrench => include_str!("../assets/icons/wrench.svg"),
             Self::X => include_str!("../assets/icons/x.svg"),
             Self::Zap => include_str!("../assets/icons/zap.svg"),
+            Self::ZoomIn => include_str!("../assets/icons/zoom-in.svg"),
+            Self::ZoomOut => include_str!("../assets/icons/zoom-out.svg"),
         }
     }
 

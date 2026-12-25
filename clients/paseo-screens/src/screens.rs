@@ -7,6 +7,7 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{AnyElement, AnyView, App, Context, Entity, Subscription, WeakEntity, Window, div};
 use jiff::Zoned;
+use paseo_attachments::There;
 use paseo_attachments_view::{Album, Fetched};
 use paseo_chat::approval;
 use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, Provider};
@@ -17,6 +18,7 @@ use paseo_client::providers::Catalog;
 use paseo_protocol::AgentSnapshotPayloadAttentionReason as Reason;
 use paseo_ui::control::Press;
 use paseo_ui::layout::Viewport;
+use paseo_ui::lightbox::Lightbox;
 use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
@@ -49,6 +51,8 @@ pub struct Screens {
     pub(crate) chats: BTreeMap<String, Entity<ChatView>>,
     /// The pictures in all of them.
     album: Entity<Album>,
+    /// One of them, over everything.
+    lightbox: Entity<Lightbox>,
     pub(crate) boxes: Boxes,
     /// By the folders. They stay for when the user comes back to one.
     pub(crate) providers: BTreeMap<String, Catalog>,
@@ -88,8 +92,8 @@ impl Screens {
             let row = cx.new(|_| TabsView::new(move |cx| time(cx)));
             let switcher = cx.new(SwitcherView::new);
             let files = daemon.clone();
-            let fetch = move |path: String| -> Fetched {
-                let wanted = ReadFile::named(&path, None);
+            let fetch = move |file: There| -> Fetched {
+                let wanted = ReadFile::named(&file.path, file.folder.as_deref());
                 let read = wanted.map(|wanted| files.read_file(wanted));
                 Box::pin(async move {
                     match read?.await {
@@ -117,6 +121,7 @@ impl Screens {
                 tabs: BTreeMap::new(),
                 chats: BTreeMap::new(),
                 album: cx.new(|_| Album::new(Rc::new(fetch))),
+                lightbox: cx.new(|cx| Lightbox::new(cx)),
                 boxes: Boxes::new(&*storage(cx)),
                 providers: BTreeMap::new(),
                 labels: BTreeMap::new(),
@@ -323,15 +328,18 @@ impl Screens {
         agent: &str,
         view: &Entity<ChatView>,
         event: &ChatEvent,
-        window: &Window,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
         match event {
             ChatEvent::LoadOlder => self.daemon.load_older(agent),
             // There is no view of a file yet.
             ChatEvent::OpenFile(_) => {}
-            // Nor a larger view of a picture.
-            ChatEvent::Enlarge(_) => {}
+            ChatEvent::Enlarge(picture) => {
+                let picture = picture.clone();
+                self.lightbox
+                    .update(cx, |lightbox, cx| lightbox.open(picture, window, cx));
+            }
             ChatEvent::OpenPage(url) => cx.open_url(url),
             ChatEvent::Answer { request, response } => {
                 let answer = self.daemon.answer(agent, request, response.clone());
@@ -499,5 +507,6 @@ impl Render for Screens {
             .bg(cx.theme().colors.surface0)
             .child(self.row.clone())
             .child(div().flex_1().min_h_0().child(self.body(window, cx)))
+            .child(self.lightbox.clone())
     }
 }

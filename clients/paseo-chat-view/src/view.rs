@@ -189,7 +189,7 @@ impl ChatView {
         let list = ListState::new(2, ListAlignment::Top, OVERDRAW).measure_all();
         list.set_follow_mode(FollowMode::Tail);
         let opened = cx.background_executor().now();
-        let texts = cx.new(Texts::new);
+        let texts = cx.new(|cx| Texts::new(album.clone(), cx));
         cx.subscribe(&texts, Self::hear_texts).detach();
         let rows = &feed.open.chat.rows;
         let has_rows = !rows.settled.is_empty() || !rows.live.is_empty();
@@ -295,6 +295,7 @@ impl ChatView {
             TextsEvent::Followed(followed, Press::Click { .. }) => self.follow(followed, cx),
             // There is no menu yet.
             TextsEvent::Followed(_, Press::Menu(_)) => {}
+            TextsEvent::Enlarge(picture) => cx.emit(ChatEvent::Enlarge(picture.clone())),
         }
     }
 

@@ -5,6 +5,6 @@ mod entry;
 mod files;
 mod sent;
 
-pub use entry::{Entry, Glyph, Kind, Lead, Source, count, kinds, names};
+pub use entry::{Entry, Glyph, Kind, Lead, Source, There, count, kinds, names};
 pub use files::file_type;
 pub use sent::sent;
