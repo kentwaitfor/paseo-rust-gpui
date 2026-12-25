@@ -22,7 +22,6 @@ impl Name {
         &self.0
     }
 
-    #[cfg(feature = "driver")]
     pub(crate) fn shared(&self) -> SharedString {
         self.0.clone()
     }

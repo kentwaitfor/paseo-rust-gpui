@@ -5,6 +5,7 @@ mod daemon;
 use gpui::prelude::*;
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px, size};
 use paseo_ui::shell::{self, Shell};
+use paseo_ui::shortcut::Keyboard;
 use paseo_ui::theme::Preference;
 
 fn main() {
@@ -21,7 +22,7 @@ fn main() {
     let _guard = runtime.enter();
 
     application().run(|cx| {
-        shell::init(Preference::default(), cx);
+        shell::init(Preference::default(), keyboard(), cx);
         let options = window_options(cx);
         cx.open_window(options, |window, cx| {
             #[cfg(target_os = "ios")]
@@ -52,6 +53,27 @@ fn application() -> gpui::Application {
             CanvasFontFallback::EmojiAndCjk,
         ),
     ))
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn keyboard() -> Keyboard {
+    Keyboard::NATIVE
+}
+
+/// The browser only tells what system it runs on.
+#[cfg(target_family = "wasm")]
+fn keyboard() -> Keyboard {
+    let system = web_sys::window()
+        .and_then(|window| window.navigator().user_agent().ok())
+        .unwrap_or_default();
+    let is_mac = ["Macintosh", "Mac OS", "iPhone", "iPad", "iPod"]
+        .iter()
+        .any(|name| system.contains(name));
+    if is_mac {
+        Keyboard::Mac
+    } else {
+        Keyboard::Other
+    }
 }
 
 /// As the original's desktop app opens a window. Phones and browsers choose the size themselves.

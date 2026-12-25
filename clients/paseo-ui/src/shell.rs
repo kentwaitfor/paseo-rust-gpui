@@ -5,34 +5,40 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, CursorStyle, Div, FocusHandle, IntoElement, KeyBinding,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Task, Window, actions,
-    canvas, div, px,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Subscription, Task, Window,
+    actions, canvas, div, px,
 };
 
+use crate::control::Press;
+use crate::floating::Side;
 use crate::font;
 use crate::layout::{
     Header, Insets, Intent, Layout, Overlay, Placement, ToggleOwner, Viewport, arrange,
     sidebar_width,
 };
 use crate::names::{self, Named};
-use crate::sidebar::{self, Press, moves_window};
+use crate::shortcut::Keyboard;
+use crate::sidebar::{self, moves_window};
 use crate::slide::Slide;
 use crate::startup::splash;
 use crate::theme::{self, ActiveTheme, Preference};
 
-actions!(shell, [ToggleSidebar]);
+actions!(shell, [ToggleSidebar, FocusNext, FocusPrevious]);
 
 /// Sets up what every window needs.
-pub fn init(preference: Preference, cx: &mut App) {
+pub fn init(preference: Preference, keyboard: Keyboard, cx: &mut App) {
+    cx.set_global(keyboard);
     font::init(cx);
     theme::init(preference, cx);
     let toggle = |keys| KeyBinding::new(keys, ToggleSidebar, None);
-    if cfg!(any(target_os = "macos", target_family = "wasm")) {
-        cx.bind_keys([toggle("cmd-b")]);
-    }
-    if cfg!(not(target_os = "macos")) {
-        cx.bind_keys([toggle("ctrl-b")]);
-    }
+    cx.bind_keys([toggle(match keyboard {
+        Keyboard::Mac => "cmd-b",
+        Keyboard::Other => "ctrl-b",
+    })]);
+    cx.bind_keys([
+        KeyBinding::new("tab", FocusNext, None),
+        KeyBinding::new("shift-tab", FocusPrevious, None),
+    ]);
 }
 
 /// The space that macOS needs for the window's buttons.
@@ -57,7 +63,7 @@ pub struct Shell {
     resize: Option<Resize>,
     edge: Edge,
     focus: FocusHandle,
-    _appearance: gpui::Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 /// Somebody holds the edge of the sidebar.
@@ -94,9 +100,15 @@ impl Shell {
             resize: None,
             edge: Edge::Plain,
             focus,
-            _appearance: cx.observe_window_appearance(window, |_, window, cx| {
-                theme::follow_system(window, cx);
-            }),
+            _subscriptions: [
+                cx.observe_window_appearance(window, |_, window, cx| {
+                    theme::follow_system(window, cx);
+                }),
+                // Otherwise no key would reach the shell after a pressed button went away.
+                cx.on_focus_lost(window, |shell, window, cx| {
+                    window.focus(&shell.focus, cx);
+                }),
+            ],
         }
     }
 
@@ -269,6 +281,8 @@ impl Shell {
             // Inside the border.
             .right(px(1.))
             .w(px(5.))
+            // The original shows nothing there either.
+            .tab_index(0)
             .on_hover(cx.listener(Self::hover_edge))
             .when(highlighted, |handle| {
                 handle.child(
@@ -366,12 +380,20 @@ impl Shell {
         };
         let toggle = if layout.compact {
             let open = layout.overlay == Overlay::Sidebar;
-            Some(sidebar::compact_toggle(open, Self::press_toggle(cx), theme))
+            Some(sidebar::compact_toggle(open, Self::press_toggle(cx), theme).into_any_element())
         } else if layout.toggle_owner == ToggleOwner::Content && !docked {
             let open = self.intent.sidebar_open;
             Some(
-                sidebar::toggle(open, false, layout.sizing, Self::press_toggle(cx), theme)
-                    .ml(px(-8.)),
+                sidebar::toggle(
+                    open,
+                    false,
+                    layout.sizing,
+                    Side::Right,
+                    Self::press_toggle(cx),
+                    theme,
+                )
+                .ml(px(-8.))
+                .into_any_element(),
             )
         } else {
             None
@@ -410,6 +432,7 @@ impl Shell {
                     open,
                     true,
                     layout.sizing,
+                    Side::Right,
                     Self::press_toggle(cx),
                     cx.theme(),
                 )
@@ -453,6 +476,8 @@ impl Render for Shell {
         root.on_action(cx.listener(|shell, _: &ToggleSidebar, window, cx| {
             shell.toggle_sidebar(window, cx);
         }))
+        .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
+        .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
         .child(
             div()
                 .named(if layout.compact {

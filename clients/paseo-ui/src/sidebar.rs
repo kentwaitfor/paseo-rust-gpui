@@ -3,20 +3,19 @@
 
 use gpui::prelude::*;
 use gpui::{
-    App, Background, ClickEvent, Div, MouseButton, Role, Stateful, Window, div, linear_color_stop,
-    linear_gradient, px, svg,
+    Background, Div, MouseButton, Role, Stateful, div, linear_color_stop, linear_gradient, px, svg,
 };
 
 use crate::button::{Place, header_button, icon_button};
+use crate::control::{Control, Press, Ring, Tooltip};
+use crate::floating::Side;
 use crate::icon::Icon;
 use crate::layout::{Layout, Sizing, ToggleOwner};
 use crate::names::{self, Name, Named};
+use crate::shortcut::Shortcut;
 use crate::theme::{Theme, icon, radius};
 
 const LOCKUP: &[u8] = include_bytes!("../assets/lockup.svg");
-
-/// What a button of the sidebar does.
-pub(crate) type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// Beside the main area, or over it in a wide window.
 pub(crate) fn wide(layout: &Layout, toggle: Press, theme: &Theme) -> Div {
@@ -82,24 +81,38 @@ pub(crate) fn toggle(
     open: bool,
     dim: bool,
     sizing: Sizing,
+    side: Side,
     press: Press,
     theme: &Theme,
-) -> Stateful<Div> {
+) -> Control {
     let color = if dim {
         theme.colors.foreground_extra_muted
     } else {
         theme.colors.foreground_muted
     };
-    let button = header_button((names::MENU_BUTTON, menu_label(open)), sizing, theme);
-    button.aria_expanded(open).on_click(press).child(
-        Icon::PanelLeft
-            .draw(Place::Header.glyph(sizing), sizing)
-            .text_color(color),
-    )
+    let button = header_button((names::MENU_BUTTON, menu_label(open)), sizing, theme)
+        .aria_expanded(open)
+        .on_click(press)
+        .child(
+            Icon::PanelLeft
+                .draw(Place::Header.glyph(sizing), sizing)
+                .text_color(color),
+        );
+    Control::new(names::MENU_BUTTON, button, Ring::Inside(radius::MD)).tooltip(toggle_tooltip(side))
+}
+
+/// On Linux, Paseo writes another key here than the one that works.
+const fn toggle_tooltip(side: Side) -> Tooltip {
+    Tooltip::new("Toggle sidebar", side)
+        .shortcut(Shortcut {
+            mac: "B",
+            other: ".",
+        })
+        .at_once()
 }
 
 /// Opens the sidebar on a phone. Its three lines are Paseo's own.
-pub(crate) fn compact_toggle(open: bool, press: Press, theme: &Theme) -> Stateful<Div> {
+pub(crate) fn compact_toggle(open: bool, press: Press, theme: &Theme) -> Control {
     let line = |width| {
         div()
             .w(px(width))
@@ -107,7 +120,7 @@ pub(crate) fn compact_toggle(open: bool, press: Press, theme: &Theme) -> Statefu
             .rounded(radius::FULL)
             .bg(theme.colors.foreground_muted)
     };
-    header_button((names::MENU_BUTTON, menu_label(open)), Sizing::Touch, theme)
+    let button = header_button((names::MENU_BUTTON, menu_label(open)), Sizing::Touch, theme)
         .aria_expanded(open)
         .on_click(press)
         .child(
@@ -118,7 +131,9 @@ pub(crate) fn compact_toggle(open: bool, press: Press, theme: &Theme) -> Statefu
                 .flex_col()
                 .justify_between()
                 .children([line(16.), line(16.), line(8.)]),
-        )
+        );
+    Control::new(names::MENU_BUTTON, button, Ring::Inside(radius::MD))
+        .tooltip(toggle_tooltip(Side::Right))
 }
 
 const fn menu_label(open: bool) -> &'static str {
@@ -138,9 +153,10 @@ pub(crate) fn moves_window(part: Div) -> Div {
 
 fn top_line(layout: &Layout, press: Press, theme: &Theme) -> Div {
     let sizing = layout.sizing;
-    let action = |named, icon| {
+    let action = |(name, label): (Name, _), icon, key| {
         let color = theme.colors.foreground_muted;
-        icon_button(named, icon, color, Place::Header, sizing, theme)
+        let tooltip = Tooltip::new(label, Side::Bottom).shortcut(Shortcut::same(key));
+        icon_button((name, label), icon, color, Place::Header, sizing, theme).tooltip(tooltip)
     };
     let beyond_icon = (Place::Header.size(sizing) - Place::Header.glyph(sizing)) / 2.;
     // The middles of the last icons of all rows are on one line.
@@ -156,7 +172,7 @@ fn top_line(layout: &Layout, press: Press, theme: &Theme) -> Div {
         .border_b_1()
         .child(
             div().when(layout.toggle_owner != ToggleOwner::Window, |place| {
-                place.child(toggle(true, true, sizing, press, theme).ml(-beyond_icon))
+                place.child(toggle(true, true, sizing, Side::Bottom, press, theme).ml(-beyond_icon))
             }),
         )
         .child(
@@ -164,10 +180,11 @@ fn top_line(layout: &Layout, press: Press, theme: &Theme) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(2.))
-                .child(action((names::SIDEBAR_SEARCH, "Search"), Icon::Search))
+                .child(action((names::SIDEBAR_SEARCH, "Search"), Icon::Search, "K"))
                 .child(action(
                     (names::SIDEBAR_NEW_WORKSPACE, "New workspace"),
                     Icon::Plus,
+                    "N",
                 )),
         )
 }
@@ -184,19 +201,24 @@ fn workspaces_header(sizing: Sizing, theme: &Theme) -> Div {
         .child("Workspaces");
     let row = match sizing {
         Sizing::Touch => header.h(px(36.)).items_end().pb_1(),
-        Sizing::Pointer => header.h(px(32.)).items_center().pr_2().child(icon_button(
-            (names::SIDEBAR_DISPLAY, "Display preferences"),
-            Icon::Sliders,
-            theme.colors.foreground_muted,
-            Place::Section,
-            sizing,
-            theme,
-        )),
+        Sizing::Pointer => {
+            let label = "Display preferences";
+            let button = icon_button(
+                (names::SIDEBAR_DISPLAY, label),
+                Icon::Sliders,
+                theme.colors.foreground_muted,
+                Place::Section,
+                sizing,
+                theme,
+            );
+            let button = button.tooltip(Tooltip::new(label, Side::Bottom));
+            header.h(px(32.)).items_center().pr_2().child(button)
+        }
     };
     div().child(row.named(names::SIDEBAR_WORKSPACES))
 }
 
-fn usage(sizing: Sizing, theme: &Theme) -> Stateful<Div> {
+fn usage(sizing: Sizing, theme: &Theme) -> Div {
     let (height, glyph) = match sizing {
         Sizing::Touch => (px(44.), icon::TOUCH_MD),
         Sizing::Pointer => (px(28.), icon::SM),
@@ -207,7 +229,7 @@ fn usage(sizing: Sizing, theme: &Theme) -> Stateful<Div> {
         theme.colors.surface_sidebar_selected,
     );
     let muted = theme.colors.foreground_muted;
-    div()
+    let row = div()
         .group("usage")
         .named(names::SIDEBAR_USAGE)
         .role(Role::Button)
@@ -229,30 +251,53 @@ fn usage(sizing: Sizing, theme: &Theme) -> Stateful<Div> {
                 .text_color(muted)
                 .group_hover("usage", move |icon| icon.text_color(foreground)),
         )
-        .child("Usage")
+        .child("Usage");
+    let row = Control::new(names::SIDEBAR_USAGE, row, Ring::Around(radius::LG));
+    // As in the original, this cuts off almost all of the ring.
+    div().overflow_hidden().child(row)
 }
 
 /// The buttons of the footer, in their order.
-const FOOTER: [(Name, &str, Icon); 6] = [
-    (names::SIDEBAR_ADD_PROJECT, "Add project", Icon::FolderPlus),
-    (names::SIDEBAR_HOSTS, "Hosts", Icon::Server),
-    (names::SIDEBAR_SCHEDULES, "Schedules", Icon::CalendarClock),
-    (names::SIDEBAR_ARCHIVED, "Archived", Icon::Archive),
+const FOOTER: [(Name, &str, Icon, Option<&str>); 6] = [
+    (
+        names::SIDEBAR_ADD_PROJECT,
+        "Add project",
+        Icon::FolderPlus,
+        Some("O"),
+    ),
+    (names::SIDEBAR_HOSTS, "Hosts", Icon::Server, None),
+    (
+        names::SIDEBAR_SCHEDULES,
+        "Schedules",
+        Icon::CalendarClock,
+        None,
+    ),
+    (names::SIDEBAR_ARCHIVED, "Archived", Icon::Archive, None),
     (
         names::SIDEBAR_HELP,
         "Help and support",
         Icon::CircleQuestionMark,
+        None,
     ),
-    (names::SIDEBAR_SETTINGS, "Settings", Icon::Settings),
+    (
+        names::SIDEBAR_SETTINGS,
+        "Settings",
+        Icon::Settings,
+        Some(","),
+    ),
 ];
 
 /// They always fit, because the sidebar is at least 200 points wide and they need 184. With a
 /// finger's larger ones or with those of plugins they may not, and Paseo then puts some in a menu.
 fn footer(layout: &Layout, theme: &Theme) -> Div {
     let sizing = layout.sizing;
-    let mut buttons = FOOTER.into_iter().map(|(name, label, icon)| {
+    let mut buttons = FOOTER.into_iter().map(|(name, label, icon, key)| {
         let color = theme.colors.foreground_muted;
-        icon_button((name, label), icon, color, Place::Footer, sizing, theme)
+        let tooltip = Tooltip {
+            shortcut: key.map(Shortcut::same),
+            ..Tooltip::new(label, Side::Top)
+        };
+        icon_button((name, label), icon, color, Place::Footer, sizing, theme).tooltip(tooltip)
     });
     let line = div()
         .flex()
@@ -314,6 +359,24 @@ fn logo_line(inset: f32, has_mouse: bool, close: Press, theme: &Theme) -> Div {
 fn floating_bar(inset: f32, theme: &Theme) -> Stateful<Div> {
     let button = |named, icon| floating_button(named, icon, theme);
     let bright = theme.colors.accent_bright;
+    let new_workspace = div()
+        .named(names::SIDEBAR_NEW_WORKSPACE)
+        .role(Role::Button)
+        .aria_label("New workspace")
+        .size(px(48.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius::FULL)
+        .bg(theme.colors.accent)
+        .active(move |button| button.bg(bright))
+        .child(
+            Icon::Plus
+                .draw(icon::TOUCH_LG, Sizing::Touch)
+                .text_color(theme.colors.accent_foreground),
+        );
+    let ring = Ring::Around(radius::FULL);
+    let new_workspace = Control::new(names::SIDEBAR_NEW_WORKSPACE, new_workspace, ring);
     div()
         .named(names::SIDEBAR_FLOATING_BAR)
         .absolute()
@@ -341,24 +404,7 @@ fn floating_bar(inset: f32, theme: &Theme) -> Stateful<Div> {
                         ))
                         .child(button((names::SIDEBAR_MORE, "More"), Icon::Ellipsis)),
                 )
-                .child(
-                    div()
-                        .named(names::SIDEBAR_NEW_WORKSPACE)
-                        .role(Role::Button)
-                        .aria_label("New workspace")
-                        .size(px(48.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(radius::FULL)
-                        .bg(theme.colors.accent)
-                        .active(move |button| button.bg(bright))
-                        .child(
-                            Icon::Plus
-                                .draw(icon::TOUCH_LG, Sizing::Touch)
-                                .text_color(theme.colors.accent_foreground),
-                        ),
-                ),
+                .child(new_workspace),
         )
 }
 
@@ -371,7 +417,7 @@ fn fade_up(theme: &Theme) -> Background {
     )
 }
 
-fn floating_button(named: (Name, &'static str), icon: Icon, theme: &Theme) -> Stateful<Div> {
+fn floating_button(named: (Name, &'static str), icon: Icon, theme: &Theme) -> Control {
     let color = theme.colors.foreground;
     icon_button(named, icon, color, Place::Capsule, Sizing::Touch, theme)
 }

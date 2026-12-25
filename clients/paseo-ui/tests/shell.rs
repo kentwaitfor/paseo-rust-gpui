@@ -215,3 +215,114 @@ fn a_sidebar_over_the_main_area_is_gone_after_the_window_was_wide() {
     driver.resize(PHONE);
     assert_eq!(driver.find(&names::SIDEBAR), None);
 }
+
+/// Only the height and the side where a tooltip starts, because its width depends on the font.
+#[test]
+fn a_tooltip_names_a_button_after_the_mouse_rested_on_it() {
+    let mut driver = started(DESKTOP);
+    let (delay, fade) = (Duration::from_millis(300), Duration::from_millis(80));
+    let tooltips = [
+        (names::SIDEBAR_SEARCH, "top", 38.5, 28.),
+        (names::SIDEBAR_NEW_WORKSPACE, "top", 38.5, 28.),
+        (names::SIDEBAR_DISPLAY, "top", 84., 26.5),
+        (names::SIDEBAR_ADD_PROJECT, "bottom", 758., 28.),
+        (names::SIDEBAR_HOSTS, "bottom", 758., 26.5),
+        (names::SIDEBAR_SCHEDULES, "bottom", 758., 26.5),
+        (names::SIDEBAR_ARCHIVED, "bottom", 758., 26.5),
+        (names::SIDEBAR_HELP, "bottom", 758., 26.5),
+        (names::SIDEBAR_SETTINGS, "bottom", 758., 28.),
+    ];
+    for (button, edge, at, height) in tooltips {
+        let tooltip = Name::of(button.as_str(), "tooltip");
+        driver.hover(&button);
+        driver.wait(delay - Duration::from_millis(1));
+        assert_eq!(driver.find(&tooltip), None, "{button:?} is too early");
+        driver.wait(Duration::from_millis(1));
+        let place = driver.find(&tooltip).unwrap();
+        let found = if edge == "top" {
+            place.top()
+        } else {
+            place.bottom()
+        };
+        assert!((found - px(at)).abs() <= px(0.5), "{button:?} at {found:?}");
+        assert_eq!(place.size.height, px(height), "{button:?}");
+        let beside = place.center().x - driver.find(&button).unwrap().center().x;
+        assert!(
+            place.left() == px(8.) || beside.abs() <= px(0.5),
+            "{button:?}"
+        );
+
+        driver.move_mouse(point(px(700.), px(400.)));
+        assert!(driver.find(&tooltip).is_some(), "{button:?} fades");
+        driver.wait(fade);
+        assert_eq!(driver.find(&tooltip), None, "{button:?} stays");
+    }
+}
+
+#[test]
+fn a_press_takes_the_tooltip_away() {
+    let mut driver = started_in(DESKTOP, true);
+    let tooltip = Name::of(names::MENU_BUTTON.as_str(), "tooltip");
+    driver.hover(&names::MENU_BUTTON);
+    // This one comes at once, and at the right.
+    let left = driver.find(&tooltip).unwrap().left();
+    assert!((left - px(116.)).abs() <= px(0.5), "{left:?}");
+    driver.click(&names::MENU_BUTTON);
+    driver.wait(Duration::from_millis(80));
+    assert_eq!(driver.find(&tooltip), None);
+
+    // Leaving before it comes keeps it away.
+    driver.click(&names::MENU_BUTTON);
+    driver.hover(&names::SIDEBAR_SEARCH);
+    driver.wait(Duration::from_millis(100));
+    driver.move_mouse(point(px(700.), px(400.)));
+    driver.wait(Duration::from_secs(1));
+    let tooltip = Name::of(names::SIDEBAR_SEARCH.as_str(), "tooltip");
+    assert_eq!(driver.find(&tooltip), None);
+}
+
+#[test]
+fn the_keyboard_goes_from_button_to_button() {
+    let mut driver = started(DESKTOP);
+    // The original also stops at the title of the list, which can't be folded here yet.
+    let order = [
+        names::MENU_BUTTON,
+        names::SIDEBAR_SEARCH,
+        names::SIDEBAR_NEW_WORKSPACE,
+        names::SIDEBAR_DISPLAY,
+        names::SIDEBAR_USAGE,
+        names::SIDEBAR_ADD_PROJECT,
+        names::SIDEBAR_HOSTS,
+        names::SIDEBAR_SCHEDULES,
+        names::SIDEBAR_ARCHIVED,
+        names::SIDEBAR_HELP,
+        names::SIDEBAR_SETTINGS,
+    ];
+    let mut before = None;
+    for button in order {
+        driver.press("tab");
+        assert!(driver.has_focus(&button), "{button:?} has no focus");
+        let tooltip = Name::of(button.as_str(), "tooltip");
+        let has_tooltip = button != names::SIDEBAR_USAGE;
+        assert_eq!(driver.find(&tooltip).is_some(), has_tooltip, "{button:?}");
+        driver.wait(Duration::from_millis(80));
+        if let Some(before) = before.replace(tooltip) {
+            assert_eq!(driver.find(&before), None);
+        }
+    }
+    // The edge of the sidebar comes last, and then the first button again.
+    driver.press("tab tab");
+    assert!(driver.has_focus(&names::MENU_BUTTON));
+    driver.press("shift-tab shift-tab");
+    assert!(driver.has_focus(&names::SIDEBAR_SETTINGS));
+
+    driver.press("tab tab enter");
+    assert_eq!(driver.find(&names::SIDEBAR), None);
+    // Its button is gone, but the keys still work.
+    driver.press(if cfg!(target_os = "macos") {
+        "cmd-b"
+    } else {
+        "ctrl-b"
+    });
+    assert!(driver.find(&names::SIDEBAR).is_some());
+}
