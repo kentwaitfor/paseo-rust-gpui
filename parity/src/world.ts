@@ -30,6 +30,35 @@ export async function git(cwd: string, ...args: string[]): Promise<string> {
   return (await run("git", ["-C", cwd, ...args], { env: GIT_ENV })).stdout.trimEnd();
 }
 
+export interface ClientOptions {
+  clientId?: string;
+  password?: string;
+  /** Sees each connection as it is made. */
+  onSocket?: (socket: WebSocket) => void;
+}
+
+/** A client that has not connected yet and never connects again by itself. */
+export function createClient(url: string, options: ClientOptions = {}): DaemonClient {
+  return new DaemonClient({
+    url,
+    clientId: options.clientId ?? "parity-client",
+    clientType: "cli",
+    appVersion: "0.22.4",
+    reconnect: { enabled: false },
+    ...(options.password ? { password: options.password } : {}),
+    webSocketFactory: (url: string, init?: { protocols?: string[]; headers?: Record<string, string> }) => {
+      const socket = new WebSocket(url, init?.protocols, { headers: init?.headers });
+      options.onSocket?.(socket);
+      return socket as never;
+    },
+  });
+}
+
+/** Where a world lives. macOS reaches its temporary folder through a link, and git reports the real path. */
+export async function worldFolder(label: string): Promise<string> {
+  return path.join(await realpath(os.tmpdir()), "paseo-parity", label);
+}
+
 /** Logs, locks, sockets and process records. They exist only for the running process. */
 const RUNTIME_FILES = /\.log(\.\d+)?$|\.(db-wal|db-shm|pid|sock|lock)$|^(run|terminal-worker)\//;
 
@@ -54,8 +83,7 @@ export class World {
     env: Record<string, string> = {},
     port?: number,
   ): Promise<World> {
-    // macOS reaches its temporary folder through a link, and git reports the real path.
-    const root = path.join(await realpath(os.tmpdir()), "paseo-parity", label);
+    const root = await worldFolder(label);
     await rm(root, { recursive: true, force: true });
     const repo = path.join(root, "repo");
     const userHome = path.join(root, "home");
@@ -80,16 +108,7 @@ export class World {
     options: { clientId?: string; password?: string } = {},
     url: string = this.recorder.url,
   ): DaemonClient {
-    const client = new DaemonClient({
-      url,
-      clientId: options.clientId ?? "parity-client",
-      clientType: "cli",
-      appVersion: "0.22.4",
-      reconnect: { enabled: false },
-      ...(options.password ? { password: options.password } : {}),
-      webSocketFactory: (url: string, init?: { protocols?: string[]; headers?: Record<string, string> }) =>
-        new WebSocket(url, init?.protocols, { headers: init?.headers }) as never,
-    });
+    const client = createClient(url, options);
     this.#clients.push(client);
     return client;
   }

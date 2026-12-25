@@ -19,6 +19,7 @@ npm test                                                 # the checker itself, a
 npm run capture                                          # record the original again
 npm run check -- --runs 10                               # repeat the whole set
 npm run speed                                            # start time, reply times and memory
+npm run long-conversations -- --data <data> --daemon <program> --out <file>   # see below
 npm run app-speed -- --app <path to the Paseo program>    # the desktop app itself, macOS only
 npm run screens -- web-wide                              # also web-phone; add --only <name> for one
 npm run screens -- desktop --app <path to the Paseo program>
@@ -57,6 +58,20 @@ systemd-run --user --pipe --wait --same-dir -p Delegate=yes -p DelegateSubgroup=
 
 `npm run speed-check`, started in the same way, checks this against a program that knows what it used. macOS has no
 control groups. The numbers there come from `ps`, which counts shared memory more than once.
+
+### Long conversations
+
+`npm run conversation-data -- --rows 10000 --out <data>` makes a home with one agent and a conversation of so many
+rows, about 22 KB each and a quarter of them in the last turn. The original daemon makes the home, and its own storage
+code adds the rows. The text is invented and always the same.
+
+`npm run long-conversations -- --data <data> --daemon <program> --out <file>` then takes the original and another daemon
+in turn. Each run gets a fresh copy of that home, opens the conversation as Paseo's app does, reads 20 older pages and
+opens it 20 more times over new connections. Beside that it asks for the list of agents each second, which shows
+whether the daemon still answers. Every page has a `digest`, so equal ones mean that both daemons said the same.
+
+A daemon that crashes, refuses or takes longer than five minutes for a step is a result, and is saved as one. On Linux
+start it like the other speed tests. A copy needs as much free space in the temporary folder as the data has.
 
 ## What is saved
 

@@ -51,6 +51,8 @@ export interface DaemonOptions {
   env?: Record<string, string>;
   /** Fixed only where the port is visible, as in screenshots. */
   port?: number;
+  /** How long a start may take. */
+  startLimitMs?: number;
 }
 
 export class Daemon {
@@ -90,7 +92,7 @@ export class Daemon {
   }
 
   async #launch(): Promise<void> {
-    const { userHome, logFile, env } = this.#options;
+    const { userHome, logFile, env, startLimitMs = 30_000 } = this.#options;
     const log = openSync(logFile, "a");
     // Only these variables reach the daemon, so nothing from the host leaks into a recording.
     const child = spawn(this.#program.command, this.#program.args, {
@@ -116,10 +118,10 @@ export class Daemon {
     });
     closeSync(log);
     this.#child = child;
-    const deadline = Date.now() + 30_000;
+    const deadline = Date.now() + startLimitMs;
     while (!(await this.#answers())) {
       if (child.exitCode !== null) throw new Error(`Daemon exited at startup. See ${logFile}`);
-      if (Date.now() > deadline) throw new Error(`Daemon not ready after 30 s. See ${logFile}`);
+      if (Date.now() > deadline) throw new Error(`Daemon not ready after ${startLimitMs / 1000} s. See ${logFile}`);
       await delay(10);
     }
   }
