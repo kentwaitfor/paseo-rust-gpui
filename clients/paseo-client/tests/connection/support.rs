@@ -8,6 +8,7 @@ use paseo_client::cache::{self, Cache, KeptDirectory, Key, Kind};
 use paseo_client::chats::{Around, Chats};
 use paseo_client::connection::{Connection, Effect, QuestionId, Settings, SocketId, State};
 use paseo_client::directory::Directory;
+use paseo_client::files::open::OpenFiles;
 use paseo_client::frames::Frame;
 use paseo_client::hello::{ClientId, Introduction};
 use paseo_client::questions::Failure;
@@ -44,6 +45,7 @@ pub struct Rig {
     pub lists: Lists,
     pub directory: Directory,
     pub chats: Chats,
+    pub files: OpenFiles,
     /// Where those who watch lists write what they are told.
     pub told: Arc<Mutex<Vec<String>>>,
     pub now: Moment,
@@ -111,6 +113,7 @@ impl Rig {
             lists: Lists::default(),
             directory: Directory::default(),
             chats: Chats::default(),
+            files: OpenFiles::default(),
             told: Arc::default(),
             now: Moment {
                 steady: ms(0),
@@ -221,6 +224,11 @@ impl Rig {
         self.run();
     }
 
+    pub fn does_with_files(&mut self, act: impl FnOnce(&mut OpenFiles, &mut Connection, Moment)) {
+        act(&mut self.files, &mut self.connection, self.now);
+        self.run();
+    }
+
     pub fn does_with_chats(&mut self, act: impl FnOnce(&mut Chats, &mut Around<'_>)) {
         let mut around = Around {
             now: self.now,
@@ -246,6 +254,7 @@ impl Rig {
             let effect = self
                 .lists
                 .hear(now, connection, effect)
+                .and_then(|effect| self.files.hear(now, connection, effect))
                 .and_then(|effect| self.directory.hear(now, connection, effect));
             let mut around = Around {
                 now,

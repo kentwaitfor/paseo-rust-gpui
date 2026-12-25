@@ -3,6 +3,7 @@
 mod chats;
 mod connecting;
 mod directory;
+mod files;
 mod liveness;
 mod original;
 mod prompts;
