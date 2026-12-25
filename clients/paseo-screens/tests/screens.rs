@@ -8,6 +8,7 @@ use std::time::Duration;
 use gpui::{Entity, Pixels, Size, px, size};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use paseo_chat_view::names as chat;
 use paseo_client::chats::{self, OpenChat, ShownChat, Status};
 use paseo_client::directory::{
     Agent, Agents, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
@@ -16,7 +17,7 @@ use paseo_client::prompts::When;
 use paseo_client::questions::Failure;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_composer_view::names as composer;
-use paseo_protocol::ActiveTurnBehavior;
+use paseo_protocol::{ActiveTurnBehavior, AgentPermissionResponse};
 use paseo_screens::{Answer, Daemon, Screens, Told, Withdrawn, names};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
@@ -87,6 +88,15 @@ impl Daemon for Asked {
 
     fn stop(&self, agent: &str) -> Answer<()> {
         self.note(format!("stop {agent}"));
+        self.answer(())
+    }
+
+    fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()> {
+        let what = match response {
+            AgentPermissionResponse::Allow(_) => "allow",
+            AgentPermissionResponse::Deny(_) => "deny",
+        };
+        self.note(format!("{what} {agent} {request}"));
         self.answer(())
     }
 
@@ -455,4 +465,37 @@ fn messages_that_wait_can_be_changed_sent_and_taken_back() {
     assert!(app.is_there(&composer::ERROR), "the agent gets it already");
     app.driver.click(&composer::edit("one"));
     assert_eq!(app.written(), "waited");
+}
+
+#[test]
+fn what_an_agent_asks_is_answered_in_its_chat() {
+    let question = json!({
+        "id": "r", "provider": "mock", "name": "Ask", "kind": "question",
+        "input": { "questions": [{
+            "question": "Which one?", "header": "one", "options": [{ "label": "This" }],
+            "multiSelect": false,
+        }] },
+    });
+    let plan = json!({
+        "id": "p", "provider": "mock", "name": "Plan", "kind": "plan", "input": { "plan": "Go" },
+    });
+    let asks = |requests: Value| agent("a", "one", &json!({ "pendingPermissions": requests }));
+    let mut app = App::open(WIDE);
+    app.tell(vec![asks(json!([plan, question]))]);
+    app.driver.click(&row("one"));
+    app.load("a", Status::Ready, true);
+    app.driver.wait(Duration::from_millis(16));
+    app.asked.take();
+
+    app.driver.click(&chat::approval_action("p", "accept"));
+    assert_eq!(app.asked.take(), ["allow a p"]);
+    app.tell(vec![asks(json!([question]))]);
+    app.driver.wait(Duration::from_millis(16));
+    assert!(!app.is_there(&chat::approval("p")));
+
+    app.asked.is_broken.set(true);
+    app.driver.click(&chat::dismiss_questions("r"));
+    assert_eq!(app.asked.take(), ["deny a r"]);
+    app.driver.wait(Duration::from_millis(16));
+    assert!(app.is_there(&chat::questions_error("r")));
 }

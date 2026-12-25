@@ -12,8 +12,8 @@ use paseo_client::hello::{ClientId, Introduction};
 use paseo_client::prompts::{Draft, When};
 use paseo_network::{Client, News, Queue, Shows, Viewer};
 use paseo_protocol::{
-    ActiveTurnBehavior, ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId,
-    SessionInboundMessage, WSClientType,
+    ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
+    ClearAgentAttentionMessageAgentId, SessionInboundMessage, WSClientType,
 };
 use paseo_screens::{Answer, Daemon, Screens, Told, Withdrawn};
 use paseo_ui::shell::Shell;
@@ -184,6 +184,12 @@ impl Daemon for Shared {
     fn stop(&self, agent: &str) -> Answer<()> {
         let (client, agent) = (self.client.clone(), agent.to_owned());
         Box::pin(async move { client.stop_agent(&agent).await })
+    }
+
+    fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()> {
+        let client = self.client.clone();
+        let (agent, request) = (agent.to_owned(), request.to_owned());
+        Box::pin(async move { client.answer_request(&agent, &request, response).await })
     }
 
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {

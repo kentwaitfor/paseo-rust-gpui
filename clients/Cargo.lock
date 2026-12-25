@@ -3966,6 +3966,7 @@ dependencies = [
  "jiff",
  "paseo-chat",
  "paseo-client",
+ "paseo-protocol",
  "paseo-ui",
  "serde_json",
 ]
@@ -4058,6 +4059,7 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
  "jiff",
+ "paseo-chat",
  "paseo-chat-view",
  "paseo-client",
  "paseo-composer",

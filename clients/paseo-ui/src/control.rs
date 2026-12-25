@@ -250,10 +250,15 @@ impl Control {
 
     /// It is pale, and a press does nothing. Set this before what a press does.
     pub fn disabled(mut self, is_disabled: bool) -> Self {
-        self.is_disabled = is_disabled;
         if is_disabled {
             self.button = self.button.opacity(0.5);
         }
+        self.inert(is_disabled)
+    }
+
+    /// As [`Control::disabled`], but whoever draws it makes it pale.
+    pub fn inert(mut self, is_disabled: bool) -> Self {
+        self.is_disabled = is_disabled;
         self
     }
 

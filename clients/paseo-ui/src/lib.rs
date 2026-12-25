@@ -3,12 +3,14 @@
 //! It draws and reacts, and knows neither the network nor the system it runs on. What is written
 //! after Paseo keeps Paseo's names, so that both can be compared.
 
+pub mod alert;
 pub mod button;
 pub mod color;
 pub mod control;
 pub mod device;
 pub mod floating;
 pub mod font;
+pub mod form;
 mod grab;
 pub mod icon;
 pub mod layout;

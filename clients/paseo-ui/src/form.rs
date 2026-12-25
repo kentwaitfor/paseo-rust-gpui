@@ -1,0 +1,83 @@
+//! Fields as they look in a form.
+
+use gpui::prelude::*;
+use gpui::{App, Entity, Focusable, MouseButton, Pixels, Stateful, Window, div, px};
+
+use crate::layout::Sizing;
+use crate::names::{Name, Named};
+use crate::text_field::TextField;
+use crate::theme::{ActiveTheme, radius};
+
+/// How far the ring of the focus goes beyond a field.
+pub const RING_EXTENT: Pixels = px(3.);
+const RING: Pixels = px(2.);
+
+fn height(sizing: Sizing) -> Pixels {
+    match sizing {
+        Sizing::Pointer => px(32.),
+        Sizing::Touch => px(44.),
+    }
+}
+
+/// A field for one line, in a frame. Whoever draws it has to do so again when it gets or loses the
+/// focus.
+pub fn field(
+    frame: Name,
+    field: &Entity<TextField>,
+    is_disabled: bool,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Stateful<gpui::Div> {
+    let theme = cx.theme();
+    let size = theme.font_sizes.base;
+    let is_focused = field.focus_handle(cx).is_focused(window) && !is_disabled;
+    let ring = is_focused.then(|| {
+        // It starts at the inside of the frame's own line.
+        let beyond = -(RING_EXTENT + px(1.));
+        div()
+            .absolute()
+            .top(beyond)
+            .right(beyond)
+            .bottom(beyond)
+            .left(beyond)
+            .rounded(radius::LG + RING_EXTENT)
+            .border(RING)
+            .border_color(theme.colors.accent)
+    });
+    let border = theme.colors.border_accent;
+    let own = field.clone();
+    div()
+        .named(frame)
+        .relative()
+        .min_h(height(sizing))
+        .px_3()
+        .flex()
+        .items_center()
+        .rounded(radius::LG)
+        .border_1()
+        .border_color(if is_focused {
+            theme.colors.border_focus
+        } else {
+            crate::color::Color::TRANSPARENT
+        })
+        .bg(theme.colors.surface2)
+        .text_size(size)
+        .line_height((size * 1.4).round())
+        .text_color(theme.colors.foreground)
+        .when(is_disabled, |frame| frame.opacity(0.5))
+        .when(!is_disabled, |frame| {
+            frame
+                .when(!is_focused, |frame| {
+                    frame.hover(move |style| style.border_color(border))
+                })
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    // The field itself puts the caret where the mouse is.
+                    if !own.focus_handle(cx).is_focused(window) {
+                        own.focus_handle(cx).focus(window, cx);
+                    }
+                })
+        })
+        .children(ring)
+        .child(div().flex_1().min_w_0().child(field.clone()))
+}

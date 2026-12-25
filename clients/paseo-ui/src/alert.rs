@@ -1,22 +1,26 @@
 //! What went wrong.
 
+use crate::font::line_height;
+use crate::icon::Icon;
+use crate::layout::Sizing;
+use crate::names::{Name, Named};
+use crate::theme::{ActiveTheme, icon, radius};
 use gpui::prelude::*;
 use gpui::{App, Div, Role, SharedString, Stateful, Window, div};
-use paseo_ui::font::line_height;
-use paseo_ui::icon::Icon;
-use paseo_ui::layout::Sizing;
-use paseo_ui::names::Named;
-use paseo_ui::theme::{ActiveTheme, icon, radius};
 
-use crate::names;
-
-pub(crate) fn error(what: SharedString, window: &Window, cx: &App) -> Stateful<Div> {
+pub fn error(
+    name: Name,
+    what: impl Into<SharedString>,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let what = what.into();
     let theme = cx.theme();
     let color = theme.colors.destructive;
     let size = theme.font_sizes.base;
     let icon = Icon::CircleX.draw(icon::SM, Sizing::Pointer);
     div()
-        .named(names::ERROR)
+        .named(name)
         .role(Role::Alert)
         .aria_label(what.clone())
         .flex_none()
