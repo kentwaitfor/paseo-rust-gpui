@@ -12,7 +12,7 @@ use jiff::tz::TimeZone;
 use paseo_chat_view::names as chat;
 use paseo_client::chats::{self, OpenChat, ShownChat, Status};
 use paseo_client::directory::{
-    Agent, Agents, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
+    Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
 };
 use paseo_client::prompts::When;
 use paseo_client::questions::Failure;
@@ -44,6 +44,7 @@ const TIME: &str = "2026-01-01T00:00:00.000Z";
 #[derive(Default)]
 struct Asked {
     notes: RefCell<Vec<String>>,
+    folders: RefCell<Vec<Option<String>>>,
     lists: Heard<List>,
     terminals: Heard<FromTerminal>,
     is_broken: Cell<bool>,
@@ -168,6 +169,15 @@ impl Daemon for Asked {
     fn send_now(&self, agent: &str, message: &str, _: ActiveTurnBehavior) -> Answer<bool> {
         self.note(format!("now {agent} {message}"));
         self.answer(true)
+    }
+
+    fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>> {
+        self.note(format!("choose {choice:?} for {agent}"));
+        self.answer(None)
+    }
+
+    fn follow_providers(&self, folder: Option<&str>) {
+        self.folders.borrow_mut().push(folder.map(Into::into));
     }
 
     fn retry_queue(&self, agent: &str) {
@@ -353,6 +363,7 @@ fn directory(agents: Vec<Agent>) -> Shown {
         workspaces: Workspaces::new([project("repo")], ["one", "two"].map(workspace)),
         agents_progress: Progress::Ready,
         workspaces_progress: Progress::Ready,
+        ..Shown::default()
     }
 }
 
@@ -697,6 +708,38 @@ fn what_an_agent_asks_is_answered_in_its_chat() {
     assert_eq!(app.asked.take(), ["deny a r"]);
     app.driver.wait(Duration::from_millis(16));
     assert!(app.is_there(&chat::questions_error("r")));
+}
+
+#[test]
+fn another_mode_is_chosen_for_the_agent_whose_chat_is_to_see() {
+    let modes = json!({
+        "currentModeId": "plan",
+        "availableModes": [{ "id": "plan", "label": "Plan" }, { "id": "build", "label": "Build" }],
+    });
+    let mut app = App::open(WIDE);
+    app.tell(vec![agent("a", "one", &modes)]);
+    app.driver.click(&row("one"));
+    app.load("a", Status::Ready, true);
+    assert_eq!(
+        app.asked.folders.take().len(),
+        1,
+        "it asks for the providers"
+    );
+    let model = |app: &mut App| app.driver.heard(&composer::MODEL).unwrap().label.unwrap();
+    assert_eq!(model(&mut app), "Select model (Loading...)");
+    let screens = app.screens.clone();
+    app.driver.update(|window, cx| {
+        let nothing = Vec::new().into();
+        screens.update(cx, |own, cx| own.follow_providers("/", nothing, window, cx));
+    });
+    assert_eq!(model(&mut app), "Select model (Select model)");
+
+    app.asked.take();
+    app.driver.click(&composer::TEXT);
+    app.driver.press("shift-tab");
+    assert_eq!(app.asked.take(), [r#"choose Mode("build") for a"#]);
+    app.driver.click(&composer::MODE);
+    assert!(app.is_there(&paseo_ui::picker::PICKER));
 }
 
 fn agent_tab(id: &str) -> Name {
