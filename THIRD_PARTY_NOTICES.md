@@ -46,13 +46,15 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-daemon/src/adapters/agent_hooks/paseo-terminal-activity.js` | Paseo's plugin that tells what OpenCode does in a terminal, copied without changes |
 | `crates/paseo-terminals/src/zsh` | The scripts that make zsh tell about its commands, copied without changes from Paseo's server |
 | `clients/paseo-client/tests/original-kept.jsonl` | What Paseo's app kept on the disk and showed of it, recorded for tests |
-| `clients/paseo-client/src`, `clients/paseo-network/src` | Written in Rust after Paseo's client library and the parts of its app that keep projects, workspaces and agents, follow Git and make the rows of a chat, with their texts |
-| `clients/paseo-client/tests` | Written in Rust after Paseo's tests of its client library. `original.jsonl`, `original-lists.jsonl` and `original-files.jsonl` record what the published `@getpaseo/client` package did, and `original-directory.jsonl`, `original-chat.jsonl`, `original-following.jsonl` and `original-checkouts.jsonl` what the app did |
+| `clients/paseo-client/src`, `clients/paseo-network/src` | Written in Rust after Paseo's client library and the parts of its app that keep projects, workspaces and agents, follow Git, open files and make the rows of a chat, with their texts |
+| `clients/paseo-client/tests` | Written in Rust after Paseo's tests of its client library. `original.jsonl`, `original-lists.jsonl` and `original-files.jsonl` record what the published `@getpaseo/client` package did, and `original-directory.jsonl`, `original-chat.jsonl`, `original-following.jsonl`, `original-checkouts.jsonl` and `original-open.jsonl` what the app did |
 | `clients/paseo-chat/src` | Written in Rust after the part of Paseo's app that decides which rows a chat shows, with its texts |
 | `clients/paseo-chat/tests/original-shown.jsonl` | What Paseo's app showed of 60 random chats, recorded from its source |
 | `clients/paseo-chat/tests/original-calls.jsonl` | What Paseo's app told of 200 random tool calls, recorded from its source |
 | `clients/paseo-chat/tests/original-older.jsonl` | When Paseo's app loaded older messages in 30 random stories, recorded from its source |
 | `clients/paseo-chat-view/src` | Written in Rust after the chat screen of Paseo's app, with its texts, sizes and test IDs |
+| `clients/paseo-composer/src` | Written in Rust after the parts of Paseo's app that decide what its message box does, with their texts |
+| `clients/paseo-composer-view/src` | Written in Rust after the message box of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the list of workspaces shows |
 | `clients/paseo-screens/src` | Written in Rust after the way Paseo's app opens a workspace and shows that a chat loads, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, with its texts, sizes and test IDs |
@@ -69,7 +71,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-settings/src` | Written in Rust after the rules by which Paseo's app keeps a person's choices |
 | `clients/paseo-settings/tests/original-settings*.jsonl` | How Paseo's app read, changed and kept 300 random sets of choices, recorded from its source |
 | `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen, sidebar and the way it shows markdown |
-| `clients/paseo-ui/assets`, except its `fonts` and `icons` folders | Paseo's logo, copied from its app without changes to the shapes |
+| `clients/paseo-ui/assets/providers` | The icons of AI providers. See [Icons of AI providers](#icons-of-ai-providers) |
+| `clients/paseo-ui/assets`, except its `fonts`, `icons` and `providers` folders | Paseo's logo, copied from its app without changes to the shapes |
 | `clients/paseo-ui/tests/original-themes.json` | The colors and sizes that Paseo's app computes, recorded from its source |
 | `clients/paseo-ui/tests/original-layouts.jsonl` | How Paseo's app divides 300 windows, recorded from its source |
 | `clients/paseo-terminal/src` | Written in Rust after the terminals of Paseo's app and the part of its protocol package about their input, with their texts |
@@ -84,6 +87,25 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `parity/daemon-tests/tests`, `parity/daemon-tests/support`, `parity/daemon-tests/stand-ins/replies.ts` | Paseo's own tests of its daemon and their helpers, changed so that the daemon is a separate program |
 
 "Paseo" is used here only to say what this project is compatible with.
+
+## Icons of AI providers
+
+The files in `clients/paseo-ui/assets/providers` are drawings from Paseo's app, version 0.22.4. The shapes are not
+changed. Nine of them (`antigravity`, `claude`, `codex`, `copilot`, `kiro`, `minimax`, `omp`, `opencode` and `pi`) were
+parts of its code and are SVG files here.
+
+They show names and logos of other companies and projects. These marks belong to their owners. They are used here only
+to name the provider that a person can choose. No owner has been asked for permission yet, and none of them endorses or
+sponsors this project.
+
+Paseo names neither a source nor a license for these drawings. They were compared with public collections. A match shows
+where the same drawing is published, not where Paseo took it from, and the license there says nothing about the mark:
+
+| Icons | The same drawing |
+| --- | --- |
+| `amp-acp`, `auggie`, `autohand`, `cline`, `codebuddy-code`, `cortex-code`, `corust-agent`, `crow-cli`, `cursor`, `deepagents`, `dimcode`, `dirac`, `factory-droid`, `fast-agent`, `gemini`, `glm-acp-agent`, `goose`, `junie`, `kilo`, `kimi`, `minion-code`, `mistral-vibe`, `nova`, `poolside`, `qwen-code`, `sigit`, `stakpak`, `vtcode` | <https://github.com/agentclientprotocol/registry>, Apache License, Version 2.0. It says that the agents have licenses of their own |
+| `agy`, `claude`, `devin`, `hermes`, `kiro`, `minimax`, `minimax-code`, `traecli` | <https://github.com/lobehub/lobe-icons>, Copyright (c) 2023 LobeHub, MIT License, whose text is under [xterm.js](#xtermjs). `kiro` is only nearly the same |
+| `antigravity`, `codewhale`, `codex`, `copilot`, `fx`, `gjc`, `grok`, `hoplite`, `omp`, `opencode`, `pi`, `qoder` | None was found |
 
 ## xterm.js
 

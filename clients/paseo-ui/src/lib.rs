@@ -3,6 +3,7 @@
 //! It draws and reacts, and knows neither the network nor the system it runs on. What is written
 //! after Paseo keeps Paseo's names, so that both can be compared.
 
+pub mod alert;
 pub mod button;
 pub mod color;
 pub mod content;
@@ -17,10 +18,12 @@ pub mod layout;
 pub mod loader;
 pub mod menu;
 pub mod names;
+pub mod overlay;
 pub mod picker;
 pub mod pointer;
 pub mod popover;
 mod popup;
+pub mod provider_icon;
 pub mod question;
 pub mod rename;
 pub mod scrollbar;

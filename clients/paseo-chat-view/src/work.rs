@@ -9,10 +9,11 @@ use paseo_client::chat::{Content, Row};
 use paseo_ui::icon::Icon;
 
 use crate::badge::{Act, Badge, Shape};
+use crate::details::{self, Room};
 use crate::known::Known;
 use crate::opened::{Fold, Opened};
 use crate::scroll::Capped;
-use crate::{details, names, notes, row};
+use crate::{names, notes, row};
 
 /// How high the calls of a group get.
 const MOST: Pixels = px(460.);
@@ -89,7 +90,7 @@ impl Work<'_> {
             Rc::new(move |_, cx| wish(Wish::OpenFile(file.clone()), cx))
         });
         Badge {
-            details: is_open.then(|| details::details(&name, told, window, cx)),
+            details: is_open.then(|| details::details(&name, told, Room::CARD, window, cx)),
             name,
             label: SharedString::from(&told.label),
             about: told.about.as_ref().map(SharedString::from),

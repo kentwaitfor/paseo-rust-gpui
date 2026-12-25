@@ -1,19 +1,29 @@
 //! The app with a made-up daemon.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{Entity, Pixels, Size, px, size};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use paseo_chat_view::names as chat;
 use paseo_client::chats::{self, OpenChat, ShownChat, Status};
-use paseo_client::directory::{Agent, Agents, Placement, Progress, Shown, Turn, Workspaces};
+use paseo_client::directory::{
+    Agent, Agents, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
+};
+use paseo_client::prompts::When;
 use paseo_client::questions::Failure;
-use paseo_screens::{Daemon, Screens, Told, names};
+use paseo_client::synced::{self, AgentQueue, Collection};
+use paseo_composer_view::names as composer;
+use paseo_protocol::{ActiveTurnBehavior, AgentPermissionResponse};
+use paseo_screens::{Answer, Daemon, Screens, Told, Withdrawn, names};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
 use paseo_ui::shell::Shell;
+use paseo_ui::shortcut::Keyboard;
+use paseo_ui::storage::storage;
 use paseo_ui::theme::Preference;
 use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::{HostId, WorkspaceKey};
@@ -24,17 +34,28 @@ const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
 const TIME: &str = "2026-01-01T00:00:00.000Z";
 
-/// Writes down what is asked of it.
+/// Writes down what is asked of it, and says yes to everything unless it is `broken`.
 #[derive(Default)]
-struct Asked(RefCell<Vec<String>>);
+struct Asked {
+    notes: RefCell<Vec<String>>,
+    is_broken: Cell<bool>,
+}
 
 impl Asked {
     fn note(&self, what: String) {
-        self.0.borrow_mut().push(what);
+        self.notes.borrow_mut().push(what);
     }
 
     fn take(&self) -> Vec<String> {
-        self.0.take()
+        self.notes.take()
+    }
+
+    fn answer<T: 'static>(&self, what: T) -> Answer<T> {
+        let answer = match self.is_broken.get() {
+            true => Err(Failure::TimedOut("It took too long".into())),
+            false => Ok(what),
+        };
+        Box::pin(async move { answer })
     }
 }
 
@@ -57,6 +78,44 @@ impl Daemon for Asked {
 
     fn clear_attention(&self, agent: &str) {
         self.note(format!("seen {agent}"));
+    }
+
+    fn send(&self, agent: &str, text: String, when: When) -> Answer<()> {
+        let how = if when == When::Later { "queue" } else { "send" };
+        self.note(format!("{how} {agent}: {text}"));
+        self.answer(())
+    }
+
+    fn stop(&self, agent: &str) -> Answer<()> {
+        self.note(format!("stop {agent}"));
+        self.answer(())
+    }
+
+    fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()> {
+        let what = match response {
+            AgentPermissionResponse::Allow(_) => "allow",
+            AgentPermissionResponse::Deny(_) => "deny",
+        };
+        self.note(format!("{what} {agent} {request}"));
+        self.answer(())
+    }
+
+    fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
+        let how = if at_once { "cancel" } else { "edit" };
+        self.note(format!("{how} {agent} {message}"));
+        self.answer(match message {
+            "late" => Withdrawn::TooLate,
+            _ => Withdrawn::Text("waited".into()),
+        })
+    }
+
+    fn send_now(&self, agent: &str, message: &str, _: ActiveTurnBehavior) -> Answer<bool> {
+        self.note(format!("now {agent} {message}"));
+        self.answer(true)
+    }
+
+    fn retry_queue(&self, agent: &str) {
+        self.note(format!("retry the queue of {agent}"));
     }
 }
 
@@ -93,6 +152,7 @@ impl App {
             host: Some("host".into()),
             is_connected: true,
             has_times: true,
+            has_queue: true,
             directory: directory(agents),
             ..Told::default()
         });
@@ -117,6 +177,46 @@ impl App {
         self.driver.update(|window, cx| {
             screens.update(cx, |screens, cx| screens.follow_chats(chats, window, cx));
         });
+    }
+
+    fn open_chat(turn: Turn) -> Self {
+        let mut app = Self::open(WIDE);
+        let mut shown = agent("a", "one", &json!({}));
+        shown.turn = turn;
+        app.tell(vec![shown, agent("b", "one", &json!({}))]);
+        app.driver.click(&row("one"));
+        app.load("a", Status::Ready, true);
+        app.asked.take();
+        app
+    }
+
+    fn queue(&mut self, agent: &str, messages: &[&str]) {
+        let items = messages.iter().map(|id| {
+            from(json!({
+                "id": id, "seq": 1, "enqueuedAt": TIME, "text": id, "held": false,
+                "sender": { "kind": "user" }, "state": "queued",
+            }))
+        });
+        let items: Vec<_> = items.collect();
+        let about = from(json!({ "held": false }));
+        let list = Collection::empty(about).with(|own, _| *own = items);
+        let queue: synced::Shown<AgentQueue> = synced::Shown {
+            status: synced::Status::Ready,
+            list: Some(Arc::new(list)),
+            ..synced::Shown::default()
+        };
+        let screens = self.screens.clone();
+        self.driver.update(|window, cx| {
+            screens.update(cx, |screens, cx| {
+                screens.follow_queue(agent, queue, window, cx)
+            });
+        });
+    }
+
+    /// What the box says to a screen reader.
+    fn written(&mut self) -> String {
+        let heard = self.driver.heard(&composer::TEXT).expect("a box");
+        heard.value.unwrap_or_default()
     }
 
     fn is_there(&mut self, name: &Name) -> bool {
@@ -253,9 +353,9 @@ fn on_a_phone_the_sidebar_makes_room_for_the_workspace() {
     let mut app = App::open(PHONE);
     app.tell(agents());
     app.driver.click(&shell::MENU_BUTTON);
-    app.driver.wait(std::time::Duration::from_secs(1));
+    app.driver.wait(Duration::from_secs(1));
     app.driver.click(&row("one"));
-    app.driver.wait(std::time::Duration::from_secs(1));
+    app.driver.wait(Duration::from_secs(1));
     assert!(!app.is_there(&shell::SIDEBAR));
     assert!(app.is_there(&list::HEADER_TITLE));
     assert!(app.is_there(&names::CHAT_LOADING));
@@ -299,4 +399,127 @@ fn a_workspace_that_is_gone_closes() {
     assert_eq!(app.asked.take(), ["view nothing", "keep "]);
     assert!(!app.is_there(&list::HEADER_TITLE));
     assert!(!app.is_there(&list::HEADER_LOADING));
+}
+
+#[test]
+fn a_message_goes_to_the_agent_whose_chat_is_open() {
+    let mut app = App::open_chat(Turn::default());
+    assert!(app.driver.has_focus(&composer::TEXT), "it gets the caret");
+    app.driver.type_text("Hello");
+    app.driver.press("enter");
+    assert_eq!(app.asked.take(), ["send a: Hello"]);
+    assert_eq!(app.written(), "");
+
+    app.asked.is_broken.set(true);
+    app.driver.type_text("Again");
+    app.driver.press("enter");
+    assert_eq!(app.asked.take(), ["send a: Again"]);
+    assert_eq!(app.written(), "Again");
+    assert!(app.is_there(&composer::ERROR));
+}
+
+#[test]
+fn each_agent_has_a_box_of_its_own() {
+    let mut app = App::open_chat(Turn::default());
+    app.driver.type_text("To a");
+    app.driver.click(&list::tab("b"));
+    app.load("b", Status::Ready, true);
+    assert_eq!(app.written(), "");
+    app.driver.type_text("To b");
+    app.load("a", Status::Ready, true);
+    app.driver.click(&list::tab("a"));
+    assert_eq!(app.written(), "To a");
+}
+
+#[test]
+fn what_was_written_is_kept_for_the_next_start() {
+    let mut app = App::open_chat(Turn::default());
+    app.driver.type_text("Unfinished");
+    app.driver.wait(Duration::from_secs(1));
+    let kept = app.driver.update(|_, cx| storage(cx).read("paseo-drafts"));
+    let kept: Value = serde_json::from_str(&kept.expect("it is kept")).expect("JSON");
+    let draft = &kept["state"]["drafts"]["agent:host:a"];
+    assert_eq!(draft["input"]["text"], "Unfinished");
+
+    app.driver.press("enter");
+    app.driver.wait(Duration::from_secs(1));
+    let kept = app.driver.update(|_, cx| storage(cx).read("paseo-drafts"));
+    assert!(!kept.expect("it is kept").contains("agent:host:a"));
+}
+
+#[test]
+fn escape_stops_the_agent_from_anywhere() {
+    let mut app = App::open_chat(Turn::Open(OpenTurn::default()));
+    app.driver.press("escape");
+    assert_eq!(app.asked.take(), ["stop a"]);
+    app.driver.click(&shell::SIDEBAR_USAGE);
+    app.driver.press("escape");
+    assert_eq!(app.asked.take(), ["stop a"]);
+
+    let mut app = App::open_chat(Turn::default());
+    app.driver.press("escape");
+    assert!(app.asked.take().is_empty());
+}
+
+#[test]
+fn a_key_brings_the_caret_to_the_box() {
+    let mut app = App::open_chat(Turn::default());
+    app.driver.update(|window, cx| window.blur(cx));
+    assert!(!app.driver.has_focus(&composer::TEXT));
+    let key = match Keyboard::NATIVE {
+        Keyboard::Mac => "cmd-l",
+        Keyboard::Other => "ctrl-l",
+    };
+    app.driver.press(key);
+    assert!(app.driver.has_focus(&composer::TEXT));
+}
+
+#[test]
+fn messages_that_wait_can_be_changed_sent_and_taken_back() {
+    let mut app = App::open_chat(Turn::Open(OpenTurn::default()));
+    app.queue("b", &["other"]);
+    assert!(!app.is_there(&composer::QUEUE), "it is for another agent");
+    app.queue("a", &["one", "late"]);
+    app.driver.click(&composer::send_now("one"));
+    app.driver.click(&composer::cancel("one"));
+    app.driver.click(&composer::edit("late"));
+    let asked = ["now a one", "cancel a one", "edit a late"];
+    assert_eq!(app.asked.take(), asked);
+    assert_eq!(app.written(), "");
+    assert!(app.is_there(&composer::ERROR), "the agent gets it already");
+    app.driver.click(&composer::edit("one"));
+    assert_eq!(app.written(), "waited");
+}
+
+#[test]
+fn what_an_agent_asks_is_answered_in_its_chat() {
+    let question = json!({
+        "id": "r", "provider": "mock", "name": "Ask", "kind": "question",
+        "input": { "questions": [{
+            "question": "Which one?", "header": "one", "options": [{ "label": "This" }],
+            "multiSelect": false,
+        }] },
+    });
+    let plan = json!({
+        "id": "p", "provider": "mock", "name": "Plan", "kind": "plan", "input": { "plan": "Go" },
+    });
+    let asks = |requests: Value| agent("a", "one", &json!({ "pendingPermissions": requests }));
+    let mut app = App::open(WIDE);
+    app.tell(vec![asks(json!([plan, question]))]);
+    app.driver.click(&row("one"));
+    app.load("a", Status::Ready, true);
+    app.driver.wait(Duration::from_millis(16));
+    app.asked.take();
+
+    app.driver.click(&chat::approval_action("p", "accept"));
+    assert_eq!(app.asked.take(), ["allow a p"]);
+    app.tell(vec![asks(json!([question]))]);
+    app.driver.wait(Duration::from_millis(16));
+    assert!(!app.is_there(&chat::approval("p")));
+
+    app.asked.is_broken.set(true);
+    app.driver.click(&chat::dismiss_questions("r"));
+    assert_eq!(app.asked.take(), ["deny a r"]);
+    app.driver.wait(Duration::from_millis(16));
+    assert!(app.is_there(&chat::questions_error("r")));
 }
