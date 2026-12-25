@@ -485,13 +485,17 @@ fn a_wide_window_leaves_from_any_page() {
     assert!(app.left.get().is_some());
 }
 
-fn type_text(driver: &mut Driver, field: &Name, text: &str) {
-    driver.click(field);
+fn select_all(driver: &mut Driver) {
     driver.press(if cfg!(target_os = "macos") {
         "cmd-a"
     } else {
         "ctrl-a"
     });
+}
+
+fn type_text(driver: &mut Driver, field: &Name, text: &str) {
+    driver.click(field);
+    select_all(driver);
     for letter in text.chars() {
         driver.press(&letter.to_string());
     }
@@ -702,4 +706,76 @@ fn the_first_setup_can_be_seen_again_once_there_is_a_host() {
     });
     driver.click(&names::SETUP_AGAIN);
     assert_eq!(asked.take(), 1);
+}
+
+#[test]
+fn a_font_with_an_open_quote_is_not_taken() {
+    let (mut driver, app) = started([1200., 1500.]);
+    driver.click(&names::app_page(AppPage::Appearance));
+    for field in [names::INTERFACE_FONT, names::CODE_FONT] {
+        let kept = |driver: &mut Driver| {
+            driver.update(|_, cx| {
+                let settings = app.choices.read(cx).settings();
+                let font = if field == names::INTERFACE_FONT {
+                    settings.interface_font.as_str()
+                } else {
+                    settings.code_font.as_str()
+                };
+                font.to_owned()
+            })
+        };
+        driver.click(&field);
+        driver.type_text("'Fira Code', monospace");
+        driver.press("enter");
+        assert_eq!(kept(&mut driver), "'Fira Code', monospace");
+        type_text(&mut driver, &field, "'foo");
+        driver.press("enter");
+        assert_eq!(kept(&mut driver), "'Fira Code', monospace");
+        // The field shows what is kept: its end is typed on.
+        driver.click(&field);
+        select_all(&mut driver);
+        driver.press("right");
+        driver.type_text(", serif");
+        driver.press("enter");
+        assert_eq!(kept(&mut driver), "'Fira Code', monospace, serif");
+        // Nothing means the font of the app.
+        type_text(&mut driver, &field, "x");
+        driver.press("backspace");
+        driver.press("enter");
+        assert_eq!(kept(&mut driver), "");
+    }
+}
+
+#[test]
+fn the_size_of_the_interface_counts_for_the_settings_too() {
+    let (mut driver, _) = started([1200., 1500.]);
+    driver.click(&names::app_page(AppPage::Appearance));
+    let title = |driver: &mut Driver| {
+        let title = names::text("Theme");
+        place(driver, &title).expect("a title")[3]
+    };
+    let before = title(&mut driver);
+    let mut heights = Vec::new();
+    for size in ["21", "10"] {
+        type_text(&mut driver, &names::INTERFACE_SIZE, size);
+        driver.press("tab");
+        heights.push(title(&mut driver));
+    }
+    assert!(
+        heights[0] > before && before > heights[1],
+        "{before} {heights:?}"
+    );
+}
+
+/// As in Paseo, a phone has other places in its sidebar. Without plugins there are none to choose.
+#[test]
+fn the_places_of_the_sidebar_follow_the_width_of_the_window() {
+    let (mut driver, _) = started(WIDE);
+    driver.click(&names::app_page(AppPage::Sidebar));
+    assert!(driver.find(&names::SIDEBAR_FOOTER).is_some());
+    driver.resize(size(px(354.), px(760.)));
+    assert!(driver.find(&names::text("Sidebar view")).is_some());
+    assert!(driver.find(&names::SIDEBAR_FOOTER).is_none());
+    driver.resize(size(px(1280.), px(900.)));
+    assert!(driver.find(&names::SIDEBAR_FOOTER).is_some());
 }

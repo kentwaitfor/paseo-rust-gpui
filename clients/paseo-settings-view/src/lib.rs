@@ -27,6 +27,7 @@ mod project_edit;
 mod project_form;
 mod projects;
 mod prompt_sheet;
+mod provider_sheet;
 mod providers;
 mod resume_sheet;
 mod screen;

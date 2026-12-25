@@ -58,6 +58,7 @@ fn item(step: Step, at: usize, open: Open, theme: &Theme) -> Control {
     let highlight = colors.surface2;
     let label = match step {
         Step::Appearance => "Appearance",
+        Step::Providers => "Providers",
         Step::Projects => "Projects",
         Step::Orchestration => "Orchestration",
     };

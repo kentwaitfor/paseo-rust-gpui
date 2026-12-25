@@ -76,8 +76,16 @@ fn start(storage: Rc<dyn Storage>, cx: &mut App) {
             motion::follow(window, cx);
             Shell::new(window, cx)
         });
-        let guide = Guide::new(&shell, choices.clone(), storage.clone(), window, cx);
         let settings = settings::follow(&shell, choices.clone(), window, cx);
+        let providers = settings.read(cx).providers_for_setup();
+        let guide = Guide::new(
+            &shell,
+            choices.clone(),
+            providers,
+            storage.clone(),
+            window,
+            cx,
+        );
         let daemons = daemon::connect(&shell, settings, guide, &storage, window, cx);
         help::follow(&shell, &choices, &daemons, window, cx);
         shell
