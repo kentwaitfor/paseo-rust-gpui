@@ -5,6 +5,7 @@ use std::time::Duration;
 use gpui::{Bounds, Pixels, Size, point, px, size};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self, Name, STARTUP_SPLASH};
+use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::Shell;
 use paseo_ui::theme::{ActiveTheme, Preference, Scheme, ThemeName, prefer};
 
@@ -325,4 +326,111 @@ fn the_keyboard_goes_from_button_to_button() {
         "ctrl-b"
     });
     assert!(driver.find(&names::SIDEBAR).is_some());
+}
+
+/// Where the left side of the sidebar is, if it shows.
+fn sidebar_at(driver: &mut Driver) -> Option<f32> {
+    let sidebar = driver.find(&names::SIDEBAR)?;
+    Some(f32::from(sidebar.left()).round())
+}
+
+const SLOWLY: Duration = Duration::from_millis(60);
+const ARRIVED: Duration = Duration::from_millis(220);
+
+#[test]
+fn a_finger_pulls_the_sidebar_in_and_pushes_it_out() {
+    let mut driver = started(PHONE);
+    let left = point(px(10.), px(400.));
+
+    driver.touch(left, &[(20., 0.); 10], SLOWLY);
+    assert_eq!(sidebar_at(&mut driver), Some(-210.));
+    driver.wait(Duration::from_secs(1));
+    assert_eq!(sidebar_at(&mut driver), Some(-210.), "the finger holds it");
+    driver.lift(false);
+    driver.wait(ARRIVED);
+    assert_eq!(sidebar_at(&mut driver), Some(0.));
+
+    // Not far enough, so it comes back.
+    let right = point(px(300.), px(400.));
+    driver.touch(right, &[(-20., 0.); 6], SLOWLY);
+    assert_eq!(sidebar_at(&mut driver), Some(-100.));
+    driver.wait(SLOWLY);
+    driver.lift(false);
+    driver.wait(ARRIVED);
+    assert_eq!(sidebar_at(&mut driver), Some(0.));
+
+    driver.touch(right, &[(-20., 0.); 10], SLOWLY);
+    driver.lift(false);
+    driver.wait(ARRIVED);
+    assert_eq!(sidebar_at(&mut driver), None);
+}
+
+#[test]
+fn only_a_swipe_to_the_side_moves_the_sidebar() {
+    let mut driver = started(PHONE);
+    let left = point(px(10.), px(400.));
+    driver.touch(left, &[(0., 12.), (30., 0.), (60., 0.)], SLOWLY);
+    assert_eq!(sidebar_at(&mut driver), None);
+    driver.lift(false);
+    driver.touch(point(px(200.), px(400.)), &[(-20., 0.); 5], SLOWLY);
+    assert_eq!(sidebar_at(&mut driver), None);
+    driver.lift(false);
+}
+
+#[test]
+fn a_tap_right_after_a_swipe_counts() {
+    let mut driver = started(PHONE);
+    let left = point(px(10.), px(400.));
+    driver.touch(left, &[(20., 0.); 10], SLOWLY);
+    driver.lift(false);
+    driver.wait(ARRIVED);
+    let close = driver.find(&names::SIDEBAR_CLOSE).unwrap().center();
+    driver.touch(close, &[], SLOWLY);
+    driver.lift(false);
+    driver.wait(ARRIVED);
+    assert_eq!(sidebar_at(&mut driver), None);
+}
+
+#[test]
+fn a_finger_that_is_taken_away_changes_nothing() {
+    let mut driver = started(PHONE);
+    let left = point(px(10.), px(400.));
+    driver.touch(left, &[(20., 0.); 12], SLOWLY);
+    driver.lift(true);
+    driver.wait(ARRIVED);
+    assert_eq!(sidebar_at(&mut driver), None);
+
+    // A new size of the window does so at once.
+    driver.touch(left, &[(20., 0.); 12], SLOWLY);
+    driver.resize(size(px(400.), px(844.)));
+    assert_eq!(sidebar_at(&mut driver), None);
+}
+
+#[test]
+fn a_finger_leaves_the_sidebar_beside_the_main_area_alone() {
+    let mut driver = started(DESKTOP);
+    let before = driver.find(&names::SIDEBAR);
+    driver.touch(point(px(300.), px(400.)), &[(-20., 0.); 10], SLOWLY);
+    driver.lift(false);
+    driver.wait(ARRIVED);
+    assert_eq!(driver.find(&names::SIDEBAR), before);
+}
+
+#[test]
+fn a_touch_screen_needs_no_button_to_close_the_sidebar() {
+    let mut driver = Driver::open_with(Pointer::Finger, PHONE, Preference::Auto, |window, cx| {
+        let mut shell = Shell::new(window, cx);
+        shell.leave_room_for_window_buttons(false, cx);
+        shell.start(cx);
+        shell
+    });
+    driver.touch(point(px(10.), px(400.)), &[(20., 0.); 10], SLOWLY);
+    driver.lift(false);
+    driver.wait(ARRIVED);
+    assert_eq!(sidebar_at(&mut driver), Some(0.));
+    assert_eq!(driver.find(&names::SIDEBAR_CLOSE), None);
+    assert_places(
+        &mut driver,
+        &[(names::SIDEBAR_TOP_CAPSULE, [286., 8., 88., 48.])],
+    );
 }
