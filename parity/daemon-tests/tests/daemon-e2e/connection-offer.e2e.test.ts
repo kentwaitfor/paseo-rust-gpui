@@ -7,6 +7,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { TestDaemon, daemonUnderTest } from "../../support/daemon-program.ts";
 import { Daemon } from "../../../src/daemon.ts";
+import { withoutProviders } from "../../../src/programs.ts";
 import { DaemonClient } from "../../support/daemon-client.ts";
 import { LocalRelay } from "../../support/local-relay.ts";
 import { decodeOffer, pairingUrl, useRelay } from "../../support/relay-context.ts";
@@ -73,7 +74,7 @@ describe("ConnectionOfferV2 (daemon E2E)", () => {
     try {
       const daemon = await Daemon.start(
         { ...program, args: [...program.args, "--no-relay"] },
-        { userHome, logFile: path.join(userHome, "daemon-output.log"), env: { ...env(), PATH: "/usr/bin:/bin" } },
+        { userHome, logFile: path.join(userHome, "daemon-output.log"), env: { ...env(), PATH: withoutProviders("/usr/bin:/bin") } },
       );
       const client = new DaemonClient({ url: daemon.url });
       try {
