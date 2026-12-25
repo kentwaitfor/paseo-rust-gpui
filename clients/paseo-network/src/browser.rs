@@ -83,17 +83,21 @@ impl Network for Browser {
         }))
     }
 
-    /// The timer belongs to the page, so it also works where there is no window.
-    async fn sleep(&self, time: Duration) {
-        let wait = i32::try_from(time.as_millis()).unwrap_or(i32::MAX);
-        let promise = Promise::new(&mut |resolve: Function, _| {
-            let global = js_sys::global();
-            let timer = Reflect::get(&global, &"setTimeout".into()).expect("every page has timers");
-            let timer: Function = timer.unchecked_into();
-            let _ = timer.call2(&global, &resolve, &wait.into());
-        });
-        let _ = JsFuture::from(promise).await;
+    fn sleep(&self, time: Duration) -> impl Future<Output = ()> {
+        sleep(time)
     }
+}
+
+/// The timer belongs to the page, so it also works where there is no window.
+pub(crate) async fn sleep(time: Duration) {
+    let wait = i32::try_from(time.as_millis()).unwrap_or(i32::MAX);
+    let promise = Promise::new(&mut |resolve: Function, _| {
+        let global = js_sys::global();
+        let timer = Reflect::get(&global, &"setTimeout".into()).expect("every page has timers");
+        let timer: Function = timer.unchecked_into();
+        let _ = timer.call2(&global, &resolve, &wait.into());
+    });
+    let _ = JsFuture::from(promise).await;
 }
 
 impl Socket for BrowserSocket {

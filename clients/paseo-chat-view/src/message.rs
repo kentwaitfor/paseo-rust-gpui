@@ -1,0 +1,159 @@
+//! What people and agents wrote.
+
+use gpui::prelude::*;
+use gpui::{App, Div, Pixels, Role, Stateful, Window, div, linear_color_stop, linear_gradient, px};
+use paseo_chat::Placed;
+use paseo_ui::control::{Control, Press, Ring};
+use paseo_ui::names::Named;
+use paseo_ui::pointer::Pointer;
+use paseo_ui::theme::{ActiveTheme, radius};
+
+use crate::copy::CopyButton;
+use crate::footer::DETAILS;
+use crate::{names, text};
+
+/// A long prompt shows only so much at first.
+const PREVIEW: Pixels = px(240.);
+const FADE: Pixels = px(48.);
+const PADDING: Pixels = px(16.);
+/// Above the button that shows less.
+const OPEN_GAP: Pixels = px(8.);
+
+pub(crate) struct Prompt<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) text: &'a str,
+    /// When it was sent, in words.
+    pub(crate) when: String,
+    /// The daemon does not have it yet.
+    pub(crate) is_sending: bool,
+    pub(crate) is_open: bool,
+    /// Opens or closes it.
+    pub(crate) toggle: Press,
+}
+
+impl Prompt<'_> {
+    pub(crate) fn draw(self, width: Pixels, window: &Window, cx: &App) -> Stateful<Div> {
+        let has_text = !self.text.trim().is_empty();
+        let name = names::prompt(self.id);
+        let below = self.below(has_text, cx);
+        let bubble = self.bubble(has_text, width, window, cx);
+        // The mouse can be anywhere over the message, but not beside it.
+        let content = div()
+            .group(name.as_str().to_owned())
+            .max_w_full()
+            .flex()
+            .flex_col()
+            .items_end()
+            .child(bubble)
+            .child(below);
+        div()
+            .flex()
+            .justify_end()
+            .w_full()
+            .child(content)
+            .named(name)
+    }
+
+    fn bubble(self, has_text: bool, width: Pixels, window: &Window, cx: &App) -> Div {
+        let theme = cx.theme();
+        let height = text::plain_height(self.text, width - PADDING * 2., window, cx);
+        let is_long = has_text && height > PREVIEW;
+        let body = div()
+            .relative()
+            .max_w_full()
+            .when(has_text, |body| body.child(text::plain(self.text, cx)))
+            .when(is_long && !self.is_open, |body| {
+                let color = theme.colors.surface3;
+                let fade = linear_gradient(
+                    0.,
+                    linear_color_stop(color, 0.),
+                    linear_color_stop(gpui::Hsla::from(color).opacity(0.), 1.),
+                );
+                body.h(PREVIEW).overflow_hidden().child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(FADE)
+                        .bg(fade),
+                )
+            });
+        div()
+            .max_w_full()
+            .p(PADDING)
+            .rounded(radius::XL2)
+            .rounded_tr(radius::SM)
+            .bg(theme.colors.surface3)
+            .child(body)
+            .when(is_long, |bubble| bubble.child(self.more(cx)))
+    }
+
+    fn more(self, cx: &App) -> Div {
+        let theme = cx.theme();
+        let name = names::more(self.id);
+        let label = if self.is_open {
+            "Show less"
+        } else {
+            "Show more"
+        };
+        let hovered = theme.colors.foreground;
+        let button = div()
+            .named(name.clone())
+            .role(Role::Button)
+            .aria_label(label)
+            .cursor_pointer()
+            .text_size(theme.font_sizes.sm)
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(theme.colors.foreground_muted)
+            .hover(move |style| style.text_color(hovered))
+            .child(label);
+        let button = Control::new(name, button, Ring::Around(radius::FULL)).on_click(self.toggle);
+        div()
+            .flex()
+            .when(self.is_open, |row| row.mt(OPEN_GAP))
+            .child(button)
+    }
+
+    /// Its place stays free while there is nothing to see.
+    fn below(&self, has_text: bool, cx: &App) -> Div {
+        let text = self.text.to_owned();
+        let copy = CopyButton::new(names::copy_prompt(self.id), "Copy message", move || {
+            text.clone()
+        });
+        let is_ready = !self.is_sending && has_text;
+        let row = div().flex().items_center().h_6().gap_2().mt_2();
+        if !is_ready {
+            return row;
+        }
+        let copy = div().mr(px(-4.)).child(copy);
+        let row = row.child(
+            div()
+                .text_size(DETAILS)
+                .text_color(cx.theme().colors.foreground_muted)
+                .child(self.when.clone())
+                .named(names::prompt_time(self.id)),
+        );
+        if Pointer::of(cx).is_finger() {
+            return row.child(copy);
+        }
+        let group = names::prompt(self.id).as_str().to_owned();
+        row.opacity(0.)
+            .group_hover(group, |style| style.opacity(1.))
+            .child(copy)
+    }
+}
+
+/// How much higher a long prompt is when it shows everything, in a row of this width.
+pub(crate) fn hidden_height(text: &str, width: Pixels, window: &Window, cx: &App) -> Pixels {
+    text::plain_height(text, width - PADDING * 2., window, cx) - PREVIEW + OPEN_GAP
+}
+
+pub(crate) fn reply(id: &str, text: &str, placed: &Placed, cx: &App) -> Stateful<Div> {
+    div()
+        .w_full()
+        .pt_3()
+        .when(!placed.is_close_to_footer, |message| message.pb_3())
+        .child(text::reply(text, cx))
+        .named(names::reply(id))
+}
