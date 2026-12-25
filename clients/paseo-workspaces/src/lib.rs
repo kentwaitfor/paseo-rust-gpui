@@ -16,6 +16,7 @@ mod elsewhere;
 mod key;
 mod layouts;
 mod list;
+pub mod new_workspace;
 mod project;
 mod retry;
 mod state;
