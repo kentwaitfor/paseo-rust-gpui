@@ -26,6 +26,11 @@ impl Changes {
         self.0.is_empty()
     }
 
+    /// Whether there is anything to put back.
+    pub fn has(&self, id: Id) -> bool {
+        self.0.contains_key(id.as_str())
+    }
+
     pub fn choose(&mut self, id: Id, keys: &str) {
         self.0.insert(id.as_str().to_owned(), Some(keys.to_owned()));
     }

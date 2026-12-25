@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui::KeyDownEvent;
 use gpui::{
     App, Bounds, Context, ElementId, ExternalPaths, FileDropEvent, HeadlessAppContext, KeyUpEvent,
     Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
@@ -296,6 +297,8 @@ pub enum Step {
     RightClick(Point<Pixels>),
     /// Goes on by so much to the right and down.
     Scroll(Point<Pixels>, Point<Pixels>),
+    /// A key with its modifiers, such as `cmd-b`.
+    Press(&'static str),
     Wait(Duration),
 }
 
@@ -311,6 +314,11 @@ impl Step {
         };
         match self {
             Self::Wait(_) => Vec::new(),
+            Self::Press(key) => vec![PlatformInput::KeyDown(KeyDownEvent {
+                keystroke: Keystroke::parse(key).expect("a key"),
+                is_held: false,
+                prefer_character_input: false,
+            })],
             Self::MoveTo(position) => vec![moved(position, None)],
             Self::Click(position, count) => {
                 let clicks = (1..=count).flat_map(|click_count| {
