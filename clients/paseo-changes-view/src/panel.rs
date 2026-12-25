@@ -31,7 +31,7 @@ use crate::git_button::GitButton;
 use crate::jump::{self, Jump, JumpEvent};
 use crate::names;
 use crate::reviews::{Attached, Feedback, Place, Recipient, Reviews};
-use crate::text_menu::TextMenu;
+use crate::text_menu::{self, TextAction};
 use crate::toolbar::{Bar, Choice, Parts, comparison_menu, comparisons, option_menu};
 
 /// What a panel is for.
@@ -161,7 +161,7 @@ pub struct Panel {
     header_menu: Entity<Menu<FileAction>>,
     /// The file that the menu is about.
     header_path: String,
-    text_menu: Entity<TextMenu>,
+    text_menu: Entity<Menu<TextAction>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -192,7 +192,7 @@ impl Panel {
         let comparisons = cx.new(comparison_menu);
         let options = cx.new(option_menu);
         let header_menu = cx.new(|cx| file_menu(names::header(0), cx));
-        let text_menu = cx.new(|cx| TextMenu::new(diffs.clone(), cx));
+        let text_menu = cx.new(text_menu::menu);
         let subscriptions = vec![
             cx.subscribe(&branches, |_, _, event, cx| {
                 cx.emit(PanelEvent::Branch(event.clone()));
@@ -231,6 +231,7 @@ impl Panel {
                     panel.want(*action, path, cx);
                 }
             }),
+            text_menu::hear(&text_menu, &diffs, cx),
         ];
         Self {
             shows,
@@ -591,8 +592,7 @@ impl Panel {
                 offers.open(&self.header_menu, row, *at, window, cx);
             }
             DiffsEvent::TextMenu { at } => {
-                self.text_menu
-                    .update(cx, |menu, cx| menu.open(*at, window, cx));
+                text_menu::open(&self.text_menu, &self.diffs, *at, window, cx);
             }
         }
     }

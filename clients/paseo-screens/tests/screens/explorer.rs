@@ -500,7 +500,7 @@ fn a_commit_shows_its_files_in_a_tab() {
     app.driver.click(&changes::commit("0123456"));
     let tab = list::tab(&Subject::Commit(SHA.into()));
     assert!(app.is_there(&tab));
-    assert!(app.is_there(&changes::COMMIT_TOOLBAR));
+    assert!(app.is_there(&changes::COMMIT_BAR));
     let asked = app.of_explorer();
     let files = [format!("a.rs in {SHA}"), format!("b.png in {SHA}")];
     assert_eq!(asked, files, "each once");
