@@ -3,7 +3,7 @@
 // It only passes things on, one JSON message a line, and knows none of Paseo's rules:
 //   in:  {id, command, ...}, with a command from `commands` below
 //   out: {reply: id, ok: true, result} | {reply: id, ok: false, error}
-//        {event: "message" | "asked" | "withdrawn" | "thinks" | "finished", ...}
+//        {event: "message" | "asked" | "withdrawn" | "thinks" | "stops" | "finished", ...}
 // If Claude Code cannot be opened, "finished" comes before the reply.
 // The end of stdin ends the conversation.
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -84,6 +84,16 @@ const watchEffort = {
   ],
 };
 
+/** Says what Claude Code will wake up for at the end of a turn. An older one does not tell. */
+const watchTimers = {
+  hooks: [
+    async ({ session_crons: timers }) => {
+      send({ event: "stops", timers: timers ? timers.length : null });
+      return {};
+    },
+  ],
+};
+
 async function passOn() {
   let error = null;
   try {
@@ -120,6 +130,7 @@ const commands = {
           PreToolUse: [watchEffort],
           PostToolUse: [watchEffort],
           SubagentStop: [watchEffort],
+          Stop: [watchTimers],
         },
         env: { ...process.env, ...environment },
         ...(own.length > 0 ? { spawnClaudeCodeProcess: startWith(own) } : { stderr: keepWords }),

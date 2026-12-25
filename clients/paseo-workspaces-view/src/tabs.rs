@@ -570,7 +570,7 @@ fn draw_tab(
     };
     let whole = one_line(tab.title.as_deref().unwrap_or("Loading..."));
     let backdrop = Backdrop::of_tab(group.clone(), tab.is_selected, is_lit);
-    let icon = icon_of(tab);
+    let sign = icon_of(tab);
     let button = div()
         .named(name.clone())
         .role(Role::Button)
@@ -589,7 +589,7 @@ fn draw_tab(
             false => button.group_hover(group, move |button| button.bg(hovered)),
         })
         .child(mark::tab(
-            (icon, icon::SM),
+            (sign, icon::SM),
             tab.state,
             color,
             &backdrop,

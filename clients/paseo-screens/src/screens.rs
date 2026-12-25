@@ -13,7 +13,7 @@ use jiff::Zoned;
 use paseo_attachments::There;
 use paseo_attachments_view::{Album, Fetched};
 use paseo_chat::approval;
-use paseo_chat_view::{ChatEvent, ChatView, Feed, Forks, Known, Provider, rewinds};
+use paseo_chat_view::{ChatEvent, ChatView, Colleague, Feed, Forks, Known, Provider, rewinds};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
 use paseo_client::directory::{Agent, Progress};
 use paseo_client::files::{Read, ReadFile};
@@ -28,6 +28,7 @@ use paseo_ui::lightbox::Lightbox;
 use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
+use paseo_ui::toast::Notice;
 use paseo_workspaces::new_workspace::Candidate;
 use paseo_workspaces::{
     Activities, Arrangement, ClosedTabs, Heading, Host, HostId, Layouts, List, Subject, Tabs,
@@ -114,10 +115,10 @@ pub struct Screens {
     pub(crate) new_agents: NewAgents,
     /// By the folders. They stay for when the user comes back to one.
     pub(crate) providers: BTreeMap<String, Catalog>,
+    pub(crate) subagents: Subagents,
     /// What they are called, by the same folders.
     pub(crate) labels: BTreeMap<String, Arc<HashMap<String, Provider>>>,
     pub(crate) profiles: Profiles,
-    pub(crate) subagents: Subagents,
     pub(crate) closed: ClosedTabs,
     /// What the button of the last message about archived agents brings back.
     pub(crate) undo: Option<Undo>,
@@ -138,7 +139,9 @@ pub struct Screens {
     viewed: Option<String>,
     folder: Option<String>,
     kept_open: BTreeSet<String>,
-    _subscriptions: [Subscription; 8],
+    /// What the open chat waits for.
+    pub(crate) notice: Entity<Notice>,
+    _subscriptions: [Subscription; 9],
 }
 
 impl Screens {
@@ -182,11 +185,15 @@ impl Screens {
                 _subscriptions: [
                     cx.subscribe_in(&list, window, Self::hear_list),
                     cx.subscribe_in(&row, window, Self::hear_tabs),
-                    cx.subscribe_in(&switcher, window, Self::hear_tabs),
                     cx.subscribe_in(&subagents.view, window, Self::hear_track),
+                    cx.subscribe_in(&switcher, window, Self::hear_tabs),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
                     cx.subscribe_in(&own_shell, window, Self::hear_shell),
+                    cx.observe(&own_shell, |screens, shell, cx| {
+                        let is_covered = shell.read(cx).is_covered();
+                        screens.cover_box(is_covered, cx);
+                    }),
                     cx.observe_global_in::<Sending>(window, |screens, window, cx| {
                         screens.sending = Sending::of(cx);
                         if let Some(agent) = screens.shown_agent() {
@@ -194,6 +201,7 @@ impl Screens {
                         }
                     }),
                 ],
+                notice: cx.new(Notice::new),
                 daemon,
                 clock,
                 shell: weak,
@@ -223,9 +231,9 @@ impl Screens {
                 boxes: Boxes::new(&*storage(cx)),
                 new_agents: NewAgents::new(&*storage(cx)),
                 providers: BTreeMap::new(),
+                subagents,
                 labels: BTreeMap::new(),
                 profiles: Profiles::default(),
-                subagents,
                 closed: ClosedTabs::default(),
                 undo: None,
                 attention: Attention::default(),
@@ -294,6 +302,7 @@ impl Screens {
         self.show_chats(window, cx);
         self.show_track(window, cx);
         self.clear_attention(window);
+        self.show_syncing(cx);
         cx.notify();
     }
 
@@ -421,6 +430,7 @@ impl Screens {
         self.show_subagent(window, cx);
         self.tell_daemon();
         self.clear_attention(window);
+        self.show_syncing(cx);
         cx.notify();
     }
 
@@ -569,6 +579,22 @@ impl Screens {
         }
     }
 
+    pub(crate) fn known(&self, folder: Option<String>) -> Arc<Known> {
+        let agents = self.told.directory.agents.iter().map(|agent| {
+            let own = Colleague {
+                title: agent.said.title.clone(),
+                provider: agent.said.provider.clone(),
+            };
+            (agent.said.id.clone(), own)
+        });
+        let labels = folder.as_ref().and_then(|folder| self.labels.get(folder));
+        Arc::new(Known {
+            providers: labels.cloned().unwrap_or_default(),
+            folder,
+            agents: agents.collect(),
+        })
+    }
+
     /// Paseo's phone app has none.
     pub(crate) fn has_outline(&self) -> bool {
         self.told.lists_prompts && !cfg!(target_os = "ios")
@@ -602,19 +628,6 @@ impl Screens {
         for (_, chat) in others.filter(|(agent, _)| Some(*agent) != shown.as_ref()) {
             chat.update(cx, ChatView::hide);
         }
-    }
-
-    pub(crate) fn known(&self, folder: Option<String>) -> Arc<Known> {
-        let agents = self.told.directory.agents.iter().filter_map(|agent| {
-            let title = agent.said.title.clone()?;
-            Some((agent.said.id.clone(), title))
-        });
-        let labels = folder.as_ref().and_then(|folder| self.labels.get(folder));
-        Arc::new(Known {
-            providers: labels.cloned().unwrap_or_default(),
-            folder,
-            agents: agents.collect(),
-        })
     }
 
     /// The open chat gets what is new, and those without a tab go. The others wait until the user
@@ -698,6 +711,7 @@ impl Screens {
                 self.enlarge(picture, window, cx);
             }
             ChatEvent::OpenPage(url) => cx.open_url(url),
+            ChatEvent::OpenAgent(sender) => self.open_sender(sender, window, cx),
             ChatEvent::Rewind {
                 message,
                 mode,
@@ -917,8 +931,10 @@ impl Screens {
                         .flex_1()
                         .min_h_0()
                         .child(chat.clone())
-                        .child(self.subagents.view.clone()),
+                        .child(self.subagents.view.clone())
+                        .child(self.notice.clone()),
                 )
+                .children(self.draw_not_updated(&agent, window, cx))
                 .children(self.draw_box(&agent, window, cx));
             let own = self.boxes.of(&agent).cloned();
             return self.with_drops(&agent, own, whole, cx).into_any_element();

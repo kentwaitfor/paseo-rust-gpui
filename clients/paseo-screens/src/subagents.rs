@@ -11,6 +11,7 @@ use paseo_client::chat::Task;
 use paseo_client::directory::{ArchiveWish, Wanted};
 use paseo_client::subagents::{self, SubagentKey};
 use paseo_composer::controls::facts;
+use paseo_protocol::AgentMessageSender;
 use paseo_ui::question::{self, Question};
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::subagents::{
@@ -223,6 +224,19 @@ impl Screens {
             tabs.go_to(Subject::Agent(id.into()));
         }
         self.show(window, cx);
+    }
+
+    /// An agent of another host is out of reach.
+    pub(crate) fn open_sender(
+        &mut self,
+        sender: &AgentMessageSender,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let host = sender.server_id.as_ref();
+        if host.is_none_or(|host| self.told.host.as_ref() == Some(host)) {
+            self.open_agent(&sender.id, window, cx);
+        }
     }
 
     fn ask_to_detach(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
