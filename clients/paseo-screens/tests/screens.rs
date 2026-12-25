@@ -52,6 +52,8 @@ mod adding;
 mod pictures;
 #[path = "screens/rewind.rs"]
 mod rewind;
+#[path = "screens/web.rs"]
+mod web;
 
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -381,7 +383,7 @@ impl App {
             let mut shell = Shell::new(window, cx);
             shell.set_window_buttons(WindowButtons::Outside, cx);
             let clock = |_: &gpui::App| Timestamp::UNIX_EPOCH.to_zoned(TimeZone::UTC);
-            let screens = Screens::open(&mut shell, daemon, clock, window, cx);
+            let screens = Screens::open(&mut shell, daemon.clone(), daemon, clock, window, cx);
             out.replace(Some(screens));
             shell.start(cx);
             shell
