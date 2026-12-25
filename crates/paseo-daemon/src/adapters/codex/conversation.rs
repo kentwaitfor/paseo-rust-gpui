@@ -8,6 +8,7 @@ use paseo_core::timeline::{Item, Task, ToolCall, ToolStatus};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
+use super::compactions::Compactions;
 use super::hooks::Admission;
 use super::items;
 use super::plans::{self, Plan};
@@ -15,7 +16,7 @@ use super::questions::{self, QUESTIONS, Questions, Resolution};
 use super::requests::{Kind, Pending};
 use super::rewind::Messages;
 use super::subagents::{Subagents, asked};
-use super::texts::{Texts, compaction_for};
+use super::texts::Texts;
 use crate::providers::{Event, ProviderError, Row, Unanswered, What};
 
 pub struct Conversation {
@@ -42,8 +43,7 @@ pub struct Conversation {
     messages: Messages,
     warnings: HashSet<String>,
     subagents: Subagents,
-    /// How often the user asked for a shorter conversation and Codex did not begin yet.
-    asked_to_compact: usize,
+    compactions: Compactions,
 }
 
 struct Given {
@@ -71,8 +71,6 @@ struct Turn {
     late: Vec<String>,
     /// The tool calls that ended.
     ended: HashSet<String>,
-    /// The items that make the conversation shorter now, and whether the user asked for it.
-    compacting: Vec<(String, bool)>,
     /// The latest plan that Codex made in planning mode.
     plan: Option<String>,
     retry: Option<Retry>,
@@ -121,7 +119,7 @@ impl Conversation {
             unnamed: vec![],
             messages: Messages::default(),
             warnings: HashSet::new(),
-            asked_to_compact: 0,
+            compactions: Compactions::default(),
         }
     }
 
@@ -186,10 +184,7 @@ impl Conversation {
 
     /// The user asks Codex to make the conversation shorter, or Codex refused that.
     pub fn compacts(&mut self, asked: bool) {
-        self.asked_to_compact = match asked {
-            true => self.asked_to_compact + 1,
-            false => self.asked_to_compact.saturating_sub(1),
-        };
+        self.compactions.ask(asked);
     }
 
     /// Codex is about to get another message for the turn.
@@ -287,6 +282,12 @@ impl Conversation {
         if method == "turn/started" {
             return self.turn_started(&params["turn"]);
         }
+        if method == "thread/compacted"
+            || (is_item && params["item"]["type"] == "contextCompaction")
+        {
+            // This can come after its turn.
+            return self.compacted(method, &params["item"]);
+        }
         let native = params["turnId"].as_str().or(params["turn"]["id"].as_str());
         if native.is_some()
             && let Some(over) = self.over.as_mut().filter(|over| over.is(native))
@@ -345,10 +346,7 @@ impl Conversation {
                     };
                     out.extend([What::Remembered(saved), What::Asked(Box::new(request))]);
                 }
-                let shown = match item["type"] == "contextCompaction" {
-                    true => turn.compaction(item, started, &mut self.asked_to_compact),
-                    false => turn.item(item, started, &self.cwd),
-                };
+                let shown = turn.item(item, started, &self.cwd);
                 out.extend(shown.map(What::Item));
             }
             "turn/plan/updated" if !self.plans_only => {
@@ -437,6 +435,24 @@ impl Conversation {
         shown.into_iter().chain([named]).collect()
     }
 
+    /// News about how the conversation gets shorter.
+    fn compacted(&mut self, method: &str, item: &Value) -> Vec<Event> {
+        let mut out = vec![];
+        let row = match (method, item["id"].as_str()) {
+            ("item/started", Some(id)) => {
+                if let Some(turn) = &mut self.turn {
+                    turn.resumed(&mut out);
+                }
+                Some(self.compactions.started(id))
+            }
+            ("item/completed", Some(id)) => self.compactions.ended(id),
+            ("thread/compacted", _) => self.compactions.news(),
+            _ => None,
+        };
+        out.extend(row.map(What::Item));
+        events(self.current(), out)
+    }
+
     /// The turn that runs, or an empty name.
     fn current(&self) -> &str {
         self.turn.as_ref().map_or("", |turn| &turn.id)
@@ -466,11 +482,7 @@ impl Conversation {
 
     fn turn_ended(&mut self, ended: &Value) -> Vec<Event> {
         // Some versions of Codex end the turn without ending this.
-        let turn = self.turn.iter_mut();
-        let compacting: Vec<_> = turn.flat_map(|turn| turn.compacting.drain(..)).collect();
-        let compacted = compacting
-            .into_iter()
-            .map(|(_, by_user)| compaction_for(false, by_user));
+        let compacted = self.compactions.end_all().into_iter();
         let mut out = events(self.current(), compacted.map(What::Item));
         let failed = ended["status"] == "failed";
         let outcome = if failed {
@@ -551,6 +563,7 @@ impl Conversation {
             out.push(pending.answered(Answer::too_late("Interrupted")));
         }
         self.subagents.turn_ended();
+        self.compactions.forget();
         if let Some(retry) = turn.retry.take() {
             out.push(match &outcome {
                 Outcome::Completed { .. } => retry.line(ToolStatus::Completed, None),
@@ -769,25 +782,6 @@ impl Turn {
             return rest;
         }
         self.tool(id, item, started, cwd)
-    }
-
-    /// The first one that begins after the user asked is the user's.
-    fn compaction(&mut self, item: &Value, started: bool, asked: &mut usize) -> Option<Item> {
-        let id = item["id"].as_str()?;
-        let known = self.compacting.iter().position(|(known, _)| known == id);
-        let by_user = match known {
-            Some(at) if started => self.compacting[at].1,
-            Some(at) => self.compacting.remove(at).1,
-            None => {
-                let by_user = *asked > 0;
-                *asked = asked.saturating_sub(1);
-                if started {
-                    self.compacting.push((id.into(), by_user));
-                }
-                by_user
-            }
-        };
-        Some(compaction_for(started, by_user))
     }
 
     fn tool(&mut self, id: &str, item: &Value, started: bool, cwd: &str) -> Option<Item> {
@@ -1215,26 +1209,6 @@ mod tests {
         };
         assert!(items[0].completed && !items[1].completed);
         assert_eq!(items[1].status.as_deref(), Some("in_progress"));
-    }
-
-    #[test]
-    fn only_the_first_shorter_conversation_after_the_users_wish_is_theirs() {
-        let mut codex = conversation();
-        codex.compacts(true);
-        codex.compacts(true);
-        codex.compacts(false);
-        let item = |id: &str| json!({ "item": { "type": "contextCompaction", "id": id } });
-        let row = |started, by_user| vec![What::Item(compaction_for(started, by_user))];
-        assert_eq!(say(&mut codex, "item/started", item("a")), row(true, true));
-        assert_eq!(say(&mut codex, "item/started", item("b")), row(true, false));
-        assert_eq!(
-            say(&mut codex, "item/completed", item("a")),
-            row(false, true)
-        );
-        // Some versions of Codex do not end the last one.
-        let ended = finish(&mut codex, json!({ "id": "n1", "status": "completed" }));
-        assert_eq!(ended[..1], row(false, false));
-        assert!(matches!(ended[1], What::Ended(_)));
     }
 
     #[test]

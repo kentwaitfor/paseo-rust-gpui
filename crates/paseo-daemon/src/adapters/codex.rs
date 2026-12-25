@@ -3,6 +3,7 @@
 
 mod asides;
 mod background;
+mod compactions;
 mod conversation;
 mod form;
 mod history;
