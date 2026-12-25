@@ -25,7 +25,9 @@ mod diffs;
 mod live;
 mod merges;
 mod pull_request_actions;
+mod pull_request_details;
 mod pull_requests;
+mod searches;
 mod worktrees;
 
 pub use pull_requests::describe as describe_pull_request;
@@ -112,6 +114,14 @@ pub async fn answer(
                 Err(other) => other,
                 answered => return answered,
             };
+            let other = match pull_request_details::answer(daemon, other).await {
+                Err(other) => other,
+                answered => return answered,
+            };
+            let other = match searches::answer(daemon, other).await {
+                Err(other) => other,
+                answered => return answered,
+            };
             return live::answer(daemon, other, text, outbox).await;
         }
     };
@@ -121,12 +131,17 @@ pub async fn answer(
 async fn status(daemon: &Daemon, request: CheckoutStatusRequest) -> CheckoutStatusResponse {
     let folder = daemon.workspaces.absolute(&request.cwd);
     daemon.workspaces.look(&folder);
+    let shown = |report: Option<Report>, request| {
+        let web = report
+            .as_ref()
+            .and_then(|report| daemon.code_hosts.shown(&folder, report).1);
+        status_of(report, web, request)
+    };
     let payload = match daemon.workspaces.repository(&folder).await {
-        Ok(report) => {
-            let web = report
-                .as_ref()
-                .and_then(|report| daemon.code_hosts.shown(&folder, report).1);
-            status_of(report, web, request)
+        Ok(report) => shown(report, request),
+        // What was known before still counts.
+        Err(_) if let Some(before) = daemon.workspaces.state_of(&folder) => {
+            shown(Some(before), request)
         }
         Err(error) => {
             let mut none = no_repository(request);
@@ -276,7 +291,11 @@ async fn commits(
     daemon: &Daemon,
     request: CheckoutCommitsListRequest,
 ) -> CheckoutCommitsListResponse {
-    let found = git::commits(&daemon.workspaces.absolute(&request.cwd)).await;
+    let found = git::commits(
+        &daemon.workspaces.absolute(&request.cwd),
+        daemon.workspaces.all_worktrees(),
+    )
+    .await;
     let error = found.as_ref().err().map(unknown);
     let found = found.unwrap_or_default();
     let is_new = |commit: &Commit| found.unpushed.contains(&commit.id);
