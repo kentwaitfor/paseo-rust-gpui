@@ -640,7 +640,12 @@ impl Passage {
         } else {
             selected.end >= line.range.end && selected.start < line.range.end
         };
-        let is_shown = !(is_hard && self.spaces == Spaces::Keep { is_colored: true });
+        let is_shown = match self.spaces {
+            Spaces::Collapse => true,
+            Spaces::Keep { is_colored } if is_hard => !is_colored,
+            // The space that the line ends with has been marked as a letter.
+            Spaces::Keep { .. } => is_last,
+        };
         if reaches_over && is_shown {
             let end = offset + self.x(end);
             marked.push((end, end + space));
