@@ -7,6 +7,7 @@ mod adding;
 mod attach;
 mod attention;
 mod boxes;
+mod changing;
 mod closing;
 mod daemon;
 mod files;
@@ -20,9 +21,9 @@ mod terminal;
 mod terminals;
 mod waiting;
 mod web;
-mod workspaces;
 
 pub use adding::{Added, AddsProjects, Matches};
+pub use changing::ChangesWorkspaces;
 pub use daemon::{
     Answer, Daemon, Delivery, FromTerminal, Hear, History, Switched, Told, Waited, Withdrawn,
 };
@@ -35,4 +36,3 @@ pub use paseo_composer::{Available, Setup};
 pub use screens::Screens;
 pub use terminals::{CloseTab, Find, NewTerminal, init};
 pub use web::Web;
-pub use workspaces::ChangesWorkspaces;
