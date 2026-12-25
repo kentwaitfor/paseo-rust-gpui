@@ -18,6 +18,7 @@ use paseo_protocol::{
     SessionInboundMessage, SubscribeTerminalRequest, TerminalDefaultColors, TerminalInputMessage,
 };
 use paseo_screens::{Daemon, FromTerminal, Hear, Screens, Told, names};
+use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
 use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
@@ -128,10 +129,22 @@ impl Daemon for Asked {
     fn create_terminal(
         &self,
         place: Place,
+        launch: Option<Launch>,
         _: TerminalDefaultColors,
         cx: &mut gpui::App,
     ) -> Task<Result<Option<Terminal>, String>> {
-        self.note(format!("create in {}", place.workspace));
+        let what = launch.map(
+            |Launch {
+                 name,
+                 command,
+                 args,
+             }| { format!(": {name}, {command} {}", args.join(" ")) },
+        );
+        self.note(format!(
+            "create in {}{}",
+            place.workspace,
+            what.unwrap_or_default()
+        ));
         self.answer(Some(named("new")), cx)
     }
 
@@ -596,6 +609,53 @@ fn a_new_terminal_is_to_see_at_once() {
     app.asked.take();
     app.driver.type_text("l");
     assert_eq!(app.asked.take(), ["type new l"]);
+}
+
+#[test]
+fn a_profile_starts_its_program() {
+    let mut app = App::open(WIDE);
+    let mine =
+        json!({ "id": "p", "name": "Mine", "command": "top", "args": ["-d", "{{{prompt}}}"] });
+    let mut told = Told {
+        host: Some("host".into()),
+        is_connected: true,
+        profiles: Profile::all(None),
+        directory: directory(vec![]),
+        ..Told::default()
+    };
+    app.follow(told.clone());
+    app.driver.click(&row("one"));
+    app.list("one", &[]);
+    app.driver.click(&list::NEW_TAB);
+    for profile in ["claude", "codex", "opencode", "pi"] {
+        assert!(app.is_there(&list::terminal_profile(profile)), "{profile}");
+    }
+    // The user changes them while the menu is open.
+    told.profiles = Profile::all(Some(&[from(mine)]));
+    app.follow(told.clone());
+    assert!(!app.is_there(&list::terminal_profile("claude")));
+    app.driver.click(&list::terminal_profile("p"));
+    assert_eq!(wanted(&app), ["create in one: Mine, top -d"]);
+
+    // One at a time.
+    app.driver.click(&list::NEW_TAB);
+    app.driver.click(&list::terminal_profile("p"));
+    app.driver.click(&list::NEW_TERMINAL);
+    assert!(wanted(&app).is_empty());
+    app.driver.wait(WHILE);
+    app.driver.click(&list::terminal_profile("p"));
+    assert_eq!(wanted(&app), ["create in one: Mine, top -d"]);
+
+    // It waits for the daemon with what it is to start.
+    app.driver.wait(WHILE);
+    told.is_connected = false;
+    app.follow(told.clone());
+    app.driver.click(&list::NEW_TAB);
+    app.driver.click(&list::terminal_profile("p"));
+    assert!(wanted(&app).is_empty());
+    told.is_connected = true;
+    app.follow(told);
+    assert_eq!(wanted(&app), ["create in one: Mine, top -d"]);
 }
 
 #[test]

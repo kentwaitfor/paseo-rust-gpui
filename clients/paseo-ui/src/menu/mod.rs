@@ -439,12 +439,14 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                     .text_color(DONE)
                     .into_any_element(),
             ),
-            Status::Idle => item.icon.map(|(drawing, size)| {
-                let drawing = drawing.draw(size, sizing);
-                drawing
-                    .text_color(colors.foreground_muted)
-                    .into_any_element()
-            }),
+            Status::Idle => match item.icon {
+                Some((drawing, size)) => {
+                    let drawing = drawing.draw(size, sizing);
+                    let color = colors.foreground_muted;
+                    Some(drawing.text_color(color).into_any_element())
+                }
+                None => item.has_room_for_icon.then(|| div().into_any_element()),
+            },
         };
         let (label, is_idle) = match &item.status {
             Status::Pending(label) | Status::Done(label) => (label, false),

@@ -259,6 +259,7 @@ impl Screens {
         });
         self.row
             .update(cx, |view, cx| view.show(tabs.unwrap_or_default(), cx));
+        self.offer_new_tabs(cx);
 
         self.show_chats(cx);
         self.show_terminals(window, cx);
@@ -491,7 +492,8 @@ impl Screens {
                 }
                 self.show(window, cx);
             }
-            TabsEvent::New(NewTab::Terminal) => self.new_terminal(window, cx),
+            TabsEvent::New(NewTab::Terminal) => self.new_terminal(None, window, cx),
+            TabsEvent::New(NewTab::Profile(id)) => self.start_profile(id, window, cx),
             TabsEvent::Close(closing, tab) => self.close_tabs(*closing, tab, window, cx),
             TabsEvent::CopyId(tab) => copy_id(tab, cx),
             TabsEvent::Rename(Subject::Terminal(id)) => self.rename_terminal(id, window, cx),

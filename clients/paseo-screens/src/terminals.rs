@@ -6,12 +6,16 @@ use gpui::{
 };
 use paseo_client::directory::Progress;
 use paseo_client::terminals::{Place, Terminal};
+use paseo_terminal::profiles::{Launch, Profile, Sign};
+use paseo_ui::icon::Icon;
 use paseo_ui::overlay;
+use paseo_ui::provider_icon::ProviderIcon;
 use paseo_ui::rename::Rename;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::{Subject, WorkspaceKey};
+use paseo_workspaces_view::{NewTabs, TerminalProfile};
 
 use crate::names;
 use crate::screens::Screens;
@@ -46,8 +50,8 @@ pub fn init(cx: &mut App) {
 
 /// A terminal that the user wants in a workspace.
 pub(crate) enum Making {
-    /// It is asked for once the daemon is there.
-    Waits,
+    /// It is asked for once the daemon is there. Without a launch, it gets the user's shell.
+    Waits(Option<Launch>),
     Asked(Task<()>),
 }
 
@@ -70,7 +74,11 @@ impl Screens {
                 });
             });
         }
-        hear::<NewTerminal>(Self::new_terminal, window, cx);
+        hear::<NewTerminal>(
+            |screens, window, cx| screens.new_terminal(None, window, cx),
+            window,
+            cx,
+        );
         hear::<CloseTab>(Self::close_shown, window, cx);
         let (window, screens) = (window.window_handle(), cx.weak_entity());
         App::on_action(cx, move |_: &Find, cx| {
@@ -105,8 +113,31 @@ impl Screens {
         })
     }
 
+    pub(crate) fn offer_new_tabs(&self, cx: &mut Context<Self>) {
+        let making = self.selected.as_ref().and_then(|key| self.making.get(key));
+        let new = NewTabs {
+            profiles: self.told.profiles.iter().map(offered).collect(),
+            is_making_terminal: making.is_some(),
+        };
+        self.row.update(cx, |row, cx| row.offer(&new, cx));
+    }
+
+    pub(crate) fn start_profile(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut profiles = self.told.profiles.iter();
+        // The daemon may have lost it since the menu opened.
+        if let Some(profile) = profiles.find(|profile| profile.id == id) {
+            let launch = profile.launch();
+            self.new_terminal(Some(launch), window, cx);
+        }
+    }
+
     /// Only one at a time for each workspace.
-    pub(crate) fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn new_terminal(
+        &mut self,
+        launch: Option<Launch>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(key) = self.selected.clone() else {
             return;
         };
@@ -119,11 +150,12 @@ impl Screens {
             toast::show(Toast::error("Workspace path is not available yet"), cx);
             return;
         }
-        self.making.insert(key, Making::Waits);
+        self.making.insert(key, Making::Waits(launch));
         if !self.make_terminal(window, cx) {
             let text = "Preparing workspace, opening terminal when ready...";
             toast::show(Toast::new(text), cx);
         }
+        self.offer_new_tabs(cx);
     }
 
     /// Asks for the terminal that the open workspace waits for. False if it has to go on waiting.
@@ -131,14 +163,15 @@ impl Screens {
         let Some(key) = self.selected.clone() else {
             return false;
         };
-        let Some(Making::Waits) = self.making.get(&key) else {
-            return false;
-        };
         let Some(place) = self.place().filter(|_| self.told.is_connected) else {
             return false;
         };
+        let Some(Making::Waits(launch)) = self.making.get(&key) else {
+            return false;
+        };
+        let launch = launch.clone();
         let colors = default_colors(&cx.theme().colors.terminal);
-        let made = self.daemon.create_terminal(place, colors, cx);
+        let made = self.daemon.create_terminal(place, launch, colors, cx);
         let own = key.clone();
         let task = cx.spawn_in(window, async move |screens, cx| {
             let made = made.await;
@@ -197,6 +230,18 @@ impl Screens {
         let _ = self
             .shell
             .update(cx, |shell, cx| shell.open_sheet(name, rename, window, cx));
+    }
+}
+
+fn offered(profile: &Profile) -> TerminalProfile {
+    TerminalProfile {
+        id: profile.id.clone(),
+        name: profile.name.clone(),
+        icon: match profile.sign() {
+            Sign::Chosen(provider) => Some(Icon::of_provider(&provider)),
+            Sign::Guessed(provider) => ProviderIcon::named(&provider).map(Icon::Provider),
+            Sign::None => None,
+        },
     }
 }
 

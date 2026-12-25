@@ -31,6 +31,7 @@ pub struct Item<A> {
     pub(super) does: Does<A>,
     pub(super) description: Option<SharedString>,
     pub(super) icon: Option<(Icon, Pixels)>,
+    pub(super) has_room_for_icon: bool,
     pub(super) mark: Mark,
     pub(super) shortcut: Option<Shortcut>,
     pub(super) hint: Option<SharedString>,
@@ -106,6 +107,7 @@ impl<A> Item<A> {
             does,
             description: None,
             icon: None,
+            has_room_for_icon: false,
             mark: Mark::None,
             shortcut: None,
             hint: None,
@@ -131,6 +133,13 @@ impl<A> Item<A> {
     #[must_use]
     pub const fn icon_of(mut self, icon: Icon, size: Pixels) -> Self {
         self.icon = Some((icon, size));
+        self
+    }
+
+    /// Its label starts where that of an item with an icon does.
+    #[must_use]
+    pub const fn room_for_icon(mut self) -> Self {
+        self.has_room_for_icon = true;
         self
     }
 

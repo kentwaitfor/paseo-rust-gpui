@@ -7,16 +7,16 @@ use jiff::Zoned;
 use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::connection::State;
-use paseo_client::directory;
 use paseo_client::hello::{ClientId, Introduction};
 use paseo_client::terminals;
 use paseo_client::upload::File;
-use paseo_network::{Client, Event, NewTerminal, News, Viewer};
+use paseo_network::{Client, Event, Followed, FollowedConfig, NewTerminal, News, Viewer};
 use paseo_protocol::{
     ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId, SessionInboundMessage,
     SessionOutboundMessage, SubscribeTerminalRequest, TerminalDefaultColors, WSClientType,
 };
 use paseo_screens::{Daemon, FromTerminal, Hear, Screens, Told};
+use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::Shell;
 use paseo_ui::storage::Storage;
@@ -124,14 +124,20 @@ impl Daemon for Connected {
     fn create_terminal(
         &self,
         place: terminals::Place,
+        launch: Option<Launch>,
         colors: TerminalDefaultColors,
         cx: &mut App,
     ) -> Task<Result<Option<terminals::Terminal>, String>> {
         let client = self.client.clone();
-        let new = NewTerminal {
+        let mut new = NewTerminal {
             colors: Some(colors),
             ..NewTerminal::default()
         };
+        if let Some(launch) = launch {
+            new.name = Some(launch.name);
+            new.command = Some(launch.command);
+            new.args = Some(launch.args);
+        }
         cx.spawn(async move |_| client.create_terminal(&place, new).await.map_err(why))
     }
 
@@ -226,7 +232,11 @@ fn now(_: &App) -> Zoned {
     Zoned::now()
 }
 
-fn told(client: &Client, directory: directory::Shown) -> Told {
+fn told(client: &Client, directory: &Followed, config: &FollowedConfig) -> Told {
+    let config = config.shown().config;
+    let profiles = config
+        .as_ref()
+        .and_then(|config| config.terminal_profiles.as_deref());
     let status = client.status();
     let server = status.server.as_ref();
     let can = |feature| server.is_some_and(|server| server.can(feature));
@@ -241,7 +251,8 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
             owns_sizes: can("terminal-size-ownership"),
             owns_colors: can("terminal-palette-ownership"),
         },
-        directory,
+        profiles: Profile::all(profiles),
+        directory: directory.shown(),
     }
 }
 
@@ -258,11 +269,11 @@ fn show_screens(shell: &Entity<Shell>, client: &Client, window: &mut Window, cx:
     let screens = screens.downgrade();
 
     let (own, view) = (client.clone(), screens.clone());
-    let mut directory = client.directory();
+    let (mut directory, config) = (client.directory(), client.daemon_config());
     window
         .spawn(cx, async move |cx| {
-            while let Some(shown) = directory.changed().await {
-                let told = told(&own, shown);
+            while directory.changed().await.is_some() {
+                let told = told(&own, &directory, &config);
                 // There may be no window any more.
                 let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
             }
@@ -270,12 +281,24 @@ fn show_screens(shell: &Entity<Shell>, client: &Client, window: &mut Window, cx:
         .detach();
 
     let (own, view) = (client.clone(), screens.clone());
-    let (directory, mut news) = (client.directory(), client.follow());
+    let (directory, mut config) = (client.directory(), client.daemon_config());
+    window
+        .spawn(cx, async move |cx| {
+            while config.changed().await.is_some() {
+                let told = told(&own, &directory, &config);
+                let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
+            }
+        })
+        .detach();
+
+    let (own, view) = (client.clone(), screens.clone());
+    let (directory, config) = (client.directory(), client.daemon_config());
+    let mut news = client.follow();
     window
         .spawn(cx, async move |cx| {
             while let Some(news) = news.recv().await {
                 if matches!(news, News::State(_)) {
-                    let told = told(&own, directory.shown());
+                    let told = told(&own, &directory, &config);
                     let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
                 }
             }

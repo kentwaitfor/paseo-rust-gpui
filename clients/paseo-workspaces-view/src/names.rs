@@ -50,6 +50,10 @@ pub const NEW_TAB: Name = Name::new("workspace-new-tab-button");
 pub const NEW_TAB_MENU: Name = Name::new("workspace-new-tab-menu");
 pub const NEW_TERMINAL: Name = Name::new("workspace-new-tab-menu-terminal");
 
+pub fn terminal_profile(id: &str) -> Name {
+    Name::of("workspace-new-tab-menu-terminal-profile", id)
+}
+
 /// The cross on it.
 pub fn close_tab(subject: &Subject) -> Name {
     match subject {

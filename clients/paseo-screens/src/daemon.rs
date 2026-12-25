@@ -9,6 +9,7 @@ use paseo_protocol::{
     SessionInboundMessage, SubscribeTerminalRequest, SubscribeTerminalResponsePayload,
     TerminalDefaultColors, TerminalStreamExitPayload,
 };
+use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
 
 pub trait Daemon {
@@ -28,11 +29,12 @@ pub trait Daemon {
         hear: Hear<terminals::List>,
         cx: &mut App,
     ) -> Task<()>;
-    /// Starts the user's shell in a new terminal. `None` if the daemon made none and does not say
+    /// Starts something in a new terminal, or the user's shell. `None` if the daemon made none and does not say
     /// why. An error is for the user to read, here and below.
     fn create_terminal(
         &self,
         place: terminals::Place,
+        launch: Option<Launch>,
         colors: TerminalDefaultColors,
         cx: &mut App,
     ) -> Task<Result<Option<terminals::Terminal>, String>>;
@@ -81,5 +83,7 @@ pub struct Told {
     pub adds_loose_workspaces: bool,
     /// What it can do with terminals.
     pub terminals: Abilities,
+    /// What the user can start in a new terminal.
+    pub profiles: Vec<Profile>,
     pub directory: directory::Shown,
 }

@@ -62,9 +62,27 @@ pub enum TabsEvent {
 }
 
 /// What a new tab can be about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NewTab {
+    /// With the user's shell.
     Terminal,
+    /// With what the profile with this ID starts.
+    Profile(String),
+}
+
+/// What the menu for new tabs offers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewTabs {
+    pub profiles: Vec<TerminalProfile>,
+    /// Another terminal is still being made.
+    pub is_making_terminal: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalProfile {
+    pub id: String,
+    pub name: String,
+    pub icon: Option<Icon>,
 }
 
 pub struct TabsView {
@@ -88,11 +106,7 @@ impl TabsView {
     pub fn new(clock: impl Fn(&App) -> Zoned + 'static, cx: &mut Context<Self>) -> Self {
         let new_tab = cx.new(|cx| {
             let mut menu = Menu::new(names::NEW_TAB_MENU, Opens::Below, cx).least_width(px(200.));
-            let terminal = TabsEvent::New(NewTab::Terminal);
-            let terminal = Item::new(names::NEW_TERMINAL, "Terminal", terminal)
-                .icon_of(Icon::SquareTerminal, icon::SM)
-                .shortcut(NEW_TERMINAL);
-            menu.show(vec![terminal.into()], cx);
+            menu.show(entries_for_new(&NewTabs::default()), cx);
             menu
         });
         Self {
@@ -120,6 +134,11 @@ impl TabsView {
         }
         self.tabs = tabs;
         cx.notify();
+    }
+
+    pub fn offer(&mut self, new: &NewTabs, cx: &mut Context<Self>) {
+        let entries = entries_for_new(new);
+        self.new_tab.update(cx, |menu, cx| menu.show(entries, cx));
     }
 
     /// These have a spinner in place of their cross.
@@ -440,6 +459,29 @@ impl Render for TabsView {
             }))
             .into_any_element()
     }
+}
+
+fn entries_for_new(new: &NewTabs) -> Vec<Entry<TabsEvent>> {
+    let terminal = TabsEvent::New(NewTab::Terminal);
+    let terminal = Item::new(names::NEW_TERMINAL, "Terminal", terminal)
+        .icon_of(Icon::SquareTerminal, icon::SM)
+        .shortcut(NEW_TERMINAL)
+        .disabled(new.is_making_terminal);
+    let mut entries = vec![terminal.into()];
+    if !new.profiles.is_empty() {
+        entries.extend([Entry::Separator, Entry::Label("Terminal profiles".into())]);
+    }
+    entries.extend(new.profiles.iter().map(|profile| {
+        let event = TabsEvent::New(NewTab::Profile(profile.id.clone()));
+        let name = names::terminal_profile(&profile.id);
+        let item = Item::new(name, profile.name.clone(), event).disabled(new.is_making_terminal);
+        let item = match profile.icon {
+            Some(own) => item.icon_of(own, icon::SM),
+            None => item.room_for_icon(),
+        };
+        item.into()
+    }));
+    entries
 }
 
 /// While it has none, its tab is as wide as this needs.

@@ -17,5 +17,5 @@ mod tabs;
 mod view;
 
 pub use header::HeaderView;
-pub use tabs::{NewTab, TabsEvent, TabsView};
+pub use tabs::{NewTab, NewTabs, TabsEvent, TabsView, TerminalProfile};
 pub use view::{ListEvent, ListView};
