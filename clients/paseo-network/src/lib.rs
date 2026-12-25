@@ -13,6 +13,7 @@ mod network;
 mod projects;
 mod prompts;
 mod providers;
+mod references;
 mod shelf;
 #[cfg(not(target_family = "wasm"))]
 mod sqlite;

@@ -132,7 +132,7 @@ impl AddProject {
         let choices = choices.collect();
         self.location.picker.update(cx, |picker, cx| {
             picker.set_nothing_found(nothing, cx);
-            picker.set_waiting(waits, cx);
+            picker.set_searching(waits, cx);
             picker.show(choices, Some(chosen), cx);
         });
         cx.notify();

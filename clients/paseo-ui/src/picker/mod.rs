@@ -112,8 +112,8 @@ pub struct Picker<T> {
     stays_open: bool,
     /// Nothing can be picked meanwhile.
     is_busy: bool,
-    /// What it shows answers an earlier search.
-    is_waiting: bool,
+    /// The choices are still those of an earlier search.
+    is_searching: bool,
     /// Below the list.
     footer: Option<AnyView>,
     _sheet: [Subscription; 2],
@@ -144,7 +144,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             has_header: false,
             stays_open: false,
             is_busy: false,
-            is_waiting: false,
+            is_searching: false,
             footer: None,
             name,
             title: title.into(),
@@ -217,10 +217,10 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         cx.notify();
     }
 
-    /// While what is searched for has not been found yet, Return picks nothing by itself.
-    pub fn set_waiting(&mut self, is_waiting: bool, cx: &mut Context<Self>) {
-        if self.is_waiting != is_waiting {
-            self.is_waiting = is_waiting;
+    /// While somebody else searches, Return picks nothing by itself.
+    pub fn set_searching(&mut self, is_searching: bool, cx: &mut Context<Self>) {
+        if self.is_searching != is_searching {
+            self.is_searching = is_searching;
             self.find(cx);
         }
     }
@@ -234,6 +234,11 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
     pub fn set_footer(&mut self, footer: Option<AnyView>, cx: &mut Context<Self>) {
         self.footer = footer;
         cx.notify();
+    }
+
+    /// Calls it something else.
+    pub fn set_title(&mut self, title: impl Into<SharedString>) {
+        self.title = title.into();
     }
 
     /// Adds or removes the search the next time it opens, for a list that can be short.
@@ -338,8 +343,8 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         let is_ranked = finds != Finds::InOrder && !text.trim().is_empty();
         let chosen = self.shown.iter().position(|index| self.is_chosen(*index));
         let first = (!self.shown.is_empty()).then_some(0);
-        let to = chosen.filter(|_| !is_ranked).or(first);
-        self.go(to.filter(|_| !self.is_waiting));
+        let active = chosen.filter(|_| !is_ranked).or(first);
+        self.go(active.filter(|_| !self.is_searching));
         cx.notify();
     }
 
@@ -475,7 +480,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             .named(Name::of(self.name.as_str(), format!("option-{index}")))
             .role(Role::ListBoxOption)
             .aria_label(choice.label.clone())
-            .aria_selected(is_chosen)
+            .aria_selected(is_chosen || choice.is_checked)
             .when(is_active, |row| row.aria_active_descendant())
             .flex_none()
             .cursor_pointer()
@@ -546,7 +551,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
                     .child(label)
                     .children(description),
             )
-            .children(is_chosen.then(|| {
+            .children((is_chosen || choice.is_checked).then(|| {
                 slot().child(
                     Icon::Check
                         .draw(glyph, sizing)

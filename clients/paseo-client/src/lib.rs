@@ -21,6 +21,7 @@ pub mod projects;
 pub mod prompts;
 pub mod providers;
 pub mod questions;
+pub mod references;
 pub mod subagents;
 pub mod synced;
 pub mod terminals;
