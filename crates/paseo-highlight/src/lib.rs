@@ -8,6 +8,8 @@
 
 mod highlighting;
 mod language;
+mod languages;
+mod lezer;
 mod style;
 mod theme;
 

@@ -1,0 +1,6 @@
+@charset "utf-8"; @import url("a.css") layer(x) screen and (min-width: 10em);
+:root { --main-color: #ff0; --x: calc(1px + 2 * var(--y, 3%)); }
+a:hover > .b + #c ~ d[href^="x" i]::before, * e|f:not(.g):nth-child(2n + 1) { color: rgba(0 0 0 / 50%) !important; margin: -1.5em 0 auto }
+@media (max-width: 600px) and (orientation: landscape) { .a { .b & { width: 10px } &:focus { background: url(x.png) } } }
+@keyframes k { from { top: 0 } 50% { top: 1px } to { top: 2px } } /* comment */
+@supports not (display: grid) { p { float: left } } @font-face { font-family: "A B"; src: local(x) }

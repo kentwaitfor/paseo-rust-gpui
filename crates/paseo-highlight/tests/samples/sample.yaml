@@ -1,0 +1,24 @@
+%YAML 1.2
+---
+a: &anchor !!str "x\n y"
+b: *anchor
+? complex key
+: - 1
+  - [a, {b: c, ? d : e}, 'it''s']
+  - !<tag:x,2000> v
+lit: |2-
+    text
+   more
+fold: >+
+  a
+  b
+
+k with space: plain text # comment
+"q": 'multi
+  line'
+...
+--- # doc
+- - a
+  - b: c
+    d: e
+- x:y http://a.b/#c

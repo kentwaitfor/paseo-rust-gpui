@@ -1,0 +1,2 @@
+<?xml version="1.0"?><!DOCTYPE a [<!ENTITY x "y">]>
+<a:b x="1" y='&amp;'><!-- c --><c>t &#10; &lt;</d><![CDATA[ x ]]></c><e/>< / f><g></a:b></

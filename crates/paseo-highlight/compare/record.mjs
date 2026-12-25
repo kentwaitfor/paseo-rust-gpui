@@ -3,10 +3,12 @@
 //   npm ci --prefix parity
 //   node crates/paseo-highlight/compare/record.mjs
 
-import { writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+
+import { codeBreaker } from "./break-code.mjs";
 
 const TESTS = path.resolve(import.meta.dirname, "../tests");
 const PACKAGE = createRequire(path.resolve(import.meta.dirname, "../../../parity/package.json"))
@@ -48,3 +50,50 @@ write("original-languages.json", {
 
 const plain = ["", "\n", "a", "a\nb", "a\r\nb\r\n", "\n\n x\n", "ä\u2028b\n😀"];
 write("original-plain.json", plain.map((code) => [code, original.highlightCode(code, "notes.txt")]));
+
+// Files in many languages, and what becomes of them with some mistakes. A hash is enough for those, because
+// `differences.mjs` can show where they differ.
+const SAMPLES = path.join(TESTS, "samples");
+const compact = (lines) => lines.map((line) => line.map((token) => [token.text, token.style]));
+function hash(text) {
+  let value = 0xcbf29ce484222325n;
+  for (const byte of Buffer.from(text)) value = BigInt.asUintN(64, (value ^ BigInt(byte)) * 0x100000001b3n);
+  return value.toString(16);
+}
+const hashOf = (code, file) => hash(JSON.stringify(compact(original.highlightCode(code, file))));
+const breakCode = codeBreaker(1);
+const colors = readdirSync(SAMPLES).map((file) => {
+  const code = readFileSync(path.join(SAMPLES, file), "utf8");
+  const steps = original.highlightCodeInSteps(code, file, { firstLines: 3 });
+  let firstLines = steps.next();
+  while (!firstLines.value) firstLines = steps.next();
+  const broken = Array.from({ length: 12 }, () => breakCode(code));
+  return {
+    file,
+    lines: compact(original.highlightCode(code, file)),
+    firstLines: hash(JSON.stringify(compact(firstLines.value))),
+    broken: broken.map((text) => [hashOf(text, file), text]),
+  };
+});
+// One line for each line of code and for each broken one.
+const inLines = (items) => `[\n${items.map((item) => `  ${JSON.stringify(item)}`).join(",\n")}\n ]`;
+const files = colors.map(({ file, lines, firstLines, broken }) =>
+  `{\n "file": "${file}",\n "firstLines": "${firstLines}",\n "lines": ${inLines(lines)},\n "broken": ${inLines(broken)}\n}`);
+writeFileSync(path.join(TESTS, "original-colors.json"), `[\n${files.join(",\n")}\n]\n`);
+
+// Long or deeply nested code, where Lezer keeps its tree in other ways: a start, a piece, how often it comes, an end.
+const long = [
+  ["a.js", "(", "a, ", 400, "b).name()"],
+  ["a.py", "(", "a, ", 400, "b).name()"],
+  ["a.cpp", "l//p\n\n", "// A comment that is as long as many others.\n", 24, "\n#ifdef A_NAME\n\nANOTHER_NAME::p"],
+  ["a.cpp", "l//p\n\n", "// A comment that is as long as many others.\n", 21, "\n#ifdef A_NAMEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE\n\nANOTHER_NAME::p"],
+  ["a.yaml", " #", "\n", 1, ":"],
+  ["a.js", "", "a + ", 2000, "b"],
+  ["a.java", "x = ", "f(", 1500, "1"],
+  ["a.json", "", '"${', 3000, ""],
+  ["a.json", "", '{"a": [', 3000, "1"],
+  ["a.py", "", "{\n ", 3000, "1"],
+  ["a.php", "<?php ", "x?:", 3000, "1"],
+];
+write("original-long.json", long.map(([file, start, piece, count, end]) =>
+  [file, start, piece, count, end, hashOf(start + piece.repeat(count) + end, file)]));
