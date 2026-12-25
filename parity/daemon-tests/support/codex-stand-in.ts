@@ -23,6 +23,11 @@ export class CodexStandIn {
     mkdirSync(path.join(this.#folder, "stand-in-fail"), { recursive: true });
   }
 
+  /** Programs that start from now on say that they have this version, and leave out what it does not have. */
+  pretendToBe(version: string): void {
+    writeFileSync(path.join(this.#folder, "stand-in-version"), version);
+  }
+
   /** From now on, requests with this method get no answer until `release`. With "exit" the program does not end. */
   hold(method: string): void {
     writeFileSync(this.#file("stand-in-hold", method), "");

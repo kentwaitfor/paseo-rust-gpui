@@ -32,7 +32,9 @@ struct Own {
 
 /// As in Paseo, what helpers leave running is not in it.
 pub struct Background {
-    thread: String,
+    /// The conversation is the last one. Those before it are the ones that it left with work going
+    /// on. See [`Background::follow`].
+    threads: Mutex<Vec<String>>,
     own: Mutex<Own>,
     /// Says that the list can be different now.
     changed: watch::Sender<()>,
@@ -43,7 +45,7 @@ pub struct Background {
 impl Background {
     pub fn new(thread: String) -> Self {
         Self {
-            thread,
+            threads: Mutex::new(vec![thread]),
             own: Mutex::default(),
             changed: watch::Sender::new(()),
             listed: watch::Sender::default(),
@@ -54,6 +56,12 @@ impl Background {
         self.changed.subscribe()
     }
 
+    /// The conversation goes on in another thread. What runs in the old one still counts.
+    pub fn follow(&self, thread: String) {
+        lock(&self.threads).push(thread);
+        self.change();
+    }
+
     /// The list can be different now.
     pub fn change(&self) {
         self.changed.send_replace(());
@@ -62,7 +70,7 @@ impl Background {
     pub fn notice(&self, method: &str, params: &Value) {
         let thread = params["threadId"].as_str();
         let thread = thread.or(params["thread"]["id"].as_str());
-        if thread.is_some_and(|thread| thread != self.thread) {
+        if thread.is_some_and(|thread| !self.is_current(thread)) {
             return;
         }
         let item = &params["item"];
@@ -79,6 +87,12 @@ impl Background {
             _ => return,
         }
         self.change();
+    }
+
+    fn is_current(&self, thread: &str) -> bool {
+        lock(&self.threads)
+            .last()
+            .is_some_and(|last| last == thread)
     }
 
     fn is_own(&self, terminal: &Value) -> bool {
@@ -115,29 +129,42 @@ impl Background {
 
     /// Asks for everything that goes on without a turn.
     async fn read(&self, talk: &Talk) -> Result<Vec<Work>, Refusal> {
+        let threads = lock(&self.threads).clone();
         let mut all = vec![];
-        let mut cursor = Value::Null;
-        loop {
-            let mut params = json!({ "threadId": self.thread });
-            if !cursor.is_null() {
-                params["cursor"] = cursor;
+        for thread in &threads {
+            let terminals = terminals(&talk.server, thread).await?;
+            if terminals.is_empty() && !self.is_current(thread) {
+                lock(&self.threads).retain(|other| other != thread);
             }
-            let method = "thread/backgroundTerminals/list";
-            let page = talk.server.ask_within(ANSWER_LIMIT, method, params);
-            let mut page = page.await?;
-            let terminals = page["data"].as_array().into_iter().flatten();
-            let terminals = terminals.filter(|terminal| !self.is_own(terminal));
-            all.extend(terminals.map(|terminal| Work {
-                id: json!([self.thread, terminal["processId"]]).to_string(),
+            let shown = terminals.iter().filter(|terminal| !self.is_own(terminal));
+            all.extend(shown.map(|terminal| Work {
+                id: json!([thread, terminal["processId"]]).to_string(),
                 kind: "shell".into(),
                 description: None,
                 command: text(&terminal["command"]),
                 can_stop: true,
             }));
-            cursor = page["nextCursor"].take();
-            if !cursor.is_string() {
-                return Ok(all);
-            }
+        }
+        Ok(all)
+    }
+}
+
+/// The commands that a thread runs.
+async fn terminals(server: &Server, thread: &str) -> Result<Vec<Value>, Refusal> {
+    let mut all = vec![];
+    let mut cursor = Value::Null;
+    loop {
+        let mut params = json!({ "threadId": thread });
+        if !cursor.is_null() {
+            params["cursor"] = cursor;
+        }
+        let method = "thread/backgroundTerminals/list";
+        let mut page = server.ask_within(ANSWER_LIMIT, method, params).await?;
+        let terminals = page["data"].as_array_mut().map(std::mem::take);
+        all.extend(terminals.into_iter().flatten());
+        cursor = page["nextCursor"].take();
+        if !cursor.is_string() {
+            return Ok(all);
         }
     }
 }

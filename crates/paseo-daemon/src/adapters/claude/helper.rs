@@ -1,7 +1,7 @@
 //! The process that runs Anthropic's Agent SDK, which only exists for Node and Python. The SDK
 //! starts the user's own `claude`. One helper has one conversation.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -14,6 +14,8 @@ use crate::providers::ProviderError;
 /// Claude Code reads the project and starts its MCP servers before it answers.
 const OPEN_LIMIT: Duration = Duration::from_secs(90);
 const ANSWER_LIMIT: Duration = Duration::from_secs(30);
+/// There can be many files.
+const REWIND_LIMIT: Duration = Duration::from_secs(300);
 /// After this the helper is ended instead, which stops Claude for sure.
 const INTERRUPT_LIMIT: Duration = Duration::from_secs(5);
 const END_LIMIT: Duration = Duration::from_secs(3);
@@ -61,6 +63,25 @@ fn folder() -> Option<PathBuf> {
         return Some(beside);
     }
     cfg!(debug_assertions).then(|| [env!("CARGO_MANIFEST_DIR"), NAME].iter().collect())
+}
+
+/// Copies a saved conversation up to a message, and that one too. Gives the id of the copy, which
+/// is beside the original.
+pub async fn fork(file: &Path, session: &str, last: &str) -> Result<String, ProviderError> {
+    let folder = folder().ok_or_else(|| ProviderError("Claude's helper is missing".into()))?;
+    let mut command = program::command("node");
+    command.arg(folder.join("fork.mjs")).arg(file);
+    let copying = command.args([session, last]).kill_on_drop(true).output();
+    let copied = tokio::time::timeout(REWIND_LIMIT, copying).await;
+    let copied = copied.map_err(|_| ProviderError("Claude did not answer in time".into()))?;
+    let copied = program::installed("Claude's helper", copied)?
+        .ok_or_else(|| ProviderError("Claude needs Node.js, which is not installed".into()))?;
+    let id = String::from_utf8_lossy(&copied.stdout).trim().to_owned();
+    if copied.status.success() && !id.is_empty() {
+        return Ok(id);
+    }
+    let why = String::from_utf8_lossy(&copied.stderr).trim().to_owned();
+    Err(ProviderError(why))
 }
 
 impl Helper {
@@ -167,6 +188,13 @@ impl Helper {
         let task = json!({ "task": task });
         self.ask(limit, "stop_task", task).await?;
         Ok(())
+    }
+
+    /// Takes the user's files back to what they were when Claude Code got a message. This changes
+    /// and deletes files. The answer tells whether Claude Code could.
+    pub async fn rewind_files(&self, message: &str) -> Result<Value, ProviderError> {
+        let message = json!({ "message": message });
+        self.ask(REWIND_LIMIT, "rewind_files", message).await
     }
 
     /// The SDK's list of commands and skills.

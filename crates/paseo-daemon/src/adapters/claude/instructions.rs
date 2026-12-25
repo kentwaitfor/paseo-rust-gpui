@@ -68,6 +68,20 @@ impl Instructions {
         self.receipt = Some(self.receipt_for(session));
     }
 
+    /// The conversation goes on in a copy, which has Claude Code's record too.
+    pub fn copied(&mut self, from: &str, to: &str) {
+        if let Some(receipt) = &mut self.receipt
+            && receipt.session_id == from
+        {
+            receipt.session_id = to.into();
+        }
+    }
+
+    /// The conversation begins anew.
+    pub fn forget(&mut self) {
+        self.receipt = None;
+    }
+
     /// Notes in a conversation's saved details which instructions it has.
     pub fn note(&self, session: &str, saved: &mut Map<String, Value>) {
         let own = self.receipt.as_ref();

@@ -10,8 +10,12 @@ import { commandIn, replyTo } from "./replies.ts";
 
 type Fields = Record<string, unknown>;
 
-const VERSION = "0.180.0";
 const HOME = path.join(os.homedir(), ".codex");
+/** A test can choose another one. See support/codex-stand-in.ts. */
+const OTHER_VERSION = path.join(HOME, "stand-in-version");
+const VERSION = existsSync(OTHER_VERSION) ? readFileSync(OTHER_VERSION, "utf8") : "0.180.0";
+/** Later versions cannot take turns off the end of a conversation. */
+const HAS_ROLLBACK = Number(VERSION.split(".")[1]) < 156;
 const LOG = path.join(HOME, "stand-in.jsonl");
 const INVALID_REQUEST = -32600;
 const METHOD_NOT_FOUND = -32601;
@@ -55,6 +59,8 @@ interface Thread {
   approvalPolicy: string;
   archived: boolean;
   prompts: string[];
+  /** The turns of the prompts. */
+  turns: string[];
   turn: Turn | null;
 }
 
@@ -129,6 +135,7 @@ const answers: Record<string, (params: Fields) => Fields> = {
       approvalPolicy: String(params.approvalPolicy ?? "on-request"),
       archived: false,
       prompts: [],
+      turns: [],
       turn: null,
     };
     threads.set(thread.id, thread);
@@ -148,7 +155,38 @@ const answers: Record<string, (params: Fields) => Fields> = {
     loaded(params);
     return {};
   },
-  "thread/read": (params) => ({ thread: { id: saved(params).id, turns: [] } }),
+  "thread/read": (params) => {
+    const { id, prompts, turns } = saved(params);
+    const shownTurns = turns.map((turn, index) => ({
+      id: turn,
+      status: "completed",
+      items: [userMessage(turn, prompts[index] ?? "")],
+    }));
+    return { thread: { id, turns: params.includeTurns ? shownTurns : [] } };
+  },
+  "thread/fork": (params) => {
+    const { cwd, approvalPolicy, prompts, turns } = saved(params);
+    const end = params.beforeTurnId ? turns.indexOf(String(params.beforeTurnId)) : turns.length;
+    if (end < 0) throw new RpcError(INVALID_REQUEST, "turn not found");
+    return {
+      thread: { id: copy({ cwd, approvalPolicy, prompts, turns }, end) },
+      model: params.model,
+      modelProvider: "openai",
+      serviceTier: params.serviceTier,
+      cwd,
+      approvalPolicy,
+      approvalsReviewer: "user",
+      sandbox: { type: "workspaceWrite" },
+    };
+  },
+  "thread/rollback": (params) => {
+    if (!HAS_ROLLBACK) throw new RpcError(METHOD_NOT_FOUND, "thread/rollback was removed");
+    const thread = loaded(params);
+    const end = Math.max(0, thread.turns.length - Number(params.numTurns));
+    Object.assign(thread, { prompts: thread.prompts.slice(0, end), turns: thread.turns.slice(0, end) });
+    save(thread);
+    return { thread: { id: thread.id, turns: [] } };
+  },
   "thread/archive": (params) => setArchived(params, true),
   "thread/unarchive": (params) => setArchived(params, false),
   "thread/backgroundTerminals/list": () => ({
@@ -171,6 +209,7 @@ const answers: Record<string, (params: Fields) => Fields> = {
     const prompt = promptOf(params);
     const earlier = [...thread.prompts];
     thread.prompts.push(prompt);
+    thread.turns.push(turn.id);
     save(thread);
     setImmediate(() => void play(thread, turn, prompt, earlier));
     return { turn: shown(turn, "inProgress") };
@@ -187,6 +226,20 @@ const answers: Record<string, (params: Fields) => Fields> = {
   },
 };
 
+/** Goes on with the first turns of a thread in a new one. */
+function copy(from: Pick<Thread, "cwd" | "approvalPolicy" | "prompts" | "turns">, end: number): string {
+  const prompts = from.prompts.slice(0, end);
+  const turns = from.turns.slice(0, end);
+  const thread: Thread = { ...from, id: randomUUID(), archived: false, prompts, turns, turn: null };
+  threads.set(thread.id, thread);
+  save(thread);
+  return thread.id;
+}
+
+function userMessage(turn: string, text: string): Fields {
+  return { type: "userMessage", id: `user_${turn}`, content: [{ type: "text", text }] };
+}
+
 function promptOf(params: Fields): string {
   const input = params.input as Array<{ type: string; text?: string }>;
   return input.map((part) => (part.type === "text" ? (part.text ?? "") : "")).join("");
@@ -199,6 +252,9 @@ function shown(turn: Turn, status: string): Fields {
 async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[]): Promise<void> {
   const about = { threadId: thread.id, turnId: turn.id };
   notify("turn/started", { threadId: thread.id, turn: shown(turn, "inProgress") });
+  const item = userMessage(turn.id, prompt);
+  notify("item/started", { ...about, item });
+  notify("item/completed", { ...about, item });
   const command = commandIn(prompt);
   let outcome: "done" | "stopped" = "done";
   if (prompt.includes("HOLD_CHILD")) outcome = await turn.stopped;

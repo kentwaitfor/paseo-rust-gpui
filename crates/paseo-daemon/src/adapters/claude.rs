@@ -16,6 +16,7 @@ mod own_tools;
 mod partial_json;
 mod replay;
 mod requests;
+mod rewind;
 mod saved_subagents;
 mod setup;
 mod subagents;
@@ -42,13 +43,14 @@ use self::changes::Effect;
 use self::conversation::{Conversation, Start, written_by_user};
 use self::helper::{Helper, Incoming};
 use self::instructions::Instructions;
+use self::replay::Replayed;
 use self::requests::Ask;
 use self::setup::Version;
 use super::installed::{self, Printed};
 use super::program::{self, Launch};
 use crate::providers::{
-    Changed, Event, Handle, Installation, Levels, Opened, Opening, Pages, Past, Provider,
-    ProviderError, Search, THINKING_LATER, What,
+    Changed, Event, Extent, Handle, Installation, Levels, Opened, Opening, Pages, Past, Provider,
+    ProviderError, Rewound, Search, THINKING_LATER, What,
 };
 
 /// How long Claude Code has to stop something in the background.
@@ -208,7 +210,9 @@ impl Provider for Claude {
                         ..Past::default()
                     });
                 };
-                let (rows, subagents) = replay::read(&file, &cwd)?;
+                let Replayed {
+                    rows, subagents, ..
+                } = replay::read(&file, &cwd)?;
                 Ok(Past {
                     metadata,
                     title: transcripts::given_name(&file)?,
@@ -331,13 +335,13 @@ impl Claude {
             session.metadata = resume.metadata;
             resume.id
         });
-        let subagents = match earlier.clone() {
+        let replayed = match earlier.clone() {
             Some(session) => {
                 let cwd = cwd.clone();
                 self.in_files(move |config| {
                     let file = transcripts::find(config, &cwd, &session);
                     let found = file.and_then(|file| match file {
-                        Some(file) => replay::helpers(&file, &cwd).map(Some),
+                        Some(file) => replay::read(&file, &cwd).map(Some),
                         None => Ok(None),
                     });
                     found.map_err(unreadable)
@@ -347,7 +351,7 @@ impl Claude {
             None => None,
         };
         let conversation = Conversation::new(Start {
-            subagents: subagents.unwrap_or_default(),
+            earlier: replayed.unwrap_or_default(),
             metadata: Conversation::metadata(&cwd, &model_name, config.thinking.as_deref()),
             cwd: cwd.clone(),
             mode,
@@ -605,7 +609,12 @@ impl Talk {
             }
             options["permissionMode"] = state.conversation.mode().into();
             if let Some(session) = state.conversation.session() {
-                options["resume"] = session.into();
+                let name = if state.conversation.is_new() {
+                    "sessionId"
+                } else {
+                    "resume"
+                };
+                options[name] = session.into();
             }
         }
         let opened = Helper::open(&self.cwd, &self.launch, &options, &flags).await;
@@ -626,10 +635,16 @@ impl Talk {
 
     async fn start(&self, turn: &str, prompt: &Prompt) -> Result<(), ProviderError> {
         let lane = Arc::clone(&self.lane).lock_owned().await;
+        if let (Some(words), Some(talk)) = (rewind::typed(prompt), self.own.upgrade()) {
+            talk.begin_rewind(turn, words, lane).await;
+            return Ok(());
+        }
+        let id = Uuid::new_v4().to_string();
         {
             let mut state = self.state.lock().await;
             state.stop_waits = false;
             let events = state.conversation.begin(turn);
+            state.conversation.asks(&id);
             self.publish(events).await;
         }
         let given = async {
@@ -639,7 +654,6 @@ impl Talk {
                 // It was stopped while Claude was starting.
                 return Ok(());
             }
-            let id = Uuid::new_v4().to_string();
             let content = content(prompt);
             let text = written_by_user(&content);
             helper.prompt(&id, content, false).await?;
@@ -732,6 +746,9 @@ impl Talk {
     }
 
     async fn add(&self, turn: &str, prompt: &Prompt) -> Result<bool, ProviderError> {
+        if rewind::typed(prompt).is_some() {
+            return Ok(false);
+        }
         let lane = Arc::clone(&self.lane).lock_owned().await;
         let id = Uuid::new_v4().to_string();
         let (helper, replies) = {
@@ -902,6 +919,23 @@ impl Handle for Talk {
 
     fn commands(&self) -> BoxFuture<'_, Result<Option<Vec<Command>>, ProviderError>> {
         Box::pin(self.list_commands())
+    }
+
+    fn rewind<'a>(
+        &'a self,
+        message: &'a str,
+        extent: Extent,
+    ) -> BoxFuture<'a, Result<Rewound, ProviderError>> {
+        Box::pin(async move {
+            let lane = Arc::clone(&self.lane).lock_owned().await;
+            let done = self.go_back(message, extent).await;
+            self.sent(self.state.lock().await, lane).await;
+            done
+        })
+    }
+
+    fn messages(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>> {
+        Box::pin(self.saved_messages())
     }
 
     fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {

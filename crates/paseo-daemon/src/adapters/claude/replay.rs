@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::background::Notice;
 use super::conversation::compacted;
+use super::rewind::Anchors;
 use super::saved_subagents::{self, Restored, Saved};
 use super::subagents::{HANDBACK, card};
 use super::tasks::Tasks;
@@ -18,11 +19,35 @@ use super::tools::{self, Tools};
 use super::transcripts::{is_own, is_true, records, words};
 use crate::providers::Row;
 
+/// What is in a saved conversation.
+#[derive(Default)]
+pub struct Replayed {
+    pub rows: Vec<Row>,
+    /// What the helpers did.
+    pub subagents: Vec<Change>,
+    /// The helpers that Claude may wake up again.
+    pub helpers: Vec<Restored>,
+    pub anchors: Anchors,
+    pub tasks: Tasks,
+}
+
+impl Replayed {
+    /// The names of the user's messages.
+    pub fn messages(&self) -> Vec<String> {
+        let messages = self.rows.iter().filter_map(|row| match &row.item {
+            Item::UserMessage { message_id, .. } => message_id.clone(),
+            _ => None,
+        });
+        messages.collect()
+    }
+}
+
 /// Reads a conversation, and what its helpers did.
-pub fn read(file: &Path, cwd: &str) -> io::Result<(Vec<Row>, Vec<Change>)> {
+pub fn read(file: &Path, cwd: &str) -> io::Result<Replayed> {
     let mut replay = Replay::new(cwd);
     let mut saved = saved_subagents::read(file, &mut replay)?;
     let mut rows = vec![];
+    let mut anchors = Anchors::default();
     replay.begins();
     records(file, |record| {
         if is_true(&record["isSidechain"]) {
@@ -40,6 +65,7 @@ pub fn read(file: &Path, cwd: &str) -> io::Result<(Vec<Row>, Vec<Change>)> {
                 return;
             }
         }
+        anchors.look(&record);
         let items = replay.tasks.look(&record).into_iter();
         let said = replay.items(&record).into_iter();
         let items: Vec<_> = items.chain(said.map(|item| named(item, &saved))).collect();
@@ -48,16 +74,15 @@ pub fn read(file: &Path, cwd: &str) -> io::Result<(Vec<Row>, Vec<Change>)> {
             at: at.clone(),
         }));
     })?;
-    Ok((rows, saved.changes))
-}
-
-/// Finds the helpers that Claude may wake up again.
-pub fn helpers(file: &Path, cwd: &str) -> io::Result<Vec<Restored>> {
     // Versions of Claude Code without this folder cannot wake up a helper.
-    if !file.with_extension("").join("subagents").is_dir() {
-        return Ok(vec![]);
-    }
-    Ok(saved_subagents::read(file, &mut Replay::new(cwd))?.known)
+    let wakes = file.with_extension("").join("subagents").is_dir();
+    Ok(Replayed {
+        rows,
+        subagents: saved.changes,
+        helpers: if wakes { saved.known } else { vec![] },
+        anchors,
+        tasks: replay.tasks,
+    })
 }
 
 /// A call that started a helper says which one.
@@ -294,7 +319,7 @@ mod tests {
         let file = test.0.join("one.jsonl");
         let lines: String = records.iter().map(|record| format!("{record}\n")).collect();
         std::fs::write(&file, format!("{lines}{{\"type\":\"user\",\"mess")).unwrap();
-        read(&file, "/work").unwrap().0
+        read(&file, "/work").unwrap().rows
     }
 
     #[test]
