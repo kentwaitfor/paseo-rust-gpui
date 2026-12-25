@@ -4021,7 +4021,7 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "paseo-client",
  "paseo-protocol",
- "paseo-search",
+ "paseo-text-match",
  "serde_json",
 ]
 
@@ -4141,10 +4141,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "paseo-search"
-version = "0.22.4-alpha.1"
-
-[[package]]
 name = "paseo-settings"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4196,7 +4192,7 @@ dependencies = [
  "image",
  "paseo-content",
  "paseo-highlight",
- "paseo-search",
+ "paseo-text-match",
  "paseo-ui",
  "serde",
  "serde_json",
