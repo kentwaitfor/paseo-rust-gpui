@@ -15,13 +15,13 @@
  * Numbers can only be compared when both were taken on the same idle machine.
  */
 import { execFile } from "node:child_process";
-import { access, constants, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { access, constants } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { captureFolder, type DaemonProgram, originalDaemon } from "./daemon.ts";
+import { captureFolder, type DaemonProgram } from "./daemon.ts";
+import { machine, percentile, round, save, separateOriginal, stopDaemon } from "./speed-parts.ts";
 import { createMeter, type Meter, type Usage } from "./usage.ts";
 import { World } from "./world.ts";
 
@@ -33,7 +33,6 @@ const WORDS = 1_500;
 const WORD_EVERY_MS = 5;
 const TERMINAL_LINES = 200_000;
 const SHORT_REPLY = "Hello there";
-const STOP_MS = 10_000;
 
 const LONG_REPLY = Array.from({ length: WORDS }, (_, at) => `word${at}`).join(" ");
 
@@ -54,11 +53,6 @@ interface Settings {
   terminal: boolean;
   beforeStart?: string;
   cores?: string;
-}
-
-function percentile(values: number[], share: number): number {
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? Number.NaN;
 }
 
 async function createAgent(client: DaemonClient, world: World, workspaceId: string, reply: string) {
@@ -177,30 +171,6 @@ async function terminalOutput(client: DaemonClient, world: World, workspaceId: s
   return { terminalMs: finished - from, terminalMbReceived: bytes / 2 ** 20 };
 }
 
-/** Asks the daemon to stop, and counts what is left of it 10 s later. */
-async function stopDaemon(world: World, meter: Meter): Promise<Sample> {
-  const from = performance.now();
-  process.kill(world.daemon.pid, "SIGTERM");
-  let stopMs = STOP_MS;
-  while (performance.now() - from < STOP_MS) {
-    await delay(10);
-    if (stopMs === STOP_MS && !isRunning(world.daemon.pid)) stopMs = performance.now() - from;
-  }
-  const left = meter.running();
-  if (left === null) return { stopMs };
-  for (const command of left) console.log(`Still running after the stop: ${command}`);
-  return { stopMs, processesLeft: left.length };
-}
-
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function measure(original: DaemonProgram, label: string, settings: Settings): Promise<Sample> {
   const meter = createMeter(original, `speed-${process.pid}-${label}`, settings.cores);
   let world: World | null = null;
@@ -213,7 +183,7 @@ async function measure(original: DaemonProgram, label: string, settings: Setting
     if (left?.length) console.log(`Ended before the measured start: ${left.join(", ")}`);
     await meter.endAll();
     if (settings.beforeStart) await promisify(execFile)(settings.beforeStart);
-    const unused = await meter.usage(0);
+    const unused = await meter.usage(null);
     peak = meter.watchPeak();
     const from = performance.now();
     await world.daemon.restart();
@@ -256,7 +226,7 @@ async function measure(original: DaemonProgram, label: string, settings: Setting
       idleAfterwardsCpuMs: settled.cpuMs - busy.cpuMs,
       totalCpuMs: settled.cpuMs - unused.cpuMs,
       ...(highest === null ? {} : { highestAnonymousMb: highest }),
-      ...(await stopDaemon(world, meter)),
+      ...(await stopDaemon(world.daemon.pid, meter)),
     };
   } finally {
     peak?.();
@@ -268,8 +238,6 @@ async function measure(original: DaemonProgram, label: string, settings: Setting
   }
 }
 
-const round = (value: number): number => Math.round(value * 100) / 100;
-
 function summarize(samples: Sample[]) {
   return Object.fromEntries(
     Object.keys(samples[0] ?? {}).map((name) => {
@@ -278,11 +246,6 @@ function summarize(samples: Sample[]) {
       return [name, { median, min, max }];
     }),
   );
-}
-
-async function save(file: string, content: unknown): Promise<void> {
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, `${JSON.stringify(content, null, 1)}\n`);
 }
 
 const { values } = parseArgs({
@@ -308,25 +271,13 @@ if (!Number.isInteger(pairs) || pairs < 0) throw new Error("--pairs takes a whol
 if (pairs > 0 && !values.out) throw new Error("--pairs needs --out");
 if (values.daemon) await access(values.daemon, constants.X_OK);
 
-// Two processes of one program share its pages. With a copy, the original daemon shares none with this
-// program, which would make the daemon look smaller.
-const copies = await mkdtemp(path.join(os.tmpdir(), "paseo-speed-"));
-const ownNode = path.join(copies, "node");
-await copyFile(process.execPath, ownNode);
-const original = { ...originalDaemon(), command: ownNode };
+const { original, remove } = await separateOriginal();
 const other = values.daemon
   ? { name: values.daemon, command: path.resolve(values.daemon), args: [], cwd: process.cwd() }
   : original;
 
 const header = {
-  machine: {
-    processor: os.cpus()[0]?.model,
-    cores: os.cpus().length,
-    memoryGb: os.totalmem() / 2 ** 30,
-    system: `${os.platform()} ${os.release()} ${os.arch()}`,
-    node: process.version,
-    loadBefore: round(os.loadavg()[0] ?? 0),
-  },
+  machine: machine(),
   settings: {
     REPEATS: pairs || REPEATS,
     REQUESTS,
@@ -343,7 +294,7 @@ try {
   if (pairs > 0) await measurePairs(path.resolve(values.out ?? ""));
   else await measureOne();
 } finally {
-  await rm(copies, { recursive: true, force: true });
+  await remove();
 }
 
 async function measureOne(): Promise<void> {
