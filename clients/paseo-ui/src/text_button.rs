@@ -34,6 +34,7 @@ const SPINNER: Pixels = px(20.);
 pub struct TextButton {
     name: Name,
     label: SharedString,
+    spoken: Option<SharedString>,
     icon: Option<Icon>,
     look: Look,
     color: Option<Color>,
@@ -47,6 +48,7 @@ impl TextButton {
         Self {
             name,
             label: label.into(),
+            spoken: None,
             icon: None,
             look,
             color: None,
@@ -62,6 +64,13 @@ impl TextButton {
             shows_label: false,
             ..Self::new(name, label, Look::Bare).icon(icon)
         }
+    }
+
+    /// What a screen reader says instead of the label.
+    #[must_use]
+    pub fn spoken(mut self, spoken: impl Into<SharedString>) -> Self {
+        self.spoken = Some(spoken.into());
+        self
     }
 
     #[must_use]
@@ -95,6 +104,7 @@ impl TextButton {
         let Self {
             name,
             label,
+            spoken,
             icon,
             look,
             color,
@@ -128,7 +138,7 @@ impl TextButton {
         let button = div()
             .named(name.clone())
             .role(Role::Button)
-            .aria_label(label.clone())
+            .aria_label(spoken.unwrap_or_else(|| label.clone()))
             .h(form::height(sizing))
             .map(|button| match sizing {
                 _ if !shows_label => button.w(form::height(sizing)),

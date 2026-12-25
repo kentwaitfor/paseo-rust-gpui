@@ -44,7 +44,7 @@ use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 use paseo_workspaces::adding;
 
-use crate::host_config::settings as host_settings;
+use crate::host_config::{providers as host_providers, settings as host_settings};
 use crate::hosts::Hosts;
 use crate::project_config::{Remote, projects};
 use crate::say;
@@ -602,7 +602,7 @@ pub(crate) struct Daemons {
     next: LinkId,
     shown: Option<(LinkId, [Task<()>; 3])>,
     /// Whose projects and own settings the settings show, and what follows them.
-    pages: Option<(LinkId, [Task<()>; 2])>,
+    pages: Option<(LinkId, [Task<()>; 3])>,
 }
 
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.
@@ -781,8 +781,9 @@ impl Daemons {
         if followed != of.as_ref().map(|(id, ..)| *id) {
             self.pages = of.map(|(id, client, server, name)| {
                 let config = self.follow_config(client.clone(), cx);
+                let providers = self.follow_own_providers(&client, cx);
                 let projects = self.follow_projects(client, server, name, cx);
-                (id, [config, projects])
+                (id, [config, providers, projects])
             });
             if self.pages.is_none() {
                 self.settings.update(cx, |settings, cx| {
@@ -814,6 +815,21 @@ impl Daemons {
                     }
                 }
                 next = config.changed().await;
+            }
+        })
+    }
+
+    /// Shows the providers of this daemon in the settings, as long as the task is kept.
+    fn follow_own_providers(&self, client: &Client, cx: &mut Context<Self>) -> Task<()> {
+        let mut providers = client.providers(None);
+        let settings = self.settings.downgrade();
+        cx.spawn(async move |_, cx| {
+            while let Some(told) = providers.changed().await {
+                let told = told.map(|told| host_providers(&told)).map_err(why);
+                let told = settings.update(cx, |settings, cx| settings.set_providers(told, cx));
+                if told.is_err() {
+                    break;
+                }
             }
         })
     }

@@ -5,6 +5,7 @@
 //! [`paseo_ui::shell::Shell`].
 
 mod about;
+mod add_model;
 mod appearance;
 mod chat;
 mod choices;
@@ -24,6 +25,7 @@ mod project_edit;
 mod project_form;
 mod projects;
 mod prompt_sheet;
+mod providers;
 mod resume_sheet;
 mod screen;
 mod script_form;

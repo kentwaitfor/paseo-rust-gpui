@@ -24,7 +24,7 @@ use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
 use sample::{App, Look, Place, host, keys, looks, measured, shell, way};
 
 /// What the port does not have yet, or what has another name in it.
-const MISSING: [&str; 22] = [
+const MISSING: &[&str] = &[
     "compact-shell",
     "wide-shell",
     "leading-region-slot",
@@ -53,12 +53,44 @@ const MISSING: [&str; 22] = [
     "notifications-master-section",
     "notifications-events-section",
     "notifications-plugins-section",
+    // Adding and removing a provider, and what starts the program of one to look for what is wrong.
+    "provider-list-add",
+    "provider-list-add-row",
+    "provider-diagnostic-report",
+    "provider-remove",
+    // Around cards that are compared. They end with what is missing, or with a gap.
+    "host-page-providers-card",
+    "provider-list",
+    "provider-detail-page",
+    "provider-detail",
+    "provider-models",
+    "settings-row-error-dot",
+    "add-custom-model-sheet-layer",
+    // Only its head on a phone, as above.
+    "add-custom-model-sheet",
 ];
 
 /// Texts in rows that open something and in buttons, on the pages of the hosts, of the projects and
 /// about the app. They have no name. What is around them is compared.
-const UNNAMED: [&str; 35] = [
+const UNNAMED: &[&str] = &[
     "What's new",
+    // What is missing. See `MISSING`.
+    "Provider",
+    "Add provider",
+    "Diagnostic report",
+    "Troubleshooting",
+    "Danger zone",
+    "Remove provider",
+    "Deletes this provider from config.json",
+    // Many rows have it.
+    "Not installed",
+    // Both lists of models have them.
+    "Own large",
+    "own/large",
+    "1",
+    "1 · Checked just now",
+    "Providers",
+    "Add",
     // The button beside it is wider with made-up widths, so that it needs two lines.
     "Restart and also close every terminal running on this host.",
     "Online",
@@ -72,6 +104,7 @@ const UNNAMED: [&str; 35] = [
     "Append system prompt",
     "Edit",
     "Edit terminal profile",
+    "Add custom model",
     "Space-separated arguments passed to the command",
     "Reset",
     "Skills",
@@ -111,7 +144,7 @@ fn is_beside_shortcut(text: &str) -> bool {
 }
 
 /// These are as wide as their text, and some of them stand at the end of a line.
-const WIDE_AS_TEXT: [&str; 29] = [
+const WIDE_AS_TEXT: &[&str] = &[
     "sidebar-nav-section-footer-info",
     "community-links-github-star",
     "community-links-sponsor",
@@ -141,6 +174,10 @@ const WIDE_AS_TEXT: [&str; 29] = [
     "host-page-append-system-prompt-edit",
     "host-page-append-system-prompt-reset",
     "host-page-append-system-prompt-save",
+    "provider-detail-back",
+    "provider-detail-title",
+    "provider-shown-models-reset",
+    "provider-refresh",
 ];
 
 const WIDE: [f32; 2] = [1200., 900.];
@@ -195,6 +232,8 @@ fn beside(text: &str) -> Vec<Name> {
         "Default" | "Wide" | "Full" => vec![names::content_width(&text.to_lowercase())],
         "One" => vec![names::select("syntax")],
         "Name" => vec![names::HOST_LOOK_BADGE],
+        "Echo" | "Broken" => vec![names::PROVIDER_TITLE],
+        "Refresh" => vec![names::LOOK_AGAIN],
         "Default view" => vec![names::select("sidebar-view")],
         "v0.22.4" => vec![names::APP_VERSION],
         "Run" => vec![names::RUN_DIAGNOSTIC],
@@ -220,6 +259,7 @@ fn has_own_width(look: &Look) -> bool {
                 | "hosts/tools"
                 | "hosts/terminals"
                 | "hosts/daemon"
+                | "hosts/providers"
                 | "about"
                 | "shortcuts"
         )
@@ -246,6 +286,7 @@ fn too_long(look: &Look) -> Option<Range<f32>> {
         // The texts below these are long.
         "System prompt",
         "Codex",
+        "ACP agent process",
     ];
     // Also in a wide window. The text about all skills moves the whole dialog.
     let longer = ["Control Paseo", "All skills", "Get notifications"];
@@ -332,6 +373,7 @@ fn wrong(look: &Look) -> Vec<String> {
                 | "hosts/tools"
                 | "hosts/terminals"
                 | "hosts/daemon"
+                | "hosts/providers"
                 | "about"
         )
     );
