@@ -109,6 +109,10 @@ impl Settings {
                 }
             }
         }
+        if chosen["tools"]["enabled"].is_boolean() && chosen["mcp"]["enabled"] == false {
+            // The newer switch counts instead of both older ones.
+            chosen["mcp"]["enabled"] = true.into();
+        }
         if let Some(limit) = saved["agents"][LIMIT].as_u64() {
             chosen[LIMIT] = limit.into();
         }
@@ -162,6 +166,20 @@ impl Settings {
             }
             chosen.insert("relay".into(), relay);
         }
+        self
+    }
+
+    /// The daemon was started with an option that turns its tools off, for everybody or only for
+    /// agents. In the second case clients can turn them on again.
+    pub fn without_tools(self, for_all: bool, for_agents: bool) -> Self {
+        let mut off = Map::new();
+        if for_all || for_agents {
+            off.insert("tools".into(), json!({ "enabled": false }));
+        }
+        if for_all {
+            off.insert("mcp".into(), json!({ "enabled": false }));
+        }
+        merge(&mut self.lock(), off);
         self
     }
 
