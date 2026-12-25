@@ -94,8 +94,9 @@ impl Scroll {
         self.held = false;
     }
 
-    /// After output, of which `forgotten` rows were dropped from the top.
-    pub fn follow(&mut self, forgotten: usize, extent: Extent) -> bool {
+    /// After output, of which `forgotten` rows were dropped from the top. `history` is how many
+    /// rows were above the screen before.
+    pub fn follow(&mut self, history: usize, forgotten: usize, extent: Extent) -> bool {
         let row = if self.held {
             self.row.saturating_sub(forgotten).min(extent.history)
         } else {
@@ -107,10 +108,12 @@ impl Scroll {
         if moved && self.chosen == Some(row) {
             let step = if row > earlier { -1. } else { 1. };
             self.place = extent.within(match row.abs_diff(earlier) {
+                1 if extent.history > history => earlier as f64 * extent.line,
                 1 => place,
                 _ => self.place + step * extent.line,
             });
         }
+        self.place = extent.within(self.place);
         self.asked = self.place;
         moved
     }
@@ -305,7 +308,7 @@ mod tests {
 
     fn at_end() -> Scroll {
         let mut scroll = Scroll::default();
-        scroll.follow(0, EXTENT);
+        scroll.follow(0, 0, EXTENT);
         scroll
     }
 
@@ -328,12 +331,12 @@ mod tests {
             ..EXTENT
         };
         let mut scroll = at_end();
-        assert!(scroll.follow(0, more));
+        assert!(scroll.follow(more.history, 0, more));
         assert_eq!(scroll.row(), 110);
         scroll.by_rows(-5, more);
-        assert!(!scroll.follow(0, more));
+        assert!(!scroll.follow(more.history, 0, more));
         // A full history drops its first rows, and the text stays where it is.
-        assert!(scroll.follow(3, more));
+        assert!(scroll.follow(more.history, 3, more));
         assert_eq!(scroll.row(), 102);
         scroll.by_rows(8, more);
         assert_eq!((scroll.row(), scroll.held), (110, false));

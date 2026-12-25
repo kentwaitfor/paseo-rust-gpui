@@ -19,6 +19,7 @@ pub mod paste;
 pub mod screen;
 pub mod scrolling;
 pub mod selection;
+pub mod shared;
 pub mod size;
 pub mod stream;
 pub mod terminal;

@@ -6,8 +6,9 @@ use std::time::Duration;
 use paseo_terminal::engine::{Engine, Modes};
 use paseo_terminal::keyboard::{Modifiers, System};
 use paseo_terminal::mouse::{Button, Encoding, Tracking};
-use paseo_terminal::screen::{Cell, Cursor, Row, Text, Width};
+use paseo_terminal::screen::{Cell, Cursor, Row, Style, Text, Width};
 use paseo_terminal::scrolling::DRAG_INTERVAL;
+use paseo_terminal::shared::SharedEngine;
 use paseo_terminal::size::Size;
 use paseo_terminal::terminal::{Mouse, Terminal, Turn};
 use serde_json::{Value, json};
@@ -21,10 +22,76 @@ fn the_mouse_does_the_same_as_in_the_original() {
 #[ignore = "needs a new record, which clients/compare/record-mouse.mjs makes"]
 fn the_mouse_does_the_same_in_new_stories() {
     let file = std::env::var("PASEO_MOUSE").expect("the file of record-mouse.mjs");
-    compare(&std::fs::read_to_string(file).unwrap());
+    let record = std::fs::read_to_string(file).unwrap();
+    compare(&record);
+    compare_whole(&record);
+}
+
+/// Also with the engine that reads the output, not only with what it should have made of it.
+#[test]
+fn the_shared_engine_does_the_same_as_in_the_original() {
+    compare_whole(include_str!("original-mouse.jsonl"));
 }
 
 fn compare(record: &str) {
+    compare_each(record, |story| {
+        let first = Played::read(&story["first"]);
+        let outputs = list(&story["steps"])
+            .iter()
+            .filter_map(|step| step.get("output"));
+        let mut nexts: Vec<Played> = outputs.map(Played::read).collect();
+        nexts.reverse();
+        play(story, Recorded { now: first, nexts }, |_, _| Ok(()))
+    });
+}
+
+fn compare_whole(record: &str) {
+    compare_each(record, |story| {
+        let mut story = story.clone();
+        // Once the terminal got lower, xterm.js can have a history for a full screen program. The
+        // shared engine does not, as docs/adr says of rio-vt.
+        let steps = story["steps"].as_array_mut().unwrap();
+        let known = steps.iter().position(|step| {
+            step.get("output").is_some_and(|output| {
+                flag(&output["fullScreen"]) && output["history"].as_u64() != Some(0)
+            })
+        });
+        steps.truncate(known.unwrap_or(steps.len()));
+        let size = size_of(&story["first"]["size"]);
+        play(&story, SharedEngine::new(size, 20), |engine, output| {
+            has_the_screen(engine, &Played::read(output))
+        })
+    });
+}
+
+fn has_the_screen(engine: &SharedEngine, theirs: &Played) -> Result<(), String> {
+    let blank = Cell::default();
+    let rows: Vec<Row> = (0..).map_while(|row| engine.row(row)).collect();
+    let rows = rows.into_iter().map(|mut row| {
+        // The record has no styles, and leaves out what is blank at the end.
+        row.cells
+            .iter_mut()
+            .for_each(|cell| cell.style = Style::default());
+        let end = row.cells.iter().rposition(|cell| *cell != blank);
+        row.cells.truncate(end.map_or(0, |last| last + 1));
+        row
+    });
+    let ours = Played {
+        size: engine.size(),
+        history: engine.history(),
+        forgotten: engine.forgotten(),
+        resets: engine.resets(),
+        rows: rows.collect(),
+        cursor: engine.cursor(),
+        modes: engine.modes(),
+    };
+    if ours == *theirs {
+        return Ok(());
+    }
+    Err(format!("\n  theirs {theirs:?}\n  ours   {ours:?}"))
+}
+
+fn compare_each(record: &str, play: impl Fn(&Value) -> Result<(), String>) {
     let mut wrong = vec![];
     for (number, story) in record.lines().enumerate() {
         let story: Value = serde_json::from_str(story).unwrap();
@@ -41,24 +108,17 @@ fn compare(record: &str) {
     );
 }
 
-fn play(story: &Value) -> Result<(), String> {
+fn play<E: Engine>(
+    story: &Value,
+    engine: E,
+    check: impl Fn(&E, &Value) -> Result<(), String>,
+) -> Result<(), String> {
     let system = if flag(&story["mac"]) {
         System::Mac
     } else {
         System::Other
     };
     let cell = pair(&story["first"]["cell"]);
-    let first = Played::read(&story["first"]);
-    let next = [&first].into_iter().cloned().chain(
-        list(&story["steps"])
-            .iter()
-            .filter(|step| step.get("output").is_some())
-            .map(|step| Played::read(&step["output"])),
-    );
-    let mut nexts: Vec<Played> = next.collect();
-    nexts.reverse();
-    let now = nexts.pop().unwrap();
-    let engine = Recorded { now, nexts };
     let mut terminal = Terminal::new(engine, system, cell);
     let mut now = Duration::ZERO;
     let mut before = json!(null);
@@ -106,6 +166,10 @@ fn play(story: &Value) -> Result<(), String> {
         };
         if let Some(output) = output {
             terminal.set_cell(pair(&output["cell"]));
+            check(terminal.engine(), output).map_err(|difference| {
+                let what = (&step["write"], &step["resize"]);
+                format!("{what:?}{difference}")
+            })?;
         }
         let slider = terminal
             .slider(now)
@@ -146,11 +210,12 @@ struct Recorded {
     nexts: Vec<Played>,
 }
 
-#[derive(Clone)]
+#[derive(Debug, PartialEq)]
 struct Played {
     size: Size,
     history: usize,
     forgotten: u64,
+    resets: u64,
     rows: Vec<Row>,
     cursor: Cursor,
     modes: Modes,
@@ -178,6 +243,10 @@ impl Engine for Recorded {
         self.now.forgotten
     }
 
+    fn resets(&self) -> u64 {
+        self.now.resets
+    }
+
     fn row(&self, row: usize) -> Option<Row> {
         self.now.rows.get(row).cloned()
     }
@@ -198,6 +267,7 @@ impl Played {
             size: size_of(&output["size"]),
             history: output["history"].as_u64().unwrap() as usize,
             forgotten: output["forgotten"].as_u64().unwrap(),
+            resets: output["resets"].as_u64().unwrap(),
             rows: list(&output["rows"]).iter().map(read_row).collect(),
             cursor: Cursor {
                 row: row as usize,

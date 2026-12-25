@@ -31,6 +31,7 @@ test("a crate outside the protocol leaves wire-schema and parity alone", () => {
 test("the protocol crate and the lock file also call for wire-schema", () => {
   const expected = ["format", "lint", "test", "wire-schema"];
   assert.deepEqual(names(["crates/paseo-protocol/src/lib.rs"]), [...expected, ...CLIENT]);
+  assert.ok(CLIENT.every((name) => names(["crates/paseo-screen/src/lib.rs"]).includes(name)));
   assert.deepEqual(names(["Cargo.lock"]), expected);
 });
 

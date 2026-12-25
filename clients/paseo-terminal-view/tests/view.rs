@@ -61,6 +61,10 @@ impl Engine for Lines {
         0
     }
 
+    fn resets(&self) -> u64 {
+        0
+    }
+
     fn row(&self, row: usize) -> Option<Row> {
         self.rows.get(row).cloned()
     }
