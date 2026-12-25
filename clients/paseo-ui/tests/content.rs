@@ -1,6 +1,8 @@
 //! Chat text, used without a window. `compare/markdown-actions.ts` shows how the original looks then.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::fs;
+use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -11,7 +13,7 @@ use gpui::{
 };
 use paseo_content::markdown::prepare::Options;
 use paseo_ui::content::{
-    Choices, Density, Followed, Markdown, Place, Press, Selection, selectable,
+    Choices, Density, Enlarged, Followed, Markdown, Picture, Place, Press, Selection, selectable,
 };
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
@@ -41,13 +43,16 @@ struct Person {
     driver: Driver,
     texts: Vec<Entity<Markdown>>,
     followed: Rc<RefCell<Vec<(Followed, Press)>>>,
+    /// How many pictures were pressed to see them larger.
+    enlarged: Rc<Cell<usize>>,
 }
 
 impl Person {
     fn reads(texts: &[&str]) -> Self {
         let followed = Rc::new(RefCell::new(Vec::new()));
         let shown = Rc::new(RefCell::new(Vec::new()));
-        let (log, views) = (followed.clone(), shown.clone());
+        let enlarged = Rc::new(Cell::new(0));
+        let (log, views, count) = (followed.clone(), shown.clone(), enlarged.clone());
         let window = size(px(WIDTH + 100.), px(HEIGHT * texts.len() as f32));
         let texts: Vec<_> = texts.iter().map(|text| (*text).to_owned()).collect();
         let driver = Driver::open(window, Preference::Auto, move |_, cx| {
@@ -66,11 +71,16 @@ impl Person {
                     cx.new(|cx| markdown.selected_in(&selection, Place { message, part: 0 }, cx))
                 })
                 .collect();
-            let events = texts.iter().map(|text| {
-                let log = log.clone();
-                cx.subscribe(text, move |_, _, event, _| {
-                    log.borrow_mut().push(event.clone())
-                })
+            let events = texts.iter().flat_map(|text| {
+                let (log, count) = (log.clone(), count.clone());
+                [
+                    cx.subscribe(text, move |_, _, event: &(Followed, Press), _| {
+                        log.borrow_mut().push(event.clone());
+                    }),
+                    cx.subscribe(text, move |_, _, _: &Enlarged, _| {
+                        count.set(count.get() + 1)
+                    }),
+                ]
             });
             let events = events.collect();
             views.borrow_mut().clone_from(&texts);
@@ -85,7 +95,37 @@ impl Person {
             driver,
             texts,
             followed,
+            enlarged,
         }
+    }
+
+    /// Gives a picture to the first message, or tells it that there is none.
+    fn gets_picture(&mut self, source: &str, file: Option<&str>) {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pictures");
+        let text = self.texts[0].clone();
+        self.driver.update(|_, cx| {
+            let picture = file.map_or(Picture::Unavailable, |file| {
+                let bytes = fs::read(folder.join(file)).expect("a picture");
+                Picture::read(bytes, &cx.svg_renderer())
+            });
+            text.update(cx, |text, cx| text.set_picture(source, picture, cx));
+        });
+    }
+
+    fn finds_picture(&mut self, number: usize) -> Point<Pixels> {
+        let text = self.texts[0].clone();
+        self.driver
+            .update(|window, cx| text.read(cx).picture_at(number, WIDTH, window, cx))
+    }
+
+    fn missing(&mut self) -> Vec<String> {
+        let text = self.texts[0].clone();
+        self.driver.update(|_, cx| text.read(cx).missing_pictures())
+    }
+
+    fn clicks_at(&mut self, place: Point<Pixels>) {
+        self.presses(place, 1, Modifiers::default());
+        self.lets_go(place);
     }
 
     /// Where a text starts, in the first message that has it.
@@ -328,4 +368,69 @@ fn a_wide_table_moves_sideways_only() {
     assert_eq!(after(500., 0.), 0.);
     let end = after(-1e6, 0.);
     assert!(end > 50. && end < 1e5, "{end}");
+}
+
+#[test]
+fn a_picture_is_waited_for_and_then_opens_when_it_is_pressed() {
+    let mut person =
+        Person::reads(&["One ![a](a.png) and ![b](<b c.png>) and [![a](a.png)](https://a.b) here"]);
+    assert_eq!(person.missing(), ["a.png", "b c.png"]);
+    let place = person.finds_picture(0);
+    person.clicks_at(place);
+    assert_eq!(person.enlarged.get(), 0);
+
+    let after = person.find("here");
+    person.gets_picture("a.png", Some("wide.png"));
+    assert_eq!(person.missing(), ["b c.png"]);
+    // It is wider than the empty square was.
+    assert!(person.find("here").x > after.x);
+    let place = person.finds_picture(0);
+    person.clicks_at(place);
+    assert_eq!(person.enlarged.get(), 1);
+    // A press that ends elsewhere does nothing, and one with a link follows it.
+    person.presses(place, 1, Modifiers::default());
+    person.lets_go(after);
+    let linked = person.finds_picture(2);
+    person.clicks_at(linked);
+    assert_eq!(person.enlarged.get(), 1);
+    assert_eq!(person.followed.take()[0].0.url, "https://a.b");
+}
+
+#[test]
+fn a_missing_picture_is_replaced_by_its_description() {
+    let mut person = Person::reads(&["See ![a *cat*](cat.png) here"]);
+    person.selects("See", "here");
+    person.gets_picture("cat.png", None);
+    // The selection ended, because the text is another one now.
+    assert_eq!(person.copies(), None);
+    assert!(person.missing().is_empty());
+    person.selects("See", "here");
+    assert_eq!(person.copies().as_deref(), Some("See a cat"));
+}
+
+#[test]
+fn a_picture_is_copied_with_the_address_that_somebody_wrote() {
+    let mut person = Person::reads(&["One\n\n![a](<b c.svg>)"]);
+    person.gets_picture("b c.svg", Some("icon.svg"));
+    let start = person.find("One");
+    let end = person.finds_picture(0) + point(px(10.), px(0.));
+    person.presses(start, 1, Modifiers::default());
+    person.moves(end, Some(MouseButton::Left));
+    person.lets_go(end);
+    assert_eq!(person.copies().as_deref(), Some("One\n\n![a](b c.svg)"));
+}
+
+#[test]
+fn a_moving_picture_goes_on_by_itself() {
+    let mut person = Person::reads(&["![a](a.gif)"]);
+    person.gets_picture("a.gif", Some("moving.gif"));
+    let moved = |person: &mut Person| {
+        let text = person.texts[0].clone();
+        person.driver.update(|_, cx| text.read(cx).moved_for())
+    };
+    let millis = Duration::from_millis;
+    person.driver.wait(millis(210));
+    assert_eq!(moved(&mut person), millis(200));
+    person.driver.wait(millis(45));
+    assert_eq!(moved(&mut person), millis(250));
 }

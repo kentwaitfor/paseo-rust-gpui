@@ -67,6 +67,9 @@ pub(crate) const CELL_PADDING: [f32; 2] = [12., 8.];
 pub(crate) const TABLE_RADIUS: f32 = 6.;
 pub(crate) const TABLE_BORDER: f32 = 1.;
 pub(crate) const PICTURE_HEIGHT: f32 = 320.;
+pub(crate) const PICTURE_RADIUS: f32 = 8.;
+/// How wide a video is if it is one high.
+pub(crate) const VIDEO_ASPECT: f32 = 16. / 9.;
 pub(crate) const CHECKBOX: f32 = 14.;
 const STRIKE: u32 = 0x9ca3af;
 /// Chromium marks a checkbox with this where white would be hard to see.

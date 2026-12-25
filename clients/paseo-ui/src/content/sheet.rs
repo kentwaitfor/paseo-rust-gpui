@@ -1,7 +1,10 @@
 //! The element that shows a document, and what a mouse can do with it.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
@@ -10,31 +13,69 @@ use gpui::{
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
     Style as LayoutStyle, Window, div, point, px, relative, size,
 };
-use paseo_content::markdown::{Kind, Node};
+use paseo_content::markdown::prepare::{Image, ImageState, Prepared};
+use paseo_content::markdown::{Breaks, Kind, Node, parse};
 
 use super::blocks::{self, Blocks};
 use super::face::Fonts;
-use super::markdown::{Hover, Markdown, Press};
-use super::page::{Area, Page, SetText, lay};
+use super::markdown::{Hover, Markdown, Press, Pressable};
+use super::page::{Area, Page, PlacedPicture, SetText, lay};
 use super::paint::Painter;
 use super::passage::Line;
+use super::picture::{Bitmap, Picture, Pictures};
 use super::selection::Seen;
 use super::style::Style;
 
 /// A document, and what is known of how to show it.
 pub(crate) struct Document {
+    prepared: Prepared,
+    pictures: Pictures,
     node: Node,
     blocks: Option<(Style, f32, Rc<Blocks>)>,
     page: Option<(f32, Rc<Page>)>,
 }
 
 impl Document {
-    pub fn new(node: Node) -> Self {
+    pub fn new(prepared: Prepared) -> Self {
+        let pictures = Pictures::new();
         Self {
-            node,
+            node: read(&prepared, &pictures),
+            prepared,
+            pictures,
             blocks: None,
             page: None,
         }
+    }
+
+    pub fn images(&self) -> &[Image] {
+        &self.prepared.images
+    }
+
+    /// Whether nothing is known yet about a picture.
+    pub fn is_waiting_for(&self, source: &str) -> bool {
+        matches!(self.pictures.get(source), None | Some(Picture::Pending))
+    }
+
+    pub fn set_picture(&mut self, source: String, picture: Picture) {
+        self.pictures.insert(source, picture);
+        self.node = read(&self.prepared, &self.pictures);
+        self.blocks = None;
+        self.page = None;
+    }
+
+    /// The picture of a figure, if it is there.
+    pub fn bitmap(&self, figure: usize) -> Option<&Arc<Bitmap>> {
+        let figure = self.blocks()?.figures.get(figure)?;
+        match self.pictures.get(&figure.source)? {
+            Picture::Ready(bitmap) => Some(bitmap),
+            Picture::Pending | Picture::Unavailable => None,
+        }
+    }
+
+    /// For how long the pictures in sight stay as they are, if one of them moves.
+    fn rest(&self, figures: impl Iterator<Item = usize>, elapsed: Duration) -> Option<Duration> {
+        let moving = figures.filter_map(|figure| self.bitmap(figure)?.frame(elapsed));
+        moving.map(|(_, rest)| rest).min()
     }
 
     pub fn node(&self) -> &Node {
@@ -70,7 +111,7 @@ impl Document {
         };
         let is_current = |(of, at, _): &(Style, f32, Rc<Blocks>)| of == style && *at == scale;
         if !self.blocks.as_ref().is_some_and(is_current) {
-            let blocks = Rc::new(blocks::read(&self.node, style, &fonts));
+            let blocks = Rc::new(blocks::read(&self.node, style, &fonts, &self.pictures));
             self.blocks = Some((style.clone(), scale, blocks));
             self.page = None;
         }
@@ -83,6 +124,41 @@ impl Document {
                 page
             }
         }
+    }
+}
+
+/// What stands for a picture that is there while its text is read. Its own address may be one that can't be written.
+const READY: &str = "paseo-picture:";
+
+fn read(prepared: &Prepared, pictures: &Pictures) -> Node {
+    let names: HashMap<&str, String> = prepared
+        .images
+        .iter()
+        .enumerate()
+        .map(|(at, image)| (image.source.as_str(), format!("{READY}{at}")))
+        .collect();
+    let shown = prepared.render(|source| match pictures.get(source) {
+        None | Some(Picture::Pending) => ImageState::Pending,
+        Some(Picture::Ready(_)) => ImageState::Ready(names.get(source).map(String::as_str)),
+        Some(Picture::Unavailable) => ImageState::Unavailable,
+    });
+    let mut node = parse(&shown, Breaks::Hard);
+    name(&mut node, &prepared.images);
+    prepared.links.apply(&mut node);
+    node
+}
+
+/// Gives pictures their own addresses back.
+fn name(node: &mut Node, images: &[Image]) {
+    if let Kind::Image(target) = &mut node.kind {
+        let number = target.url.strip_prefix(READY);
+        let image = number.and_then(|number| images.get(number.parse::<usize>().ok()?));
+        if let Some(image) = image {
+            target.url.clone_from(&image.source);
+        }
+    }
+    for child in &mut node.children {
+        name(child, images);
     }
 }
 
@@ -100,6 +176,8 @@ pub(crate) struct Laid {
     /// Text that can be selected.
     texts: Vec<Hitbox>,
     links: Vec<(usize, Hitbox)>,
+    /// The figures that open when they are pressed.
+    pictures: Vec<(usize, Hitbox)>,
     /// The blocks with a button.
     blocks: Vec<Hitbox>,
     tables: Vec<Hitbox>,
@@ -166,6 +244,7 @@ impl Element for Sheet {
             scrolls,
             texts: Vec::new(),
             links: Vec::new(),
+            pictures: Vec::new(),
             blocks: Vec::new(),
             tables: Vec::new(),
             floating: Vec::new(),
@@ -187,6 +266,11 @@ impl Element for Sheet {
         cx: &mut App,
     ) {
         let markdown = self.markdown.read(cx);
+        let document = self.document.borrow();
+        let Some(blocks) = document.blocks() else {
+            return;
+        };
+        let elapsed = markdown.elapsed();
         let painter = Painter {
             origin: bounds.origin,
             page: &laid.page,
@@ -194,13 +278,28 @@ impl Element for Sheet {
             scrolls: &laid.scrolls,
             selected: markdown.selected(cx),
             hovered: markdown.hovered_link(),
+            figures: &blocks.figures,
+            pictures: &document.pictures,
+            elapsed,
         };
         painter.paint(window, cx);
+        let seen = window.content_mask().bounds;
+        let pictures = laid.page.pictures.iter().map(|picture| picture.item);
+        let in_sight =
+            pictures.filter(|picture| (picture.area.bounds() + bounds.origin).intersects(&seen));
+        let rest = document.rest(in_sight.map(|picture| picture.figure), elapsed);
+        drop(document);
+        self.markdown
+            .update(cx, |markdown, cx| markdown.rest(rest, cx));
         for text in &laid.texts {
             window.set_cursor_style(CursorStyle::IBeam, text);
         }
         for (_, link) in &laid.links {
             window.set_cursor_style(CursorStyle::PointingHand, link);
+        }
+        // The original shows a magnifying glass, which GPUI doesn't have.
+        for (_, picture) in &laid.pictures {
+            window.set_cursor_style(CursorStyle::PointingHand, picture);
         }
         self.listen(laid, window);
         for element in &mut laid.floating {
@@ -226,12 +325,16 @@ impl Sheet {
         let Some(blocks) = document.blocks() else {
             return;
         };
-        for text in page.texts.iter().filter(|text| !text.item.is_marker) {
-            let table = text
-                .scrolled
-                .map(|at| page.scrolled[at].area.bounds() + origin);
+        // Where a part of the page is, and how much of it can be seen.
+        let scrolls = laid.scrolls.clone();
+        let within = |scrolled: Option<usize>| {
+            let table = scrolled.map(|at| page.scrolled[at].area.bounds() + origin);
+            let scroll = Page::scroll(&scrolls, scrolled);
             let mask = table.map(|bounds| ContentMask { bounds });
-            let origin = origin - point(px(Page::scroll(&laid.scrolls, text.scrolled)), px(0.));
+            (mask, origin - point(px(scroll), px(0.)))
+        };
+        for text in page.texts.iter().filter(|text| !text.item.is_marker) {
+            let (mask, origin) = within(text.scrolled);
             window.with_content_mask(mask, |window| {
                 let seen = window.content_mask().bounds;
                 let text = &text.item;
@@ -255,6 +358,18 @@ impl Sheet {
                     }
                 }
             });
+        }
+        for picture in &page.pictures {
+            let (mask, origin) = within(picture.scrolled);
+            let PlacedPicture { figure, area, .. } = picture.item;
+            let hitbox = window.with_content_mask(mask, |window| {
+                window.insert_hitbox(area.bounds() + origin, normal)
+            });
+            match blocks.figures[figure].link {
+                Some(link) if blocks.links[link].is_inert() => {}
+                Some(link) => laid.links.push((link, hitbox)),
+                None => laid.pictures.push((figure, hitbox)),
+            }
         }
     }
 
@@ -295,6 +410,7 @@ impl Sheet {
 
     fn listen(&self, laid: &Laid, window: &mut Window) {
         let (links, blocks) = (Rc::new(laid.links.clone()), laid.blocks.clone());
+        let pictures = Rc::new(laid.pictures.clone());
         let link_at = {
             let links = links.clone();
             move |window: &Window| {
@@ -324,22 +440,41 @@ impl Sheet {
             }
         });
 
-        let (markdown, at) = (self.markdown.clone(), link_at.clone());
+        let pressable_at = move |window: &Window| {
+            let picture = || {
+                let hovered = pictures
+                    .iter()
+                    .find(|(_, hitbox)| hitbox.is_hovered(window));
+                hovered.map(|(figure, _)| Pressable::Picture(*figure))
+            };
+            link_at(window).map(Pressable::Link).or_else(picture)
+        };
+
+        let (markdown, at) = (self.markdown.clone(), pressable_at.clone());
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if let (true, Some(link)) = (phase.bubble(), at(window)) {
-                cx.stop_propagation();
-                window.prevent_default();
-                markdown.update(cx, |markdown, cx| match event.button {
-                    MouseButton::Right => markdown.follow(link, Press::Menu(event.position), cx),
-                    button => markdown.press(link, button),
-                });
+            let Some(pressed) = at(window).filter(|_| phase.bubble()) else {
+                return;
+            };
+            match (pressed, event.button) {
+                (Pressable::Link(link), MouseButton::Right) => {
+                    markdown.update(cx, |markdown, cx| {
+                        markdown.follow(link, Press::Menu(event.position), cx);
+                    });
+                }
+                (Pressable::Link(_), button)
+                | (Pressable::Picture(_), button @ MouseButton::Left) => {
+                    markdown.update(cx, |markdown, _| markdown.press(pressed, button));
+                }
+                (Pressable::Picture(_), _) => return,
             }
+            cx.stop_propagation();
+            window.prevent_default();
         });
         let markdown = self.markdown.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if phase.bubble() {
-                let link = link_at(window);
-                markdown.update(cx, |markdown, cx| markdown.release(link, event, cx));
+                let on = pressable_at(window);
+                markdown.update(cx, |markdown, cx| markdown.release(on, event, cx));
             }
         });
 
