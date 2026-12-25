@@ -77,7 +77,7 @@ function places(element: HTMLElement) {
       if (line && Math.abs(line.box[1]! - y) < 2 && x >= line.box[0]!) {
         line.text += range.toString();
         line.box[2] = round(x + width - line.box[0]!);
-      } else {
+      } else if (range.toString().trim() !== "") {
         line = { text: range.toString(), box: [x, y, width, height] };
         lines.push(line);
       }

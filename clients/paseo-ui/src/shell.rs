@@ -31,6 +31,7 @@ use crate::startup::splash;
 use crate::storage::{Kept, Panels};
 use crate::swipe::{self, Step, Swipe};
 use crate::theme::{self, ActiveTheme, Preference};
+use crate::toast::{self, Toasts};
 use crate::welcome::welcome;
 use crate::window_buttons::{self, WindowButtons};
 
@@ -45,6 +46,7 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
     font::init(cx);
     sheet::init(cx);
     theme::init(preference, cx);
+    toast::init(cx);
     content::init(keyboard, cx);
     let toggle = |keys| KeyBinding::new(keys, ToggleSidebar, None);
     cx.bind_keys([toggle(match keyboard {
@@ -81,6 +83,9 @@ pub struct Shell {
     screen: Option<Screen>,
     workspaces: Option<AnyView>,
     sheet: Option<OpenSheet>,
+    toasts: Entity<Toasts>,
+    /// Below the header there is a row of tabs.
+    has_tabs: bool,
     /// None to ask the window.
     window_buttons: Option<WindowButtons>,
     scrollers_keep_fingers: bool,
@@ -142,6 +147,8 @@ impl Shell {
             screen: None,
             workspaces: None,
             sheet: None,
+            toasts: Toasts::of(cx),
+            has_tabs: false,
             window_buttons: None,
             scrollers_keep_fingers: MOBILE_APP,
             intent: Intent {
@@ -208,6 +215,14 @@ impl Shell {
     pub fn show(&mut self, screen: Screen, cx: &mut Context<Self>) {
         self.screen = Some(screen);
         cx.notify();
+    }
+
+    /// Tells whether the screen starts with a row of tabs, which short messages leave free.
+    pub fn show_tabs(&mut self, has_tabs: bool, cx: &mut Context<Self>) {
+        if self.has_tabs != has_tabs {
+            self.has_tabs = has_tabs;
+            cx.notify();
+        }
     }
 
     /// Shows something over everything else, until the user or `filling` itself is done with it.
@@ -698,7 +713,6 @@ impl Shell {
             .flex()
             .items_center()
             .gap_2()
-            .border_b_1()
             .children(toggle)
             .children(
                 self.screen
@@ -706,10 +720,14 @@ impl Shell {
                     .and_then(|screen| screen.header.clone())
                     .map(|header| div().flex_1().min_w_0().h_full().child(header)),
             );
+        // A wide window without a header keeps its place.
+        let has_line = self.screen.as_ref().is_some_and(|own| own.header.is_some());
         div().child(
             moves_window(div())
                 .named(names::HEADER)
                 .w_full()
+                .when(!compact, gpui::Styled::border_b_1)
+                .when(has_line, |header| header.border_color(theme.colors.border))
                 .h(px(layout.center.header_height))
                 .pt(px(insets.top + if compact { 8. } else { 0. }))
                 .pl(px(insets.left + left + 12.))
@@ -825,6 +843,8 @@ impl Render for Shell {
             .text_size(theme.font_sizes.base)
             .child(follow_mouse());
         let sheet = self.sheet.as_ref().map(|sheet| sheet.view.clone());
+        let toasts =
+            toast::place(&viewport(window), &layout, self.has_tabs).child(self.toasts.clone());
         let window_buttons = drawn.then(|| window_buttons::draw(window, theme));
         let grips = has_grips.then(window_buttons::grips).into_iter().flatten();
         let front = match self.stage {
@@ -841,6 +861,7 @@ impl Render for Shell {
                 .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
                 .child(front)
                 .children(sheet)
+                .child(toasts)
                 .children(window_buttons)
                 .children(grips)
                 .into_any_element();
@@ -897,6 +918,7 @@ impl Render for Shell {
                 .child(Self::follow_pointer(cx))
         })
         .children(sheet)
+        .child(toasts)
         .children(window_buttons)
         .children(grips)
         .into_any_element()

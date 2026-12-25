@@ -3,6 +3,7 @@
 use std::{ops::Range, time::Duration};
 
 use paseo_content::{
+    changes,
     links::{
         Context, FileTarget, Finder, Link, PicturePlace, classify, looks_like_file, picture_place,
     },
@@ -61,6 +62,11 @@ pub fn run(case: &Value) -> Value {
             common::to_json(&document)
         }
         "stream" => stream(text),
+        "unified" => changed(&changes::parse(text)),
+        "compared" => {
+            let (before, after) = text.split_once('\0').expect("two texts");
+            changed(&changes::compare(before, after))
+        }
         "reveal" => revealed(text, options),
         step => panic!("no such step: {step}"),
     }
@@ -227,6 +233,23 @@ fn source(text: &str, options: &Value) -> Value {
 }
 
 /// What is shown of a text that comes in lumps, after each of them and after each frame.
+fn changed(lines: &[changes::Line]) -> Value {
+    let line = |line: &changes::Line| {
+        let kind = match line.kind {
+            changes::Kind::Added => "add",
+            changes::Kind::Removed => "remove",
+            changes::Kind::Context => "context",
+            changes::Kind::Header => "header",
+        };
+        json!([
+            kind,
+            line.text,
+            Places::new(&line.text).ranges(&line.changed)
+        ])
+    };
+    lines.iter().map(line).collect()
+}
+
 fn revealed(text: &str, options: &Value) -> Value {
     let numbers = |list: &Value| -> Vec<u64> {
         let list = list.as_array().expect("a list").iter();

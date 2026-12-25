@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use paseo_client::chat::{Content, Picture};
 use paseo_client::chats::{self, Activity, OpenChat};
+use paseo_client::checkouts::branches::NotSwitched;
 use paseo_client::checkouts::{Action, ActionKind, CheckoutStatus, Fetched, Progress as Done};
 use paseo_client::connection::State;
 use paseo_client::directory::{self, Intent, Placement, Progress};
@@ -22,24 +23,24 @@ use paseo_client::terminals::{List, Place};
 use paseo_client::upload::File;
 use paseo_client::{Failure, Settings};
 use paseo_network::{
-    Client, Event, FileNews, Followed, FollowedChats, NewTerminal, News, Queue, Shelf, Shows,
+    Client, Event, FileNews, Followed, FollowedChats, NewTerminal, Queue, Shelf, Shows,
     Subscription, Synced, Watched, WorkspaceTerminals,
 };
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentStatus, ArchiveWorkspaceRequest, CreateTerminalRequest,
-    FetchWorkspacesRequestMessage, OpenProjectRequest, SendAgentMessageRequest,
-    SessionOutboundMessage, SubscribeTerminalRequest, WSClientType, WorkspaceUpdateMessagePayload,
+    ActiveTurnBehavior, AgentStatus, ArchiveWorkspaceRequest, FetchWorkspacesRequestMessage,
+    OpenProjectRequest, SendAgentMessageRequest, SessionOutboundMessage, SubscribeTerminalRequest,
+    WSClientType, WorkspaceUpdateMessagePayload,
 };
-use paseo_terminal::attachment::{self, Attachment, TerminalId};
+use paseo_terminal::attachment::{self, TerminalId};
 use paseo_terminal::claims::Intent as SizeIntent;
 use paseo_terminal::keyboard::{Held, Key, Modifiers, Press, Reaction, Situation, System, react};
 use paseo_terminal::modes::ModeTracker;
+use paseo_terminal::session::{self, Abilities, Order, Session};
 use paseo_terminal::size::Size;
 use paseo_terminal::stream::Event as Screen;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::mpsc::UnboundedReceiver;
 
 const PATIENCE: Duration = Duration::from_secs(40);
 
@@ -297,7 +298,15 @@ async fn a_checkout_follows_the_daemon() {
     git(&folder, &["checkout", "-q", "-b", "other"]);
     knows(&mut status, is("other", true)).await;
 
-    // Throwing the change away waits for the new status.
+    // Throwing the change away waits for the status. As in the original, that can be an answer from
+    // before the change if the client was asking already, so let that one come first.
+    let settled = async {
+        while status.shown().is_loading {
+            status.changed().await.expect("an open client");
+        }
+    };
+    tokio::time::timeout(PATIENCE, settled).await.unwrap();
+    assert!(is("other", true)(&status.shown().value.unwrap()));
     let discard = Action::Discard(vec!["a.txt".into()]);
     checkout.run(discard).await.unwrap();
     assert!(is("other", false)(&status.shown().value.unwrap()));
@@ -500,6 +509,74 @@ async fn folders_are_listed_and_changed() {
 
     drop(client);
     std::fs::remove_dir_all(root).unwrap();
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn changes_are_put_aside_for_another_branch() {
+    let daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-branches-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let on_disk = folder.join("a.txt");
+    git(&folder, &["init", "-q", "-b", "main"]);
+    std::fs::write(&on_disk, "one\n").unwrap();
+    git(&folder, &["add", "."]);
+    git(&folder, &["commit", "-q", "-m", "first"]);
+    git(&folder, &["checkout", "-q", "-b", "other"]);
+    std::fs::write(&on_disk, "two\n").unwrap();
+    git(&folder, &["commit", "-q", "-a", "-m", "second"]);
+
+    let client = daemon.client("reader", None);
+    client.connect().await.unwrap();
+    let workspace = open_project(&client, &folder).await;
+    let checkout = client.checkout(folder.to_str().unwrap());
+    let mut status = checkout.status();
+    let is_on = |branch: &'static str| {
+        move |status: &CheckoutStatus| {
+            let git = status.git.as_ref();
+            git.is_some_and(|git| git.branch.as_deref() == Some(branch))
+        }
+    };
+    knows(&mut status, is_on("other")).await;
+    let mut branches = checkout.branches().await.unwrap();
+    branches.sort_unstable();
+    assert_eq!(branches, ["main", "other"]);
+    let bases = checkout.bases("mai").await.unwrap();
+    assert_eq!(bases, ["refs/heads/main"]);
+
+    std::fs::write(&on_disk, "three\n").unwrap();
+    // The daemon goes by what it knew of the folder last.
+    let is_dirty = |status: &CheckoutStatus| status.git.as_ref().is_some_and(|git| git.is_dirty);
+    knows(&mut status, is_dirty).await;
+    let refused = checkout.switch("main").await;
+    assert!(
+        matches!(refused, Err(NotSwitched::Uncommitted(_))),
+        "{refused:?}"
+    );
+    checkout.put_aside(Some("other")).await.unwrap();
+    checkout.switch("main").await.unwrap();
+    knows(&mut status, is_on("main")).await;
+    assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "one\n");
+    assert_eq!(checkout.stash_of("main").await.unwrap(), None);
+
+    checkout.switch("other").await.unwrap();
+    let stash = checkout.stash_of("other").await.unwrap();
+    checkout.bring_back(stash.unwrap()).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "three\n");
+    let missing = checkout.switch("missing").await;
+    assert!(
+        matches!(missing, Err(NotSwitched::Failed(_))),
+        "{missing:?}"
+    );
+
+    // Only worktrees that Paseo made can have another base.
+    let refused = checkout.set_base(&workspace, "refs/heads/main").await;
+    assert_ne!(refused.unwrap_err().to_string(), "");
+
+    drop((client, status));
+    std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
 }
 
@@ -914,28 +991,65 @@ async fn large_messages_arrive_in_parts() {
 
 /// A terminal as a client sees it, without its screen.
 struct Viewer {
-    attachment: Attachment,
-    news: UnboundedReceiver<News>,
-    _subscription: Subscription<SubscribeTerminalRequest>,
+    client: Client,
+    session: Session,
+    subscription: Option<Subscription<SubscribeTerminalRequest>>,
     modes: ModeTracker,
     replayed: Option<Size>,
     output: String,
 }
 
+const IN_USE: session::Place = session::Place {
+    open: true,
+    shown: true,
+    focused: true,
+};
+
 impl Viewer {
-    async fn attach(client: &Client, terminal: &TerminalId, claims: Option<Size>) -> Self {
-        let news = client.follow();
-        let (attachment, claim, request) = Attachment::begin(terminal.clone(), 100, claims);
-        if let Some(claim) = claim {
-            client.tell(claim).await.unwrap();
-        }
-        Self {
-            attachment,
-            news,
-            _subscription: client.subscribe(request),
+    /// Its user uses the terminal, or only sees it.
+    async fn new(client: &Client, terminal: &TerminalId, size: Size, is_used: bool) -> Self {
+        let colors = json!({ "foreground": "#ffffff", "background": "#000000" });
+        let colors = serde_json::from_value(colors).unwrap();
+        let mut viewer = Self {
+            client: client.clone(),
+            session: Session::new(terminal.clone(), colors, 100),
+            subscription: None,
             modes: ModeTracker::default(),
             replayed: None,
             output: String::new(),
+        };
+        let place = session::Place {
+            focused: is_used,
+            ..IN_USE
+        };
+        let orders = viewer.session.moved(place);
+        viewer.obey(orders).await;
+        viewer.connect().await;
+        let orders = viewer.session.measured(size);
+        viewer.obey(orders).await;
+        viewer
+    }
+
+    async fn connect(&mut self) {
+        let status = self.client.status();
+        let connected = status.server.filter(|_| status.state == State::Connected);
+        let orders = self.session.connected(connected.map(|server| Abilities {
+            restores: server.can("terminal-restore-modes"),
+            owns_sizes: server.can("terminal-size-ownership"),
+            owns_colors: server.can("terminal-palette-ownership"),
+        }));
+        self.obey(orders).await;
+    }
+
+    async fn obey(&mut self, orders: Vec<Order>) {
+        for order in orders {
+            match order {
+                Order::Tell(message) => self.client.tell(message).await.unwrap(),
+                Order::Attach(request) => self.subscription = Some(self.client.subscribe(request)),
+                Order::Detach => self.subscription = None,
+                Order::Clear => self.output.clear(),
+                Order::ClaimSize => {}
+            }
         }
     }
 
@@ -943,18 +1057,32 @@ impl Viewer {
     async fn until(&mut self, wanted: impl Fn(&Self) -> bool) {
         let done = async {
             while !wanted(self) {
-                let news = self.news.recv().await.expect("an open client");
-                self.take(&news);
+                let subscription = self.subscription.as_mut().expect("a terminal to follow");
+                match subscription.next().await.expect("an open client") {
+                    Ok(event) => self.take(event).await,
+                    Err(Failure::Refused { error, .. }) => {
+                        let orders = self.session.failed(error);
+                        self.obey(orders).await;
+                    }
+                    Err(failure) => panic!("{failure}"),
+                }
             }
         };
         let done = tokio::time::timeout(PATIENCE, done).await;
-        done.unwrap_or_else(|_| panic!("{:?} {:?}", self.attachment, self.output));
+        done.unwrap_or_else(|_| panic!("{:?} {:?}", self.session.state(), self.output));
     }
 
-    fn take(&mut self, news: &News) {
-        match news {
-            News::Bytes(frame) => {
-                for event in self.attachment.read(frame) {
+    async fn take(&mut self, event: Event<SubscribeTerminalRequest>) {
+        let orders = match event {
+            Event::Snapshot(answer) => self.session.answered(&answer.payload),
+            Event::Update(message) => match &*message {
+                SessionOutboundMessage::TerminalStreamExit(exit) => {
+                    self.session.ended(&exit.payload)
+                }
+                _ => vec![],
+            },
+            Event::Bytes(frame) => {
+                for event in self.session.read(&frame) {
                     match event {
                         Screen::ReplayBegins(size) => {
                             self.modes.reset();
@@ -968,21 +1096,13 @@ impl Viewer {
                         Screen::ReplayEnds => {}
                     }
                 }
+                vec![]
             }
-            News::Message(message) => match &**message {
-                SessionOutboundMessage::SubscribeTerminalResponse(answer) => {
-                    self.attachment.answered(&answer.payload);
-                }
-                SessionOutboundMessage::TerminalStreamExit(exit) => {
-                    self.attachment.ended(&exit.payload);
-                }
-                _ => {}
-            },
-            _ => {}
-        }
+        };
+        self.obey(orders).await;
     }
 
-    async fn press(&self, client: &Client, key: Key, modifiers: Modifiers) {
+    async fn press(&mut self, key: Key, modifiers: Modifiers) {
         let press = Press {
             key,
             modifiers,
@@ -997,15 +1117,15 @@ impl Viewer {
         let Reaction::Send(input) = react(press, situation) else {
             panic!("{key:?} sends nothing");
         };
-        let input = self.attachment.terminal().input(input);
-        client.tell(input).await.unwrap();
+        let input = self.session.input(input);
+        self.obey(input.into_iter().collect()).await;
     }
 }
 
 #[tokio::test]
 #[ignore = "needs the original daemon"]
 async fn a_terminal_takes_keys_and_comes_back_whole() {
-    let daemon = Daemon::start(None).await;
+    let mut daemon = Daemon::start(None).await;
     let client = daemon.client("terminal", None);
     client.connect().await.unwrap();
     let folder = std::env::temp_dir().canonicalize().unwrap();
@@ -1014,34 +1134,47 @@ async fn a_terminal_takes_keys_and_comes_back_whole() {
     let workspace = open_project(&client, &folder).await;
     // It asks for application cursor keys, and then shows what it gets.
     let program = r"stty raw -echo; printf '\033[?1hready'; exec cat -v";
-    let create = CreateTerminalRequest {
-        r#type: Default::default(),
-        cwd: folder.to_str().unwrap().into(),
-        workspace_id: Some(workspace),
-        name: None,
-        agent_id: None,
-        command: Some("/bin/sh".into()),
-        args: Some(vec!["-c".into(), program.into()]),
-        default_colors: None,
-        size: None,
-        request_id: String::new(),
+    let place = Place {
+        workspace,
+        folder: folder.to_str().unwrap().into(),
     };
-    let created = client.ask(create).await.unwrap();
-    let terminal = TerminalId(created.payload.terminal.as_ref().unwrap().id.clone());
+    let start = |program: &str| {
+        let new = NewTerminal {
+            command: Some("/bin/sh".into()),
+            args: Some(vec!["-c".into(), program.into()]),
+            ..NewTerminal::default()
+        };
+        let (client, place) = (client.clone(), place.clone());
+        async move {
+            let made = client.create_terminal(&place, new).await.unwrap();
+            TerminalId(made.unwrap().id)
+        }
+    };
+    let terminal = start(program).await;
 
     let size = |rows, columns| Size::new(rows, columns).unwrap();
-    let mut viewer = Viewer::attach(&client, &terminal, Some(size(30, 100))).await;
+    let mut viewer = Viewer::new(&client, &terminal, size(30, 100), true).await;
     viewer.until(|viewer| viewer.output.contains("ready")).await;
     assert_eq!(viewer.replayed, Some(size(30, 100)));
     let control = Modifiers {
         control: true,
         ..Modifiers::NONE
     };
-    viewer.press(&client, Key::Up, Modifiers::NONE).await;
-    viewer.press(&client, Key::Up, control).await;
-    viewer.press(&client, Key::Char('a'), control).await;
+    viewer.press(Key::Up, Modifiers::NONE).await;
+    viewer.press(Key::Up, control).await;
+    viewer.press(Key::Char('a'), control).await;
     let shown = "^[OA^[[1;5A^A";
     viewer.until(|viewer| viewer.output.contains(shown)).await;
+
+    // Each one hears only of its own terminal, also over one connection.
+    let beside = start("echo beside; exec cat").await;
+    let mut beside = Viewer::new(&client, &beside, size(30, 100), false).await;
+    let hears = |viewer: &Viewer| viewer.output.contains("beside");
+    beside.until(hears).await;
+    viewer.press(Key::Char('b'), control).await;
+    let shown = format!("{shown}^B");
+    viewer.until(|viewer| viewer.output.contains(&shown)).await;
+    assert!(!beside.output.contains(&shown) && !hears(&viewer));
 
     // Another client that only updates does not change the size, and one that claims does.
     let other = daemon.client("other", None);
@@ -1052,19 +1185,41 @@ async fn a_terminal_takes_keys_and_comes_back_whole() {
     ] {
         let resize = terminal.resize(size(rows, 90), intent);
         other.tell(resize).await.unwrap();
-        viewer = Viewer::attach(&other, &terminal, None).await;
-        viewer.until(|viewer| viewer.output.contains(shown)).await;
+        viewer = Viewer::new(&other, &terminal, size(5, 40), false).await;
+        viewer.until(|viewer| viewer.output.contains(&shown)).await;
         assert_eq!(viewer.replayed, Some(now));
         assert!(viewer.modes.modes().application_cursor);
     }
 
-    let kill =
-        json!({ "type": "kill_terminal_request", "terminalId": terminal.0, "requestId": "" });
-    let kill: paseo_protocol::KillTerminalRequest = serde_json::from_value(kill).unwrap();
-    other.ask(kill).await.unwrap();
+    // The user leaves the workspace and comes back.
+    for place in [session::Place::default(), IN_USE] {
+        let orders = viewer.session.moved(place);
+        viewer.obey(orders).await;
+        viewer.output.clear();
+    }
+    viewer.until(|viewer| viewer.output.contains(&shown)).await;
+    // It is the one in use now.
+    assert_eq!(viewer.replayed, Some(size(5, 40)));
+
+    other.close_terminal(&terminal.0).await.unwrap();
+    let is = |viewer: &Viewer, state| viewer.session.state() == Some(&state);
     viewer
-        .until(|viewer| viewer.attachment.state() == &attachment::State::Exited)
+        .until(|viewer| is(viewer, attachment::State::Exited))
         .await;
+
+    let lost = client.until(|status| status.state != State::Connected);
+    tokio::join!(daemon.order("restart"), lost);
+    beside.connect().await;
+    assert_eq!(beside.session.state(), None);
+    client.connect().await.unwrap();
+    beside.connect().await;
+    // It is drawn anew, so it is not followed before it has a size again.
+    assert!(beside.subscription.is_none());
+    let orders = beside.session.measured(size(30, 100));
+    beside.obey(orders).await;
+    // This daemon ended all terminals before it stopped.
+    let gone = attachment::State::Failed("Terminal not found".into());
+    beside.until(|viewer| is(viewer, gone.clone())).await;
 
     drop((client, other));
     std::fs::remove_dir_all(folder).unwrap();
