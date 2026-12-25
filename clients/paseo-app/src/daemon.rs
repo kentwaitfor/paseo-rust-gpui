@@ -54,12 +54,14 @@ use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 use paseo_workspaces::{adding, importing};
 
+use crate::background_work;
 use crate::host_config::settings as host_settings;
 use crate::hosts::Hosts;
+use crate::profiles;
 use crate::project_config::{Remote, projects};
+use crate::say;
 use crate::setup::Guide;
 use crate::workspaces::describe;
-use crate::{background_work, profiles, say};
 
 /// A page connects to the daemon that it came from.
 #[cfg(target_family = "wasm")]
@@ -400,34 +402,6 @@ impl Daemon for Shared {
         })
     }
 
-    fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()> {
-        let client = self.client.clone();
-        let (agent, message) = (agent.to_owned(), message.to_owned());
-        Box::pin(async move { client.rewind(&agent, &message, mode).await })
-    }
-
-    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<Page> {
-        let client = self.client.clone();
-        let (agent, query) = (agent.to_owned(), query.to_owned());
-        Box::pin(async move {
-            let found = client.search_chat(&agent, &query, cursor).await?;
-            Ok(found.into())
-        })
-    }
-
-    fn list_prompts(&self, agent: &str) -> Answer<Prompts> {
-        let (client, agent) = (self.client.clone(), agent.to_owned());
-        Box::pin(async move { Ok(client.list_prompts(&agent).await?.into()) })
-    }
-
-    fn return_to_end(&self, agent: &str) {
-        self.client.return_to_end(agent);
-    }
-
-    fn jump(&self, agent: &str, to: Place) {
-        self.client.jump(agent, to);
-    }
-
     fn archive(&self, wish: ArchiveWish) -> Answer<History> {
         archived(self.client.archive(wish))
     }
@@ -454,6 +428,34 @@ impl Daemon for Shared {
     fn detach(&self, agent: &str) -> Answer<()> {
         let (client, agent) = (self.client.clone(), agent.to_owned());
         Box::pin(async move { client.detach_agent(&agent).await })
+    }
+
+    fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()> {
+        let client = self.client.clone();
+        let (agent, message) = (agent.to_owned(), message.to_owned());
+        Box::pin(async move { client.rewind(&agent, &message, mode).await })
+    }
+
+    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<Page> {
+        let client = self.client.clone();
+        let (agent, query) = (agent.to_owned(), query.to_owned());
+        Box::pin(async move {
+            let found = client.search_chat(&agent, &query, cursor).await?;
+            Ok(found.into())
+        })
+    }
+
+    fn list_prompts(&self, agent: &str) -> Answer<Prompts> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move { Ok(client.list_prompts(&agent).await?.into()) })
+    }
+
+    fn return_to_end(&self, agent: &str) {
+        self.client.return_to_end(agent);
+    }
+
+    fn jump(&self, agent: &str, to: Place) {
+        self.client.jump(agent, to);
     }
 
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {

@@ -92,6 +92,7 @@ pub(crate) struct Completion {
     offers: Offers,
     typed: Option<Typed>,
     menu: Option<Menu>,
+    is_covered: bool,
     chosen: Chosen,
     found: Found,
     is_revealed: bool,
@@ -107,6 +108,7 @@ impl Completion {
             offers: Offers::default(),
             typed: None,
             menu: None,
+            is_covered: false,
             chosen: Chosen::default(),
             found: Found::default(),
             is_revealed: false,
@@ -118,6 +120,11 @@ impl Completion {
     pub(crate) fn offer(&mut self, offers: Offers, cx: &mut Context<Self>) {
         self.offers = offers;
         self.refresh(cx);
+    }
+
+    pub(crate) fn set_covered(&mut self, is_covered: bool, cx: &mut Context<Self>) {
+        self.is_covered = is_covered;
+        cx.notify();
     }
 
     /// Hears what the caret is in now. With `None`, there is nothing to offer.
@@ -534,7 +541,7 @@ fn draw_entry(entry: &Entry, window: &Window, cx: &App) -> Div {
 impl Render for Completion {
     /// Over the element that this is a child of.
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.menu.is_none() {
+        if self.menu.is_none() || self.is_covered {
             return Empty.into_any_element();
         }
         let own = cx.entity();

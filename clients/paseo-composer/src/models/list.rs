@@ -554,11 +554,11 @@ fn by_name(one: &str, other: &str) -> Ordering {
 }
 
 fn find_profiles(offer: &Offer, search: &str) -> Vec<Item> {
-    let wanted = Search::new(search);
     let profiles = offer.profiles.iter().flatten();
+    let search = Search::new(search);
     let found = profiles.filter_map(|profile| {
-        let texts = [Text::new(&profile.name), Text::new(&profile.summary)];
-        Some((wanted.score(&texts, Leniency::SCATTERED)?, profile))
+        let texts = [&*profile.name, &*profile.summary].map(Text::new);
+        Some((search.score(&texts, Leniency::SCATTERED)?, profile))
     });
     let mut found: Vec<_> = found.collect();
     found.sort_by(|(score, profile), (other_score, other)| {
