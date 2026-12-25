@@ -45,6 +45,12 @@ pub const MENU_BUTTON: Name = Name::new("menu-button");
 pub const HEADER: Name = Name::new("screen-header");
 
 pub const SIDEBAR: Name = Name::new("agent-list-panel");
+pub const EXPLORER: Name = Name::new("workspace-explorer-sidebar");
+pub const EXPLORER_BACKDROP: Name = Name::new("file-explorer-backdrop");
+pub const EXPLORER_RESIZE_HANDLE: Name = Name::new("workspace-explorer-sidebar-resize-handle");
+pub const EXPLORER_TOGGLE: Name = Name::new("workspace-explorer-toggle");
+/// Paseo has the same name for it as for the button in the header below it.
+pub const EXPLORER_CLOSE: Name = Name::new("workspace-explorer-close");
 pub const SIDEBAR_BACKDROP: Name = Name::new("agent-list-backdrop");
 pub const SIDEBAR_RESIZE_HANDLE: Name = Name::new("left-sidebar-resize-handle");
 pub const SIDEBAR_LOGO: Name = Name::new("sidebar-phone-logo");
@@ -71,6 +77,21 @@ pub const WINDOW_BUTTONS: Name = Name::new("desktop-window-controls");
 pub const WINDOW_MINIMIZE: Name = Name::new("window-minimize");
 pub const WINDOW_MAXIMIZE: Name = Name::new("window-maximize");
 pub const WINDOW_CLOSE: Name = Name::new("window-close");
+
+pub const SCROLLBAR: Name = Name::new("workspace-overlay-scrollbar");
+pub const SCROLLBAR_GRAB: Name = Name::new("workspace-overlay-scrollbar-grab");
+
+pub const DIFFS: Name = Name::new("git-diff-scroll");
+
+/// The bar with a file's name, in a page of changes.
+pub fn diff_header(file: usize) -> Name {
+    Name(format!("diff-file-{file}-toggle").into())
+}
+
+/// Not in Paseo, where it has only a label.
+pub const SHEET_CLOSE: Name = Name::new("sheet-close");
+/// The bar by which a finger moves a sheet. Not in Paseo either.
+pub const SHEET_HANDLE: Name = Name::new("sheet-handle");
 
 /// Gives an element its name.
 pub trait Named: InteractiveElement {

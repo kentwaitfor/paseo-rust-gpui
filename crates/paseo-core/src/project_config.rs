@@ -1,5 +1,7 @@
 //! What a project's `paseo.json` may hold, by Paseo's own rules.
 
+use std::time::Duration;
+
 use serde_json::{Map, Value, json};
 
 /// The file is small on purpose. In bytes.
@@ -48,8 +50,33 @@ pub fn setup(config: &Value) -> Vec<String> {
     commands(config["worktree"].get("setup"))
 }
 
+/// The commands that clean up before a worktree is deleted.
+pub fn teardown(config: &Value) -> Vec<String> {
+    commands(config["worktree"].get("teardown"))
+}
+
+/// How long all of [`teardown`] may take together.
+pub fn teardown_limit(config: &Value) -> Duration {
+    let chosen = config["worktree"]["teardownTimeoutMs"].as_u64();
+    Duration::from_millis(chosen.unwrap_or(60_000))
+}
+
+/// The terminals that open in a new worktree, each with its name and the command in it.
+pub fn terminals(config: &Value) -> Vec<(Option<String>, String)> {
+    let text = |value: &Value| {
+        let text = value.as_str()?.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    };
+    let all = config["worktree"]
+        .get("terminals")
+        .and_then(Value::as_array);
+    let all = all.into_iter().flatten();
+    all.filter_map(|one| Some((text(&one["name"]), text(&one["command"])?)))
+        .collect()
+}
+
 /// JavaScript writes 1.0 as 1.
-fn whole_numbers(value: &mut Value) {
+pub fn whole_numbers(value: &mut Value) {
     match value {
         Value::Number(number) => {
             let whole = number.as_f64().filter(|_| number.is_f64());
@@ -187,6 +214,20 @@ fn metadata(value: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminals_need_a_command_but_no_name() {
+        let config = json!({ "worktree": { "terminals": [
+            { "name": " logs ", "command": " tail -f log " }, { "command": "ls" },
+            { "name": "none" }, { "command": " " }, 4, null,
+        ] } });
+        let expected = [
+            (Some("logs".into()), "tail -f log".into()),
+            (None, "ls".into()),
+        ];
+        assert_eq!(terminals(&config), expected);
+        assert_eq!(terminals(&Value::Null), []);
+    }
 
     #[test]
     fn a_right_file_stays_as_it_is_but_for_the_order() {
