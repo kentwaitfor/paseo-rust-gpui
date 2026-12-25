@@ -50,6 +50,8 @@ pub struct OpenChat {
     pub tasks: Vec<Task>,
     /// The prompts that are on their way to the daemon, by the ID that this client gave them.
     pub sending: Vec<String>,
+    /// It took a page, which can be one without any use for it.
+    had_page: bool,
 }
 
 /// How far something is that the user asked for.
@@ -519,6 +521,7 @@ impl Chats {
             running,
         };
         let taken = open.chat.take(page, context);
+        open.had_page = true;
         open.sending = sending;
         open.sending.retain(|id| !taken.confirmed.contains(id));
         if is_current && is_idle && taken.missing_after.is_none() {
@@ -548,7 +551,7 @@ impl OpenChat {
     /// Without any, the original does not notice that there is something to release.
     fn has_history(&self) -> bool {
         let Chat { rows, coverage, .. } = &self.chat;
-        self.is_synced || coverage.is_some() || !(rows.settled.is_empty() && rows.live.is_empty())
+        self.had_page || coverage.is_some() || !(rows.settled.is_empty() && rows.live.is_empty())
     }
 
     /// The end of a turn is not a row, so it can be lost with the connection. If the page has all
