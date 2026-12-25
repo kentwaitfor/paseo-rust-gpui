@@ -196,12 +196,25 @@ impl Refs {
     /// The local branch that gets the commits of another one if they are merged into `base`. `None` if `base`
     /// is no branch of this repository or of `origin`.
     pub fn target<'a>(&self, base: &'a str) -> Option<&'a str> {
+        let (remote, branch) = self.named(base)?;
+        remote
+            .is_none_or(|remote| remote == "origin")
+            .then_some(branch)
+    }
+
+    /// The branch that gets the commits of a pull request for `base`. `None` if `base` is no branch.
+    pub fn request_target<'a>(&self, base: &'a str) -> Option<&'a str> {
+        self.named(base).map(|(_, branch)| branch)
+    }
+
+    /// The remote and the branch that `base` names.
+    fn named<'a>(&self, base: &'a str) -> Option<(Option<&str>, &'a str)> {
         if is_commit(base) {
             return None;
         }
         match self.on_remote(base) {
-            Some((remote, branch)) => (remote == "origin").then_some(branch),
-            None => (!base.starts_with(REMOTES)).then(|| branch_name(base)),
+            Some((remote, branch)) => Some((Some(remote), branch)),
+            None => (!base.starts_with(REMOTES)).then(|| (None, branch_name(base))),
         }
     }
 

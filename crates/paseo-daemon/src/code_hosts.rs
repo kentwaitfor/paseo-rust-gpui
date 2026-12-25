@@ -13,6 +13,7 @@ use crate::adapters::git::Report;
 use crate::adapters::github::{self, Failure, GitHub};
 use crate::adapters::ssh;
 
+mod acting;
 mod looking;
 mod web;
 

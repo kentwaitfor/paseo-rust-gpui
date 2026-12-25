@@ -7,10 +7,23 @@ use crate::remotes::Repository;
 mod checks;
 mod github;
 mod looks;
+mod merging;
 
 pub use checks::{Check, CheckResult, Checks, Run, lasted, newest};
 pub use github::{AutoMerge, GitHubFacts, MergeRules};
 pub use looks::{Budget, Looks, Outcome};
+pub use merging::{Action, Allowed, Current, Method, NotAllowed};
+
+/// A pull request that somebody wants to open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewRequest {
+    pub title: String,
+    pub body: String,
+    /// The branch that gets the commits.
+    pub base: String,
+    /// The branch that has them.
+    pub head: String,
+}
 
 /// What a code host lets the user do here, as far as it is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
