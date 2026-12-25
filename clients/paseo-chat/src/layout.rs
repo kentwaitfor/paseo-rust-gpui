@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use paseo_client::chat::{Content, Row};
+use paseo_client::chat::Row;
 use paseo_protocol::AgentMetric;
 
 use crate::item::Item;
@@ -152,8 +152,6 @@ impl Lanes {
 
 fn gap(item: &Item, below: &Item) -> f32 {
     let is_work = |item: &Item| item.is_step() || matches!(item, Item::Folded(_));
-    let is_reply =
-        |item: &Item| matches!(item, Item::Row(row) if matches!(row.content, Content::Reply(_)));
     match (item.is_prompt(), below.is_prompt()) {
         (true, true) => return CLOSE,
         (true, false) => return APART,
@@ -161,8 +159,8 @@ fn gap(item: &Item, below: &Item) -> f32 {
     }
     match (is_work(item), is_work(below)) {
         (true, true) => 0.,
-        (true, false) if is_reply(below) => CLOSE,
-        (false, true) if is_reply(item) => CLOSE,
+        (true, false) if below.reply().is_some() => CLOSE,
+        (false, true) if item.reply().is_some() => CLOSE,
         _ => APART,
     }
 }
