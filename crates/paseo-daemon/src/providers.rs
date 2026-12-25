@@ -148,6 +148,7 @@ pub struct Past {
     pub metadata: Map<String, Value>,
     /// What it was used with, if the provider says so.
     pub model: Option<String>,
+    pub mode: Option<String>,
     pub thinking: Option<String>,
     pub options: Map<String, Value>,
     pub rows: Vec<Row>,
@@ -291,6 +292,9 @@ pub trait Provider: Send + Sync {
     fn silencer(&self) -> Option<&'static str> {
         None
     }
+
+    /// Puts what new agents begin with into today's terms, if it is in those of an older version.
+    fn modernize(&self, _mode: &mut Option<String>, _options: &mut Map<String, Value>) {}
 
     /// Whether an agent can have tool servers of its own.
     fn takes_tool_servers(&self) -> bool {

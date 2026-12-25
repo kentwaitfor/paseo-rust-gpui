@@ -143,6 +143,10 @@ impl Provider for Equipped {
         self.provider.silencer()
     }
 
+    fn modernize(&self, mode: &mut Option<String>, options: &mut Map<String, Value>) {
+        self.provider.modernize(mode, options);
+    }
+
     fn takes_tool_servers(&self) -> bool {
         self.provider.takes_tool_servers()
     }

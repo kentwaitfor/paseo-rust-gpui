@@ -17,6 +17,7 @@ pub mod lock_file;
 pub mod log_file;
 pub mod machine;
 pub mod mock;
+pub mod opencode;
 pub mod owner_socket;
 pub mod program;
 pub mod registry;

@@ -443,7 +443,13 @@ impl Agents {
             let policy = parent.agent.config.tool_policy.as_ref();
             plan.config.tool_policy = ToolPolicy::under(plan.config.tool_policy.take(), policy);
         }
-        let options = plan.config.provider_options.clone().unwrap_or_default();
+        let given = plan.config.provider_options.is_some();
+        let mut options = plan.config.provider_options.take().unwrap_or_default();
+        if past.is_none() {
+            provider.modernize(&mut plan.config.mode, &mut options);
+        }
+        plan.config.provider_options =
+            Some(options.clone()).filter(|options| given || !options.is_empty());
         provider.check(&options).map_err(AgentError::BadOptions)?;
         let servers = plan.config.tool_servers.clone().unwrap_or_default();
         let approved = plan.config.tool_policy.iter();
@@ -763,6 +769,7 @@ impl Agents {
         let opening = Opening {
             cwd,
             config,
+            passing: true,
             ..Opening::default()
         };
         // Nobody listens to what this conversation says.

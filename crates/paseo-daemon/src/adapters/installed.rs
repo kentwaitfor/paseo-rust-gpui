@@ -59,7 +59,7 @@ impl Failure {
     }
 
     /// All that is known, for a report.
-    fn described(&self) -> String {
+    pub fn described(&self) -> String {
         let mut lines = vec![self.message.trim().to_owned()];
         let mut add = |name: &str, value: &str| {
             if !value.trim().is_empty() {

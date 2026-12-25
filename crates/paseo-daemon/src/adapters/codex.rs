@@ -175,6 +175,7 @@ impl Provider for Codex {
                     title: used.name,
                     metadata: metadata.as_object().cloned().unwrap_or_default(),
                     model: chosen.model,
+                    mode: None,
                     thinking: chosen.effort,
                     options: used.options,
                     rows: told.rows,

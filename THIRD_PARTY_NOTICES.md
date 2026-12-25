@@ -27,12 +27,26 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-core/src/agents/creating.rs`, `crates/paseo-daemon/src/agent_tools/creation.rs`, `crates/paseo-daemon/src/connections/agent_making.rs`, `crates/paseo-daemon/src/connections/provider_tools.rs` | Written in Rust after Paseo's tools that create agents and show providers, with their texts |
 | `crates/paseo-daemon/src/agent_tools/tools.json` and `tools-of-the-user.json` | The descriptions of Paseo's tools for agents, copied without changes from what its server sends |
 | `crates/paseo-daemon/src/agent_tools/recorded.json` | Requests to a server built with Paseo's tools, and its answers |
+| `crates/paseo-daemon/src/adapters/opencode`, except its `plugin` folder | Written in Rust after Paseo's adapter for OpenCode 2, with its texts and settings |
+| `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, `crates/paseo-daemon/src/adapters/opencode/plugin/state.mjs` | Paseo's plugin for OpenCode, copied without changes from its published server, because both daemons keep it in the same folder of the user |
 | `docs/process-contract.md` | A description of the behavior of Paseo's daemon |
 | `parity/daemon-tests/tests`, `parity/daemon-tests/support`, `parity/daemon-tests/stand-ins/replies.ts` | Paseo's own tests of its daemon and their helpers, changed so that the daemon is a separate program |
 
 "Paseo" is used here only to say what this project is compatible with.
 
+## Packages in the plugin for OpenCode
+
+Paseo's plugin for OpenCode, `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, contains these npm packages.
+Their licenses are in [`LICENSES.txt`](crates/paseo-daemon/src/adapters/opencode/plugin/LICENSES.txt) next to it.
+
+| Package | License |
+| --- | --- |
+| [ajv](https://github.com/ajv-validator/ajv) 8.20.0 | MIT |
+| [fast-deep-equal](https://github.com/epoberezkin/fast-deep-equal) 3.1.3 | MIT |
+| [fast-uri](https://github.com/fastify/fast-uri) 3.1.9 | BSD-3-Clause |
+| [json-schema-traverse](https://github.com/epoberezkin/json-schema-traverse) 1.0.0 | MIT |
+
 ## Packages
 
-Rust crates and npm packages are downloaded when the project is built and are not part of this repository. Each has
+All other Rust crates and npm packages are downloaded when the project is built and are not part of this repository. Each has
 its own license.
