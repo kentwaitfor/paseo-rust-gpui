@@ -33,7 +33,7 @@ use crate::names::{Name, Named};
 use crate::pointer::sizing;
 pub use crate::popup::Opens;
 use crate::popup::{INNER_RADIUS, IS_NATIVE, Opening, backdrop, frame, is_compact};
-use crate::sheet::{Gone, Leave, Panel, Stops, header, panel};
+use crate::sheet::{Gone, Leave, Panel, Stops, header, panel, search_field, search_row};
 use crate::text_field::{Kind, TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, Theme, icon};
 
@@ -449,12 +449,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             .map(|searching| searching.field.clone());
         let search = field
             .filter(|_| finds == Some(Finds::InOrder))
-            .map(|field| {
-                div()
-                    .px_6()
-                    .pb_3()
-                    .child(search_field(field, icon::MD, px(8.), window, cx))
-            });
+            .map(|field| search_row(field, window, cx));
         let close = Box::new(
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                 leave(window, cx);
@@ -660,36 +655,6 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             .children(self.draw_footer(theme))
             .into_any_element()
     }
-}
-
-/// The icon and the text of a search.
-fn search_field(
-    field: Entity<TextField>,
-    glyph: Pixels,
-    above: Pixels,
-    window: &Window,
-    cx: &App,
-) -> Div {
-    let theme = cx.theme();
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(
-            Icon::Search
-                .draw(glyph, sizing(window, cx))
-                .text_color(theme.colors.foreground_muted),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .py(above)
-                .text_size(theme.font_sizes.base)
-                .line_height(lines(window).0)
-                .text_color(theme.colors.foreground)
-                .child(field),
-        )
 }
 
 impl<T: Clone + PartialEq + 'static> Render for Picker<T> {

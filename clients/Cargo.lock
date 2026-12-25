@@ -4284,6 +4284,7 @@ dependencies = [
  "image",
  "paseo-content",
  "paseo-highlight",
+ "paseo-shortcuts",
  "paseo-text-match",
  "paseo-ui",
  "serde",
