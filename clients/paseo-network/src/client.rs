@@ -1,0 +1,494 @@
+//! What an app uses.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::marker::PhantomData;
+use std::ops::Deref;
+use std::sync::Arc;
+use std::time::Duration;
+
+use paseo_client::address::Address;
+use paseo_client::connection::{Effect, MeasurementId, QuestionId, SocketId, SubscriptionId};
+use paseo_client::hello::{Introduction, ServerInfo};
+use paseo_client::time::Moment;
+use paseo_client::{Ask, Connection, Failure, Question, Settings, State};
+use paseo_protocol::{SessionInboundMessage, SessionOutboundMessage};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::{oneshot, watch};
+use web_time::{Instant, SystemTime, UNIX_EPOCH};
+
+use crate::network::{Network, Report, Reports, Socket};
+
+/// A connection to one daemon. Copies share it, and it closes when the last one is gone.
+#[derive(Clone)]
+pub struct Client {
+    orders: UnboundedSender<Order>,
+    status: watch::Receiver<Status>,
+}
+
+/// How the connection is right now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Status {
+    pub state: State,
+    /// What the daemon said about itself, while connected.
+    pub server: Option<Arc<ServerInfo>>,
+    pub last_error: Option<String>,
+    /// How long the daemon took to answer the last regular check.
+    pub round_trip: Option<Duration>,
+}
+
+/// Everything that happens, in the order in which it happens.
+#[derive(Debug, Clone)]
+pub enum News {
+    State(State),
+    Message(Arc<SessionOutboundMessage>),
+    Bytes(Arc<[u8]>),
+    /// For the log: something from the daemon could not be read in full.
+    Unreadable(String),
+}
+
+type Answered = oneshot::Sender<Result<Arc<SessionOutboundMessage>, Failure>>;
+
+enum Order {
+    Connect(oneshot::Sender<Result<(), Failure>>),
+    CameToFront,
+    SetReconnects(bool),
+    Close,
+    Ask(Question, Answered),
+    Tell(
+        Box<SessionInboundMessage>,
+        oneshot::Sender<Result<(), Failure>>,
+    ),
+    SendBytes(Vec<u8>, oneshot::Sender<Result<(), Failure>>),
+    Measure(Duration, oneshot::Sender<Result<Duration, Failure>>),
+    Subscribe(Question, Ticket, UnboundedSender<Heard>),
+    Unsubscribe(Ticket),
+    Follow(UnboundedSender<News>),
+}
+
+/// Names a subscription before the connection knows of it.
+type Ticket = uuid::Uuid;
+
+enum Heard {
+    Snapshot(Arc<SessionOutboundMessage>),
+    Update(Arc<SessionOutboundMessage>),
+    Refused(Failure),
+}
+
+impl Client {
+    /// Starts a client on the Tokio runtime around the call. It does nothing before
+    /// [`Client::connect`] or [`Client::came_to_front`].
+    #[cfg(not(target_family = "wasm"))]
+    pub fn start(address: Address, introduction: Introduction) -> Self {
+        Self::start_with(Settings::new(address, introduction, new_id))
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn start_with(settings: Settings) -> Self {
+        let (client, driver) = Driver::new(settings, crate::native::Native);
+        tokio::spawn(driver.run());
+        client
+    }
+
+    /// Starts a client on the page. It does nothing before [`Client::connect`] or
+    /// [`Client::came_to_front`].
+    #[cfg(target_family = "wasm")]
+    pub fn start(address: Address, introduction: Introduction) -> Self {
+        Self::start_with(Settings::new(address, introduction, new_id))
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub fn start_with(settings: Settings) -> Self {
+        let (client, driver) = Driver::new(settings, crate::browser::Browser);
+        wasm_bindgen_futures::spawn_local(driver.run());
+        client
+    }
+
+    /// Waits until it is connected, or until nothing tries any more.
+    pub async fn connect(&self) -> Result<(), Failure> {
+        self.order(Order::Connect).await
+    }
+
+    /// Call this when the user comes back to the app, or the network does.
+    pub fn came_to_front(&self) {
+        let _ = self.orders.send(Order::CameToFront);
+    }
+
+    /// Whether to connect again by itself after a loss.
+    pub fn set_reconnects(&self, reconnects: bool) {
+        let _ = self.orders.send(Order::SetReconnects(reconnects));
+    }
+
+    /// Closes it for all copies, and for good.
+    pub fn close(&self) {
+        let _ = self.orders.send(Order::Close);
+    }
+
+    pub fn status(&self) -> Status {
+        self.status.borrow().clone()
+    }
+
+    /// Waits for a status, unless it is already so. `None` if the client closes first.
+    pub async fn until(&self, wanted: impl FnMut(&Status) -> bool) -> Option<Status> {
+        let mut status = self.status.clone();
+        let found = status.wait_for(wanted).await.ok()?;
+        Some(found.clone())
+    }
+
+    /// All news from now on. The daemon does not wait for the reader, so read them swiftly.
+    pub fn follow(&self) -> UnboundedReceiver<News> {
+        let (sender, news) = unbounded_channel();
+        let _ = self.orders.send(Order::Follow(sender));
+        news
+    }
+
+    pub async fn ask<A: Ask>(&self, asked: A) -> Result<Reply<A>, Failure> {
+        let question = asked.into();
+        let answer = self.order(|answered| Order::Ask(question, answered)).await;
+        answer.map(Reply::new)
+    }
+
+    /// Tells the daemon something that has no answer.
+    pub async fn tell(&self, message: SessionInboundMessage) -> Result<(), Failure> {
+        let message = Box::new(message);
+        self.order(|done| Order::Tell(message, done)).await
+    }
+
+    pub async fn send_bytes(&self, bytes: Vec<u8>) -> Result<(), Failure> {
+        self.order(|done| Order::SendBytes(bytes, done)).await
+    }
+
+    /// Asks for a state and its updates, over all connections to come.
+    pub fn subscribe<A: Ask>(&self, asked: A) -> Subscription<A> {
+        let ticket = Ticket::new_v4();
+        let (sender, heard) = unbounded_channel();
+        let _ = self
+            .orders
+            .send(Order::Subscribe(asked.into(), ticket, sender));
+        Subscription {
+            ticket,
+            heard,
+            orders: self.orders.downgrade(),
+            asked: PhantomData,
+        }
+    }
+
+    /// Measures how long the daemon takes to answer. It never ends the connection.
+    pub async fn measure(&self, patience: Duration) -> Result<Duration, Failure> {
+        self.order(|done| Order::Measure(patience, done)).await
+    }
+
+    async fn order<T>(
+        &self,
+        order: impl FnOnce(oneshot::Sender<Result<T, Failure>>) -> Order,
+    ) -> Result<T, Failure> {
+        let (sender, answer) = oneshot::channel();
+        let _ = self.orders.send(order(sender));
+        // It only goes unanswered if nothing runs the client any more.
+        answer.await.unwrap_or(Err(Failure::Closed))
+    }
+}
+
+/// The answer to a request.
+pub struct Reply<A> {
+    message: Arc<SessionOutboundMessage>,
+    asked: PhantomData<fn(A)>,
+}
+
+impl<A: Ask> Reply<A> {
+    fn new(message: Arc<SessionOutboundMessage>) -> Self {
+        debug_assert!(A::answer(&message).is_some());
+        Self {
+            message,
+            asked: PhantomData,
+        }
+    }
+}
+
+impl<A: Ask> Deref for Reply<A> {
+    type Target = A::Answer;
+
+    fn deref(&self) -> &A::Answer {
+        A::answer(&self.message).expect("only its own kind of message answers a request")
+    }
+}
+
+impl<A> fmt::Debug for Reply<A> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.message.fmt(f)
+    }
+}
+
+/// A state and its updates. Dropping it ends it.
+pub struct Subscription<A> {
+    ticket: Ticket,
+    heard: UnboundedReceiver<Heard>,
+    orders: tokio::sync::mpsc::WeakUnboundedSender<Order>,
+    asked: PhantomData<fn(A)>,
+}
+
+#[derive(Debug)]
+pub enum Event<A> {
+    /// The state from which the updates go on. It comes again after each lost connection.
+    Snapshot(Reply<A>),
+    Update(Arc<SessionOutboundMessage>),
+}
+
+impl<A: Ask> Subscription<A> {
+    /// Waits for what comes next. `None` if the client is closed. After a failure nothing more
+    /// comes.
+    pub async fn next(&mut self) -> Option<Result<Event<A>, Failure>> {
+        Some(match self.heard.recv().await? {
+            Heard::Snapshot(message) => Ok(Event::Snapshot(Reply::new(message))),
+            Heard::Update(message) => Ok(Event::Update(message)),
+            Heard::Refused(failure) => Err(failure),
+        })
+    }
+}
+
+impl<A> Drop for Subscription<A> {
+    fn drop(&mut self) {
+        if let Some(orders) = self.orders.upgrade() {
+            let _ = orders.send(Order::Unsubscribe(self.ticket));
+        }
+    }
+}
+
+fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+/// Runs a connection: carries out its effects and tells it what happens.
+struct Driver<N: Network> {
+    connection: Connection,
+    network: N,
+    started: Instant,
+    socket: Option<(SocketId, N::Socket)>,
+    reports: UnboundedSender<(SocketId, Report)>,
+    reported: UnboundedReceiver<(SocketId, Report)>,
+    orders: UnboundedReceiver<Order>,
+    status: watch::Sender<Status>,
+    connecting: Vec<oneshot::Sender<Result<(), Failure>>>,
+    asked: HashMap<QuestionId, Answered>,
+    measuring: HashMap<MeasurementId, oneshot::Sender<Result<Duration, Failure>>>,
+    tickets: HashMap<Ticket, SubscriptionId>,
+    subscribed: HashMap<SubscriptionId, UnboundedSender<Heard>>,
+    followers: Vec<UnboundedSender<News>>,
+}
+
+impl<N: Network> Driver<N> {
+    fn new(settings: Settings, network: N) -> (Client, Self) {
+        let (sender, orders) = unbounded_channel();
+        let (reports, reported) = unbounded_channel();
+        let (status, watched) = watch::channel(Status {
+            state: State::Idle,
+            server: None,
+            last_error: None,
+            round_trip: None,
+        });
+        let driver = Self {
+            connection: Connection::new(settings),
+            network,
+            started: Instant::now(),
+            socket: None,
+            reports,
+            reported,
+            orders,
+            status,
+            connecting: vec![],
+            asked: HashMap::new(),
+            measuring: HashMap::new(),
+            tickets: HashMap::new(),
+            subscribed: HashMap::new(),
+            followers: vec![],
+        };
+        let client = Client {
+            orders: sender,
+            status: watched,
+        };
+        (client, driver)
+    }
+
+    fn now(&self) -> Moment {
+        Moment {
+            steady: self.started.elapsed(),
+            wall: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default(),
+        }
+    }
+
+    async fn run(mut self) {
+        while self.connection.state() != &State::Closed {
+            let wake = self.connection.wake_at();
+            let sleep = async {
+                match wake {
+                    Some(at) => {
+                        let wait = at.saturating_sub(self.started.elapsed());
+                        self.network.sleep(wait).await;
+                    }
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                // The clock last, so that a daemon that did answer is heard before it is given up.
+                biased;
+                order = self.orders.recv() => match order {
+                    Some(order) => self.obey(order),
+                    None => self.connection.close(),
+                },
+                Some((socket, report)) = self.reported.recv() => self.hear(socket, report),
+                () = sleep => {
+                    let now = self.now();
+                    self.connection.tick(now);
+                }
+            }
+            self.carry_out();
+        }
+    }
+
+    fn obey(&mut self, order: Order) {
+        let now = self.now();
+        match order {
+            Order::Connect(done) => {
+                self.connecting.push(done);
+                self.connection.connect(now);
+            }
+            Order::CameToFront => self.connection.came_to_front(now),
+            Order::SetReconnects(reconnects) => self.connection.set_reconnects(reconnects),
+            Order::Close => self.connection.close(),
+            Order::Ask(question, answered) => {
+                let id = self.connection.ask(now, question);
+                self.asked.insert(id, answered);
+            }
+            Order::Tell(message, done) => {
+                let _ = done.send(self.connection.tell(*message));
+            }
+            Order::SendBytes(bytes, done) => {
+                let _ = done.send(self.connection.send_bytes(bytes));
+            }
+            Order::Measure(patience, done) => match self.connection.measure(now, patience) {
+                Ok(id) => {
+                    self.measuring.insert(id, done);
+                }
+                Err(failure) => {
+                    let _ = done.send(Err(failure));
+                }
+            },
+            Order::Subscribe(question, ticket, heard) => {
+                let id = self.connection.subscribe(now, question);
+                self.tickets.insert(ticket, id);
+                self.subscribed.insert(id, heard);
+            }
+            Order::Unsubscribe(ticket) => {
+                if let Some(id) = self.tickets.remove(&ticket) {
+                    self.subscribed.remove(&id);
+                    self.connection.unsubscribe(now, id);
+                }
+            }
+            Order::Follow(follower) => self.followers.push(follower),
+        }
+    }
+
+    fn hear(&mut self, socket: SocketId, report: Report) {
+        let now = self.now();
+        match report {
+            Report::Opened => self.connection.opened(socket),
+            Report::Received(frame) => self.connection.received(now, socket, frame),
+            Report::Failed(reason) => self.connection.failed(now, socket, reason.as_deref()),
+            Report::Closed { code, reason } => self.connection.closed(now, socket, code, &reason),
+        }
+    }
+
+    fn carry_out(&mut self) {
+        while let Some(effect) = self.connection.next_effect() {
+            match effect {
+                Effect::Open(socket) => {
+                    let reports = Reports {
+                        socket,
+                        to: self.reports.clone(),
+                    };
+                    let settings = self.connection.settings();
+                    let password = settings.introduction.password.as_ref();
+                    let open = self.network.open(&settings.address, password, reports);
+                    self.socket = Some((socket, open));
+                }
+                Effect::Send(to, frame) => {
+                    if let Some((_, socket)) = self.socket.as_mut().filter(|(id, _)| *id == to) {
+                        socket.send(frame);
+                    }
+                }
+                Effect::Close {
+                    socket,
+                    code,
+                    reason,
+                } => {
+                    if let Some((_, socket)) = self.socket.take_if(|(id, _)| *id == socket) {
+                        socket.close(code, reason);
+                    }
+                }
+                Effect::State(state) => {
+                    // The status is there before the news of it.
+                    self.publish();
+                    self.spread(&News::State(state));
+                }
+                Effect::Settled(result) => {
+                    for done in self.connecting.drain(..) {
+                        let _ = done.send(result.clone());
+                    }
+                }
+                Effect::Message(message) => self.spread(&News::Message(message)),
+                Effect::Bytes(bytes) => self.spread(&News::Bytes(bytes.into())),
+                Effect::Answer(id, answer) => {
+                    if let Some(answered) = self.asked.remove(&id) {
+                        let _ = answered.send(answer);
+                    }
+                }
+                Effect::Measured(id, took) => {
+                    if let Some(done) = self.measuring.remove(&id) {
+                        let _ = done.send(took);
+                    }
+                }
+                Effect::Snapshot(id, message) => self.tell_subscriber(id, Heard::Snapshot(message)),
+                Effect::Update(id, message) => self.tell_subscriber(id, Heard::Update(message)),
+                Effect::Refused(id, failure) => {
+                    self.tell_subscriber(id, Heard::Refused(failure));
+                    self.subscribed.remove(&id);
+                    self.tickets.retain(|_, one| *one != id);
+                }
+                Effect::Unreadable(what) => self.spread(&News::Unreadable(what)),
+            }
+        }
+        self.publish();
+    }
+
+    fn publish(&self) {
+        let connection = &self.connection;
+        self.status.send_if_modified(|status| {
+            let server = match (&status.server, connection.server()) {
+                (Some(known), Some(server)) if **known == *server => Some(known.clone()),
+                (_, server) => server.cloned().map(Arc::new),
+            };
+            let new = Status {
+                state: connection.state().clone(),
+                server,
+                last_error: connection.last_error().map(String::from),
+                round_trip: connection.round_trip(),
+            };
+            let changed = *status != new;
+            *status = new;
+            changed
+        });
+    }
+
+    fn spread(&mut self, news: &News) {
+        self.followers
+            .retain(|follower| follower.send(news.clone()).is_ok());
+    }
+
+    fn tell_subscriber(&self, id: SubscriptionId, heard: Heard) {
+        if let Some(subscriber) = self.subscribed.get(&id) {
+            let _ = subscriber.send(heard);
+        }
+    }
+}

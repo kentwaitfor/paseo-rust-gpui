@@ -20,8 +20,8 @@ pub trait Ask: Send + Sync + 'static {
     /// The names of both in the protocol.
     const NAME: &'static str;
     const ANSWER: &'static str;
-    /// How long the client waits for the answer.
-    const PATIENCE: Duration = Duration::from_secs(60);
+    /// How long the client waits for the answer. `None` for as long as the connection lasts.
+    const PATIENCE: Option<Duration> = Some(Duration::from_secs(60));
 
     /// The request under a new ID. A subscription asks again after each lost connection.
     fn message(&self, id: &RequestId) -> SessionInboundMessage;
@@ -32,16 +32,18 @@ pub trait Ask: Send + Sync + 'static {
 /// Pairs requests with their answers. Each entry names a variant of the request and of the answer,
 /// so a pair that does not exist does not compile.
 macro_rules! pairs {
+    (@it_takes) => { None };
     ($(
         $request:ident($asked:ty) = $name:literal
-            => $response:ident($answer:ty) = $answer_name:literal $(within $seconds:literal)?,
+            => $response:ident($answer:ty) = $answer_name:literal $(within $seconds:literal)? $(as_long_as $it_takes:ident)?,
     )+) => {
         $(
             impl Ask for $asked {
                 type Answer = $answer;
                 const NAME: &'static str = $name;
                 const ANSWER: &'static str = $answer_name;
-                $(const PATIENCE: Duration = Duration::from_secs($seconds);)?
+                $(const PATIENCE: Option<Duration> = Some(Duration::from_secs($seconds));)?
+                $(const PATIENCE: Option<Duration> = pairs!(@$it_takes);)?
 
                 fn message(&self, id: &RequestId) -> SessionInboundMessage {
                     let mut message = self.clone();
@@ -92,7 +94,7 @@ impl<A: Ask> From<A> for Question {
         Self {
             name: A::NAME,
             answer: A::ANSWER,
-            patience: Some(A::PATIENCE),
+            patience: A::PATIENCE,
             make: Arc::new(move |id| asked.message(id)),
         }
     }

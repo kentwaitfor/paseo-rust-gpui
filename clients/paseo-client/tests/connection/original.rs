@@ -8,10 +8,12 @@ use std::fmt::Write;
 use paseo_client::connection::{Effect, MeasurementId, QuestionId, State, SubscriptionId};
 use paseo_client::frames::Frame;
 
+use paseo_client::hello::Password;
 use paseo_client::questions::{Failure, Question};
 use paseo_client::time::Moment;
 use paseo_protocol::{HostsListRequest, HostsListRequestType, SessionOutboundMessage};
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::support::{Did, Pong, Rig, ms, settings};
 
@@ -257,7 +259,7 @@ fn it_does_what_the_original_did() {
     let stories = std::fs::read_to_string(file).unwrap();
     let mut failed = String::new();
     let mut failures = 0;
-    for story in stories.lines() {
+    for story in stories.lines().skip(1) {
         let story: Story = serde_json::from_str(story).unwrap();
         let mut settings = settings();
         settings.checks_regularly = story.heartbeat;
@@ -298,6 +300,19 @@ fn it_does_what_the_original_did() {
         }
     }
     assert_eq!(failures, 0, "stories went another way\n{failed}");
+}
+
+#[test]
+fn it_greets_as_the_original_does() {
+    let stories = include_str!("../original.jsonl");
+    let expected: Value = serde_json::from_str(stories.lines().next().unwrap()).unwrap();
+    let mut settings = settings();
+    settings.introduction.password = Password::new("secret".into());
+    settings.introduction.app_version = Some("0.22.4".into());
+    let mut rig = Rig::new(settings);
+    rig.connect();
+    rig.open(0);
+    assert_eq!(rig.sent[0].1, expected);
 }
 
 #[test]

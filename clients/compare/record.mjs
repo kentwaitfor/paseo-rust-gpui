@@ -275,10 +275,33 @@ async function play(seed) {
   return { seed, heartbeat, steps };
 }
 
+/** The first message of a client that can do what every current one can. */
+async function greet() {
+  let hello;
+  const codec = { id: "deflate-raw", encode: (data) => data, decode: (data) => data };
+  const listeners = {};
+  const socket = {
+    readyState: 0,
+    addEventListener: (event, listener) => (listeners[event] ??= listener),
+    removeEventListener() {},
+    close() {},
+    send: (json) => (hello = JSON.parse(json)),
+  };
+  const client = new DaemonClient({
+    url: "ws://daemon.example/ws", clientId: "test", clientType: "cli", password: "secret", appVersion: "0.22.4",
+    frameCodecs: [codec], webSocketFactory: () => socket, logger: { debug() {}, info() {}, warn() {}, error() {} },
+  });
+  void client.connect().catch(() => {});
+  socket.readyState = 1;
+  listeners.open();
+  await settle();
+  return hello;
+}
+
 const first = Number(values.seed);
 const stories = [];
 for (let count = 0; count < Number(values.stories); count += 1) stories.push(await play(first * 100_000 + count));
-const lines = stories.map((story) => JSON.stringify(story));
+const lines = [await greet(), ...stories].map((story) => JSON.stringify(story));
 writeFileSync(positionals[0], `${lines.join("\n")}\n`);
 const acts = stories.flatMap(({ steps }) => steps);
 console.log(`${stories.length} stories, ${acts.length} steps, ${acts.flatMap(({ did }) => did).length} lines`);

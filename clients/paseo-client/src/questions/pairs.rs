@@ -69,7 +69,7 @@ pairs! {
     ProjectListRequest(ProjectListRequestMessage) = "project.list.request"
         => ProjectListResponse(ProjectListResponseMessage) = "project.list.response",
     ProjectSuggestionsRequest(ProjectSuggestionsRequest) = "project.suggestions.request"
-        => ProjectSuggestionsResponse(ProjectSuggestionsResponse) = "project.suggestions.response",
+        => ProjectSuggestionsResponse(ProjectSuggestionsResponse) = "project.suggestions.response" within 120,
     FetchAgentRequest(FetchAgentRequestMessage) = "fetch_agent_request"
         => FetchAgentResponse(FetchAgentResponseMessage) = "fetch_agent_response",
     AgentUnarchiveRequest(AgentUnarchiveRequestMessage) = "agent.unarchive.request"
@@ -83,7 +83,7 @@ pairs! {
     ProjectIconSetRequest(ProjectIconSetRequest) = "project.icon.set.request"
         => ProjectIconSetResponse(ProjectIconSetResponse) = "project.icon.set.response",
     ProjectRemoveRequest(ProjectRemoveRequest) = "project.remove.request"
-        => ProjectRemoveResponse(ProjectRemoveResponse) = "project.remove.response",
+        => ProjectRemoveResponse(ProjectRemoveResponse) = "project.remove.response" as_long_as it_takes,
     WorkspaceTitleSetRequest(WorkspaceTitleSetRequest) = "workspace.title.set.request"
         => WorkspaceTitleSetResponse(WorkspaceTitleSetResponse) = "workspace.title.set.response",
     AgentMetadataUpdateRequest(AgentMetadataUpdateRequest) = "agent.metadata.update.request"
@@ -107,11 +107,11 @@ pairs! {
     WorkspaceRecoveryInspectRequest(WorkspaceRecoveryInspectRequest) = "workspace.recovery.inspect.request"
         => WorkspaceRecoveryInspectResponse(WorkspaceRecoveryInspectResponse) = "workspace.recovery.inspect.response",
     WorkspaceRecoveryRestoreRequest(WorkspaceRecoveryRestoreRequest) = "workspace.recovery.restore.request"
-        => WorkspaceRecoveryRestoreResponse(WorkspaceRecoveryRestoreResponse) = "workspace.recovery.restore.response",
+        => WorkspaceRecoveryRestoreResponse(WorkspaceRecoveryRestoreResponse) = "workspace.recovery.restore.response" as_long_as it_takes,
     WorkspaceArchiveListRequest(WorkspaceArchiveListRequest) = "workspace.archive.list.request"
         => WorkspaceArchiveListResponse(WorkspaceArchiveListResponse) = "workspace.archive.list.response",
     WorkspaceArchiveUndoRequest(WorkspaceArchiveUndoRequest) = "workspace.archive.undo.request"
-        => WorkspaceArchiveUndoResponse(WorkspaceArchiveUndoResponse) = "workspace.archive.undo.response",
+        => WorkspaceArchiveUndoResponse(WorkspaceArchiveUndoResponse) = "workspace.archive.undo.response" as_long_as it_takes,
     WorkspaceArchiveInspectRequest(WorkspaceArchiveInspectRequest) = "workspace.archive.inspect.request"
         => WorkspaceArchiveInspectResponse(WorkspaceArchiveInspectResponse) = "workspace.archive.inspect.response",
     SendAgentMessageRequest(SendAgentMessageRequest) = "send_agent_message_request"
@@ -119,7 +119,7 @@ pairs! {
     AgentProviderSwitchRequest(AgentProviderSwitchRequest) = "agent.provider.switch.request"
         => AgentProviderSwitchResponse(AgentProviderSwitchResponseMessage) = "agent.provider.switch.response",
     WaitForFinishRequest(WaitForFinishRequest) = "wait_for_finish_request"
-        => WaitForFinishResponse(WaitForFinishResponseMessage) = "wait_for_finish_response",
+        => WaitForFinishResponse(WaitForFinishResponseMessage) = "wait_for_finish_response" as_long_as it_takes,
     DaemonGetStatusRequest(DaemonGetStatusRequest) = "daemon.get_status.request"
         => DaemonGetStatusResponse(DaemonGetStatusResponse) = "daemon.get_status.response",
     DaemonTailscaleSetRequest(DaemonTailscaleSetRequest) = "daemon.tailscale.set.request"
@@ -151,7 +151,7 @@ pairs! {
     PluginDirectoryInspectRequest(PluginDirectoryInspectRequest) = "plugin.directory.inspect.request"
         => PluginDirectoryInspectResponse(PluginDirectoryInspectResponse) = "plugin.directory.inspect.response",
     PluginSourceInstallRequest(PluginSourceInstallRequest) = "plugin.source.install.request"
-        => PluginSourceInstallResponse(PluginSourceInstallResponse) = "plugin.source.install.response",
+        => PluginSourceInstallResponse(PluginSourceInstallResponse) = "plugin.source.install.response" within 300,
     PluginSourceStatusRequest(PluginSourceStatusRequest) = "plugin.source.status.request"
         => PluginSourceStatusResponse(PluginSourceStatusResponse) = "plugin.source.status.response",
     PluginRegistryListRequest(PluginRegistryListRequest) = "plugin.registry.list.request"
@@ -161,11 +161,11 @@ pairs! {
     PluginSourceUpdateRequest(PluginSourceUpdateRequest) = "plugin.source.update.request"
         => PluginSourceUpdateResponse(PluginSourceUpdateResponse) = "plugin.source.update.response",
     PluginSourceUpdatePreviewRequest(PluginUpdatePreviewRequest) = "plugin.source.update.preview.request"
-        => PluginSourceUpdatePreviewResponse(PluginUpdatePreviewResponse) = "plugin.source.update.preview.response",
+        => PluginSourceUpdatePreviewResponse(PluginUpdatePreviewResponse) = "plugin.source.update.preview.response" within 300,
     PluginSourceUpdateApplyRequest(PluginUpdateApplyRequest) = "plugin.source.update.apply.request"
-        => PluginSourceUpdateApplyResponse(PluginUpdateApplyResponse) = "plugin.source.update.apply.response",
+        => PluginSourceUpdateApplyResponse(PluginUpdateApplyResponse) = "plugin.source.update.apply.response" within 300,
     PluginReloadRequest(PluginReloadRequest) = "plugin.reload.request"
-        => PluginReloadResponse(PluginReloadResponse) = "plugin.reload.response",
+        => PluginReloadResponse(PluginReloadResponse) = "plugin.reload.response" as_long_as it_takes,
     PluginEnableRequest(PluginEnableRequest) = "plugin.enable.request"
         => PluginEnableResponse(PluginEnableResponse) = "plugin.enable.response",
     PluginDisableRequest(PluginDisableRequest) = "plugin.disable.request"
@@ -199,21 +199,21 @@ pairs! {
     WriteProjectConfigRequest(WriteProjectConfigRequestMessage) = "write_project_config_request"
         => WriteProjectConfigResponse(WriteProjectConfigResponseMessage) = "write_project_config_response",
     ListProviderModelsRequest(ListProviderModelsRequestMessage) = "list_provider_models_request"
-        => ListProviderModelsResponse(ListProviderModelsResponseMessage) = "list_provider_models_response",
+        => ListProviderModelsResponse(ListProviderModelsResponseMessage) = "list_provider_models_response" within 90,
     ListProviderModesRequest(ListProviderModesRequestMessage) = "list_provider_modes_request"
-        => ListProviderModesResponse(ListProviderModesResponseMessage) = "list_provider_modes_response",
+        => ListProviderModesResponse(ListProviderModesResponseMessage) = "list_provider_modes_response" within 90,
     ListProviderFeaturesRequest(ListProviderFeaturesRequestMessage) = "list_provider_features_request"
-        => ListProviderFeaturesResponse(ListProviderFeaturesResponseMessage) = "list_provider_features_response",
+        => ListProviderFeaturesResponse(ListProviderFeaturesResponseMessage) = "list_provider_features_response" within 90,
     ProviderControlsListRequest(ProviderControlsListRequestMessage) = "provider.controls.list.request"
-        => ProviderControlsListResponse(ProviderControlsListResponseMessage) = "provider.controls.list.response",
+        => ProviderControlsListResponse(ProviderControlsListResponseMessage) = "provider.controls.list.response" within 90,
     ListAvailableProvidersRequest(ListAvailableProvidersRequestMessage) = "list_available_providers_request"
         => ListAvailableProvidersResponse(ListAvailableProvidersResponse) = "list_available_providers_response",
     GetProvidersSnapshotRequest(GetProvidersSnapshotRequestMessage) = "get_providers_snapshot_request"
         => GetProvidersSnapshotResponse(GetProvidersSnapshotResponseMessage) = "get_providers_snapshot_response",
     RefreshProvidersSnapshotRequest(RefreshProvidersSnapshotRequestMessage) = "refresh_providers_snapshot_request"
-        => RefreshProvidersSnapshotResponse(RefreshProvidersSnapshotResponseMessage) = "refresh_providers_snapshot_response",
+        => RefreshProvidersSnapshotResponse(RefreshProvidersSnapshotResponseMessage) = "refresh_providers_snapshot_response" within 120,
     ProviderDiagnosticRequest(ProviderDiagnosticRequestMessage) = "provider_diagnostic_request"
-        => ProviderDiagnosticResponse(ProviderDiagnosticResponseMessage) = "provider_diagnostic_response",
+        => ProviderDiagnosticResponse(ProviderDiagnosticResponseMessage) = "provider_diagnostic_response" within 180,
     ProviderInstallationInspectRequest(ProviderInstallationInspectRequestMessage) = "provider.installation.inspect.request"
         => ProviderInstallationInspectResponse(ProviderInstallationInspectResponseMessage) = "provider.installation.inspect.response",
     ProviderInstallationCheckUpdatesRequest(ProviderInstallationCheckUpdatesRequestMessage) = "provider.installation.check_updates.request"
@@ -227,7 +227,7 @@ pairs! {
     UsageListReportsRequest(UsageListReportsRequestMessage) = "usage.list_reports.request"
         => UsageListReportsResponse(UsageListReportsResponseMessage) = "usage.list_reports.response",
     DaemonUpdateRequest(DaemonUpdateRequestMessage) = "daemon.update.request"
-        => DaemonUpdateResponse(DaemonUpdateResponse) = "daemon.update.response",
+        => DaemonUpdateResponse(DaemonUpdateResponse) = "daemon.update.response" within 300,
     FetchAgentTimelineRequest(FetchAgentTimelineRequestMessage) = "fetch_agent_timeline_request"
         => FetchAgentTimelineResponse(FetchAgentTimelineResponseMessage) = "fetch_agent_timeline_response",
     AgentTimelineSearchRequest(AgentTimelineSearchRequestMessage) = "agent.timeline.search.request"
@@ -241,7 +241,7 @@ pairs! {
     AgentBackgroundWorkListRequest(AgentBackgroundWorkListRequestMessage) = "agent.background_work.list.request"
         => AgentBackgroundWorkListResponse(AgentBackgroundWorkListResponseMessage) = "agent.background_work.list.response",
     AgentBackgroundWorkStopRequest(AgentBackgroundWorkStopRequestMessage) = "agent.background_work.stop.request"
-        => AgentBackgroundWorkStopResponse(AgentBackgroundWorkStopResponseMessage) = "agent.background_work.stop.response",
+        => AgentBackgroundWorkStopResponse(AgentBackgroundWorkStopResponseMessage) = "agent.background_work.stop.response" within 30,
     AgentQueueSyncRequest(AgentQueueSyncRequestMessage) = "agent.queue.sync.request"
         => AgentQueueSyncResponse(AgentQueueSyncResponseMessage) = "agent.queue.sync.response",
     WorkspaceArchiveSyncRequest(ArchivedWorkspaceHeadSyncRequestMessage) = "workspace.archive.sync.request"
@@ -251,13 +251,13 @@ pairs! {
     AgentQueueWithdrawRequest(AgentQueueWithdrawRequestMessage) = "agent.queue.withdraw.request"
         => AgentQueueWithdrawResponse(AgentQueueWithdrawResponseMessage) = "agent.queue.withdraw.response",
     AgentQueuePromoteRequest(AgentQueuePromoteRequestMessage) = "agent.queue.promote.request"
-        => AgentQueuePromoteResponse(AgentQueuePromoteResponseMessage) = "agent.queue.promote.response",
+        => AgentQueuePromoteResponse(AgentQueuePromoteResponseMessage) = "agent.queue.promote.response" within 150,
     AgentProviderSubagentsTimelineGetRequest(ProviderSubagentTimelineRequestMessage) = "agent.provider_subagents.timeline.get.request"
         => AgentProviderSubagentsTimelineGetResponse(ProviderSubagentTimelineResponseMessage) = "agent.provider_subagents.timeline.get.response",
     AgentTimelineSetSubscriptionRequest(SetAgentTimelineSubscriptionRequestMessage) = "agent.timeline.set_subscription.request"
         => AgentTimelineSetSubscriptionResponse(SetAgentTimelineSubscriptionResponseMessage) = "agent.timeline.set_subscription.response",
     AgentForkContextRequest(AgentForkContextRequestMessage) = "agent.fork_context.request"
-        => AgentForkContextResponse(AgentForkContextResponseMessage) = "agent.fork_context.response",
+        => AgentForkContextResponse(AgentForkContextResponseMessage) = "agent.fork_context.response" within 15,
     SetAgentModeRequest(SetAgentModeRequestMessage) = "set_agent_mode_request"
         => SetAgentModeResponse(SetAgentModeResponseMessage) = "set_agent_mode_response",
     SetAgentModelRequest(SetAgentModelRequestMessage) = "set_agent_model_request"
@@ -329,7 +329,7 @@ pairs! {
     BranchSuggestionsRequest(BranchSuggestionsRequest) = "branch_suggestions_request"
         => BranchSuggestionsResponse(BranchSuggestionsResponse) = "branch_suggestions_response",
     ForgeSearchRequest(ForgeSearchRequest) = "forge.search.request"
-        => ForgeSearchResponse(ForgeSearchResponse) = "forge.search.response",
+        => ForgeSearchResponse(ForgeSearchResponse) = "forge.search.response" within 15,
     GithubSearchRequest(GitHubSearchRequest) = "github_search_request"
         => GithubSearchResponse(GitHubSearchResponse) = "github_search_response",
     DirectorySuggestionsRequest(DirectorySuggestionsRequest) = "directory_suggestions_request"
@@ -337,9 +337,9 @@ pairs! {
     PaseoWorktreeListRequest(PaseoWorktreeListRequest) = "paseo_worktree_list_request"
         => PaseoWorktreeListResponse(PaseoWorktreeListResponse) = "paseo_worktree_list_response",
     PaseoWorktreeArchiveRequest(PaseoWorktreeArchiveRequest) = "paseo_worktree_archive_request"
-        => PaseoWorktreeArchiveResponse(PaseoWorktreeArchiveResponse) = "paseo_worktree_archive_response",
+        => PaseoWorktreeArchiveResponse(PaseoWorktreeArchiveResponse) = "paseo_worktree_archive_response" as_long_as it_takes,
     CreatePaseoWorktreeRequest(CreatePaseoWorktreeRequest) = "create_paseo_worktree_request"
-        => CreatePaseoWorktreeResponse(CreatePaseoWorktreeResponse) = "create_paseo_worktree_response",
+        => CreatePaseoWorktreeResponse(CreatePaseoWorktreeResponse) = "create_paseo_worktree_response" as_long_as it_takes,
     WorkspaceSetupStatusRequest(WorkspaceSetupStatusRequest) = "workspace_setup_status_request"
         => WorkspaceSetupStatusResponse(WorkspaceSetupStatusResponseMessage) = "workspace_setup_status_response",
     WorkspaceSetupSubscribeRequest(WorkspaceSetupSubscribeRequest) = "workspace.setup.subscribe.request"
@@ -351,7 +351,7 @@ pairs! {
     OpenInEditorRequest(LegacyOpenInEditorRequest) = "open_in_editor_request"
         => OpenInEditorResponse(LegacyOpenInEditorResponseMessage) = "open_in_editor_response",
     OpenProjectRequest(OpenProjectRequest) = "open_project_request"
-        => OpenProjectResponse(OpenProjectResponseMessage) = "open_project_response",
+        => OpenProjectResponse(OpenProjectResponseMessage) = "open_project_response" as_long_as it_takes,
     ProjectAddRequest(ProjectAddRequest) = "project.add.request"
         => ProjectAddResponse(ProjectAddResponse) = "project.add.response",
     ProjectCreateDirectoryRequest(ProjectCreateDirectoryRequest) = "project.create_directory.request"
@@ -359,13 +359,13 @@ pairs! {
     WorkspaceGithubSearchRepositoriesRequest(WorkspaceGithubSearchRepositoriesRequest) = "workspace.github.search_repositories.request"
         => WorkspaceGithubSearchRepositoriesResponse(WorkspaceGithubSearchRepositoriesResponse) = "workspace.github.search_repositories.response",
     ProjectGithubCloneRequest(ProjectGithubCloneRequest) = "project.github.clone.request"
-        => ProjectGithubCloneResponse(ProjectGithubCloneResponse) = "project.github.clone.response",
+        => ProjectGithubCloneResponse(ProjectGithubCloneResponse) = "project.github.clone.response" within 300,
     ArchiveWorkspaceRequest(ArchiveWorkspaceRequest) = "archive_workspace_request"
-        => ArchiveWorkspaceResponse(ArchiveWorkspaceResponseMessage) = "archive_workspace_response",
+        => ArchiveWorkspaceResponse(ArchiveWorkspaceResponseMessage) = "archive_workspace_response" as_long_as it_takes,
     WorkspaceCreateRequest(WorkspaceCreateRequest) = "workspace.create.request"
-        => WorkspaceCreateResponse(WorkspaceCreateResponse) = "workspace.create.response",
+        => WorkspaceCreateResponse(WorkspaceCreateResponse) = "workspace.create.response" as_long_as it_takes,
     AgentCreateRequest(AgentCreateRequest) = "agent.create.request"
-        => AgentCreateResponse(AgentCreateResponse) = "agent.create.response",
+        => AgentCreateResponse(AgentCreateResponse) = "agent.create.response" as_long_as it_takes,
     CreationSubscribeRequest(CreationSubscribeRequest) = "creation.subscribe.request"
         => CreationSubscribeResponse(CreationSubscribeResponse) = "creation.subscribe.response",
     WorkspaceClearAttentionRequest(WorkspaceClearAttentionRequest) = "workspace.clear_attention.request"
@@ -395,7 +395,7 @@ pairs! {
     FileDownloadTokenRequest(FileDownloadTokenRequest) = "file_download_token_request"
         => FileDownloadTokenResponse(FileDownloadTokenResponse) = "file_download_token_response",
     FileUploadRequest(FileUploadRequest) = "file.upload.request"
-        => FileUploadResponse(FileUploadResponse) = "file.upload.response",
+        => FileUploadResponse(FileUploadResponse) = "file.upload.response" as_long_as it_takes,
     Ping(PingMessage) = "ping"
         => Pong(PongMessage) = "pong",
     ListCommandsRequest(ListCommandsRequest) = "list_commands_request"
@@ -417,7 +417,7 @@ pairs! {
     WorkspaceScriptStopRequest(WorkspaceScriptStopRequest) = "workspace.script.stop.request"
         => WorkspaceScriptStopResponse(WorkspaceScriptStopResponseMessage) = "workspace.script.stop.response",
     WorkspaceScriptTunnelOpenRequest(WorkspaceScriptTunnelOpenRequest) = "workspace.script.tunnel.open.request"
-        => WorkspaceScriptTunnelOpenResponse(WorkspaceScriptTunnelOpenResponseMessage) = "workspace.script.tunnel.open.response",
+        => WorkspaceScriptTunnelOpenResponse(WorkspaceScriptTunnelOpenResponseMessage) = "workspace.script.tunnel.open.response" within 35,
     WorkspaceScriptTunnelCloseRequest(WorkspaceScriptTunnelCloseRequest) = "workspace.script.tunnel.close.request"
         => WorkspaceScriptTunnelCloseResponse(WorkspaceScriptTunnelCloseResponseMessage) = "workspace.script.tunnel.close.response",
     SubscribeTerminalRequest(SubscribeTerminalRequest) = "subscribe_terminal_request"

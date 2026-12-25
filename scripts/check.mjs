@@ -5,7 +5,7 @@
 //   node scripts/check.mjs all             everything
 //   --base <commit>    compare with this commit instead of main
 //   --only <names>     run only these checks, separated by commas
-//   --seed <number>    also try this set of random messages in wire-schema
+//   --seed <number>    also try this set of random messages in wire-schema and stories in client-original
 //   --list             name the checks without running them
 
 import { spawn, spawnSync } from "node:child_process";
@@ -21,6 +21,9 @@ const RUST = /^(Cargo\.(toml|lock)|rust-toolchain\.toml|\.cargo\/.*|crates\/.*)$
 const EVERY_CRATE = /^(Cargo\.(toml|lock)|rust-toolchain\.toml|\.cargo\/.*|parity\/captures\/.*)$/;
 /** A change to the checks themselves runs all of them. */
 const CHECKS = /^(scripts\/.*|\.github\/(workflows|actions)\/.*)$/;
+/** The clients have a workspace of their own, and share only the protocol crate with the daemon. */
+const CLIENTS = /^(clients\/.*|crates\/paseo-protocol\/.*|rust-toolchain\.toml|\.cargo\/.*)$/;
+const WEB = "wasm32-unknown-unknown";
 const PARITY = /^parity\/(src|captures)\/|^parity\/[^/]+\.json$/;
 
 /**
@@ -102,6 +105,45 @@ export const CHECKS_IN_ORDER = [
       ["npm", "ci", "--no-audit", "--no-fund"],
       ["npm", "run", "check"],
       ["node", "--test", "src/process.test.ts", "src/commands.test.ts"],
+    ],
+  },
+  {
+    name: "client-format",
+    needs: "clients/Cargo.toml",
+    when: CLIENTS,
+    folder: "clients",
+    commands: () => [["cargo", "fmt", "--all", "--check"]],
+  },
+  {
+    name: "client-lint",
+    needs: "clients/Cargo.toml",
+    when: CLIENTS,
+    folder: "clients",
+    commands: ({ web }) => [
+      ["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"],
+      // GitHub's machines start without the browser's target. On your own you decide.
+      ...(process.env.GITHUB_ACTIONS ? [["rustup", "target", "add", WEB]] : []),
+      ...(web || process.env.GITHUB_ACTIONS
+        ? [["cargo", "clippy", "--locked", "--workspace", "--target", WEB, "--", "-D", "warnings"]]
+        : [["echo", `Skipped the browser, because Rust's ${WEB} target is not installed here`]]),
+    ],
+  },
+  {
+    name: "client-test",
+    needs: "clients/Cargo.toml",
+    when: CLIENTS,
+    folder: "clients",
+    commands: () => [["cargo", "test", "--locked", "--workspace"]],
+  },
+  {
+    // The clients with the original client and daemon, which are installed in parity.
+    name: "client-original",
+    needs: "clients/compare/check.mjs",
+    when: (file) => CLIENTS.test(file) || /^parity\/(src\/daemon\.ts|package(-lock)?\.json)$/.test(file),
+    folder: "parity",
+    commands: ({ seed }) => [
+      ["npm", "ci", "--no-audit", "--no-fund"],
+      ["node", "../clients/compare/check.mjs", ...(seed ? ["--seed", seed] : [])],
     ],
   },
 ];
@@ -228,16 +270,19 @@ async function main() {
   const crates = chosen.some(({ name }) => name === "lint" || name === "test")
     ? crateOptions(changed, changed === null ? [] : workspacePackages())
     : [];
+  const libraries = output("rustc", ["--print", "target-libdir", "--target", WEB])?.trim();
+  const web = Boolean(libraries && existsSync(libraries));
   console.log(`Checks: ${chosen.map(({ name }) => name).join(", ")}`);
   if (options.list) return;
 
   // Checks in one lane share a build or an install, so they take turns. A small machine runs one
   // lane at a time, because the daemon checks have time limits.
-  const lanes = Object.values(Object.groupBy(chosen, ({ folder }) => (folder === "parity" ? "parity" : "rust")));
+  const lane = ({ folder }) => (folder === "parity" || folder === "clients" ? folder : "rust");
+  const lanes = Object.values(Object.groupBy(chosen, lane));
   const sideBySide = lanes.length > 1 && availableParallelism() >= 8;
   const results = [];
   const runLane = async (lane) => {
-    for (const check of lane) results.push(await runCheck(check, { crates, seed: options.seed, base }, sideBySide));
+    for (const check of lane) results.push(await runCheck(check, { crates, web, seed: options.seed, base }, sideBySide));
   };
   if (sideBySide) await Promise.all(lanes.map(runLane));
   else for (const lane of lanes) await runLane(lane);
