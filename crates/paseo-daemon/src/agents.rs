@@ -1415,7 +1415,7 @@ mod tests {
             &'a self,
             request: &'a str,
             answer: &'a Answer,
-        ) -> BoxFuture<'a, Result<(), ProviderError>> {
+        ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
             Box::pin(async move {
                 if request != "fine" {
                     return Err(ProviderError("refused".into()));
@@ -1427,7 +1427,7 @@ mod tests {
                 };
                 let turn = String::new();
                 sender.send(Event { turn, what }).await.unwrap();
-                Ok(())
+                Ok(None)
             })
         }
 

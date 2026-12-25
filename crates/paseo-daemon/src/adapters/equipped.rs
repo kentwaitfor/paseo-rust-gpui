@@ -254,7 +254,7 @@ impl Handle for Holding {
         &'a self,
         request: &'a str,
         answer: &'a Answer,
-    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
         self.handle.answer(request, answer)
     }
 
@@ -346,7 +346,7 @@ mod tests {
             &'a self,
             _request: &'a str,
             _answer: &'a Answer,
-        ) -> BoxFuture<'a, Result<(), ProviderError>> {
+        ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
             unreachable!()
         }
 

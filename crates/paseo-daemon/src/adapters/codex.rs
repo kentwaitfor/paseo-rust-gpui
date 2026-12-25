@@ -9,6 +9,7 @@ mod history;
 mod instructions;
 mod items;
 mod options;
+mod plans;
 mod prompts;
 mod requests;
 mod rewind;
@@ -39,6 +40,7 @@ use self::conversation::{Conversation, Response};
 use self::history::{Told, Used};
 use self::instructions::Instructions;
 pub use self::options::rename_speed;
+use self::plans::Plan;
 use self::prompts::Typed;
 use self::server::{Incoming, Server, TURN_LIMIT};
 use self::setup::{Defaults, Offer, Preset, Version, some_choice};
@@ -446,6 +448,7 @@ impl Codex {
             events: sender.downgrade(),
             ending: AsyncMutex::default(),
             unread: AsyncMutex::new(is_resumed),
+            order: Mutex::default(),
             background,
         });
         if let Some(resumed) = resume {
@@ -552,6 +555,8 @@ struct Talk {
     ending: AsyncMutex<()>,
     /// The conversation is from before, and nobody looked yet at what is in it.
     unread: AsyncMutex<bool>,
+    /// The next message, if it is about a plan that the user agreed to.
+    order: Mutex<Option<String>>,
     background: Background,
 }
 
@@ -657,7 +662,14 @@ impl Talk {
     async fn start(&self, turn: &str, prompt: &Prompt) -> Result<(), ProviderError> {
         // An interrupted turn's commands must be over first.
         drop(self.ending.lock().await);
-        let input = self.input(prompt).await?;
+        let dismissed = lock(&self.conversation).dismiss_plan("Dismissed by a new prompt");
+        self.publish(dismissed).await;
+        let order = lock(&self.order).take();
+        let input = match order.is_some_and(|order| order == prompt.typed()) {
+            // A name in the plan is not the user's wish for a skill.
+            true => input(&prompt.blocks).collect(),
+            false => self.input(prompt).await?,
+        };
         self.load().await?;
         self.look_back().await?;
         let settings = lock(&self.turn).clone();
@@ -910,13 +922,50 @@ impl Talk {
         Ok(changed)
     }
 
-    async fn pass_on(&self, request: &str, answer: &Answer) -> Result<(), ProviderError> {
+    async fn pass_on(
+        &self,
+        request: &str,
+        answer: &Answer,
+    ) -> Result<Option<Prompt>, ProviderError> {
+        let plan = lock(&self.conversation).take_plan(request);
+        if let Some(plan) = plan {
+            return self.settle_plan(plan, answer).await;
+        }
         let answered = lock(&self.conversation).answer(request, answer);
         let Some((events, id, reply)) = answered else {
             return Err(ProviderError(format!("No pending request {request}")));
         };
         self.publish(events).await;
-        Ok(self.server.answer(&id, reply)?)
+        self.server.answer(&id, reply)?;
+        Ok(None)
+    }
+
+    /// If the user agrees to the plan, planning is over and Codex gets a turn for the work.
+    async fn settle_plan(
+        &self,
+        plan: Plan,
+        answer: &Answer,
+    ) -> Result<Option<Prompt>, ProviderError> {
+        let mut happened = vec![];
+        let mut order = None;
+        if matches!(answer, Answer::Allow { .. }) {
+            let off = Map::from_iter([(setup::PLAN.to_owned(), false.into())]);
+            let changed = self.change_settings(&Change::Options(off.clone()))?;
+            let facts = changed.facts.into_iter();
+            let facts = facts.map(|(name, value)| What::Fact { name, value });
+            let whats = [What::Options(off)].into_iter().chain(facts);
+            let turn = String::new();
+            happened.extend(whats.map(|what| Event {
+                turn: turn.clone(),
+                what,
+            }));
+            let text = plan.order();
+            *lock(&self.order) = Some(text.clone());
+            order = Some(text.as_str().into());
+        }
+        happened.extend(plan.answered(answer.clone(), ""));
+        self.publish(happened).await;
+        Ok(order)
     }
 }
 
@@ -1002,7 +1051,7 @@ impl Handle for Talk {
         &'a self,
         request: &'a str,
         answer: &'a Answer,
-    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
         Box::pin(self.pass_on(request, answer))
     }
 

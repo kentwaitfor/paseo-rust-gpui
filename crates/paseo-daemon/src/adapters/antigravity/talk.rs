@@ -572,10 +572,10 @@ impl Handle for Talk {
         &'a self,
         request: &'a str,
         answer: &'a Answer,
-    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
         Box::pin(async move {
             let answer = |talk: &mut Conversation| talk.answer(request, answer, Instant::now());
-            self.with(answer).await
+            self.with(answer).await.map(|()| None)
         })
     }
 

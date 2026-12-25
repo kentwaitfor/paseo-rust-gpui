@@ -431,12 +431,13 @@ pub trait Handle: Send + Sync {
     /// Stops the turn. [`What::Ended`] follows. A turn that is already over is not an error.
     fn interrupt<'a>(&'a self, turn: &'a str) -> BoxFuture<'a, Result<(), ProviderError>>;
 
-    /// Passes on the user's answer. [`What::Answered`] follows.
+    /// Passes on the user's answer. [`What::Answered`] follows. If the agent needs a new turn for
+    /// what the user allowed, this returns what to begin it with.
     fn answer<'a>(
         &'a self,
         request: &'a str,
         answer: &'a Answer,
-    ) -> BoxFuture<'a, Result<(), ProviderError>>;
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>>;
 
     /// Changes the conversation. Options have their final values, and `null` takes one away. After
     /// an error everything is as before.
