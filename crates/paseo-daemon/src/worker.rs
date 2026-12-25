@@ -16,7 +16,7 @@ use crate::adapters::equipped::{self, Door};
 use crate::adapters::lock_file::Endpoints;
 use crate::adapters::owner_socket::{self, OwnerSocket};
 use crate::adapters::storage::Storage;
-use crate::adapters::{configured, identity, machine, opencode};
+use crate::adapters::{configured, git, identity, machine, opencode};
 use crate::agents::Agents;
 use crate::catalogs::{self, Catalogs, Known};
 use crate::code_hosts::CodeHosts;
@@ -53,6 +53,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     };
     let server_id = identity.server_id.clone();
     let passwords = Passwords::new(config.password)?;
+    git::limit(config.git);
     let updates = Arc::new(Updates::default());
     let workspaces = Directory::load(
         &config.home,

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use paseo_core::agents::{Agent, Standing, Status, Visibility};
-use paseo_core::git::Followed;
+use paseo_core::git::{Followed, Urgency};
 use paseo_core::workspaces::WorkspaceKind;
 use paseo_core::workspaces::watching::{Plan, Shown};
 use tokio::sync::Semaphore;
@@ -89,6 +89,7 @@ pub async fn keep(daemon: Arc<Daemon>) {
         for folder in &plan.watch {
             let watcher = watchers.entry(folder.clone()).or_insert_with(|| {
                 let work = watch(Arc::clone(&daemon), folder.clone(), Arc::clone(&reads));
+                let work = git::with_urgency(Urgency::Background, work);
                 Watcher {
                     task: tokio::spawn(work).abort_handle(),
                     until: None,
@@ -161,7 +162,8 @@ fn read_next(
         let daemon = Arc::clone(daemon);
         let is_left = left.contains(&folder);
         reading.spawn(async move {
-            let result = read_once(&daemon, &folder, is_left).await;
+            let read = read_once(&daemon, &folder, is_left);
+            let result = git::with_urgency(Urgency::Background, read).await;
             (folder, result)
         });
     }
