@@ -18,6 +18,7 @@ const VERSION = existsSync(OTHER_VERSION) ? readFileSync(OTHER_VERSION, "utf8") 
 const HAS_ROLLBACK = Number(VERSION.split(".")[1]) < 156;
 /** The skills that a test gives the program. See support/codex-stand-in.ts. */
 const SKILLS = path.join(HOME, "stand-in-skills.json");
+const MODES = path.join(HOME, "stand-in-modes.json");
 const LOG = path.join(HOME, "stand-in.jsonl");
 const HAS_GOALS = process.argv.join(" ").includes("--enable goals");
 const INVALID_REQUEST = -32600;
@@ -129,7 +130,7 @@ const answers: Record<string, (params: Fields) => Fields> = {
   initialize: () => ({ userAgent: `codex_cli_rs/${VERSION}` }),
   "model/list": () => ({ data: MODELS, nextCursor: null }),
   "config/read": () => ({ config: {} }),
-  "collaborationMode/list": () => ({ data: [] }),
+  "collaborationMode/list": () => ({ data: existsSync(MODES) ? JSON.parse(readFileSync(MODES, "utf8")) : [] }),
   "skills/list": () => ({ data: existsSync(SKILLS) ? [{ skills: JSON.parse(readFileSync(SKILLS, "utf8")) }] : [] }),
   "thread/loaded/list": () => ({ data: [...threads.keys()] }),
   "thread/start": (params) => {
@@ -285,6 +286,14 @@ async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[
   else if (command) outcome = await runCommand(thread, turn, command);
   else if (prompt.startsWith("SCREENSHOT ")) showScreenshot(about, Number(prompt.slice("SCREENSHOT ".length)));
   else if (prompt === "Emit a provider child") showChild(about);
+  const steps = /^PLAN (.+)$/m.exec(prompt)?.[1]?.split(" | ");
+  if (steps) notify("turn/plan/updated", { ...about, plan: steps.map((step) => ({ step, status: "pending" })) });
+  const plan = /^PROPOSE (.+)/s.exec(prompt)?.[1];
+  if (plan) {
+    const proposed = { type: "plan", id: `plan_${turn.id}`, text: plan };
+    notify("item/started", { ...about, item: { ...proposed, text: "" } });
+    notify("item/completed", { ...about, item: proposed });
+  }
   const warning = /^WARN (.+)$/m.exec(prompt)?.[1];
   if (warning) notify("warning", { threadId: thread.id, message: warning });
   if (outcome === "done" && !prompt.endsWith("without replying")) say(about, replyTo(prompt, earlier));

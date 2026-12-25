@@ -183,6 +183,10 @@ impl Provider for Claude {
         true
     }
 
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async { Ok(installed::is_there(&self.launch).await) })
+    }
+
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(self.converse(opening))
     }
@@ -952,8 +956,8 @@ impl Handle for Talk {
         &'a self,
         request: &'a str,
         answer: &'a Answer,
-    ) -> BoxFuture<'a, Result<(), ProviderError>> {
-        Box::pin(self.pass_on(request, answer))
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
+        Box::pin(async { self.pass_on(request, answer).await.map(|()| None) })
     }
 
     fn change<'a>(&'a self, change: &'a Change) -> BoxFuture<'a, Result<Changed, ProviderError>> {

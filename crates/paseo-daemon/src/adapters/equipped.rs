@@ -119,6 +119,10 @@ impl Provider for Equipped {
         self.provider.program()
     }
 
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        self.provider.is_there()
+    }
+
     fn open(&self, mut opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(async move {
             let key = self.equip(&mut opening);
@@ -254,7 +258,7 @@ impl Handle for Holding {
         &'a self,
         request: &'a str,
         answer: &'a Answer,
-    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
         self.handle.answer(request, answer)
     }
 
@@ -346,7 +350,7 @@ mod tests {
             &'a self,
             _request: &'a str,
             _answer: &'a Answer,
-        ) -> BoxFuture<'a, Result<(), ProviderError>> {
+        ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
             unreachable!()
         }
 

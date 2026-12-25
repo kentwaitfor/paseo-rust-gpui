@@ -41,6 +41,10 @@ pub enum Found {
     /// Nobody searched yet, or for nothing.
     #[default]
     Unsaid,
+    Searching,
+    /// What has the match is not there yet.
+    Loading,
+    Failed,
     Matches {
         /// Counted from 0. `None` if none of them is chosen.
         chosen: Option<usize>,
@@ -54,6 +58,9 @@ impl Found {
     fn text(self) -> SharedString {
         match self {
             Self::Unsaid => SharedString::default(),
+            Self::Searching => "Searching…".into(),
+            Self::Loading => "Loading…".into(),
+            Self::Failed => "Failed".into(),
             Self::Matches { total: 0, .. } => "No matches".into(),
             Self::Matches {
                 chosen,

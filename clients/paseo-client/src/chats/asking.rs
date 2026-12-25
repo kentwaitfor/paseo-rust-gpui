@@ -84,6 +84,8 @@ pub(super) enum For {
     Replacement,
     Older,
     Jump(u64),
+    /// The user goes to the end of the chat.
+    Return,
 }
 
 /// Whoever waits for a page.

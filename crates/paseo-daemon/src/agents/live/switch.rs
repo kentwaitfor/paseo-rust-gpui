@@ -204,6 +204,7 @@ impl Live {
             config: config.clone(),
             title: agent.title,
             resume: None,
+            waiting: vec![],
             passing: false,
         };
         let opened = provider.open(opening).await?;

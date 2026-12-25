@@ -230,6 +230,20 @@ impl Page {
         }
     }
 
+    /// Where the letter at a spot starts from above, without the space that its line has around it.
+    pub fn top_of(&self, spot: Spot) -> Option<f32> {
+        let texts = self.texts.iter().map(|text| &text.item);
+        texts.filter(|text| !text.is_marker).find_map(|text| {
+            let passage = &text.passage;
+            let at = passage.place_of(spot);
+            let is_there = at < passage.text.len() && passage.origin(at).leaf == spot.leaf;
+            let mut lines = text.lines.iter().filter(|_| is_there);
+            let line = lines.find(|line| line.range.contains(&at))?;
+            let stretch = passage.stretches_in(at..at + 1).next()?;
+            Some(text.y + line.baseline - stretch.reach.above)
+        })
+    }
+
     fn letter_at(&self, x: f32, y: f32, scrolls: &[f32]) -> Option<(Distance, Closest)> {
         let texts = self
             .texts
