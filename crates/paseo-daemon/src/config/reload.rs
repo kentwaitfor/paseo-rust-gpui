@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
-use super::{is_off, is_on, log};
+use super::{NO_TOOLS, NO_TOOLS_FOR_AGENTS, is_off, is_on, log};
 
 /// What the daemon takes over while it runs: where it is in the file, and in the settings that
 /// clients see. Who may reach the daemon is not here. That changes only with a restart.
@@ -188,6 +188,8 @@ fn fixed(variables: &Variables) -> Vec<&'static str> {
     let says = |name: &str| !variables.get(name).unwrap_or_default().trim().is_empty();
     let all = [
         ("daemon.listen", has("PASEO_LISTEN")),
+        ("daemon.mcp.enabled", has(NO_TOOLS)),
+        ("daemon.mcp.injectIntoAgents", has(NO_TOOLS_FOR_AGENTS)),
         ("daemon.trustedProxies", says("PASEO_TRUSTED_PROXIES")),
         (
             "daemon.git.maxProcessesPerSecond",

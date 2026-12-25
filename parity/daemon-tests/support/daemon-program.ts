@@ -61,6 +61,8 @@ export interface TestDaemonOptions {
   logsGit?: boolean;
   /** More variables for the daemon. `undefined` takes one away. */
   env?: Record<string, string | undefined>;
+  /** More options for the daemon's command line. */
+  args?: string[];
 }
 
 export interface GitCall {
@@ -122,7 +124,8 @@ export class TestDaemon {
         };
         await writeFile(path.join(userHome, ".paseo", "config.json"), JSON.stringify(config));
       }
-      const daemon = await Daemon.start(options.original ? originalDaemon() : daemonUnderTest(), {
+      const program = options.original ? originalDaemon() : daemonUnderTest();
+      const daemon = await Daemon.start({ ...program, args: [...program.args, ...(options.args ?? [])] }, {
         userHome,
         logFile: path.join(root, "daemon-output.log"),
         env: defined({
