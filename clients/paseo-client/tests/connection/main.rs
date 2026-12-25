@@ -3,6 +3,7 @@
 mod chats;
 mod checkouts;
 mod connecting;
+mod daemon_config;
 mod directory;
 mod liveness;
 mod original;
