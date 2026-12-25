@@ -10,7 +10,7 @@ use paseo_ui::theme::{Preference, Theme, ThemeName, radius};
 
 use crate::choices::preference;
 use crate::names;
-use crate::parts::line;
+use paseo_ui::card::line;
 
 /// In Paseo's order, which begins with the choice of a new app.
 const OFFERED: [(ThemeChoice, &str); 9] = [

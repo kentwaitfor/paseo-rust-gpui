@@ -36,6 +36,7 @@ use paseo_workspaces_view::{
     HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
 };
 
+use crate::adding::Projects;
 use crate::archiving::Undo;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
@@ -97,6 +98,7 @@ pub struct Screens {
     /// What the button of the last message about archived agents brings back.
     pub(crate) undo: Option<Undo>,
     attention: Attention,
+    pub(crate) projects: Projects,
     pub(crate) window: AnyWindowHandle,
     list: Entity<ListView>,
     header: Entity<HeaderView>,
@@ -106,7 +108,7 @@ pub struct Screens {
     viewed: Option<String>,
     folder: Option<String>,
     kept_open: BTreeSet<String>,
-    _subscriptions: [Subscription; 7],
+    _subscriptions: [Subscription; 8],
 }
 
 impl Screens {
@@ -122,7 +124,7 @@ impl Screens {
     ) -> Entity<Self> {
         let clock: Clock = Rc::new(clock);
         let top = Shell::top_of_list(cx);
-        let weak = cx.weak_entity();
+        let (weak, own_shell) = (cx.weak_entity(), cx.entity());
         let selected = last::read(&*storage(cx));
         let layouts = Layouts::read(storage(cx).read(Layouts::NAME).as_deref());
         let screens = cx.new(|cx| {
@@ -154,6 +156,7 @@ impl Screens {
                     cx.subscribe_in(&subagents.view, window, Self::hear_track),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
+                    cx.subscribe_in(&own_shell, window, Self::hear_shell),
                     cx.observe_global_in::<Sending>(window, |screens, window, cx| {
                         screens.sending = Sending::of(cx);
                         if let Some(agent) = screens.shown_agent() {
@@ -191,6 +194,7 @@ impl Screens {
                 closed: ClosedTabs::default(),
                 undo: None,
                 attention: Attention::default(),
+                projects: Projects::default(),
                 list,
                 header: cx.new(|_| HeaderView::new(switcher.clone())),
                 row,
@@ -231,6 +235,7 @@ impl Screens {
             self.selected = None;
             self.show_in_shell(None, cx);
         }
+        self.follow_sheet(window, cx);
         self.show(window, cx);
     }
 
@@ -713,11 +718,11 @@ impl Screens {
             ListEvent::Fold(fold) => self.arrangement.toggle(fold.clone()),
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
             ListEvent::OpenPage(page) => cx.open_url(page),
+            ListEvent::AddProject => self.ask_for_project(window, cx),
             // These have no screens yet.
-            ListEvent::NewWorkspace(_)
-            | ListEvent::AddProject
-            | ListEvent::ImportSession
-            | ListEvent::ClearFilters => return,
+            ListEvent::NewWorkspace(_) | ListEvent::ImportSession | ListEvent::ClearFilters => {
+                return;
+            }
         }
         self.show(window, cx);
     }

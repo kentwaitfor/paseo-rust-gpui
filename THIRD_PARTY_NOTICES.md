@@ -59,11 +59,12 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-composer/tests/original-new-agents.jsonl` | What Paseo's app chose for new agents in 80 random stories, recorded from its source |
 | `clients/paseo-composer-view/src` | Written in Rust after the message box of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-references/src` | Written in Rust after the parts of Paseo's app that find issues and pull requests to attach to a message |
-| `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the list of workspaces shows and what a new workspace gets |
+| `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the list of workspaces and the sheet for adding a project show, and what a new workspace gets, with their texts |
 | `clients/paseo-search/src` | Written in Rust after the ranked search in Paseo's protocol package |
-| `clients/paseo-screens/src` | Written in Rust after the way Paseo's app opens a workspace and shows that a chat or a terminal loads, with its texts, sizes and test IDs |
-| `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, with its texts, sizes and test IDs |
+| `clients/paseo-screens/src` | Written in Rust after the way Paseo's app opens a workspace, shows that a chat or a terminal loads and adds a project, with its texts, sizes and test IDs |
+| `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app and its sheet for adding a project, with their texts, sizes and test IDs |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
+| `clients/paseo-workspaces/tests/original-adding.jsonl` | What Paseo's app showed and asked for in 40 random stories of adding a project, recorded from its source |
 | `clients/paseo-workspaces-view/tests/original-places.json` | Where Paseo's app draws made-up workspaces in 12 looks of its list, measured in its web app |
 | `clients/paseo-workspaces/tests/original-new-workspaces.jsonl` | What Paseo's app let the user choose for new workspaces in 80 random stories, and what it asked the daemon for, recorded from its source |
 | `clients/paseo-workspaces/tests/original-layouts.jsonl` | How Paseo's app kept the tabs of a workspace after 60 random stories, recorded from its source |
@@ -92,7 +93,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-settings/tests/original-settings*.jsonl` | How Paseo's app read, changed and kept 300 random sets of choices, recorded from its source |
 | `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen, sidebar, pickers, menus, sheets and the way it shows markdown |
 | `clients/paseo-ui/assets/providers` | The icons of AI providers. See [Icons of AI providers](#icons-of-ai-providers) |
-| `clients/paseo-ui/assets`, except its `fonts`, `icons`, `file-icons` and `providers` folders | Paseo's logo, copied from its app without changes to the shapes |
+| `clients/paseo-ui/assets/brands` | The mark of Discord, a part of the code of Paseo's app that is an SVG file here. The shape is not changed. The mark belongs to its owner and is used here only for the link to Paseo's page there |
+| `clients/paseo-ui/assets`, except its `brands`, `fonts`, `icons`, `file-icons` and `providers` folders | Paseo's logo, copied from its app without changes to the shapes |
 | `clients/paseo-ui/tests/original-themes.json` | The colors and sizes that Paseo's app computes, recorded from its source |
 | `clients/paseo-ui/tests/original-layouts.jsonl` | How Paseo's app divides 300 windows, recorded from its source |
 | `clients/paseo-terminal/src` | Written in Rust after the terminals of Paseo's app and the part of its protocol package about their input, with their texts |
@@ -105,6 +107,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-daemon/src/adapters/github/offered.rs` | The question about the branch of a pull request, from Paseo's daemon |
 | `crates/paseo-core/src/git/offered.rs`, `crates/paseo-core/src/git/provenance.rs`, `crates/paseo-daemon/src/adapters/git/making/offered.rs` | Written in Rust after the way Paseo's daemon makes worktrees for pull requests, with its names, settings and texts |
 | `crates/paseo-daemon/src/adapters/github/checks.rs`, `crates/paseo-daemon/src/adapters/github/pictures.rs`, `crates/paseo-core/src/pull_requests/details.rs` | Written in Rust after the way Paseo's daemon reads checks and the addresses of pictures |
+| `crates/paseo-daemon/src/adapters/gitlab.rs` and its folder, `crates/paseo-core/src/pull_requests/gitlab.rs`, `crates/paseo-core/src/pull_requests/pipelines.rs` | Written in Rust after the way Paseo's daemon asks GitLab about merge requests, with its texts |
+| `crates/paseo-daemon/src/adapters/gitea.rs` and its folder, `crates/paseo-core/src/pull_requests/gitea.rs` | Written in Rust after the way Paseo's daemon asks Gitea about pull requests, with its texts |
 | `crates/paseo-core/src/tickets.rs`, `crates/paseo-daemon/src/adapters/github/tickets.rs` | Written in Rust after the way Paseo's daemon searches issues and pull requests |
 | `docs/process-contract.md` | A description of the behavior of Paseo's daemon |
 | `crates/paseo-daemon/src/adapters/git/removing.rs`, `crates/paseo-daemon/src/adapters/git/making/again.rs`, `crates/paseo-daemon/src/connections/clearing.rs`, `crates/paseo-daemon/src/connections/worktree_archives.rs` | Written in Rust after the way Paseo deletes worktrees and makes them again, with its texts |

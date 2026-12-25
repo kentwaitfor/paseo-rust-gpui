@@ -2,10 +2,11 @@
 
 use std::rc::Rc;
 
-use gpui::Context;
+use gpui::{App, Context};
 use paseo_settings::{Device, Kept, Settings, ThemeChoice, Write, load};
+use paseo_ui::font;
 use paseo_ui::storage::Storage;
-use paseo_ui::theme::{Preference, ThemeName};
+use paseo_ui::theme::{FontSizes, Preference, ThemeName, set_font_sizes};
 
 /// The choices. Who shows one of them observes this.
 pub struct Choices {
@@ -33,7 +34,20 @@ impl Choices {
     pub fn change(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         let write = self.kept.change(change);
         self.write(&write);
+        self.set_fonts(cx);
         cx.notify();
+    }
+
+    /// Draws the app with the fonts that were chosen.
+    pub fn set_fonts(&self, cx: &mut App) {
+        let own = self.settings();
+        let sizes = FontSizes::new(
+            own.interface_size.pixels(),
+            own.content_size.pixels(),
+            own.code_size.pixels(),
+        );
+        set_font_sizes(sizes, cx);
+        font::choose(&own.interface_font.names(), &own.code_font.names(), cx);
     }
 
     fn write(&self, Write { name, text }: &Write) {

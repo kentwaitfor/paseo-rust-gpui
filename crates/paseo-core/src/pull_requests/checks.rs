@@ -18,6 +18,18 @@ pub struct Check {
     pub duration: Option<String>,
     pub run: Option<u64>,
     pub workflow_run: Option<u64>,
+    pub traits: Vec<Trait>,
+}
+
+/// What a client should know about a check beyond how it went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trait {
+    /// Somebody has to start it.
+    Manual,
+    /// Nothing goes on until somebody does something.
+    ActionRequired,
+    /// It failed, but it may.
+    Warning,
 }
 
 /// One run of a check. The highest number is the newest.
@@ -98,6 +110,7 @@ mod tests {
             duration: None,
             run: None,
             workflow_run: None,
+            traits: vec![],
         }
     }
 
