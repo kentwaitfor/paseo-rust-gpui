@@ -525,8 +525,7 @@ impl Screens {
             // They came when the user came to the chat.
             BoxEvent::ListCommands => {}
             BoxEvent::RetryCommands => self.retry_commands(agent, window, cx),
-            // The boxes do not offer these yet.
-            BoxEvent::Run(_) => {}
+            BoxEvent::Run(own) => self.run(agent, *own, window, cx),
             BoxEvent::Profile(act) => self.hear_profile(agent, act, window, cx),
         }
     }
