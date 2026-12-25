@@ -629,6 +629,15 @@ fn a_terminal_closes_after_a_question() {
 }
 
 #[test]
+fn a_program_gets_keys_that_do_something_elsewhere() {
+    let mut app = with_terminals(&["t"]);
+    app.show("t", granted("t"));
+    app.driver.press("tab shift-tab ctrl-b ctrl-w");
+    let sent = ["\t", "\x1b[Z", "\x02", "\x17"].map(|keys| format!("type t {keys}"));
+    assert_eq!(app.asked.take(), sent);
+}
+
+#[test]
 fn the_keys_close_a_tab_but_not_while_a_terminal_has_the_keyboard() {
     if cfg!(target_os = "macos") {
         // Command is never for a terminal.
