@@ -16,6 +16,8 @@ pub struct Choice<T> {
     pub icon: Option<Icon>,
     /// Its icon says nothing new, and is small and muted.
     pub has_quiet_icon: bool,
+    /// Its icon is muted, and as large as others.
+    pub has_muted_icon: bool,
     /// Nobody sees it, but a search finds it as well as the label.
     pub id: Option<SharedString>,
     /// Nobody sees it, and a search finds it like the description.
@@ -34,6 +36,7 @@ impl<T> Choice<T> {
             description: None,
             icon: None,
             has_quiet_icon: false,
+            has_muted_icon: false,
             id: None,
             also_found_by: None,
             is_pinned: false,
@@ -56,6 +59,12 @@ impl<T> Choice<T> {
     #[must_use]
     pub fn quiet_icon(mut self, icon: Icon) -> Self {
         self.has_quiet_icon = true;
+        self.icon(icon)
+    }
+
+    #[must_use]
+    pub fn muted_icon(mut self, icon: Icon) -> Self {
+        self.has_muted_icon = true;
         self.icon(icon)
     }
 

@@ -173,3 +173,48 @@ pub fn group_more(key: &GroupKey) -> Name {
 pub fn first_workspace(project: &ProjectKey) -> Name {
     Name::of("sidebar-project-new-workspace-row", project)
 }
+
+pub const ADDING: Name = Name::new("add-project-flow");
+pub const ADDING_WAYS: Name = Name::new("add-project-flow-tabs");
+pub const ADDING_EXISTING: Name = Name::new("add-project-flow-tab-existing");
+pub const ADDING_CLONE: Name = Name::new("add-project-flow-tab-clone");
+pub const ADDING_NEW_FOLDER: Name = Name::new("add-project-flow-tab-new-folder");
+pub const ADDING_FIELD: Name = Name::new("add-project-flow-input");
+pub const ADDING_BROWSE: Name = Name::new("add-project-flow-browse");
+pub const ADDING_RESULTS: Name = Name::new("add-project-flow-results");
+pub const ADDING_NOTICE: Name = Name::new("add-project-flow-results-notice");
+/// Not in Paseo, where it has none.
+pub const ADDING_SEARCHES: Name = Name::new("add-project-flow-results-spinner");
+pub const ADDING_NAME: Name = Name::new("add-project-flow-name-field");
+pub const ADDING_LOCATION: Name = Name::new("add-project-flow-location");
+/// Not in Paseo, where it has none.
+pub const ADDING_LOCATIONS: Name = Name::new("add-project-flow-locations");
+pub const ADDING_PROBLEM: Name = Name::new("add-project-flow-error");
+pub const ADDING_SUBMIT: Name = Name::new("add-project-flow-submit");
+pub const ADDING_ADD_HOST: Name = Name::new("add-project-flow-add-host");
+
+/// The frame around [`ADDING_FIELD`].
+pub fn adding_field_frame() -> Name {
+    Name::of(ADDING_FIELD.as_str(), "container")
+}
+
+/// A folder that is there.
+pub fn adding_folder(path: &str) -> Name {
+    Name::of("add-project-flow-folder", encoded(path))
+}
+
+pub fn adding_repository(id: &str) -> Name {
+    Name::of("add-project-flow-repository", id)
+}
+
+/// As JavaScript writes a part of an address.
+fn encoded(text: &str) -> String {
+    text.bytes().fold(String::new(), |mut all, byte| {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            all.push(char::from(byte));
+        } else {
+            all.push_str(&format!("%{byte:02X}"));
+        }
+        all
+    })
+}

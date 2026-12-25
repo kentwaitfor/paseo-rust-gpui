@@ -682,6 +682,8 @@ fn content<T>(
         .children(description);
     let (size, color) = if choice.has_quiet_icon {
         (icon::SM, colors.foreground_muted)
+    } else if choice.has_muted_icon {
+        (glyph, colors.foreground_muted)
     } else {
         (glyph, colors.foreground)
     };
