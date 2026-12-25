@@ -11,6 +11,9 @@ use serde_json::{Map, Value, json};
 
 const VERSION: u32 = 5;
 
+/// So long it is known that a message was sent or deleted. By then every window has heard of it.
+const REMEMBERED: Duration = Duration::from_secs(5 * 60);
+
 /// The unsent messages to all agents.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Drafts {
@@ -99,6 +102,34 @@ impl Drafts {
         Self { all, pictures }
     }
 
+    /// What there is after another window wrote `there`: the newest of each message. One that was
+    /// sent or deleted counts too, so that it does not come back. `now` is the time since 1970.
+    #[must_use]
+    pub fn join(&self, there: Self, now: Duration) -> Self {
+        let mut joined = self.clone();
+        for (key, draft) in there.all {
+            let is_newer = joined
+                .all
+                .get(&key)
+                .is_none_or(|own| age(&draft) > age(own));
+            if is_newer {
+                joined.all.insert(key, draft);
+            }
+        }
+        joined.pictures.extend(there.pictures);
+        let over = milliseconds(now.saturating_sub(REMEMBERED));
+        joined
+            .all
+            .retain(|_, draft| draft["lifecycle"] == "active" || age(draft).0 > over);
+        joined.forget_pictures();
+        joined
+    }
+
+    /// The bytes of a picture that goes with a message.
+    pub fn picture(&self, id: &str) -> Option<&Arc<[u8]>> {
+        self.pictures.get(id).map(|picture| &picture.bytes)
+    }
+
     pub fn write(&self) -> String {
         let state = json!({ "drafts": self.all, "createModalDraft": null });
         json!({ "state": state, "version": VERSION }).to_string()
@@ -127,11 +158,10 @@ impl Drafts {
     /// Takes over what there is now. `now` is the time since 1970.
     pub fn edit(&mut self, host: &str, whom: For<'_>, text: &str, items: &[Item], now: Duration) {
         let key = key(host, whom);
-        let now = u64::try_from(now.as_millis()).unwrap_or(u64::MAX);
+        let now = milliseconds(now);
         let kept: Vec<_> = items.iter().filter_map(|item| write(item, now)).collect();
-        if text.is_empty() && kept.is_empty() {
-            self.all.remove(&key);
-            self.forget_pictures();
+        let is_empty = text.is_empty() && kept.is_empty();
+        if is_empty && !self.all.contains_key(&key) {
             return;
         }
         for item in items {
@@ -146,7 +176,8 @@ impl Drafts {
             .unwrap_or(0);
         let draft = json!({
             "input": { "text": text, "attachments": kept },
-            "lifecycle": "active", "updatedAt": now, "version": version + 1,
+            "lifecycle": if is_empty { "abandoned" } else { "active" },
+            "updatedAt": now, "version": version + 1,
         });
         self.all.insert(key, draft);
         self.forget_pictures();
@@ -167,6 +198,16 @@ impl Drafts {
         }
         read(kept)
     }
+}
+
+fn milliseconds(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// When it was changed last, and how often before.
+fn age(draft: &Value) -> (u64, u64) {
+    let number = |name| draft[name].as_u64().unwrap_or(0);
+    (number("updatedAt"), number("version"))
 }
 
 /// What a message says about its pictures.
@@ -300,6 +341,34 @@ mod tests {
         assert_eq!(ids(&drafts), ["two"]);
         drafts.edit("host", For::Agent("b"), "", &[], Duration::ZERO);
         assert_eq!(ids(&drafts), [""; 0]);
+    }
+
+    #[test]
+    fn the_newest_of_each_message_wins() {
+        let at = Duration::from_secs;
+        let (a, b, c) = (For::Agent("a"), For::Agent("b"), For::Agent("c"));
+        let mut one = Drafts::default();
+        one.edit("host", a, "both", &[], at(1000));
+        one.edit("host", b, "sent soon", &[], at(1000));
+        let mut other = Drafts::read(Some(&one.write()), |_| None);
+
+        one.edit("host", a, "older", &[], at(1001));
+        one.edit("host", b, "", &[], at(1001));
+        other.edit("host", a, "newer", &[], at(1002));
+        other.edit("host", c, "only here", &[], at(1002));
+        for joined in [
+            one.join(other.clone(), at(1003)),
+            other.join(one.clone(), at(1003)),
+        ] {
+            assert_eq!(joined.of("host", a).0, "newer");
+            assert_eq!(joined.of("host", b).0, "");
+            assert_eq!(joined.of("host", c).0, "only here");
+            assert!(joined.write().contains("agent:host:b"));
+            // Later nobody asks for it any more.
+            let later = joined.join(Drafts::default(), at(1001) + REMEMBERED);
+            assert!(!later.write().contains("agent:host:b"));
+            assert_eq!(later.of("host", a).0, "newer");
+        }
     }
 
     #[test]

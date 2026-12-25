@@ -123,6 +123,8 @@ mod subagents;
 mod syncing;
 #[path = "screens/tasks.rs"]
 mod tasks;
+#[path = "screens/two_windows.rs"]
+mod two_windows;
 #[path = "screens/web.rs"]
 mod web;
 #[path = "screens/workspace_archives.rs"]
@@ -1529,7 +1531,11 @@ fn what_was_written_is_kept_for_the_next_start() {
     app.driver.press("enter");
     app.driver.wait(Duration::from_secs(1));
     let kept = app.driver.update(|_, cx| storage(cx).read("paseo-drafts"));
-    assert!(!kept.expect("it is kept").contains("agent:host:a"));
+    let kept: Value = serde_json::from_str(&kept.expect("it is kept")).expect("JSON");
+    // As in Paseo, other windows learn that it is gone.
+    let draft = &kept["state"]["drafts"]["agent:host:a"];
+    assert_eq!(draft["input"], json!({ "text": "", "attachments": [] }));
+    assert_eq!(draft["lifecycle"], "abandoned");
 }
 
 #[test]
