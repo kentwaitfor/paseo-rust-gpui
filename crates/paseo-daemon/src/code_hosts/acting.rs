@@ -6,7 +6,7 @@ use tokio::time::Instant;
 
 use super::{CodeHosts, REMEMBERED, locked, place};
 use crate::adapters::git::Report;
-use crate::adapters::github::{Failure, Opened, Place};
+use crate::adapters::github::{Failure, Hosted, Opened, Place};
 
 /// Why something was not done on a code host.
 #[derive(Debug, thiserror::Error)]
@@ -69,5 +69,15 @@ impl CodeHosts {
 
     pub async fn act(&self, there: &There, allowed: Allowed) -> Result<(), NotActed> {
         Ok(self.github.act(&there.0, allowed).await?)
+    }
+
+    /// The repositories on github.com that match, or the user's own.
+    pub async fn repositories(
+        &self,
+        folder: &str,
+        query: &str,
+        most: Option<i64>,
+    ) -> Result<Vec<Hosted>, Failure> {
+        self.github.repositories(folder, query, most).await
     }
 }

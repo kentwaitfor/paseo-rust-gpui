@@ -15,12 +15,14 @@ mod command;
 mod finding;
 mod pictures;
 mod reading;
+mod repositories;
 mod writing;
 
 pub use acting::Opened;
 pub use batch::Wanted;
 pub use command::Failure;
 use command::{Call, Failure::HostUnclear};
+pub use repositories::Hosted;
 
 /// How long a sign-in counts without asking again.
 const FRESH: Duration = Duration::from_secs(30);
