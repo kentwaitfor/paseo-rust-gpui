@@ -456,6 +456,7 @@ impl Screens {
                 }
                 self.follow_repository(cx);
             }
+            BoxEvent::Focused => self.focus_chat(agent, window, cx),
             BoxEvent::Attach(wanted) => {
                 if let Some(own) = self.boxes.all.get(agent).cloned() {
                     Self::choose_attachments(own, *wanted, window, cx);
@@ -655,11 +656,15 @@ impl Screens {
         let agent = agent.to_owned();
         cx.spawn_in(window, async move |screens, cx| {
             let Delivery { result, switched } = answer.await;
+            let is_sent = result.is_ok();
             // The app may be closing.
             let _ = screens.update_in(cx, |screens, window, cx| {
                 if let Some(own) = screens.boxes.all.get(&agent).cloned() {
                     let result = result.map_err(|why| describe(&why));
                     own.update(cx, |own, cx| own.sent(result, window, cx));
+                }
+                if is_sent {
+                    screens.focus_chat(&agent, window, cx);
                 }
                 let Some(staged) = staged else { return };
                 let own = screens.boxes.switching.entry(agent.clone()).or_default();

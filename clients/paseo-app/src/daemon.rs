@@ -37,9 +37,9 @@ use paseo_network::{
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachmentText, AgentPermissionResponse, AgentProfile,
-    AgentRewindMode, ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId,
-    ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SessionOutboundMessage,
-    SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
+    AgentRewindMode, ListCommandsResponsePayloadCommandsItem, SessionInboundMessage,
+    SessionOutboundMessage, SubscribeTerminalRequest, TerminalDefaultColors,
+    UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
     Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Page, Prompts,
@@ -262,21 +262,9 @@ impl Daemon for Shared {
         self.client.retry_chat(agent);
     }
 
-    fn clear_attention(&self, agent: &str) {
-        let client = self.client.clone();
-        let seen = ClearAgentAttentionMessage {
-            r#type: Default::default(),
-            agent_id: ClearAgentAttentionMessageAgentId::Text(agent.into()),
-            request_id: None,
-        };
-        let message = SessionInboundMessage::ClearAgentAttention(Box::new(seen));
-        self.cx
-            .spawn(async move |_| {
-                if let Err(why) = client.tell(message).await {
-                    say(&format!("The daemon was not told what was seen: {why}"));
-                }
-            })
-            .detach();
+    fn clear_attention(&self, agent: &str) -> Answer<()> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move { client.clear_attention(&agent).await })
     }
 
     fn list_terminals(

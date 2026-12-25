@@ -59,6 +59,8 @@ use serde_json::{Value, json};
 mod adding;
 #[path = "screens/archiving.rs"]
 mod archiving;
+#[path = "screens/attention.rs"]
+mod attention;
 #[path = "screens/background_work.rs"]
 mod background_work;
 #[path = "screens/commands.rs"]
@@ -291,8 +293,9 @@ impl Daemon for Asked {
         self.note(format!("retry {agent}"));
     }
 
-    fn clear_attention(&self, agent: &str) {
+    fn clear_attention(&self, agent: &str) -> Answer<()> {
         self.note(format!("seen {agent}"));
+        self.answer(())
     }
 
     fn list_terminals(&self, place: Place, hear: Hear<List>, cx: &mut gpui::App) -> Task<()> {
