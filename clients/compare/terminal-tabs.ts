@@ -47,7 +47,7 @@ try {
     return made.terminal.id;
   };
   const ids = [
-    await terminal("Tests", `${COLORS}; printf '\\033[1mbold\\033[0m \\033[4munderlined\\033[0m\\n$ '; exec sleep 1000`),
+    await terminal("Tests", `${COLORS}; printf '\\033[1mbold\\033[0m \\033[4munderlined\\033[0m\\nSee https://paseo.sh/docs, please.\\n$ '; exec sleep 1000`),
     await terminal("A name that is longer than its tab", "trap 'stty size' WINCH; while :; do read -r line; echo \"got $line\"; done"),
   ];
 
@@ -81,6 +81,14 @@ try {
   const window = x("xdotool", "search", "--name", "Paseo").trim().split("\n").at(-1) as string;
   x("xdotool", "windowsize", window, String(WIDTH * SCALE), String(HEIGHT * SCALE), "windowmove", window, "0", "0");
   x("xdotool", "windowfocus", window);
+  /** Moves both mice to an element of the original, and presses a button there if one is given. */
+  const point = async (testId: string, button?: "left" | "right"): Promise<void> => {
+    const { x: left, y: top, width, height } = await page.getByTestId(testId).first().boundingBox();
+    const place: [number, number] = [left + width / 2, top + height / 2];
+    const press = button ? ["click", button === "left" ? "1" : "3"] : [];
+    const move = () => (button ? page.mouse.click(...place, { button }) : page.mouse.move(...place));
+    await both(move, "mousemove", ...place.map((side) => String(Math.round(side * SCALE))), ...press);
+  };
   await look("first");
   // The tabs are in the order of their ids, so either may be to see first.
   const chip = page.getByTestId(`workspace-tab-terminal_${ids[1]}`);
@@ -92,14 +100,18 @@ try {
   await both(() => page.mouse.click(...middle), "mousemove", ...middle.map((side) => String(side * SCALE)), "click", "1");
   await both(() => page.keyboard.type("hello\n"), "type", "world\n");
   await look("typed");
-  /** Moves both mice to an element of the original, and presses a button there if one is given. */
-  const point = async (testId: string, button?: "left" | "right"): Promise<void> => {
-    const { x: left, y: top, width, height } = await page.getByTestId(testId).first().boundingBox();
-    const place: [number, number] = [left + width / 2, top + height / 2];
-    const press = button ? ["click", button === "left" ? "1" : "3"] : [];
-    const move = () => (button ? page.mouse.click(...place, { button }) : page.mouse.move(...place));
-    await both(move, "mousemove", ...place.map((side) => String(Math.round(side * SCALE))), ...press);
-  };
+  await point(`workspace-tab-terminal_${ids[0]}`, "left");
+  await delay(500);
+  const row = page.locator(".xterm-rows > div", { hasText: "See https" });
+  const link = await row.last().boundingBox();
+  const onLink: [number, number] = [link.x + 100, link.y + link.height / 2];
+  await both(() => page.mouse.move(...onLink), "mousemove", ...onLink.map((side) => String(Math.round(side * SCALE))));
+  await look("link");
+  // Only the desktop app of the original has a menu here, and that is one of the system.
+  x("xdotool", "click", "3");
+  await look("terminal-menu");
+  x("xdotool", "key", "Escape");
+  await point(`workspace-tab-terminal_${ids[1]}`, "left");
   const type = (keys: string) => both(() => page.keyboard.press(keys), "key", KEYS[keys] ?? keys);
   const menu = `workspace-tab-context-terminal_${ids[1]}`;
   await point(`workspace-tab-terminal_${ids[0]}`);

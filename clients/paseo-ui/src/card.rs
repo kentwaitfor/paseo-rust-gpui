@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Pixels, Role, SharedString, Toggled, Window, div, px, relative};
+use gpui::{AnyElement, App, Div, Pixels, Role, SharedString, Toggled, Window, div, px, relative};
 
 use crate::control::{Control, Press, Ring, Tooltip};
 use crate::floating::Side;
@@ -11,7 +11,8 @@ use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
-use crate::theme::{Theme, icon, radius};
+use crate::switch::switch;
+use crate::theme::{ActiveTheme, Theme, icon, radius};
 
 /// What the rows that open something share, for the arrow at their end.
 const OPENING: &str = "opening-row";
@@ -128,6 +129,21 @@ pub fn rows(rows: impl IntoIterator<Item = impl IntoElement>, theme: &Theme) -> 
         }
     });
     card(theme).children(rows)
+}
+
+/// Rounds what can be pressed like the card that it fills from side to side. GPUI does not cut it
+/// off at the corners of the card.
+pub fn round<R: Styled + FluentBuilder>(row: R, (is_first, is_last): (bool, bool)) -> R {
+    let inside = radius::LG - px(1.);
+    row.when(is_first, |row| row.rounded_t(inside))
+        .when(is_last, |row| row.rounded_b(inside))
+}
+
+/// `rows` of which each can be pressed.
+pub fn buttons(rows_of: Vec<Control>, theme: &Theme) -> Div {
+    let count = rows_of.len();
+    let round = |(at, row)| round(row, (at == 0, at + 1 == count));
+    rows(rows_of.into_iter().enumerate().map(round), theme)
 }
 
 /// How much room the control of a row takes.
@@ -262,6 +278,8 @@ pub struct Detail {
     /// What is chosen there.
     pub summary: Option<SharedString>,
     pub summary_icon: Option<AnyElement>,
+    /// What a screen reader says, if that is not the label with the summary.
+    pub spoken: Option<SharedString>,
 }
 
 /// A row that opens a detail. Without `open` it has no arrow.
@@ -281,11 +299,12 @@ pub fn detail_row(
         icon,
         summary,
         summary_icon,
+        spoken,
     } = detail;
-    let spoken = summary.as_ref().map_or_else(
-        || label.clone(),
-        |summary| format!("{label}, {summary}").into(),
-    );
+    let spoken = spoken.unwrap_or_else(|| match &summary {
+        Some(summary) => format!("{label}, {summary}").into(),
+        None => label.clone(),
+    });
     let has_hint = hint.is_some();
     let label = div()
         .text_size(base)
@@ -336,6 +355,36 @@ pub fn detail_row(
         .children(arrow);
     let row = opening_row(name, spoken, icon, open, density, theme);
     row(vec![text.into_any_element(), end.into_any_element()])
+}
+
+/// The row of a sheet for something that is on or off. Without `turn` it can't be changed now.
+pub fn switch_row(
+    name: Name,
+    label: SharedString,
+    icon: AnyElement,
+    (is_on, turn): (bool, Option<Press>),
+    sizing: Sizing,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let control = switch(name, label.clone(), is_on, turn, sizing, window, cx);
+    let theme = cx.theme();
+    let size = theme.font_sizes.base;
+    let label = div()
+        .text_size(size)
+        .line_height(line(size, window))
+        .text_color(theme.colors.foreground)
+        .child(label);
+    Density::Sheet
+        .around(div())
+        .flex()
+        .items_center()
+        // As in the original, the row of a small switch leaves all room that is left below it.
+        .flex_wrap()
+        .content_start()
+        .child(div().flex_none().mr_3().child(icon))
+        .child(div().flex_1().min_w_0().mr_3().child(label))
+        .child(div().flex_none().child(control))
 }
 
 /// One of several choices, of which a card shows all.

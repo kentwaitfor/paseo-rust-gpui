@@ -4020,6 +4020,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-command-center"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-text-match",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-completion"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-text-match",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-composer"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4036,8 +4054,11 @@ dependencies = [
  "gpui",
  "paseo-client",
  "paseo-composer",
+ "paseo-git-actions",
  "paseo-protocol",
+ "paseo-references",
  "paseo-ui",
+ "serde_json",
 ]
 
 [[package]]
@@ -4117,6 +4138,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-references"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-client",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "paseo-screen"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4169,12 +4199,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-shortcuts"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-terminal"
 version = "0.22.4-alpha.1"
 dependencies = [
  "paseo-protocol",
  "paseo-screen",
  "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -4189,6 +4227,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-text-match"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-ui"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4199,6 +4245,7 @@ dependencies = [
  "paseo-content",
  "paseo-highlight",
  "paseo-search",
+ "paseo-shortcuts",
  "paseo-ui",
  "serde",
  "serde_json",

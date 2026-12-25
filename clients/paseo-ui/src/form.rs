@@ -1,14 +1,16 @@
 //! Fields as they look in a form.
 
 use gpui::prelude::*;
-use gpui::{App, Entity, Focusable, MouseButton, Pixels, Stateful, Window, div, px};
+use gpui::{App, Entity, Focusable, MouseButton, Pixels, Role, Stateful, Window, div, px};
 
 use crate::card::{line, text_name};
 use crate::color::Color;
+use crate::control::{Control, Press, Ring};
+use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
 use crate::text_field::{Kind, TextField};
-use crate::theme::{ActiveTheme, radius};
+use crate::theme::{ActiveTheme, icon, radius};
 
 /// How far the ring of the focus goes beyond a field.
 pub const RING_EXTENT: Pixels = px(3.);
@@ -162,6 +164,56 @@ pub fn labeled(
         )
         .child(field)
         .children(problem)
+}
+
+/// The search at the end of a sheet. It is like the cards above it. `is_narrow` is for a window as
+/// narrow as a phone.
+pub fn search(
+    (frame_name, clear_name): (Name, Name),
+    field: &Entity<TextField>,
+    clear: Press,
+    is_narrow: bool,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Stateful<gpui::Div> {
+    let theme = cx.theme();
+    let glyph = |drawing: Icon| {
+        let drawing = drawing.draw(icon::SM, sizing);
+        drawing.text_color(theme.colors.foreground_muted)
+    };
+    let slot = div().flex_none().w_4().flex().justify_center();
+    let text = div().flex_1().min_w_0().child(field.clone());
+    let clear = (!field.read(cx).text().is_empty()).then(|| {
+        let (size, hang) = match sizing {
+            Sizing::Touch => (px(44.), px(12.)),
+            Sizing::Pointer => (px(24.), px(4.)),
+        };
+        let over = theme.colors.interaction_highlight;
+        let button = div()
+            .named(clear_name.clone())
+            .role(Role::Button)
+            .aria_label("Clear search")
+            .flex_none()
+            .size(size)
+            .mr(-hang)
+            .rounded(radius::MD)
+            .flex()
+            .items_center()
+            .justify_center()
+            .hover(move |style| style.bg(over))
+            .active(move |style| style.bg(over))
+            .child(glyph(Icon::X));
+        Control::new(clear_name, button, Ring::Inside(radius::MD)).on_click(clear)
+    });
+    frame(frame_name, field, State::Usual, sizing, window, cx)
+        .h(px(46.))
+        .w_full()
+        .when(is_narrow, Styled::px_4)
+        .gap_2()
+        .child(slot.child(glyph(Icon::Search)))
+        .child(text)
+        .children(clear)
 }
 
 fn frame(

@@ -191,7 +191,9 @@ impl ScriptForm {
 }
 
 impl Filling for ScriptForm {
-    const HAS_FOOTER: bool = false;
+    fn has_footer(&self) -> bool {
+        false
+    }
     const WIDTH: gpui::Pixels = px(560.);
 
     fn title(&self) -> SharedString {

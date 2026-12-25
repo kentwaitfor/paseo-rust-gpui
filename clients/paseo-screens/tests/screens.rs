@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Entity, Pixels, Size, Task, px, size};
+use gpui::{ClipboardItem, Entity, Image, ImageFormat, Pixels, Size, Task, px, size};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use paseo_chat_view::names as chat;
@@ -19,6 +19,7 @@ use paseo_client::prompts::{Switch, When};
 use paseo_client::questions::Failure;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::terminals::{List, Place, Terminal};
+use paseo_client::upload::{File, LARGEST_FILE};
 use paseo_composer_view::names as composer;
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, SessionInboundMessage, SubscribeTerminalRequest,
@@ -29,12 +30,13 @@ use paseo_screens::{
     Withdrawn, names,
 };
 use paseo_terminal::session::Abilities;
+use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
 use paseo_ui::question::{NO, YES};
 use paseo_ui::shell::Shell;
 use paseo_ui::shortcut::Keyboard;
-use paseo_ui::storage::storage;
+use paseo_ui::storage::{Memory, storage};
 use paseo_ui::theme::Preference;
 use paseo_ui::toast::TOAST;
 use paseo_ui::window_buttons::WindowButtons;
@@ -182,6 +184,11 @@ impl Daemon for Asked {
         listen(&self.terminals, asked.terminal_id, hear, cx)
     }
 
+    fn send_file(&self, file: File, cx: &mut gpui::App) -> Task<Result<String, String>> {
+        self.note(format!("send {file:?}"));
+        self.answer_later(format!("/kept/{}", file.name), cx)
+    }
+
     fn tell_terminal(&self, message: SessionInboundMessage) {
         let SessionInboundMessage::TerminalInput(told) = message else {
             panic!("{message:?} is not for a terminal");
@@ -289,10 +296,19 @@ struct App {
 
 impl App {
     fn open(size: Size<Pixels>) -> Self {
+        Self::open_again(size, &Rc::new(Memory::default()))
+    }
+
+    /// With what the app kept when it ran before.
+    fn open_again(size: Size<Pixels>, kept: &Rc<Memory>) -> Self {
+        let device = Device {
+            storage: kept.clone(),
+            ..Device::forgetful()
+        };
         let asked = Rc::new(Asked::default());
         let handle = Rc::new(RefCell::new(None));
         let (daemon, out) = (asked.clone(), handle.clone());
-        let driver = Driver::open(size, Preference::Auto, move |window, cx| {
+        let driver = Driver::open_on(device, size, Preference::Auto, move |window, cx| {
             paseo_screens::init(cx);
             let mut shell = Shell::new(window, cx);
             shell.set_window_buttons(WindowButtons::Outside, cx);
@@ -874,6 +890,118 @@ fn nothing_has_the_keyboard_after_the_menu_of_a_tab() {
     app.driver.type_text("x");
     assert!(app.asked.take().is_empty());
     assert!(!app.driver.has_focus(&terminal("t")));
+}
+
+const SURFACE: Name = Name::new("terminal-surface");
+
+/// One that takes what is typed.
+fn with_terminal() -> App {
+    let mut app = with_terminals(&["t"]);
+    app.show("t", granted("t"));
+    app.asked.take();
+    app
+}
+
+fn copy(app: &mut App, item: ClipboardItem) {
+    app.driver.update(|_, cx| cx.write_to_clipboard(item));
+}
+
+#[test]
+fn the_right_button_opens_a_menu_to_paste() {
+    let mut app = with_terminal();
+    copy(&mut app, ClipboardItem::new_string("a\nb".into()));
+    app.driver.right_click(&SURFACE);
+    // Nothing is selected, so the keyboard begins with the second one.
+    app.driver.press("enter");
+    let told = app.asked.take();
+    assert!(told.contains(&"type t a\rb".into()), "{told:?}");
+    assert!(!app.is_there(&names::TERMINAL_MENU));
+    // The terminal goes on where it was.
+    app.driver.type_text("x");
+    assert_eq!(app.asked.take(), ["type t x"]);
+}
+
+fn paste_picture(app: &mut App, bytes: usize) {
+    let picture = Image::from_bytes(ImageFormat::Jpeg, vec![0; bytes]);
+    copy(app, ClipboardItem::new_image(&picture));
+    app.driver.right_click(&SURFACE);
+    app.driver.click(&names::TERMINAL_PASTE);
+}
+
+fn sent_files(app: &App) -> Vec<String> {
+    let mut told = app.asked.take();
+    told.retain(|told| told.starts_with("send") || told.starts_with("type"));
+    told
+}
+
+const NAME: &str = if cfg!(target_os = "macos") {
+    "image.jpg"
+} else {
+    "clipboard.jpg"
+};
+
+#[test]
+fn a_pasted_picture_becomes_the_path_of_a_file() {
+    let mut app = with_terminal();
+    paste_picture(&mut app, 1);
+    paste_picture(&mut app, 2);
+    let sent = |bytes| format!("send File({NAME}, image/jpeg, {bytes} bytes)");
+    let typed = format!("type t '/kept/{NAME}' ");
+    // One after the other.
+    assert_eq!(sent_files(&app), [sent(1)]);
+    assert!(app.is_there(&names::FILE_UPLOADING));
+    app.driver.wait(WHILE);
+    assert_eq!(sent_files(&app), [sent(2), typed.clone()]);
+    app.driver.wait(WHILE);
+    assert_eq!(sent_files(&app), [typed]);
+    assert!(!app.is_there(&names::FILE_UPLOADING));
+    assert!(app.is_there(&TOAST));
+}
+
+#[test]
+fn a_picture_may_not_arrive() {
+    let mut app = with_terminal();
+    paste_picture(&mut app, LARGEST_FILE + 1);
+    assert_eq!(sent_files(&app), [""; 0]);
+    assert!(!app.is_there(&names::FILE_UPLOADING));
+    assert!(app.is_there(&TOAST));
+
+    // Ctrl+C drops all that wait.
+    paste_picture(&mut app, 1);
+    paste_picture(&mut app, 2);
+    app.driver.press("ctrl-c");
+    assert!(!app.is_there(&names::FILE_UPLOADING));
+    app.driver.wait(WHILE * 3);
+    assert_eq!(sent_files(&app).len(), 2);
+
+    paste_picture(&mut app, 3);
+    app.tell_while(vec![], false);
+    app.driver.wait(WHILE);
+    assert!(!app.is_there(&names::FILE_UPLOADING));
+    assert!(app.is_there(&TOAST));
+    assert_eq!(sent_files(&app).len(), 1);
+}
+
+#[test]
+fn the_tabs_are_there_again_after_a_restart() {
+    let kept = Rc::new(Memory::default());
+    let mut app = App::open_again(WIDE, &kept);
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.list("one", &["t", "u"]);
+    app.driver.click(&terminal("t"));
+    drop(app);
+
+    let mut app = App::open_again(WIDE, &kept);
+    // Before the daemon says anything.
+    assert!(app.is_there(&agent_tab("a")));
+    assert!(app.is_there(&terminal("u")));
+    app.tell(agents());
+    // Somebody closed the other terminal in the meantime.
+    app.list("one", &["t"]);
+    assert!(app.is_there(&terminal("t")));
+    assert!(!app.is_there(&terminal("u")));
+    assert_eq!(app.attached(), ["t"]);
 }
 
 #[test]

@@ -7,8 +7,8 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Empty, Entity, EventEmitter, FocusHandle, KeyBinding,
-    Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription, Window, actions, canvas, div,
-    px, relative,
+    KeyDownEvent, Keystroke, Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription,
+    Window, actions, canvas, div, px, relative,
 };
 
 use super::{Gone, Leave, Panel, Stops, header, panel};
@@ -27,6 +27,7 @@ actions!(sheet, [CloseSheet]);
 const CONTEXT: &str = "Sheet";
 const FADE: Duration = Duration::from_millis(160);
 const HEIGHT: f32 = 0.85;
+const HEIGHT_WITH_PAGES: f32 = 0.8;
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", CloseSheet, Some(CONTEXT))]);
@@ -38,8 +39,9 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
     const COVERS: [f32; 2] = [0.65, 0.9];
     /// The most of a wide window that the dialog takes.
     const WIDTH: Pixels = px(520.);
-    /// Whether there is something at the bottom, below a line.
-    const HAS_FOOTER: bool = true;
+    /// Whether it has pages. They take turns in the sheet and scroll by themselves, with the room
+    /// around them that they want. The dialog is always as high as it can be then.
+    const HAS_PAGES: bool = false;
 
     fn title(&self) -> SharedString;
 
@@ -51,6 +53,11 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
         cx: &mut Context<Self>,
     ) -> impl IntoElement;
 
+    /// Whether there is something at the bottom, below a line.
+    fn has_footer(&self) -> bool {
+        true
+    }
+
     /// The row of buttons at the bottom.
     fn footer(&mut self, _: Sizing, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Empty
@@ -60,6 +67,37 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
     fn may_close(&self) -> bool {
         true
     }
+
+    /// What scrolls the page that is to see.
+    fn scroll(&self) -> Option<ScrollHandle> {
+        None
+    }
+
+    /// Where something on the page scrolls that has nothing to do with the sheet. A finger there
+    /// does not move the sheet.
+    fn apart(&self) -> Option<Bounds<Pixels>> {
+        None
+    }
+
+    /// Whether there is a page to go back to.
+    fn has_back(&self) -> bool {
+        false
+    }
+
+    fn go_back(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+
+    /// Escape was pressed. False if the sheet should close.
+    fn escape(&mut self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        false
+    }
+
+    /// Hears the keys that nothing in the sheet took. True if this one was for it.
+    fn hear_key(&mut self, _: &Keystroke, _: &mut Window, _: &mut Context<Self>) -> bool {
+        false
+    }
+
+    /// The sheet begins to leave.
+    fn left(&mut self, _: &mut Window, _: &mut Context<Self>) {}
 }
 
 /// The filling needs its sheet no longer.
@@ -165,6 +203,8 @@ impl<F: Filling> Form<F> {
         if let Some(before) = self.focus_before.take() {
             window.focus(&before, cx);
         }
+        self.filling
+            .update(cx, |filling, cx| filling.left(window, cx));
         cx.notify();
     }
 
@@ -174,11 +214,16 @@ impl<F: Filling> Form<F> {
         self.looked_at = now;
         self.age = (self.age + time).min(FADE);
         let is_shown = self.panel.read(cx).is_shown();
+        let filling = self.filling.read(cx);
+        let scroll = filling.scroll().unwrap_or_else(|| self.scroll.clone());
+        let apart = filling.apart();
         if is_compact(window) {
             if !is_shown && self.is_leaving() {
                 cx.emit(Gone);
-            } else if !is_shown {
-                let scroll = self.scroll.clone();
+            } else if is_shown {
+                self.panel
+                    .update(cx, |panel, _| panel.hold_by(scroll, apart));
+            } else {
                 self.panel.update(cx, |panel, cx| panel.open(scroll, cx));
             }
             return Shape::Sheet;
@@ -232,33 +277,53 @@ impl<F: Filling> Form<F> {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let sizing = sizing(window, cx);
-        let title = self.filling.read(cx).title();
-        let header = header(title, Self::press_close(cx), sizing, window, cx);
+        let filling = self.filling.read(cx);
+        let (title, has_footer) = (filling.title(), filling.has_footer());
+        let back = filling.has_back().then(|| {
+            let own = self.filling.clone();
+            let go = move |_: &_, window: &mut Window, cx: &mut App| {
+                own.update(cx, |filling, cx| filling.go_back(window, cx));
+            };
+            Box::new(go) as Press
+        });
+        let header = header(title, back, Self::press_close(cx), sizing, window, cx);
         let (body, footer) = self.filling.update(cx, |filling, cx| {
             let body = filling.body(sizing, window, cx).into_any_element();
-            let footer = filling.footer(sizing, window, cx).into_any_element();
+            let footer = has_footer.then(|| filling.footer(sizing, window, cx).into_any_element());
             (body, footer)
         });
         let theme = cx.theme();
+        let content = div()
+            .id("sheet-body")
+            .flex_grow(if shape == Shape::Sheet || F::HAS_PAGES {
+                1.
+            } else {
+                0.
+            })
+            .flex_shrink(1.)
+            .min_h_0();
+        let content = if F::HAS_PAGES {
+            // Nothing of its height depends on the page.
+            content.flex_basis(px(0.)).flex().flex_col().child(body)
+        } else {
+            content
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(div().p_6().flex().flex_col().gap_4().child(body))
+        };
         card.flex()
             .flex_col()
             .overflow_hidden()
             .bg(theme.colors.surface0)
             .child(header)
-            .child(
-                div()
-                    .id("sheet-body")
-                    .flex_grow(if shape == Shape::Sheet { 1. } else { 0. })
-                    .flex_shrink(1.)
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(div().p_6().flex().flex_col().gap_4().child(body)),
-            )
-            .children(F::HAS_FOOTER.then(|| {
+            .child(content)
+            .children(footer.map(|footer| {
                 div()
                     .flex_none()
-                    .px_6()
+                    .map(|room| match F::HAS_PAGES {
+                        true => room.px_4(),
+                        false => room.px_6(),
+                    })
                     .py_3()
                     .border_t_1()
                     .border_color(theme.colors.border)
@@ -285,7 +350,10 @@ impl<F: Filling> Form<F> {
             .named(self.card())
             .w_full()
             .max_w(F::WIDTH)
-            .max_h(relative(HEIGHT))
+            .map(|card| match F::HAS_PAGES {
+                true => card.h(relative(HEIGHT_WITH_PAGES)),
+                false => card.max_h(relative(HEIGHT)),
+            })
             .flex_shrink(1.)
             .min_h_0()
             .occlude()
@@ -357,7 +425,18 @@ impl<F: Filling> Render for Form<F> {
             .size_full()
             .occlude()
             .on_action(cx.listener(|sheet, _: &CloseSheet, window, cx| {
-                sheet.close(window, cx);
+                let filling = sheet.filling.clone();
+                if !filling.update(cx, |filling, cx| filling.escape(window, cx)) {
+                    sheet.close(window, cx);
+                }
+            }))
+            .on_key_down(cx.listener(|sheet, event: &KeyDownEvent, window, cx| {
+                let filling = sheet.filling.clone();
+                if filling.update(cx, |filling, cx| {
+                    filling.hear_key(&event.keystroke, window, cx)
+                }) {
+                    cx.stop_propagation();
+                }
             }))
             .on_action(cx.listener(|sheet, _: &FocusNext, window, cx| {
                 focus_beside(&sheet.focus, false, window, cx);
