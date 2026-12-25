@@ -99,13 +99,14 @@ pub(crate) struct Marking {
 }
 
 impl Marking {
-    /// As Chromium draws it. On a Mac this is for the blue accent, because GPUI doesn't tell which one the user chose.
-    fn of_the_system(scheme: Scheme) -> Self {
+    /// As Chromium draws it, which is the same in all themes. The original doesn't tell it that a theme is dark. On a Mac
+    /// this is for the blue accent, because GPUI doesn't tell which one the user chose.
+    fn of_the_system() -> Self {
         let is_apple = cfg!(any(target_os = "macos", target_os = "ios"));
-        let ground = match scheme {
-            _ if !is_apple => Color::hex(0x0041c6).alpha(0.8),
-            Scheme::Light => Color::hex(0x80bcfe).alpha(0.6),
-            Scheme::Dark => Color::hex(0x0f3c6e).alpha(0.8),
+        let ground = if is_apple {
+            Color::hex(0x80bcfe).alpha(0.6)
+        } else {
+            Color::hex(0x0041c6).alpha(0.8)
         };
         Self {
             ground: ground.into(),
@@ -160,7 +161,7 @@ impl Style {
                 ground: colors.terminal.selection_background.into(),
                 letters: None,
             },
-            selected_plainly: Marking::of_the_system(theme.scheme),
+            selected_plainly: Marking::of_the_system(),
             admonitions: [
                 colors.accent_bright.into(),
                 colors.signals.status_success.into(),
@@ -174,9 +175,13 @@ impl Style {
     /// The color of a piece of code. The original gives one with several styles the color of text.
     pub fn code_color(&self, styles: Option<&Styles>) -> Hsla {
         match styles.and_then(Styles::single) {
-            Some(style) => Color::hex(self.syntax.of(style).0).into(),
+            Some(style) => self.color_of(style),
             None => self.foreground,
         }
+    }
+
+    pub fn color_of(&self, style: paseo_highlight::Style) -> Hsla {
+        Color::hex(self.syntax.of(style).0).into()
     }
 
     pub fn line_height(&self) -> f32 {

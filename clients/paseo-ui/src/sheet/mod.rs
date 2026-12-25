@@ -1,0 +1,14 @@
+//! What comes over everything else until the user is done with it.
+//!
+//! [`panel`] is what comes from below in a narrow window, and how it moves. What needs one says what
+//! is in it: a picker, a menu, or a [`form`], which is a dialog in a wide window.
+
+mod form;
+mod header;
+mod motion;
+mod panel;
+
+pub use form::{Done, Filling};
+pub(crate) use form::{Form, init};
+pub(crate) use header::header;
+pub(crate) use panel::{Gone, Leave, Panel, Stops, panel};

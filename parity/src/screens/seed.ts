@@ -15,6 +15,8 @@ export interface Seeded {
   failedAgentId: string;
   planAgentId: string;
   questionAgentId: string;
+  /** Only there after `seedApproval`. */
+  approvalAgentId?: string;
   terminalId: string;
 }
 
@@ -38,13 +40,13 @@ export function parse(text: string): string[] {
 
 > Nothing else depends on the old behavior.`;
 
-/** Fills an empty daemon with one project in every state the screens need. */
-export async function seed(world: World, client: DaemonClient): Promise<Seeded> {
-  await client.fetchAgents({ subscribe: {} });
-  const workspace = (await client.openProject(world.repo)).workspace;
-  if (!workspace) throw new Error("The test project did not open");
-  const startedAt: Record<string, string> = {};
-  const agent = async (
+function agentMaker(
+  world: World,
+  client: DaemonClient,
+  workspaceId: string,
+  startedAt: Record<string, string>,
+) {
+  return async (
     title: string,
     prompt: string,
     status: string,
@@ -53,7 +55,7 @@ export async function seed(world: World, client: DaemonClient): Promise<Seeded> 
     const { id } = await client.createAgent({
       provider: "mock",
       cwd: world.repo,
-      workspaceId: workspace.id,
+      workspaceId,
       title,
       modeId: "load-test",
       model: "e2e-fast-stream",
@@ -65,6 +67,22 @@ export async function seed(world: World, client: DaemonClient): Promise<Seeded> 
     startedAt[id] = result.final?.activeTurn?.startedAt ?? new Date().toISOString();
     return id;
   };
+}
+
+/** Adds an agent that asks before it uses a tool. Every later screen has it in its lists. */
+export async function seedApproval(world: World, client: DaemonClient, seeded: Seeded): Promise<void> {
+  const agent = agentMaker(world, client, seeded.workspaceId, seeded.startedAt);
+  const prompt = "Emit a synthetic permission with long options.";
+  seeded.approvalAgentId = await agent("Tool approval", prompt, "permission");
+}
+
+/** Fills an empty daemon with one project in every state the screens need. */
+export async function seed(world: World, client: DaemonClient): Promise<Seeded> {
+  await client.fetchAgents({ subscribe: {} });
+  const workspace = (await client.openProject(world.repo)).workspace;
+  if (!workspace) throw new Error("The test project did not open");
+  const startedAt: Record<string, string> = {};
+  const agent = agentMaker(world, client, workspace.id, startedAt);
 
   const replyAgentId = await agent("Fix the parser", "Keep empty lines when parsing", "idle", {
     mockAssistantResponse: REPLY,
