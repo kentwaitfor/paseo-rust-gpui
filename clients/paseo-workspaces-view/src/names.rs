@@ -2,6 +2,7 @@
 
 use paseo_client::subagents::SubagentKey;
 use paseo_ui::names::Name;
+use paseo_workspaces::worktree_setup::Number;
 use paseo_workspaces::{GroupKey, ProjectKey, State, Subject, WorkspaceKey};
 
 /// Not Paseo's. There, the grouping decides what it is called.
@@ -206,6 +207,31 @@ pub fn group_more(key: &GroupKey) -> Name {
 /// In an open project that has no workspaces.
 pub fn first_workspace(project: &ProjectKey) -> Name {
     Name::of("sidebar-project-new-workspace-row", project)
+}
+
+pub const SETUP: Name = Name::new("workspace-setup-panel");
+/// Nobody sees it. A screen reader says how the setup is.
+pub const SETUP_STATUS: Name = Name::new("workspace-setup-status");
+pub const SETUP_BLOCKED: Name = Name::new("workspace-setup-blocked");
+/// Not in Paseo, where the next ones have none.
+pub const SETUP_RUN: Name = Name::new("workspace-setup-run");
+pub const SETUP_NOT_STARTED: Name = Name::new("workspace-setup-run-error");
+pub const SETUP_UNKNOWN: Name = Name::new("workspace-setup-alert");
+pub const SETUP_WAITS: Name = Name::new("workspace-setup-spinner");
+pub const SETUP_NOTHING: Name = Name::new("workspace-setup-empty");
+pub const SETUP_PROBLEM: Name = Name::new("workspace-setup-error");
+
+pub fn setup_command(number: Number) -> Name {
+    Name::of("workspace-setup-command", number.0)
+}
+
+/// Paseo calls all of them `workspace-setup-log`.
+pub fn setup_log(number: Number) -> Name {
+    Name::of("workspace-setup-log", number.0)
+}
+
+pub fn setup_problem(number: Number) -> Name {
+    Name::of(SETUP_PROBLEM.as_str(), number.0)
 }
 
 pub const ADDING: Name = Name::new("add-project-flow");

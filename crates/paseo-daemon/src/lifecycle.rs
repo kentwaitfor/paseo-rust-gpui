@@ -43,10 +43,16 @@ pub enum Notice {
         server_id: String,
         owner: String,
     },
-    /// A client asked for a new worker.
-    Restart { terminals: TerminalFate },
+    /// A client asked for a new worker. The reason is for the log.
+    Restart {
+        terminals: TerminalFate,
+        reason: String,
+    },
     /// A client asked for the end of the whole daemon.
-    Stop { terminals: TerminalFate },
+    Stop {
+        terminals: TerminalFate,
+        reason: String,
+    },
 }
 
 impl Notice {

@@ -6,10 +6,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { readDaemonInstance } from "@getpaseo/server/daemon-control";
-import { withoutProviders } from "../../src/programs.ts";
+import { refuseRealOnes, refuseWithoutAddress, withoutProviders } from "../../src/programs.ts";
 import { daemonUnderTest, type TestDaemon } from "./daemon-program.ts";
 
 const CLI = path.join(import.meta.dirname, "../../node_modules/@getpaseo/cli/bin/paseo");
+/** How to start the command line program so that it cannot reach the user's own Paseo. */
+export const PASEO = ["--import", path.join(import.meta.dirname, "kept-away.mjs"), CLI];
 
 interface CliOptions {
   daemon: Pick<TestDaemon, "port" | "paseoHome">;
@@ -65,7 +67,10 @@ export async function startLocalDaemon(
   { command, args } = daemonUnderTest(),
 ): Promise<CliResult> {
   const home = env.PASEO_HOME;
-  const child = spawn(command, args, { cwd: home, env: local(env), detached: true, stdio: "ignore" });
+  const all = local(env);
+  refuseRealOnes(all);
+  refuseWithoutAddress(all);
+  const child = spawn(command, args, { cwd: home, env: all, detached: true, stdio: "ignore" });
   child.unref();
   for (const deadline = Date.now() + 30_000; Date.now() < deadline; await delay(50)) {
     const instance = await readDaemonInstance(home);
@@ -81,7 +86,8 @@ function withoutPaseo(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 function run(args: string[], env: NodeJS.ProcessEnv, cwd: string | undefined, timeout: number): Promise<CliResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [CLI, ...args], {
+    refuseRealOnes(env);
+    const child = spawn(process.execPath, [...PASEO, ...args], {
       cwd,
       env,
       stdio: ["ignore", "pipe", "pipe"],

@@ -27,6 +27,13 @@ npm test -- --daemon <program>            # another daemon
 On a Mac, `npm test` runs everything in `sandbox.mjs`: the tests reach nothing but localhost, and not your own Paseo or
 provider sign-ins.
 
+On each system, `support/own-environment.ts` first takes away the environment of whoever runs the tests: the home
+folder, the `PATH`, keys and settings. What starts a daemon or a `paseo` command then calls `refuseRealOnes` of
+[`../src/programs.ts`](../src/programs.ts), which refuses your own home folder, Paseo, ports 6767 and 6869, and a `PATH`
+with a real provider program. `support/kept-away.mjs` is loaded into each `paseo` command and does the same there, also when
+the command starts a daemon by itself. Do that in a new helper too. `tests/no-real-programs.e2e.test.ts` tries it with programs
+that would be noticed.
+
 A test that fails on the original is a fault in the test. The command ends with 1 if any test failed on either daemon.
 `PARITY_KEEP=1 npx vitest run` runs only the original and keeps each daemon's folder, with its log and everything that the
 stand-ins were asked. Set `PARITY_DAEMON` to a program to do that with another daemon.
