@@ -15,7 +15,7 @@ use crate::adapters::equipped::{self, Door};
 use crate::adapters::lock_file::Endpoints;
 use crate::adapters::owner_socket::{self, OwnerSocket};
 use crate::adapters::storage::Storage;
-use crate::adapters::{configured, identity, machine};
+use crate::adapters::{configured, identity, machine, opencode};
 use crate::agents::Agents;
 use crate::catalogs::{self, Catalogs, Known};
 use crate::config::{Config, Settings, catalog_limit};
@@ -87,6 +87,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     };
     let known = make(&config.settings).context("config.json: agents.providers")?;
     identity::key_pair(&config.home)?;
+    opencode::unpack_first(&config.home).context("cannot write the plugin for OpenCode")?;
     let storage = Storage::open(&config.home)?;
     let user_home = config.user_home.to_string_lossy().into_owned();
     let catalogs = Catalogs::new(known, user_home, Arc::clone(&updates));

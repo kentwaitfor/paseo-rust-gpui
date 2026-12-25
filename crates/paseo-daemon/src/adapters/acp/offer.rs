@@ -93,7 +93,7 @@ impl Offer {
             icon: None,
             color_tier: None,
             permission_tier: None,
-            unattended: false,
+            unattended: None,
         };
         if self.lists_modes() {
             let modes = list(&self.modes["availableModes"]);
