@@ -1,16 +1,21 @@
 //! What a person types to reach a daemon, and what it means, as in Paseo's app.
 //!
-//! [`DirectConnection`] is what the form for a direct connection holds. Nothing here draws or
-//! connects. What may hold a password never shows it in its debug text.
+//! [`DirectConnection`] is what the form for a direct connection holds, and [`Registry`] the daemons
+//! that the app knows. Nothing here draws or connects. What may hold a password never shows it in
+//! its debug text.
 
 mod address;
 mod direct;
 mod javascript;
 mod offer;
+mod registry;
 
 pub use address::{Endpoint, NotATcpUri};
 pub use direct::{DirectConnection, DirectForm, DirectUri, Edit, Mode, Prompt, Target};
 pub use offer::{NotAnOffer, Offer, is_pairing_link};
+pub use registry::{
+    Direct, Host, NotARegistry, REGISTRY, Reached, Registry, ServerId, UNREADABLE_REGISTRY,
+};
 
 /// A password for a daemon.
 #[derive(Clone, PartialEq, Eq)]

@@ -157,7 +157,11 @@ impl Driver {
     /// Lets time pass, so that whatever moves gets on.
     pub fn wait(&mut self, time: Duration) {
         self.window.executor().advance_clock(time);
-        self.window.update(|window, _| window.refresh());
+        self.window.update(|window, cx| {
+            // What waits for the next frame of the screen.
+            window.simulate_next_frame(cx);
+            window.refresh();
+        });
         self.window.run_until_parked();
     }
 
