@@ -9,8 +9,10 @@ use std::time::Duration;
 
 use paseo_client::chat::{Content, Picture};
 use paseo_client::chats::{self, Activity, OpenChat};
+use paseo_client::checkouts::{Action, ActionKind, CheckoutStatus, Fetched, Progress as Done};
 use paseo_client::connection::State;
 use paseo_client::directory::{self, Intent, Placement, Progress};
+use paseo_client::files::open::{News as FileEvent, Shown as ShownFile, Trouble};
 use paseo_client::files::{FileKind, Read, ReadFile};
 use paseo_client::hello::{ClientId, Introduction, Password};
 use paseo_client::prompts::Draft;
@@ -19,8 +21,8 @@ use paseo_client::terminals::{List, Place};
 use paseo_client::upload::File;
 use paseo_client::{Failure, Settings};
 use paseo_network::{
-    Client, Event, Followed, FollowedChats, NewTerminal, News, Queue, Shelf, Shows, Subscription,
-    Synced, WorkspaceTerminals,
+    Client, Event, FileNews, Followed, FollowedChats, NewTerminal, News, Queue, Shelf, Shows,
+    Subscription, Synced, Watched, WorkspaceTerminals,
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentStatus, ArchiveWorkspaceRequest, CreateTerminalRequest,
@@ -235,6 +237,78 @@ async fn a_list_stays_the_same_as_the_daemons() {
     daemon.end().await;
 }
 
+/// Waits until this is known and looks like this.
+async fn knows<T: Clone + PartialEq + std::fmt::Debug>(
+    watched: &mut Watched<T>,
+    looks: impl Fn(&T) -> bool,
+) {
+    let done = async {
+        let knows = |shown: Fetched<T>| shown.value.is_some_and(|value| looks(&value));
+        while !knows(watched.shown()) {
+            watched.changed().await.expect("an open client");
+        }
+    };
+    let done = tokio::time::timeout(PATIENCE, done).await;
+    done.unwrap_or_else(|_| panic!("{:?}", watched.shown()));
+}
+
+fn git(folder: &Path, arguments: &[&str]) {
+    let own = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
+    let mut git = std::process::Command::new("git");
+    git.current_dir(folder).args(own).args(arguments);
+    git.env("GIT_CONFIG_GLOBAL", "/dev/null");
+    let output = git.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn a_checkout_follows_the_daemon() {
+    let mut daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-checkout-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    git(&folder, &["init", "-q", "-b", "main"]);
+    std::fs::write(folder.join("a.txt"), "one\n").unwrap();
+    git(&folder, &["add", "."]);
+    git(&folder, &["commit", "-q", "-m", "first"]);
+
+    let client = daemon.client("reader", None);
+    client.connect().await.unwrap();
+    open_project(&client, &folder).await;
+    let checkout = client.checkout(folder.to_str().unwrap());
+    let mut status = checkout.status();
+    let is = |branch: &'static str, dirty| {
+        move |status: &CheckoutStatus| {
+            let git = status.git.as_ref();
+            git.is_some_and(|git| git.branch.as_deref() == Some(branch) && git.is_dirty == dirty)
+        }
+    };
+    knows(&mut status, is("main", false)).await;
+
+    // The daemon tells it by itself.
+    std::fs::write(folder.join("a.txt"), "two\n").unwrap();
+    knows(&mut status, is("main", true)).await;
+
+    // What happens while nobody listens comes with the next connection.
+    let lost = client.until(|status| status.state != State::Connected);
+    tokio::join!(daemon.order("restart"), lost);
+    git(&folder, &["checkout", "-q", "-b", "other"]);
+    knows(&mut status, is("other", true)).await;
+
+    // Throwing the change away waits for the new status.
+    let discard = Action::Discard(vec!["a.txt".into()]);
+    checkout.run(discard).await.unwrap();
+    assert!(is("other", false)(&status.shown().value.unwrap()));
+    assert_eq!(checkout.progress().of(ActionKind::Discard), Done::Done);
+    let failure = checkout.run(Action::Pull).await.unwrap_err();
+    assert_ne!(failure.to_string(), "");
+
+    drop((client, status));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
 #[tokio::test]
 #[ignore = "needs the original daemon"]
 async fn files_come_as_they_are() {
@@ -284,6 +358,69 @@ async fn files_come_as_they_are() {
         ("é\n".as_bytes(), FileKind::Text)
     );
 
+    drop(client);
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+/// Waits for the next thing that happens to a file.
+async fn happens(news: &mut FileNews) -> FileEvent {
+    let next = tokio::time::timeout(PATIENCE, news.next()).await;
+    next.expect("something happens").expect("an open file")
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn open_files_follow_the_disk() {
+    let mut daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-open-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let on_disk = folder.join("a.txt");
+    std::fs::write(&on_disk, "\u{feff}one").unwrap();
+
+    let client = daemon.client("editor", None);
+    client.connect().await.unwrap();
+    open_project(&client, &folder).await;
+    let (file, mut news) = client.open_file(folder.to_str().unwrap(), "a.txt");
+    file.look(true);
+    let FileEvent::Shown(ShownFile::Ready(about)) = happens(&mut news).await else {
+        panic!("a file that is there");
+    };
+    assert_eq!((about.kind, about.size), (FileKind::Text, 6));
+    assert_eq!(file.read_text().await.unwrap(), "one");
+
+    // Its own version is shown, but it is no change by somebody else.
+    file.write_text("two".into(), false).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "\u{feff}two");
+    let shown = happens(&mut news).await;
+    assert!(matches!(shown, FileEvent::Shown(_)), "{shown:?}");
+
+    std::fs::write(&on_disk, "from outside").unwrap();
+    while happens(&mut news).await != FileEvent::Changed {}
+    let refused = file.write_text("three".into(), false).await;
+    assert_eq!(refused, Err(Trouble::Changed));
+    assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "from outside");
+
+    // Writes wait while somebody holds them.
+    let held = file.hold_writes();
+    let write = file.write_text("four".into(), true);
+    assert_eq!(std::fs::read(&on_disk).unwrap(), b"from outside");
+    drop(held);
+    write.await.unwrap();
+
+    // What happens while nobody listens comes with the next connection.
+    let lost = client.until(|status| status.state != State::Connected);
+    tokio::join!(daemon.order("restart"), lost);
+    std::fs::remove_file(&on_disk).unwrap();
+    while happens(&mut news).await != FileEvent::Deleted {}
+
+    drop(file);
+    while tokio::time::timeout(PATIENCE, news.next())
+        .await
+        .unwrap()
+        .is_some()
+    {}
     drop(client);
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;

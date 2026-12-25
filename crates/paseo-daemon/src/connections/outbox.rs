@@ -48,6 +48,14 @@ const NOTICES: [Event; 2] = [
     Event::TerminalAttentionRequired,
 ];
 
+/// A message was over [`wire::LARGEST`] and did not go out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("Logical message too large")]
+pub struct TooLarge {
+    /// Its length as JavaScript counts it.
+    pub letters: usize,
+}
+
 pub enum Outgoing {
     Text(Waiting<String>),
     /// What a terminal shows.
@@ -209,13 +217,27 @@ impl Outbox {
 
     /// Sends a message, unless the client has no right to hear it.
     pub async fn frame(&self, frame: DaemonFrame) {
+        // It is in the log. Paseo tells the client only about conversations.
+        let _ = self.offer(frame).await;
+    }
+
+    /// The same, for messages whose client has to learn that they are too large.
+    pub async fn offer(&self, frame: DaemonFrame) -> Result<(), TooLarge> {
         let Some(frame) = self.fit(frame) else {
-            return;
+            return Ok(());
         };
         let text = match encode(&frame) {
             Ok(text) if text.len() <= wire::LARGEST => text,
-            Ok(text) => return tracing::error!(size = text.len(), "a message is too large"),
-            Err(error) => return tracing::error!(%error, "a message does not fit the protocol"),
+            Ok(text) => {
+                tracing::error!(size = text.len(), "a message is too large");
+                return Err(TooLarge {
+                    letters: text.encode_utf16().count(),
+                });
+            }
+            Err(error) => {
+                tracing::error!(%error, "a message does not fit the protocol");
+                return Ok(());
+            }
         };
         match Waiting::new(text, &self.waiting) {
             Some(text) => {
@@ -223,6 +245,7 @@ impl Outbox {
             }
             None => self.behind.notify_one(),
         }
+        Ok(())
     }
 
     /// Returns when the bytes are out, or `false` if the client is gone.
