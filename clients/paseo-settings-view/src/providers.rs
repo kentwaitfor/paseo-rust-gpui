@@ -65,6 +65,8 @@ struct Opened {
 }
 
 pub(crate) struct ProvidersPage {
+    /// It is in a sheet, which has the name of the provider and leads back.
+    is_sheet: bool,
     shell: WeakEntity<Shell>,
     store: Option<Rc<dyn HostStore>>,
     told: Told,
@@ -82,8 +84,9 @@ pub(crate) struct ProvidersPage {
 }
 
 impl ProvidersPage {
-    pub(crate) fn new(shell: &Entity<Shell>) -> Self {
+    pub(crate) fn new(shell: &Entity<Shell>, is_sheet: bool) -> Self {
         Self {
+            is_sheet,
             shell: shell.downgrade(),
             store: None,
             told: None,
@@ -401,6 +404,13 @@ impl ProvidersPage {
             .aria_label("Loading...")
     }
 
+    /// How the provider is called whose page is open.
+    pub(crate) fn label(&self) -> String {
+        let id = || self.opened.as_ref().map(|opened| opened.id.clone());
+        let label = self.found().map(|own| own.label).or_else(id);
+        label.unwrap_or_default()
+    }
+
     fn found(&self) -> Option<Provider> {
         let id = &self.opened.as_ref()?.id;
         let Some(Ok(all)) = &self.told else {
@@ -415,6 +425,13 @@ impl ProvidersPage {
 
     fn page(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let provider = self.found();
+        if self.is_sheet {
+            let content = match provider {
+                Some(provider) => self.detail(&provider, window, cx).into_any_element(),
+                None => self.nothing(window, cx).into_any_element(),
+            };
+            return div().child(content).named(names::PROVIDER_PAGE);
+        }
         let label = provider.as_ref().map_or(id, |provider| &provider.label);
         let size = if self.is_compact {
             icon::MD

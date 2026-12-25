@@ -130,7 +130,7 @@ impl Sheet {
                 names::PROFILES_LIST,
                 &pane,
                 row,
-                |heading| draw_heading(heading, None, window, cx),
+                |heading| draw_heading(heading, None, None, window, cx),
                 div().pb(end),
                 window,
             );
