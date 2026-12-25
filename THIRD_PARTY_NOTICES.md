@@ -32,6 +32,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, `crates/paseo-daemon/src/adapters/opencode/plugin/state.mjs` | Paseo's plugin for OpenCode, copied without changes from its published server, because both daemons keep it in the same folder of the user |
 | `crates/paseo-highlight/src` | Written in Rust after Paseo's package for coloring code, with its file extensions and color themes |
 | `crates/paseo-highlight/tests/original-*.json` | What the published `@getpaseo/highlight` package did, recorded for tests |
+| `crates/paseo-screen/src/screen.rs`, `palette.rs`, `save.rs`, `input_modes.rs` and `text.rs` | Written in Rust after the terminals of Paseo's daemon and its protocol package |
+| `crates/paseo-screen/tests/original.json` | What the terminal of the published `@getpaseo/server` package did with random output, recorded for tests |
 | `clients/paseo-client/src`, `clients/paseo-network/src` | Written in Rust after Paseo's client library and the part of its app that keeps projects, workspaces and agents, with their texts |
 | `clients/paseo-client/tests` | Written in Rust after Paseo's tests of its client library. `original.jsonl` and `original-lists.jsonl` record what the published `@getpaseo/client` package did, and `original-directory.jsonl` what the app did |
 | `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes and startup screen |
@@ -51,6 +53,7 @@ Copyright (c) 2014-2016, SourceLair Private Company\
 Copyright (c) 2012-2013, Christopher Jeffrey
 
 Parts of `clients/paseo-terminal/src/keyboard.rs`, `mouse.rs`, `paste.rs` and `size.rs` were written in Rust after it.
+So were `crates/paseo-screen/src/save.rs` and parts of `crates/paseo-screen/src/rio`.
 It is available under the MIT License:
 
 > Permission is hereby granted, free of charge, to any person obtaining a copy

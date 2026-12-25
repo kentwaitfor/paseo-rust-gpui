@@ -1,0 +1,15 @@
+[package]
+name = "paseo-screen"
+version.workspace = true
+description = "What a terminal shows, as Paseo's daemon and clients keep it."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The exact version, because the adapter works on its cells and has to be checked with every new one.
+rio-vt = { version = "=0.5.32", default-features = false }
+
+[dev-dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
