@@ -46,6 +46,8 @@ struct Conversation {
     helpers: IndexMap<String, Helper>,
     /// The commands in the background.
     shells: Vec<Value>,
+    /// A message waits for the next turn of this conversation.
+    waits: Option<String>,
     /// Counts the events about turns, and the names.
     sequence: u64,
 }
@@ -119,6 +121,11 @@ impl StandIn {
         }
         self.fake
             .tell_of(id, "session.execution.succeeded", json!({}));
+    }
+
+    /// A message waits for the next turn of this conversation.
+    pub fn leave_waiting(&self, id: Option<&str>) {
+        lock(&self.fake.state).waits = id.map(str::to_owned);
     }
 
     pub fn delete_helper(&self, id: &str) {
@@ -452,6 +459,12 @@ async fn serve(State(fake): State<Arc<Fake>>, method: Method, uri: Uri, body: By
     let body: Value = serde_json::from_slice(&body).unwrap_or_default();
     let asked = format!("{method} {path}");
     lock(&fake.state).asked.push((asked.clone(), body.clone()));
+    if let Some(id) = path.strip_suffix("/inbox") {
+        let waits = lock(&fake.state).waits.clone();
+        let waits = waits.is_some_and(|waits| id.ends_with(&waits));
+        let data = if waits { json!([{}]) } else { json!([]) };
+        return axum::Json(json!({ "data": data })).into_response();
+    }
     if let Some(answer) = fake.of_helper(method.as_str(), &uri) {
         return answer;
     }
