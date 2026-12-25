@@ -374,3 +374,16 @@ fn the_keyboard_goes_through_it_as_in_the_original() {
     form.driver.press("tab space");
     assert!(form.driver.find(&names::TLS_CHECKED).is_some());
 }
+
+#[test]
+fn the_space_bar_turns_the_checkbox() {
+    let mut form = Try::open(DESKTOP);
+    form.driver.click(&names::TLS);
+    form.driver.wait(Duration::ZERO);
+    assert!(form.driver.find(&names::TLS_CHECKED).is_some());
+    for is_on in [false, true] {
+        form.driver.press("space");
+        form.driver.wait(Duration::ZERO);
+        assert_eq!(form.driver.find(&names::TLS_CHECKED).is_some(), is_on);
+    }
+}

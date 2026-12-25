@@ -3,7 +3,7 @@
 use super::*;
 
 use paseo_client::chat::{Content, Reply};
-use paseo_ui::theme::set_content_width;
+use paseo_ui::theme::{FontSizes, set_content_width, set_font_sizes};
 
 use super::rewind::{FRAME, ROW, said};
 
@@ -74,4 +74,25 @@ fn a_column_of_any_width_stays_clear_of_the_outline() {
     app.driver.resize(size(SIDEBAR + px(930.), px(900.)));
     choose(&mut app, Some(820.));
     assert_eq!(column(&mut app), (px(60.), px(820.)));
+}
+
+#[test]
+fn an_open_chat_gets_the_chosen_size_of_its_text() {
+    let mut app = open(1120., false);
+    column(&mut app);
+    let height = |app: &mut App| {
+        let reply = app.driver.find(&chat::reply(ROW));
+        reply.expect("the reply").size.height
+    };
+    let before = height(&mut app);
+    app.driver
+        .update(|_, cx| set_font_sizes(FontSizes::new(14, 21, 12), cx));
+    column(&mut app);
+    let large = height(&mut app);
+    // The lines are higher, and there are more of them.
+    assert!(large > before * 1.4, "{before} {large}");
+    app.driver
+        .update(|_, cx| set_font_sizes(FontSizes::new(14, 15, 12), cx));
+    column(&mut app);
+    assert_eq!(height(&mut app), before);
 }
