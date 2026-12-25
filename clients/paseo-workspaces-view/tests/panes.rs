@@ -12,7 +12,7 @@ use paseo_ui::driver::Driver;
 use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::Pointer;
 use paseo_ui::theme::{ActiveTheme, Preference};
-use paseo_workspaces::{DropPlace, GroupId, PaneId, Panes, Side};
+use paseo_workspaces::{DropPlace, GroupId, Node, PaneId, Panes, Side};
 use paseo_workspaces_view::names::{DROP_PREVIEW, pane, pane_divider, pane_divider_highlight};
 use paseo_workspaces_view::{PanesEvent, PanesView, drop_preview};
 
@@ -58,8 +58,16 @@ fn outer() -> GroupId {
     GroupId("workspace-root".into())
 }
 
-fn inner() -> GroupId {
-    GroupId("group_1".into())
+/// The group within the outer one.
+fn inner(panes: &Panes) -> GroupId {
+    let Node::Group(outer) = panes.canvas() else {
+        panic!("there are several panes");
+    };
+    let groups = outer.parts().iter().filter_map(|part| match &part.node {
+        Node::Group(group) => Some(group.id().clone()),
+        Node::Pane(_) => None,
+    });
+    groups.last().expect("one is in the other")
 }
 
 impl Person {
@@ -153,12 +161,13 @@ fn a_line_moves_with_the_mouse_and_is_told_when_it_is_let_go() {
     let width = f64::from(f32::from(own.place(&main()).size.width));
     assert!((width - 1000. * share).abs() <= 1.);
 
-    own.driver.drag_down(&pane_divider(&inner(), 0), -1000);
+    let inner = inner(&own.panes);
+    own.driver.drag_down(&pane_divider(&inner, 0), -1000);
     let told = own.heard();
     let [PanesEvent::Resized { group: id, shares }] = &told[..] else {
         panic!("it told {told:?}");
     };
-    assert_eq!(*id, inner());
+    assert_eq!(*id, inner);
     assert!((shares[0] - 0.1).abs() < 1e-6);
 }
 
