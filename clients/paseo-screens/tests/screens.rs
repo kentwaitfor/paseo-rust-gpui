@@ -17,6 +17,7 @@ use paseo_client::directory::{
     Agent, Agents, ArchiveWish, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Wanted,
     Workspaces,
 };
+use paseo_client::files::folders::Found;
 use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::questions::Failure;
@@ -26,8 +27,9 @@ use paseo_client::terminals::{List, Place, Terminal};
 use paseo_client::upload::{File, LARGEST_FILE};
 use paseo_composer_view::names as composer;
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, SessionInboundMessage,
-    SubscribeTerminalRequest, TerminalDefaultColors, TerminalInputMessage, UploadedFileAttachment,
+    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse,
+    ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SubscribeTerminalRequest,
+    TerminalDefaultColors, TerminalInputMessage, UploadedFileAttachment,
 };
 use paseo_screens::{
     Answer, Available, Daemon, Delivery, FromTerminal, Hear, Screens, Setup, Switched, Told,
@@ -50,6 +52,8 @@ use serde_json::{Value, json};
 
 #[path = "screens/adding.rs"]
 mod adding;
+#[path = "screens/commands.rs"]
+mod commands;
 #[path = "screens/find.rs"]
 mod find;
 #[path = "screens/outline.rs"]
@@ -71,7 +75,6 @@ const PICTURE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" hei
 const TIME: &str = "2026-01-01T00:00:00.000Z";
 
 /// Writes down what is asked of it, and says yes to everything unless it is `broken`.
-#[derive(Default)]
 struct Asked {
     notes: RefCell<Vec<String>>,
     folders: RefCell<Vec<Option<String>>>,
@@ -80,10 +83,31 @@ struct Asked {
     is_broken: Cell<bool>,
     /// What a provider says about the next choice.
     notice: Cell<Option<Notice>>,
+    /// The commands of all agents, or why there are none.
+    commands: RefCell<Result<Vec<String>, String>>,
+    /// Who asked for them.
+    asked_commands: RefCell<Vec<String>>,
     /// Its answers do not come.
     is_slow: Cell<bool>,
     /// It makes no terminals and gives none a name, for this reason.
     refuses: RefCell<Option<String>>,
+}
+
+impl Default for Asked {
+    fn default() -> Self {
+        Self {
+            notes: RefCell::default(),
+            folders: RefCell::default(),
+            lists: Heard::default(),
+            terminals: Heard::default(),
+            is_broken: Cell::default(),
+            notice: Cell::default(),
+            commands: RefCell::new(Ok(vec![])),
+            asked_commands: RefCell::default(),
+            is_slow: Cell::default(),
+            refuses: RefCell::default(),
+        }
+    }
 }
 
 /// How long the daemon takes to answer.
@@ -290,6 +314,27 @@ impl Daemon for Asked {
             controls: from(fast),
             options: setup.provider_options.into_iter().flatten().collect(),
         })
+    }
+
+    fn list_commands(&self, agent: &str) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>> {
+        self.asked_commands.borrow_mut().push(agent.into());
+        let answer = match &*self.commands.borrow() {
+            Ok(names) => Ok(names
+                .iter()
+                .map(|name| json!({ "name": name, "description": "", "argumentHint": "" }))
+                .map(from)
+                .collect()),
+            Err(why) => Err(Failure::TimedOut(why.clone())),
+        };
+        Box::pin(async { answer })
+    }
+
+    fn search_files(&self, folder: &str, text: &str) -> Answer<Vec<Found>> {
+        self.note(format!("search {folder} for {text}"));
+        self.answer(from(json!([
+            { "path": "docs/best.md", "kind": "file" },
+            { "path": "docs", "kind": "directory" },
+        ])))
     }
 
     fn read_file(&self, file: ReadFile) -> Answer<Read> {
