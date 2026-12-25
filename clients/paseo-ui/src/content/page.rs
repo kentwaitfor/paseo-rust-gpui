@@ -16,6 +16,7 @@ use super::blocks::{
 use super::face::{Face, Fonts, Reach};
 use super::formula::Piece;
 use super::passage::{Line, ObjectKind, Passage};
+use super::stops::{self, Stop};
 use super::style::{
     CELL_PADDING, FORMULA_PADDING, PICTURE_HEIGHT, PICTURE_RADIUS, TABLE_BORDER, TABLE_RADIUS,
     VIDEO_ASPECT,
@@ -56,6 +57,8 @@ pub(crate) struct Page {
     /// Tables and formulas that are wider than the page, by their number.
     pub scrolled: Vec<Scrolled>,
     pub buttons: Vec<Button>,
+    /// Where the keyboard can go.
+    pub stops: Vec<Stop>,
 }
 
 /// Something, and in which scrolled part it is, if it is in one.
@@ -119,8 +122,29 @@ pub(crate) struct SetText {
     pub y: f32,
     /// How wide a space of its font is.
     pub space: f32,
+    /// How high its font is.
+    pub reach: Reach,
     /// Whether it can be selected. Markers can't.
     pub is_marker: bool,
+}
+
+impl SetText {
+    /// Where a part of a line is, as high as its letters are.
+    pub fn area(&self, line: &Line, start: usize, end: usize) -> Area {
+        let left = self.x + line.x - self.passage.x(line.range.start);
+        let reaches = self
+            .passage
+            .stretches_in(start..end)
+            .map(|stretch| stretch.reach);
+        let reach = reaches.reduce(|all, reach| all.max(reach));
+        let (above, below) = reach.map_or((0., 0.), |reach| (reach.above, reach.below));
+        Area {
+            x: left + self.passage.x(start),
+            y: self.y + line.baseline - above,
+            width: self.passage.x(end) - self.passage.x(start),
+            height: above + below,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -181,8 +205,10 @@ pub(crate) fn lay(blocks: &Blocks, width: f32, fonts: &Fonts) -> Page {
         flow.settle();
         y = flow.y + block.below;
     }
-    layer.page.height = y;
-    layer.page
+    let mut page = layer.page;
+    page.height = y;
+    page.stops = stops::find(&page, blocks);
+    page
 }
 
 /// Something in a page that a selection can start or end at, and whether its end is closest.
@@ -502,6 +528,7 @@ impl Layer<'_> {
             x,
             y,
             space,
+            reach: self.fonts.reach(face),
             is_marker: false,
         });
         self.page.texts.push(text);
@@ -679,6 +706,7 @@ impl Layer<'_> {
                     x: right - width,
                     y: baseline,
                     space: 0.,
+                    reach: Reach::default(),
                     is_marker: true,
                 };
                 let text = self.placed(text);

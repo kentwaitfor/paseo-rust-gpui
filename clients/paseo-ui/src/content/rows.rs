@@ -11,7 +11,7 @@ use paseo_content::markdown::copy::Spot;
 use paseo_highlight::{Language, Styles};
 
 use super::code::{self, MAX_COLORED};
-use super::face::Fonts;
+use super::face::{Fonts, Reach};
 use super::page::{Area, Corners, Page, Placed, SetText, Shape};
 use super::passage::{Builder, Frame, Line, Look, Passage, Setting, Side, Spaces};
 use super::style::Style;
@@ -504,6 +504,7 @@ impl Layout {
                         x,
                         y,
                         space,
+                        reach: Reach::default(),
                         is_marker,
                     },
                     scrolled: None,

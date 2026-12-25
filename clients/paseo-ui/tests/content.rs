@@ -151,6 +151,13 @@ impl Person {
         place.unwrap_or_else(|| panic!("nothing says {said}"))
     }
 
+    /// Goes to the next thing with the keyboard, as the app does.
+    fn goes_on(&mut self) {
+        self.driver.press("tab");
+        self.driver.update(|window, cx| window.focus_next(cx));
+        self.driver.wait(Duration::from_millis(20));
+    }
+
     fn does(&mut self, event: impl Into<PlatformInput>) {
         let event = event.into();
         self.driver
@@ -493,6 +500,68 @@ fn a_picture_is_waited_for_and_then_opens_when_it_is_pressed() {
     person.clicks_at(linked);
     assert_eq!(person.enlarged.get(), 1);
     assert_eq!(person.followed.take()[0].0.url, "https://a.b");
+}
+
+#[test]
+fn the_keyboard_goes_through_links_pictures_and_buttons() {
+    let text = "A [first *link*](https://a.b/c) here\n\n> [In a quote](src/a.rs:4)\n\n![a cat](a.png)\n\n[](https://no.where)";
+    let mut person = Person::reads(&[text]);
+    person.gets_picture("a.png", Some("wide.png"));
+    let name = |kind: &str, number: usize| Name::of(kind, format!("0-0-{number}"));
+    let link = |number| name("link", number);
+
+    person.goes_on();
+    assert!(person.driver.has_focus(&link(0)));
+    let heard = person.driver.heard(&link(0)).unwrap();
+    assert_eq!(
+        (&*heard.role, heard.label.as_deref()),
+        ("Link", Some("first link"))
+    );
+    assert!(person.driver.find(&name("link-tooltip", 0)).is_some());
+    person.driver.press("space");
+    assert_eq!(person.followed.borrow().len(), 0);
+    person.driver.press("enter");
+    let (followed, press) = person.followed.take().remove(0);
+    assert_eq!(followed.url, "https://a.b/c");
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::default();
+    assert_eq!(press, Press::Click { button, modifiers });
+    person.driver.wait(Duration::from_millis(400));
+    assert_eq!(person.driver.find(&name("link-tooltip", 0)), None);
+
+    // The button of a quote is before what the quote says.
+    person.goes_on();
+    assert!(person.driver.has_focus(&name("block-copy", 0)));
+    person.goes_on();
+    assert!(person.driver.has_focus(&link(1)));
+    person.goes_on();
+    assert!(person.driver.has_focus(&name("picture", 0)));
+    assert_eq!(
+        person.driver.heard(&name("picture", 0)).unwrap().label,
+        Some("a cat".into())
+    );
+    person.driver.press("enter");
+    person.driver.press("space");
+    assert_eq!(person.enlarged.get(), 2);
+
+    // After a click, it goes on from there.
+    person.clicks("first", 1);
+    person.followed.take();
+    person.goes_on();
+    assert!(person.driver.has_focus(&name("block-copy", 0)));
+}
+
+#[test]
+fn a_wide_table_moves_to_the_link_that_the_keyboard_is_on() {
+    let cells = |said: &str| format!("|{}\n", format!("{said}|").repeat(30));
+    let last = "|x".repeat(29) + "|[far](https://a.b)|\n";
+    let mut person = Person::reads(&[&(cells("headings") + &cells("-") + &last)]);
+    let table = person.texts[0].clone();
+    person.goes_on();
+    let scrolled = person.driver.update(|_, cx| table.read(cx).scrolled(0));
+    assert!(scrolled > 0.);
+    let far = person.driver.find(&Name::of("link", "0-0-0")).unwrap();
+    assert!(far.right() <= px(WIDTH), "{far:?}");
 }
 
 #[test]
