@@ -68,44 +68,84 @@ pub async fn answer(
             answer.unwrap_or_else(|error| not_done(text, &error)).into()
         }
         Request::RestartServerRequest(request) => {
-            let reason = request.reason.filter(|reason| !reason.trim().is_empty());
-            let reason = reason.map(|reason| ("reason", reason));
-            let heard = noted("restart_requested", request.request_id, reason, outbox);
+            let id = request.request_id;
+            let given = request.reason.filter(|reason| !reason.trim().is_empty());
+            let reason = given.as_deref().unwrap_or("client_restart_rpc").trim();
+            let reason = reason.to_owned();
+            let given = given.map(|reason| ("reason", reason));
+            let heard = noted("restart_requested", id.clone(), given, outbox);
             outbox.frame(heard).await;
             let terminals = match request.kill_terminals {
                 Some(true) => TerminalFate::End,
                 _ => TerminalFate::Stay,
             };
-            dispatch(daemon, &Notice::Restart { terminals });
+            let about = Intent {
+                what: "restart",
+                id,
+                reason,
+                terminals,
+            };
+            Notice::Restart {
+                reason: about.reason.clone(),
+                terminals,
+            }
+            .send();
+            about.write(daemon, outbox);
             Reply::Nothing
         }
         Request::ShutdownServerRequest(request) => {
-            let heard = noted("shutdown_requested", request.request_id, None, outbox);
+            let id = request.request_id;
+            let heard = noted("shutdown_requested", id.clone(), None, outbox);
             outbox.frame(heard).await;
             let terminals = match request.keep_terminals {
                 Some(true) => TerminalFate::Stay,
                 _ => TerminalFate::End,
             };
-            dispatch(daemon, &Notice::Stop { terminals });
+            let reason = "client_shutdown_rpc".to_owned();
+            let about = Intent {
+                what: "shutdown",
+                id,
+                reason,
+                terminals,
+            };
+            Notice::Stop {
+                reason: about.reason.clone(),
+                terminals,
+            }
+            .send();
+            about.write(daemon, outbox);
             Reply::Nothing
         }
         other => return Err(other),
     })
 }
 
-/// Writes to the log itself, because the supervisor may be busy.
-fn dispatch(daemon: &Daemon, notice: &Notice) {
-    notice.send();
-    let line = json!({
-        "level": "info",
-        "time": format!("{:.3}", jiff::Timestamp::now()),
-        "pid": std::process::id(),
-        "name": "worker",
-        "msg": "Lifecycle intent dispatched",
-        "intent": notice,
-    });
-    let place = LogPlace::usual(&daemon.home);
-    LogFile::new(place).write(format!("{line}\n").as_bytes());
+/// What a client asked the supervisor for.
+struct Intent {
+    what: &'static str,
+    id: String,
+    reason: String,
+    terminals: TerminalFate,
+}
+
+impl Intent {
+    /// Writes to the log itself, because the supervisor may be busy.
+    fn write(&self, daemon: &Daemon, outbox: &Outbox) {
+        let line = json!({
+            "level": "warn",
+            "time": format!("{:.3}", jiff::Timestamp::now()),
+            "pid": std::process::id(),
+            "name": "DaemonWorker",
+            "msg": "Lifecycle intent dispatched",
+            "type": self.what,
+            "clientId": outbox.session.client,
+            "requestId": self.id,
+            "reason": self.reason,
+            "keepTerminals": self.terminals.stay(),
+        });
+        let place = LogPlace::usual(&daemon.home);
+        LogFile::new(place).write(format!("{line}\n").as_bytes());
+    }
 }
 
 /// Tells the client that its request about the daemon itself was heard.

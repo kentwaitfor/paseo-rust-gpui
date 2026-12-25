@@ -39,7 +39,8 @@ use tracing_subscriber::filter::Targets;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
-use crate::config::{Config, LogFormat, LogLevel, LogPlace, LogStyle, Places, Variables};
+use crate::adapters::log_lines::{FATAL, LogLines};
+use crate::config::{Config, LogLevel, LogPlace, LogStyle, Places, Variables};
 
 /// Options that count before what the environment says, with the variable and the value that they
 /// stand for. Where two name the same variable, the later one here wins.
@@ -53,9 +54,6 @@ const OPTIONS: [(&str, &str, &str); 5] = [
 
 /// The first option when this program becomes the one that runs in a terminal.
 const STARTER: &str = "terminal-starter";
-
-/// The mark of what ends the daemon. The log always has it.
-const FATAL: &str = "fatal";
 
 /// Sends what happens to the supervisor, which has the log.
 fn write_log(style: LogStyle) {
@@ -72,12 +70,10 @@ fn write_log(style: LogStyle) {
         .with_default(level.min(LevelFilter::INFO))
         .with_target("paseo", level)
         .with_target(FATAL, LevelFilter::ERROR);
-    let lines = tracing_subscriber::fmt::layer().with_writer(std::io::stderr);
-    let all = tracing_subscriber::registry().with(shown);
-    match style.format {
-        LogFormat::Json => all.with(lines.json()).init(),
-        LogFormat::Pretty => all.with(lines.with_ansi(true)).init(),
-    }
+    tracing_subscriber::registry()
+        .with(shown)
+        .with(LogLines::new(style.format))
+        .init();
 }
 
 fn main() -> ExitCode {

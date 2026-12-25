@@ -20,6 +20,7 @@ pub mod identity;
 mod installed;
 pub mod lock_file;
 pub mod log_file;
+pub mod log_lines;
 pub mod machine;
 pub mod mock;
 pub mod opencode;

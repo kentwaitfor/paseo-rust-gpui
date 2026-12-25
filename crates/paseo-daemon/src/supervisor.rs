@@ -23,6 +23,9 @@ use crate::config::LogPlace;
 use crate::lifecycle::{Notice, TerminalFate};
 use crate::terminal_worker::{GRACE as GRACE_OF_TERMINALS, reap};
 
+/// The name of the supervisor in the log, as with Paseo. The messages are Paseo's too where they say the same.
+const NAME: &str = "DaemonRunner";
+const STARTING: &str = "Starting daemon worker (IPC restart and crash restart enabled)";
 /// The first argument of the worker.
 pub const WORKER: &str = "worker";
 
@@ -66,9 +69,12 @@ pub async fn run(
     let name = machine::host_name().await;
     let lock = tokio::task::block_in_place(|| LockFile::acquire(home, &name, desktop))?;
     let log = Log::new(log);
+    // Nobody has to listen.
+    let _ = writeln!(std::io::stdout(), "[{NAME}] {STARTING}");
+    log.note(STARTING, json!({}));
     let program = std::env::current_exe().context("cannot find this program")?;
     loop {
-        log.say("Spawning worker");
+        log.note("Spawning worker", json!({ "workerEntry": program }));
         let worker = match Worker::start(&program, options, &log) {
             Ok(worker) => worker,
             Err(error) => {
@@ -93,8 +99,9 @@ pub async fn run(
 
 /// Ends what the worker could not end.
 async fn end_terminals(home: &Path, log: &Log, when: &str) {
+    log.note("Closing terminals", json!({ "when": when }));
     match reap(home, GRACE_OF_TERMINALS, None).await {
-        Ok(()) => log.note("Terminal cleanup finished", when),
+        Ok(()) => log.note("Terminal cleanup finished", json!({ "when": when })),
         Err(error) => log.say(&format!("Terminal cleanup not confirmed ({when}): {error}")),
     }
 }
@@ -104,7 +111,7 @@ pub fn report_failure(log: Option<LogPlace>, error: &anyhow::Error) {
     let message = format!("{error:#}");
     let _ = writeln!(std::io::stderr(), "{message}");
     if let Some(place) = log {
-        LogFile::new(place).write(&log_line("fatal", &message));
+        LogFile::new(place).write(&log_line("fatal", &message, json!({})));
     }
 }
 
@@ -114,10 +121,11 @@ struct Signals {
 }
 
 impl Signals {
-    async fn any(&mut self) {
+    /// Its name.
+    async fn any(&mut self) -> &'static str {
         tokio::select! {
-            _ = self.terminate.recv() => {}
-            _ = self.interrupt.recv() => {}
+            _ = self.terminate.recv() => "SIGTERM",
+            _ = self.interrupt.recv() => "SIGINT",
         }
     }
 }
@@ -160,42 +168,54 @@ impl Worker {
     ) -> (Next, TerminalFate) {
         let mut ready = false;
         let mut asked = None;
+        let mut pending = String::new();
         let mut failed = false;
         let mut deadline = None;
         let mut refresh = tokio::time::interval(REFRESH);
         let status = loop {
-            let ask = tokio::select! {
+            let (ask, reason) = tokio::select! {
                 // What the worker said last counts before its end.
                 biased;
                 notice = next_notice(&mut self.notices) => match notice {
                     Notice::Ready { listen, server_id, owner } => {
                         ready = true;
-                        log.say(&format!("The worker listens on {listen}"));
+                        log.note("Worker ready", json!({ "listen": listen }));
                         let at = Endpoints { listen, server_id, owner };
                         match tokio::task::block_in_place(|| lock.publish(Some(&at))) {
                             Ok(()) => continue,
                             Err(error) => {
-                                log.say(&format!("Cannot say where the daemon listens: {error}"));
+                                log.say(&format!("Worker ready callback failed: {error}"));
                                 failed = true;
-                                Asked::Stop(TerminalFate::End)
+                                (Asked::Stop(TerminalFate::End), "endpoint_publication_failed".into())
                             }
                         }
                     }
-                    Notice::Restart { terminals } => Asked::Restart(terminals),
-                    Notice::Stop { terminals } => Asked::Stop(terminals),
+                    Notice::Restart { reason, terminals } => {
+                        log.note("Worker requested restart", why(&reason, terminals));
+                        (Asked::Restart(terminals), reason)
+                    }
+                    Notice::Stop { reason, terminals } => {
+                        log.note("Worker requested shutdown", why(&reason, terminals));
+                        (Asked::Stop(terminals), reason)
+                    }
                 },
-                () = signals.any() => Asked::Stop(TerminalFate::End),
+                signal = signals.any() => {
+                    (Asked::Stop(TerminalFate::End), format!("supervisor_received_{signal}"))
+                }
                 status = self.child.wait() => break status,
                 _ = refresh.tick() => match tokio::task::block_in_place(|| lock.refresh()) {
                     Ok(()) => continue,
                     Err(error) => {
-                        log.say(&format!("The data folder is no longer ours: {error}"));
+                        log.say(&format!("PID lock heartbeat failed: {error}"));
                         // They belong to the daemon that has it now.
-                        Asked::Stop(TerminalFate::Stay)
+                        (Asked::Stop(TerminalFate::Stay), "pid_lock_ownership_lost".into())
                     }
                 },
                 () = until(deadline) => {
-                    log.say("Worker did not exit after graceful shutdown request; forcing process tree kill");
+                    log.note(
+                        "Worker did not exit after graceful shutdown request; forcing process tree kill",
+                        json!({ "reason": pending, "supervisorPid": std::process::id(), "workerPid": self.child.id() }),
+                    );
                     deadline = None;
                     self.kill();
                     continue;
@@ -203,26 +223,52 @@ impl Worker {
             };
             match (asked, ask) {
                 (Some(Asked::Stop(_)), _) | (Some(_), Asked::Restart(_)) => continue,
-                (_, Asked::Restart(_)) => log.say("Stopping the worker for a restart"),
-                (_, Asked::Stop(_)) => log.say("Stopping"),
+                (_, Asked::Restart(_)) => {
+                    log.note("Restart requested", why(&reason, ask.terminals()));
+                    log.say(&format!("{reason}. Stopping worker for restart..."));
+                }
+                (_, Asked::Stop(_)) => {
+                    let mut fields = why(&reason, ask.terminals());
+                    fields["exitCode"] = 0.into();
+                    log.note("Supervisor shutdown requested", fields);
+                    log.say(&format!("{reason}. Stopping worker..."));
+                }
             }
             if asked.is_none() {
+                let mut fields = why(&reason, ask.terminals());
+                fields["supervisorPid"] = std::process::id().into();
+                fields["workerPid"] = self.child.id().into();
+                log.note("Supervisor requesting graceful worker shutdown", fields);
                 self.ask_to_stop(ask.terminals()).await;
                 deadline = Some(Instant::now() + GRACE);
             }
             asked = Some(ask);
+            pending = reason;
         };
         // The last lines of the log are still on their way. A program that the worker left can
         // hold its output open for longer.
         let _ = timeout(Duration::from_secs(1), self.copying).await;
         if let Err(error) = tokio::task::block_in_place(|| lock.publish(None)) {
-            log.say(&format!("Cannot say that the worker ended: {error}"));
+            log.say(&format!("Worker exit callback failed: {error}"));
             failed = true;
         }
         let status = status.ok();
-        let shown = status.map_or("unknown".into(), |status| status.to_string());
-        log.say(&format!("The worker ended ({shown})"));
+        let (fields, exit) = ended(status);
+        log.note("Worker exited", fields);
         let next = after(asked, ready, failed, status);
+        log.say(&match (asked, next) {
+            _ if failed || (!ready && !matches!(asked, Some(Asked::Stop(_)))) => {
+                format!("Worker exited before successful readiness ({exit}). Supervisor exiting.")
+            }
+            (Some(Asked::Stop(_)), _) => {
+                format!("Worker exited ({exit}). Supervisor shutting down.")
+            }
+            (Some(Asked::Restart(_)), Next::Again) => {
+                format!("Worker exited ({exit}). Restarting worker...")
+            }
+            (None, Next::Again) => format!("Worker crashed ({exit}). Restarting worker..."),
+            (_, Next::Exit(_)) => format!("Worker exited ({exit}). Supervisor exiting."),
+        });
         let terminals = match (asked, next) {
             // After a crash the next worker takes them over.
             (None, Next::Again) => TerminalFate::Stay,
@@ -250,6 +296,41 @@ impl Worker {
             let _ = kill_process_group(pid, Signal::KILL);
         }
     }
+}
+
+fn why(reason: &str, terminals: TerminalFate) -> Value {
+    json!({ "reason": reason, "keepTerminals": terminals.stay() })
+}
+
+/// What ends a program.
+const SIGNALS: [(Signal, &str); 9] = [
+    (Signal::HUP, "SIGHUP"),
+    (Signal::INT, "SIGINT"),
+    (Signal::QUIT, "SIGQUIT"),
+    (Signal::ILL, "SIGILL"),
+    (Signal::ABORT, "SIGABRT"),
+    (Signal::BUS, "SIGBUS"),
+    (Signal::KILL, "SIGKILL"),
+    (Signal::SEGV, "SIGSEGV"),
+    (Signal::TERM, "SIGTERM"),
+];
+
+/// The end of the worker for programs, and in a few words.
+fn ended(status: Option<ExitStatus>) -> (Value, String) {
+    use std::os::unix::process::ExitStatusExt;
+
+    let code = status.and_then(|status| status.code());
+    let signal = status.and_then(|status| status.signal()).map(|signal| {
+        let name = SIGNALS.iter().find(|(known, _)| known.as_raw() == signal);
+        name.map_or_else(|| format!("signal {signal}"), |(_, name)| (*name).into())
+    });
+    let exit = match (&signal, code) {
+        (Some(signal), _) => signal.clone(),
+        (None, Some(code)) => format!("code {code}"),
+        (None, None) => "unknown".into(),
+    };
+    let fields = json!({ "code": code, "signal": signal, "exit": exit });
+    (fields, exit)
 }
 
 fn after(asked: Option<Asked>, ready: bool, failed: bool, status: Option<ExitStatus>) -> Next {
@@ -300,7 +381,7 @@ async fn copy(from: Option<ChildStderr>, log: Log) {
     }
 }
 
-/// Goes to the log and to the terminal, if there is one.
+/// Goes to the log and, except for notes, to the terminal, if there is one.
 #[derive(Clone)]
 struct Log(Arc<Mutex<LogFile>>);
 
@@ -310,35 +391,40 @@ impl Log {
     }
 
     fn say(&self, message: &str) {
-        self.write(&log_line("info", message));
-    }
-
-    fn note(&self, message: &str, when: &str) {
-        let mut fields = log_fields("info", message);
-        fields["when"] = when.into();
-        self.write(format!("{fields}\n").as_bytes());
-    }
-
-    fn write(&self, lines: &[u8]) {
         // The program that started the daemon can close its end. The file still has everything.
+        let _ = writeln!(std::io::stderr(), "[{NAME}] {message}");
+        self.note(message, json!({}));
+    }
+
+    /// Only the file has it.
+    fn note(&self, message: &str, fields: Value) {
+        self.keep(&log_line("info", message, fields));
+    }
+
+    /// Passes on what the worker says.
+    fn write(&self, lines: &[u8]) {
         let _ = std::io::stderr().write_all(lines);
+        self.keep(lines);
+    }
+
+    fn keep(&self, lines: &[u8]) {
         let mut file = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         file.write(lines);
     }
 }
 
-fn log_line(level: &str, message: &str) -> Vec<u8> {
-    format!("{}\n", log_fields(level, message)).into_bytes()
-}
-
-fn log_fields(level: &str, message: &str) -> Value {
-    json!({
+fn log_line(level: &str, message: &str, fields: Value) -> Vec<u8> {
+    let mut line = json!({
         "level": level,
         "time": format!("{:.3}", jiff::Timestamp::now()),
         "pid": std::process::id(),
-        "name": "supervisor",
+        "name": NAME,
         "msg": message,
-    })
+    });
+    if let (Value::Object(line), Value::Object(fields)) = (&mut line, fields) {
+        line.extend(fields);
+    }
+    format!("{line}\n").into_bytes()
 }
 
 #[cfg(test)]
