@@ -11,6 +11,7 @@ mod details;
 mod edits;
 mod find;
 mod footer;
+mod fork;
 mod known;
 mod message;
 pub mod names;
@@ -32,6 +33,7 @@ mod view;
 mod when;
 mod work;
 
+pub use fork::{Forks, TurnEnd};
 pub use known::{Known, Provider};
 pub use rewind::rewinds;
 pub use row::Sides;

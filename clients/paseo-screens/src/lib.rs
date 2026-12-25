@@ -4,14 +4,17 @@
 //! What the user wants of the daemon goes to a [`Daemon`]. The app has one with a connection.
 
 mod adding;
+mod archiving;
 mod attach;
 mod attention;
 mod boxes;
 mod closing;
 mod daemon;
 mod files;
+mod fork;
 mod last;
 pub mod names;
+mod new_agent;
 mod offers;
 mod profiles;
 mod provider_subagent;
@@ -37,5 +40,5 @@ pub use paseo_chat::outline::Prompts;
 pub use paseo_composer::{Available, SendBehavior, SendKey, Setup};
 pub use screens::Screens;
 pub use sending::Sending;
-pub use terminals::{CloseTab, Find, NewTerminal, init};
+pub use terminals::{CloseTab, Find, NewAgent, NewTerminal, ReopenTab, init};
 pub use web::Web;

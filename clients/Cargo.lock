@@ -4125,6 +4125,7 @@ dependencies = [
  "paseo-text-match",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]

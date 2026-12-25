@@ -8,7 +8,7 @@ use gpui::{App, AppContext, Entity};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 use paseo_attachments_view::{Album, Fetched};
-use paseo_chat_view::Feed;
+use paseo_chat_view::{Feed, Forks};
 use paseo_client::chat::{
     Compaction, Content, Coverage, Image, Level, Notice, Picture, Position, Prompt, ProviderSwitch,
     Reply, Row, Switched, Task, TaskList, TaskNews, TaskStatus, Thought, Time, ToolCall,
@@ -240,6 +240,7 @@ pub fn feed(rows: Vec<Row>) -> Feed {
         known: Arc::default(),
         rewinds: Rc::default(),
         has_outline: false,
+        forks: Forks::AfterRows,
     }
 }
 
