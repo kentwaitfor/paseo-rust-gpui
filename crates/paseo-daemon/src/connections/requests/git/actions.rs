@@ -10,11 +10,13 @@ use paseo_protocol::{
 use super::unknown;
 use crate::adapters::git::NotDone;
 use crate::connections::Daemon;
+use crate::workspaces::Looker;
 
 /// Does something to the repository of a folder, and then reads its state again.
 pub async fn act<T: Send + 'static, E: Into<WireError> + Send + 'static>(
     daemon: &Arc<Daemon>,
     folder: &str,
+    by: Looker,
     action: impl Future<Output = Result<T, E>> + Send + 'static,
 ) -> Result<T, WireError> {
     // A folder that Paseo made is not part of a repository around it.
@@ -22,19 +24,21 @@ pub async fn act<T: Send + 'static, E: Into<WireError> + Send + 'static>(
     if daemon.workspaces.is_apart(&there) {
         return Err(NotDone::NoRepository(folder.to_owned()).into());
     }
-    finish(daemon, folder, action).await
+    finish(daemon, folder, by, action).await
 }
 
 /// Does something that changes what is known about a folder, and then reads its state again.
 pub async fn finish<T: Send + 'static, E: Into<WireError> + Send + 'static>(
     daemon: &Arc<Daemon>,
     folder: &str,
+    by: Looker,
     action: impl Future<Output = Result<T, E>> + Send + 'static,
 ) -> Result<T, WireError> {
     let (daemon, folder) = (Arc::clone(daemon), folder.to_owned());
     // A client that leaves must not stop Git in the middle of its work.
     let work = tokio::spawn(async move {
         let done = action.await.map_err(Into::into)?;
+        daemon.workspaces.look(&folder, by);
         daemon.workspaces.read_again(&folder).await;
         Ok::<_, WireError>(done)
     });

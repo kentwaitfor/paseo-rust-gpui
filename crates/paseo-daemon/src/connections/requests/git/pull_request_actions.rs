@@ -24,6 +24,7 @@ use crate::connections::agent_requests::on_screen;
 use crate::connections::describe::number;
 use crate::connections::outbox::Outbox;
 use crate::connections::{Daemon, wording};
+use crate::workspaces::Looker;
 
 /// Gives the request back if it is about something else.
 pub async fn answer(
@@ -31,19 +32,22 @@ pub async fn answer(
     request: Request,
     outbox: &Outbox,
 ) -> Result<Reply, Request> {
+    let by = outbox.looker();
     let answer = match request {
         Request::CheckoutPrCreateRequest(request) => {
             Answer::CheckoutPrCreateResponse(Box::new(create(daemon, *request, outbox).await))
         }
         Request::CheckoutPrMergeRequest(request) => {
-            Answer::CheckoutPrMergeResponse(Box::new(merge(daemon, *request).await))
+            Answer::CheckoutPrMergeResponse(Box::new(merge(daemon, *request, by).await))
         }
         Request::CheckoutForgeSetAutoMergeRequest(request) => {
-            Answer::CheckoutForgeSetAutoMergeResponse(Box::new(merge_later(daemon, *request).await))
+            Answer::CheckoutForgeSetAutoMergeResponse(Box::new(
+                merge_later(daemon, *request, by).await,
+            ))
         }
         // What older apps say.
         Request::CheckoutGithubSetAutoMergeRequest(request) => {
-            let answer = merge_later(daemon, renamed(*request)).await.payload;
+            let answer = merge_later(daemon, renamed(*request), by).await.payload;
             Answer::CheckoutGithubSetAutoMergeResponse(Box::new(
                 CheckoutGithubSetAutoMergeResponse {
                     r#type: Default::default(),
@@ -76,7 +80,7 @@ async fn create(
         request.base_ref,
         on_screen(outbox),
     );
-    let done = act(daemon, &request.cwd, work).await;
+    let done = act(daemon, &request.cwd, outbox.looker(), work).await;
     if done.is_ok() {
         ask_again(daemon, &request.cwd).await;
     }
@@ -133,13 +137,17 @@ async fn open(
     opened.map_err(|error| unknown(&error))
 }
 
-async fn merge(daemon: &Arc<Daemon>, request: CheckoutPrMergeRequest) -> CheckoutPrMergeResponse {
+async fn merge(
+    daemon: &Arc<Daemon>,
+    request: CheckoutPrMergeRequest,
+    by: Looker,
+) -> CheckoutPrMergeResponse {
     let method = match request.merge_method {
         MergeMethod::Merge => Method::Merge,
         MergeMethod::Squash => Method::Squash,
         MergeMethod::Rebase => Method::Rebase,
     };
-    let error = change(daemon, &request.cwd, "merge", Ok(Action::Merge(method))).await;
+    let error = change(daemon, &request.cwd, by, "merge", Ok(Action::Merge(method))).await;
     CheckoutPrMergeResponse {
         r#type: Default::default(),
         payload: CheckoutPrMergeResponsePayload {
@@ -154,6 +162,7 @@ async fn merge(daemon: &Arc<Daemon>, request: CheckoutPrMergeRequest) -> Checkou
 async fn merge_later(
     daemon: &Arc<Daemon>,
     request: CheckoutForgeSetAutoMergeRequest,
+    by: Looker,
 ) -> CheckoutForgeSetAutoMergeResponse {
     let action = match (request.enabled, request.merge_method) {
         (true, Some(method)) => Ok(Action::MergeWhenReady(match method {
@@ -165,7 +174,7 @@ async fn merge_later(
         (false, None) => Ok(Action::DoNotMerge),
         (false, Some(_)) => Err("mergeMethod is not allowed when disabling auto-merge"),
     };
-    let error = change(daemon, &request.cwd, "auto-merge", action).await;
+    let error = change(daemon, &request.cwd, by, "auto-merge", action).await;
     CheckoutForgeSetAutoMergeResponse {
         r#type: Default::default(),
         payload: CheckoutForgeSetAutoMergeResponsePayload {
@@ -197,11 +206,12 @@ fn renamed(request: CheckoutGithubSetAutoMergeRequest) -> CheckoutForgeSetAutoMe
 async fn change(
     daemon: &Arc<Daemon>,
     cwd: &str,
+    by: Looker,
     purpose: &'static str,
     action: Result<Action, &'static str>,
 ) -> Option<WireError> {
     let work = act_on_request(Arc::clone(daemon), cwd.to_owned(), purpose, action);
-    let done = finish(daemon, cwd, work).await;
+    let done = finish(daemon, cwd, by, work).await;
     if done.is_ok() {
         ask_again(daemon, cwd).await;
     }

@@ -11,7 +11,7 @@ use serde_json::Value;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use super::managed::is_used;
-use super::{Directory, Entry, OpenError, real_path};
+use super::{Directory, Entry, Looker, OpenError, real_path};
 use crate::adapters::files::certain_path;
 use crate::adapters::git::{self, Again, Made, NotMade, NotRemoved, Place, Tip};
 use crate::updates::Update;
@@ -204,7 +204,7 @@ impl Directory {
     /// Deletes a worktree. Without `force`, it stays if anything in it is not committed.
     pub async fn delete_worktree(&self, own: &Own, force: bool) -> Result<(), NotRemoved> {
         git::remove(&own.repository, &own.root, force).await?;
-        self.look(&own.repository);
+        self.look(&own.repository, Looker::Daemon);
         Ok(())
     }
 
