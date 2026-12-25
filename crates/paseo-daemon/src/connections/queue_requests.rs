@@ -1,13 +1,15 @@
 //! Requests about messages that wait for an agent.
 
 use paseo_core::agents::Visibility;
+use paseo_core::agents::letters::{Event, From, Sender};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentQueueMissReason, AgentQueuePromoteRequestMessage,
     AgentQueuePromoteResponseMessage, AgentQueuePromoteResponseMessagePayload,
     AgentQueueWithdrawRequestMessage, AgentQueueWithdrawResponseMessage,
     AgentQueueWithdrawResponseMessagePayload, QueuedAgentMessagePayload,
-    QueuedAgentMessagePayloadState, QueuedMessageSender, QueuedMessageSenderUser,
-    SessionOutboundMessage,
+    QueuedAgentMessagePayloadState, QueuedMessageSender, QueuedMessageSenderAgentMessage,
+    QueuedMessageSenderAgentNotification, QueuedMessageSenderAgentNotificationEvent,
+    QueuedMessageSenderChangeRequestUpdate, QueuedMessageSenderUser, SessionOutboundMessage,
 };
 
 use super::{Daemon, agent_requests};
@@ -109,14 +111,7 @@ pub fn waiting(message: Listed) -> QueuedAgentMessagePayload {
         enqueued_at: message.since,
         text: message.text,
         attachments: agent_requests::attachments(message.attached),
-        sender: message
-            .sender
-            .and_then(|sender| serde_json::from_value(sender.to_json()?).ok())
-            .unwrap_or_else(|| {
-                QueuedMessageSender::User(Box::new(QueuedMessageSenderUser {
-                    kind: Default::default(),
-                }))
-            }),
+        sender: sender(message.sender),
         held: message.held,
         state: if message.leaving {
             QueuedAgentMessagePayloadState::Dispatching
@@ -125,5 +120,106 @@ pub fn waiting(message: Listed) -> QueuedAgentMessagePayload {
         },
         provider_switch: (message.target)
             .and_then(|target| super::describe_agent::same_form(&target).ok()),
+    }
+}
+
+/// Who wrote a waiting message, as clients see it. Clients spell the kinds differently from the
+/// saved form, so no text is carried over from there.
+fn sender(sender: Option<Sender>) -> QueuedMessageSender {
+    let given = |text: Option<String>| text.filter(|text| !text.is_empty());
+    match sender {
+        Some(Sender::Agent(From {
+            agent,
+            server,
+            title,
+        })) => QueuedMessageSender::AgentMessage(Box::new(QueuedMessageSenderAgentMessage {
+            kind: Default::default(),
+            agent_id: agent,
+            server_id: given(server),
+            title: given(title),
+        })),
+        Some(Sender::Notice(
+            From {
+                agent,
+                server,
+                title,
+            },
+            event,
+        )) => {
+            QueuedMessageSender::AgentNotification(Box::new(QueuedMessageSenderAgentNotification {
+                kind: Default::default(),
+                agent_id: agent,
+                server_id: given(server),
+                title: given(title),
+                event: match event {
+                    Event::Finished => QueuedMessageSenderAgentNotificationEvent::Finished,
+                    Event::Failed => QueuedMessageSenderAgentNotificationEvent::Errored,
+                    Event::NeedsPermission => {
+                        QueuedMessageSenderAgentNotificationEvent::PermissionRequired
+                    }
+                    Event::Closed => QueuedMessageSenderAgentNotificationEvent::Closed,
+                },
+            }))
+        }
+        Some(Sender::ChangeRequest(url)) => QueuedMessageSender::ChangeRequestUpdate(Box::new(
+            QueuedMessageSenderChangeRequestUpdate {
+                kind: Default::default(),
+                url,
+            },
+        )),
+        // What a schedule says never waits.
+        None | Some(Sender::Schedule) => {
+            QueuedMessageSender::User(Box::new(QueuedMessageSenderUser {
+                kind: Default::default(),
+            }))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn seen(who: Option<Sender>) -> Value {
+        serde_json::to_value(sender(who)).unwrap()
+    }
+
+    fn from(server: Option<&str>, title: Option<&str>) -> From {
+        From {
+            agent: "a1".into(),
+            server: server.map(str::to_owned),
+            title: title.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn clients_see_who_wrote_a_waiting_message() {
+        let user = json!({ "kind": "user" });
+        assert_eq!(seen(None), user);
+        assert_eq!(seen(Some(Sender::Schedule)), user);
+        assert_eq!(
+            seen(Some(Sender::Agent(from(Some("s1"), Some("Notes"))))),
+            json!({ "kind": "agent_message", "agentId": "a1", "serverId": "s1", "title": "Notes" })
+        );
+        assert_eq!(
+            seen(Some(Sender::Agent(from(Some(""), Some(""))))),
+            json!({ "kind": "agent_message", "agentId": "a1" })
+        );
+        for event in Event::ALL {
+            assert_eq!(
+                seen(Some(Sender::Notice(from(None, Some("Notes")), event))),
+                json!({
+                    "kind": "agent_notification", "agentId": "a1", "title": "Notes",
+                    "event": event.name(),
+                })
+            );
+        }
+        let url = "https://example.com/pull/1";
+        assert_eq!(
+            seen(Some(Sender::ChangeRequest(url.into()))),
+            json!({ "kind": "change_request_update", "url": url })
+        );
     }
 }
