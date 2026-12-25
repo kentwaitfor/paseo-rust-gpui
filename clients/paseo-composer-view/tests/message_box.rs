@@ -128,6 +128,7 @@ fn feed() -> Feed {
             ..Situation::default()
         },
         sent: Rc::from(["second".to_owned(), "first".to_owned()]),
+        context: Some(Held::default()),
         ..Feed::default()
     }
 }
