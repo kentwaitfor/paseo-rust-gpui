@@ -13,7 +13,7 @@ use gpui::{
 use paseo_content::markdown::copy::{self, Spot};
 use paseo_content::markdown::{Kind, Node};
 
-use super::page::Page;
+use super::page::{Closest, Page};
 use super::sheet::Document;
 use crate::shortcut::Keyboard;
 
@@ -175,9 +175,29 @@ impl Selection {
         };
         let (place, seen) = seen.min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
         let point = point - seen.bounds.origin;
-        let (text, letter, is_after) =
-            seen.page
-                .letter_at(point.x.into(), point.y.into(), &seen.scrolls)?;
+        let caret = |spot| Caret {
+            place: *place,
+            spot,
+        };
+        let closest = seen
+            .page
+            .closest(point.x.into(), point.y.into(), &seen.scrolls)?;
+        let (text, letter, is_after) = match closest {
+            Closest::Letter {
+                text,
+                letter,
+                is_after,
+            } => (text, letter, is_after),
+            Closest::Picture { origin, is_after } => {
+                let end = Spot { at: 1, ..origin };
+                let spots = match (unit, is_after) {
+                    (Unit::Letter, false) => origin..origin,
+                    (Unit::Letter, true) => end..end,
+                    (Unit::Word | Unit::Line, _) => origin..end,
+                };
+                return Some(caret(spots.start)..caret(spots.end));
+            }
+        };
         let passage = &seen.page.texts[text].item.passage;
         let spots = |range: Range<usize>| {
             let last = passage.text[range.clone()].char_indices().next_back();
@@ -192,10 +212,6 @@ impl Selection {
             }
             Unit::Word => spots(passage.word(letter)),
             Unit::Line => spots(passage.whole_line(letter)),
-        };
-        let caret = |spot| Caret {
-            place: *place,
-            spot,
         };
         Some(caret(spots.start)..caret(spots.end))
     }

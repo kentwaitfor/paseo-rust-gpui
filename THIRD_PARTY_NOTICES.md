@@ -100,7 +100,8 @@ It is available under the MIT License:
 <https://lucide.dev>, version 1.50.0
 
 The files in `clients/paseo-ui/assets/icons`, except its `admonitions` folder, are icons of Lucide, copied without
-changes. Its license, which also covers the icons that come from Feather:
+changes. `pending-picture.svg` is one of them in a large empty square, as Paseo sets it. The license of Lucide, which
+also covers the icons that come from Feather:
 
 > ISC License
 >

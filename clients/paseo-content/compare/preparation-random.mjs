@@ -43,7 +43,14 @@ const GROWING = [
   "e.g. **a _b c_ d** e", "[**b** `c`](u)", "[a][b]", "\\*", "é**é**", "“**q**”",
 ];
 
-export const STEPS = ["outline", "math", "blocks", "html", "find", "classify", "source", "show", "stream"];
+/** What the addresses of pictures are made of. */
+const IN_PATHS = [
+  "a.png", "b", "docs", "/", "/", "\\", "\\\\srv\\x", "\\\\SRV/X\\", "//srv/x/", "\\\\?\\UNC\\srv\\x\\", "\\\\?\\C:\\", "\\\\.\\", "C:\\",
+  "c:/w/", "C:%5C", "c:%2f", "%5C", "%2F", "%20", "%zz", " ", "..", "../", "./", ".", "~", "~/", "?x=1", "#y", "file:", "file://",
+  "file:///", "FILE:///", "file:///C:/", "http://a.b/", "data:image/png;base64,xx", "blob:x", "/w/p", "/w/p/", "é", "日本", "%E3%81%82",
+];
+
+export const STEPS = ["outline", "math", "blocks", "html", "find", "classify", "source", "show", "stream", "picture"];
 
 /**
  * What a step reads must be the same for both, so it is without broken characters. A byte order mark at the start
@@ -83,6 +90,8 @@ export function randomText(step, random) {
     case "find":
     case "classify":
       return clean(some(IN_LINKS, 1 + random(random(5) ? 7 : 18)));
+    case "picture":
+      return clean(some(IN_PATHS, 1 + random(6)));
     case "source":
     case "show": {
       const characters = [...markdown()];
