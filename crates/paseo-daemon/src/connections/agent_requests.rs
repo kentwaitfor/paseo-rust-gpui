@@ -62,7 +62,8 @@ use super::order::{self, Basis, By, CursorError, Rank, Sorting, Way, Window};
 use super::outbox::{Outbox, placement};
 use super::provider_requests::Form;
 use super::server_info::status;
-use super::{Daemon, describe_agent as describe};
+use super::setup_requests::NeedsNewer;
+use super::{Daemon, describe_agent as describe, setup_requests};
 use crate::agents::{AgentError, SwitchError, When, failure};
 use crate::providers::Extent;
 use crate::terminal_worker::Newer;
@@ -85,6 +86,8 @@ pub enum ListError {
     /// A later Paseo has the terminals.
     #[error(transparent)]
     Terminals(#[from] Newer),
+    #[error(transparent)]
+    Setup(#[from] NeedsNewer),
 }
 
 impl From<Missing> for ListError {
@@ -438,6 +441,7 @@ pub async fn create(
         request: asked,
         workspace: None,
         namer: namer(daemon, outbox, &agent),
+        prepare: None,
         agent: Some(agent),
     };
     let tell = |snapshot: CreationSnapshot| -> BoxFuture<'_, ()> {
@@ -551,6 +555,7 @@ async fn create_and_describe(
         request: asked,
         workspace: None,
         namer: namer(daemon, outbox, &agent),
+        prepare: None,
         agent: Some(agent),
     };
     let nobody = |_: CreationSnapshot| -> BoxFuture<'_, ()> { Box::pin(async {}) };
@@ -767,6 +772,7 @@ pub async fn create_workspace(
             )
         }
     };
+    let is_new = matches!(place, Location::NewWorktree(_));
     let agent = agent.map(new_agent);
     let first = request.first_agent_context.map(|first| {
         let text = first.prompt.unwrap_or_default().trim().to_owned();
@@ -808,6 +814,7 @@ pub async fn create_workspace(
         }),
         agent,
         namer,
+        prepare: is_new.then(|| setup_requests::later(daemon)),
     };
     let tell = |snapshot: CreationSnapshot| -> BoxFuture<'_, ()> {
         Box::pin(async move {
