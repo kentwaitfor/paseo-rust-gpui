@@ -9,6 +9,8 @@ use paseo_protocol::ProviderSnapshotEntry;
 pub struct Known {
     /// Where the agent works.
     pub folder: Option<String>,
+    /// The commands of its provider, without the slash. In a reply they are links that write them into the box.
+    pub commands: Vec<String>,
     /// The other agents, by their IDs.
     pub agents: HashMap<String, Colleague>,
     pub providers: Arc<HashMap<String, Provider>>,

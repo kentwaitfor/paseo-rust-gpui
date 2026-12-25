@@ -338,6 +338,16 @@ impl MessageBox {
         self.changed(cx);
     }
 
+    /// Writes a command such as `/review` behind what is written, and lets the user go on there.
+    pub fn write_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.text(cx);
+        let is_apart = text.is_empty() || text.ends_with(char::is_whitespace);
+        let space = if is_apart { "" } else { " " };
+        let text = format!("{text}{space}{command} ");
+        self.replace(&text, window, cx);
+        self.focus(window, cx);
+    }
+
     /// Puts another message in place of what is written and added.
     pub fn put_back(
         &mut self,
