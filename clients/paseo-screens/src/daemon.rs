@@ -24,6 +24,9 @@ use paseo_protocol::{
     TerminalDefaultColors, TerminalStreamExitPayload, UploadedFileAttachment,
 };
 use paseo_terminal::session::Abilities;
+use paseo_workspaces::adding;
+
+use crate::adding::AddsProjects;
 
 use crate::workspaces::{Machine, Workspaces};
 
@@ -74,7 +77,7 @@ pub enum History {
     Diverged,
 }
 
-pub trait Daemon: Workspaces {
+pub trait Daemon: AddsProjects + Workspaces {
     /// The user looks at the chat with this agent, and at no other. What its provider started comes
     /// to [`Screens::follow_subagents`](crate::Screens::follow_subagents) from now on.
     fn view(&self, agent: Option<&str>);
@@ -191,14 +194,14 @@ pub trait Daemon: Workspaces {
     fn read_file(&self, file: ReadFile) -> Answer<Read>;
     /// Tries again to load the messages that wait.
     fn retry_queue(&self, agent: &str);
+    /// Gives a file to the daemon, which tells where it keeps it.
+    fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>>;
     /// One that no profile has yet.
     fn new_profile_id(&self) -> String;
     /// Keeps one more agent profile. False if the daemon has not told its settings yet.
     fn add_profile(&self, profile: AgentProfile) -> Answer<bool>;
     /// Forgets an agent profile. False if there is none with this ID.
     fn remove_profile(&self, id: &str) -> Answer<bool>;
-    /// Gives a file to the daemon, which tells where it keeps it.
-    fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>>;
 }
 
 /// Gets what comes later.
@@ -222,6 +225,8 @@ pub struct Told {
     pub host: Option<String>,
     pub machine: Machine,
     pub is_connected: bool,
+    /// What its machine is called.
+    pub name: Option<String>,
     /// Whether it says when a workspace was made and last used.
     pub has_times: bool,
     /// Whether it keeps messages until the agent is done with its turn.
@@ -247,5 +252,7 @@ pub struct Told {
     pub shows_subagents: bool,
     /// What it can do with terminals.
     pub terminals: Abilities,
+    /// What it can do for new projects.
+    pub projects: adding::Abilities,
     pub directory: directory::Shown,
 }

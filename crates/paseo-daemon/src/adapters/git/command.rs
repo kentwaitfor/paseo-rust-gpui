@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -5,6 +6,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use super::notes::UnreadNote;
+use super::turns::turn;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -88,6 +90,9 @@ pub struct Call<'a> {
     alone: bool,
     /// Somebody reads what Git says when it fails.
     in_english: bool,
+    /// How much of that is kept, in bytes.
+    longest_error: usize,
+    variables: Vec<(&'static str, OsString)>,
 }
 
 /// Runs a command as it is.
@@ -108,6 +113,8 @@ impl<'a> Call<'a> {
             changes: false,
             alone: false,
             in_english: false,
+            longest_error: LONGEST_ERROR,
+            variables: Vec::new(),
         }
     }
 
@@ -168,6 +175,20 @@ impl<'a> Call<'a> {
         self
     }
 
+    /// Keeps this much of what Git says when it fails.
+    pub fn hears(mut self, bytes: usize) -> Self {
+        self.longest_error = bytes;
+        self
+    }
+
+    pub fn variables(
+        mut self,
+        variables: impl IntoIterator<Item = (&'static str, OsString)>,
+    ) -> Self {
+        self.variables.extend(variables);
+        self
+    }
+
     /// Stops the command after so many bytes.
     pub fn at_most(mut self, bytes: usize) -> Self {
         self.longest = bytes;
@@ -175,6 +196,8 @@ impl<'a> Call<'a> {
     }
 
     pub async fn run(self) -> Result<Printed, Failure> {
+        // The time only counts from when the command starts.
+        let _turn = turn().await;
         let done = tokio::time::timeout(self.limit, self.read()).await;
         done.unwrap_or_else(|_| {
             Err(Failure::TookTooLong {
@@ -217,6 +240,7 @@ impl<'a> Call<'a> {
         if let Some(index) = self.index {
             command.env("GIT_INDEX_FILE", index);
         }
+        command.envs(self.variables.iter().map(|(name, value)| (name, value)));
         let mut child = command.spawn().map_err(|error| match error.kind() {
             ErrorKind::NotFound => Failure::NotStarted,
             _ => error.into(),
@@ -231,7 +255,7 @@ impl<'a> Call<'a> {
         };
         let (printed, said, ()) = tokio::try_join!(
             up_to(self.longest, child.stdout.take()),
-            start_of(LONGEST_ERROR, child.stderr.take()),
+            start_of(self.longest_error, child.stderr.take()),
             write,
         )?;
         if printed.is_cut {

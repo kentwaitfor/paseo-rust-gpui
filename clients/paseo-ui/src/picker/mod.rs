@@ -533,13 +533,14 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         let index = self.shown[place];
         let choice = &self.choices[index];
         let is_chosen = self.is_chosen(index);
+        let is_marked = is_chosen || choice.is_checked;
         let is_active = self.active == Some(place);
         let own_name = || Name::of(self.name.as_str(), format!("option-{index}"));
         let row = div()
             .named(choice.name.clone().unwrap_or_else(own_name))
             .role(Role::ListBoxOption)
             .aria_label(choice.spoken.as_ref().unwrap_or(&choice.label).clone())
-            .aria_selected(is_chosen || choice.is_checked)
+            .aria_selected(is_marked)
             .when(is_active, |row| row.aria_active_descendant())
             .flex_none()
             .cursor_pointer()
@@ -563,14 +564,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         let draw_icon = self.draw_icon.as_ref();
         let icon = draw_icon.and_then(|draw| draw(choice, window, cx));
         row.when(self.is_busy, |row| row.opacity(0.55))
-            .children(content(
-                choice,
-                icon,
-                is_chosen || choice.is_checked,
-                sizing,
-                window,
-                cx,
-            ))
+            .children(content(choice, icon, is_marked, sizing, window, cx))
     }
 
     fn draw_list(&self, in_sheet: bool, window: &Window, cx: &Context<Self>) -> impl IntoElement {
@@ -773,6 +767,8 @@ fn content<T>(
         .children(description);
     let (size, color) = if choice.has_quiet_icon {
         (icon::SM, colors.foreground_muted)
+    } else if choice.has_muted_icon {
+        (glyph, colors.foreground_muted)
     } else {
         (glyph, colors.foreground)
     };

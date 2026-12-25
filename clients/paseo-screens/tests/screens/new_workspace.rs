@@ -1,5 +1,7 @@
 //! The page for a new workspace.
 
+use paseo_attachments_view::names as attached;
+
 use paseo_client::checkouts::Git;
 use paseo_client::checkouts::branches::BranchDetail;
 use paseo_client::creation::NewWorkspace;
@@ -7,6 +9,8 @@ use paseo_protocol::{CheckoutWorktree, CreationSnapshotWorkspace};
 use paseo_screens::{Machine, Workspaces as PageDaemon};
 use paseo_workspaces_view::new_workspace::names as fields;
 
+use super::forks::open_forkable;
+use super::rewind::ROW;
 use super::*;
 
 /// What the page asks of the daemon.

@@ -21,6 +21,15 @@ pub struct Entry {
     /// In milliseconds since 1970, or 0 if the host does not say.
     pub at: i64,
     pub url: String,
+    /// The conversation that it belongs to, also if that is about no line.
+    pub thread: Option<Thread>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Thread {
+    pub id: Option<String>,
+    /// `None` if that is no question, or if the host says it with the line.
+    pub is_resolved: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,9 +61,10 @@ pub struct Remark {
     pub path: String,
     pub first_line: Option<u64>,
     pub line: Option<u64>,
-    pub is_resolved: bool,
-    /// The lines are different since.
-    pub is_outdated: bool,
+    /// `None` if the host does not say.
+    pub is_resolved: Option<bool>,
+    /// The lines are different since. `None` if the host does not say.
+    pub is_outdated: Option<bool>,
 }
 
 impl Timeline {
