@@ -211,11 +211,14 @@ fn top_line(layout: &Layout, press: Press, theme: &Theme) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(2.))
-                .child(action(
-                    (names::SIDEBAR_SEARCH, "Search"),
-                    Icon::Search,
-                    Action::ToggleCommandCenter,
-                ))
+                .child(
+                    action(
+                        (names::SIDEBAR_SEARCH, "Search"),
+                        Icon::Search,
+                        Action::ToggleCommandCenter,
+                    )
+                    .on_click(runs(Action::ToggleCommandCenter)),
+                )
                 .child(action(
                     (names::SIDEBAR_NEW_WORKSPACE, "New workspace"),
                     Icon::Plus,
@@ -292,6 +295,13 @@ fn usage(sizing: Sizing, theme: &Theme) -> Div {
     div().overflow_hidden().child(row)
 }
 
+/// A press does the same as the keys.
+fn runs(action: Action) -> Press {
+    Box::new(move |_, window, cx| {
+        shortcuts::run(action, window, cx);
+    })
+}
+
 /// The buttons of the footer, in their order.
 const FOOTER: [(Name, &str, Icon, Option<Action>); 6] = [
     (
@@ -333,10 +343,10 @@ fn footer(layout: &Layout, settings: Press, theme: &Theme) -> Div {
             shortcut: key.map(KeyHint::Of),
             ..Tooltip::new(label, Side::Top)
         };
-        let press: Option<Press> = if name == names::SIDEBAR_ADD_PROJECT {
-            Some(Box::new(|_, window, cx| {
-                shortcuts::run(Action::OpenProject, window, cx);
-            }))
+        let press = if name == names::SIDEBAR_ADD_PROJECT {
+            Some(runs(Action::OpenProject))
+        } else if name == names::SIDEBAR_ARCHIVED {
+            Some(runs(Action::ShowArchived))
         } else if name == names::SIDEBAR_SETTINGS {
             settings.take()
         } else {
@@ -447,7 +457,10 @@ fn floating_bar(inset: f32, settings: Press, theme: &Theme) -> Stateful<Div> {
                 .justify_between()
                 .child(
                     capsule(theme)
-                        .child(button((names::SIDEBAR_SEARCH, "Search"), Icon::Search))
+                        .child(
+                            button((names::SIDEBAR_SEARCH, "Search"), Icon::Search)
+                                .on_click(runs(Action::ToggleCommandCenter)),
+                        )
                         .child(
                             button((names::SIDEBAR_SETTINGS, "Settings"), Icon::Settings)
                                 .on_click(settings),

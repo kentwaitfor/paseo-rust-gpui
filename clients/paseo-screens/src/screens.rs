@@ -34,6 +34,7 @@ use paseo_workspaces_view::{
 use crate::adding::Projects;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
+use crate::center::Finding;
 use crate::daemon::{Daemon, Told};
 use crate::keys::Switching;
 use crate::terminal::TerminalPane;
@@ -49,8 +50,8 @@ pub struct Screens {
     pub(crate) shell: WeakEntity<Shell>,
     pub(crate) told: Told,
     pub(crate) loaded: chats::Shown,
-    pub(crate) activities: Activities,
-    arrangement: Arrangement,
+    pub(crate) activities: Rc<Activities>,
+    pub(crate) arrangement: Arrangement,
     /// The open workspace.
     pub(crate) selected: Option<WorkspaceKey>,
     /// Of every workspace that was open since the app started.
@@ -82,6 +83,7 @@ pub struct Screens {
     pub(crate) row: Entity<TabsView>,
     switcher: Entity<SwitcherView>,
     pub(crate) switching: Switching,
+    pub(crate) finding: Finding,
     /// What the daemon knows of this.
     viewed: Option<String>,
     folder: Option<String>,
@@ -120,12 +122,13 @@ impl Screens {
                     cx.subscribe_in(&own_shell, window, Self::hear_shell),
                 ],
                 daemon,
+                finding: Finding::new(clock.clone(), window, cx),
                 switching: Switching::new(clock.clone(), window, cx),
                 clock,
                 shell: weak,
                 told: Told::default(),
                 loaded: chats::Shown::default(),
-                activities: Activities::default(),
+                activities: Rc::default(),
                 arrangement: Arrangement::default(),
                 selected: None,
                 tabs: BTreeMap::new(),
@@ -158,6 +161,7 @@ impl Screens {
             screens
         });
         shortcuts::answer(&screens, window, cx);
+        shell.cover_with(screens.read(cx).finding.view.clone().into(), cx);
         shell.cover_with(screens.read(cx).switching.view.clone().into(), cx);
         let own = screens.read(cx);
         let (list, header) = (own.list.clone(), own.header.clone());
@@ -227,8 +231,7 @@ impl Screens {
         let Some(id) = self.host() else {
             return nothing();
         };
-        self.activities
-            .follow(self.told.directory.agents.iter(), &id);
+        Rc::make_mut(&mut self.activities).follow(self.told.directory.agents.iter(), &id);
         let host = self.told.as_host(&id, &self.activities);
         list(&[host], &mut self.arrangement, self.selected.as_ref())
     }
@@ -243,7 +246,7 @@ impl Screens {
         self.selected = Some(key);
     }
 
-    fn open_tabs(&mut self) -> Option<&mut Tabs> {
+    pub(crate) fn open_tabs(&mut self) -> Option<&mut Tabs> {
         self.tabs.get_mut(self.selected.as_ref()?)
     }
 
@@ -288,6 +291,7 @@ impl Screens {
         self.show_terminals(window, cx);
         self.tell_daemon();
         self.clear_attention(window);
+        self.follow_center(window, cx);
         cx.notify();
     }
 

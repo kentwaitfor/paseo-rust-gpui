@@ -20,6 +20,7 @@ use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, Switch, When};
 use paseo_client::terminals;
 use paseo_client::upload::File;
+use paseo_command_center_contents::Can;
 use paseo_hosts::{
     Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
 };
@@ -472,7 +473,7 @@ fn now(_: &App) -> Zoned {
 fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
     let status = client.status();
     let server = status.server.as_ref();
-    let can = |feature| server.is_some_and(|server| server.can(feature));
+    let can = |feature: &str| server.is_some_and(|server| server.can(feature));
     Told {
         host: server.map(|server| server.server_id.clone()),
         is_connected: status.state == State::Connected,
@@ -498,6 +499,7 @@ fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
             pins: can("workspacePinning"),
             marks_unread: can("workspaceMarkUnread"),
         },
+        archive: Can::of(can),
         directory,
     }
 }

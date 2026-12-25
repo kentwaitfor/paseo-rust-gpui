@@ -42,6 +42,11 @@ impl Switching {
         }
     }
 
+    /// The last one first.
+    pub(crate) fn visited(&self) -> impl Iterator<Item = &WorkspaceKey> {
+        self.visited.iter()
+    }
+
     pub(crate) fn visit(&mut self, key: &WorkspaceKey, storage: &dyn Storage) {
         if self.visited.visit(key) {
             storage.write(RECENT, &self.visited.written());
@@ -57,6 +62,9 @@ impl Answers for Screens {
             | Action::NextWorkspace
             | Action::SwitchWorkspace
             | Action::SwitchWorkspaceBack => true,
+            Action::ToggleCommandCenter | Action::ShowArchived | Action::SearchFiles => {
+                self.told.host.is_some()
+            }
             Action::NewTerminal | Action::CloseTab => self.open_one(cx).is_some(),
             _ => false,
         }
@@ -70,6 +78,18 @@ impl Answers for Screens {
         cx: &mut Context<Self>,
     ) -> bool {
         match action {
+            Action::ToggleCommandCenter => {
+                self.toggle_center(window, cx);
+                true
+            }
+            Action::ShowArchived => {
+                self.show_archive(window, cx);
+                true
+            }
+            Action::SearchFiles => {
+                self.search_files(window, cx);
+                true
+            }
             Action::JumpToWorkspace => {
                 let list = self.list.read(cx).list();
                 let key = digit.and_then(|digit| list.numbered(digit.get()));
@@ -115,7 +135,7 @@ impl Answers for Screens {
 
 impl Screens {
     /// The workspace that is to see, and not behind the settings.
-    fn open_one(&self, cx: &gpui::App) -> Option<&WorkspaceKey> {
+    pub(crate) fn open_one(&self, cx: &gpui::App) -> Option<&WorkspaceKey> {
         let shell = self.shell.upgrade();
         let is_covered = shell.is_some_and(|shell| shell.read(cx).has_front());
         self.selected.as_ref().filter(|_| !is_covered)
@@ -181,6 +201,20 @@ impl Screens {
             Numbers::of(cx).update(cx, Numbers::hide);
         }
         is_open
+    }
+
+    /// Without a key that is held.
+    pub(crate) fn switch_until_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.open_one(cx).cloned();
+        let id = self.host();
+        let host = id
+            .as_ref()
+            .map(|id| self.told.as_host(id, &self.activities));
+        let offered = candidates(host.as_slice(), &self.switching.visited, current.as_ref());
+        self.switching.held = None;
+        self.switching.view.update(cx, |view, cx| {
+            view.show_until_chosen(current.as_ref(), offered, window, cx);
+        });
     }
 
     fn hear_switching(

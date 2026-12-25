@@ -9,12 +9,18 @@ publish.workspace = true
 [dependencies]
 gpui = { version = "=0.3.0", default-features = false }
 jiff = { version = "0.2.46", default-features = false, features = ["std"] }
+paseo-archive = { path = "../paseo-archive" }
 paseo-chat = { path = "../paseo-chat" }
 paseo-chat-view = { path = "../paseo-chat-view" }
 paseo-client = { path = "../paseo-client" }
+paseo-command-center = { path = "../paseo-command-center" }
+paseo-command-center-contents = { path = "../paseo-command-center-contents" }
+paseo-command-center-entries = { path = "../paseo-command-center-entries" }
+paseo-command-center-view = { path = "../paseo-command-center-view" }
 paseo-composer = { path = "../paseo-composer" }
 paseo-composer-view = { path = "../paseo-composer-view" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
+paseo-settings = { path = "../paseo-settings" }
 paseo-shortcuts = { path = "../paseo-shortcuts" }
 paseo-terminal = { path = "../paseo-terminal" }
 paseo-terminal-view = { path = "../paseo-terminal-view" }

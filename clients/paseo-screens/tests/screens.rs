@@ -44,6 +44,7 @@ use paseo_workspaces::{Abilities as WorkspaceAbilities, HostId, Subject, Workspa
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
 
+mod center;
 mod keys;
 
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));

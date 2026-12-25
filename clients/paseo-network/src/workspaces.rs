@@ -26,6 +26,12 @@ impl Client {
         workspaces::marked_read(&answer.payload)
     }
 
+    /// Brings it back from the archive. This can take as long as its folder does.
+    pub async fn restore_workspace(&self, workspace: &str) -> Result<(), Failure> {
+        let answer = self.ask(workspaces::restore(workspace)).await?;
+        workspaces::restored(&answer.payload)
+    }
+
     /// The user wants to look at it again later.
     pub async fn mark_workspace_unread(&self, workspace: &str) -> Result<(), Failure> {
         let answer = self.ask(workspaces::mark_unread(workspace)).await?;

@@ -6,6 +6,7 @@
 mod adding;
 mod attention;
 mod boxes;
+mod center;
 mod closing;
 mod daemon;
 mod files;
@@ -19,6 +20,7 @@ mod waiting;
 mod workspaces;
 
 pub use adding::{Added, AddsProjects, Matches};
+pub use center::{LatestAgents, LatestWorkspaces, SearchesArchive};
 pub use daemon::{Answer, Daemon, Delivery, FromTerminal, Hear, Switched, Told, Withdrawn};
 pub use last::last_host;
 pub use paseo_composer::{Available, Setup};

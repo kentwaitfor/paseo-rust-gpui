@@ -8,6 +8,7 @@ use paseo_client::directory::{Choice, Notice};
 use paseo_client::prompts::{Switch, When};
 use paseo_client::upload::File;
 use paseo_client::{Failure, directory, terminals};
+use paseo_command_center_contents::Can;
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, QueuedProviderSwitch, SessionInboundMessage,
@@ -18,6 +19,7 @@ use paseo_terminal::session::Abilities;
 use paseo_workspaces::{Abilities as WorkspaceAbilities, adding};
 
 use crate::adding::AddsProjects;
+use crate::center::SearchesArchive;
 use crate::workspaces::ChangesWorkspaces;
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
@@ -54,7 +56,7 @@ pub enum Withdrawn {
     Busy,
 }
 
-pub trait Daemon: AddsProjects + ChangesWorkspaces {
+pub trait Daemon: AddsProjects + ChangesWorkspaces + SearchesArchive {
     /// The user looks at the chat with this agent, and at no other.
     fn view(&self, agent: Option<&str>);
     /// These have a tab. The chats of all others can go.
@@ -162,5 +164,7 @@ pub struct Told {
     /// What it can do for new projects.
     pub projects: adding::Abilities,
     pub workspaces: WorkspaceAbilities,
+    /// What it can do with its archive.
+    pub archive: Can,
     pub directory: directory::Shown,
 }
