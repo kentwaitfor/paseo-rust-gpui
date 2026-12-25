@@ -17,5 +17,6 @@ pub mod remotes;
 pub mod scripts;
 pub mod search;
 pub mod suggestions;
+pub mod tickets;
 pub mod timeline;
 pub mod workspaces;

@@ -3,7 +3,8 @@
 use paseo_client::Failure;
 use paseo_client::terminals::{List, Place, Shown, Terminal};
 use paseo_protocol::{
-    CreateTerminalRequest, KillTerminalRequest, RenameTerminalRequest, TerminalDefaultColors,
+    CloseItemsRequestMessage, CreateTerminalRequest, KillTerminalRequest, RenameTerminalRequest,
+    TerminalDefaultColors,
 };
 use tokio::sync::watch;
 
@@ -106,6 +107,24 @@ impl Client {
             self.refresh_terminals();
         }
         result
+    }
+
+    /// As [`Self::close_terminal`], for several at once. If that fails, they come back only when
+    /// the daemon tells its terminals anew, as in Paseo.
+    pub async fn close_terminals(&self, ids: Vec<String>) -> Result<(), Failure> {
+        let closed = ids.clone();
+        self.with_terminals(move |terminals, _, _| {
+            for id in &closed {
+                terminals.close(id);
+            }
+        });
+        let asked = CloseItemsRequestMessage {
+            r#type: Default::default(),
+            agent_ids: Some(Vec::new()),
+            terminal_ids: Some(ids),
+            request_id: String::new(),
+        };
+        self.ask(asked).await.map(drop)
     }
 
     fn refresh_terminals(&self) {
