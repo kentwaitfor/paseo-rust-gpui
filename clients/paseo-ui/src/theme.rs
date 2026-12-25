@@ -3,7 +3,9 @@
 //! A theme picks a few colors, and the others follow from them. `tests/original-themes.json` holds
 //! what Paseo makes of the same picks.
 
-use gpui::{App, BoxShadow, Global, Pixels, Window, WindowAppearance, point, px};
+use gpui::{
+    App, BoxShadow, Context, Global, Pixels, Subscription, Window, WindowAppearance, point, px,
+};
 
 use crate::color::Color;
 
@@ -620,26 +622,6 @@ impl ThemeName {
     }
 }
 
-impl FontSizes {
-    /// As Paseo's app scales them. The sizes of content and code do not follow the interface.
-    pub fn new(interface: u32, content: u32, code: u32) -> Self {
-        let own = Self::default();
-        let scale = f64::from(interface) / f64::from(own.base);
-        let scaled = |size: Pixels| px((f64::from(size) * scale).round() as f32);
-        Self {
-            code: px(code as f32),
-            content: px(content as f32),
-            sm: scaled(own.sm),
-            base: scaled(own.base),
-            lg: scaled(own.lg),
-            xl: scaled(own.xl),
-            xl2: scaled(own.xl2),
-            xl3: scaled(own.xl3),
-            xl4: scaled(own.xl4),
-        }
-    }
-}
-
 impl Default for FontSizes {
     fn default() -> Self {
         Self {
@@ -705,25 +687,21 @@ pub fn prefer(preference: Preference, window: &Window, cx: &mut App) {
     follow_system(window, cx);
 }
 
+/// Calls `act` whenever there may be another theme, for views that keep something of it.
+pub fn on_change<V: 'static>(
+    cx: &mut Context<V>,
+    act: impl FnMut(&mut V, &mut Context<V>) + 'static,
+) -> Subscription {
+    cx.observe_global::<Active>(act)
+}
+
 pub(crate) fn follow_system(window: &Window, cx: &mut App) {
     let active = cx.global::<Active>();
     let name = active.preference.resolve(window.appearance());
     if name != active.name {
         let active = cx.global_mut::<Active>();
         active.name = name;
-        let font_sizes = active.theme.font_sizes;
-        active.theme = Theme {
-            font_sizes,
-            ..name.theme()
-        };
-        cx.refresh_windows();
-    }
-}
-
-/// They stay when the theme changes.
-pub fn set_font_sizes(sizes: FontSizes, cx: &mut App) {
-    if cx.theme().font_sizes != sizes {
-        cx.global_mut::<Active>().theme.font_sizes = sizes;
+        active.theme = name.theme();
         cx.refresh_windows();
     }
 }

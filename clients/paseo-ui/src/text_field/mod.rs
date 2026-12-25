@@ -104,7 +104,6 @@ pub struct TextField {
     /// In the units of UTF-16.
     most: Option<usize>,
     has_pale_placeholder: bool,
-    is_at_end: bool,
     on_key: Option<OnKey>,
     edited: Edited,
     /// What is drawn of the text.
@@ -164,7 +163,6 @@ impl TextField {
             selects_all_on_focus: false,
             most: None,
             has_pale_placeholder: true,
-            is_at_end: false,
             on_key: None,
             edited: Edited::default(),
             shown: SharedString::default(),
@@ -192,14 +190,6 @@ impl TextField {
     #[must_use]
     pub fn select_all_on_focus(mut self) -> Self {
         self.selects_all_on_focus = true;
-        self
-    }
-
-    /// Its text stands at the end of the line, as numbers do. This is for a field with one line that
-    /// says nothing while it is empty.
-    #[must_use]
-    pub fn at_end(mut self) -> Self {
-        self.is_at_end = true;
         self
     }
 
@@ -594,15 +584,15 @@ impl TextField {
             (rows.width + CARET - size.width).max(px(0.)),
             (rows.height() - size.height).max(px(0.)),
         );
-        let x = if self.kind.has_lines() {
+        let most_x = if self.kind.has_lines() {
             px(0.)
-        } else if self.is_at_end && rows.width < size.width {
-            // The room is in front of the text.
-            rows.width - size.width
         } else {
-            wanted.x.clamp(px(0.), most.x)
+            most.x
         };
-        point(x, wanted.y.clamp(px(0.), most.y))
+        point(
+            wanted.x.clamp(px(0.), most_x),
+            wanted.y.clamp(px(0.), most.y),
+        )
     }
 
     /// Takes over how the text is laid out in `place`.

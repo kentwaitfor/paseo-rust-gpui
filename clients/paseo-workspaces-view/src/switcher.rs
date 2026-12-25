@@ -17,7 +17,7 @@ use paseo_workspaces::Tab;
 use crate::mark::{self, Backdrop};
 use crate::names;
 use crate::sizes::Sizes;
-use crate::tabs::TabsEvent;
+use crate::tabs::{TabsEvent, icon_of, one_line};
 
 pub struct SwitcherView {
     count: usize,
@@ -39,7 +39,7 @@ impl SwitcherView {
                 cx.observe(&picker, |_, _, cx| cx.notify()),
                 cx.subscribe(&picker, |_, _, event, cx| {
                     if let PickerEvent::Picked(tab) = event {
-                        cx.emit(TabsEvent::Select(tab.agent.clone()));
+                        cx.emit(TabsEvent::Select(tab.subject.clone()));
                     }
                 }),
             ],
@@ -109,9 +109,7 @@ impl Render for SwitcherView {
 }
 
 fn title(tab: &Tab) -> SharedString {
-    let title = tab.title.as_deref().unwrap_or("Loading...");
-    let words: Vec<_> = title.split_whitespace().collect();
-    words.join(" ").into()
+    one_line(tab.title.as_deref().unwrap_or("Loading...")).into()
 }
 
 /// The original also has a button for a menu at the end of each row.
@@ -121,11 +119,12 @@ fn draw_row(choice: &Choice<Tab>, look: Look, window: &Window, cx: &App) -> AnyE
     let size = theme.font_sizes.base;
     let highlight = colors.surface_selected;
     let tab = &choice.value;
-    let group: SharedString = names::tab(&tab.agent).as_str().to_owned().into();
+    let group: SharedString = names::tab(&tab.subject).as_str().to_owned().into();
     let color = match look.is_chosen || look.is_active {
         true => colors.foreground,
         false => colors.foreground_muted,
     };
+    let icon = icon_of(&tab.subject);
     let backdrop = Backdrop::of_choice(group.clone(), look.is_active);
     let slot = || {
         div()
@@ -154,7 +153,7 @@ fn draw_row(choice: &Choice<Tab>, look: Look, window: &Window, cx: &App) -> AnyE
         .id("tab")
         .hover(move |row| row.bg(highlight))
         .active(move |row| row.bg(highlight))
-        .child(slot().child(mark::agent(tab.state, color, &backdrop, theme)))
+        .child(slot().child(mark::tab(icon, tab.state, color, &backdrop, theme)))
         .child(label);
     let check = look.is_chosen.then(|| {
         let check = Icon::Check.draw(icon::MD, Sizing::Touch);
