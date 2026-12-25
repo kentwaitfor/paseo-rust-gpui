@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
@@ -13,11 +14,11 @@ use gpui::{
 };
 use paseo_content::links::Tooltip as Said;
 use paseo_content::markdown::copy::{self, Spot};
-use paseo_content::markdown::prepare::{ImageState, Options, prepare};
-use paseo_content::markdown::{Breaks, parse};
+use paseo_content::markdown::prepare::{Options, prepare};
 
 use super::blocks::Copies;
 use super::page::Page;
+use super::picture::{Bitmap, Picture};
 use super::selection::{Place, Seen, Selection};
 use super::sheet::{Document, Sheet};
 use super::style::{Choices, Density, GLYPH_INSET, Style};
@@ -57,6 +58,17 @@ pub enum Press {
     Menu(Point<Pixels>),
 }
 
+/// A picture that somebody pressed to see it larger.
+#[derive(Debug, Clone)]
+pub struct Enlarged(pub Arc<Bitmap>);
+
+/// What can be pressed in a text, by its number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pressable {
+    Link(usize),
+    Picture(usize),
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Hover {
     pub link: Option<usize>,
@@ -73,23 +85,24 @@ pub struct Markdown {
     selection: Option<(Entity<Selection>, Subscription)>,
     known: Option<KnownPlace>,
     hover: Hover,
-    pressed: Option<(usize, MouseButton)>,
+    pressed: Option<(Pressable, MouseButton)>,
     tooltips: BTreeMap<usize, Entity<Stage>>,
     scrolls: Vec<f32>,
     /// The buttons that have just copied something.
     copied: BTreeMap<usize, Task<()>>,
+    /// How long its moving pictures have been seen, and the wait for their next change.
+    elapsed: Duration,
+    motion: Option<Task<()>>,
 }
 
 impl EventEmitter<(Followed, Press)> for Markdown {}
+impl EventEmitter<Enlarged> for Markdown {}
 
 impl Markdown {
     pub fn new(source: &str, options: Options, choices: Choices, density: Density) -> Self {
         let prepared = prepare(source, options);
-        let shown = prepared.render(|_| ImageState::Pending);
-        let mut node = parse(&shown, Breaks::Hard);
-        prepared.links.apply(&mut node);
         Self {
-            document: Rc::new(RefCell::new(Document::new(node))),
+            document: Rc::new(RefCell::new(Document::new(prepared))),
             choices,
             density,
             place: Place::default(),
@@ -100,7 +113,65 @@ impl Markdown {
             tooltips: BTreeMap::new(),
             scrolls: Vec::new(),
             copied: BTreeMap::new(),
+            elapsed: Duration::ZERO,
+            motion: None,
         }
+    }
+
+    /// The pictures that it waits for, by where they are. [`picture_place`] tells how to get them.
+    ///
+    /// [`picture_place`]: paseo_content::links::picture_place
+    pub fn missing_pictures(&self) -> Vec<String> {
+        let document = self.document.borrow();
+        let mut missing: Vec<String> = Vec::new();
+        for image in document.images() {
+            if document.is_waiting_for(&image.source) && !missing.contains(&image.source) {
+                missing.push(image.source.clone());
+            }
+        }
+        missing
+    }
+
+    pub fn set_picture(&mut self, source: &str, picture: Picture, cx: &mut Context<Self>) {
+        let is_text = matches!(picture, Picture::Unavailable);
+        self.document
+            .borrow_mut()
+            .set_picture(source.to_owned(), picture);
+        // The figures have other numbers then, and so has what follows them.
+        self.pressed = None;
+        if let Some((selection, _)) = &self.selection
+            && is_text
+            && self.selected(cx).is_some()
+        {
+            selection.update(cx, Selection::clear);
+        }
+        cx.notify();
+    }
+
+    /// How long its moving pictures have been seen.
+    pub(crate) fn elapsed(&self) -> Duration {
+        self.elapsed
+    }
+
+    /// Draws it again when a moving picture changes, if one is in sight.
+    pub(crate) fn rest(&mut self, rest: Option<Duration>, cx: &mut Context<Self>) {
+        let Some(rest) = rest else {
+            self.motion = None;
+            return;
+        };
+        if self.motion.is_some() {
+            return;
+        }
+        let wait = cx.background_executor().timer(rest);
+        self.motion = Some(cx.spawn(async move |markdown, cx| {
+            wait.await;
+            // The text may be gone by then.
+            let _ = markdown.update(cx, |markdown, cx| {
+                markdown.elapsed += rest;
+                markdown.motion = None;
+                cx.notify();
+            });
+        }));
     }
 
     /// Lets people select in it, together with the other texts of the selection.
@@ -205,21 +276,23 @@ impl Markdown {
         }
     }
 
-    pub(crate) fn press(&mut self, link: usize, button: MouseButton) {
-        self.pressed = Some((link, button));
+    pub(crate) fn press(&mut self, on: Pressable, button: MouseButton) {
+        self.pressed = Some((on, button));
     }
 
     pub(crate) fn release(
         &mut self,
-        link: Option<usize>,
+        on: Option<Pressable>,
         event: &MouseUpEvent,
         cx: &mut Context<Self>,
     ) {
         let Some(pressed) = self.pressed.take() else {
             return;
         };
-        let Some(link) = link.filter(|link| pressed == (*link, event.button)) else {
-            return;
+        let link = match on.filter(|on| pressed == (*on, event.button)) {
+            Some(Pressable::Link(link)) => link,
+            Some(Pressable::Picture(figure)) => return self.enlarge(figure, cx),
+            None => return,
         };
         if let Some(tooltip) = self.tooltips.get(&link) {
             tooltip.update(cx, Stage::leave);
@@ -232,6 +305,12 @@ impl Markdown {
             modifiers: event.modifiers,
         };
         self.follow(link, press, cx);
+    }
+
+    fn enlarge(&self, figure: usize, cx: &mut Context<Self>) {
+        if let Some(bitmap) = self.document.borrow().bitmap(figure) {
+            cx.emit(Enlarged(bitmap.clone()));
+        }
     }
 
     /// Copies a block of code or a quote.
@@ -399,6 +478,24 @@ impl Markdown {
     /// How far one of the wide tables is scrolled.
     pub fn scrolled(&self, table: usize) -> f32 {
         self.scrolls[table]
+    }
+
+    /// For how long its moving pictures have been seen.
+    pub fn moved_for(&self) -> Duration {
+        self.elapsed
+    }
+
+    /// The middle of one of its pictures.
+    pub fn picture_at(
+        &self,
+        number: usize,
+        width: f32,
+        window: &Window,
+        cx: &App,
+    ) -> Point<Pixels> {
+        let style = Style::new(cx.theme(), self.choices.clone(), self.density);
+        let page = self.document.borrow_mut().page(&style, width, window);
+        page.pictures[number].item.area.bounds().center()
     }
 
     /// The middle of the left edge of a text, where it comes first.
