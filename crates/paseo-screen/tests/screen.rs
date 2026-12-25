@@ -212,3 +212,14 @@ fn a_size_is_never_too_small() {
     screen.resize(Size::new(300, 100));
     assert_eq!(screen.engine().size(), Size::new(300, 100));
 }
+
+/// rio-vt alone loses the letter after a character that was cut.
+#[test]
+fn nothing_is_lost_where_the_output_is_cut() {
+    let mut whole = screen(20, 2);
+    whole.write("éaéb".as_bytes());
+    let mut cut = screen(20, 2);
+    cut.write(&"éaéb".as_bytes()[..1]);
+    cut.write(&"éaéb".as_bytes()[1..]);
+    assert_eq!(cut.save(None).output, whole.save(None).output);
+}

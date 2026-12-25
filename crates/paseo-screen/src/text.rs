@@ -7,8 +7,14 @@ use crate::engine::Lines;
 pub fn line_text(lines: &impl Lines, line: usize) -> String {
     let mut text = String::new();
     let mut end = 0;
-    for column in 0..lines.columns() {
-        match lines.cell(line, column).content {
+    let mut next = 0;
+    while next < lines.columns() {
+        let column = next;
+        let content = lines.cell(line, column).content;
+        // Without wrapping, text can be written over the second half of a wide character. xterm.js
+        // skips it here.
+        next += if content == Content::Wide { 2 } else { 1 };
+        match content {
             Content::Rest => {}
             Content::Blank => text.push(' '),
             Content::Narrow | Content::Wide => {

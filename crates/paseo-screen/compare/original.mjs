@@ -14,9 +14,12 @@ const load = (name) => import(pathToFileURL(path.join(SERVER, "dist/server/termi
 const { createHeadlessTerminal } = await load("headless-terminal.js");
 const { createTerminalSerializer } = await load("terminal-serializer.js");
 
+export const createTerminal = ({ columns, rows, history }) =>
+  createHeadlessTerminal({ cols: columns, rows, scrollback: history });
+
 /** Runs one case and tells what `examples/outcomes.rs` tells about the port, without the replies. */
-export async function run({ columns, rows, history, steps }) {
-  const terminal = createHeadlessTerminal({ cols: columns, rows, scrollback: history });
+export async function run({ steps, ...sizes }) {
+  const terminal = createTerminal(sizes);
   const save = createTerminalSerializer(terminal);
   for (const step of steps) {
     if (typeof step === "string") await new Promise((done) => terminal.write(step, done));

@@ -6,12 +6,12 @@
 //! - After a terminal gets narrower while a full-screen program runs, xterm.js keeps the cells
 //!   beyond its edge. They show again when it grows, and a save writes them down.
 //! - After a terminal gets lower, xterm.js can keep some history for the next full-screen program.
-//! - Widths and marks: some vowel signs of Indian scripts, lone marks, characters without a width,
-//!   the soft hyphen, characters of Unicode 16 and 17, and marks at the end of a row that does not
-//!   wrap.
+//! - A cell takes 64 marks. xterm.js has no limit.
 //! - National character sets, such as `ESC ( A`, do nothing.
 //! - Underlines, if a program restores a cursor that it had not saved, or had saved with another.
 
+mod characters;
+mod clusters;
 mod resizing;
 mod sequences;
 mod tab_stops;
@@ -38,6 +38,9 @@ pub struct Rio {
     terminal: Terminal,
     parser: Processor,
     finder: Finder,
+    /// The start of a character that the last piece of output cut. rio-vt can lose the character
+    /// after such a one, so it only gets whole ones.
+    cut: Vec<u8>,
 }
 
 impl std::fmt::Debug for Rio {
@@ -51,6 +54,19 @@ impl std::fmt::Debug for Rio {
 }
 
 impl Rio {
+    /// Writes output that does not end within a character.
+    fn write_whole(&mut self, output: &[u8]) {
+        let mut rest = output;
+        for (at, found) in self.finder.find(output) {
+            let read = output.len() - rest.len();
+            let (before, after) = rest.split_at(at - read);
+            self.parser.advance(&mut self.terminal, before);
+            rest = after;
+            self.act_on(found, &mut rest);
+        }
+        self.parser.advance(&mut self.terminal, rest);
+    }
+
     fn act_on(&mut self, found: Found, rest: &mut &[u8]) {
         let terminal = &mut self.terminal;
         match found {
@@ -83,19 +99,22 @@ impl Engine for Rio {
             terminal: Terminal::new(size, history),
             parser: Processor::default(),
             finder: Finder::default(),
+            cut: vec![],
         }
     }
 
     fn write(&mut self, output: &[u8]) -> Vec<Signal> {
-        let mut rest = output;
-        for (at, found) in self.finder.find(output) {
-            let read = output.len() - rest.len();
-            let (before, after) = rest.split_at(at - read);
-            self.parser.advance(&mut self.terminal, before);
-            rest = after;
-            self.act_on(found, &mut rest);
+        self.terminal.start_output();
+        if self.cut.is_empty() {
+            let (whole, cut) = output.split_at(output.len() - cut_character(output));
+            self.cut.extend(cut);
+            self.write_whole(whole);
+        } else {
+            let mut joined = std::mem::take(&mut self.cut);
+            joined.extend(output);
+            self.cut = joined.split_off(joined.len() - cut_character(&joined));
+            self.write_whole(&joined);
         }
-        self.parser.advance(&mut self.terminal, rest);
         self.terminal.take_signals()
     }
 
@@ -177,6 +196,17 @@ impl Engine for Rio {
     }
 }
 
+/// How many bytes at the end are the start of a character that is not complete.
+fn cut_character(output: &[u8]) -> usize {
+    (1..=output.len().min(3))
+        .find(|&length| output[output.len() - length] >= 0xc0)
+        .filter(|&length| {
+            let end = std::str::from_utf8(&output[output.len() - length..]);
+            end.is_err_and(|error| error.error_len().is_none())
+        })
+        .unwrap_or(0)
+}
+
 /// The lines of one of rio-vt's grids.
 #[derive(Clone, Copy)]
 pub struct RioLines<'a> {
@@ -223,18 +253,10 @@ impl Lines for RioLines<'_> {
 
     fn cell(&self, line: usize, column: usize) -> Cell {
         let square = self.square(line, column);
-        let content = content(square);
-        let mut style = style(&self.grid.style_of(&square));
-        if content == Content::Blank {
-            style = Style {
-                background: style.background,
-                ..Style::default()
-            };
-        }
         let linked = is_linked(self.grid, square);
         Cell {
-            content,
-            style: with_link(style, linked),
+            content: content(square),
+            style: with_link(style(&self.grid.style_of(&square)), linked),
             linked,
         }
     }

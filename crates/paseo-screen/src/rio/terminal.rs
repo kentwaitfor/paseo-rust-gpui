@@ -10,12 +10,13 @@ use rio_vt::crosswords::attr::Attr;
 use rio_vt::crosswords::grid::row::{Row, SemanticPrompt};
 use rio_vt::crosswords::grid::{Dimensions, Grid};
 use rio_vt::crosswords::pos::{CharsetIndex, Column, Cursor, Line, Pos, StandardCharset};
-use rio_vt::crosswords::square::{Hyperlink, Square, Wide};
+use rio_vt::crosswords::square::{CellFlags, Hyperlink, Square, Wide};
 use rio_vt::crosswords::style::Style;
 use rio_vt::crosswords::{Crosswords, CrosswordsSize, Mode as Flags};
 use rio_vt::event::{EventListener, ProgramStatus, ProgressReport, WindowId};
 use rio_vt::performer::handler::{Handler, ScpCharPath, ScpUpdateMode};
 
+use super::clusters::Cluster;
 use super::tab_stops::TabStops;
 use super::{OVERLINE, content, is_linked, place_of_cursor, resizing};
 use crate::cell::Content;
@@ -92,8 +93,10 @@ pub struct Terminal {
     /// The character sets that programs chose, which both screens share. The rest are plain.
     charsets: Vec<StandardCharset>,
     charset: CharsetIndex,
-    /// Nothing but text came since the last character, so a mark can join it.
-    joins: bool,
+    /// The text before the cursor, if nothing else came after it. Only then can a mark join it.
+    last: Option<Cluster>,
+    /// The next text starts a new piece of output, or comes after the size changed.
+    fresh: bool,
     /// The next line feed comes from a sequence that only moves the cursor.
     index_next: bool,
     repeats: Option<Repeat>,
@@ -111,9 +114,7 @@ impl Terminal {
         let (columns, rows) = (usize::from(size.columns()), usize::from(size.rows()));
         let size = CrosswordsSize::new(columns, rows);
         let window = WindowId::from(0);
-        let mut vt = Crosswords::new(size, RioShape::Block, Nobody, window, 0, history);
-        // Paseo measures text with xterm.js's add-on for grapheme clusters.
-        vt.set_private_mode(NamedPrivateMode::GraphemeCluster.into());
+        let vt = Crosswords::new(size, RioShape::Block, Nobody, window, 0, history);
         Self {
             vt,
             signals: vec![],
@@ -126,7 +127,8 @@ impl Terminal {
             wraps_backwards: false,
             charsets: vec![],
             charset: CharsetIndex::G0,
-            joins: false,
+            last: None,
+            fresh: true,
             index_next: false,
             repeats: None,
         }
@@ -166,7 +168,7 @@ impl Terminal {
     }
 
     pub fn signal(&mut self, signal: Signal) {
-        self.joins = false;
+        self.last = None;
         self.signals.push(signal);
     }
 
@@ -184,6 +186,7 @@ impl Terminal {
     }
 
     pub fn set_overline(&mut self, on: bool) {
+        self.last = None;
         self.vt
             .grid
             .update_template_style(|style| style.flags.set(OVERLINE, on));
@@ -205,7 +208,13 @@ impl Terminal {
         result
     }
 
+    /// Call this before each piece of output.
+    pub fn start_output(&mut self) {
+        self.fresh = true;
+    }
+
     pub fn resize(&mut self, size: Size) {
+        self.fresh = true;
         let (columns, rows) = (usize::from(size.columns()), usize::from(size.rows()));
         for side in &mut self.sides {
             side.margins = Margins { top: 0, end: rows };
@@ -252,7 +261,7 @@ impl Terminal {
     }
 
     pub fn soft_reset(&mut self) {
-        self.joins = false;
+        self.last = None;
         self.vt
             .set_private_mode(NamedPrivateMode::ShowCursor.into());
         self.vt.set_private_mode(NamedPrivateMode::LineWrap.into());
@@ -295,7 +304,7 @@ impl Terminal {
         self.repeats = Some(Repeat::Last);
         write(self);
         self.repeats = None;
-        self.joins = false;
+        self.last = None;
     }
 }
 
@@ -320,6 +329,13 @@ impl Terminal {
 
     fn set_row(&mut self, row: usize) {
         self.vt.grid.cursor.pos.row = Line(row as i32);
+    }
+
+    /// Puts the cursor in this column, or behind the last one.
+    fn go_to(&mut self, column: usize) {
+        let columns = self.columns();
+        self.set_column(column.min(columns - 1));
+        self.vt.grid.cursor.should_wrap = column >= columns;
     }
 
     fn set_column(&mut self, column: usize) {
@@ -361,7 +377,7 @@ impl Terminal {
     }
 
     fn move_by_tabs(&mut self, count: u16, next: fn(&TabStops, usize) -> usize) {
-        self.joins = false;
+        self.last = None;
         if self.vt.grid.cursor.should_wrap {
             return;
         }
@@ -402,14 +418,38 @@ impl Terminal {
             return grid.blank_with_bg(style.bg);
         }
         // `blank_with_bg` would turn it into a color of the palette of 256.
-        grid.set_template_style(Style {
+        self.styled(Style {
             bg: style.bg,
             ..Style::default()
-        });
-        grid.sync_template_style();
-        let blank = Square::default().with_style_id(grid.template_style_id());
+        })
+    }
+
+    /// Scrolls the margins up by one row, for a cursor on the last one.
+    fn scroll(&mut self) {
+        let pen = self.vt.grid.template_style();
+        let erased = Style {
+            bg: pen.bg,
+            ..Style::default()
+        };
+        if pen == erased {
+            return self.vt.linefeed();
+        }
+        // rio-vt would give the new row the whole style.
+        self.vt.grid.set_template_style(erased);
+        self.vt.grid.sync_template_style();
+        self.vt.linefeed();
+        self.vt.grid.set_template_style(pen);
+    }
+
+    /// An empty cell in this style.
+    fn styled(&mut self, style: Style) -> Square {
+        let grid = &mut self.vt.grid;
+        let pen = grid.template_style();
         grid.set_template_style(style);
-        blank
+        grid.sync_template_style();
+        let cell = Square::default().with_style_id(grid.template_style_id());
+        grid.set_template_style(pen);
+        cell
     }
 
     fn pen_is_linked(&self) -> bool {
@@ -505,15 +545,19 @@ impl Terminal {
     }
 
     /// Changes the cells of the cursor's row. `change` gets them, the cursor's column and a blank
-    /// cell. The row runs on as before.
+    /// cell.
     fn edit_row(&mut self, change: impl FnOnce(&mut [Square], usize, Square)) {
         let blank = self.blank();
         let (column, row) = self.cursor();
-        let row = row as i32;
+        self.change_row(row as i32, |cells| change(cells, column, blank));
+    }
+
+    /// Changes the cells of a row, which runs on as before.
+    fn change_row(&mut self, row: i32, change: impl FnOnce(&mut [Square])) {
         let runs_on = self.runs_on(row);
         self.set_runs_on(row, false);
         let line = &mut self.vt.grid[Line(row)];
-        change(&mut line.inner, column, blank);
+        change(&mut line.inner);
         // Tells rio-vt that every cell may have changed.
         line.last_mut();
         line.has_styles = true;
@@ -522,151 +566,223 @@ impl Terminal {
     }
 }
 
-// Text.
+// Text. This follows xterm.js's `InputHandler.print`.
 impl Terminal {
-    /// Writes text of this width, which stays in one row, and leaves what xterm.js leaves: no half
-    /// of a wide character, and the marks of lines that run on.
-    fn place(&mut self, width: usize, write: impl FnOnce(&mut Self)) {
-        let columns = self.columns();
-        let (column, _) = self.cursor();
-        if column + width <= columns {
-            self.place_in_row(width, write);
-        } else if self.mode().contains(Flags::LINE_WRAP) {
-            self.place_after_wrap(write);
-        } else if width == 2 {
-            // Without room xterm.js drops it, and the cursor rests on the last column.
-            write(self);
-            self.set_column(columns - 1);
-        } else {
-            self.place_in_row(width, write);
-        }
-    }
-
-    fn place_in_row(&mut self, width: usize, write: impl FnOnce(&mut Self)) {
+    /// Text that starts in the middle of a wide character leaves nothing of it.
+    fn start_text(&mut self) {
         let (column, row) = self.cursor();
-        let line = Line(row as i32);
-        let cells = &self.vt.grid[line].inner;
-        let is_rest = |at: usize| {
-            cells
-                .get(at)
-                .is_some_and(|cell| cell.wide() == Wide::Spacer)
-        };
-        let cuts_before = column > 0 && is_rest(column);
-        let cuts_next = is_rest(column + 1);
-        let cuts_after = is_rest(column + width);
-        let runs_on = self.runs_on(row as i32);
-        let inserts = self.mode().contains(Flags::INSERT);
-        if inserts {
-            self.set_runs_on(row as i32, false);
-        }
-
-        write(self);
-
-        let blank = self.blank();
-        if cuts_before {
-            self.vt.grid[line].inner[column - 1] = blank;
-        }
-        let (now, row_now) = self.cursor();
-        // A mark can make the character before it one column wider.
-        let cut =
-            cuts_after && now == column + width || width < 2 && cuts_next && now == column + 1;
-        if row_now == row && cut {
-            self.vt.grid[line].inner[now] = blank;
-        }
-        if inserts || now >= self.columns() || column + width >= self.columns() {
-            self.set_runs_on(row as i32, runs_on);
-        }
-    }
-
-    fn place_after_wrap(&mut self, write: impl FnOnce(&mut Self)) {
-        let (columns, rows) = (self.columns(), self.rows());
-        let last = Column(columns - 1);
-        let (column, row) = self.cursor();
-        let line = row as i32;
-        let margins = self.margins();
-        let ends_margins = row + 1 == margins.end;
-        let last_cell = self.vt.grid[Line(line)][last];
-        let runs_on = self.runs_on(line);
-        let continued = (ends_margins && !self.whole_screen_scrolls()).then(|| self.continued());
-        let next_runs_on = (self.mode().contains(Flags::INSERT) && row + 1 < margins.end.min(rows))
-            .then(|| self.runs_on(line + 1));
-        let first_continues = self.first_continues();
-        if ends_margins {
-            self.note_line_that_falls_out();
-        }
-
-        write(self);
-
-        if self.cursor().0 >= column {
-            // It was a mark that joined the last character, so nothing wrapped.
-            self.side_mut().first_continues = first_continues;
-            self.set_runs_on(line, runs_on);
-            return;
-        }
-        if let Some(mut continued) = continued {
-            continued.remove(margins.top);
-            continued.insert(row, true);
-            self.set_continued(&continued);
-        }
-        if row + 1 == rows && row >= margins.end {
-            // Below the margins the last row wraps onto itself.
-            self.set_runs_on(line - 1, true);
-        }
-        if let Some(runs_on) = next_runs_on {
-            self.set_runs_on(line + 1, runs_on);
-        }
-
-        let above: Line = self.vt.grid.cursor.pos.row - 1;
-        if above.0 < -(self.vt.grid.history_size() as i32) {
-            return;
-        }
-        let mut blank = self.blank();
-        if column < columns {
-            // The gap before a wide character that did not fit is empty.
-            self.vt.grid[above].inner[column..].fill(blank);
-            blank.set_wrapline(true);
-            self.vt.grid[above][last] = blank;
-        } else if row + 1 < rows || ends_margins {
-            // A mark can make the last character too wide for its place, so that it moves down.
-            let mut now = self.vt.grid[above][last];
-            now.set_wrapline(last_cell.wrapline());
-            if now != last_cell {
-                blank.set_wrapline(true);
-                self.vt.grid[above][last] = blank;
+        let starts = std::mem::take(&mut self.fresh) || self.last.is_none();
+        if starts && column > 0 {
+            let before = self.vt.grid[Line(row as i32)][Column(column - 1)];
+            if before.is_wide() {
+                let blank = self.pen_cell('\0');
+                self.edit_row(|cells, column, _| cells[column - 1] = blank);
             }
+        }
+    }
+
+    /// So does text that ends there.
+    fn end_text(&mut self) {
+        let (column, row) = self.cursor();
+        if column < self.columns()
+            && self.vt.grid[Line(row as i32)][Column(column)].wide() == Wide::Spacer
+        {
+            let blank = self.pen_cell('\0');
+            self.edit_row(|cells, column, _| cells[column] = blank);
         }
     }
 
     fn write_character(&mut self, character: char) {
-        let joins = std::mem::replace(&mut self.joins, true);
-        let width = rio_vt::codepoint_width::codepoint_width(character as u32);
-        let width = width.map_or(0, usize::from);
-        if joins || character.is_ascii() {
-            let was_full = self.cursor().0 >= self.columns();
-            self.place(width, |terminal| terminal.vt.input(character));
-            // A mark that widens the last character takes it to the next row.
-            if was_full && !self.vt.grid.cursor.should_wrap {
-                let row = self.vt.grid.cursor.pos.row.0;
-                self.set_runs_on(row - 1, true);
-            }
+        if character == BYTE_ORDER_MARK {
             return;
         }
-        // xterm.js joins a mark only to text that came right before it, and rio-vt to whatever is
-        // in the cell before the cursor.
-        let clusters = NamedPrivateMode::GraphemeCluster;
-        self.vt.unset_private_mode(clusters.into());
-        self.place(width, |terminal| terminal.vt.input(character));
-        self.vt.set_private_mode(clusters.into());
+        self.start_text();
+        if character == SOFT_HYPHEN {
+            return;
+        }
+        let character = match character {
+            '\0'..='~' => self.vt.grid.cursor.charsets[self.charset].map(character),
+            _ => character,
+        };
+        let (now, joined) = match self.last {
+            None => (Cluster::start(character), None),
+            Some(last) => {
+                let (now, joins) = last.followed_by(character);
+                (now, joins.then_some(last.width()))
+            }
+        };
+        self.write_cluster(character, now.width(), joined);
+        self.last = Some(now);
+        self.end_text();
     }
 
-    /// The text of the cell before the cursor.
+    /// Writes a character that makes its cluster this wide. `joined` is the width of the text before
+    /// it, if it belongs to the same cluster.
+    fn write_cluster(&mut self, character: char, width: usize, joined: Option<usize>) {
+        let columns = self.columns();
+        let old_width = joined.unwrap_or(0);
+        if self.cursor().0 + width > columns + old_width {
+            if self.mode().contains(Flags::LINE_WRAP) {
+                self.wrap(old_width);
+            } else {
+                self.set_column(columns - 1);
+                if width == 2 {
+                    // Without room xterm.js drops it.
+                    return;
+                }
+            }
+        }
+        let (column, row) = self.cursor();
+        let rest = {
+            let mut rest = self.pen_cell(' ');
+            rest.set_wide(Wide::Spacer);
+            rest
+        };
+        if joined.is_some() && column > 0 {
+            let before = self.vt.grid[Line(row as i32)][Column(column - 1)];
+            let back = if before.wide() == Wide::Spacer { 2 } else { 1 };
+            self.add_mark(column.saturating_sub(back), character, width);
+            let end = column + width.saturating_sub(old_width);
+            if end > column {
+                self.edit_row(|cells, column, _| cells[column..end].fill(rest));
+            }
+            self.go_to(end);
+            return;
+        }
+        let mut cell = self.pen_cell(character);
+        if width == 2 {
+            cell.set_wide(Wide::Wide);
+        }
+        let inserts = self.mode().contains(Flags::INSERT);
+        let blank = self.pen_cell('\0');
+        self.edit_row(|cells, column, _| {
+            if inserts {
+                insert(cells, column, width, blank);
+            }
+            cells[column] = cell;
+            cells[column + 1..column + width].fill(rest);
+        });
+        self.go_to(column + width);
+    }
+
+    /// Goes on in the next row, and takes the last `moved` columns along.
+    fn wrap(&mut self, moved: usize) {
+        let columns = self.columns();
+        let (column, row) = self.cursor();
+        let from = column.saturating_sub(moved);
+        let scrolls = row + 1 == self.margins().end;
+        let mut taken = [Square::default(); 2];
+        taken[..column - from].copy_from_slice(&self.vt.grid[Line(row as i32)].inner[from..column]);
+
+        self.index();
+        let now = self.row_of_cursor();
+        self.set_runs_on(now as i32 - 1, true);
+        // Below the margins the last row wraps onto itself.
+        let old = if now == row && !scrolls {
+            now as i32
+        } else {
+            now as i32 - 1
+        };
+        self.set_column(0);
+        if moved > 0 {
+            self.edit_row(|cells, _, _| {
+                for (cell, mut taken) in cells.iter_mut().zip(taken).take(moved) {
+                    taken.set_wrapline(false);
+                    *cell = taken;
+                }
+            });
+        }
+        if from < columns && old >= -(self.vt.grid.history_size() as i32) {
+            let blank = self.pen_cell('\0');
+            self.change_row(old, |cells| cells[from..].fill(blank));
+        }
+        self.set_column(moved);
+    }
+
+    /// Adds a character to the text of a cell in the cursor's row, which may get wider.
+    fn add_mark(&mut self, column: usize, mark: char, width: usize) {
+        let row = self.row_of_cursor() as i32;
+        let mut cell = self.vt.grid[Line(row)][Column(column)];
+        match content(cell) {
+            Content::Blank | Content::Rest => {
+                let style = self.vt.grid.style_of(&cell);
+                cell = self.styled(style);
+                cell.set_c(mark);
+            }
+            Content::Narrow | Content::Wide => {
+                let table = &self.vt.grid.extras_table;
+                let extras = cell.extras_id_checked().and_then(|id| table.get(id));
+                let mut extras = extras.cloned().unwrap_or_default();
+                if extras.zerowidth.len() < MOST_MARKS {
+                    extras.zerowidth.push(mark);
+                    // It is 0 when rio-vt has no space left.
+                    let id = self.vt.grid.alloc_extras(extras);
+                    if id != 0 {
+                        cell.set_extras_id(Some(id));
+                        cell.insert_cell_flag(CellFlags::GRAPHEME);
+                    }
+                }
+            }
+        }
+        cell.set_wide(if width == 2 { Wide::Wide } else { Wide::Narrow });
+        cell.set_wrapline(false);
+        self.change_row(row, |cells| cells[column] = cell);
+    }
+
+    /// A cell with this character, in the style and the link that are on.
+    fn pen_cell(&mut self, character: char) -> Square {
+        let grid = &mut self.vt.grid;
+        grid.sync_template_style();
+        let template = grid.cursor.template;
+        let mut cell = Square::default().with_style_id(template.style_id());
+        cell.set_extras_id(template.extras_id());
+        cell.set_cell_flags(template.cell_flags());
+        cell.set_c(character);
+        cell
+    }
+
+    /// Writes plain text that fits in the row.
+    fn write_plain(&mut self, text: &str) {
+        let (column, row) = self.cursor();
+        let row = row as i32;
+        let end = column + text.len();
+        let runs_on = self.runs_on(row);
+        let cells = &mut self.vt.grid[Line(row)].inner[column..end];
+        if cells.iter().any(|cell| cell.needs_wide_cleanup()) {
+            // rio-vt would clean up around them in its own way.
+            cells.fill(Square::default());
+        }
+        self.vt.input_ascii_str(text);
+        if end == self.columns() {
+            self.set_runs_on(row, runs_on);
+        }
+    }
+
+    /// The text of the cluster before the cursor.
     fn last_text(&self) -> Vec<char> {
         let (column, row) = self.cursor();
-        let line = Line(row as i32);
-        let is_wide = column > 1 && self.vt.grid[line][Column(column - 1)].wide() == Wide::Spacer;
-        let start = column.saturating_sub(if is_wide { 2 } else { 1 });
-        let place = Pos::new(line, Column(start));
-        self.vt.grid.cell_text(place).collect()
+        let width = self.last.map_or(1, Cluster::width);
+        let Some(column) = column.checked_sub(width) else {
+            return vec![];
+        };
+        let place = Pos::new(Line(row as i32), Column(column));
+        match content(self.vt.grid[place]) {
+            Content::Blank | Content::Rest => vec![],
+            Content::Narrow | Content::Wide => self.vt.grid.cell_text(place).collect(),
+        }
+    }
+}
+
+/// Makes room as xterm.js's `BufferLine.insertCells` does.
+fn insert(cells: &mut [Square], column: usize, count: usize, blank: Square) {
+    if column > 0 && cells[column - 1].is_wide() {
+        cells[column - 1] = blank;
+    }
+    let count = count.min(cells.len() - column);
+    cells[column..].rotate_right(count);
+    cells[column..column + count].fill(blank);
+    if let Some(last) = cells.last_mut().filter(|last| last.is_wide()) {
+        *last = blank;
     }
 }
 
@@ -688,7 +804,7 @@ fn erase(cells: &mut [Square], from: usize, to: usize, blank: Square) {
 macro_rules! leave_to_rio {
     ($($name:ident($($argument:ident: $type:ty),*);)*) => {
         $(fn $name(&mut self, $($argument: $type),*) {
-            self.joins = false;
+            self.last = None;
             self.vt.$name($($argument),*);
         })*
     };
@@ -732,7 +848,7 @@ impl Handler for Terminal {
             return self.write_character(character);
         };
         // Only text that came right before the sequence is repeated.
-        if !self.joins {
+        if self.last.is_none() {
             self.repeats = Some(repeat);
             return;
         }
@@ -747,14 +863,27 @@ impl Handler for Terminal {
     }
 
     fn input_ascii_str(&mut self, text: &str) {
-        self.joins = true;
-        let columns = self.columns();
+        let is_plain = self.vt.grid.cursor.charsets[self.charset] == StandardCharset::Ascii
+            && !self.mode().contains(Flags::INSERT);
+        let wraps = self.mode().contains(Flags::LINE_WRAP);
         let mut rest = text;
         while !rest.is_empty() {
-            // One row at a time. A pending wrap takes one character to happen.
-            let room = columns - self.cursor().0;
-            let (now, later) = rest.split_at(room.clamp(1, rest.len()));
-            self.place(now.len(), |terminal| terminal.vt.input_ascii_str(now));
+            let room = self.columns() - self.cursor().0;
+            let joins = self.last.is_some_and(Cluster::joins_ascii);
+            if !is_plain || joins || room == 0 && !wraps {
+                self.write_character(char::from(rest.as_bytes()[0]));
+                rest = &rest[1..];
+                continue;
+            }
+            self.start_text();
+            if room == 0 {
+                self.wrap(0);
+            }
+            let room = self.columns() - self.cursor().0;
+            let (now, later) = rest.split_at(room.min(rest.len()));
+            self.write_plain(now);
+            self.last = Some(Cluster::PLAIN);
+            self.end_text();
             rest = later;
         }
     }
@@ -766,7 +895,7 @@ impl Handler for Terminal {
     }
 
     fn terminal_attribute(&mut self, attribute: Attr) {
-        self.joins = false;
+        self.last = None;
         let attribute = match attribute {
             // This is the code 21, which xterm.js reads in the newer way.
             Attr::CancelBold => Attr::DoubleUnderline,
@@ -792,7 +921,7 @@ impl Handler for Terminal {
     }
 
     fn set_hyperlink(&mut self, link: Option<Hyperlink>) {
-        self.joins = false;
+        self.last = None;
         self.link.clone_from(&link);
         self.vt.set_hyperlink(link);
     }
@@ -803,22 +932,22 @@ impl Handler for Terminal {
 
     /// Paseo does not allow programs to keep a stack of titles.
     fn push_title(&mut self) {
-        self.joins = false;
+        self.last = None;
     }
 
     fn pop_title(&mut self) {
-        self.joins = false;
+        self.last = None;
     }
 
     fn identify_terminal(&mut self, prefix: Option<char>) {
-        self.joins = false;
+        self.last = None;
         if prefix.is_none() {
             self.signal(Signal::Question(Question::Attributes));
         }
     }
 
     fn device_status(&mut self, question: usize) {
-        self.joins = false;
+        self.last = None;
         match question {
             5 => self.signal(Signal::Question(Question::Status)),
             6 => self.ask_for_cursor(false),
@@ -827,14 +956,14 @@ impl Handler for Terminal {
     }
 
     fn report_private_mode(&mut self, mode: PrivateMode) {
-        self.joins = false;
+        self.last = None;
         if mode.raw() == SCHEME_NEWS {
             self.signal(Signal::Question(Question::SchemeNews));
         }
     }
 
     fn dynamic_color_sequence(&mut self, code: String, _: usize, _: &str) {
-        self.joins = false;
+        self.last = None;
         let question = match code.as_str() {
             "10" => Question::Foreground,
             "11" => Question::Background,
@@ -845,7 +974,7 @@ impl Handler for Terminal {
     }
 
     fn set_cursor_style(&mut self, shape: Option<RioShape>, blinking: bool) {
-        self.joins = false;
+        self.last = None;
         self.cursor_style = shape.map(|shape| CursorStyle {
             shape: match shape {
                 RioShape::Underline => CursorShape::Underline,
@@ -868,8 +997,6 @@ impl Handler for Terminal {
         if kept.contains(Flags::LINE_FEED_NEW_LINE) {
             self.vt.set_mode(NamedMode::LineFeedNewLine.into());
         }
-        self.vt
-            .set_private_mode(NamedPrivateMode::GraphemeCluster.into());
         let (columns, rows) = (self.columns(), self.rows());
         self.sides = [Side::new(columns, rows), Side::new(columns, rows)];
         self.link = None;
@@ -881,7 +1008,7 @@ impl Handler for Terminal {
     }
 
     fn set_private_mode(&mut self, mode: PrivateMode) {
-        self.joins = false;
+        self.last = None;
         match mode.raw() {
             SCHEME_NEWS => self.signal(Signal::SchemeNews(true)),
             ALTERNATE_AND_CURSOR if self.is_alternate() => self.save_cursor_position(),
@@ -893,6 +1020,10 @@ impl Handler for Terminal {
                 self.vt.set_private_mode(SWITCH.into());
                 self.show_charsets();
                 self.show_margins();
+                let blank = self.blank();
+                for row in 0..self.rows() {
+                    self.fill_row(row, blank);
+                }
             }
             OLD_ALTERNATE | ALTERNATE => {}
             SAVED_CURSOR => self.save_cursor_position(),
@@ -913,7 +1044,7 @@ impl Handler for Terminal {
     }
 
     fn unset_private_mode(&mut self, mode: PrivateMode) {
-        self.joins = false;
+        self.last = None;
         match mode.raw() {
             SCHEME_NEWS => self.signal(Signal::SchemeNews(false)),
             code @ (OLD_ALTERNATE | ALTERNATE | ALTERNATE_AND_CURSOR) if self.is_alternate() => {
@@ -960,13 +1091,13 @@ impl Handler for Terminal {
     }
 
     fn set_active_charset(&mut self, index: CharsetIndex) {
-        self.joins = false;
+        self.last = None;
         self.charset = index;
         self.vt.set_active_charset(index);
     }
 
     fn configure_charset(&mut self, index: CharsetIndex, charset: StandardCharset) {
-        self.joins = false;
+        self.last = None;
         let number = index as usize;
         if self.charsets.len() <= number {
             self.charsets.resize(number + 1, StandardCharset::Ascii);
@@ -976,7 +1107,7 @@ impl Handler for Terminal {
     }
 
     fn save_cursor_position(&mut self) {
-        self.joins = false;
+        self.last = None;
         let mode = self.mode();
         let line = self.vt.grid.history_size() + self.row_of_cursor();
         let linked = self.pen_is_linked();
@@ -992,7 +1123,7 @@ impl Handler for Terminal {
     }
 
     fn restore_cursor_position(&mut self) {
-        self.joins = false;
+        self.last = None;
         self.vt.restore_cursor_position();
         let saved = self.side().clone();
         self.link_pen(saved.saved_linked);
@@ -1020,7 +1151,7 @@ impl Handler for Terminal {
     }
 
     fn set_scrolling_region(&mut self, top: usize, bottom: Option<usize>) {
-        self.joins = false;
+        self.last = None;
         let rows = self.rows();
         let end = bottom.unwrap_or(rows).min(rows);
         if top < end {
@@ -1030,7 +1161,7 @@ impl Handler for Terminal {
     }
 
     fn move_up(&mut self, count: usize) {
-        self.joins = false;
+        self.last = None;
         self.drop_pending_wrap();
         let row = self.row_of_cursor();
         let top = self.margins().top;
@@ -1040,7 +1171,7 @@ impl Handler for Terminal {
     }
 
     fn move_down(&mut self, count: usize) {
-        self.joins = false;
+        self.last = None;
         self.drop_pending_wrap();
         let row = self.row_of_cursor();
         let end = self.margins().end;
@@ -1059,18 +1190,18 @@ impl Handler for Terminal {
     }
 
     fn scroll_up(&mut self, count: usize) {
-        self.joins = false;
+        self.last = None;
         self.move_rows_up(self.margins(), count);
     }
 
     fn scroll_down(&mut self, count: usize) {
-        self.joins = false;
+        self.last = None;
         // Only here xterm.js does not use the background that is on.
         self.move_rows_down(self.margins(), count, Square::default());
     }
 
     fn delete_lines(&mut self, count: usize) {
-        self.joins = false;
+        self.last = None;
         self.drop_pending_wrap();
         let (top, margins) = (self.row_of_cursor(), self.margins());
         if margins.contain(top) {
@@ -1080,7 +1211,7 @@ impl Handler for Terminal {
     }
 
     fn insert_blank_lines(&mut self, count: usize) {
-        self.joins = false;
+        self.last = None;
         self.drop_pending_wrap();
         let (top, margins) = (self.row_of_cursor(), self.margins());
         if margins.contain(top) {
@@ -1091,7 +1222,7 @@ impl Handler for Terminal {
     }
 
     fn reverse_index(&mut self) {
-        self.joins = false;
+        self.last = None;
         self.drop_pending_wrap();
         let (row, margins) = (self.row_of_cursor(), self.margins());
         if row == margins.top {
@@ -1103,7 +1234,7 @@ impl Handler for Terminal {
     }
 
     fn insert_blank(&mut self, count: usize) {
-        self.joins = false;
+        self.last = None;
         self.drop_pending_wrap();
         self.edit_row(|cells, column, blank| {
             if column > 0 && cells[column - 1].is_wide() {
@@ -1120,7 +1251,7 @@ impl Handler for Terminal {
     }
 
     fn delete_chars(&mut self, count: usize) {
-        self.joins = false;
+        self.last = None;
         self.drop_pending_wrap();
         self.edit_row(|cells, column, blank| {
             let columns = cells.len();
@@ -1137,7 +1268,7 @@ impl Handler for Terminal {
     }
 
     fn erase_chars(&mut self, count: Column) {
-        self.joins = false;
+        self.last = None;
         self.drop_pending_wrap();
         self.edit_row(|cells, column, blank| {
             erase(cells, column, column.saturating_add(count.0), blank);
@@ -1145,7 +1276,7 @@ impl Handler for Terminal {
     }
 
     fn backspace(&mut self) {
-        self.joins = false;
+        self.last = None;
         if !self.wraps_backwards {
             return self.vt.backspace();
         }
@@ -1168,13 +1299,13 @@ impl Handler for Terminal {
     }
 
     fn set_horizontal_tabstop(&mut self) {
-        self.joins = false;
+        self.last = None;
         let column = self.cursor().0;
         self.side_mut().tabs.set(column, true);
     }
 
     fn clear_tabs(&mut self, mode: TabulationClearMode) {
-        self.joins = false;
+        self.last = None;
         let column = self.cursor().0;
         match mode {
             TabulationClearMode::Current => self.side_mut().tabs.set(column, false),
@@ -1195,7 +1326,7 @@ impl Handler for Terminal {
     }
 
     fn linefeed(&mut self) {
-        self.joins = false;
+        self.last = None;
         let only_moves = std::mem::take(&mut self.index_next);
         let row = self.row_of_cursor();
         let margins = self.margins();
@@ -1203,8 +1334,10 @@ impl Handler for Terminal {
         let continued = (scrolls && !self.whole_screen_scrolls()).then(|| self.continued());
         if scrolls {
             self.note_line_that_falls_out();
+            self.scroll();
+        } else {
+            self.vt.linefeed();
         }
-        self.vt.linefeed();
         if !only_moves && self.mode().contains(Flags::LINE_FEED_NEW_LINE) {
             self.vt.carriage_return();
         }
@@ -1221,7 +1354,7 @@ impl Handler for Terminal {
     }
 
     fn clear_line(&mut self, mode: LineClearMode) {
-        self.joins = false;
+        self.last = None;
         let (column, row) = self.cursor();
         self.edit_row(|cells, column, blank| match mode {
             LineClearMode::Right => erase(cells, column, usize::MAX, blank),
@@ -1239,7 +1372,7 @@ impl Handler for Terminal {
     }
 
     fn clear_screen(&mut self, mode: ClearMode) {
-        self.joins = false;
+        self.last = None;
         let (column, row) = self.cursor();
         let mut continued = self.continued();
         let gone = match mode {
@@ -1283,6 +1416,11 @@ const CHARSETS: [CharsetIndex; 4] = [
     CharsetIndex::G2,
     CharsetIndex::G3,
 ];
+
+const BYTE_ORDER_MARK: char = '\u{feff}';
+const SOFT_HYPHEN: char = '\u{ad}';
+/// More than any script needs. Each one copies those before it.
+const MOST_MARKS: usize = 64;
 
 const SWITCH: NamedPrivateMode = NamedPrivateMode::SwapScreenAndSetRestoreCursor;
 
