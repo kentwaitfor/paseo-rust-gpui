@@ -12,6 +12,7 @@ use paseo_client::chat::Place;
 use paseo_client::chats::{self, Around, Chats};
 use paseo_client::checkouts::{self, Checkouts};
 use paseo_client::connection::{Effect, MeasurementId, QuestionId, SocketId, SubscriptionId};
+use paseo_client::daemon_config::{self, DaemonConfig};
 use paseo_client::directory::{self, Directory, Intent, IntentId, StopId, WishId, WishNews};
 use paseo_client::files::{self, Folder, Read, ReadFile};
 use paseo_client::hello::{Introduction, ServerInfo};
@@ -50,6 +51,7 @@ pub struct Client {
     chats: watch::Receiver<chats::Shown>,
     pub(crate) checkouts: watch::Receiver<checkouts::Shown>,
     pub(crate) terminals: watch::Receiver<terminals::Shown>,
+    config: watch::Receiver<daemon_config::Shown>,
 }
 
 /// How the connection is right now.
@@ -106,6 +108,7 @@ pub(crate) enum Order {
     WithChats(ChatWork),
     WithCheckouts(CheckoutWork),
     WithTerminals(TerminalWork),
+    FollowConfig,
 }
 
 /// Names a subscription before the connection knows of it.
@@ -293,6 +296,15 @@ impl Client {
         FollowedChats {
             shown: self.chats.clone(),
             _directory: self.directory(),
+        }
+    }
+
+    /// The settings of the daemon. The first call makes the client keep them up to date, over all
+    /// connections to come.
+    pub fn daemon_config(&self) -> FollowedConfig {
+        let _ = self.orders.send(Order::FollowConfig);
+        FollowedConfig {
+            shown: self.config.clone(),
         }
     }
 
@@ -522,6 +534,11 @@ impl<R: Resource> Synced<R> {
         self.shown.borrow().clone()
     }
 
+    /// Has what is to see, for those who can't wait with [`Synced::changed`].
+    pub(crate) fn changes(&self) -> watch::Receiver<Shown<R>> {
+        self.shown.clone()
+    }
+
     /// Waits until there is something else to see. `None` if the client is closed.
     pub async fn changed(&mut self) -> Option<Shown<R>> {
         self.shown.changed().await.ok()?;
@@ -635,6 +652,23 @@ impl FollowedChats {
     }
 }
 
+/// The settings of a daemon.
+pub struct FollowedConfig {
+    shown: watch::Receiver<daemon_config::Shown>,
+}
+
+impl FollowedConfig {
+    pub fn shown(&self) -> daemon_config::Shown {
+        self.shown.borrow().clone()
+    }
+
+    /// Waits until there is something else to see. `None` if the client is closed.
+    pub async fn changed(&mut self) -> Option<daemon_config::Shown> {
+        self.shown.changed().await.ok()?;
+        Some(self.shown.borrow_and_update().clone())
+    }
+}
+
 /// A part of the interface that shows chats. Dropping it hides them. They stay up to date until
 /// [`Client::keep_open`] closes them.
 pub struct Viewer {
@@ -740,6 +774,7 @@ struct Driver<N: Network> {
     chats: Chats,
     checkouts: Checkouts,
     terminals: Terminals,
+    config: DaemonConfig,
     /// How many want the directory.
     wanting: usize,
     /// Who hears what becomes of agents to archive.
@@ -748,6 +783,7 @@ struct Driver<N: Network> {
     shown_chats: watch::Sender<chats::Shown>,
     shown_checkouts: watch::Sender<checkouts::Shown>,
     shown_terminals: watch::Sender<terminals::Shown>,
+    shown_config: watch::Sender<daemon_config::Shown>,
     network: N,
     started: Instant,
     socket: Option<(SocketId, N::Socket)>,
@@ -784,6 +820,7 @@ impl<N: Network> Driver<N> {
         let (shown_chats, chats) = watch::channel(chats::Shown::default());
         let (shown_checkouts, checkouts) = watch::channel(checkouts::Shown::default());
         let (shown_terminals, terminals) = watch::channel(terminals::Shown::default());
+        let (shown_config, config) = watch::channel(daemon_config::Shown::default());
         let (answers, answered) = unbounded_channel();
         let mut driver = Self {
             connection: Connection::new(settings),
@@ -798,6 +835,8 @@ impl<N: Network> Driver<N> {
             shown_checkouts,
             terminals: Terminals::default(),
             shown_terminals,
+            config: DaemonConfig::default(),
+            shown_config,
             network,
             started: Instant::now(),
             socket: None,
@@ -829,6 +868,7 @@ impl<N: Network> Driver<N> {
             chats,
             checkouts,
             terminals,
+            config,
         };
         (client, driver)
     }
@@ -980,6 +1020,7 @@ impl<N: Network> Driver<N> {
             Order::HurryArchiving => {
                 self.directory.hurry_archiving(now, &mut self.connection);
             }
+            Order::FollowConfig => self.config.follow(now, &mut self.connection),
             Order::WithTerminals(act) => act(&mut self.terminals, &mut self.connection, now),
             Order::WithChats(act) => {
                 let mut around = Around {
@@ -1011,6 +1052,7 @@ impl<N: Network> Driver<N> {
                 .hear(now, connection, effect)
                 .and_then(|effect| self.checkouts.hear(now, connection, effect))
                 .and_then(|effect| self.terminals.hear(now, connection, effect))
+                .and_then(|effect| self.config.hear(now, connection, effect))
                 .and_then(|effect| self.directory.hear(now, connection, effect));
             let mut around = Around {
                 now,
@@ -1121,6 +1163,9 @@ impl<N: Network> Driver<N> {
         if self.terminals.take_changed() {
             self.shown_terminals
                 .send_replace(self.terminals.shown().clone());
+        }
+        if self.config.take_changed() {
+            self.shown_config.send_replace(self.config.shown().clone());
         }
     }
 

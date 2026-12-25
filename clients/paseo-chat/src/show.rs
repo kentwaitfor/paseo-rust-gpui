@@ -14,6 +14,7 @@ use paseo_protocol::{
 use crate::folding::{Folding, LiveTurn, Turns, fold};
 use crate::grouping::{Grouped, group};
 use crate::item::{Item, Message};
+use crate::json::trim;
 use crate::layout::{Footer, Lanes, Placed, lay_out};
 use crate::timing;
 
@@ -241,9 +242,4 @@ fn spoken(text: &str) -> Option<&str> {
             .is_some_and(|rest| rest.ends_with("</instruction>"));
         (rest.is_empty() || explains).then(|| trim(&inside[..end]))
     })
-}
-
-/// As JavaScript does it.
-fn trim(text: &str) -> &str {
-    text.trim_matches(|char: char| char == '\u{feff}' || (char.is_whitespace() && char != '\u{85}'))
 }
