@@ -56,6 +56,7 @@ pub struct AskedCheck {
     pub name: Option<String>,
     pub run: Option<i64>,
     pub workflow_run: Option<i64>,
+    pub pull_request: Option<i64>,
 }
 
 /// A program that talks to a kind of code host, with the words for it in messages.

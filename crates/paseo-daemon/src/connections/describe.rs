@@ -2,6 +2,7 @@
 
 use paseo_core::agents::{Agent, Standing, Visibility};
 use paseo_core::git::Upstream;
+use paseo_core::pull_requests::Trait;
 use paseo_core::scripts::Shown as Script;
 use paseo_core::workspaces::setup::Stage;
 use paseo_core::workspaces::{Project, ProjectKind, Workspace, WorkspaceKind};
@@ -44,6 +45,17 @@ pub fn forge_web(web: Web) -> ForgeWeb {
         host: web.host,
         reference_repository: web.origin.as_ref().map(ToString::to_string),
     }
+}
+
+/// `None` if there is nothing to tell, as Paseo does it.
+pub fn traits(traits: &[Trait]) -> Option<Vec<String>> {
+    let word = |one: &Trait| match one {
+        Trait::Manual => "manual",
+        Trait::ActionRequired => "action_required",
+        Trait::Warning => "warning",
+    };
+    let words = traits.iter().map(|one| word(one).to_owned()).collect();
+    Some(words).filter(|words: &Vec<_>| !words.is_empty())
 }
 
 /// Without what a code host says.

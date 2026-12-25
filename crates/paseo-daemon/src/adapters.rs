@@ -13,6 +13,7 @@ pub mod files;
 pub mod folder;
 pub mod git;
 pub mod github;
+pub mod gitlab;
 pub mod host_program;
 pub mod icons;
 pub mod identity;

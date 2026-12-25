@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use paseo_core::pull_requests::{
-    Access, Check, CheckResult, Checks, Facts, GitHubFacts, Mergeable, PullRequest, Review,
+    Access, Check, CheckResult, Checks, Facts, GitHubFacts, GitLabFacts, Mergeable, PullRequest,
+    Review,
 };
 use paseo_protocol::{
     CheckoutPrStatus, CheckoutPrStatusChecksItem, CheckoutPrStatusGithub,
@@ -16,7 +17,7 @@ use serde_json::{Map, Value, json};
 use super::unknown;
 use crate::code_hosts::Said;
 use crate::connections::Daemon;
-use crate::connections::describe::number;
+use crate::connections::describe::{number, traits};
 
 pub async fn status(daemon: &Daemon, request: CheckoutPrStatusRequest) -> CheckoutPrStatusResponse {
     let folder = daemon.workspaces.absolute(&request.cwd);
@@ -83,7 +84,7 @@ fn describe_one(found: PullRequest, host: Option<String>) -> CheckoutPrStatus {
         Review::ChangesRequested => "changes_requested",
         Review::Pending => "pending",
     });
-    let checks_status = match Checks::of(&found.checks) {
+    let checks_status = match found.checks_together() {
         Checks::None => "none",
         Checks::Success => "success",
         Checks::Failure => "failure",
@@ -98,6 +99,7 @@ fn describe_one(found: PullRequest, host: Option<String>) -> CheckoutPrStatus {
             }
             (Some(github), Some(Value::Object(facts)))
         }
+        Some(Facts::GitLab(facts)) => (None, Some(describe_gitlab(facts))),
         None => (None, None),
     };
     CheckoutPrStatus {
@@ -142,8 +144,24 @@ fn describe_check(check: Check) -> CheckoutPrStatusChecksItem {
         duration: check.duration,
         check_run_id: check.run.map(number),
         workflow_run_id: check.workflow_run.map(number),
-        traits: None,
+        traits: traits(&check.traits),
     }
+}
+
+fn describe_gitlab(facts: GitLabFacts) -> Value {
+    json!({
+        "forge": "gitlab",
+        "detailedMergeStatus": facts.detailed_merge_state,
+        "mergeStatus": facts.merge_state,
+        "hasConflicts": facts.has_conflicts,
+        "blockingDiscussionsResolved": facts.are_discussions_resolved,
+        "approvalsRequired": facts.approvals_required,
+        "approvalsGiven": facts.approvals_given,
+        "pipelineStatus": facts.pipeline.state,
+        "pipelineId": facts.pipeline.id,
+        "pipelineUrl": facts.pipeline.url,
+        "mergeWhenPipelineSucceeds": facts.will_be_merged,
+    })
 }
 
 fn describe_github(facts: GitHubFacts) -> CheckoutPrStatusGithub {

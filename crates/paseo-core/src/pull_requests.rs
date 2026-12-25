@@ -7,15 +7,19 @@ use crate::remotes::ProjectPath;
 mod checks;
 mod details;
 mod github;
+mod gitlab;
 mod looks;
 mod merging;
+mod pipelines;
 mod timeline;
 
-pub use checks::{Check, CheckResult, Checks, Run, lasted, newest};
+pub use checks::{Check, CheckResult, Checks, Run, Trait, lasted, newest};
 pub use details::{Annotation, CheckDetails, Job, LogEnd, Output};
 pub use github::{AutoMerge, GitHubFacts, MergeRules};
+pub use gitlab::{GitLabFacts, PipelineFacts};
 pub use looks::{Budget, Looks, Outcome};
 pub use merging::{Action, Allowed, Current, Method, NotAllowed};
+pub use pipelines::{Pipeline, PipelineJob, Stage, Standing, is_running};
 pub use timeline::{Author, Entry, Kind, NoTimeline, NoTimelineReason, Remark, Timeline, Verdict};
 
 /// A pull request that somebody wants to open.
@@ -73,6 +77,7 @@ pub enum Review {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Facts {
     GitHub(GitHubFacts),
+    GitLab(GitLabFacts),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +97,8 @@ pub struct PullRequest {
     pub repository: Option<ProjectPath>,
     pub mergeable: Mergeable,
     pub checks: Vec<Check>,
+    /// How the host says that all of them went. `None` if it leaves that to us.
+    pub said_of_checks: Option<Checks>,
     pub review: Option<Review>,
     pub facts: Option<Facts>,
 }
@@ -103,7 +110,12 @@ impl PullRequest {
 
     pub fn has_running_checks(&self) -> bool {
         let runs = |check: &Check| check.result == CheckResult::Pending;
-        self.checks.iter().any(runs)
+        self.checks_together() == Checks::Pending || self.checks.iter().any(runs)
+    }
+
+    pub fn checks_together(&self) -> Checks {
+        let said = self.said_of_checks;
+        said.unwrap_or_else(|| Checks::of(&self.checks))
     }
 }
 
@@ -163,6 +175,7 @@ mod tests {
                 repository: ProjectPath::read("team/app"),
                 mergeable: Mergeable::Unknown,
                 checks: vec![],
+                said_of_checks: None,
                 review: None,
                 facts: None,
             },

@@ -38,7 +38,7 @@ fn request(found: PullRequest) -> Request {
             Mergeable::Conflicts => Fits::CONFLICTING,
             Mergeable::Unknown => Fits::UNKNOWN,
         }),
-        checks_status: Some(match Checks::of(&found.checks) {
+        checks_status: Some(match found.checks_together() {
             Checks::None => Together::None,
             Checks::Success => Together::Success,
             Checks::Failure => Together::Failure,
@@ -60,7 +60,7 @@ fn request(found: PullRequest) -> Request {
                     url: check.url,
                     workflow: check.workflow,
                     duration: check.duration,
-                    traits: None,
+                    traits: super::traits(&check.traits),
                 })
                 .collect(),
         ),
