@@ -13,11 +13,8 @@ use paseo_ui::theme::{ActiveTheme, radius};
 use crate::names;
 use crate::scroll::{Capped, Sideways};
 
-const MOST: Pixels = px(400.);
 /// One line of code.
 const LINE: Pixels = px(18.);
-/// Of what lies in a card with a border.
-const CORNER: Pixels = px(7.);
 const PADDING: Pixels = px(12.);
 /// Below a command or a change, and after its longest line.
 const EXTRA_BELOW: Pixels = px(12.);
@@ -29,8 +26,36 @@ const TAB: usize = 8;
 const ADDED: Color = Color::hex(0x2ea043).alpha(0.15);
 const REMOVED: Color = Color::hex(0xf85149).alpha(0.1);
 
+/// Where they are.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Room {
+    /// They get no higher and scroll then.
+    pub(crate) most: Pixels,
+    /// Of the card whose lower end they fill.
+    pub(crate) corner: Pixels,
+}
+
+impl Room {
+    /// In the card of a call.
+    pub(crate) const CARD: Self = Self {
+        most: px(400.),
+        corner: px(7.),
+    };
+    /// Among other things that the user reads before saying yes.
+    pub(crate) const APPROVAL: Self = Self {
+        most: px(200.),
+        corner: px(0.),
+    };
+}
+
 /// Draws them for the call with this name.
-pub(crate) fn details(call: &Name, told: &Told, window: &Window, cx: &App) -> AnyElement {
+pub(crate) fn details(
+    call: &Name,
+    told: &Told,
+    room: Room,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
     if told.sections.is_empty() {
         return if told.is_waiting {
             waiting(cx)
@@ -52,7 +77,7 @@ pub(crate) fn details(call: &Name, told: &Told, window: &Window, cx: &App) -> An
     let sections = sections.map(|(at, section)| {
         // GPUI does not cut the corners of what is inside.
         let is_last = at + 1 == told.sections.len();
-        let corner = if is_last { CORNER } else { px(0.) };
+        let corner = if is_last { room.corner } else { px(0.) };
         let drawn = draw(section, names::code(call, at), corner, window, cx);
         div()
             .when_some(background(section, cx), |own, color| own.bg(color))
@@ -66,7 +91,7 @@ pub(crate) fn details(call: &Name, told: &Told, window: &Window, cx: &App) -> An
         .children(sections);
     Capped {
         name: names::details(call),
-        most: MOST,
+        most: room.most,
         latest: None,
         content: content.into_any_element(),
     }
