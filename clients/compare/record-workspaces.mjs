@@ -18,6 +18,7 @@ const app = await buildApp(source, `
   export { buildSidebarProjection } from "@/components/sidebar/workspaces/internal/projection";
   export { resolveSidebarGroupVisibility } from "@/components/sidebar/sidebar-group-visibility";
   export { resolveProjectSort } from "@/components/sidebar/sidebar-sort";
+  export { getRelativeSidebarShortcutTarget } from "@/utils/sidebar-shortcuts";
   export { selectCheckSummary } from "@/components/sidebar/workspace-meta-row/check-summary";
   export { selectWorkspaceServiceSummary } from "@/components/sidebar/workspace-meta-row/service-summary";
   export {
@@ -190,7 +191,7 @@ function story(seed) {
     const placed = [...projects.flatMap((project) => project.workspaces), ...unownedWorkspaces];
     const pinned = placed.filter(({ workspaceKey }) => entries.get(workspaceKey).pinnedAt);
     const hadSome = list.projects.length > 0 || list.unownedWorkspaces.length > 0;
-    const { sections } = app.buildSidebarProjection({
+    const { sections, shortcuts } = app.buildSidebarProjection({
       projects, unownedWorkspaces, workspaceEntriesByKey: entries, projectNamesByViewKey: list.projectNamesByViewKey,
       pinnedKeys: {
         pinnedWorkspaceKeys: pinned.map(({ workspaceKey }) => workspaceKey),
@@ -208,6 +209,11 @@ function story(seed) {
       isInitialLoad: !hadSome && told.length < hosts.length,
     });
 
+    const target = (own) => own && `${own.serverId}:${own.workspaceId}`;
+    const [serverId, workspaceId] = selected?.split(":") ?? [];
+    const beside = (delta) => target(app.getRelativeSidebarShortcutTarget({
+      targets: shortcuts.shortcutTargets, currentTarget: selected && { serverId, workspaceId }, delta,
+    }));
     const row = (own) => own && { key: own.key, project: own.project?.name ?? null };
     const describe = (section) => {
       const seen = app.resolveSidebarGroupVisibility(section.rows, selected);
@@ -229,6 +235,7 @@ function story(seed) {
     return {
       groupMode, workspaceSort, showBackground, folded, whole, selected, order: before,
       shown: { sections: sections.map(describe), projects: order.projects, workspaces: order.workspaces },
+      reached: { all: shortcuts.shortcutTargets.map(target), next: beside(1), previous: beside(-1) },
     };
   });
   return { seed, hosts, facts, looks };

@@ -9,6 +9,7 @@ use paseo_client::directory::{Agent, OpenTurn, Placement, Turn};
 use paseo_protocol::{
     AgentSnapshotPayload, CreationSnapshotWorkspace, WorkspaceProjectDescriptorPayload,
 };
+use paseo_workspaces::switcher::Direction;
 use paseo_workspaces::{
     Abilities, Activities, Arrangement, Body, ChangeState, Checks, Empty, Fold, Group, GroupKey,
     Grouping, Host, HostId, List, Order, ProjectKey, Row, Rows, Sort, State, Told, Workspace,
@@ -52,6 +53,7 @@ struct Look {
     selected: Option<String>,
     order: OrderSaid,
     shown: Value,
+    reached: Value,
 }
 
 #[derive(Deserialize)]
@@ -287,6 +289,19 @@ fn play_all(stories: &str) {
                 let theirs = known.iter().find(|own| own["key"] == ours["key"]);
                 compare("row", &ours, theirs.unwrap_or(&Value::Null));
             }
+            let to = |key: Option<&WorkspaceKey>| key.map(ToString::to_string);
+            let all: Vec<_> = list.reached().map(|own| to(Some(own))).collect();
+            let numbered = (1..=9).map(|number| to(list.numbered(number)));
+            let shown = (1..=9).map(|number| all.get(number - 1).cloned().flatten());
+            assert!(numbered.eq(shown));
+            for (at, own) in list.reached().enumerate() {
+                assert_eq!(list.number(own), (at < 9).then_some(at + 1));
+            }
+            let beside = |direction| to(list.beside(selected.as_ref(), direction));
+            let reached = json!({
+                "all": all, "next": beside(Direction::Next), "previous": beside(Direction::Previous),
+            });
+            compare("reached", &reached, &look.reached);
             let order = &arrangement.order;
             let texts = |keys: &[WorkspaceKey]| {
                 json!(keys.iter().map(ToString::to_string).collect::<Vec<_>>())
