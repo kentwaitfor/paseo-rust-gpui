@@ -7,7 +7,7 @@ use std::sync::{Mutex, PoisonError};
 
 use paseo_core::agents::{
     Agent, Attention, Capabilities, Config, Former, Plan, Reason, Saved, Session, ToolPolicy,
-    Visibility,
+    Variables, Visibility,
 };
 use paseo_core::timeline::Metric;
 use serde::Deserialize;
@@ -54,6 +54,8 @@ struct Record {
     /// Who else than the user started it, which only Paseo knows.
     owner: Option<Value>,
     config: Option<SavedConfig>,
+    #[serde(default)]
+    launch_env: Option<Variables>,
     runtime_info: Option<Runtime>,
     persistence: Option<Persistence>,
     /// Conversations of a kind that this daemon cannot read are left out.
@@ -232,6 +234,7 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
         model,
         thinking,
         facts,
+        settled: Map::new(),
         settings: settings
             .filter_map(|setting| serde_json::from_value(setting).ok())
             .collect(),
@@ -255,6 +258,7 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
         labels: record.labels,
         metadata: record.metadata,
         config: record.config.unwrap_or_default().into(),
+        variables: record.launch_env.unwrap_or_default(),
         visibility: match (record.internal, record.background) {
             (true, _) => Visibility::Internal,
             (false, true) => Visibility::Background,
@@ -394,6 +398,9 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
     set("title", json!(agent.title));
     set("labels", json!(agent.labels));
     set("metadata", json!(agent.metadata));
+    if !agent.variables.is_empty() {
+        set("launchEnv", json!(agent.variables));
+    }
     set("lastStatus", json!(agent.status()));
     set(
         "lastModeId",

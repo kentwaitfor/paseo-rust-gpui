@@ -1,6 +1,8 @@
 //! The names of what is drawn here. They are Paseo's test IDs.
 
+use paseo_client::subagents::SubagentKey;
 use paseo_ui::names::Name;
+use paseo_workspaces::worktree_setup::Number;
 use paseo_workspaces::{GroupKey, ProjectKey, State, Subject, WorkspaceKey};
 
 /// Not Paseo's. There, the grouping decides what it is called.
@@ -41,22 +43,64 @@ pub const TABS_SCROLL: Name = Name::new("workspace-tabs-scroll");
 /// How its agent or terminal is. Not in Paseo either.
 pub const TAB_BADGE: Name = Name::new("workspace-tab-badge");
 
+/// The buttons that float above the message box.
+pub const TRACK: Name = Name::new("composer-track-scroll");
+pub const STARTER: Name = Name::new("composer-parent-agent-pill");
+/// What the agent has set itself to do.
+pub const TASKS: Name = Name::new("agent-task-list-header");
+pub const TASKS_PANEL: Name = Name::new("agent-task-list-header-panel");
+pub const TASKS_PART: Name = Name::new("agent-task-list-header-segment-0");
+/// The original has no name for a line of it. This goes before its place.
+pub const TASK: &str = "agent-task";
+pub const SUBAGENTS: Name = Name::new("subagents-track-header");
+pub const SUBAGENTS_PANEL: Name = Name::new("subagents-track-header-panel");
+pub const ARCHIVE_FINISHED: Name = Name::new("subagents-track-archive-finished");
+pub const NOT_ARCHIVED: Name = Name::new("subagents-track-archive-failed");
+// These go before the ID of a subagent, with `Name::of`.
+pub const SUBAGENT: &str = "subagents-track-row";
+pub const SUBAGENT_FACTS: &str = "subagents-track-row-facts";
+pub const SUBAGENT_PLACE: &str = "subagents-track-row-meta";
+pub const DETACH_SUBAGENT: &str = "subagents-track-detach";
+pub const ARCHIVE_SUBAGENT: &str = "subagents-track-archive";
+/// In place of the message box, below what a subagent of a provider said.
+pub const PARENT: Name = Name::new("parent-agent-callout");
+pub const OPEN_PARENT: Name = Name::new("parent-agent-callout-open");
+pub const PANE_SUBTITLE: Name = Name::new("provider-subagent-pane-subtitle");
+pub const PLACE: Name = Name::new("sidebar-workspace-project");
+pub const LINES: Name = Name::new("workspace-meta-diff");
+
+pub fn subagents_part(at: usize) -> Name {
+    Name::of("subagents-track-header-segment", at)
+}
+
 pub fn tab(subject: &Subject) -> Name {
     match subject {
         Subject::Agent(id) => Name::of("workspace-tab", format_args!("agent_{id}")),
         Subject::Terminal(id) => Name::of("workspace-tab", format_args!("terminal_{id}")),
+        Subject::Subagent(key) => Name::of("workspace-tab", of_subagent(key)),
+        Subject::Draft(id) => Name::of("workspace-tab", id),
     }
+}
+
+/// With their lengths, no two of them can read the same.
+fn of_subagent(SubagentKey { agent, id }: &SubagentKey) -> String {
+    let (long, longer) = (agent.encode_utf16().count(), id.encode_utf16().count());
+    format!("provider_subagent_{long}_{agent}_{longer}_{id}")
 }
 
 pub const NEW_TAB: Name = Name::new("workspace-new-tab-button");
 pub const NEW_TAB_MENU: Name = Name::new("workspace-new-tab-menu");
+pub const NEW_AGENT: Name = Name::new("workspace-new-tab-menu-agent");
 pub const NEW_TERMINAL: Name = Name::new("workspace-new-tab-menu-terminal");
+pub const REOPEN_CLOSED: Name = Name::new("workspace-new-tab-menu-reopen-closed");
 
 /// The cross on it.
 pub fn close_tab(subject: &Subject) -> Name {
     match subject {
         Subject::Agent(id) => Name::of("workspace-agent-close", id),
         Subject::Terminal(id) => Name::of("workspace-terminal-close", id),
+        Subject::Subagent(key) => Name::of("workspace-provider-subagent-close", &key.id),
+        Subject::Draft(id) => Name::of("workspace-draft-close", id),
     }
 }
 
@@ -65,6 +109,8 @@ pub fn tab_menu(subject: &Subject) -> Name {
     match subject {
         Subject::Agent(id) => Name::of("workspace-tab-context", format_args!("agent_{id}")),
         Subject::Terminal(id) => Name::of("workspace-tab-context", format_args!("terminal_{id}")),
+        Subject::Subagent(key) => Name::of("workspace-tab-context", of_subagent(key)),
+        Subject::Draft(id) => Name::of("workspace-tab-context", id),
     }
 }
 
@@ -172,6 +218,31 @@ pub fn group_more(key: &GroupKey) -> Name {
 /// In an open project that has no workspaces.
 pub fn first_workspace(project: &ProjectKey) -> Name {
     Name::of("sidebar-project-new-workspace-row", project)
+}
+
+pub const SETUP: Name = Name::new("workspace-setup-panel");
+/// Nobody sees it. A screen reader says how the setup is.
+pub const SETUP_STATUS: Name = Name::new("workspace-setup-status");
+pub const SETUP_BLOCKED: Name = Name::new("workspace-setup-blocked");
+/// Not in Paseo, where the next ones have none.
+pub const SETUP_RUN: Name = Name::new("workspace-setup-run");
+pub const SETUP_NOT_STARTED: Name = Name::new("workspace-setup-run-error");
+pub const SETUP_UNKNOWN: Name = Name::new("workspace-setup-alert");
+pub const SETUP_WAITS: Name = Name::new("workspace-setup-spinner");
+pub const SETUP_NOTHING: Name = Name::new("workspace-setup-empty");
+pub const SETUP_PROBLEM: Name = Name::new("workspace-setup-error");
+
+pub fn setup_command(number: Number) -> Name {
+    Name::of("workspace-setup-command", number.0)
+}
+
+/// Paseo calls all of them `workspace-setup-log`.
+pub fn setup_log(number: Number) -> Name {
+    Name::of("workspace-setup-log", number.0)
+}
+
+pub fn setup_problem(number: Number) -> Name {
+    Name::of(SETUP_PROBLEM.as_str(), number.0)
 }
 
 pub const ADDING: Name = Name::new("add-project-flow");

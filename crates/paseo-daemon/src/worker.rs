@@ -7,13 +7,14 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use axum::serve::{ListenerExt, TapIo};
 use axum::{Extension, Router};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpStream, UnixListener};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::adapters::agent_hooks::AgentHooks;
 use crate::adapters::catalog_file::CatalogFile;
 use crate::adapters::equipped::{self, Door};
-use crate::adapters::listening::Listener;
+use crate::adapters::leftovers::Leftovers;
+use crate::adapters::listening::{Address, Listener};
 use crate::adapters::lock_file::Endpoints;
 use crate::adapters::owner_socket::{self, OwnerSocket};
 use crate::adapters::storage::Storage;
@@ -64,10 +65,17 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     )?;
     let workspaces = workspaces.with_worktrees(config.worktrees.clone());
     let development = config.development;
-    let network = config.listen.open().await?;
+    let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
+    let own_place = OwnerSocket::place(&config.home, runtime.as_deref());
+    // Then there is one socket for both, and everybody who can open it is the user.
+    let is_own = matches!(&config.listen, Address::Socket(path) if *path == own_place);
+    let network = match is_own {
+        true => None,
+        false => Some(config.listen.open().await?),
+    };
     let bound = match &network {
-        Listener::Network(network) => Some(network.local_addr()?),
-        Listener::Socket(..) => None,
+        Some(Listener::Network(network)) => Some(network.local_addr()?),
+        Some(Listener::Socket(..)) | None => None,
     };
     let (own_door, near) = agent_door::place(bound).await?;
     let door = Door {
@@ -93,6 +101,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let known = make(&config.settings).context("config.json: agents.providers")?;
     let keys = identity::key_pair(&config.home)?;
     opencode::unpack_first(&config.home).context("cannot write the plugin for OpenCode")?;
+    tokio::spawn(Leftovers::find(&config.home).end());
     let storage = Storage::open(&config.home)?;
     let user_home = config.user_home.to_string_lossy().into_owned();
     let catalogs = Catalogs::new(known, user_home, Arc::clone(&updates));
@@ -113,11 +122,18 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     // Before anything happens to the agents, so that their followers miss nothing.
     let followers = agents.tell_followers(server_id.clone()).await?;
     agents.go_on(prompt.as_deref(), &active).await;
-    let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
-    let (socket, local) =
-        tokio::task::block_in_place(|| OwnerSocket::bind(&config.home, runtime.as_deref()))
-            .context("cannot open the owner socket")?;
-    let notice = owner_socket::Notice::write(&config.home, &socket, &server_id)?;
+    let own = tokio::task::block_in_place(|| OwnerSocket::bind(own_place));
+    let own = match own {
+        Err(error) if !is_own => {
+            tracing::warn!(%error, "Failed to start local owner IPC listener; continuing without local owner IPC");
+            None
+        }
+        own => Some(own.context("cannot open the owner socket")?),
+    };
+    let (socket, local) = own.unzip();
+    let notice = socket.as_ref();
+    let notice = notice.map(|socket| owner_socket::Notice::write(&config.home, socket, &server_id));
+    let notice = notice.transpose()?;
     let cli = std::env::var("PASEO_CLI").ok();
     let start = terminals::start(cli.as_deref());
     let reports = Some(format!("{near}{}", terminal_reports::PATH));
@@ -173,7 +189,14 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     tokio::spawn(connections::watching::keep(Arc::clone(&daemon)));
     let own = Arc::clone(&daemon);
     tokio::spawn(async move { own.scripts.look_after().await });
+    let own = Arc::clone(&daemon);
+    tokio::spawn(crate::agents::stop_idle(
+        Arc::clone(&daemon.agents),
+        move || own.settings.stops_idle_agents(),
+    ));
     tokio::spawn(connections::host_looks::keep(Arc::clone(&daemon)));
+    tokio::spawn(connections::merge_archives::keep(Arc::clone(&daemon)));
+    tokio::spawn(connections::agent_commands::follow(Arc::clone(&daemon)));
     tokio::spawn(connections::follow_projects(Arc::clone(&daemon)));
     let followed = Arc::clone(&daemon);
     tokio::spawn(async move {
@@ -183,8 +206,11 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let routes = connections::routes(Arc::clone(&daemon));
     let strangers = routes.clone().layer(Extension(Peer::Network));
     let strangers = strangers_at(network, strangers, stopping.clone());
-    let owner = axum::serve(local, routes.layer(Extension(Peer::Owner)))
-        .with_graceful_shutdown(begun(stopping.follow()));
+    let owner = owner_at(
+        local,
+        routes.layer(Extension(Peer::Owner)),
+        stopping.clone(),
+    );
     let servers = tokio::spawn(async { tokio::try_join!(strangers, owner) });
     if let Some(own_door) = own_door {
         let routes = agent_door::alone(Arc::clone(&daemon));
@@ -199,7 +225,9 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     Notice::ready(Endpoints {
         listen,
         server_id,
-        owner: socket.path.to_string_lossy().into_owned(),
+        owner: socket
+            .as_ref()
+            .map(|socket| socket.path.to_string_lossy().into_owned()),
     })
     .send();
 
@@ -237,25 +265,43 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     if ended.is_err() {
         bail!("the daemon did not end in time");
     }
+    tracing::info!("Server closed");
     Ok(())
 }
 
 /// Serves whoever reaches the address of the daemon, until the daemon stops.
-async fn strangers_at(at: Listener, routes: Router, stopping: Stopping) -> std::io::Result<()> {
+async fn strangers_at(
+    at: Option<Listener>,
+    routes: Router,
+    stopping: Stopping,
+) -> std::io::Result<()> {
     let end = begun(stopping.follow());
     match at {
-        Listener::Network(listener) => {
+        None => Ok(()),
+        Some(Listener::Network(listener)) => {
             let routes = routes.into_make_service_with_connect_info::<SocketAddr>();
             axum::serve(without_delay(listener), routes)
                 .with_graceful_shutdown(end)
                 .await
         }
-        Listener::Socket(_file, listener) => {
+        Some(Listener::Socket(_file, listener)) => {
             axum::serve(listener, routes)
                 .with_graceful_shutdown(end)
                 .await
         }
     }
+}
+
+/// Serves the user, who needs no password.
+async fn owner_at(
+    at: Option<UnixListener>,
+    routes: Router,
+    stopping: Stopping,
+) -> std::io::Result<()> {
+    let Some(listener) = at else { return Ok(()) };
+    axum::serve(listener, routes)
+        .with_graceful_shutdown(begun(stopping.follow()))
+        .await
 }
 
 /// Small messages leave at once, as from Node's servers. Otherwise the system holds one back until

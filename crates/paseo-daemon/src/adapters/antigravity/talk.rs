@@ -572,10 +572,10 @@ impl Handle for Talk {
         &'a self,
         request: &'a str,
         answer: &'a Answer,
-    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
         Box::pin(async move {
             let answer = |talk: &mut Conversation| talk.answer(request, answer, Instant::now());
-            self.with(answer).await
+            self.with(answer).await.map(|()| None)
         })
     }
 
@@ -627,6 +627,11 @@ impl Handle for Talk {
             let known = self.look(|conversation| conversation.commands.clone());
             Ok(Some(known.unwrap_or_default()))
         })
+    }
+
+    fn can_stop(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        let is_busy = self.look(Conversation::is_busy);
+        Box::pin(async move { Ok(!is_busy) })
     }
 
     fn is_over(&self) -> bool {

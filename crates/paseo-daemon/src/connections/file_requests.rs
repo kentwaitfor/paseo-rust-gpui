@@ -133,6 +133,7 @@ pub async fn explore(
 pub async fn follow(daemon: &Daemon, request: FileSubscribeRequest, outbox: &Outbox) {
     let id = subscription_id::new(request.subscription_id.as_deref());
     let mut ended = outbox.follow_file(id.clone());
+    let _looking = (daemon.workspaces).keep_looking(&request.cwd, outbox.looker());
     let places = Arc::new(Places::new(daemon, &request.cwd, &request.path, outbox));
     let asked = request.path;
     let look = async || {

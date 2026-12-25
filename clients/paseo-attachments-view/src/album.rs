@@ -8,17 +8,18 @@ use gpui::Context;
 use paseo_attachments::{Source, There};
 use paseo_ui::content::Picture;
 
-/// What a file has in it. `None` if the daemon could not send it.
+/// What a file has in it. `None` if it could not be loaded.
 pub type Fetched = Pin<Box<dyn Future<Output = Option<Arc<[u8]>>>>>;
 
-/// Gets a file from the daemon.
-pub type Fetch = Rc<dyn Fn(There) -> Fetched>;
+/// Gets a file from where it is.
+pub type Fetch<Place> = Rc<dyn Fn(Place) -> Fetched>;
 
 /// They are large. What is to see keeps its own, and the others are read again when needed.
 const MOST: usize = 24;
 
 pub struct Album {
-    fetch: Fetch,
+    daemon: Fetch<There>,
+    web: Fetch<String>,
     /// The one that was asked for last is at the end.
     pictures: Vec<(Key, Picture)>,
 }
@@ -28,6 +29,7 @@ pub struct Album {
 pub(crate) enum Key {
     Here(String),
     Daemon(There),
+    Web(String),
 }
 
 impl Key {
@@ -35,14 +37,16 @@ impl Key {
         match source {
             Source::Here(picture) => Self::Here(picture.id.clone()),
             Source::Daemon(there) => Self::Daemon(there.clone()),
+            Source::Web(address) => Self::Web(address.clone()),
         }
     }
 }
 
 impl Album {
-    pub fn new(fetch: Fetch) -> Self {
+    pub fn new(daemon: Fetch<There>, web: Fetch<String>) -> Self {
         Self {
-            fetch,
+            daemon,
+            web,
             pictures: Vec::new(),
         }
     }
@@ -74,18 +78,17 @@ impl Album {
     }
 
     fn read(&self, source: Source, cx: &Context<Self>) {
-        let fetched = match &source {
-            Source::Here(_) => None,
-            Source::Daemon(there) => Some((self.fetch)(there.clone())),
+        let fetched: Fetched = match &source {
+            Source::Here(picture) => {
+                let bytes = picture.bytes.clone();
+                Box::pin(async move { Some(bytes) })
+            }
+            Source::Daemon(there) => (self.daemon)(there.clone()),
+            Source::Web(address) => (self.web)(address.clone()),
         };
         let renderer = cx.svg_renderer();
         cx.spawn(async move |album, cx| {
-            let bytes = match (&source, fetched) {
-                (Source::Here(picture), _) => Some(picture.bytes.clone()),
-                (Source::Daemon(_), Some(fetched)) => fetched.await,
-                (Source::Daemon(_), None) => None,
-            };
-            let picture = match bytes {
+            let picture = match fetched.await {
                 Some(bytes) => {
                     let read = async move { Picture::read(bytes.to_vec(), &renderer) };
                     cx.background_executor().spawn(read).await

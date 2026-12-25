@@ -304,6 +304,11 @@ impl Client {
         }
     }
 
+    /// What is known of the directory right now. It does not ask for it.
+    pub fn known_directory(&self) -> directory::Shown {
+        self.directory.borrow().clone()
+    }
+
     /// Shows what the user wants of a workspace, before the daemon follows.
     pub fn intend(&self, workspace: &str, intent: Intent) -> Intended {
         let (tell_id, id) = oneshot::channel();
@@ -393,6 +398,12 @@ impl Client {
     pub fn jump(&self, agent: &str, to: Place) {
         let agent = agent.to_owned();
         self.with_chats(move |chats, around| chats.jump(around, &agent, to));
+    }
+
+    /// Asks for the newest rows, which take the place of the pages in between.
+    pub fn return_to_end(&self, agent: &str) {
+        let agent = agent.to_owned();
+        self.with_chats(move |chats, around| chats.return_to_end(around, &agent));
     }
 
     /// Shows a prompt before the daemon has it. This sends nothing.

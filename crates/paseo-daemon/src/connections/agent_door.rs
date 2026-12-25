@@ -2,8 +2,10 @@
 //! a secret of its own, and the user comes through their socket or with the password.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context;
 use axum::body::Bytes;
@@ -13,6 +15,8 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, any};
 use axum::{Extension, Router};
+use futures_util::StreamExt;
+use futures_util::stream::{once, unfold};
 use paseo_core::access::Refusal;
 use serde_json::Value;
 use tokio::net::TcpListener;
@@ -26,6 +30,12 @@ use crate::agent_tools::{Body, Reply, Rules, Switches, answer, refuse};
 pub const PATH: &str = "/_internal/mcp/agents";
 /// The longest request that Paseo reads here.
 const LONGEST: usize = 100 * 1024;
+/// How often a client that listens hears from the daemon.
+const SIGN_OF_LIFE: Duration = Duration::from_secs(15);
+const STREAM: [(&str, &str); 2] = [
+    ("cache-control", "no-cache, no-transform"),
+    ("x-accel-buffering", "no"),
+];
 
 pub fn route() -> MethodRouter<Arc<Daemon>> {
     any(serve).layer(DefaultBodyLimit::max(LONGEST))
@@ -179,11 +189,16 @@ fn written(reply: Reply) -> Response {
         Body::Empty => reply.status.into_response(),
         Body::Json(text) => (reply.status, typed("application/json"), text).into_response(),
         Body::Events(text) => {
-            let more = [
-                ("cache-control", "no-cache, no-transform"),
-                ("x-accel-buffering", "no"),
-            ];
-            (reply.status, typed("text/event-stream"), more, text).into_response()
+            (reply.status, typed("text/event-stream"), STREAM, text).into_response()
+        }
+        Body::Listening(text) => {
+            let later = unfold((), |()| async {
+                tokio::time::sleep(SIGN_OF_LIFE).await;
+                Some((": keepalive\n\n".to_owned(), ()))
+            });
+            let all = once(async { text }).chain(later);
+            let all = axum::body::Body::from_stream(all.map(Ok::<_, Infallible>));
+            (reply.status, typed("text/event-stream"), STREAM, all).into_response()
         }
     }
 }

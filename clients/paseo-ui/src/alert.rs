@@ -14,6 +14,7 @@ const AMBER: Color = Color::hex(0xf59e0b);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    Success,
     Warning,
     Error,
 }
@@ -62,6 +63,7 @@ impl Alert {
     pub fn draw(self, window: &Window, cx: &App) -> Stateful<Div> {
         let theme = cx.theme();
         let (color, glyph) = match self.kind {
+            Kind::Success => (theme.colors.signals.status_success, Icon::CircleCheck),
             Kind::Warning => (AMBER, Icon::TriangleAlert),
             Kind::Error => (theme.colors.destructive, Icon::CircleX),
         };
@@ -85,11 +87,16 @@ impl Alert {
             .child(title);
         let actions =
             (!self.actions.is_empty()).then(|| div().mt_2().flex().gap_2().children(self.actions));
-        let text = div()
-            .named(crate::card::text_name(&self.text))
-            .text_color(theme.colors.foreground_muted)
-            .child(self.text);
-        let more = div().ml(glyph_size + px(12.)).child(text).children(actions);
+        let text = (!self.text.is_empty()).then(|| {
+            div()
+                .named(crate::card::text_name(&self.text))
+                .text_color(theme.colors.foreground_muted)
+                .child(self.text)
+        });
+        let more = (text.is_some() || actions.is_some()).then(|| {
+            let more = div().ml(glyph_size + px(12.));
+            more.children(text).children(actions)
+        });
         div()
             .named(self.name)
             .role(Role::Alert)
@@ -101,14 +108,17 @@ impl Alert {
             })
             .rounded(radius::XL2)
             .border_1()
-            .border_color(color.alpha(0.5))
+            .border_color(match self.kind {
+                Kind::Success => theme.colors.border,
+                Kind::Warning | Kind::Error => color.alpha(0.5),
+            })
             .flex()
             .flex_col()
             .gap(px(2.))
             .text_size(size)
             .line_height(crate::card::line(size, window))
             .child(lead)
-            .child(more)
+            .children(more)
     }
 }
 

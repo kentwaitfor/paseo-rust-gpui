@@ -9,13 +9,14 @@ use std::time::Duration;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use futures_util::future::BoxFuture;
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Signal, kill_process_group};
 use serde_json::Value;
 use tokio::io::AsyncReadExt;
 use tokio::process::ChildStdout;
 use tokio::sync::watch;
 
 use super::super::child::ProcessGroup;
+use super::super::leftovers::{Noted, Started};
 use super::super::program::{Launch, installed};
 use super::bridge::Bridge;
 use super::http::Api;
@@ -23,6 +24,7 @@ use super::link::{Link, reads_from};
 use super::plugin;
 use super::service::{BRIDGE_ADDRESS, Place, Surroundings, is_compatible};
 use crate::providers::ProviderError;
+use crate::terminal_worker::processes::ProcessId;
 
 const START_LIMIT: Duration = Duration::from_secs(30);
 /// How long the server may take to end by itself.
@@ -51,6 +53,8 @@ enum Life {
 /// Our own server. Dropping it ends the server and everything it started.
 struct Process {
     group: Arc<ProcessGroup>,
+    /// For the next daemon, if this one crashes.
+    _noted: Option<Noted>,
     end: watch::Receiver<Option<String>>,
 }
 
@@ -115,14 +119,15 @@ impl Server {
         if let Some(settings) = settings {
             command.env(plugin::CONTENT, settings);
         }
+        let started = Started::by(&command);
         let Some(mut child) = installed("OpenCode", command.spawn())? else {
             return Ok(None);
         };
-        let id = child.id().and_then(|id| Pid::from_raw(id.cast_signed()));
-        let (Some(id), Some(mut stdout)) = (id, child.stdout.take()) else {
+        let id = child.id().and_then(|id| id.cast_signed().try_into().ok());
+        let (Some(id), Some(mut stdout)): (Option<ProcessId>, _) = (id, child.stdout.take()) else {
             return Err(ProviderError("OpenCode v2 server ended at once".into()));
         };
-        let group = Arc::new(ProcessGroup::new(id));
+        let group = Arc::new(ProcessGroup::new(id.get()));
         let (ended, mut end) = watch::channel(None);
         tokio::spawn(async move {
             let code = child.wait().await.ok().and_then(|status| status.code());
@@ -130,10 +135,12 @@ impl Server {
             ended.send_replace(Some(code));
         });
         // From here on, leaving early ends the program.
-        let process = Process {
+        let mut process = Process {
             group,
+            _noted: None,
             end: end.clone(),
         };
+        process._noted = started.note(home, super::ID, id).await;
         let port = tokio::select! {
             port = tokio::time::timeout(START_LIMIT, address(&mut stdout)) => port,
             code = end.wait_for(Option::is_some) => {
@@ -350,5 +357,15 @@ mod tests {
         let ended = Server::start(&launch(&script), &folder.0, &around).await;
         let error = ended.err().unwrap().to_string();
         assert_eq!(error, "OpenCode v2 server exited during startup (3)");
+        // The record is there while the program runs, and goes with it.
+        let records = folder.0.join("runtime/managed-processes");
+        let look = format!(
+            "while [ -z \"$(ls {})\" ]; do sleep 0.01; done; exit 4",
+            records.display()
+        );
+        let ended = Server::start(&launch(&["/bin/sh", "-c", &look]), &folder.0, &around).await;
+        let error = ended.err().unwrap().to_string();
+        assert_eq!(error, "OpenCode v2 server exited during startup (4)");
+        assert_eq!(std::fs::read_dir(records).unwrap().count(), 0);
     }
 }

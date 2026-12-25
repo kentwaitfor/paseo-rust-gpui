@@ -1,9 +1,11 @@
 //! Settings from the environment and `config.json`.
 
+mod log;
 mod profiles;
 mod providers;
 mod proxies;
 mod relay;
+mod reload;
 mod settings;
 
 use std::num::NonZeroUsize;
@@ -14,19 +16,27 @@ use paseo_core::git::Limits;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub use self::log::{LogFormat, LogLevel, LogPlace, LogStyle};
 pub use self::providers::{ModelSettings, ProviderSettings};
 pub use self::proxies::Proxies;
 pub use self::relay::{RelayPlace, RelaySettings};
+pub use self::reload::Variables;
 pub use self::settings::{Settings, SettingsError, catalog_limit};
 use crate::adapters::files;
 use crate::adapters::listening::Address;
 
+/// The option that turns the tools of the daemon off.
+pub const NO_TOOLS: &str = "--no-mcp";
+/// The option that keeps them from agents.
+pub const NO_TOOLS_FOR_AGENTS: &str = "--no-inject-mcp";
 /// Paseo's web app. A new `config.json` lists it, so that the user can take it out.
 const WEB_APP: &str = "https://app.paseo.sh";
 /// What agents are told to go on with after a restart, unless the user chose other words.
 const RESUME: &str = "Resume working.";
 const FILE: &str = "config.json";
 const DEFAULT_LISTEN: &str = "127.0.0.1:6869";
+/// For which `PORT` names another port, as hosting services do.
+const DEFAULT_HOST: &str = "127.0.0.1";
 /// Where an installed Paseo listens. Two daemons never share an address or a data folder.
 const PASEO_PORT: u16 = 6767;
 
@@ -99,10 +109,12 @@ impl Config {
     pub fn load(variable: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
         let Places { user_home, home } = Places::find(&variable)?;
         files::private_folder(&home)?;
-        let saved = saved_settings(&home)?;
+        let file = home.join(FILE);
+        let saved = saved_settings(&file)?;
 
         let listen = variable("PASEO_LISTEN")
             .or_else(|| text_at(&saved, "/daemon/listen"))
+            .or_else(|| Some(format!("{DEFAULT_HOST}:{}", variable("PORT")?)))
             .unwrap_or_else(|| DEFAULT_LISTEN.into());
         let listen: Address = listen.parse()?;
         if matches!(listen, Address::Network { port, .. } if port == PASEO_PORT) {
@@ -116,25 +128,17 @@ impl Config {
             Some(text) => Password::Environment(text.trim().into()),
             None => saved_password(&saved),
         };
-        providers::read(saved.pointer("/agents/providers"))
-            .context("config.json: agents.providers")?;
-        let app = variable("PASEO_APP_BASE_URL")
-            .or_else(|| text_at(&saved, "/app/baseUrl"))
-            .unwrap_or_else(|| WEB_APP.into());
-        let origins = origins(&saved, variable("PASEO_CORS_ORIGINS"));
-        let proxies = Proxies::read(
-            variable("PASEO_TRUSTED_PROXIES").as_deref(),
-            saved.pointer("/daemon/trustedProxies"),
-        )
-        .context("daemon.trustedProxies")?;
-        let relay = RelaySettings::read(&saved, &variable)?;
+        let Resolved {
+            settings,
+            origins,
+            proxies,
+            relay,
+            git,
+        } = Resolved::read(file, &saved, &variable)?;
         let web_app = web_app(&home, &saved, &variable)?;
         let worktrees = worktrees(&home, &user_home, &saved);
-        let git = git_limits(&saved, &variable).context("config.json: daemon.git")?;
         Ok(Self {
-            settings: Settings::new(home.join(FILE), &saved, app, origins.clone())
-                .with_relay(relay.enabled, relay.is_fixed)
-                .with_git(git),
+            settings,
             user_home,
             home,
             listen,
@@ -148,6 +152,52 @@ impl Config {
             password,
             desktop: variable("PASEO_DESKTOP_MANAGED").as_deref() == Some("1"),
             development: variable("PASEO_NODE_ENV").as_deref() == Some("development"),
+        })
+    }
+}
+
+/// What the file and the environment say together. The file can be read again while the daemon runs.
+struct Resolved {
+    settings: Settings,
+    origins: Vec<String>,
+    proxies: Proxies,
+    relay: RelaySettings,
+    git: Limits,
+}
+
+impl Resolved {
+    fn read(
+        file: PathBuf,
+        saved: &Value,
+        variable: impl Fn(&str) -> Option<String>,
+    ) -> anyhow::Result<Self> {
+        log::check(saved)?;
+        providers::read(saved.pointer("/agents/providers"))
+            .context("config.json: agents.providers")?;
+        let app = variable("PASEO_APP_BASE_URL")
+            .or_else(|| text_at(saved, "/app/baseUrl"))
+            .unwrap_or_else(|| WEB_APP.into());
+        let origins = origins(saved, variable("PASEO_CORS_ORIGINS"));
+        let proxies = Proxies::read(
+            variable("PASEO_TRUSTED_PROXIES").as_deref(),
+            saved.pointer("/daemon/trustedProxies"),
+        )
+        .context("daemon.trustedProxies")?;
+        let relay = RelaySettings::read(saved, &variable)?;
+        let git = git_limits(saved, &variable).context("config.json: daemon.git")?;
+        let settings = Settings::new(file, saved, app, origins.clone())
+            .with_relay(relay.enabled, relay.is_fixed)
+            .without_tools(
+                variable(NO_TOOLS).is_some(),
+                variable(NO_TOOLS_FOR_AGENTS).is_some(),
+            )
+            .with_git(git);
+        Ok(Self {
+            settings,
+            origins,
+            proxies,
+            relay,
+            git,
         })
     }
 }
@@ -241,9 +291,8 @@ fn saved_password(saved: &Value) -> Password {
 }
 
 /// Reads `config.json`, and writes one with the defaults if there is none.
-fn saved_settings(home: &Path) -> anyhow::Result<Value> {
-    let path = home.join(FILE);
-    if let Some(saved) = open_file(&path)? {
+fn saved_settings(path: &Path) -> anyhow::Result<Value> {
+    if let Some(saved) = open_file(path)? {
         return Ok(saved);
     }
     let settings = json!({
@@ -254,7 +303,7 @@ fn saved_settings(home: &Path) -> anyhow::Result<Value> {
             "relay": { "enabled": false },
         },
     });
-    files::write_private(&path, format!("{settings:#}\n"))?;
+    files::write_private(path, format!("{settings:#}\n"))?;
     Ok(settings)
 }
 
@@ -387,6 +436,22 @@ mod tests {
         assert_eq!(served(&settings, None), None);
         let usual = served(&[("PASEO_WEB_UI_ENABLED", "1")], None);
         assert!(usual.unwrap().ends_with("/web-ui"));
+    }
+
+    #[test]
+    fn a_port_from_outside_counts_only_if_no_address_was_chosen() {
+        let set = [("PORT", "7002")];
+        let at = |settings: &[(&str, &str)], saved| {
+            load(settings, saved).map(|config| config.listen.to_string())
+        };
+        assert_eq!(at(&set, Some("{}")).unwrap(), "127.0.0.1:7002");
+        let saved = Some(r#"{"daemon":{"listen":"127.0.0.1:7000"}}"#);
+        assert_eq!(at(&set, saved).unwrap(), "127.0.0.1:7000");
+        let both = [("PORT", "7002"), ("PASEO_LISTEN", "7001")];
+        assert_eq!(at(&both, Some("{}")).unwrap(), "127.0.0.1:7001");
+        for wrong in ["", "x", "6767"] {
+            assert!(at(&[("PORT", wrong)], Some("{}")).is_err(), "{wrong}");
+        }
     }
 
     #[test]

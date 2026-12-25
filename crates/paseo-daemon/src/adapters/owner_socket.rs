@@ -26,10 +26,13 @@ pub struct OwnerSocket {
 }
 
 impl OwnerSocket {
-    /// `home` must be absolute, since the name comes from it. Can wait half a second for an old
-    /// socket.
-    pub fn bind(home: &Path, runtime: Option<&str>) -> io::Result<(Self, UnixListener)> {
-        let path = place(home, runtime, &std::env::temp_dir());
+    /// Where it is. `home` must be absolute, since the name comes from it.
+    pub fn place(home: &Path, runtime: Option<&str>) -> PathBuf {
+        place(home, runtime, &std::env::temp_dir())
+    }
+
+    /// Can wait half a second for an old socket.
+    pub fn bind(path: PathBuf) -> io::Result<(Self, UnixListener)> {
         if let Some(folder) = path.parent() {
             own_folder(folder)?;
         }
@@ -171,17 +174,17 @@ mod tests {
         // The system's own temporary folder has too long a name for a socket on a Mac.
         let folder = TestFolder(PathBuf::from("/tmp").join(uuid::Uuid::new_v4().to_string()));
         let runtime = folder.0.to_str();
-        let home = Path::new("/h");
-        let (first, listener) = OwnerSocket::bind(home, runtime).unwrap();
+        let at = || OwnerSocket::place(Path::new("/h"), runtime);
+        let (first, listener) = OwnerSocket::bind(at()).unwrap();
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&first.path), 0o600);
         assert_eq!(mode(first.path.parent().unwrap()), 0o700);
-        assert!(OwnerSocket::bind(home, runtime).is_err());
+        assert!(OwnerSocket::bind(at()).is_err());
         drop(listener);
-        let (second, _listener) = OwnerSocket::bind(home, runtime).unwrap();
+        let (second, _listener) = OwnerSocket::bind(at()).unwrap();
         drop(second);
         fs::write(&first.path, "").unwrap();
-        assert!(OwnerSocket::bind(home, runtime).is_err());
+        assert!(OwnerSocket::bind(at()).is_err());
         assert!(first.path.exists());
     }
 }

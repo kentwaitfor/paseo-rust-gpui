@@ -41,6 +41,8 @@ enum Painter {
     Sidebar,
     Tabs,
     Switcher,
+    /// A list that opens over the chat.
+    Panel,
 }
 
 impl Backdrop {
@@ -59,6 +61,16 @@ impl Backdrop {
             is_selected,
             of: Painter::Tabs,
             is_lit,
+        }
+    }
+
+    /// In a list that opens over the chat.
+    pub(crate) fn of_panel(item: SharedString) -> Self {
+        Self {
+            item,
+            is_selected: false,
+            of: Painter::Panel,
+            is_lit: false,
         }
     }
 
@@ -86,6 +98,12 @@ impl Backdrop {
                 colors.surface_hover,
                 colors.surface_hover,
                 colors.surface_selected,
+            ],
+            Painter::Panel => [
+                colors.surface1,
+                colors.surface2,
+                colors.surface2,
+                colors.surface2,
             ],
             Painter::Switcher => [
                 colors.surface0,
@@ -338,16 +356,26 @@ fn badge(state: State, backdrop: &Backdrop, sizing: Sizing, theme: &Theme) -> Op
     )
 }
 
+/// Beside a text, with no space around what there is to see.
+pub(crate) fn plain(state: State, theme: &Theme) -> Div {
+    let color = color(state, theme).unwrap_or(theme.colors.border);
+    let ring = |drawing: AnyElement| ring_frame().m(px(-1.)).child(drawing);
+    match state {
+        State::Running => ring(RunningRing::new(color).into_any_element()),
+        State::Waiting => ring(waiting_ring().text_color(color).into_any_element()),
+        _ => dot(DOT, color),
+    }
+}
+
 /// The icon of a tab, with how its agent or terminal is in the corner. The original calls both an
 /// agent.
 pub(crate) fn tab(
-    icon: Icon,
+    (icon, size): (Icon, Pixels),
     state: Option<State>,
     color_of_icon: Color,
     backdrop: &Backdrop,
     theme: &Theme,
 ) -> Div {
-    const SIZE: Pixels = px(14.);
     let hovered = theme.colors.foreground;
     let corner = |beyond: Pixels| div().absolute().right(-beyond).bottom(-beyond);
     let ring = |drawing: AnyElement, label: &'static str| {
@@ -376,12 +404,14 @@ pub(crate) fn tab(
             State::Failed | State::Attention | State::Done => dot(color),
         })
     });
-    let icon = icon.draw(SIZE, Sizing::Pointer).text_color(color_of_icon);
+    let icon = icon.draw(size, Sizing::Pointer).text_color(color_of_icon);
     let icon = match backdrop.of {
-        Painter::Switcher => icon,
-        _ => icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered)),
+        Painter::Tabs => {
+            icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered))
+        }
+        Painter::Sidebar | Painter::Switcher | Painter::Panel => icon,
     };
-    let place = div().relative().size(SIZE).flex_none();
+    let place = div().relative().size(size).flex_none();
     place.child(icon).children(badge)
 }
 

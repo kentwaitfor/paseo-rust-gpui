@@ -30,6 +30,7 @@ use crate::sheet::{self, Filling, Form, Gone};
 use crate::shortcut::Keyboard;
 use crate::shortcuts;
 use crate::sidebar;
+pub use crate::sidebar::Menus;
 use crate::slide::Slide;
 use crate::startup::splash;
 use crate::storage::{Kept, Panels};
@@ -129,11 +130,13 @@ pub struct Shell {
     front: Option<AnyView>,
     workspaces: Option<AnyView>,
     explorer: Option<Explorer>,
-    sheet: Option<OpenSheet>,
+    /// From the one behind all others to the one in front.
+    sheets: Vec<OpenSheet>,
     toasts: Entity<Toasts>,
     /// Below the header there is a row of tabs.
     has_tabs: bool,
     has_usage: bool,
+    menus: Menus,
     /// None to ask the window.
     window_buttons: Option<WindowButtons>,
     scrollers_keep_fingers: bool,
@@ -159,6 +162,7 @@ pub struct Shell {
 struct OpenSheet {
     view: AnyView,
     focus: FocusHandle,
+    stays_behind: bool,
     _gone: Subscription,
 }
 
@@ -167,10 +171,14 @@ struct OpenSheet {
 pub enum Asked {
     /// To type where a daemon is.
     DirectConnection,
+    /// To paste a link that pairs the app with a daemon.
+    PairingLink,
     AddProject,
     OpenSettings,
     /// By the key, which also leaves them.
     ToggleSettings,
+    /// The report about the app.
+    Diagnostics,
 }
 
 impl EventEmitter<Asked> for Shell {}
@@ -225,10 +233,11 @@ impl Shell {
             front: None,
             workspaces: None,
             explorer: None,
-            sheet: None,
+            sheets: vec![],
             toasts: Toasts::of(cx),
             has_tabs: false,
             has_usage: true,
+            menus: Menus::default(),
             window_buttons: None,
             scrollers_keep_fingers: MOBILE_APP,
             intent: Intent {
@@ -261,7 +270,7 @@ impl Shell {
                 }),
                 // Otherwise no key would reach the shell after a pressed button went away.
                 cx.on_focus_lost(window, |shell, window, cx| {
-                    let sheet = shell.sheet.as_ref().map(|sheet| &sheet.focus);
+                    let sheet = shell.sheets.last().map(|sheet| &sheet.focus);
                     window.focus(sheet.unwrap_or(&shell.focus), cx);
                 }),
             ],
@@ -363,12 +372,15 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let sheet = cx.new(|cx| Form::new(name, filling, window, cx));
-        self.sheet = Some(OpenSheet {
+        self.sheets.pop_if(|sheet| !sheet.stays_behind);
+        self.sheets.push(OpenSheet {
             focus: sheet.read(cx).focus().clone(),
-            _gone: cx.subscribe(&sheet, |shell, _, Gone, cx| {
-                shell.sheet = None;
+            _gone: cx.subscribe(&sheet, |shell, sheet, Gone, cx| {
+                let id = sheet.entity_id();
+                shell.sheets.retain(|sheet| sheet.view.entity_id() != id);
                 cx.notify();
             }),
+            stays_behind: F::STAYS_BEHIND,
             view: sheet.into(),
         });
         // A finger that holds the sidebar has something else below it now.
@@ -390,6 +402,12 @@ impl Shell {
             self.has_usage = has_usage;
             cx.notify();
         }
+    }
+
+    /// Puts the menus into the sidebar.
+    pub fn show_menus(&mut self, menus: Menus, cx: &mut Context<Self>) {
+        self.menus = menus;
+        cx.notify();
     }
 
     /// What scrolls away with the list of workspaces: on a phone the logo, its buttons and the usage,
@@ -751,6 +769,7 @@ impl Shell {
         let content = sidebar::wide(
             layout,
             self.workspaces.clone(),
+            &self.menus,
             self.has_usage,
             Self::press_toggle(cx),
             Self::press_settings(cx.weak_entity()),
@@ -899,6 +918,7 @@ impl Shell {
             sidebar::compact(
                 layout,
                 self.workspaces.clone(),
+                &self.menus,
                 above,
                 || {
                     let close = Self::press_close(cx.weak_entity());
@@ -911,6 +931,7 @@ impl Shell {
             sidebar::wide(
                 layout,
                 self.workspaces.clone(),
+                &self.menus,
                 self.has_usage,
                 Self::press_toggle(cx),
                 Self::press_settings(cx.weak_entity()),
@@ -1121,6 +1142,9 @@ pub(crate) fn viewport(window: &Window) -> Viewport {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = self.arrange(window, cx);
+        if let Some(menu) = self.menus.rest.clone().filter(|_| !layout.compact) {
+            (menu.show)(&layout.footer(self.has_usage).rest, cx);
+        }
         let buttons = self.window_buttons(window);
         let drawn = buttons == WindowButtons::Drawn;
         // A window that fills the screen has no edge to grab.
@@ -1137,7 +1161,7 @@ impl Render for Shell {
             .font_family(font::interface(cx))
             .text_size(theme.font_sizes.base)
             .child(follow_mouse());
-        let sheet = self.sheet.as_ref().map(|sheet| sheet.view.clone());
+        let sheets: Vec<_> = self.sheets.iter().map(|sheet| sheet.view.clone()).collect();
         let toasts =
             toast::place(&viewport(window), &layout, self.has_tabs).child(self.toasts.clone());
         let window_buttons = drawn.then(|| window_buttons::draw(window, theme));
@@ -1149,10 +1173,12 @@ impl Render for Shell {
             }
             Stage::Welcome => {
                 let bottom = viewport(window).safe_area.bottom;
-                let on_direct = cx.listener(|_, _, _, cx| cx.emit(Asked::DirectConnection));
-                let on_settings = cx.listener(|_, _, _, cx| cx.emit(Asked::OpenSettings));
-                let (on_direct, on_settings) = (Box::new(on_direct), Box::new(on_settings));
-                let start = welcome(on_direct, on_settings, layout.sizing, bottom, window, cx);
+                let shell = cx.entity();
+                let ask = |asked: Asked| -> Press {
+                    let shell = shell.clone();
+                    Box::new(move |_, _, cx| shell.update(cx, |_, cx| cx.emit(asked)))
+                };
+                let start = welcome(ask, layout.sizing, bottom, window, cx);
                 Some(start.into_any_element())
             }
             Stage::Started => None,
@@ -1165,7 +1191,7 @@ impl Render for Shell {
                     cx.emit(Asked::ToggleSettings);
                 }))
                 .child(front)
-                .children(sheet)
+                .children(sheets)
                 .child(toasts)
                 .children(window_buttons)
                 .children(grips)
@@ -1173,7 +1199,8 @@ impl Render for Shell {
         }
         let docked = layout.sidebar.region.placement == Placement::Docked;
         // A finger on a sheet moves that.
-        let can_swipe = self.sheet.is_none() && layout.sidebar.region.placement == Placement::Over;
+        let can_swipe =
+            self.sheets.is_empty() && layout.sidebar.region.placement == Placement::Over;
         let covering = !docked && self.slide.how_far(Overlay::Sidebar) > 0.;
         let explorer = self.covering_explorer(&layout, buttons, cx);
         let corner_toggle = Self::keeps_toggle_at_corner(&layout, buttons)
@@ -1236,7 +1263,7 @@ impl Render for Shell {
             root.cursor(CursorStyle::ResizeColumn)
                 .child(Self::follow_pointer(cx))
         })
-        .children(sheet)
+        .children(sheets)
         .child(toasts)
         .children(window_buttons)
         .children(grips)

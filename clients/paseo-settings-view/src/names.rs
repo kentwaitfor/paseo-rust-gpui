@@ -116,6 +116,121 @@ pub fn skill(name: &str) -> Name {
     Name::of("skill-selection-skill", name)
 }
 
+pub const PROVIDERS: Name = Name::new("host-page-providers-card");
+pub const PROVIDER_LIST: Name = Name::new("provider-list");
+pub const NO_PROVIDERS_YET: Name = Name::new("providers-skeleton");
+pub(crate) const NO_PROVIDERS: &str = "Connect to this host to see providers";
+pub const PROVIDER_PAGE: Name = Name::new("provider-detail-page");
+pub const PROVIDER_BACK: Name = Name::new("provider-detail-back");
+pub const PROVIDER_TITLE: Name = Name::new("provider-detail-title");
+pub const PROVIDER_DETAIL: Name = Name::new("provider-detail");
+pub const PROVIDER_PROBLEM: Name = Name::new("provider-error");
+/// Paseo has no name for it.
+pub const PROVIDER_ON: Name = Name::new("provider-enabled");
+pub const PROVIDER_DOCS: Name = Name::new("provider-docs");
+pub const LOOK_AGAIN: Name = Name::new("provider-refresh");
+/// Paseo has this name for both lists of models together.
+pub const MODELS_SECTION: Name = Name::new("provider-models");
+pub const MODELS: Name = Name::new("provider-discovered-models");
+pub const MODEL_SEARCH: Name = Name::new("provider-settings-search");
+/// Paseo has no name for it.
+pub const CLEAR_MODEL_SEARCH: Name = Name::new("provider-settings-search-clear");
+pub const SHOWN_BAR: Name = Name::new("provider-shown-models-bar");
+pub const RESET_SHOWN: Name = Name::new("provider-shown-models-reset");
+pub const RESET_TOAST: Name = Name::new("provider-shown-reset-toast");
+pub const UNDO_RESET: Name = Name::new("provider-shown-reset-undo");
+pub const ADD_MODEL: Name = Name::new("provider-add-model");
+pub const ADD_MODEL_SHEET: Name = Name::new("add-custom-model-sheet");
+pub const MODEL_ID: Name = Name::new("add-custom-model-input");
+// Paseo has no names for these.
+pub const MODEL_PROBLEM: Name = Name::new("add-custom-model-error");
+pub const CANCEL_MODEL: Name = Name::new("add-custom-model-cancel");
+pub const SAVE_MODEL: Name = Name::new("add-custom-model-save");
+
+pub fn provider(id: &str) -> Name {
+    Name::of("provider-row", id)
+}
+
+/// Paseo has no name for it.
+pub fn provider_switch(id: &str) -> Name {
+    Name::of("provider-switch", id)
+}
+
+pub fn shown_model(id: &str) -> Name {
+    Name::of("provider-shown-model", id)
+}
+
+/// Paseo has no name for it.
+pub fn remove_model(id: &str) -> Name {
+    Name::of("provider-remove-model", id)
+}
+
+pub(crate) fn model_label(id: &str) -> Name {
+    Name::of("provider-model-label", id)
+}
+
+pub(crate) fn model_id(id: &str) -> Name {
+    Name::of("provider-model-id", id)
+}
+
+pub const TERMINAL_HOOKS_CARD: Name = Name::new("host-page-terminal-agent-hooks-card");
+pub const TERMINAL_HOOKS: Name = Name::new("host-page-terminal-agent-hooks-switch");
+pub const PROFILES: Name = Name::new("terminal-profiles-section");
+pub const PROFILES_CARD: Name = Name::new("terminal-profiles-card");
+pub const PROFILES_UNAVAILABLE: Name = Name::new("terminal-profiles-unavailable");
+pub const ADD_PROFILE: Name = Name::new("terminal-profiles-add-button");
+/// Paseo has this name only for a new one.
+pub const PROFILE_SHEET: Name = Name::new("terminal-profile-edit-modal");
+pub const PROFILE_NAME: Name = Name::new("terminal-profile-name-input");
+pub const PROFILE_COMMAND: Name = Name::new("terminal-profile-command-input");
+pub const PROFILE_ARGS: Name = Name::new("terminal-profile-args-input");
+pub const PROFILE_ARGS_HINT: Name = Name::new("terminal-profile-args-field-hint");
+pub const PROFILE_PROBLEM: Name = Name::new("terminal-profile-submit-error");
+pub const CANCEL_PROFILE: Name = Name::new("terminal-profile-cancel-button");
+pub const SAVE_PROFILE: Name = Name::new("terminal-profile-save-button");
+
+pub fn profile(id: &str) -> Name {
+    Name::of("terminal-profile-row", id)
+}
+
+pub fn raise_profile(id: &str) -> Name {
+    Name::of("terminal-profile-move-up", id)
+}
+
+pub fn lower_profile(id: &str) -> Name {
+    Name::of("terminal-profile-move-down", id)
+}
+
+pub fn edit_profile(id: &str) -> Name {
+    Name::of("terminal-profile-edit", id)
+}
+
+pub fn remove_profile(id: &str) -> Name {
+    Name::of("terminal-profile-remove", id)
+}
+
+pub const DAEMON_IDENTITY: Name = Name::new("host-page-identity");
+pub const RESUME_ROW: Name = Name::new("host-page-restart-recovery-card");
+pub const EDIT_RESUME: Name = Name::new("host-page-restart-recovery-edit");
+pub const RESUME_SWITCH: Name = Name::new("host-page-restart-recovery-switch");
+pub const RESUME_SHEET: Name = Name::new("host-page-restart-recovery-sheet");
+pub const RESUME_PROMPT: Name = Name::new("host-page-restart-recovery-prompt-input");
+pub const RESUME_PROBLEM: Name = Name::new("host-page-restart-recovery-error");
+/// Paseo has no name for it.
+pub const CANCEL_RESUME: Name = Name::new("host-page-restart-recovery-cancel");
+pub const SAVE_RESUME: Name = Name::new("host-page-restart-recovery-save");
+pub const RELEASE_ROW: Name = Name::new("host-page-idle-runtime-cleanup-card");
+pub const RELEASE_SWITCH: Name = Name::new("host-page-idle-runtime-cleanup-switch");
+pub const UPDATE_CARD: Name = Name::new("host-page-update-card");
+pub const UPDATE_DAEMON: Name = Name::new("host-page-update-button");
+pub const UPDATE_PROBLEM: Name = Name::new("host-page-update-error");
+/// Paseo has no name for it.
+pub const UPDATE_DONE: Name = Name::new("host-page-update-done");
+pub const RESTART_CARD: Name = Name::new("host-page-restart-card");
+pub const RESTART_DAEMON: Name = Name::new("host-page-restart-button");
+pub const RESTART_AND_CLOSE: Name = Name::new("host-page-restart-close-terminals-button");
+pub const RESTART_PROBLEM: Name = Name::new("host-page-restart-error");
+
 pub const PROJECT_SHEET: Name = Name::new("project-edit-sheet");
 pub const PROJECT_NAME: Name = Name::new("project-edit-name");
 pub const SAVE_PROJECT_NAME: Name = Name::new("project-edit-save");
@@ -253,6 +368,11 @@ pub const SHOW_USAGE: Name = Name::new("sidebar-nav-toggle-usage");
 
 /// Not in Paseo.
 pub const APP_VERSION: Name = Name::new("settings-app-version");
+/// Not in Paseo.
+pub const SETUP_AGAIN: Name = Name::new("settings-setup-again");
+pub const RUN_PLUGINS_ROW: Name = Name::new("settings-plugin-execution-bypass-row");
+/// Not in Paseo.
+pub const RUN_PLUGINS: Name = Name::new("settings-plugin-execution-bypass-switch");
 pub const WHATS_NEW: Name = Name::new("settings-whats-new");
 pub const DIAGNOSTIC: Name = Name::new("app-diagnostic-row");
 /// Not in Paseo.
@@ -266,6 +386,39 @@ pub const COMMUNITY: Name = Name::new("community-links-discord");
 pub fn content_width(id: &str) -> Name {
     Name::of("settings-content-width", id)
 }
+
+/// All of them by the [`paseo_shortcuts::Row::id`] of the shortcut.
+pub fn shortcut(id: &str) -> Name {
+    Name::of("shortcut-row", id)
+}
+
+pub fn shortcut_actions(id: &str) -> Name {
+    Name::of("shortcut-actions", id)
+}
+
+/// Not in Paseo.
+pub const SHORTCUT_MENU: Name = Name::new("shortcut-menu");
+
+pub fn bind_shortcut(id: &str) -> Name {
+    Name::of("shortcut-bind", id)
+}
+
+pub fn clear_shortcut(id: &str) -> Name {
+    Name::of("shortcut-clear", id)
+}
+
+pub fn reset_shortcut(id: &str) -> Name {
+    Name::of("shortcut-reset", id)
+}
+
+pub fn shortcut_notice(id: &str) -> Name {
+    Name::of("shortcut-notice", id)
+}
+
+/// Paseo gives these no test IDs.
+pub const RESET_SHORTCUTS: Name = Name::new("shortcuts-reset-all");
+pub const SHORTCUT_DONE: Name = Name::new("shortcut-done");
+pub const SHORTCUT_CANCEL: Name = Name::new("shortcut-cancel");
 
 /// The button that shows what is chosen.
 pub fn select(id: &str) -> Name {

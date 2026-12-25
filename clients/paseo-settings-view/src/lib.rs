@@ -5,10 +5,13 @@
 //! [`paseo_ui::shell::Shell`].
 
 mod about;
+mod add_model;
 mod appearance;
 mod chat;
 mod choices;
 mod confirm;
+mod daemon;
+mod general;
 mod heading;
 mod host;
 mod host_look;
@@ -18,23 +21,30 @@ pub mod names;
 mod notifications;
 mod page;
 mod preview;
+mod profile_sheet;
 mod project_edit;
 mod project_form;
 mod projects;
 mod prompt_sheet;
+mod providers;
+mod resume_sheet;
 mod screen;
 mod script_form;
 mod select;
+mod shortcuts;
 mod sidebar;
 mod skills;
+mod terminals;
 mod theme_tile;
 mod tools;
 mod typed;
 
 pub use choices::Choices;
-pub use host::{Host, Reach};
+pub use general::SetupAgain;
+pub use host::{Host, Reach, Updates};
 pub use hosts::{Known, Problem, Speed, Way};
 pub use page::{AppPage, HostPage, Page};
 pub use projects::{Project, ProjectStore, Projects};
 pub use screen::{HostChange, Leave, SettingsScreen};
-pub use tools::HostStore;
+pub use theme_tile::theme_tiles;
+pub use tools::{HostStore, Tell};

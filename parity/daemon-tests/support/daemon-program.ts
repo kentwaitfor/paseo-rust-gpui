@@ -59,8 +59,12 @@ export interface TestDaemonOptions {
   tea?: boolean;
   /** Keep a list of the Git commands that the daemon runs. */
   logsGit?: boolean;
+  /** Listen on all interfaces, not only for this machine. */
+  everywhere?: boolean;
   /** More variables for the daemon. `undefined` takes one away. */
   env?: Record<string, string | undefined>;
+  /** More options for the daemon's command line. */
+  args?: string[];
 }
 
 export interface GitCall {
@@ -122,9 +126,11 @@ export class TestDaemon {
         };
         await writeFile(path.join(userHome, ".paseo", "config.json"), JSON.stringify(config));
       }
-      const daemon = await Daemon.start(options.original ? originalDaemon() : daemonUnderTest(), {
+      const program = options.original ? originalDaemon() : daemonUnderTest();
+      const daemon = await Daemon.start({ ...program, args: [...program.args, ...(options.args ?? [])] }, {
         userHome,
         logFile: path.join(root, "daemon-output.log"),
+        everywhere: options.everywhere,
         env: defined({
           PATH: [programs, withoutProviders("/usr/bin:/bin:/usr/sbin:/sbin")].join(path.delimiter),
           // Daemons that connect to each other need different names, and one that restarts needs the same.
@@ -225,7 +231,7 @@ function defined(env: Record<string, string | undefined>): Record<string, string
 }
 
 /** The program that comes with the Agent SDK of the original daemon. */
-function claudeProgram(): string {
+export function claudeProgram(): string {
   const require = createRequire(import.meta.resolve("@getpaseo/server"));
   const sdk = createRequire(require.resolve("@anthropic-ai/claude-agent-sdk"));
   return sdk.resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`);

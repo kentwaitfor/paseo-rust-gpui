@@ -9,6 +9,7 @@ use std::time::Duration;
 use paseo_core::git::Lines;
 use paseo_core::workspaces::{Checkout, Managed, Workspace, WorkspaceKind};
 use tokio::time::Instant;
+use uuid::Uuid;
 
 use super::{Directory, real_path};
 use crate::adapters::git;
@@ -17,28 +18,37 @@ use crate::updates::{Update, Updates};
 /// How long somebody looks at a folder after they did something there.
 const A_LOOK: Duration = Duration::from_secs(5 * 60);
 
+/// Who looks at a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Looker {
+    /// The daemon did something there by itself.
+    Daemon,
+    /// The user of this connection.
+    Client(Uuid),
+}
+
 /// What repositories looked like when they were last read, by the folder of their workspaces.
 pub(super) struct Repositories {
     seen: StdMutex<HashMap<String, Seen>>,
     turns: AtomicU64,
     /// Until when somebody looks at these folders.
-    looks: StdMutex<HashMap<String, Instant>>,
+    looks: StdMutex<HashMap<(Looker, String), Instant>>,
     /// How many things that somebody follows are in these folders.
-    followed: Arc<StdMutex<HashMap<String, usize>>>,
+    followed: Arc<StdMutex<HashMap<(Looker, String), usize>>>,
     pub(super) updates: Arc<Updates>,
 }
 
 /// Somebody looks at a folder until this is dropped.
 pub struct Looking {
-    folder: String,
-    followed: Arc<StdMutex<HashMap<String, usize>>>,
+    at: (Looker, String),
+    followed: Arc<StdMutex<HashMap<(Looker, String), usize>>>,
     updates: Arc<Updates>,
 }
 
 impl Drop for Looking {
     fn drop(&mut self) {
         let mut followed = locked(&self.followed);
-        if let Some(count) = followed.get_mut(&self.folder) {
+        if let Some(count) = followed.get_mut(&self.at) {
             *count -= 1;
         }
         followed.retain(|_, count| *count > 0);
@@ -126,22 +136,22 @@ fn locked<T>(map: &StdMutex<T>) -> MutexGuard<'_, T> {
 
 impl Directory {
     /// Somebody looks at this folder, so its repository is watched for a while.
-    pub fn look(&self, path: &str) {
+    pub fn look(&self, path: &str, by: Looker) {
         let until = Instant::now() + A_LOOK;
-        locked(&self.repositories.looks).insert(self.absolute(path), until);
+        locked(&self.repositories.looks).insert((by, self.absolute(path)), until);
         self.repositories.updates.looks.notify_one();
     }
 
     /// Somebody follows something in this folder.
-    pub fn keep_looking(&self, path: &str) -> Looking {
-        let folder = self.absolute(path);
+    pub fn keep_looking(&self, path: &str, by: Looker) -> Looking {
+        let at = (by, self.absolute(path));
         let Repositories {
             followed, updates, ..
         } = &self.repositories;
-        *locked(followed).entry(folder.clone()).or_default() += 1;
+        *locked(followed).entry(at.clone()).or_default() += 1;
         updates.looks.notify_one();
         Looking {
-            folder,
+            at,
             followed: Arc::clone(followed),
             updates: Arc::clone(updates),
         }
@@ -152,10 +162,25 @@ impl Directory {
         let mut looks = locked(&self.repositories.looks);
         let now = Instant::now();
         looks.retain(|_, until| *until > now);
-        let mut looks = looks.clone();
         let followed = locked(&self.repositories.followed);
-        looks.extend(followed.keys().map(|folder| (folder.clone(), now + A_LOOK)));
-        looks
+        let followed = followed.keys().map(|at| (at, now + A_LOOK));
+        let mut all = HashMap::new();
+        for ((_, folder), until) in looks.iter().map(|(at, until)| (at, *until)).chain(followed) {
+            let last = all.entry(folder.clone()).or_insert(until);
+            *last = until.max(*last);
+        }
+        all
+    }
+
+    /// The folders that only this one looks at.
+    pub fn looks_of(&self, by: Looker) -> HashSet<String> {
+        let now = Instant::now();
+        let looks = locked(&self.repositories.looks);
+        let looks = looks.iter().filter(|(_, until)| **until > now);
+        let followed = locked(&self.repositories.followed);
+        let all = looks.map(|(at, _)| at).chain(followed.keys());
+        let own = all.filter(|(who, _)| *who == by);
+        own.map(|(_, folder)| folder.clone()).collect()
     }
 
     /// What Git said about a folder when it was last read.
@@ -188,9 +213,20 @@ impl Directory {
     /// is new.
     pub async fn read_again(&self, path: &str) {
         let folder = self.absolute(path);
-        self.look(path);
+        self.look(path, Looker::Daemon);
         self.fetch_may_work(&folder);
         self.read_folder(&folder).await;
+    }
+
+    /// The same after an agent did something. That is no reason to watch the folder.
+    pub async fn read_after_command(&self, folder: &str) {
+        self.fetch_may_work(folder);
+        self.read_folder(folder).await;
+    }
+
+    /// What is known about a repository may be wrong. It is read when somebody needs it.
+    pub fn forget_state(&self, folder: &str) {
+        self.repositories.forget(folder);
     }
 
     /// Reads the repository of the workspaces in this folder.

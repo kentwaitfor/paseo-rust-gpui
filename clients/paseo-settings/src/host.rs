@@ -1,5 +1,8 @@
 //! What the clients of a daemon can change about it.
 
+use crate::providers::{Choices, ProviderChange};
+use crate::terminals::{Profile, ProfileChange};
+
 /// Some of the tools that Paseo gives to agents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ToolGroup {
@@ -72,12 +75,46 @@ impl Tools {
     }
 }
 
+/// What an agent is told at first when it goes on after a restart.
+pub const RESUME_PROMPT: &str = "Resume working.";
+
+/// Whether agents go on after a restart of the daemon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resume {
+    pub is_on: bool,
+    /// What they are told then.
+    pub prompt: String,
+}
+
+/// What a daemon does with its agents by itself. What it can't do is none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Runtime {
+    pub resume: Option<Resume>,
+    /// Whether it stops the programs of agents that nobody used for an hour.
+    pub releases_idle: Option<bool>,
+}
+
+/// How far the update of a daemon is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Starting,
+    Downloading,
+    Installing,
+    Complete,
+}
+
 /// The settings of a daemon.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HostSettings {
     pub tools: Tools,
     /// What all agents are told in addition.
     pub system_prompt: String,
+    /// Whether the programs in its terminals tell what they do.
+    pub has_terminal_hooks: bool,
+    pub runtime: Runtime,
+    pub providers: Choices,
+    /// None until the daemon told its settings.
+    pub terminal_profiles: Option<Vec<Profile>>,
 }
 
 /// What a person wants to be different.
@@ -86,6 +123,13 @@ pub enum Change {
     Tools(bool),
     ToolGroup(ToolGroup, bool),
     SystemPrompt(String),
+    Resume(bool),
+    ResumePrompt(String),
+    ReleaseIdle(bool),
+    TerminalHooks(bool),
+    TerminalProfile(ProfileChange),
+    /// Of the provider with this ID.
+    Provider(String, ProviderChange),
 }
 
 #[cfg(test)]
