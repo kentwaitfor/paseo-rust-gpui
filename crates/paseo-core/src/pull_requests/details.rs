@@ -1,11 +1,13 @@
 //! What a check has to say about itself.
 
+use super::Pipeline;
+
 const MOST_LINES: usize = 200;
 const LARGEST: usize = 16 * 1024;
 /// How many failed jobs of a check are shown.
 const MOST_JOBS: usize = 5;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CheckDetails {
     pub run: u64,
     pub workflow_run: Option<u64>,
@@ -19,6 +21,8 @@ pub struct CheckDetails {
     pub failed_jobs: Vec<(Job, Option<LogEnd>)>,
     /// The host has more than this.
     pub is_cut: bool,
+    /// Only GitLab has it.
+    pub pipeline: Option<Pipeline>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

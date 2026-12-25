@@ -760,6 +760,12 @@ fn words(
     }
 }
 
+/// What a client says about the first message of a new workspace.
+pub fn first_words(text: Option<String>, attachments: Option<Vec<AgentAttachment>>) -> Words {
+    let text = text.unwrap_or_default().trim().to_owned();
+    words(text, None, attachments)
+}
+
 /// What a message that waits has besides its text.
 pub fn attachments(attached: Vec<Value>) -> Option<Vec<AgentAttachment>> {
     let known = attached.into_iter().map(serde_json::from_value);
@@ -824,10 +830,9 @@ pub async fn create_workspace(
     };
     let is_new = matches!(place, Location::NewWorktree(_));
     let agent = agent.map(|agent| new_agent(daemon, agent, outbox));
-    let first = request.first_agent_context.map(|first| {
-        let text = first.prompt.unwrap_or_default().trim().to_owned();
-        words(text, None, first.attachments)
-    });
+    let first = request
+        .first_agent_context
+        .map(|first| first_words(first.prompt, first.attachments));
     let prompt = match &agent {
         Some(agent) => agent
             .message
@@ -838,8 +843,9 @@ pub async fn create_workspace(
     let named = request.title.map(|title| title.trim().to_owned());
     let title = named.filter(|title| !title.is_empty());
     let namer = match (&title, &agent, &first) {
-        // The user's own title stays.
-        (Some(_), ..) | (_, None, None) => None,
+        (_, None, None) => None,
+        // The user's own title stays, and there is no new branch.
+        (Some(_), ..) if !is_new => None,
         (_, Some(agent), _) => namer(daemon, outbox, agent),
         (_, None, Some(first)) => Some(naming::after(daemon, on_screen(outbox), first, None)),
     };

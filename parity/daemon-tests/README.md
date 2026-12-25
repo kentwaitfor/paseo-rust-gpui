@@ -62,9 +62,10 @@ A test steers that stand-in with `daemon.codex`, from `support/codex-stand-in.ts
 write a message bit by bit, start a turn of its own, stay open when it should end, and see what the daemon asked. `daemon.claudeSessions()` lists the `claude` programs that were
 started for agents.
 
-With `gh`, the daemon finds `stand-ins/gh.ts` in the place of GitHub's program. A test writes down its answers with
-`daemon.gh`, from `support/gh-stand-in.ts`. Without that option there is no `gh`, and your own is hidden like the
-providers' programs, with `glab` and `tea`.
+With `gh`, `glab` or `tea`, the daemon finds `stand-ins/host-program.ts` in the place of the program for GitHub, GitLab
+or Gitea. A test writes down its answers with `daemon.gh`, `daemon.glab` or `daemon.tea`, from
+`support/host-program-stand-in.ts`. Without these options there are no such programs, and your own are hidden like the
+providers' programs.
 
 `npm test` copies the `codex` program into the folder of the run. If you have none, the tests in
 `tests/agent/providers/codex-app-server-agent.local.e2e.test.ts` are skipped on both daemons.

@@ -187,8 +187,10 @@ impl Directory {
     /// Reads the repository of a folder again, after something was done to it. Clients hear of what
     /// is new.
     pub async fn read_again(&self, path: &str) {
+        let folder = self.absolute(path);
         self.look(path);
-        self.read_folder(&self.absolute(path)).await;
+        self.fetch_may_work(&folder);
+        self.read_folder(&folder).await;
     }
 
     /// Reads the repository of the workspaces in this folder.

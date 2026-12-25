@@ -3,11 +3,11 @@
 use std::sync::{Mutex, PoisonError};
 
 use paseo_core::pull_requests::{Annotation, CheckDetails, Job, LogEnd, Output};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer};
 
-use super::reading::lenient;
 use super::{AskedCheck, Failure, GitHub, Place};
+use crate::adapters::host_program::{lenient, not_null};
 
 const MOST_ANNOTATIONS: usize = 20;
 const MOST_JOBS: usize = 100;
@@ -119,6 +119,7 @@ impl GitHub {
             annotations: remarks.into_iter().map(Remark::annotation).collect(),
             failed_jobs,
             is_cut,
+            pipeline: None,
         })
     }
 
@@ -170,13 +171,7 @@ struct WorkflowRun {
 #[serde(bound = "T: DeserializeOwned + Default")]
 struct Lenient<T>(#[serde(deserialize_with = "lenient")] T);
 
-/// Takes no `null`. GitHub sends one for a title that is missing, and then Paseo shows none of the remarks.
-fn not_null<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    from: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(from).map(Some)
-}
-
+/// GitHub sends `null` for a title that is missing, and then Paseo shows none of the remarks.
 #[derive(Deserialize)]
 struct Remark {
     #[serde(default, deserialize_with = "not_null")]

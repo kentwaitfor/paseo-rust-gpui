@@ -6,9 +6,14 @@
 
 mod choice;
 mod font;
+pub mod host;
 mod kept;
+mod notifications;
 mod number;
+pub mod project;
 mod settings;
+mod sidebar;
+pub mod skills;
 
 pub use choice::{
     ChatDisplay, ContentWidth, PullRequestPlace, SendBehavior, SendShortcut, ServiceUrls,
@@ -16,5 +21,7 @@ pub use choice::{
 };
 pub use font::{FontFamily, FontSize, SizeOf};
 pub use kept::{Kept, Loaded, MIGRATIONS, SETTINGS, SETTINGS_BEFORE, Write, load};
+pub use notifications::{Happening, Notifications, Plugins};
 pub use number::whole;
 pub use settings::{Code, Content, Device, Interface, Scrollback, Settings, SidePane};
+pub use sidebar::SidebarFooter;
