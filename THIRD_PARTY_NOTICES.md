@@ -64,6 +64,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app and its sheet for adding a project, with their texts, sizes and test IDs |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
 | `clients/paseo-workspaces/tests/original-adding.jsonl` | What Paseo's app showed and asked for in 40 random stories of adding a project, recorded from its source |
+| `clients/paseo-workspaces/src/worktree_setup.rs`, `clients/paseo-workspaces-view/src/setup_panel.rs` | Written in Rust after the panel of Paseo's app about the setup of a worktree, with its texts, sizes and test IDs |
+| `clients/paseo-workspaces/tests/original-worktree-setups.jsonl` | What that panel of Paseo's app showed in 40 random stories, recorded from its source |
 | `clients/paseo-workspaces-view/tests/original-places.json` | Where Paseo's app draws made-up workspaces in 12 looks of its list, measured in its web app |
 | `clients/paseo-workspaces/tests/original-layouts.jsonl` | How Paseo's app kept the tabs of a workspace after 60 random stories, recorded from its source |
 | `clients/paseo-changes/src` | Written in Rust after the parts of Paseo's app, client library and protocol package that follow changed files, with their texts |

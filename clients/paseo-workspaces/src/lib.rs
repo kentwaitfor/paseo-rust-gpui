@@ -20,6 +20,7 @@ mod tabs;
 #[cfg(test)]
 mod testing;
 mod workspace;
+pub mod worktree_setup;
 
 pub use activity::{Activities, Activity};
 pub use arrangement::{Arrangement, Fold, Grouping, Order, Sort};
