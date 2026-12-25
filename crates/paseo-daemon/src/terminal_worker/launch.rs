@@ -12,12 +12,17 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use paseo_terminals::Starter;
+use tracing::level_filters::LevelFilter;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 
 use super::record::{MARKER, ProcessId, Record, RecordId, folder, path_of, read};
 use super::runtime;
 use super::serve::{Setup, serve};
 use crate::STARTER;
 use crate::adapters::files;
+use crate::adapters::log_lines::LogLines;
+use crate::config::LogFormat;
 
 /// The first option when this program becomes the launcher.
 pub const LAUNCHER: &str = "terminal-worker-launcher";
@@ -167,9 +172,9 @@ fn log_path(home: &Path) -> PathBuf {
 /// Runs a worker.
 #[tokio::main]
 pub async fn run_worker(arguments: impl Iterator<Item = OsString>) -> ExitCode {
-    tracing_subscriber::fmt()
-        .json()
-        .with_writer(io::stderr)
+    tracing_subscriber::registry()
+        .with(LevelFilter::INFO)
+        .with(LogLines::new(LogFormat::Json))
         .init();
     let served = async {
         // Whoever ends the daemon's group must not end this.

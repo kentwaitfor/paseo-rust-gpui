@@ -1,6 +1,7 @@
 //! The daemon that the app connects to when it starts.
 
 pub(crate) mod report;
+mod ways;
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
@@ -27,8 +28,7 @@ use paseo_client::upload::File;
 use paseo_hosts::{
     Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
 };
-use paseo_hosts_view::names::ADD_HOST;
-use paseo_hosts_view::{AddHost, Connect};
+use paseo_hosts_view::{AddHost, Connecting};
 use paseo_network::{
     Archiving, Client, Delivered, Event, NewTerminal, News, Queue, Shows, Status, Viewer,
 };
@@ -38,11 +38,11 @@ use paseo_protocol::{
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, FromTerminal, Hear, History, Screens, Setup, Switched,
-    Told, Waited, Withdrawn,
+    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Screens, Setup,
+    Switched, Told, Waited, Web, Withdrawn,
 };
 use paseo_settings_view::{
-    Host, HostChange, Known, Problem, Reach, SettingsScreen, Speed, Updates, Way,
+    Host, HostChange, Known, Problem, Reach, SettingsScreen, SetupAgain, Speed, Updates, Way,
 };
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
@@ -551,6 +551,16 @@ fn is_near(connection: &Direct) -> bool {
     is_desktop && connection.endpoint.is_loopback()
 }
 
+struct Internet;
+
+impl Web for Internet {
+    fn load(&self, address: &str) -> Fetched {
+        let loading = paseo_network::load(address);
+        // The text shows that there is no picture, and an address may be private, so nothing is said.
+        Box::pin(async move { loading.await.ok().map(Into::into) })
+    }
+}
+
 /// The time zone is asked for each time, because people travel.
 fn now(_: &App) -> Zoned {
     Zoned::now()
@@ -608,7 +618,7 @@ fn show_screens(
     });
     let daemon = Rc::new(Shared(connected.clone()));
     let screens = shell.update(cx, |shell, cx| {
-        Screens::open(shell, daemon, now, window, cx)
+        Screens::open(shell, daemon, Rc::new(Internet), now, window, cx)
     });
     let screens = screens.downgrade();
     let _ = connected.screens.set(screens.clone());
@@ -709,6 +719,11 @@ pub(crate) fn connect(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Daemons> {
+    let again = guide.clone();
+    cx.subscribe(&settings, move |_, _: &SetupAgain, cx| {
+        again.update(cx, |guide, cx| guide.reopen(cx));
+    })
+    .detach();
     let daemons = cx.new(|cx| Daemons::new(shell, settings.clone(), guide, storage, window, cx));
     let changing = daemons.clone();
     window
@@ -722,6 +737,9 @@ pub(crate) fn connect(
         .subscribe(shell, cx, move |_, asked, window, cx| match asked {
             Asked::DirectConnection => daemons.update(cx, |daemons, cx| {
                 daemons.ask_where(window, cx);
+            }),
+            Asked::PairingLink => daemons.update(cx, |daemons, cx| {
+                daemons.ask_for_link(window, cx);
             }),
             // The screens, the settings or the menu for help hear it.
             Asked::AddProject
@@ -987,7 +1005,7 @@ impl Daemons {
     /// Does what the pages of the hosts in the settings ask for.
     fn change(&mut self, change: HostChange, window: &mut Window, cx: &mut Context<Self>) {
         match change {
-            HostChange::Add => return self.ask_where(window, cx),
+            HostChange::Add => return self.ask_how(window, cx),
             HostChange::Rename(id, name) => self
                 .hosts
                 .change(|hosts, now| hosts.rename(&id, &name, now)),
@@ -1134,23 +1152,13 @@ impl Daemons {
     /// Opens the form for a direct connection.
     fn ask_where(&self, window: &mut Window, cx: &mut Context<Self>) {
         let form = cx.new(|cx| AddHost::new(window, cx));
-        cx.subscribe_in(
-            &form,
-            window,
-            |daemons, form, Connect(target), window, cx| {
-                daemons.try_out(form, target.clone(), window, cx);
-            },
-        )
-        .detach();
-        let _ = self.shell.update(cx, |shell, cx| {
-            shell.open_sheet(ADD_HOST, form, window, cx);
-        });
+        self.open_form(form, window, cx);
     }
 
     /// Connects once. The form hears how that went.
-    fn try_out(
+    fn try_out<F: Connecting>(
         &self,
-        form: &Entity<AddHost>,
+        form: &Entity<F>,
         target: Target,
         window: &Window,
         cx: &mut Context<Self>,
