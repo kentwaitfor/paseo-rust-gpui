@@ -1,9 +1,11 @@
-//! Icons, drawn in one color. They are from Lucide, except for two of Paseo's own.
+//! Icons, drawn in one color. They are from Lucide, except for two of Paseo's own and those of AI
+//! providers.
 
 use gpui::prelude::*;
 use gpui::{Pixels, Svg, svg};
 
 use crate::layout::Sizing;
+use crate::provider_icon::ProviderIcon;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
@@ -77,6 +79,7 @@ pub enum Icon {
     PcCase,
     Pencil,
     Plus,
+    Provider(ProviderIcon),
     QrCode,
     RotateCcw,
     Scissors,
@@ -104,6 +107,11 @@ pub enum Icon {
 }
 
 impl Icon {
+    /// By the ID of the provider. A robot stands for those that Paseo does not know either.
+    pub fn of_provider(id: &str) -> Self {
+        ProviderIcon::named(id).map_or(Self::Bot, Self::Provider)
+    }
+
     const fn file(self) -> &'static str {
         match self {
             Self::Archive => include_str!("../assets/icons/archive.svg"),
@@ -176,6 +184,7 @@ impl Icon {
             Self::PcCase => include_str!("../assets/icons/pc-case.svg"),
             Self::Pencil => include_str!("../assets/icons/pencil.svg"),
             Self::Plus => include_str!("../assets/icons/plus.svg"),
+            Self::Provider(icon) => icon.file(),
             Self::QrCode => include_str!("../assets/icons/qr-code.svg"),
             Self::RotateCcw => include_str!("../assets/icons/rotate-ccw.svg"),
             Self::Scissors => include_str!("../assets/icons/scissors.svg"),
