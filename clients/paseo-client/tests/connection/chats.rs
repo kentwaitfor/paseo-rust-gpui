@@ -335,3 +335,35 @@ fn a_prompt_is_on_its_way_until_the_daemon_has_it() {
     let rows = &rig.chats.get(agent).unwrap().chat.rows;
     assert_eq!(rows.settled.len() + rows.live.len(), 2);
 }
+
+#[test]
+fn the_end_of_a_chat_is_asked_for() {
+    let agent = "a0";
+    let mut rig = Rig::connected();
+    rig.does_with_chats(|chats, around| {
+        chats.show(around, "left", [agent.to_owned()]);
+        chats.return_to_end(around, agent);
+    });
+    let state = |rig: &Rig| {
+        let open = rig.chats.get(agent).unwrap();
+        (open.newest.clone(), open.ended_returns)
+    };
+    assert_eq!(state(&rig), (Load::Loading, 0));
+    let mut asked = rig.sent.iter().map(|(_, message)| &message["message"]);
+    let request = asked.find(|one| one["type"] == "fetch_agent_timeline_request");
+    let request = request.expect("a request").clone();
+    assert_eq!(request["direction"], "tail");
+    rig.say(
+        0,
+        &json!({
+            "type": "rpc_error",
+            "payload": {
+                "requestId": request["requestId"], "error": "No such agent",
+                "requestType": "fetch_agent_timeline_request",
+            },
+        }),
+    );
+    let (newest, ended) = state(&rig);
+    assert!(matches!(newest, Load::Failed(_)), "{newest:?}");
+    assert_eq!(ended, 1);
+}

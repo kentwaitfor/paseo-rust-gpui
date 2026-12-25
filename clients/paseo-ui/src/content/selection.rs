@@ -8,9 +8,10 @@ use std::rc::{Rc, Weak};
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, ClipboardItem, Context, Entity, FocusHandle, KeyBinding, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, actions, canvas, div,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, actions, canvas, div, px,
 };
 use paseo_content::markdown::copy::{self, Plain, Spot};
+use paseo_content::markdown::find::Query;
 use paseo_content::markdown::{Kind, Node};
 
 use super::document::Document;
@@ -42,6 +43,13 @@ pub struct Place {
 struct Caret {
     place: Place,
     spot: Spot,
+}
+
+/// Where a text has what somebody looks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Match {
+    place: Place,
+    range: Range<Spot>,
 }
 
 /// How much a selection grows at once.
@@ -133,6 +141,8 @@ pub struct Selection {
     held: Option<Held>,
     is_dragging: bool,
     texts: BTreeMap<Place, Shown>,
+    /// The match that is marked.
+    found: Option<Match>,
 }
 
 impl Selection {
@@ -142,7 +152,43 @@ impl Selection {
             held: None,
             is_dragging: false,
             texts: BTreeMap::new(),
+            found: None,
         }
+    }
+
+    /// Where a text has what somebody looks for, from its start to its end. Code of a tool and changes are not searched.
+    pub fn matches(&self, place: Place, query: &Query) -> Vec<Match> {
+        let text = self.texts.get(&place);
+        let ranges = match text.and_then(|shown| shown.content.held()) {
+            Some(HeldContent::Markdown(document)) => query.in_document(document.borrow().node()),
+            Some(HeldContent::Text(text)) => {
+                let spot = |at| Spot { leaf: 0, at };
+                let ranges = query.in_text(&text).into_iter();
+                ranges.map(|own| spot(own.start)..spot(own.end)).collect()
+            }
+            Some(HeldContent::Rows(_)) | None => Vec::new(),
+        };
+        let ranges = ranges.into_iter();
+        ranges.map(|range| Match { place, range }).collect()
+    }
+
+    /// Marks only this match, or none.
+    pub fn mark(&mut self, found: Option<Match>, cx: &mut Context<Self>) {
+        if self.found != found {
+            self.found = found;
+            cx.notify();
+        }
+    }
+
+    /// Where the letters of a match start in the window, from above. `None` if its text was not drawn last.
+    pub fn top_of(&self, found: &Match) -> Option<Pixels> {
+        let seen = self.texts.get(&found.place)?.seen.as_ref()?;
+        Some(seen.bounds.top() + px(seen.page.top_of(found.range.start)?))
+    }
+
+    pub(crate) fn found_in(&self, place: Place) -> Option<Range<Spot>> {
+        let found = self.found.as_ref().filter(|found| found.place == place);
+        found.map(|found| found.range.clone())
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {

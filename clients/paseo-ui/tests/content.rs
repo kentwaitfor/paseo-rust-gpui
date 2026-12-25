@@ -11,6 +11,7 @@ use gpui::{
     Context, Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     PlatformInput, Point, ScrollDelta, ScrollEvent, Subscription, Window, div, point, px, size,
 };
+use paseo_content::markdown::find::Query;
 use paseo_content::markdown::prepare::{Growth, Options};
 use paseo_ui::content::{
     Choices, Density, Enlarged, Followed, Markdown, Picture, Place, Press, Selection, selectable,
@@ -41,6 +42,7 @@ impl Render for Chat {
 
 struct Person {
     driver: Driver,
+    selection: Entity<Selection>,
     texts: Vec<Entity<Markdown>>,
     followed: Rc<RefCell<Vec<(Followed, Press)>>>,
     /// How many pictures were pressed to see them larger.
@@ -50,7 +52,7 @@ struct Person {
 impl Person {
     fn reads(texts: &[&str]) -> Self {
         let followed = Rc::new(RefCell::new(Vec::new()));
-        let shown = Rc::new(RefCell::new(Vec::new()));
+        let shown = Rc::new(RefCell::new(None));
         let enlarged = Rc::new(Cell::new(0));
         let (log, views, count) = (followed.clone(), shown.clone(), enlarged.clone());
         let window = size(px(WIDTH + 100.), px(HEIGHT * texts.len() as f32));
@@ -83,16 +85,17 @@ impl Person {
                 ]
             });
             let events = events.collect();
-            views.borrow_mut().clone_from(&texts);
+            views.replace(Some((selection.clone(), texts.clone())));
             Chat {
                 selection,
                 texts,
                 _events: events,
             }
         });
-        let texts = shown.take();
+        let (selection, texts) = shown.take().expect("it was made");
         Self {
             driver,
+            selection,
             texts,
             followed,
             enlarged,
@@ -271,6 +274,31 @@ fn a_selection_goes_across_messages() {
         person.copies().as_deref(),
         Some("message\n\nSecond message")
     );
+}
+
+#[test]
+fn a_match_tells_where_it_starts() {
+    let text = "One two\n\nthree **Two**\n\n| a | two |\n|---|---|\n";
+    let mut person = Person::reads(&["nothing", text]);
+    let selection = person.selection.clone();
+    let place = Place {
+        message: 1,
+        part: 0,
+    };
+    let query = Query::new("two").unwrap();
+    let tops = person.driver.update(|_, cx| {
+        let matches = selection.read(cx).matches(place, &query);
+        selection.update(cx, |selection, cx| {
+            selection.mark(matches.last().cloned(), cx)
+        });
+        let tops = matches.iter().map(|found| selection.read(cx).top_of(found));
+        tops.collect::<Option<Vec<_>>>().expect("they were drawn")
+    });
+    let first = person.find("One").y;
+    assert_eq!(tops.len(), 3);
+    assert!(tops[0] < first && first - tops[0] < px(20.));
+    // The next one is a line and the space between two paragraphs below it.
+    assert!(tops[1] - tops[0] > px(20.) && tops[2] - tops[1] > px(20.));
 }
 
 #[test]
