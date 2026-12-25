@@ -6,6 +6,7 @@ mod help;
 mod host_config;
 mod host_lifecycle;
 mod hosts;
+mod motion;
 mod project_config;
 mod settings;
 mod setup;
@@ -50,7 +51,10 @@ fn main() {
         cx.open_window(options, move |window, cx| {
             #[cfg(target_os = "ios")]
             status_bar(window);
-            let shell = cx.new(|cx| Shell::new(window, cx));
+            let shell = cx.new(|cx| {
+                motion::follow(window, cx);
+                Shell::new(window, cx)
+            });
             let guide = Guide::new(&shell, choices.clone(), storage.clone(), window, cx);
             let settings = settings::follow(&shell, choices.clone(), window, cx);
             let daemons = daemon::connect(&shell, settings, guide, &storage, window, cx);

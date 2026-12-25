@@ -3933,11 +3933,14 @@ dependencies = [
 name = "paseo-app"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "ashpd 0.13.13",
  "gpui",
  "gpui_platform",
  "gpui_platform_ios",
  "gpui_platform_web",
  "jiff",
+ "objc2-app-kit 0.3.2",
+ "objc2-ui-kit",
  "paseo-client",
  "paseo-diagnostics",
  "paseo-help-view",
