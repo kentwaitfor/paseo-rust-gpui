@@ -206,7 +206,7 @@ impl Test {
             folder,
         } = self;
         let target = agents.look("a", |_, history| {
-            history.message(message).unwrap().seq_start
+            Ok(history.message(message)?.unwrap().seq_start)
         });
         let intent = Intent {
             id: "i".into(),

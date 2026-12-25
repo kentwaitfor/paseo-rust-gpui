@@ -7,16 +7,17 @@ use paseo_core::workspaces::{Project, ProjectKind, Workspace, WorkspaceKind};
 use paseo_protocol::{
     CreationSnapshotWorkspace, CreationSnapshotWorkspaceDiffStat,
     CreationSnapshotWorkspaceGitRuntime, CreationSnapshotWorkspaceGitRuntimeAheadBehind,
-    CreationSnapshotWorkspaceGithubRuntime, CreationSnapshotWorkspaceProjectKind,
-    CreationSnapshotWorkspaceStatus, CreationSnapshotWorkspaceWorkspaceKind,
-    ProjectCheckoutLitePayload, ProjectCheckoutLitePayloadOption,
-    ProjectCheckoutLitePayloadOption2, ProjectPlacementPayload,
+    CreationSnapshotWorkspaceProjectKind, CreationSnapshotWorkspaceStatus,
+    CreationSnapshotWorkspaceWorkspaceKind, ForgeWeb, Number, ProjectCheckoutLitePayload,
+    ProjectCheckoutLitePayloadOption, ProjectCheckoutLitePayloadOption2, ProjectPlacementPayload,
 };
 
 use crate::adapters::git;
+use crate::code_hosts::{CodeHosts, Web};
 use crate::terminals::Shown;
 use crate::workspaces::{Entry, folder_name};
 
+mod hosted;
 mod scripts;
 mod standings;
 
@@ -24,7 +25,27 @@ pub use scripts::scripts;
 pub use standings::Standings;
 
 /// A workspace on its own, as in the answer to opening one.
-pub fn workspace(entry: Entry, own: Vec<Script>) -> CreationSnapshotWorkspace {
+pub fn workspace(entry: Entry, own: Vec<Script>, hosts: &CodeHosts) -> CreationSnapshotWorkspace {
+    let hosted = entry.git.as_ref();
+    let hosted = hosted.map(|git| hosts.shown(&entry.workspace.cwd, git));
+    let mut described = alone(entry, own);
+    if let Some((said, web)) = hosted {
+        described.forge.clone_from(&said.host);
+        described.github_runtime = Some(Some(hosted::runtime(said)));
+        described.forge_web = web.map(forge_web);
+    }
+    described
+}
+
+pub fn forge_web(web: Web) -> ForgeWeb {
+    ForgeWeb {
+        host: web.host,
+        reference_repository: web.origin.as_ref().map(ToString::to_string),
+    }
+}
+
+/// Without what a code host says.
+fn alone(entry: Entry, own: Vec<Script>) -> CreationSnapshotWorkspace {
     let Entry {
         workspace,
         project,
@@ -87,7 +108,7 @@ pub fn workspace(entry: Entry, own: Vec<Script>) -> CreationSnapshotWorkspace {
         last_user_message_at: None,
         diff_stat: Some(None),
         scripts: Some(scripts(own)),
-        github_runtime: git.as_ref().map(|_| Some(no_github())),
+        github_runtime: None,
         git_runtime: git.map(|git| Some(git_runtime(git))),
         forge: None,
         forge_web: None,
@@ -100,7 +121,7 @@ pub fn workspace(entry: Entry, own: Vec<Script>) -> CreationSnapshotWorkspace {
 pub fn new_worktree(entry: Entry) -> CreationSnapshotWorkspace {
     let root = entry.workspace.worktree_root.clone().unwrap_or_default();
     let branch = entry.workspace.branch.clone();
-    let mut described = workspace(entry, vec![]);
+    let mut described = alone(entry, vec![]);
     let nothing = || f64::from(0).into();
     described.worktree_slug = folder_name(&root);
     // Paseo leaves these out here, and only here.
@@ -151,8 +172,9 @@ pub fn listed(
     agents: &[Agent],
     terminals: &[Shown],
     standings: &Standings,
+    hosts: &CodeHosts,
 ) -> CreationSnapshotWorkspace {
-    let mut described = workspace(entry, scripts);
+    let mut described = workspace(entry, scripts, hosts);
     let own = agents
         .iter()
         .filter(|agent| agent.workspace_id.as_ref() == Some(&described.id))
@@ -262,12 +284,10 @@ fn git_runtime(git: git::Report) -> CreationSnapshotWorkspaceGitRuntime {
     }
 }
 
-/// GitHub is not connected yet, which is what the original says without a GitHub remote.
-fn no_github() -> CreationSnapshotWorkspaceGithubRuntime {
-    CreationSnapshotWorkspaceGithubRuntime {
-        features_enabled: Some(false),
-        pull_request: Some(None),
-        error: Some(None),
-        refreshed_at: None,
-    }
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "JavaScript has no other numbers either"
+)]
+pub fn number(number: u64) -> Number {
+    (number as f64).into()
 }

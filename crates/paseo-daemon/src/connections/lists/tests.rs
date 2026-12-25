@@ -75,6 +75,7 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         agents,
         icons: Icons::new(&folder.0),
         installations: Installations::default(),
+        code_hosts: Default::default(),
         creations: Creations::new(folder.0.join("creations"), Arc::default()),
         diffs: Arc::default(),
         lists: Lists::default(),
@@ -369,7 +370,9 @@ async fn a_client_learns_which_conversations_went_on_without_it() {
         .unwrap();
     let mut cursors = json!({});
     for id in ["a", "b"] {
-        let epoch = daemon.agents.look(id, |_, history| history.epoch.clone());
+        let epoch = daemon
+            .agents
+            .look(id, |_, history| Ok(history.epoch.clone()));
         cursors[id] = json!({ "epoch": epoch.await.unwrap(), "seq": 0 });
     }
     let ask = json!({ "type": "agent.timeline.set_subscription.request", "requestId": "r",

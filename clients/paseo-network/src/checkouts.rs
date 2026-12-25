@@ -2,16 +2,17 @@
 
 use std::sync::Arc;
 
+use paseo_client::checkouts::branches::{self, NotSwitched, Stash};
 use paseo_client::checkouts::{
-    self, Action, ActionKind, CheckoutStatus, Checkouts, Commits, Fetched, Part, Progress,
-    PullRequestStatus, ShownCheckout,
+    self, Action, ActionKind, Activity, CheckoutStatus, Checkouts, Commits, Fetched, Part,
+    Progress, PullRequestStatus, ShownCheckout,
 };
 use paseo_client::time::Moment;
-use paseo_client::{Connection, Failure};
+use paseo_client::{Ask, Connection, Failure};
 use tokio::sync::mpsc::WeakUnboundedSender;
 use tokio::sync::{oneshot, watch};
 
-use crate::client::{Client, Order};
+use crate::client::{Client, Order, Reply};
 
 /// A folder that somebody works in. This alone asks the daemon for nothing.
 #[derive(Clone)]
@@ -48,6 +49,12 @@ impl Checkout {
         self.watch(Part::Commits, |shown| &shown.commits)
     }
 
+    /// What people wrote about the pull request. This also keeps [`Checkout::pull_request`] up to
+    /// date. [`Watched::to_show`] is what to draw.
+    pub fn activity(&self) -> Watched<Activity> {
+        self.watch(Part::Activity, |shown| &shown.activity)
+    }
+
     /// How far its actions are, whoever started them.
     pub fn progress(&self) -> Progresses {
         Progresses(self.clone())
@@ -56,7 +63,59 @@ impl Checkout {
     /// Asks again for all that somebody watches here, after something else than an action changed it.
     pub fn renew(&self) {
         let folder = Arc::clone(&self.folder);
-        self.order(move |checkouts, connection, now| checkouts.renew(now, connection, &folder));
+        self.order(move |checkouts, connection, now| {
+            checkouts.renew(now, connection, &folder, || {});
+        });
+    }
+
+    /// The branches that it can switch to.
+    pub async fn branches(&self) -> Result<Vec<String>, Failure> {
+        branches::listed(&self.ask(branches::list(&self.folder)).await?.payload)
+    }
+
+    /// Switches to a branch. See [`Checkout::put_aside`] and [`Checkout::stash_of`] for what is
+    /// not committed.
+    pub async fn switch(&self, branch: &str) -> Result<(), NotSwitched> {
+        let answer = self.ask(branches::switch(&self.folder, branch)).await?;
+        branches::switched(&answer.payload)?;
+        self.renewed().await;
+        Ok(())
+    }
+
+    /// Puts everything aside that is not committed. `branch` is where it belongs.
+    pub async fn put_aside(&self, branch: Option<&str>) -> Result<(), Failure> {
+        let answer = self.ask(branches::put_aside(&self.folder, branch)).await?;
+        branches::was_put_aside(&answer.payload)?;
+        self.renewed().await;
+        Ok(())
+    }
+
+    /// What was put aside on a branch.
+    pub async fn stash_of(&self, branch: &str) -> Result<Option<Stash>, Failure> {
+        let answer = self.ask(branches::stashes(&self.folder)).await?;
+        Ok(branches::stash_of(&answer.payload, branch))
+    }
+
+    pub async fn bring_back(&self, stash: Stash) -> Result<(), Failure> {
+        let answer = self.ask(branches::bring_back(&self.folder, stash)).await?;
+        // Git may have changed files all the same.
+        self.renewed().await;
+        branches::was_brought_back(&answer.payload)
+    }
+
+    /// Whole references that fit a text, and can be the base of its workspace. Only for a daemon
+    /// for which [`sets_base`](branches::sets_base) holds.
+    pub async fn bases(&self, text: &str) -> Result<Vec<String>, Failure> {
+        let question = branches::list_bases(&self.folder, text);
+        branches::listed(&self.ask(question).await?.payload)
+    }
+
+    /// Gives its workspace another base, which is one of [`Checkout::bases`].
+    pub async fn set_base(&self, workspace_id: &str, base: &str) -> Result<(), Failure> {
+        let answer = self.ask(branches::set_base(workspace_id, base)).await?;
+        branches::base_was_set(&answer.payload)?;
+        self.renewed().await;
+        Ok(())
     }
 
     /// Waits until it is done and all that somebody watches here is up to date. If the same action
@@ -71,6 +130,29 @@ impl Checkout {
         });
         // It only goes unanswered if nothing runs the client any more.
         outcome.await.unwrap_or(Err(Failure::Closed))
+    }
+
+    /// Waits until all that somebody watches here is up to date.
+    async fn renewed(&self) {
+        let (over, is_over) = oneshot::channel();
+        let folder = Arc::clone(&self.folder);
+        self.order(move |checkouts, connection, now| {
+            checkouts.renew(now, connection, &folder, move || {
+                let _ = over.send(());
+            });
+        });
+        // If the client is closed, nothing is left to wait for.
+        let _ = is_over.await;
+    }
+
+    async fn ask<A: Ask>(&self, asked: A) -> Result<Reply<A>, Failure> {
+        let (answered, answer) = oneshot::channel();
+        if let Some(orders) = self.orders.upgrade() {
+            let _ = orders.send(Order::Ask(asked.into(), answered));
+        }
+        // It only goes unanswered if nothing runs the client any more.
+        let answer = answer.await.unwrap_or(Err(Failure::Closed));
+        answer.map(Reply::new)
     }
 
     fn watch<T>(&self, part: Part, of: fn(&ShownCheckout) -> &Fetched<T>) -> Watched<T> {
@@ -128,6 +210,15 @@ impl<T: Clone + PartialEq> Watched<T> {
     pub async fn changed(&mut self) -> Option<Fetched<T>> {
         let of = self.of;
         self.checkout.changed(|shown| of(shown).clone()).await
+    }
+}
+
+impl Watched<Activity> {
+    /// See [`ShownCheckout::activity_to_show`].
+    pub fn to_show(&self) -> Option<Arc<Activity>> {
+        let all = self.checkout.shown.borrow();
+        let shown = all.get(&self.checkout.folder)?;
+        shown.activity_to_show().cloned()
     }
 }
 

@@ -1,16 +1,16 @@
 //! News about repositories, for clients that want to hear of all of them.
 
 use paseo_protocol::{
-    CheckoutPrStatusResponsePayload, CheckoutStatusRequest,
-    CheckoutStatusResponsePayload as Status, CheckoutStatusUpdate, CheckoutStatusUpdatePayload,
-    CheckoutStatusUpdatePayloadMain as Main, CheckoutStatusUpdatePayloadMore, DaemonFrame,
-    SessionEventSubscription as Event, SessionOutboundMessage,
+    CheckoutStatusRequest, CheckoutStatusResponsePayload as Status, CheckoutStatusUpdate,
+    CheckoutStatusUpdatePayload, CheckoutStatusUpdatePayloadMain as Main,
+    CheckoutStatusUpdatePayloadMore, DaemonFrame, SessionEventSubscription as Event,
+    SessionOutboundMessage,
 };
-use serde_json::json;
 
 use super::Outbox;
+use crate::code_hosts::Said;
 use crate::connections::Daemon;
-use crate::connections::requests::status_of;
+use crate::connections::requests::{describe_pull_request, status_of};
 use crate::connections::server_info::session;
 
 impl Outbox {
@@ -20,26 +20,20 @@ impl Outbox {
             return vec![];
         }
         let report = daemon.workspaces.state_of(folder);
-        // The daemon cannot ask code hosts yet, so it says nothing about a repository that has one.
-        let has_remote = report
-            .as_ref()
-            .is_some_and(|report| report.remote.is_some());
+        let hosts = &daemon.code_hosts;
+        let (said, web) = match &report {
+            Some(report) => (hosts.known(folder, report), hosts.shown(folder, report).1),
+            None => (Some(Said::none()), None),
+        };
         let request = CheckoutStatusRequest {
             r#type: Default::default(),
             cwd: folder.into(),
             request_id: format!("subscription:{folder}"),
         };
-        let no_host = CheckoutPrStatusResponsePayload {
-            cwd: folder.into(),
-            status: None,
-            github_features_enabled: false,
-            auth_state: Some(json!("no_remote")),
-            forge: None,
-            error: None,
-            request_id: request.request_id.clone(),
-        };
-        let pr_status = (!has_remote).then_some(no_host);
-        let main = match status_of(report, request) {
+        // While nobody asked the code host, or it has not answered yet, there is nothing to say.
+        let id = request.request_id.clone();
+        let pr_status = said.map(|said| describe_pull_request(folder.into(), id, said));
+        let main = match status_of(report, web, request) {
             Status::Option(none) => Main::Option(none),
             Status::Option_(status) => Main::Option_(status),
             Status::Option__(status) => Main::Option__(status),
