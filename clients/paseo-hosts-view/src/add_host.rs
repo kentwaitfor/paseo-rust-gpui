@@ -133,7 +133,9 @@ impl AddHost {
             TextFieldEvent::Moved => {
                 self.look(which, cx);
             }
-            TextFieldEvent::Return if which != Which::Host => self.connect(cx),
+            // The others connect.
+            TextFieldEvent::Return if which == Which::Host => window.blur(cx),
+            TextFieldEvent::Return => self.connect(cx),
             TextFieldEvent::Blurred => {
                 if which == Which::Host && !std::mem::take(&mut self.presses_tls) {
                     self.change(DirectConnection::commit_host, window, cx);
@@ -141,7 +143,7 @@ impl AddHost {
                 cx.notify();
             }
             TextFieldEvent::Focused => cx.notify(),
-            TextFieldEvent::Return | TextFieldEvent::Pasted(_) => {}
+            TextFieldEvent::Pasted(_) => {}
         }
     }
 
@@ -212,18 +214,22 @@ impl AddHost {
             .then(|| Tooltip::new("Pairing links only work as a URI", Side::Bottom));
         let form = Segment {
             name: names::MODE_FORM,
-            label: "Form",
-            icon: Icon::Form,
+            label: "Form".into(),
+            icon: Some(Icon::Form),
             is_selected: mode == Mode::Form,
             why_not,
+            tooltip: None,
+            is_disabled: false,
             on_choose: choose(Mode::Form),
         };
         let uri = Segment {
             name: names::MODE_URI,
-            label: "URI",
-            icon: Icon::Chain,
+            label: "URI".into(),
+            icon: Some(Icon::Chain),
             is_selected: mode == Mode::Uri,
             why_not: None,
+            tooltip: None,
+            is_disabled: false,
             on_choose: choose(Mode::Uri),
         };
         segments(names::MODE, [form, uri], sizing, window, cx)

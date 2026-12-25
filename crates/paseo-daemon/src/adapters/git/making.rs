@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use super::branches::{NotDone, check_name};
 use super::command::{Call, Failure, run};
-use super::notes::{Noted, kept_base, noted};
+use super::notes::{change as change_note, kept_base, noted};
 use super::removing;
 use super::worktrees::{Place, is_below, is_placed, real, worktrees};
 use super::{Places, git, read_refs};
@@ -197,8 +197,8 @@ async fn plan(
             let (start, base) = offered::aside(repository, &offered).await?;
             let mut plan =
                 new_branch(repository, &branch, Some(&base), Some(&start), &name).await?;
-            if let Some(fork) = offered.fork {
-                plan.untrusted = Some(fork.source);
+            if offered.untrusted.is_some() {
+                plan.untrusted = offered.untrusted;
             }
             (name, plan)
         }
@@ -401,15 +401,17 @@ async fn get(repository: &str, refs: &Refs, branch: &str) -> Result<(), NotMade>
     Ok(())
 }
 
-/// Compares the worktree around `folder` with `asked` from now on. Returns the note from before, and the full
-/// name of the new base.
-pub async fn set_base(folder: &str, asked: &str) -> Result<(Noted, String), NotMade> {
+/// Compares the worktree around `folder` with `asked` from now on. Returns the full names of the base from before and of
+/// the new one.
+pub async fn set_base(folder: &str, asked: &str) -> Result<(String, String), NotMade> {
     let base = start(folder, &read_refs(folder).await?, asked).await?;
-    let noted = noted(folder)
-        .map_err(Failure::from)?
-        .ok_or(NotMade::NoNote)?;
-    noted.keep(&noted.note.clone().with_base(&base))?;
-    Ok((noted, base))
+    let mut before = None;
+    change_note(folder, |note| {
+        before = Some(note.base().to_owned());
+        Some(note.with_base(&base))
+    })
+    .map_err(Failure::from)?;
+    Ok((before.ok_or(NotMade::NoNote)?, base))
 }
 
 /// The full name of a branch or a tag, or a commit.
@@ -789,7 +791,7 @@ mod tests {
         assert_eq!(apart().await, Some((0, 0)));
 
         let (before, base) = set_base(&made.root, "side").await.unwrap();
-        assert_eq!(before.note.base(), "refs/heads/main");
+        assert_eq!(before, "refs/heads/main");
         assert_eq!(base, "refs/heads/side");
         assert_eq!(state().await.base.unwrap().name, "refs/heads/side");
         assert_eq!(apart().await, Some((1, 0)));
@@ -804,6 +806,31 @@ mod tests {
             set_base(&repo, "main").await,
             Err(NotMade::NoNote)
         ));
+    }
+
+    #[tokio::test]
+    async fn a_new_base_stays_if_something_else_is_noted_at_the_same_time() {
+        let test = Test::new().await;
+        let made = test.made("repo", Some("new"), new(None, None)).await;
+        commands(&test.path("repo"), &["branch side"]).await;
+        let root = made.root.clone();
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        let others = std::thread::spawn(move || {
+            let mut ports = (1..).filter_map(std::num::NonZeroU64::new);
+            while stopped.try_recv() == Err(std::sync::mpsc::TryRecvError::Empty) {
+                let port = ports.next().unwrap();
+                change_note(&root, |note| Some(note.with_port(port))).unwrap();
+                // Lets the change of the base have its turn.
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        for name in ["side", "main"].repeat(20) {
+            let (_, base) = set_base(&made.root, name).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            assert_eq!(read_note(&made)["baseRef"], base);
+        }
+        drop(stop);
+        others.join().unwrap();
     }
 
     #[tokio::test]

@@ -347,6 +347,16 @@ impl Workspaces {
         true
     }
 
+    /// Remembers which merged pull request has archived a workspace already. `false` if nothing is new.
+    pub fn note_merge(&mut self, id: &str, url: &str) -> bool {
+        let mut all = self.workspaces.iter_mut();
+        let Some(workspace) = all.find(|one| one.workspace_id == id) else {
+            return false;
+        };
+        let noted = &mut workspace.auto_archived_change_request_url;
+        noted.replace(url.into()).as_deref() != Some(url)
+    }
+
     /// Archives the workspaces whose folders somebody deleted, and returns their ids. If the folder of the
     /// project is gone too, the whole disk may be away, so they stay. For a workspace without a project,
     /// `place` is the folder that has to be there instead.

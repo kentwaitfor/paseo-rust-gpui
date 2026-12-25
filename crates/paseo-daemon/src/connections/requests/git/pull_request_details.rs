@@ -2,16 +2,19 @@
 
 use paseo_core::pull_requests::{
     Access, Annotation, CheckDetails, Entry, Job, Kind, LogEnd, NoTimeline, NoTimelineReason,
-    Remark, Timeline, Verdict,
+    Pipeline, Remark, Stage, Standing, Timeline, Verdict,
 };
 use paseo_core::remotes::{Repository, is_github_name};
 use paseo_protocol::{
     CheckoutCheckDetails, CheckoutCheckDetailsAnnotationsItem, CheckoutCheckDetailsFailedJobsItem,
-    CheckoutCheckDetailsOutput, CheckoutDiffGetResponsePayloadError as WireError,
-    CheckoutForgeGetCheckDetailsRequest, CheckoutForgeGetCheckDetailsResponse,
-    CheckoutForgeGetCheckDetailsResponsePayload, CheckoutGithubGetCheckDetailsRequest,
-    CheckoutGithubGetCheckDetailsResponse, CheckoutGithubGetCheckDetailsResponsePayload,
-    PullRequestTimelineRequest, PullRequestTimelineResponse, PullRequestTimelineResponsePayload,
+    CheckoutCheckDetailsOutput, CheckoutCheckDetailsPipeline,
+    CheckoutCheckDetailsPipelineStagesItem as StageItem,
+    CheckoutCheckDetailsPipelineStagesItemJobsItem as JobItem,
+    CheckoutDiffGetResponsePayloadError as WireError, CheckoutForgeGetCheckDetailsRequest,
+    CheckoutForgeGetCheckDetailsResponse, CheckoutForgeGetCheckDetailsResponsePayload,
+    CheckoutGithubGetCheckDetailsRequest, CheckoutGithubGetCheckDetailsResponse,
+    CheckoutGithubGetCheckDetailsResponsePayload, PullRequestTimelineRequest,
+    PullRequestTimelineResponse, PullRequestTimelineResponsePayload,
     PullRequestTimelineResponsePayloadError as TimelineError,
     PullRequestTimelineResponsePayloadErrorForbidden as ForbiddenError,
     PullRequestTimelineResponsePayloadErrorNotFound as NotFoundError,
@@ -199,8 +202,8 @@ fn describe_entry(entry: Entry) -> Item {
             created_at: at,
             url: Some(entry.url),
             review_id: remark.as_ref().and_then(|remark| remark.review.clone()),
-            thread_id: None,
-            thread_is_resolved: None,
+            thread_id: entry.thread.as_ref().and_then(|thread| thread.id.clone()),
+            thread_is_resolved: entry.thread.and_then(|thread| thread.is_resolved),
             location: remark.map(describe_location),
         })),
     }
@@ -212,8 +215,8 @@ fn describe_location(remark: Remark) -> Location {
         line: remark.line.map(number),
         start_line: remark.first_line.map(number),
         thread_id: remark.thread,
-        is_resolved: Some(remark.is_resolved),
-        is_outdated: Some(remark.is_outdated),
+        is_resolved: remark.is_resolved,
+        is_outdated: remark.is_outdated,
     }
 }
 
@@ -251,6 +254,7 @@ async fn find_check(
         name: request.repo_name.clone(),
         run: request.check_run_id,
         workflow_run: request.workflow_run_id,
+        pull_request: request.change_request_number,
     };
     let found = daemon.code_hosts.check(&there, &asked).await;
     found.map_err(|error| unknown(&error))
@@ -279,8 +283,56 @@ fn describe_check(details: CheckDetails) -> CheckoutCheckDetails {
         ),
         failed_jobs: Some(details.failed_jobs.into_iter().map(describe_job).collect()),
         truncated: Some(details.is_cut),
-        pipeline: None,
+        pipeline: details
+            .pipeline
+            .map(|pipeline| Some(describe_pipeline(&pipeline))),
     }
+}
+
+fn describe_pipeline(pipeline: &Pipeline) -> CheckoutCheckDetailsPipeline {
+    let stages = pipeline.stages().into_iter();
+    CheckoutCheckDetailsPipeline {
+        id: number(pipeline.id),
+        status: word(pipeline.standing()),
+        raw_status: Some(pipeline.state.clone()),
+        url: Some(pipeline.url.clone()),
+        r#ref: Some(pipeline.reference.clone()),
+        sha: Some(pipeline.commit.clone()),
+        stages: Some(stages.map(describe_stage).collect()),
+    }
+}
+
+fn describe_stage(stage: Stage) -> StageItem {
+    let jobs = stage.jobs.into_iter().map(|job| JobItem {
+        id: number(job.id),
+        name: job.name.clone(),
+        stage: job.stage.clone(),
+        status: word(job.standing()),
+        raw_status: Some(job.state.clone()),
+        url: Some(job.url.clone()),
+        allow_failure: Some(job.may_fail),
+        duration_seconds: Some(job.seconds.map(Into::into)),
+    });
+    StageItem {
+        name: stage.name.to_owned(),
+        status: word(stage.standing),
+        jobs: Some(jobs.collect()),
+    }
+}
+
+fn word(standing: Standing) -> String {
+    let word = match standing {
+        Standing::Success => "success",
+        Standing::Failed => "failed",
+        Standing::Running => "running",
+        Standing::Pending => "pending",
+        Standing::Created => "created",
+        Standing::Canceled => "canceled",
+        Standing::Skipped => "skipped",
+        Standing::Manual => "manual",
+        Standing::Unknown => "unknown",
+    };
+    word.to_owned()
 }
 
 fn describe_annotation(one: Annotation) -> CheckoutCheckDetailsAnnotationsItem {

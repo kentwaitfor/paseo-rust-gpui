@@ -1,7 +1,7 @@
 //! A row of choices of which one is taken.
 
 use gpui::prelude::*;
-use gpui::{App, Div, Role, Stateful, Window, div, point, px};
+use gpui::{App, Div, Role, SharedString, Stateful, Window, div, point, px};
 
 use crate::control::{Control, Press, Ring, Tooltip};
 use crate::font::lines;
@@ -16,11 +16,15 @@ const INSET: gpui::Pixels = px(2.);
 /// One of the choices.
 pub struct Segment {
     pub name: Name,
-    pub label: &'static str,
-    pub icon: Icon,
+    pub label: SharedString,
+    pub icon: Option<Icon>,
     pub is_selected: bool,
     /// It can't be taken now, and a mouse that rests on it learns why.
     pub why_not: Option<Tooltip>,
+    /// What a mouse that rests on one that can be taken learns.
+    pub tooltip: Option<Tooltip>,
+    /// It can't be taken now, for a reason that all of them share.
+    pub is_disabled: bool,
     /// Only for one that is not selected yet.
     pub on_choose: Press,
 }
@@ -29,6 +33,30 @@ pub struct Segment {
 pub fn segments(
     name: Name,
     choices: impl IntoIterator<Item = Segment>,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let equal = |choice: Control| choice.flex_1().min_w_0();
+    row(name, choices, equal, sizing, window, cx)
+}
+
+/// Each is as wide as what it says.
+pub fn close_segments(
+    name: Name,
+    choices: impl IntoIterator<Item = Segment>,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let own = |choice: Control| choice.flex_none();
+    row(name, choices, own, sizing, window, cx)
+}
+
+fn row(
+    name: Name,
+    choices: impl IntoIterator<Item = Segment>,
+    fit: impl Fn(Control) -> Control,
     sizing: Sizing,
     window: &Window,
     cx: &App,
@@ -44,7 +72,7 @@ pub fn segments(
     row.children(
         choices
             .into_iter()
-            .map(|choice| segment(choice, sizing, window, cx)),
+            .map(|choice| fit(segment(choice, sizing, window, cx))),
     )
 }
 
@@ -57,9 +85,11 @@ fn segment(choice: Segment, sizing: Sizing, window: &Window, cx: &App) -> Contro
         icon,
         is_selected,
         why_not,
+        tooltip,
+        is_disabled,
         on_choose,
     } = choice;
-    let is_disabled = why_not.is_some();
+    let is_disabled = is_disabled || why_not.is_some();
     let color = if is_selected {
         colors.foreground
     } else {
@@ -71,10 +101,8 @@ fn segment(choice: Segment, sizing: Sizing, window: &Window, cx: &App) -> Contro
     let button = div()
         .named(name.clone())
         .role(Role::Button)
-        .aria_label(label)
+        .aria_label(label.clone())
         .aria_selected(is_selected)
-        .flex_1()
-        .min_w_0()
         .h_full()
         .px_3()
         .flex()
@@ -108,11 +136,11 @@ fn segment(choice: Segment, sizing: Sizing, window: &Window, cx: &App) -> Contro
                     .active(move |style| style.bg(pressed))
             }
         })
-        .child(icon.draw(icon::SM, sizing).text_color(color))
+        .children(icon.map(|icon| icon.draw(icon::SM, sizing).text_color(color)))
         .child(div().min_w_0().truncate().child(label));
     let control = Control::new(name, button, Ring::Around(radius::FULL)).disabled(is_disabled);
-    let control = match why_not {
-        Some(why) => control.tooltip(why),
+    let control = match why_not.or(tooltip) {
+        Some(tooltip) => control.tooltip(tooltip),
         None => control,
     };
     if is_selected {
