@@ -895,10 +895,12 @@ fn input(prompt: &Prompt) -> Value {
                 return json!({ "type": "localImage", "path": picture.path });
             }
             Block::Typed(text) => text.clone(),
+            // Paseo takes attached text for typed text, and does not set it apart.
+            Block::Attached(attached) if attached["type"] == "text" => written(attached),
             Block::Attached(attached) if after_text => format!("\n\n{}", written(attached)),
             Block::Attached(attached) => written(attached),
         };
-        after_text = true;
+        after_text = !text.is_empty();
         json!({ "type": "text", "text": text, "text_elements": [] })
     });
     parts.collect()
@@ -941,6 +943,19 @@ fn not_taken(refusal: &Refusal) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_attached_text_follows_the_words_directly() {
+        let text = |text: &str| json!({ "type": "text", "text": text });
+        let issue = json!({
+            "type": "forge_issue", "forge": "github", "number": 1, "title": "Broken", "url": "u",
+        });
+        let prompt = Prompt::new("Look", vec![], vec![text("here"), issue]);
+        let parts = input(&prompt);
+        let texts: Vec<_> = (0..3).filter_map(|at| parts[at]["text"].as_str()).collect();
+        assert_eq!(texts[..2], ["Look", "here"]);
+        assert!(texts[2].starts_with("\n\n"), "{texts:?}");
+    }
 
     #[test]
     fn only_a_clear_refusal_means_that_a_message_was_not_taken() {
