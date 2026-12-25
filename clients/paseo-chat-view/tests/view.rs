@@ -16,6 +16,7 @@ use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, names};
 use paseo_client::Failure;
 use paseo_client::chat::{Row, ToolStatus};
 use paseo_client::chats::Load;
+use paseo_protocol::AgentRewindMode;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
 use paseo_ui::theme::Preference;
@@ -55,6 +56,9 @@ impl Chat {
                 ChatEvent::OpenPage(url) => wanted.borrow_mut().push(url.clone()),
                 ChatEvent::Enlarge(_) => wanted.borrow_mut().push("a picture".into()),
                 ChatEvent::Answer { .. } => {}
+                ChatEvent::Rewind { message, mode, .. } => {
+                    wanted.borrow_mut().push(format!("{mode:?} {message}"));
+                }
             })
             .detach();
             entity = Some(cx.entity());
@@ -315,6 +319,49 @@ fn a_turn_tells_what_the_provider_counted() {
     assert_eq!(details.left(), button.left());
     assert_eq!(button.top() - details.bottom(), px(8.));
     assert_eq!(details.size.width, px(220.));
+}
+
+#[test]
+fn the_agent_goes_back_to_an_earlier_message() {
+    let button = names::rewind("row-2");
+    let mut own = feed(turns(1..3));
+    let mut chat = Chat::open(DESKTOP, own.clone());
+    assert!(!chat.has(&button));
+
+    own.rewinds = Rc::from([AgentRewindMode::Conversation, AgentRewindMode::Both]);
+    chat.show(own);
+    // Between the time and the button that copies.
+    let place = chat.place(&button);
+    assert_eq!(place.size, size(px(24.), px(24.)));
+    let time = chat.place(&names::prompt_time("row-2"));
+    let copy = chat.place(&names::copy_prompt("row-2"));
+    assert_eq!(place.left() - time.right(), px(8.));
+    assert_eq!(copy.left() - place.right(), px(8.));
+
+    chat.driver.click(&button);
+    let menu = chat.place(&names::REWIND_MENU);
+    // Paseo does not count the line around the menu.
+    assert_eq!(
+        (menu.right(), menu.top() - place.bottom()),
+        (place.right() + px(2.), px(4.))
+    );
+    assert!(!chat.has(&names::REWIND_FILES));
+    chat.driver.click(&names::REWIND_BOTH);
+    assert_eq!(chat.files.take(), ["Both message-2"]);
+
+    // It stays until the daemon is done, and nothing else can be asked for meanwhile.
+    chat.driver.press("escape");
+    chat.driver.click(&names::REWIND_CONVERSATION);
+    chat.driver.click(&names::REWIND_BOTH);
+    assert!(chat.files.take().is_empty());
+    assert!(chat.has(&names::REWIND_MENU));
+    let view = chat.view.clone();
+    chat.driver
+        .update(|window, cx| view.update(cx, |view, cx| view.rewound(window, cx)));
+    chat.settle();
+    assert!(!chat.has(&names::REWIND_MENU));
+    chat.driver.click(&button);
+    assert!(chat.has(&names::REWIND_MENU));
 }
 
 #[test]
