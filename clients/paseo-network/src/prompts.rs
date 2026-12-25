@@ -141,7 +141,7 @@ impl Client {
         }
     }
 
-    async fn prepare_pictures(&self, draft: &Draft) -> Result<Pictures, Failure> {
+    pub(crate) async fn prepare_pictures(&self, draft: &Draft) -> Result<Pictures, Failure> {
         if draft.pictures.is_empty() {
             return Ok(Pictures::Kept(vec![]));
         }
@@ -442,7 +442,7 @@ impl Drop for Busy {
 }
 
 /// Daemons can also say that there is no error with an empty one.
-fn said(error: Option<String>) -> Option<String> {
+pub(crate) fn said(error: Option<String>) -> Option<String> {
     error.filter(|error| !error.is_empty())
 }
 
@@ -455,6 +455,6 @@ pub(crate) fn refused<A: Ask>(error: String) -> Failure {
     }
 }
 
-fn broken<A: Ask>() -> Failure {
+pub(crate) fn broken<A: Ask>() -> Failure {
     Failure::Broken(A::ANSWER.into())
 }
