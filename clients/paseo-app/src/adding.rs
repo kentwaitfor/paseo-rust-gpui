@@ -51,7 +51,7 @@ impl AddsProjects for Shared {
         let client = self.client.clone();
         Box::pin(async move {
             let added = client.add_project(&new).await;
-            added.map(drop).map_err(|why| match why {
+            added.map_err(|why| match why {
                 NotAdded::Refused(why) => why,
                 NotAdded::FolderNotFound | NotAdded::Failed(_) => Some(why.to_string()),
             })
