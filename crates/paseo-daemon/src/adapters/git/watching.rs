@@ -254,7 +254,7 @@ mod tests {
         commands(path, &[&add]).await;
 
         let upstream = paseo_core::git::Upstream::None;
-        let on = |branch| Followed::new(Some(branch), Some("refs/heads/main"), &upstream);
+        let on = |branch| Followed::new(Some(branch), ["refs/heads/main"], &upstream);
         let mut first = watch(path).await.unwrap();
         let mut second = watch(side.to_str().unwrap()).await.unwrap();
         for watched in [&mut first, &mut second] {
