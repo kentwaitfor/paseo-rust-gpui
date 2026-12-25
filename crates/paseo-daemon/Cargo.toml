@@ -28,7 +28,7 @@ paseo-terminals = { path = "../paseo-terminals" }
 qrcode = { version = "0.14.1", default-features = false }
 rand = "0.10.5"
 rusqlite = { version = "0.44.0", features = ["bundled", "fallible_uint"] }
-rustix = { version = "1.1.7", features = ["process", "time", "fs", "stdio"] }
+rustix = { version = "1.1.7", features = ["process", "time", "fs", "stdio", "system"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"

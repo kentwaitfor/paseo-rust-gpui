@@ -44,6 +44,14 @@ pub fn copy_turn(id: &str) -> Name {
     Name::of("turn-footer-copy", id)
 }
 
+/// The button for the numbers of a turn.
+pub fn turn_stats(id: &str) -> Name {
+    Name::of("turn-metrics-trigger", id)
+}
+
+/// The numbers themselves.
+pub const TURN_STATS: Name = Name::new("turn-metrics-details");
+
 pub fn prompt_time(id: &str) -> Name {
     of_prompt("timestamp", id)
 }

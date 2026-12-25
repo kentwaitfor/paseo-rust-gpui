@@ -126,7 +126,7 @@ impl Ring {
     const WIDTH: Pixels = px(2.);
     const DISTANCE: Pixels = px(2.);
 
-    fn draw(self, theme: &Theme) -> Option<Div> {
+    pub(crate) fn draw(self, theme: &Theme) -> Option<Div> {
         let beyond = Self::WIDTH + Self::DISTANCE;
         let (inset, radius) = match self {
             Self::Missing => return None,
@@ -427,13 +427,18 @@ impl Tooltip {
 
 /// The box of a tooltip.
 pub(crate) fn tooltip(name: Name, most: Pixels, theme: &Theme) -> Stateful<Div> {
-    let shadow = theme.shadows.md;
-    div()
-        .named(name)
+    card(name, theme)
         .role(Role::Tooltip)
         .max_w(most)
         .px_2()
         .py_1()
+}
+
+/// What floats beside something while the mouse is on that.
+pub(crate) fn card(name: Name, theme: &Theme) -> Stateful<Div> {
+    let shadow = theme.shadows.md;
+    div()
+        .named(name)
         .rounded(radius::XL)
         .border_1()
         .border_color(theme.colors.border_accent)

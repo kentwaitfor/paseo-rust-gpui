@@ -23,7 +23,7 @@ use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
 use sample::{App, Look, Place, host, looks, measured, shell, way};
 
 /// What the port does not have yet, or what has another name in it.
-const MISSING: [&str; 13] = [
+const MISSING: [&str; 17] = [
     "compact-shell",
     "wide-shell",
     "leading-region-slot",
@@ -32,6 +32,11 @@ const MISSING: [&str; 13] = [
     // On a phone, only the head of the sheet has this name there.
     "script-edit-modal",
     "script-edit-modal-layer",
+    "host-page-append-system-prompt-sheet",
+    "host-page-append-system-prompt-sheet-layer",
+    "skill-selection-sheet-layer",
+    // The part of the page with the row that has this name and "toggle".
+    "host-page-tools-row",
     "settings-plugin-execution-bypass-row",
     // As wide as its text. See `beside`.
     "content-width-options",
@@ -45,12 +50,16 @@ const MISSING: [&str; 13] = [
 
 /// Texts in rows that open something and in buttons, on the pages of the hosts, of the projects and
 /// about the app. They have no name. What is around them is compared.
-const UNNAMED: [&str; 24] = [
+const UNNAMED: [&str; 28] = [
     "What's new",
     "Release notes for every version",
     "Active",
     "Add host",
     "Add route",
+    "Append system prompt",
+    "Edit",
+    "Reset",
+    "Skills",
     "Default",
     "Direct",
     "Hosts",
@@ -73,7 +82,7 @@ const UNNAMED: [&str; 24] = [
 ];
 
 /// These are as wide as their text, and some of them stand at the end of a line.
-const WIDE_AS_TEXT: [&str; 22] = [
+const WIDE_AS_TEXT: [&str; 25] = [
     "sidebar-nav-section-footer-info",
     "community-links-github-star",
     "community-links-sponsor",
@@ -96,6 +105,9 @@ const WIDE_AS_TEXT: [&str; 22] = [
     "invalid-callout-action-0",
     "script-edit-cancel",
     "script-edit-save",
+    "host-page-append-system-prompt-edit",
+    "host-page-append-system-prompt-reset",
+    "host-page-append-system-prompt-save",
 ];
 
 const WIDE: [f32; 2] = [1200., 900.];
@@ -167,7 +179,10 @@ fn beside(text: &str) -> Vec<Name> {
 
 fn has_own_width(look: &Look) -> bool {
     let page = look.page.as_deref();
-    matches!(page, Some("hosts" | "hosts/projects" | "about"))
+    matches!(
+        page,
+        Some("hosts" | "hosts/projects" | "hosts/tools" | "about")
+    )
 }
 
 fn is_level(ours: Place, theirs: Place) -> bool {
@@ -175,7 +190,7 @@ fn is_level(ours: Place, theirs: Place) -> bool {
     (middle(ours) - middle(theirs)).abs() <= 0.5
 }
 
-/// Where the first text ends that needs a second line in a narrow window with made-up widths.
+/// Where the first text ends that needs a second line with made-up widths.
 fn too_long(look: &Look) -> Option<f32> {
     let long = [
         "Removes this ",
@@ -184,10 +199,16 @@ fn too_long(look: &Look) -> Option<f32> {
         "When the agent",
         "When a terminal command is waiting",
         "Collect connection",
+        // The text below it is long.
+        "System prompt",
     ];
+    // Also in a wide window. The text about all skills moves the whole dialog.
+    let longer = ["Control Paseo", "All skills"];
     let is_long = |text: &str| long.iter().any(|long| text.starts_with(long));
-    let first = look.texts.iter().find(|(text, _)| is_long(text));
-    let (_, place) = first.filter(|_| look.size[0] < 500.)?;
+    let is_longer = |text: &str| longer.iter().any(|long| text.starts_with(long));
+    let is_narrow = look.size[0] < 500.;
+    let mut texts = look.texts.iter();
+    let (_, place) = texts.find(|(text, _)| is_longer(text) || is_narrow && is_long(text))?;
     Some(place[1])
 }
 
@@ -255,6 +276,7 @@ fn wrong(look: &Look) -> Vec<String> {
                 | "notifications"
                 | "hosts"
                 | "hosts/projects"
+                | "hosts/tools"
                 | "about"
         )
     );
