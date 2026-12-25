@@ -274,11 +274,13 @@ test("a host that is too busy is left alone for a while", async () => {
   const wait = Date.parse(until!) - Date.now();
   expect(wait).toBeGreaterThan(500_000);
   expect(wait).toBeLessThanOrEqual(600_000);
-  const before = asked("api").length;
+  // The daemon asks once where the repository comes from, at any time, and also if the host is too busy.
+  const again = () => asked("api").filter((args) => args.join(" ") !== "api repos/team/app");
+  const before = again().length;
   has(sent());
   await refresh();
   expect((await status()).error?.message).toContain("rate-limited until");
-  expect(asked("api")).toHaveLength(before);
+  expect(again()).toHaveLength(before);
 }, 60_000);
 
 test("without tea, clients hear nothing of pull requests", async () => {

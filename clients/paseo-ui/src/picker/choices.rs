@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 
 use gpui::SharedString;
-use paseo_search::{Score, score};
+use paseo_text_match::{Leniency, Score, Search, Text};
 
 use crate::icon::Icon;
 
@@ -16,6 +16,8 @@ pub struct Choice<T> {
     pub icon: Option<Icon>,
     /// Its icon says nothing new, and is small and muted.
     pub has_quiet_icon: bool,
+    /// Its icon is muted, and as large as others.
+    pub has_muted_icon: bool,
     /// Nobody sees it, but a search finds it as well as the label.
     pub id: Option<SharedString>,
     /// Nobody sees it, and a search finds it like the description.
@@ -34,6 +36,7 @@ impl<T> Choice<T> {
             description: None,
             icon: None,
             has_quiet_icon: false,
+            has_muted_icon: false,
             id: None,
             also_found_by: None,
             is_pinned: false,
@@ -56,6 +59,12 @@ impl<T> Choice<T> {
     #[must_use]
     pub fn quiet_icon(mut self, icon: Icon) -> Self {
         self.has_quiet_icon = true;
+        self.icon(icon)
+    }
+
+    #[must_use]
+    pub fn muted_icon(mut self, icon: Icon) -> Self {
+        self.has_muted_icon = true;
         self.icon(icon)
     }
 
@@ -83,14 +92,18 @@ impl<T> Choice<T> {
         self
     }
 
-    fn score(&self, search: &str) -> Option<Score> {
-        let own = || std::iter::once(self.label.as_ref()).chain(self.id.as_deref());
-        score(search, own()).or_else(|| {
-            let description = self.description.as_deref();
-            let more = match &self.also_found_by {
-                Some(text) => score(search, own().chain(description).chain([text.as_ref()])),
-                None => score(search, [description?]),
-            };
+    fn score(&self, search: &Search) -> Option<Score> {
+        let text = |text: &Option<SharedString>| text.as_deref().map(Text::new);
+        let mut texts = vec![Text::new(&self.label)];
+        texts.extend(text(&self.id));
+        let own = search.score(&texts, Leniency::SCATTERED);
+        own.or_else(|| {
+            let also = text(&self.also_found_by);
+            if also.is_none() {
+                texts.clear();
+            }
+            texts.extend(text(&self.description).into_iter().chain(also));
+            let more = search.score(&texts, Leniency::SCATTERED);
             more.map(Score::behind)
         })
     }
@@ -124,8 +137,9 @@ impl Finds {
                 found.map(|(index, _)| index).collect()
             }
             Self::BestFirst => {
+                let search = Search::new(search);
                 let mut found: Vec<_> = choices
-                    .filter_map(|(index, choice)| Some((index, choice, choice.score(search)?)))
+                    .filter_map(|(index, choice)| Some((index, choice, choice.score(&search)?)))
                     .collect();
                 found.sort_by(|(_, one, one_score), (_, two, two_score)| {
                     let pinned = two.is_pinned.cmp(&one.is_pinned);

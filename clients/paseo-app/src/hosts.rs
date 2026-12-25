@@ -29,32 +29,44 @@ impl Hosts {
         }
     }
 
-    /// Where to look for a daemon at the start: only at the host of the workspace that was open
-    /// last, or else at every known one and at the nearest.
+    pub(crate) fn all(&self) -> &[Host] {
+        self.registry.hosts()
+    }
+
+    pub(crate) fn find(&self, server_id: &str) -> Option<&Host> {
+        let mut hosts = self.all().iter();
+        hosts.find(|host| host.server_id().as_str() == server_id)
+    }
+
+    /// The host that was reached at this address before.
+    pub(crate) fn at(&self, connection: &Direct) -> Option<&Host> {
+        self.registry.host_at(connection)
+    }
+
+    /// Where to look for daemons at the start: at every known host, and at the nearest if it is not
+    /// known that `last` was used last.
     pub(crate) fn places(
         &self,
         nearest: Option<Direct>,
         last: Option<&str>,
     ) -> Vec<(Direct, Option<Password>)> {
-        let hosts = self.registry.hosts();
-        let last = hosts
+        let last = last.and_then(|last| self.find(last));
+        let known = self
+            .all()
             .iter()
-            .find(|host| Some(host.server_id().as_str()) == last);
-        let known = last.map_or(hosts, std::slice::from_ref).iter();
-        let known = known.map(|host| (host.preferred().clone(), host.password().cloned()));
+            .map(|host| (host.preferred().clone(), host.password().cloned()));
         let nearest =
             nearest.filter(|place| last.is_none() && self.registry.host_at(place).is_none());
         known.chain(nearest.map(|place| (place, None))).collect()
     }
 
-    /// What the user knows the daemon at this address as.
-    pub(crate) fn label(&self, connection: &Direct) -> Option<&str> {
-        self.registry.host_at(connection).map(Host::label)
+    pub(crate) fn keep(&mut self, reached: Reached) {
+        self.change(|registry, now| registry.keep(reached, now));
     }
 
-    pub(crate) fn keep(&mut self, reached: Reached) {
+    pub(crate) fn change(&mut self, change: impl FnOnce(&mut Registry, &str)) {
         let before = self.registry.clone();
-        self.registry.keep(reached, &now());
+        change(&mut self.registry, &now());
         if self.registry != before {
             self.storage.write(REGISTRY, &self.registry.to_text());
         }
@@ -62,7 +74,7 @@ impl Hosts {
 }
 
 /// As JavaScript writes it.
-fn now() -> String {
+pub(crate) fn now() -> String {
     Timestamp::now()
         .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string()
@@ -110,7 +122,7 @@ mod tests {
         let near = Some(at("127.0.0.1:3"));
         assert_eq!(
             hosts.places(near.clone(), Some("one")),
-            std::slice::from_ref(&one)
+            [one.clone(), two.clone()]
         );
         let all = [one, two, (at("127.0.0.1:3"), None)];
         assert_eq!(hosts.places(near, Some("gone")), all);

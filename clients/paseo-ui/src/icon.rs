@@ -19,6 +19,8 @@ pub enum Icon {
     ArrowRightLeft,
     ArrowRightToLine,
     ArrowUp,
+    ArrowUpToLine,
+    ArrowUpRight,
     Bell,
     Blocks,
     Bot,
@@ -27,10 +29,12 @@ pub enum Icon {
     Cable,
     CalendarClock,
     Chain,
+    ChartNoAxesColumn,
     Check,
     ChevronDown,
     ChevronLeft,
     ChevronRight,
+    ChevronUp,
     Circle,
     CircleAlert,
     CircleCheck,
@@ -49,8 +53,10 @@ pub enum Icon {
     CopyPlus,
     CopyX,
     Cpu,
+    Discord,
     Download,
     Ellipsis,
+    EllipsisVertical,
     ExternalLink,
     Eye,
     EyeOff,
@@ -76,7 +82,10 @@ pub enum Icon {
     GitPullRequestClosed,
     Gitea,
     Globe,
+    HardDrive,
+    Heart,
     HeartPulse,
+    Image,
     Import,
     Info,
     Keyboard,
@@ -89,10 +98,12 @@ pub enum Icon {
     ListTodo,
     Maximize,
     MessageSquare,
+    MessageSquareCode,
     MessageSquarePlus,
     Mic,
     MicVocal,
     Monitor,
+    MousePointer,
     /// Paseo's own: a folder with gaps in its line.
     NoProject,
     Palette,
@@ -112,6 +123,7 @@ pub enum Icon {
     RotateCcw,
     RotateCw,
     Scissors,
+    Scan,
     Search,
     Server,
     Settings,
@@ -140,6 +152,8 @@ pub enum Icon {
     Wrench,
     X,
     Zap,
+    ZoomIn,
+    ZoomOut,
 }
 
 impl Icon {
@@ -160,6 +174,8 @@ impl Icon {
             Self::ArrowLeftToLine => include_str!("../assets/icons/arrow-left-to-line.svg"),
             Self::ArrowRightToLine => include_str!("../assets/icons/arrow-right-to-line.svg"),
             Self::ArrowUp => include_str!("../assets/icons/arrow-up.svg"),
+            Self::ArrowUpToLine => include_str!("../assets/icons/arrow-up-to-line.svg"),
+            Self::ArrowUpRight => include_str!("../assets/icons/arrow-up-right.svg"),
             Self::Bell => include_str!("../assets/icons/bell.svg"),
             Self::Blocks => include_str!("../assets/icons/blocks.svg"),
             Self::Bot => include_str!("../assets/icons/bot.svg"),
@@ -168,10 +184,12 @@ impl Icon {
             Self::Cable => include_str!("../assets/icons/cable.svg"),
             Self::CalendarClock => include_str!("../assets/icons/calendar-clock.svg"),
             Self::Chain => include_str!("../assets/icons/link.svg"),
+            Self::ChartNoAxesColumn => include_str!("../assets/icons/chart-no-axes-column.svg"),
             Self::Check => include_str!("../assets/icons/check.svg"),
             Self::ChevronDown => include_str!("../assets/icons/chevron-down.svg"),
             Self::ChevronLeft => include_str!("../assets/icons/chevron-left.svg"),
             Self::ChevronRight => include_str!("../assets/icons/chevron-right.svg"),
+            Self::ChevronUp => include_str!("../assets/icons/chevron-up.svg"),
             Self::Circle => include_str!("../assets/icons/circle.svg"),
             Self::CircleAlert => include_str!("../assets/icons/circle-alert.svg"),
             Self::CircleCheck => include_str!("../assets/icons/circle-check.svg"),
@@ -190,8 +208,10 @@ impl Icon {
             Self::CopyPlus => include_str!("../assets/icons/copy-plus.svg"),
             Self::CopyX => include_str!("../assets/icons/copy-x.svg"),
             Self::Cpu => include_str!("../assets/icons/cpu.svg"),
+            Self::Discord => include_str!("../assets/brands/discord.svg"),
             Self::Download => include_str!("../assets/icons/download.svg"),
             Self::Ellipsis => include_str!("../assets/icons/ellipsis.svg"),
+            Self::EllipsisVertical => include_str!("../assets/icons/ellipsis-vertical.svg"),
             Self::ExternalLink => include_str!("../assets/icons/external-link.svg"),
             Self::Eye => include_str!("../assets/icons/eye.svg"),
             Self::EyeOff => include_str!("../assets/icons/eye-off.svg"),
@@ -219,7 +239,10 @@ impl Icon {
             }
             Self::Gitea => include_str!("../assets/icons/forges/gitea.svg"),
             Self::Globe => include_str!("../assets/icons/globe.svg"),
+            Self::HardDrive => include_str!("../assets/icons/hard-drive.svg"),
+            Self::Heart => include_str!("../assets/icons/heart.svg"),
             Self::HeartPulse => include_str!("../assets/icons/heart-pulse.svg"),
+            Self::Image => include_str!("../assets/icons/image.svg"),
             Self::Import => include_str!("../assets/icons/import.svg"),
             Self::Info => include_str!("../assets/icons/info.svg"),
             Self::Keyboard => include_str!("../assets/icons/keyboard.svg"),
@@ -233,9 +256,11 @@ impl Icon {
             Self::Maximize => include_str!("../assets/icons/maximize.svg"),
             Self::MessageSquare => include_str!("../assets/icons/message-square.svg"),
             Self::MessageSquarePlus => include_str!("../assets/icons/message-square-plus.svg"),
+            Self::MessageSquareCode => include_str!("../assets/icons/message-square-code.svg"),
             Self::Mic => include_str!("../assets/icons/mic.svg"),
             Self::MicVocal => include_str!("../assets/icons/mic-vocal.svg"),
             Self::Monitor => include_str!("../assets/icons/monitor.svg"),
+            Self::MousePointer => include_str!("../assets/icons/mouse-pointer-2.svg"),
             Self::NoProject => include_str!("../assets/no-project.svg"),
             Self::Palette => include_str!("../assets/icons/palette.svg"),
             Self::PanelLeft => include_str!("../assets/icons/panel-left.svg"),
@@ -253,6 +278,7 @@ impl Icon {
             Self::RotateCcw => include_str!("../assets/icons/rotate-ccw.svg"),
             Self::RotateCw => include_str!("../assets/icons/rotate-cw.svg"),
             Self::Scissors => include_str!("../assets/icons/scissors.svg"),
+            Self::Scan => include_str!("../assets/icons/scan.svg"),
             Self::Search => include_str!("../assets/icons/search.svg"),
             Self::Server => include_str!("../assets/icons/server.svg"),
             Self::Settings => include_str!("../assets/icons/settings.svg"),
@@ -281,6 +307,8 @@ impl Icon {
             Self::Wrench => include_str!("../assets/icons/wrench.svg"),
             Self::X => include_str!("../assets/icons/x.svg"),
             Self::Zap => include_str!("../assets/icons/zap.svg"),
+            Self::ZoomIn => include_str!("../assets/icons/zoom-in.svg"),
+            Self::ZoomOut => include_str!("../assets/icons/zoom-out.svg"),
         }
     }
 
@@ -290,6 +318,15 @@ impl Icon {
             Sizing::Touch => r#"stroke-width="1.75""#,
             Sizing::Pointer => r#"stroke-width="1.5""#,
         };
+        self.draw_lines(stroke, size)
+    }
+
+    /// With the thickest lines that Paseo has, for a small mark on a color.
+    pub fn draw_thick(self, size: Pixels) -> Svg {
+        self.draw_lines(r#"stroke-width="3""#, size)
+    }
+
+    fn draw_lines(self, stroke: &str, size: Pixels) -> Svg {
         let file = self.file().replace(r#"stroke-width="2""#, stroke);
         svg().data(file.as_bytes()).size(size).flex_none()
     }

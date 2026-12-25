@@ -3,14 +3,20 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Window};
+use paseo_attachments::{Source, There, written_out};
+use paseo_attachments_view::Album;
+use paseo_client::chat::Picture as WrittenOut;
+use paseo_content::links::{PicturePlace, picture_place};
 use paseo_content::markdown::prepare::{Growth, Options};
 use paseo_content::markdown::reveal::Reveal;
 use paseo_ui::content::{
-    Choices, Density, Followed, Listing, Markdown, Picture, Place, Press, Rows, Selection,
+    Bitmap, Choices, Density, Enlarged, Followed, Listing, Markdown, Picture, Place, Press, Rows,
+    Selection,
 };
 use paseo_ui::layout::Viewport;
 
@@ -27,6 +33,7 @@ pub(crate) enum TextsEvent {
     /// This row has another height now.
     Resized(SharedString),
     Followed(Followed, Press),
+    Enlarge(Arc<Bitmap>),
 }
 
 pub(crate) struct Texts {
@@ -37,13 +44,16 @@ pub(crate) struct Texts {
     written: HashMap<Key, Written>,
     listed: HashMap<Key, Listed>,
     paced: HashMap<Key, Entity<Paced>>,
+    album: Entity<Album>,
+    /// The pictures that the texts wait for, as they are written there.
+    waiting: Vec<(Key, String, Source)>,
 }
 
 struct Written {
     view: Entity<Markdown>,
     /// How much of it was there at the last look, while it grows.
     growing: Option<usize>,
-    _heard: [Subscription; 2],
+    _heard: [Subscription; 3],
 }
 
 struct Listed {
@@ -111,8 +121,29 @@ impl Lines {
 
 impl EventEmitter<TextsEvent> for Texts {}
 
+/// There is no way yet to load something from the web.
+fn source_of(place: PicturePlace) -> Option<Source> {
+    match place {
+        PicturePlace::File { folder, path } => Some(Source::Daemon(There {
+            folder: Some(folder),
+            path,
+        })),
+        PicturePlace::Address(address) => Some(Source::Here(WrittenOut {
+            bytes: written_out(&address)?.into(),
+            id: address,
+            name: None,
+            // What it is shows in the bytes.
+            mime: String::new(),
+        })),
+    }
+}
+
 impl Texts {
-    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(album: Entity<Album>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&album, |texts, album, cx| {
+            texts.look_for_pictures(&album, cx)
+        })
+        .detach();
         Self {
             selection: cx.new(Selection::new),
             order: Order::default(),
@@ -120,6 +151,8 @@ impl Texts {
             written: HashMap::new(),
             listed: HashMap::new(),
             paced: HashMap::new(),
+            album,
+            waiting: Vec::new(),
         }
     }
 
@@ -143,6 +176,7 @@ impl Texts {
         self.written.retain(|key, _| stays(key));
         self.listed.retain(|key, _| stays(key));
         self.paced.retain(|key, _| stays(key));
+        self.waiting.retain(|(key, ..)| stays(key));
     }
 
     fn place(&self, key: &Key) -> Option<Place> {
@@ -171,15 +205,15 @@ impl Texts {
             workspace: self.folder.as_deref(),
             ..Options::default()
         };
-        let shown = view.update(cx, |view, cx| {
+        let (shown, missing) = view.update(cx, |view, cx| {
             view.set_look(choices, density, cx);
             view.grow(&what.text, what.growth, options, window, cx);
-            // There is no way yet to get them.
-            for source in view.missing_pictures() {
-                view.set_picture(&source, Picture::Unavailable, cx);
-            }
-            (what.growth == Growth::Growing).then(|| view.shown_length())
+            let shown = (what.growth == Growth::Growing).then(|| view.shown_length());
+            (shown, view.missing_pictures())
         });
+        for source in missing {
+            self.ask_for_picture(&what.key, &view, source, cx);
+        }
         if let Some(written) = self.written.get_mut(&what.key) {
             written.growing = shown;
         }
@@ -211,6 +245,9 @@ impl Texts {
             cx.subscribe(&view, |_, _, (followed, press): &(Followed, Press), cx| {
                 cx.emit(TextsEvent::Followed(followed.clone(), *press));
             }),
+            cx.subscribe(&view, |_, _, Enlarged(picture), cx| {
+                cx.emit(TextsEvent::Enlarge(picture.clone()));
+            }),
         ];
         let written = Written {
             view: view.clone(),
@@ -219,6 +256,49 @@ impl Texts {
         };
         self.written.insert(what.key.clone(), written);
         view
+    }
+
+    fn ask_for_picture(
+        &mut self,
+        key: &Key,
+        view: &Entity<Markdown>,
+        written: String,
+        cx: &mut Context<Self>,
+    ) {
+        let mut waiting = self.waiting.iter();
+        if waiting.any(|(text, source, _)| text == key && *source == written) {
+            return;
+        }
+        let place = picture_place(&written, None, self.folder.as_deref());
+        let picture = match place.and_then(source_of) {
+            Some(source) => {
+                let picture = self.album.update(cx, |album, cx| album.ask(&source, cx));
+                if matches!(picture, Picture::Pending) {
+                    self.waiting.push((key.clone(), written, source));
+                    return;
+                }
+                picture
+            }
+            None => Picture::Unavailable,
+        };
+        view.update(cx, |view, cx| view.set_picture(&written, picture, cx));
+    }
+
+    fn look_for_pictures(&mut self, album: &Entity<Album>, cx: &mut Context<Self>) {
+        let mut waiting = std::mem::take(&mut self.waiting);
+        waiting.retain(|(key, written, source)| {
+            let picture = match album.read(cx).get(source) {
+                None | Some(Picture::Pending) => return true,
+                Some(picture) => picture.clone(),
+            };
+            if let Some(text) = self.written.get(key) {
+                text.view
+                    .update(cx, |view, cx| view.set_picture(written, picture, cx));
+                cx.emit(TextsEvent::Resized(key.row.clone()));
+            }
+            false
+        });
+        self.waiting = waiting;
     }
 
     /// Something about a text is new. It has another height only if there is more of it.

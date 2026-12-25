@@ -10,16 +10,21 @@ use gpui::{
     Window, div,
 };
 use jiff::Zoned;
+use paseo_attachments::There;
+use paseo_attachments_view::{Album, Fetched};
 use paseo_chat::approval;
 use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, Provider};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
 use paseo_client::directory::{Agent, Progress};
+use paseo_client::files::{Read, ReadFile};
 use paseo_client::providers::Catalog;
 use paseo_client::terminals;
 use paseo_protocol::{AgentSnapshotPayloadAttentionReason as Reason, CreationSnapshotWorkspace};
 use paseo_terminal::session::Place;
+use paseo_ui::content::Bitmap;
 use paseo_ui::control::Press;
 use paseo_ui::layout::Viewport;
+use paseo_ui::lightbox::Lightbox;
 use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
@@ -31,6 +36,7 @@ use paseo_workspaces_view::{
     HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
 };
 
+use crate::adding::Projects;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
@@ -67,12 +73,19 @@ pub struct Screens {
     pub(crate) making: BTreeMap<WorkspaceKey, Making>,
     /// The tabs whose question is open.
     pub(crate) closing: BTreeSet<Subject>,
+    /// The pictures in all of them.
+    pub(crate) album: Entity<Album>,
+    /// One of them, over everything.
+    lightbox: Entity<Lightbox>,
+    /// The agent in whose chat the large picture is.
+    enlarged_in: Option<String>,
     pub(crate) boxes: Boxes,
     /// By the folders. They stay for when the user comes back to one.
     pub(crate) providers: BTreeMap<String, Catalog>,
     /// What they are called, by the same folders.
     pub(crate) labels: BTreeMap<String, Arc<HashMap<String, Provider>>>,
     attention: Attention,
+    pub(crate) projects: Projects,
     window: AnyWindowHandle,
     list: Entity<ListView>,
     header: Entity<HeaderView>,
@@ -82,7 +95,7 @@ pub struct Screens {
     viewed: Option<String>,
     folder: Option<String>,
     kept_open: BTreeSet<String>,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 impl Screens {
@@ -97,7 +110,7 @@ impl Screens {
     ) -> Entity<Self> {
         let clock: Clock = Rc::new(clock);
         let top = Shell::top_of_list(cx);
-        let weak = cx.weak_entity();
+        let (weak, own_shell) = (cx.weak_entity(), cx.entity());
         let selected = last::read(&*storage(cx));
         let layouts = Layouts::read(storage(cx).read(Layouts::NAME).as_deref());
         let screens = cx.new(|cx| {
@@ -108,6 +121,17 @@ impl Screens {
             let row = cx.new(|cx| TabsView::new(move |cx| time(cx), cx));
             let switcher = cx.new(SwitcherView::new);
             Self::hear_keys(window, cx);
+            let files = daemon.clone();
+            let fetch = move |file: There| -> Fetched {
+                let wanted = ReadFile::named(&file.path, file.folder.as_deref());
+                let read = wanted.map(|wanted| files.read_file(wanted));
+                Box::pin(async move {
+                    match read?.await {
+                        Ok(Read::File(file)) => Some(file.bytes),
+                        _ => None,
+                    }
+                })
+            };
             let mut screens = Self {
                 _subscriptions: [
                     cx.subscribe_in(&list, window, Self::hear_list),
@@ -115,6 +139,7 @@ impl Screens {
                     cx.subscribe_in(&switcher, window, Self::hear_tabs),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
+                    cx.subscribe_in(&own_shell, window, Self::hear_shell),
                 ],
                 daemon,
                 clock,
@@ -133,10 +158,14 @@ impl Screens {
                 making: BTreeMap::new(),
                 closing: BTreeSet::new(),
                 window: window.window_handle(),
+                album: cx.new(|_| Album::new(Rc::new(fetch))),
+                lightbox: cx.new(|cx| Lightbox::new(cx)),
+                enlarged_in: None,
                 boxes: Boxes::new(&*storage(cx)),
                 providers: BTreeMap::new(),
                 labels: BTreeMap::new(),
                 attention: Attention::default(),
+                projects: Projects::default(),
                 list,
                 header: cx.new(|_| HeaderView::new(switcher.clone())),
                 row,
@@ -177,6 +206,7 @@ impl Screens {
             self.selected = None;
             self.show_in_shell(None, cx);
         }
+        self.follow_sheet(window, cx);
         self.show(window, cx);
     }
 
@@ -204,7 +234,7 @@ impl Screens {
         self.told.host.is_some() && (!self.is_here() || is_missing)
     }
 
-    fn host(&self) -> Option<HostId> {
+    pub(crate) fn host(&self) -> Option<HostId> {
         self.told.host.clone().map(HostId)
     }
 
@@ -416,9 +446,31 @@ impl Screens {
         }
     }
 
+    /// Shows a picture of the chat that is to see as large as the window allows.
+    pub(crate) fn enlarge(
+        &mut self,
+        picture: Arc<Bitmap>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.lightbox
+            .update(cx, |lightbox, cx| lightbox.open(picture, window, cx));
+        self.enlarged_in = self.shown_agent();
+    }
+
+    /// A large picture goes with its chat.
+    fn close_picture_of_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.enlarged_in.is_some() && self.enlarged_in != self.shown_agent() {
+            self.enlarged_in = None;
+            self.lightbox
+                .update(cx, |lightbox, cx| lightbox.close(window, cx));
+        }
+    }
+
     /// The open chat gets what is new, and those without a tab go. The others wait until the user
     /// comes back to them.
     pub(crate) fn show_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_picture_of_others(window, cx);
         let open = self.open_agents();
         self.chats.retain(|agent, _| open.contains(agent));
         self.boxes.keep(&open);
@@ -439,7 +491,8 @@ impl Screens {
             return;
         }
         let clock = self.clock.clone();
-        let view = cx.new(|cx| ChatView::new(feed, move |cx| clock(cx), cx));
+        let album = self.album.clone();
+        let view = cx.new(|cx| ChatView::new(feed, album, move |cx| clock(cx), cx));
         let own = agent.clone();
         cx.subscribe_in(&view, window, move |screens, view, event, window, cx| {
             screens.hear_chat(&own, view, event, window, cx);
@@ -449,17 +502,21 @@ impl Screens {
     }
 
     fn hear_chat(
-        &self,
+        &mut self,
         agent: &str,
         view: &Entity<ChatView>,
         event: &ChatEvent,
-        window: &Window,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
         match event {
             ChatEvent::LoadOlder => self.daemon.load_older(agent),
             // There is no view of a file yet.
             ChatEvent::OpenFile(_) => {}
+            ChatEvent::Enlarge(picture) => {
+                let picture = picture.clone();
+                self.enlarge(picture, window, cx);
+            }
             ChatEvent::OpenPage(url) => cx.open_url(url),
             ChatEvent::Answer { request, response } => {
                 let answer = self.daemon.answer(agent, request, response.clone());
@@ -529,11 +586,11 @@ impl Screens {
             ListEvent::Fold(fold) => self.arrangement.toggle(fold.clone()),
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
             ListEvent::OpenPage(page) => cx.open_url(page),
+            ListEvent::AddProject => self.ask_for_project(window, cx),
             // These have no screens yet.
-            ListEvent::NewWorkspace(_)
-            | ListEvent::AddProject
-            | ListEvent::ImportSession
-            | ListEvent::ClearFilters => return,
+            ListEvent::NewWorkspace(_) | ListEvent::ImportSession | ListEvent::ClearFilters => {
+                return;
+            }
         }
         self.show(window, cx);
     }
@@ -611,13 +668,13 @@ impl Screens {
             };
         };
         if let Some(chat) = self.chats.get(&agent) {
-            return div()
+            let whole = div()
                 .size_full()
                 .flex()
                 .flex_col()
                 .child(div().flex_1().min_h_0().child(chat.clone()))
-                .children(self.draw_box(&agent, window))
-                .into_any_element();
+                .children(self.draw_box(&agent, window));
+            return self.with_drops(&agent, whole, cx).into_any_element();
         }
         match self.loaded.get(&agent).map(|chat| &chat.status) {
             Some(Status::Failed(why)) => {
@@ -650,5 +707,6 @@ impl Render for Screens {
             .bg(cx.theme().colors.surface0)
             .child(self.row.clone())
             .child(div().flex_1().min_h_0().child(self.body(window, cx)))
+            .child(self.lightbox.clone())
     }
 }

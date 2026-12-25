@@ -5,16 +5,20 @@ use std::sync::Arc;
 
 use gpui::{App, Task};
 use paseo_client::directory::{Choice, Notice};
-use paseo_client::prompts::{Switch, When};
+use paseo_client::files::{Read, ReadFile};
+use paseo_client::prompts::{Draft, When};
 use paseo_client::upload::File;
 use paseo_client::{Failure, directory, terminals};
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentPermissionResponse, QueuedProviderSwitch, SessionInboundMessage,
-    SubscribeTerminalRequest, SubscribeTerminalResponsePayload, TerminalDefaultColors,
-    TerminalStreamExitPayload,
+    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, QueuedProviderSwitch,
+    SessionInboundMessage, SubscribeTerminalRequest, SubscribeTerminalResponsePayload,
+    TerminalDefaultColors, TerminalStreamExitPayload, UploadedFileAttachment,
 };
 use paseo_terminal::session::Abilities;
+use paseo_workspaces::adding;
+
+use crate::adding::AddsProjects;
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Failure>>>>;
@@ -36,21 +40,26 @@ pub enum Switched {
     To(String),
 }
 
+/// A message that waited.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Waited {
+    pub text: String,
+    pub attachments: Vec<AgentAttachment>,
+    pub switch: Option<QueuedProviderSwitch>,
+}
+
 /// What came of taking back a message that waits.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Withdrawn {
     /// It does not wait any more. This is what it said.
-    Message {
-        text: String,
-        switch: Option<QueuedProviderSwitch>,
-    },
+    Message(Box<Waited>),
     /// The agent gets it already.
     TooLate,
     /// Something else is done with it right now.
     Busy,
 }
 
-pub trait Daemon {
+pub trait Daemon: AddsProjects {
     /// The user looks at the chat with this agent, and at no other.
     fn view(&self, agent: Option<&str>);
     /// These have a tab. The chats of all others can go.
@@ -89,12 +98,10 @@ pub trait Daemon {
     ) -> Task<()>;
     /// Something for a terminal. It keeps its place among these and what [`Self::attach`] asks.
     fn tell_terminal(&self, message: SessionInboundMessage);
-    /// With `switch`, the agent goes on with another provider from the message on.
     fn send(
         &self,
         agent: &str,
-        text: String,
-        switch: Option<Switch>,
+        draft: Draft,
         when: When,
     ) -> Pin<Box<dyn Future<Output = Delivery>>>;
     /// Stops the agent's turn.
@@ -116,6 +123,10 @@ pub trait Daemon {
     fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()>;
     /// Asks which options an agent would have.
     fn options(&self, setup: Setup) -> Answer<Available>;
+    /// Keeps files on its machine, so that they can go with a message.
+    fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>>;
+    /// Gets a file from its machine.
+    fn read_file(&self, file: ReadFile) -> Answer<Read>;
     /// Tries again to load the messages that wait.
     fn retry_queue(&self, agent: &str);
     /// Gives a file to the daemon, which tells where it keeps it.
@@ -142,6 +153,8 @@ pub struct Told {
     /// still counts then.
     pub host: Option<String>,
     pub is_connected: bool,
+    /// What its machine is called.
+    pub name: Option<String>,
     /// Whether it says when a workspace was made and last used.
     pub has_times: bool,
     /// Whether it keeps messages until the agent is done with its turn.
@@ -153,5 +166,7 @@ pub struct Told {
     pub adds_loose_workspaces: bool,
     /// What it can do with terminals.
     pub terminals: Abilities,
+    /// What it can do for new projects.
+    pub projects: adding::Abilities,
     pub directory: directory::Shown,
 }

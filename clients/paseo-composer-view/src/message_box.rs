@@ -1,29 +1,39 @@
 //! The box where people write to an agent.
 
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, BoxShadow, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, Keystroke, Pixels, Rgba, SharedString, Subscription, Window, canvas,
-    div, ease_in_out, point, px,
+    Animation, AnimationExt, AnyElement, App, BoxShadow, ClipboardEntry, ClipboardItem, Context,
+    Entity, EventEmitter, FocusHandle, Focusable, Keystroke, Pixels, Rgba, SharedString,
+    Subscription, Window, canvas, div, ease_in_out, point, px,
 };
+use paseo_attachments::{Basket, Item, Upload, picture_type};
+use paseo_attachments_view::{Album, Line, LineEvent, Room};
 use paseo_client::directory::Choice;
 use paseo_client::prompts::When;
 use paseo_composer::controls::Controls;
 use paseo_composer::{Arrow, Button, Context as Held, Queue, Recall, Situation};
 use paseo_ui::alert;
 use paseo_ui::color::Color;
+use paseo_ui::content::Bitmap;
 use paseo_ui::control::Press;
 use paseo_ui::font::line_height;
+use paseo_ui::menu::{Menu, MenuEvent};
+use paseo_ui::metrics::Metric;
 use paseo_ui::names::Named;
 use paseo_ui::pointer::Pointer;
+use paseo_ui::popover::Opens;
 use paseo_ui::shell::FocusPrevious;
 use paseo_ui::shortcut::{Keyboard, Shortcut};
 use paseo_ui::text_field::{Help, Kind, TextField, TextFieldEvent};
 use paseo_ui::theme::ActiveTheme;
+use paseo_ui::toast::{self, Toast};
 
+use crate::attach::{self, Wanted};
 use crate::controls::{Row, RowEvent, is_toggle};
 use crate::sizes::{Sizes, is_compact, is_narrow};
 use crate::waiting::{self, Tell};
@@ -54,6 +64,8 @@ pub struct Feed {
     pub is_stopping: bool,
     pub situation: Situation,
     pub context: Held,
+    /// What the provider tells about the whole session.
+    pub session: Rc<[Metric]>,
     pub queue: Queue,
     /// That the agent goes on with another provider from the next message on.
     pub switch: Option<String>,
@@ -64,11 +76,16 @@ pub struct Feed {
 /// What the user wants.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BoxEvent {
-    /// The text is another one.
+    /// The text or what goes with it is another one.
     Changed,
+    /// The user wants to choose something that goes with the message.
+    Attach(Wanted),
+    /// These files go with the message, if they are pictures.
+    AttachPictures(Vec<PathBuf>),
     /// The box waits until its owner tells it with [`MessageBox::sent`] what came of it.
     Send {
         text: String,
+        items: Vec<Item>,
         when: When,
     },
     Stop,
@@ -90,9 +107,13 @@ pub enum BoxEvent {
     RetryQueue,
 }
 
+/// Somebody wants to see a picture larger.
+pub struct Enlarge(pub Arc<Bitmap>);
+
 /// A message on its way.
 struct Sending {
     text: String,
+    items: Vec<Item>,
     /// The number of the text that was left behind.
     revision: u64,
 }
@@ -100,7 +121,11 @@ struct Sending {
 pub struct MessageBox {
     feed: Feed,
     field: Entity<TextField>,
-    /// Goes up with every change of the text.
+    /// What goes with the text.
+    basket: Basket,
+    line: Entity<Line>,
+    attach: Entity<Menu<Wanted>>,
+    /// Goes up with every change of the text and of what goes with it.
     revision: u64,
     sending: Option<Sending>,
     error: Option<SharedString>,
@@ -111,10 +136,12 @@ pub struct MessageBox {
     row: Entity<Row>,
     /// How wide it was drawn.
     width: Option<Pixels>,
-    _heard: [Subscription; 2],
+    _heard: [Subscription; 4],
 }
 
 impl EventEmitter<BoxEvent> for MessageBox {}
+
+impl EventEmitter<Enlarge> for MessageBox {}
 
 impl Focusable for MessageBox {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
@@ -123,8 +150,16 @@ impl Focusable for MessageBox {
 }
 
 impl MessageBox {
-    /// `text` is what the user had written before.
-    pub fn new(feed: Feed, text: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `text` and `items` are what the user had written and added before. `agent` tells the box from
+    /// others.
+    pub fn new(
+        agent: &str,
+        feed: Feed,
+        (text, items): (&str, Vec<Item>),
+        album: Entity<Album>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let own = cx.weak_entity();
         let kind = kind(window);
         let field = cx.new(|cx| {
@@ -141,11 +176,19 @@ impl MessageBox {
             field
         });
         let row = cx.new(|cx| Row::new(feed.controls.clone(), feed.is_connected, cx));
+        let line = format!("composer-{agent}");
+        let line = cx.new(|cx| Line::new(line, Room::Whole, Opens::Above, album, cx));
+        let attach = cx.new(attach::menu);
         Self {
             _heard: [
                 cx.subscribe(&field, Self::hear_field),
                 cx.subscribe_in(&row, window, Self::hear_row),
+                cx.subscribe(&line, Self::hear_line),
+                cx.subscribe(&attach, Self::hear_menu),
             ],
+            basket: Basket::new(items),
+            line,
+            attach,
             feed,
             field,
             revision: 0,
@@ -172,6 +215,15 @@ impl MessageBox {
         self.field.read(cx).text()
     }
 
+    pub fn is_connected(&self) -> bool {
+        self.feed.is_connected
+    }
+
+    /// What goes with the text.
+    pub fn items(&self) -> &[Item] {
+        self.basket.items()
+    }
+
     pub fn is_focused(&self) -> bool {
         self.is_focused
     }
@@ -187,6 +239,88 @@ impl MessageBox {
             field.replace(all, text, window, cx);
         });
         self.changed(cx);
+    }
+
+    /// Puts another message in place of what is written and added.
+    pub fn put_back(
+        &mut self,
+        text: &str,
+        items: Vec<Item>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.basket.replace(items);
+        self.replace(text, window, cx);
+    }
+
+    /// Adds these to the message.
+    pub fn add(&mut self, items: Vec<Item>, cx: &mut Context<Self>) {
+        if !items.is_empty() {
+            self.basket.add(items);
+            self.changed(cx);
+        }
+    }
+
+    /// Shows files that are on their way to the daemon, by their names. The message waits until
+    /// [`MessageBox::uploaded`] ends that.
+    pub fn uploads(&mut self, names: Vec<String>, cx: &mut Context<Self>) -> Upload {
+        cx.notify();
+        self.basket.uploads(names)
+    }
+
+    pub fn uploaded(&mut self, upload: &Upload, items: Vec<Item>, cx: &mut Context<Self>) {
+        self.basket.uploaded(upload);
+        self.add(items, cx);
+        cx.notify();
+    }
+
+    /// Whether something is on its way, so that nothing can be sent or added.
+    pub fn is_busy(&self) -> bool {
+        self.sending.is_some() || self.basket.is_uploading()
+    }
+
+    /// Adds the picture that was copied last.
+    pub fn paste_picture(&mut self, cx: &mut Context<Self>) {
+        let copied = cx.read_from_clipboard();
+        let entries = copied.map(ClipboardItem::into_entries);
+        if !self.take_in(entries.into_iter().flatten(), cx) {
+            let why = "No image in the current clipboard. Try pasting from your keyboard.";
+            toast::show(Toast::error(why), cx);
+        }
+    }
+
+    /// Takes the pictures out of what was copied. False if there were none.
+    fn take_in(
+        &mut self,
+        entries: impl IntoIterator<Item = ClipboardEntry>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (mut pictures, mut files) = (vec![], vec![]);
+        for entry in entries {
+            match entry {
+                ClipboardEntry::Image(image) => {
+                    let mime = image.format.mime_type();
+                    // Paseo's browser names them so. A drawing has no type here.
+                    let name = format!("image.{}", mime.rsplit('/').next().unwrap_or_default());
+                    if picture_type(&name).is_some() {
+                        pictures.push(Item::picture(name, mime, image.bytes));
+                    }
+                }
+                ClipboardEntry::ExternalPaths(paths) => {
+                    let paths = paths.paths().iter();
+                    let is_picture =
+                        |path: &&PathBuf| picture_type(&path.to_string_lossy()).is_some();
+                    files.extend(paths.filter(is_picture).cloned());
+                }
+                ClipboardEntry::String(_) => {}
+            }
+        }
+        let has_any = !pictures.is_empty() || !files.is_empty();
+        self.add(pictures, cx);
+        if !files.is_empty() {
+            cx.emit(BoxEvent::AttachPictures(files));
+        }
+        has_any
     }
 
     /// Takes away what it says that went wrong.
@@ -206,7 +340,7 @@ impl MessageBox {
         let sending = self.sending.take();
         if let Err(why) = result {
             if let Some(sending) = sending.filter(|sending| sending.revision == self.revision) {
-                self.replace(&sending.text, window, cx);
+                self.put_back(&sending.text, sending.items, window, cx);
             }
             self.fail(why, cx);
         }
@@ -218,7 +352,7 @@ impl MessageBox {
         self.row.update(cx, |row, cx| row.retried(cx));
     }
 
-    /// Says what went wrong, until the next message is sent.
+    /// Says above the text why a message was not sent, until the next one is.
     pub fn fail(&mut self, why: String, cx: &mut Context<Self>) {
         self.error = Some(why.into());
         cx.notify();
@@ -246,8 +380,35 @@ impl MessageBox {
                 self.fades += 1;
                 cx.notify();
             }
-            // Pictures and files can't be attached yet.
+            TextFieldEvent::Pasted(entries) if self.feed.is_connected => {
+                self.take_in(entries.clone(), cx);
+            }
             TextFieldEvent::Moved | TextFieldEvent::Return | TextFieldEvent::Pasted(_) => {}
+        }
+    }
+
+    fn hear_line(&mut self, _: Entity<Line>, event: &LineEvent, cx: &mut Context<Self>) {
+        match event {
+            LineEvent::View(picture) => cx.emit(Enlarge(picture.clone())),
+            LineEvent::Remove(key) => {
+                self.basket.remove(key);
+                self.changed(cx);
+            }
+            // Nothing else that can be added has a place to open.
+            LineEvent::Open(_) => {}
+        }
+    }
+
+    fn hear_menu(
+        &mut self,
+        _: Entity<Menu<Wanted>>,
+        event: &MenuEvent<Wanted>,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            MenuEvent::Chosen(Wanted::Copied) => self.paste_picture(cx),
+            MenuEvent::Chosen(wanted) => cx.emit(BoxEvent::Attach(*wanted)),
+            MenuEvent::Opened | MenuEvent::Closed => cx.notify(),
         }
     }
 
@@ -301,7 +462,7 @@ impl MessageBox {
             "down" => Arrow::Down,
             // The keyboard of a phone has no other key for a new line. While a message is on its
             // way, there is a new line too, as in Paseo.
-            "enter" if !keys.shift && !Pointer::of(cx).is_finger() && self.sending.is_none() => {
+            "enter" if !keys.shift && !Pointer::of(cx).is_finger() && !self.is_busy() => {
                 let otherwise = keys.control || keys.platform;
                 self.send(otherwise, window, cx);
                 return true;
@@ -336,7 +497,7 @@ impl MessageBox {
 
     fn send(&mut self, otherwise: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.text(cx).trim().to_owned();
-        if text.is_empty() || self.sending.is_some() {
+        if text.is_empty() && !self.basket.has_items() || self.is_busy() {
             return;
         }
         let situation = self.feed.situation;
@@ -345,19 +506,21 @@ impl MessageBox {
         } else {
             situation.send()
         };
+        let items = self.basket.replace(Vec::new());
         self.replace("", window, cx);
         self.error = None;
         self.sending = Some(Sending {
             text: text.clone(),
+            items: items.clone(),
             revision: self.revision,
         });
-        cx.emit(BoxEvent::Send { text, when });
+        cx.emit(BoxEvent::Send { text, items, when });
     }
 
     fn button(&self, cx: &App) -> Button {
-        let has_text = !self.text(cx).trim().is_empty();
+        let has_any = !self.text(cx).trim().is_empty() || self.basket.has_items();
         let situation = self.feed.situation;
-        situation.button(has_text, self.sending.is_some())
+        situation.button(has_any, self.is_busy())
     }
 
     fn press(&self, cx: &Context<Self>) -> Press {
@@ -437,18 +600,27 @@ impl MessageBox {
         div()
             .flex_none()
             .min_h(sizes.row)
-            .mx(-sizes.overhang)
+            .ml(-sizes.overhang_before)
+            .mr(-sizes.overhang)
             .flex()
             .items_center()
-            .justify_end()
-            .when(feed.controls.is_some(), |row| row.child(self.row.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(sizes.gap)
+                    .child(attach::button(&self.attach, feed.is_connected, sizes, cx))
+                    .child(self.row.clone()),
+            )
             .child(
                 div()
                     .flex_none()
                     .flex()
                     .items_center()
                     .gap(sizes.gap)
-                    .child(meter::draw(feed.context, sizes, window, cx))
+                    .child(meter::draw(feed.context, &feed.session, sizes, window, cx))
                     .child(button),
             )
     }
@@ -491,7 +663,8 @@ impl MessageBox {
         let shadow = BoxShadow {
             color: shadow.color.into(),
             offset: point(px(0.), shadow.drop),
-            blur_radius: shadow.blur,
+            // GPUI's is how far half of it reaches, and that of a browser is twice as much.
+            blur_radius: shadow.blur / 2.,
             spread_radius: px(0.),
             inset: false,
         };
@@ -517,6 +690,10 @@ impl MessageBox {
                 }
             }))
             .child(self.draw_border(sizes, cx))
+            .when(!self.line.read(cx).is_empty(), |surface| {
+                let line = self.line.clone();
+                surface.child(div().named(names::TRAY).flex_none().w_full().child(line))
+            })
             .child(self.draw_text(is_compact, window, cx))
             .child(self.draw_buttons(sizes, window, cx))
     }
@@ -579,6 +756,8 @@ impl Render for MessageBox {
             field.set_kind(kind(window), cx);
             field.set_placeholder(placeholder, cx);
         });
+        self.line
+            .update(cx, |line, cx| line.show(self.basket.entries(), window, cx));
         let sizes = Sizes::now(window, cx);
         let own = cx.weak_entity();
         let tell: Tell = Rc::new(move |event, cx| {

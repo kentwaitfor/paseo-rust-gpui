@@ -3,13 +3,18 @@
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, Pixels, Role, SharedString, Toggled, Window, div, px, relative};
+use gpui::{
+    AnyElement, App, Div, MouseButton, Pixels, Role, SharedString, Stateful, Toggled, Window, div,
+    px, relative,
+};
 
+use crate::color::Color;
 use crate::control::{Control, Press, Ring, Tooltip};
 use crate::floating::Side;
 use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
+use crate::loader::spinner_of;
 use crate::names::{Name, Named};
 use crate::switch::switch;
 use crate::theme::{ActiveTheme, Theme, icon, radius};
@@ -57,22 +62,7 @@ pub fn section_with(
     window: &Window,
 ) -> Div {
     let title = title.into();
-    let info = beside.info.map(|(name, text)| {
-        let button = div()
-            .named(name.clone())
-            .role(Role::Button)
-            .aria_label(format!("About {title}"))
-            .p_1()
-            .ml(px(-4.))
-            .child(
-                Icon::Info
-                    .draw(icon::SM, Sizing::Pointer)
-                    .text_color(theme.colors.foreground_muted),
-            );
-        let mut tip = Tooltip::new(text, Side::Top);
-        tip.delay = Duration::ZERO;
-        Control::new(name, button, Ring::Around(radius::MD)).tooltip(tip)
-    });
+    let info = beside.info.map(|info| info_tip(info, &title, theme));
     // A button there makes the line no higher.
     let end = beside
         .end
@@ -155,30 +145,195 @@ pub enum Room {
     Fill,
 }
 
+/// What a [`row`] says.
+#[derive(Default)]
+pub struct Texts {
+    pub title: Option<SharedString>,
+    /// Tells more about it.
+    pub info: Option<(Name, &'static str)>,
+    pub hint: Option<SharedString>,
+    /// What went wrong, below the hint.
+    pub problem: Option<SharedString>,
+    /// Anything else, below that.
+    pub note: Option<AnyElement>,
+}
+
+impl Texts {
+    pub fn new(title: impl Into<SharedString>, hint: impl Into<SharedString>) -> Self {
+        (title.into(), Some(hint.into())).into()
+    }
+
+    /// Without a title.
+    pub fn hint(hint: impl Into<SharedString>) -> Self {
+        Self {
+            hint: Some(hint.into()),
+            ..Self::default()
+        }
+    }
+}
+
+impl From<(SharedString, Option<SharedString>)> for Texts {
+    fn from((title, hint): (SharedString, Option<SharedString>)) -> Self {
+        Self {
+            title: Some(title),
+            hint,
+            ..Self::default()
+        }
+    }
+}
+
 /// Something that can be chosen. Its control goes below the text if there is no room beside it.
 pub fn row(
-    (title, hint): (SharedString, Option<SharedString>),
-    (control, room): (AnyElement, Room),
+    texts: impl Into<Texts>,
+    control: (AnyElement, Room),
     sizing: Sizing,
     theme: &Theme,
     window: &Window,
 ) -> Div {
-    let (base, small) = (theme.font_sizes.base, theme.font_sizes.sm);
-    let title = div()
-        .named(text_name(&title))
-        .text_size(base)
-        .line_height(line(base, window))
-        .text_color(theme.colors.foreground)
-        .child(title);
-    let least = if hint.is_some() { 120. } else { 100. };
-    let hint = hint.map(|hint| {
+    row_with(None, texts, control, sizing, theme, window)
+}
+
+/// A row with an icon before the text.
+pub fn row_with(
+    icon: Option<AnyElement>,
+    texts: impl Into<Texts>,
+    control: (AnyElement, Room),
+    sizing: Sizing,
+    theme: &Theme,
+    window: &Window,
+) -> Div {
+    // As tall as one with a switch.
+    let switch = match sizing {
+        Sizing::Pointer => px(20.),
+        Sizing::Touch => px(26.),
+    };
+    beside(
+        icon,
+        texts.into(),
+        control,
+        theme.font_sizes.base,
+        theme,
+        window,
+    )
+    .p_4()
+    .min_h(switch + px(32.))
+}
+
+/// A [`row`] about something with an icon.
+pub fn row_with_icon(
+    icon: AnyElement,
+    texts: (SharedString, Option<SharedString>),
+    control: AnyElement,
+    theme: &Theme,
+    window: &Window,
+) -> Div {
+    let (base, control) = (theme.font_sizes.base, (control, Room::Own));
+    beside(Some(icon), texts.into(), control, base, theme, window).p_4()
+}
+
+/// A [`row`] among those that another row opens. It is one step smaller, as its control should be.
+pub fn nested_row(
+    texts: (SharedString, Option<SharedString>),
+    control: AnyElement,
+    sizing: Sizing,
+    theme: &Theme,
+    window: &Window,
+) -> Div {
+    let button = match sizing {
+        Sizing::Pointer => px(28.),
+        Sizing::Touch => px(32.),
+    };
+    let control = (control, Room::Own);
+    beside(
+        None,
+        texts.into(),
+        control,
+        theme.font_sizes.sm,
+        theme,
+        window,
+    )
+    .px_4()
+    .py_2()
+    .min_h(button + px(16.))
+}
+
+/// An icon that tells more about what it stands beside.
+fn info_tip((name, text): (Name, &'static str), about: &str, theme: &Theme) -> Control {
+    let button = div()
+        .named(name.clone())
+        .role(Role::Button)
+        .aria_label(format!("About {about}"))
+        .p_1()
+        .ml(px(-4.))
+        .child(
+            Icon::Info
+                .draw(icon::SM, Sizing::Pointer)
+                .text_color(theme.colors.foreground_muted),
+        );
+    let mut tip = Tooltip::new(text, Side::Top);
+    tip.delay = Duration::ZERO;
+    Control::new(name, button, Ring::Around(radius::MD)).tooltip(tip)
+}
+
+fn beside(
+    icon: Option<AnyElement>,
+    texts: Texts,
+    (control, room): (AnyElement, Room),
+    base: Pixels,
+    theme: &Theme,
+    window: &Window,
+) -> Div {
+    let Texts {
+        title,
+        info,
+        hint,
+        problem,
+        note,
+    } = texts;
+    let small = theme.font_sizes.sm;
+    let has_title = title.is_some();
+    let title = title.map(|title| {
+        let info = info.map(|info| {
+            // It is taller than the line, and hangs over it.
+            div()
+                .flex_none()
+                .my(px(-4.))
+                .child(info_tip(info, &title, theme))
+        });
         div()
-            .named(text_name(&hint))
-            .mt_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .named(text_name(&title))
+                    .min_w_0()
+                    .text_size(base)
+                    .line_height(line(base, window))
+                    .text_color(theme.colors.foreground)
+                    .child(title),
+            )
+            .children(info)
+    });
+    let least = if hint.is_some() || problem.is_some() || note.is_some() {
+        120.
+    } else {
+        100.
+    };
+    let below = |text: SharedString| {
+        div()
+            .named(text_name(&text))
             .text_size(small)
             .line_height(line(small, window))
-            .text_color(theme.colors.foreground_muted)
-            .child(hint)
+            .child(text)
+    };
+    let hint = hint.map(|hint| {
+        let hint = below(hint).text_color(theme.colors.foreground_muted);
+        if has_title { hint.mt_1() } else { hint }
+    });
+    let problem = problem.map(|why| {
+        let color = theme.colors.signals.status_danger;
+        below(why).role(Role::Alert).mt_1().text_color(color)
     });
     let mut text = div()
         .flex()
@@ -186,7 +341,17 @@ pub fn row(
         .flex_shrink(1.)
         .flex_basis(px(least))
         .min_w_0()
-        .child(div().flex_1().min_w_0().child(title).children(hint));
+        .gap_3()
+        .children(icon.map(|icon| div().flex_none().child(icon)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .children(title)
+                .children(hint)
+                .children(problem)
+                .children(note),
+        );
     text.style().flex_grow = Some(999.);
     let control = div()
         .flex_shrink(1.)
@@ -197,11 +362,6 @@ pub fn row(
             Room::Fill => around.flex_grow(1.).flex_basis(px(240.)),
         })
         .child(control);
-    // As tall as one with a switch.
-    let switch = match sizing {
-        Sizing::Pointer => px(20.),
-        Sizing::Touch => px(26.),
-    };
     div()
         .flex()
         .flex_wrap()
@@ -210,10 +370,120 @@ pub fn row(
         .content_start()
         .justify_between()
         .gap_3()
-        .p_4()
-        .min_h(switch + px(32.))
         .child(text)
         .child(control)
+}
+
+/// What the line under the title of a [`folding_row`] says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hint {
+    Usual(SharedString),
+    /// Something is being done.
+    Busy(SharedString),
+    /// What went wrong.
+    Wrong(SharedString),
+}
+
+/// A row that shows and hides others below it, and has a control of its own.
+pub struct Folding {
+    pub name: Name,
+    pub title: SharedString,
+    pub hint: Hint,
+    pub control: AnyElement,
+    /// The rows below it, while they are to see.
+    pub nested: Option<Vec<AnyElement>>,
+    /// Shows or hides them.
+    pub turn: Press,
+}
+
+pub fn folding_row(row: Folding, sizing: Sizing, theme: &Theme, window: &Window) -> Div {
+    let Folding {
+        name,
+        title,
+        hint,
+        control,
+        nested,
+        turn,
+    } = row;
+    let colors = &theme.colors;
+    let (base, small) = (theme.font_sizes.base, theme.font_sizes.sm);
+    let (foreground, muted) = (colors.foreground, colors.foreground_muted);
+    let wrong = colors.signals.status_danger;
+    let text = |text: SharedString, color: Color| {
+        div()
+            .named(text_name(&text))
+            .text_size(small)
+            .line_height(line(small, window))
+            .text_color(color)
+            .child(text)
+    };
+    let marked = |mark: AnyElement, text: Stateful<Div>| {
+        div()
+            .mt_1()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .child(div().flex_none().child(mark))
+            .child(text.min_w_0().truncate())
+    };
+    let hint = match hint {
+        Hint::Usual(hint) => div().mt_1().child(text(hint, muted)),
+        Hint::Busy(hint) => {
+            let name = Name::of(name.as_str(), "busy");
+            let turning = spinner_of(name, px(14.), muted).into_any_element();
+            marked(turning, text(hint, muted))
+        }
+        Hint::Wrong(hint) => {
+            let dot = div().size_2().rounded(radius::FULL).bg(wrong);
+            marked(dot.into_any_element(), text(hint, wrong))
+        }
+    };
+    let texts = div()
+        .flex_1()
+        .min_w_0()
+        .mr_3()
+        .child(
+            div()
+                .named(text_name(&title))
+                .text_size(base)
+                .line_height(line(base, window))
+                .text_color(foreground)
+                .child(title.clone()),
+        )
+        .child(hint);
+    // A press there is not one on the row.
+    let control = div()
+        .flex_none()
+        .mr_3()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(control);
+    let arrow = if nested.is_some() {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
+    let arrow = div().flex_none().mr(px(-4.)).child(
+        arrow
+            .draw(icon::SM, Sizing::Pointer)
+            .text_color(muted)
+            .group_hover(OPENING, move |icon| icon.text_color(foreground)),
+    );
+    let row = opening_row(name, title, None, Some(turn), Density::Page(sizing), theme);
+    let row = row(vec![
+        texts.into_any_element(),
+        control.into_any_element(),
+        arrow.into_any_element(),
+    ]);
+    let row = round(row, (true, nested.is_none()));
+    let line = colors.border;
+    let nested = nested.map(|nested| {
+        let nested = nested.into_iter();
+        div()
+            .map(|nested| round(nested, (false, true)))
+            .bg(colors.surface0)
+            .children(nested.map(|row| div().border_t_1().border_color(line).child(row)))
+    });
+    div().child(row).children(nested)
 }
 
 /// How tall the rows are and how much room is around what they hold.
