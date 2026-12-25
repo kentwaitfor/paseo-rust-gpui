@@ -14,6 +14,7 @@ mod last;
 pub mod names;
 mod removing;
 mod screens;
+mod selecting;
 mod terminal;
 mod waiting;
 mod workspaces;

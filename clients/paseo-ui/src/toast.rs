@@ -9,7 +9,9 @@
 //!
 //! As in the original, there is one at a time, and a new one takes the place of the old one. What the
 //! list in the sidebar has to say has a place of its own at the end of that list, with
-//! [`show_in_sidebar`].
+//! [`show_in_sidebar`]. Something can stay below it there, with [`keep_in_sidebar`].
+
+mod bar;
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -20,6 +22,9 @@ use gpui::{
     Subscription, Task, Window, canvas, div, point, px, relative,
 };
 
+use self::bar::Kept;
+pub use self::bar::{Bar, BarEvent};
+pub use crate::button::Use;
 use crate::button::{Look, text_button};
 use crate::color::Color;
 use crate::font::line_height;
@@ -250,11 +255,19 @@ pub fn dismiss(id: Id, cx: &mut App) {
 
 /// Says something else in place of a message, as a warning. It does not stay longer for that.
 pub fn warn_instead(id: Id, text: impl Into<SharedString>, cx: &mut App) {
-    let text = text.into();
+    say_instead(id, Kind::Warning, text.into(), cx);
+}
+
+/// The same, as an error.
+pub fn fail_instead(id: Id, text: impl Into<SharedString>, cx: &mut App) {
+    say_instead(id, Kind::Error, text.into(), cx);
+}
+
+fn say_instead(id: Id, kind: Kind, text: SharedString, cx: &mut App) {
     Toasts::at(id.place, cx).update(cx, |toasts, cx| {
         if let Some(shown) = toasts.current.as_mut().filter(|shown| shown.id == id) {
             shown.toast.text = text;
-            shown.toast.kind = Kind::Warning;
+            shown.toast.kind = kind;
             cx.notify();
         }
     });
@@ -270,6 +283,12 @@ pub fn when_sidebar_is_quiet(act: impl FnOnce(&mut App) + 'static, cx: &mut App)
     }
 }
 
+/// Shows this bar below the messages in the sidebar, or takes it away. It is only to see while the
+/// sidebar is open.
+pub fn keep_in_sidebar(bar: Option<Bar>, cx: &mut App) {
+    Toasts::at(Place::Sidebar, cx).update(cx, |toasts, cx| toasts.keep(bar, cx));
+}
+
 /// Tells whether the sidebar is there to show messages. They do not outlast it.
 pub(crate) fn follow_sidebar(is_open: bool, cx: &mut App) {
     if cx.global::<Handle>().is_sidebar_open == is_open {
@@ -278,8 +297,16 @@ pub(crate) fn follow_sidebar(is_open: bool, cx: &mut App) {
     cx.global_mut::<Handle>().is_sidebar_open = is_open;
     let there = Toasts::at(Place::Sidebar, cx);
     let shown = there.read(cx).current.as_ref().map(|shown| shown.id);
-    if let Some(id) = shown.filter(|_| !is_open) {
+    if is_open {
+        return;
+    }
+    if let Some(id) = shown {
         dismiss(id, cx);
+    }
+    let kept = &there.read(cx).kept;
+    let bar = kept.bar.clone().filter(|_| !kept.is_leaving);
+    if let Some(bar) = bar {
+        (bar.hear)(BarEvent::Hidden, cx);
     }
 }
 
@@ -301,6 +328,7 @@ pub(crate) fn init(cx: &mut App) {
             place,
             current: None,
             fade: Fade::HIDDEN,
+            kept: Kept::NONE,
             height: 0.,
             room: Fade::HIDDEN,
             count: 0,
@@ -347,7 +375,8 @@ pub(crate) struct Toasts {
     place: Place,
     current: Option<Shown>,
     fade: Fade,
-    /// Of the last message, as it was drawn.
+    kept: Kept,
+    /// Of what is shown, as it was drawn last.
     height: f32,
     /// What the message covers of the list below it.
     room: Fade,
@@ -446,7 +475,8 @@ impl Toasts {
 
     /// Changes the room if there is a message now, or none, or a higher one.
     fn cover(&mut self, now: Duration) {
-        let covered = if !self.is_quiet() && self.height > 0. {
+        let shows_some = !self.is_quiet() || !self.kept.is_leaving;
+        let covered = if shows_some && self.height > 0. {
             self.height + SIDEBAR_INSET
         } else {
             0.
@@ -454,6 +484,23 @@ impl Toasts {
         if self.room.to != covered {
             self.room = self.room.towards(covered, now);
         }
+    }
+
+    fn keep(&mut self, bar: Option<Bar>, cx: &mut Context<Self>) {
+        let now = (self.clock)(cx);
+        let is_leaving = bar.is_none();
+        if self.kept.is_leaving != is_leaving {
+            self.kept.is_leaving = is_leaving;
+            let to = if is_leaving { 0. } else { 1. };
+            self.kept.fade = self.kept.fade.towards(to, now);
+        } else if is_leaving {
+            return;
+        }
+        if bar.is_some() {
+            self.kept.bar = bar;
+        }
+        self.cover(now);
+        cx.notify();
     }
 
     fn measured(&mut self, height: f32, cx: &mut Context<Self>) {
@@ -550,26 +597,8 @@ impl Toasts {
             .line_height(line_height(size, window))
             .text_color(theme.colors.foreground)
             .child(toast.text.clone());
-        let shadow = theme.shadows.md;
-        div()
-            .named(toast.name.clone())
-            .role(Role::Alert)
-            .aria_label(toast.text.clone())
-            .max_w_full()
-            .flex()
-            .items_center()
-            .gap_2()
-            .bg(theme.colors.surface0)
-            .border_1()
-            .border_color(toast.kind.edge(theme))
-            .shadow(vec![gpui::BoxShadow {
-                color: shadow.color.into(),
-                offset: point(px(0.), shadow.drop),
-                // GPUI's is how far half of it reaches, and that of a browser is twice as much.
-                blur_radius: shadow.blur / 2.,
-                spread_radius: px(0.),
-                inset: false,
-            }])
+        let edge = toast.kind.edge(theme);
+        card(toast.name.clone(), toast.text.clone(), edge, theme)
             // Nobody can press one that leaves.
             .when(!is_leaving, |card| {
                 card.occlude().on_hover(cx.listener(|toasts, is_on, _, cx| {
@@ -601,6 +630,30 @@ impl Toasts {
     }
 }
 
+/// What a message is on.
+fn card(name: Name, label: SharedString, edge: Color, theme: &Theme) -> Stateful<Div> {
+    let shadow = theme.shadows.md;
+    div()
+        .named(name)
+        .role(Role::Alert)
+        .aria_label(label)
+        .max_w_full()
+        .flex()
+        .items_center()
+        .gap_2()
+        .bg(theme.colors.surface0)
+        .border_1()
+        .border_color(edge)
+        .shadow(vec![gpui::BoxShadow {
+            color: shadow.color.into(),
+            offset: point(px(0.), shadow.drop),
+            // GPUI's is how far half of it reaches, and that of a browser is twice as much.
+            blur_radius: shadow.blur / 2.,
+            spread_radius: px(0.),
+            inset: false,
+        }])
+}
+
 fn draw_button(
     id: Id,
     button: &Button,
@@ -611,7 +664,15 @@ fn draw_button(
 ) -> AnyElement {
     let act = button.act.clone();
     let named = (button.name.clone(), button.label.clone());
-    let drawn = text_button(named, Look::Small, button.shortcut, sizing, window, cx);
+    let drawn = text_button(
+        named,
+        Look::Small,
+        button.shortcut,
+        Use::Ready,
+        sizing,
+        window,
+        cx,
+    );
     if is_leaving {
         return drawn.into_any_element();
     }
@@ -657,18 +718,38 @@ impl Render for Toasts {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = (self.clock)(cx);
         let is_moving = self.fade.is_moving(now);
-        if is_moving {
+        let bar_moves = self.kept.fade.is_moving(now);
+        if is_moving || bar_moves {
             window.request_animation_frame();
         }
         let has_left = |shown: &mut Shown| matches!(shown.stay, Stay::Leaving) && !is_moving;
         self.current.take_if(has_left);
-        let Some(shown) = &self.current else {
+        if self.kept.is_leaving && !bar_moves {
+            self.kept.bar = None;
+        }
+        let place = self.place;
+        let slot = |card, fade: Fade| {
+            let boundary = match place {
+                Place::App => div().w(relative(0.92)).max_w(MOST),
+                Place::Sidebar => div().w_full(),
+            };
+            div()
+                .w_full()
+                .flex()
+                .justify_center()
+                .opacity(fade.part(now))
+                .child(boundary.flex().justify_center().child(card))
+        };
+        let shown = self.current.as_ref();
+        let shown = shown.map(|shown| slot(self.card(shown, window, cx), self.fade));
+        let bar = self.kept.bar.as_ref();
+        let bar = bar.map(|bar| {
+            let card = bar.draw(self.kept.is_leaving, window, cx);
+            slot(card, self.kept.fade)
+        });
+        if shown.is_none() && bar.is_none() {
             return div();
-        };
-        let boundary = match self.place {
-            Place::App => div().w(relative(0.92)).max_w(MOST),
-            Place::Sidebar => div().w_full(),
-        };
+        }
         let toasts = cx.entity();
         let measure = canvas(
             move |bounds, _, cx| {
@@ -683,15 +764,11 @@ impl Render for Toasts {
             .relative()
             .w_full()
             .flex()
-            .justify_center()
-            .opacity(self.fade.part(now))
+            .flex_col()
+            .gap(px(SIDEBAR_INSET))
             .child(measure.absolute().size_full())
-            .child(
-                boundary
-                    .flex()
-                    .justify_center()
-                    .child(self.card(shown, window, cx)),
-            )
+            .children(shown)
+            .children(bar)
     }
 }
 

@@ -18,13 +18,17 @@ mod list;
 mod project;
 mod removing;
 mod renaming;
+mod selecting;
 mod state;
 mod tabs;
 mod workspace;
 
 pub use actions::{Abilities, Action};
 pub use activity::{Activities, Activity};
-pub use archiving::{describe_loss, question_before_archiving};
+pub use archiving::{
+    ToArchive, deeper_first, describe_loss, question_before_archiving,
+    question_before_archiving_some,
+};
 pub use arrangement::{Arrangement, Fold, Grouping, Order, Sort};
 pub use change::{ChangeRequest, ChangeState, CheckKind, Checks};
 pub use key::{HostId, ProjectHome, ProjectKey, WorkspaceKey};
@@ -36,6 +40,7 @@ pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Sect
 pub use project::{Host, Told};
 pub use removing::{Impact, Loss, REMOVE_TITLE, active_workspaces, question_before_removing};
 pub use renaming::{Renaming, Written};
+pub use selecting::Selection;
 pub use state::State;
 pub use tabs::{Subject, Tab, Tabs, tab_widths};
 pub use workspace::{Heading, Kind, Service, Workspace};

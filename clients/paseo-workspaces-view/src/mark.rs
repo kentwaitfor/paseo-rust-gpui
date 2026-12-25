@@ -9,8 +9,8 @@ use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::loader::RunningRing;
 use paseo_ui::names::Named;
-use paseo_ui::theme::Theme;
-use paseo_workspaces::{Kind, ProjectKey, State, Workspace};
+use paseo_ui::theme::{Theme, radius};
+use paseo_workspaces::{Kind, ProjectKey, State, Workspace, WorkspaceKey};
 
 use crate::names;
 use crate::sizes::{Sizes, TITLE_LINE};
@@ -258,6 +258,38 @@ const fn kind(kind: Kind) -> Icon {
         Kind::LocalCheckout => Icon::Monitor,
         Kind::Worktree => Icon::FolderGit2,
     }
+}
+
+/// Whether the user has picked the workspace, while they pick out several.
+pub(crate) fn checkbox(
+    key: &WorkspaceKey,
+    is_picked: bool,
+    sizes: Sizes,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let size = match sizes.sizing {
+        Sizing::Pointer => px(15.),
+        Sizing::Touch => px(18.),
+    };
+    let check = r##"<path d="M20 6 9 17l-5-5" stroke="#000" stroke-width="2.5"/>"##;
+    let accent = theme.colors.accent;
+    let square = div()
+        .size(size)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius::SM)
+        .border(px(1.5))
+        .border_color(theme.colors.border_accent)
+        .when(is_picked, |square| {
+            let check = drawing(check, 24., px(11.));
+            square
+                .border_color(accent)
+                .bg(accent)
+                .child(check.text_color(theme.colors.accent_foreground))
+        });
+    slot(sizes).child(square).named(names::checkbox(key))
 }
 
 /// The picture of a project, with how it is in the corner.

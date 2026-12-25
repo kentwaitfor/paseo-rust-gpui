@@ -36,6 +36,7 @@ use crate::daemon::{Daemon, Told};
 use crate::importing::Sessions;
 use crate::labels::Labels;
 use crate::removing::Removals;
+use crate::selecting::Selecting;
 use crate::terminal::TerminalPane;
 use crate::{last, names, waiting};
 
@@ -73,7 +74,8 @@ pub struct Screens {
     pub(crate) archives: Archives,
     pub(crate) removals: Removals,
     pub(crate) labels: Labels,
-    window: AnyWindowHandle,
+    pub(crate) selecting: Option<Selecting>,
+    pub(crate) window: AnyWindowHandle,
     pub(crate) list: Entity<ListView>,
     header: Entity<HeaderView>,
     row: Entity<TabsView>,
@@ -135,6 +137,7 @@ impl Screens {
                 archives: Archives::default(),
                 removals: Removals::new(),
                 labels: Labels::default(),
+                selecting: None,
                 list,
                 header: cx.new(|_| HeaderView::default()),
                 row,
@@ -276,7 +279,10 @@ impl Screens {
         self.follow_terminals();
         let list = self.list();
         let (selected, labels) = (self.selected.clone(), self.catalog());
+        self.follow_selection(cx);
+        let selection = self.selecting.as_ref().map(Selecting::selection);
         self.list.update(cx, |view, cx| {
+            view.show_selection(selection, cx);
             view.show_labels(&labels, cx);
             view.show(list, selected, cx);
         });
@@ -531,6 +537,8 @@ impl Screens {
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
             ListEvent::OpenPage(page) => cx.open_url(page),
             ListEvent::AddProject => self.ask_for_project(window, cx),
+            ListEvent::Pick(key) => self.pick(key, None),
+            ListEvent::PickUpTo(key, visible) => self.pick(key, Some(visible)),
             ListEvent::Act(key, action) => self.act_on(key, *action, window, cx),
             ListEvent::RemoveProject(project, name) => {
                 self.remove_project(project, name, |_, _, _| {}, window, cx);

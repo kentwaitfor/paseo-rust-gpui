@@ -66,10 +66,7 @@ try {
     await look("phone");
     await both.click(`sidebar-workspace-kebab-${key}`);
     await look("phone-menu");
-    // Paseo's sheet has three more rows, which are not in ours yet.
-    const { x: left, y: top } = await both.point(item("rename"));
-    await both.page.mouse.click(left, top);
-    both.ours("xdotool", "mousemove", String(left * 2), String((top + 3 * 44) * 2), "click", "1");
+    await both.click(item("rename"));
     await look("phone-title");
   } finally {
     await both.close();

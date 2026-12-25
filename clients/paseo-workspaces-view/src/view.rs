@@ -5,9 +5,9 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, Context, Div, Entity, EventEmitter, Keystroke, MouseDownEvent,
-    Pixels, Point, ScrollHandle, Subscription, Task, Window, div, linear_color_stop,
-    linear_gradient, point, px,
+    AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, EventEmitter, Keystroke, Modifiers,
+    MouseDownEvent, Pixels, Point, ScrollHandle, Subscription, Task, Window, div,
+    linear_color_stop, linear_gradient, point, px,
 };
 use jiff::Zoned;
 use paseo_client::chat::Time;
@@ -21,11 +21,12 @@ use paseo_ui::menu::{Menu, MenuEvent, OpenedSubmenu};
 use paseo_ui::names::{Named, SIDEBAR_DISPLAY, SIDEBAR_WORKSPACES};
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::covered_end_of_list;
+use paseo_ui::shortcut::Keyboard;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast;
 use paseo_workspaces::{
     Action, Assignment, Body, Catalog, Empty, Fold, Group, GroupKey, List, More, Outcome, Pinned,
-    ProjectHome, ProjectKey, Row, Rows, Workspace, WorkspaceKey,
+    ProjectHome, ProjectKey, Row, Rows, Selection, Workspace, WorkspaceKey,
 };
 
 use crate::ago::{ago, until};
@@ -50,6 +51,10 @@ pub enum ListEvent {
     Open(WorkspaceKey),
     /// Something of the menu of its row.
     Act(WorkspaceKey, Action),
+    /// While the user picks out several: picks this one, or puts it back.
+    Pick(WorkspaceKey),
+    /// Picks everything up to this one. With all that are to see, from top to bottom.
+    PickUpTo(WorkspaceKey, Vec<WorkspaceKey>),
     /// The user wrote this title in its row. Tell [`ListView::renamed`] what came of it.
     Rename(WorkspaceKey, String),
     /// Gives it a label or takes one away. Tell [`ListView::labelled`] what came of it.
@@ -74,6 +79,8 @@ pub struct ListView {
     top: AnyView,
     list: List,
     selected: Option<WorkspaceKey>,
+    /// What the user picked, while they pick out several.
+    pub(crate) selection: Option<Selection>,
     scroll: ScrollHandle,
     clock: Rc<dyn Fn(&App) -> Zoned>,
     /// When the first of the times that are to see changes.
@@ -158,6 +165,7 @@ impl ListView {
             top,
             list,
             selected: None,
+            selection: None,
             scroll: ScrollHandle::new(),
             clock: Rc::new(clock),
             tick: None,
@@ -174,6 +182,32 @@ impl ListView {
             self.fill_project_menu(cx);
             cx.notify();
         }
+    }
+
+    /// While there is a selection, a press picks a workspace and does not open it.
+    pub fn show_selection(&mut self, selection: Option<&Selection>, cx: &mut Context<Self>) {
+        if self.selection.as_ref() != selection {
+            self.selection = selection.cloned();
+            cx.notify();
+        }
+    }
+
+    /// What a press on a row is for.
+    fn press_row(&self, key: &WorkspaceKey, keys: Modifiers, cx: &mut Context<Self>) {
+        let is_command = match Keyboard::of(cx) {
+            Keyboard::Mac => keys.platform,
+            Keyboard::Other => keys.control,
+        };
+        let key = key.clone();
+        cx.emit(match (&self.selection, keys.shift) {
+            (None, true) if !is_command => ListEvent::Act(key, Action::Select),
+            (None, _) => ListEvent::Open(key),
+            (Some(_), false) => ListEvent::Pick(key),
+            (Some(_), true) => {
+                let visible = shown(&self.list).map(|row| row.workspace.key.clone());
+                ListEvent::PickUpTo(key, visible.collect())
+            }
+        });
     }
 
     /// The labels that workspaces can have now.
@@ -491,7 +525,10 @@ impl ListView {
         let own = &row.workspace;
         let page = own.change.as_ref().map(|change| change.url.clone());
         let presses = Presses {
-            open: Self::on_press(ListEvent::Open(own.key.clone()), cx),
+            row: Box::new(cx.listener({
+                let key = own.key.clone();
+                move |view, event: &ClickEvent, _, cx| view.press_row(&key, event.modifiers(), cx)
+            })),
             open_change: Self::on_press(ListEvent::OpenPage(page.unwrap_or_default()), cx),
             hover: Box::new(cx.listener({
                 let key = own.key.clone();
@@ -525,7 +562,9 @@ impl ListView {
                 Some(is_at_mouse) => !is_at_mouse && !sizes.shows_all,
                 None => self.hovered.as_ref() == Some(key),
             };
-        let has_kebab = is_hovered || sizes.shows_all;
+        let is_picked = self.selection.as_ref().map(|all| all.has(key));
+        let is_hovered = is_hovered && is_picked.is_none();
+        let has_kebab = (is_hovered || sizes.shows_all) && is_picked.is_none();
         let kebab = (has_kebab && !own.is_archiving).then(|| {
             let about = self.about.as_ref();
             let is_here = about.is_some_and(|about| about.key == *key && !about.is_at_mouse);
@@ -544,6 +583,7 @@ impl ListView {
             kebab,
             is_hovered,
             has_open_menu: is_open == Some(false) && !sizes.shows_all,
+            is_picked,
             cards: self.cards_of(own, look, cx),
             field,
         }
@@ -790,7 +830,7 @@ impl Render for ListView {
             sizes: Sizes::new(window, cx),
             now: (self.clock)(cx),
         };
-        if look.sizes.shows_all {
+        if look.sizes.shows_all && self.selection.is_none() {
             self.tick = None;
         } else {
             self.follow_time(&look, cx);

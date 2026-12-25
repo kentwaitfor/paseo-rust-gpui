@@ -71,10 +71,7 @@ try {
     await delay(1_000);
     await look("phone");
     await both.click(`sidebar-workspace-kebab-${key}`);
-    // Paseo's sheet has one more row below it, which is not in ours yet.
-    const { x, y } = await both.point(item("labels"));
-    await both.page.mouse.click(x, y);
-    both.ours("xdotool", "mousemove", String(x * 2), String((y + 44) * 2), "click", "1");
+    await both.click(item("labels"));
     await look("phone-labels");
     await both.click(create);
     await look("phone-new");

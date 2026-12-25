@@ -353,7 +353,7 @@ impl Shell {
         }
     }
 
-    fn is_sidebar_open(&self, window: &Window) -> bool {
+    pub fn is_sidebar_open(&self, window: &Window) -> bool {
         if viewport(window).is_compact() {
             self.intent.overlay == Overlay::Sidebar
         } else {

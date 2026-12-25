@@ -8,8 +8,9 @@ use gpui::{Pixels, Size, point, px, size};
 use paseo_ui::driver::{Driver, Heard};
 use paseo_ui::names::{Name, SIDEBAR, SIDEBAR_SETTINGS};
 use paseo_ui::shell::Shell;
+use paseo_ui::shortcut::Keyboard;
 use paseo_ui::theme::Preference;
-use paseo_ui::toast::{self, Button, Gone, Id, ROOM, TOAST, Toast};
+use paseo_ui::toast::{self, Bar, BarEvent, Button, Gone, Id, ROOM, TOAST, Toast, Use};
 use paseo_ui::window_buttons::WindowButtons;
 
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -254,4 +255,82 @@ fn something_can_wait_until_nothing_is_shown_in_the_sidebar() {
     assert_eq!(*count.borrow(), 1);
     driver.update(|_, cx| toast::dismiss(id, cx));
     assert_eq!(*count.borrow(), 2);
+}
+
+const BAR: Name = Name::new("bar");
+const COUNT: Name = Name::new("count");
+const ARCHIVE: Name = Name::new("archive");
+const EXIT: Name = Name::new("exit");
+
+#[test]
+fn a_bar_stays_below_the_messages_in_the_sidebar() {
+    let mut driver = Driver::open(DESKTOP, Preference::Auto, |window, cx| {
+        let mut shell = Shell::new(window, cx);
+        shell.start(cx);
+        let room = toast::room_in_sidebar(cx);
+        shell.list_workspaces(room, cx);
+        shell
+    });
+    let heard = Rc::new(RefCell::new(vec![]));
+    let keep = |driver: &mut Driver, state: Option<Use>| {
+        let heard = heard.clone();
+        let bar = state.map(|state| Bar {
+            name: BAR,
+            text: (COUNT, "2 selected".into()),
+            button: (ARCHIVE, "Archive".into()),
+            state,
+            close: (EXIT, "Exit".into()),
+            hear: Rc::new(move |event, _| heard.borrow_mut().push(event)),
+        });
+        driver.update(|_, cx| toast::keep_in_sidebar(bar, cx));
+        settle(driver);
+        settle(driver);
+    };
+    let room = |driver: &mut Driver| driver.find(&ROOM).unwrap().size.height;
+    keep(&mut driver, Some(Use::Ready));
+    let bar = driver.find(&BAR).unwrap();
+    assert_eq!(room(&mut driver), bar.size.height + px(8.));
+
+    driver.update(|_, cx| toast::show_in_sidebar(Toast::new("Pinned"), cx));
+    settle(&mut driver);
+    settle(&mut driver);
+    let message = driver.find(&TOAST).unwrap();
+    assert_eq!(driver.find(&BAR).unwrap(), bar);
+    assert_eq!(message.bottom() + px(8.), bar.top());
+    assert_eq!(
+        room(&mut driver),
+        message.size.height + bar.size.height + px(16.)
+    );
+    driver.wait(millis(2200));
+    settle(&mut driver);
+    settle(&mut driver);
+    assert!(driver.find(&TOAST).is_none());
+    assert_eq!(room(&mut driver), bar.size.height + px(8.));
+
+    driver.click(&ARCHIVE);
+    driver.click(&EXIT);
+    assert_eq!(heard.take(), [BarEvent::Pressed, BarEvent::Closed]);
+    keep(&mut driver, Some(Use::Disabled));
+    driver.click(&ARCHIVE);
+    driver.click(&EXIT);
+    assert_eq!(heard.take(), [BarEvent::Closed]);
+    keep(&mut driver, Some(Use::Running));
+    driver.click(&ARCHIVE);
+    driver.click(&EXIT);
+    assert!(heard.take().is_empty());
+
+    driver.press(match Keyboard::NATIVE {
+        Keyboard::Mac => "cmd-b",
+        Keyboard::Other => "ctrl-b",
+    });
+    settle(&mut driver);
+    assert_eq!(heard.take(), [BarEvent::Hidden]);
+    keep(&mut driver, None);
+    driver.press(match Keyboard::NATIVE {
+        Keyboard::Mac => "cmd-b",
+        Keyboard::Other => "ctrl-b",
+    });
+    settle(&mut driver);
+    assert!(driver.find(&BAR).is_none());
+    assert_eq!(room(&mut driver), px(0.));
 }
