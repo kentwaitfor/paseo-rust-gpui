@@ -17,8 +17,8 @@ use paseo_core::agents::letters::{Sender, delivered, shown};
 use paseo_core::agents::mailbox::{Haste, Mail, Mailbox, Next, Now, Release, Way};
 use paseo_core::agents::news::{End, about_message};
 use paseo_core::agents::{
-    Agent, Answer, Change, Command, Outcome, Reason, Request, Session, Status, Visibility, notices,
-    patch,
+    Agent, Answer, Block, Change, Command, Outcome, Reason, Request, Session, Status, Visibility,
+    notices, patch,
 };
 use paseo_core::timeline::{Difference, Entry, Grouping, Item, Metric, ToolStatus};
 use serde_json::{Map, Value};
@@ -162,6 +162,8 @@ enum Place {
 /// What became of messages that were given to the provider.
 enum Given {
     Taken,
+    /// It was a command that the provider ran beside the turns, so the next messages can go.
+    Aside,
     /// The provider has them not, but they are in the conversation, next to the error.
     Shown,
     /// The turn takes no messages, so they wait for its end.
@@ -957,6 +959,9 @@ impl Live {
     /// Starts the first turn, without a stop in the queue.
     pub async fn begin(self: &Arc<Self>, message: Message) -> Result<(), AgentError> {
         let _lane = self.alone().await;
+        if self.aside(&message).await? {
+            return Ok(());
+        }
         self.start(&[message], None).await
     }
 
@@ -982,24 +987,33 @@ impl Live {
     /// a turn. Only called with the order held.
     async fn aside(self: &Arc<Self>, message: &Message) -> Result<bool, AgentError> {
         let away = self.state.lock().await.agent.archived_at.is_some();
-        if away || !is_command(&message.content.text) {
+        // With something attached it is no command.
+        let [Block::Typed(typed)] = &message.content.prompt.blocks[..] else {
+            return Ok(false);
+        };
+        if away || !is_command(typed) {
             return Ok(false);
         }
         let handle = self.open().await?;
-        let Some(text) = handle.aside(&message.content.text).await else {
+        let Some(answer) = handle.aside(typed) else {
             return Ok(false);
         };
-        {
-            let mut state = self.state.lock().await;
-            state.flush();
-            state.record(message.item_beside_turns(), None);
-            let message_id = None;
-            state.record(Item::AssistantMessage { text, message_id }, None);
-            state.agent.updated_at = now_after(&state.agent.updated_at);
-            state.publish_agent();
-        }
+        self.show_beside_turns(message.item_beside_turns()).await;
         self.note_completed(message).await;
+        if let Some(text) = answer.await {
+            let message_id = None;
+            let answer = Item::AssistantMessage { text, message_id };
+            self.show_beside_turns(answer).await;
+        }
         Ok(true)
+    }
+
+    async fn show_beside_turns(&self, item: Item) {
+        let mut state = self.state.lock().await;
+        state.flush();
+        state.record(item, None);
+        state.agent.updated_at = now_after(&state.agent.updated_at);
+        state.publish_agent();
     }
 
     /// Gives messages to the running turn. `false` if the provider does not take them.
@@ -1180,23 +1194,24 @@ impl Live {
     /// Gives the provider the messages that can go now. The end of the turn comes back here for
     /// the others. Returns the ids of those that the provider got. Only called with the order held.
     async fn move_on(self: &Arc<Self>) -> Vec<String> {
+        let mut given_ids = vec![];
         loop {
             let mut lane = Some(self.lane.lock().await);
             let Some((way, moves)) = self.next_way().await else {
                 self.changed.send_replace(());
-                return vec![];
+                return given_ids;
             };
             if way == Way::Begin
                 && !moves
                 && let Err(error) = self.open_for_message().await
             {
                 self.keep(&error).await;
-                return vec![];
+                return given_ids;
             }
             // The user may have taken some of them back in the meantime.
             let Some((messages, way, turn)) = self.take_next().await else {
                 self.changed.send_replace(());
-                return vec![];
+                return given_ids;
             };
             let given = match &messages[..] {
                 [
@@ -1214,13 +1229,12 @@ impl Live {
             let ids: Vec<_> = messages.iter().map(|message| &*message.id).collect();
             let settled = self.settle_queue(&ids, &given).await;
             drop(lane);
-            if !settled {
-                continue;
+            if matches!(given, Given::Taken | Given::Aside) {
+                given_ids.extend(ids.into_iter().map(str::to_owned));
             }
-            return match given {
-                Given::Taken => ids.into_iter().map(str::to_owned).collect(),
-                _ => vec![],
-            };
+            if settled {
+                return given_ids;
+            }
         }
     }
 
@@ -1264,6 +1278,13 @@ impl Live {
             Err(AgentError::NoMode { .. }) => return Given::Unfit,
             Err(error) => return Given::Failed(error),
         }
+        if let [message] = messages {
+            match self.aside(message).await {
+                Ok(true) => return Given::Aside,
+                Ok(false) => {}
+                Err(error) => return Given::Failed(error),
+            }
+        }
         if let Some(turn) = turn {
             if matches!(way, Way::Join | Way::JoinOrReplace) {
                 match self.steer(turn, messages).await {
@@ -1301,7 +1322,7 @@ impl Live {
         let waiting = &self.storage.waiting;
         let agent = state.agent.id.clone();
         let is_over = |id: &str| match given {
-            Given::Taken | Given::Shown => true,
+            Given::Taken | Given::Aside | Given::Shown => true,
             Given::Unfit => {
                 let found = state.queue.find(id);
                 found.is_none_or(|(message, _)| message.mode.is_some())
@@ -1333,11 +1354,11 @@ impl Live {
                 tracing::warn!(%error, "waiting messages stay until the user's next message");
                 state.hold();
             }
-            Given::Taken | Given::Shown | Given::TooLate | Given::Unfit => {}
+            Given::Taken | Given::Aside | Given::Shown | Given::TooLate | Given::Unfit => {}
         }
         state.publish_queue();
         self.changed.send_replace(());
-        !matches!(given, Given::TooLate | Given::Unfit)
+        !matches!(given, Given::Aside | Given::TooLate | Given::Unfit)
     }
 
     /// The waiting messages stay where they are after an error.

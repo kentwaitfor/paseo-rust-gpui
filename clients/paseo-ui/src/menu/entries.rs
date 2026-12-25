@@ -20,6 +20,16 @@ pub enum Entry<A> {
     Separator,
     /// Something to read, with a value at the end of its line if there is one.
     Hint(SharedString, Option<SharedString>),
+    /// Lines like hints, close to each other.
+    Facts(Vec<Fact>),
+}
+
+/// What something is called, and what is known of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fact {
+    pub name: Name,
+    pub label: SharedString,
+    pub value: SharedString,
 }
 
 impl<A> From<Item<A>> for Entry<A> {
@@ -35,6 +45,7 @@ pub struct Item<A> {
     pub(super) does: Does<A>,
     pub(super) description: Option<SharedString>,
     pub(super) front: Option<Front>,
+    pub(super) has_bright_icon: bool,
     pub(super) mark: Mark,
     pub(super) shortcut: Option<Shortcut>,
     pub(super) hint: Option<SharedString>,
@@ -118,6 +129,7 @@ impl<A> Item<A> {
             does,
             description: None,
             front: None,
+            has_bright_icon: false,
             mark: Mark::None,
             shortcut: None,
             hint: None,
@@ -157,6 +169,13 @@ impl<A> Item<A> {
     #[must_use]
     pub const fn swatch(mut self, color: Option<Color>) -> Self {
         self.front = Some(Front::Swatch(color));
+        self
+    }
+
+    /// The icon has the color of the text, and not a paler one.
+    #[must_use]
+    pub const fn bright_icon(mut self) -> Self {
+        self.has_bright_icon = true;
         self
     }
 

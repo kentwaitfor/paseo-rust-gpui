@@ -2,6 +2,7 @@
 
 mod adding;
 mod daemon;
+mod help;
 mod host_config;
 mod host_lifecycle;
 mod hosts;
@@ -55,8 +56,9 @@ fn main() {
                 Shell::new(window, cx)
             });
             let guide = Guide::new(&shell, choices.clone(), storage.clone(), window, cx);
-            let settings = settings::follow(&shell, choices, window, cx);
-            daemon::connect(&shell, settings, guide, &storage, window, cx);
+            let settings = settings::follow(&shell, choices.clone(), window, cx);
+            let daemons = daemon::connect(&shell, settings, guide, &storage, window, cx);
+            help::follow(&shell, &choices, &daemons, window, cx);
             shell
         })
         .detach_and_log_err(cx);

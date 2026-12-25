@@ -266,7 +266,7 @@ impl Handle for Holding {
         self.handle.commands()
     }
 
-    fn aside<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Option<String>> {
+    fn aside<'a>(&'a self, text: &'a str) -> Option<BoxFuture<'a, Option<String>>> {
         self.handle.aside(text)
     }
 

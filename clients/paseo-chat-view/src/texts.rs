@@ -121,20 +121,29 @@ impl Lines {
 
 impl EventEmitter<TextsEvent> for Texts {}
 
-/// There is no way yet to load something from the web.
+fn is_of_web(address: &str) -> bool {
+    let scheme = address.split(':').next().unwrap_or_default();
+    ["http", "https"]
+        .iter()
+        .any(|web| scheme.eq_ignore_ascii_case(web))
+}
+
 fn source_of(place: PicturePlace) -> Option<Source> {
     match place {
         PicturePlace::File { folder, path } => Some(Source::Daemon(There {
             folder: Some(folder),
             path,
         })),
-        PicturePlace::Address(address) => Some(Source::Here(WrittenOut {
-            bytes: written_out(&address)?.into(),
-            id: address,
-            name: None,
-            // What it is shows in the bytes.
-            mime: String::new(),
-        })),
+        PicturePlace::Address(address) => match written_out(&address) {
+            Some(bytes) => Some(Source::Here(WrittenOut {
+                bytes: bytes.into(),
+                id: address,
+                name: None,
+                // What it is shows in the bytes.
+                mime: String::new(),
+            })),
+            None => is_of_web(&address).then_some(Source::Web(address)),
+        },
     }
 }
 

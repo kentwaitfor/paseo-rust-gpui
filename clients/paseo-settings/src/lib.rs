@@ -11,6 +11,7 @@ mod kept;
 mod notifications;
 mod number;
 pub mod project;
+pub mod providers;
 mod settings;
 mod sidebar;
 pub mod skills;

@@ -13,11 +13,13 @@ mod files;
 mod last;
 pub mod names;
 mod provider_subagent;
+mod rewind;
 mod screens;
 mod subagents;
 mod terminal;
 mod terminals;
 mod waiting;
+mod web;
 
 pub use adding::{Added, AddsProjects, Matches};
 pub use daemon::{
@@ -25,6 +27,8 @@ pub use daemon::{
 };
 pub use last::last_host;
 pub use paseo_attachments::There;
+pub use paseo_attachments_view::Fetched;
 pub use paseo_composer::{Available, Setup};
 pub use screens::Screens;
 pub use terminals::{CloseTab, NewTerminal, init};
+pub use web::Web;

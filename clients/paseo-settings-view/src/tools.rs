@@ -33,6 +33,9 @@ pub trait HostStore {
     /// Ends with the version that runs then. `tell` hears how far it is.
     fn update(&self, tell: Tell, cx: &App) -> Task<Result<String, String>>;
 
+    /// Lets the daemon look again how a provider is. What it finds comes with the providers.
+    fn look_again(&self, provider: &str, cx: &App) -> Task<Result<(), String>>;
+
     fn skills(&self, cx: &App) -> Task<Result<Skills, String>>;
 
     /// Installs and updates what is selected.
@@ -280,12 +283,13 @@ const fn texts(group: ToolGroup) -> (&'static str, &'static str) {
 }
 
 /// In place of what only a connected host shows.
-pub(crate) fn unavailable(text: &'static str, window: &Window, cx: &App) -> Div {
+pub(crate) fn unavailable(text: impl Into<SharedString>, window: &Window, cx: &App) -> Div {
+    let text = text.into();
     let theme = cx.theme();
     let size = theme.font_sizes.base;
     card(theme).p_4().flex().justify_center().child(
         div()
-            .named(text_name(text))
+            .named(text_name(&text))
             .text_size(size)
             .line_height(line(size, window))
             .text_color(theme.colors.foreground_muted)

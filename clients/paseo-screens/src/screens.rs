@@ -13,7 +13,7 @@ use jiff::Zoned;
 use paseo_attachments::There;
 use paseo_attachments_view::{Album, Fetched};
 use paseo_chat::approval;
-use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, Provider};
+use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, Provider, rewinds};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
 use paseo_client::directory::{Agent, Progress};
 use paseo_client::files::{Read, ReadFile};
@@ -43,6 +43,7 @@ use crate::daemon::{Daemon, Told};
 use crate::subagents::Subagents;
 use crate::terminal::TerminalPane;
 use crate::terminals::{Making, copy_id};
+use crate::web::Web;
 use crate::{last, names, waiting};
 
 type Clock = Rc<dyn Fn(&App) -> Zoned>;
@@ -106,6 +107,7 @@ impl Screens {
     pub fn open(
         shell: &mut Shell,
         daemon: Rc<dyn Daemon>,
+        web: Rc<dyn Web>,
         clock: impl Fn(&App) -> Zoned + 'static,
         window: &mut Window,
         cx: &mut Context<Shell>,
@@ -135,6 +137,7 @@ impl Screens {
                     }
                 })
             };
+            let load = move |address: String| web.load(&address);
             let mut screens = Self {
                 _subscriptions: [
                     cx.subscribe_in(&list, window, Self::hear_list),
@@ -162,7 +165,7 @@ impl Screens {
                 making: BTreeMap::new(),
                 closing: BTreeSet::new(),
                 window: window.window_handle(),
-                album: cx.new(|_| Album::new(Rc::new(fetch))),
+                album: cx.new(|_| Album::new(Rc::new(fetch), Rc::new(load))),
                 lightbox: cx.new(|cx| Lightbox::new(cx)),
                 enlarged_in: None,
                 boxes: Boxes::new(&*storage(cx)),
@@ -440,6 +443,7 @@ impl Screens {
             waits_for_permission: !asked.is_empty(),
             approvals: asked.iter().filter_map(approval).collect(),
             known: self.known(agent.map(|agent| agent.said.cwd.clone())),
+            rewinds: agent.map_or_else(Rc::default, |agent| rewinds(&agent.said.capabilities)),
             open,
         }
     }
@@ -529,6 +533,11 @@ impl Screens {
                 self.enlarge(picture, window, cx);
             }
             ChatEvent::OpenPage(url) => cx.open_url(url),
+            ChatEvent::Rewind {
+                message,
+                mode,
+                prompt,
+            } => self.rewind(agent, message, *mode, prompt, window, cx),
             ChatEvent::Answer { request, response } => {
                 let answer = self.daemon.answer(agent, request, response.clone());
                 let (view, request) = (view.downgrade(), request.clone());

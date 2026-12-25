@@ -3,7 +3,9 @@
 use std::rc::Rc;
 
 use jiff::Timestamp;
-use paseo_hosts::{Direct, Host, Password, REGISTRY, Reached, Registry, UNREADABLE_REGISTRY};
+use paseo_hosts::{
+    Direct, Host, Password, REGISTRY, Reached, Registry, ServerId, UNREADABLE_REGISTRY,
+};
 use paseo_ui::storage::Storage;
 
 use crate::say;
@@ -60,6 +62,16 @@ impl Hosts {
         known.chain(nearest.map(|place| (place, None))).collect()
     }
 
+    /// The kinds of the ways to a host that this app can't use.
+    pub(crate) fn unread_ways(&self, id: &ServerId) -> impl Iterator<Item = &str> {
+        self.registry.unread_ways(id)
+    }
+
+    /// What nobody else should read.
+    pub(crate) fn secrets(&self) -> Vec<String> {
+        self.registry.secrets()
+    }
+
     pub(crate) fn keep(&mut self, reached: Reached) {
         self.change(|registry, now| registry.keep(reached, now));
     }
@@ -82,7 +94,7 @@ pub(crate) fn now() -> String {
 
 #[cfg(test)]
 mod tests {
-    use paseo_hosts::{Endpoint, ServerId};
+    use paseo_hosts::Endpoint;
     use paseo_ui::storage::Memory;
 
     use super::*;

@@ -447,9 +447,10 @@ pub trait Handle: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
-    /// Answers a command without a turn. `None` if the message needs one.
-    fn aside<'a>(&'a self, _text: &'a str) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async { None })
+    /// Runs a command beside the turns. `None` if the message needs a turn. The command may have
+    /// nothing to say.
+    fn aside<'a>(&'a self, _text: &'a str) -> Option<BoxFuture<'a, Option<String>>> {
+        None
     }
 
     /// Goes back to before a message, under the name that [`What::Named`] gave it. No turn runs.

@@ -254,8 +254,9 @@ impl Hosts {
         let detail = Detail {
             spoken: None,
             label: host.label.clone(),
-            hint: host.hint(),
+            hint: host.hint().map(Into::into),
             icon: Some(leading.into_any_element()),
+            control: None,
             summary: host.summary(),
             summary_icon: None,
         };
