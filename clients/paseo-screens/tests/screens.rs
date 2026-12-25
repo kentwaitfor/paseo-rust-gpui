@@ -65,6 +65,8 @@ use serde_json::{Value, json};
 
 #[path = "screens/new_agent_box.rs"]
 mod new_agent_box;
+#[path = "screens/own_commands.rs"]
+mod own_commands;
 #[path = "screens/subagents.rs"]
 mod subagents;
 #[path = "screens/tasks.rs"]

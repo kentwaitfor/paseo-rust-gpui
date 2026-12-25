@@ -153,8 +153,7 @@ impl Screens {
             commands: self.commands_of(&Whose::Agent(id.into())),
             provider: agent
                 .map(|agent| provider_label(self.providers_of(id), &agent.provider).to_owned()),
-            // Nothing can archive the agent from here yet.
-            has_own: false,
+            has_own: agent.is_some(),
             has_files: agent.is_some_and(|agent| !agent.cwd.trim().is_empty()),
             is_connected: self.told.is_connected,
         }
