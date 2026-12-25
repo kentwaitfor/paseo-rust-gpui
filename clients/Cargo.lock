@@ -4360,6 +4360,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-pull-request"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-git-actions",
+ "paseo-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-pull-request-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-content",
+ "paseo-git-actions",
+ "paseo-protocol",
+ "paseo-pull-request",
+ "paseo-ui",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-references"
 version = "0.22.4-alpha.1"
 dependencies = [
