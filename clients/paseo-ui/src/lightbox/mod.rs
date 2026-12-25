@@ -18,6 +18,7 @@ use self::place::{LEAST_SCALE, Look, MOST_SCALE, Stage, turned};
 use crate::button::{Place, icon_button};
 use crate::content::Bitmap;
 use crate::control::{Control, Ring};
+use crate::curve::ease_in;
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{
@@ -26,7 +27,6 @@ use crate::names::{
 };
 use crate::pointer::Pointer;
 use crate::popup::{Opening, is_compact};
-use crate::slide::ease_in;
 use crate::theme::{ActiveTheme, Theme, radius};
 
 /// Over everything, also over the menu or the sheet that it was opened from.

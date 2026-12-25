@@ -53,6 +53,7 @@ relay for each daemon, and all other daemons have it off.
 | Codex | `stand-ins/codex.ts`, which speaks `codex app-server` messages | Those of Paseo's own fake provider, in `stand-ins/replies.ts` |
 | Codex, if a test sets `codexSettings` | A copy of your own `codex`, without your settings and sign-in | Those of the test, through `support/own-model.ts` |
 | Claude, if a test asks for it | The real `claude` from the Agent SDK, with the scripted model below | The same |
+| OpenCode, in the tests of the command line | `stand-ins/opencode-cli.ts`, which answers like `opencode serve` of version 2 | Those of `stand-ins/replies.ts`. It calls no tools |
 | An ACP program, if a test names it in `providerOverrides` | `stand-ins/acp-echo-fixture.cjs`, from Paseo's own tests | The prompt again |
 
 `stand-ins/claude-with-helpers.cjs` takes the place of `claude` in a test that sets it as the command. It starts helpers of its own and
@@ -96,6 +97,8 @@ These let a test run the real `claude` and `codex` programs through a daemon, wi
 |---|---|
 | `model-server.mjs` | A scripted model. The text of the prompt picks the reply; the list is at the top of the file |
 | `support/own-model.ts` | A model whose test decides each answer |
+| `support/cli-daemon.ts` | Starts a daemon for the tests in `tests/cli`, and runs Paseo's published command line program against it |
+| `support/shell.ts` | Runs `npx paseo` in a shell, for the command line tests that were written with `zx` |
 | `support/saved-timeline.ts` | Starts a daemon with timelines that are already filled |
 | `report.ts` | Writes the results for `run.ts`, with the expected and received values |
 | `stand-ins.mjs` | Starts that model, and gives the environment in which `claude` or `codex` talks to it |

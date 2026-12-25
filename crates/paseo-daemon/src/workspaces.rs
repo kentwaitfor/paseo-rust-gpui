@@ -227,6 +227,38 @@ mod tests {
         assert!(matches!(missing, Err(OpenError::NotFound(path)) if path.ends_with("/missing")));
     }
 
+    /// The home can be on another disk, behind a link.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_folder_stays_while_a_workspace_uses_it_by_another_path() {
+        let base = TestFolder::new();
+        let disk = base.0.join("disk");
+        std::fs::create_dir(&disk).unwrap();
+        std::os::unix::fs::symlink(&disk, base.0.join("home")).unwrap();
+        let (directory, _) = load(&base);
+        let one = directory.create_managed(Wishes::default()).await.unwrap();
+        let one = one.workspace;
+        let below = Path::new(&real_path(&one.cwd)).join("below");
+        std::fs::create_dir(&below).unwrap();
+        let there = below.to_string_lossy();
+        let other = directory.create(&there, Wishes::default()).await;
+        let other = other.unwrap().workspace;
+        assert!(!other.cwd.starts_with(&one.cwd), "{}", other.cwd);
+        let at = "2026-01-01T00:00:00.000Z";
+        let id = &one.workspace_id;
+        directory.archive(id, at, None).await.unwrap();
+        assert_eq!(directory.clear_away(&one, true).await, None);
+
+        // Nobody can tell where a link to nowhere leads, so the folder stays.
+        std::fs::remove_dir(&below).unwrap();
+        std::os::unix::fs::symlink(base.0.join("nowhere"), &below).unwrap();
+        assert_eq!(directory.clear_away(&one, true).await, None);
+        assert!(Path::new(&one.cwd).is_dir());
+
+        let id = &other.workspace_id;
+        directory.archive(id, at, None).await.unwrap();
+        assert_eq!(directory.clear_away(&one, true).await, Some(Cleared::Gone));
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_workspace_without_a_project_has_a_folder_that_goes_with_it() {
         let base = TestFolder::new();

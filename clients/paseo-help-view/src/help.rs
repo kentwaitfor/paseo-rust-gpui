@@ -1,17 +1,21 @@
 //! The menu for help in the footer of a wide sidebar, and the sheet of a phone that has it on a page.
 
+use std::rc::Rc;
+
 use gpui::prelude::*;
-use gpui::{Context, Entity, EventEmitter, SharedString, Window, px};
+use gpui::{App, Context, Entity, EventEmitter, SharedString, Window, px};
 use paseo_ui::button::{Place, icon_button};
 use paseo_ui::control::{Press, Tooltip};
 use paseo_ui::floating::Side;
+use paseo_ui::footer::{self, FooterAction, Rest};
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::menu::{Entry, Fact, Item, Menu, MenuEvent, Opens};
 use paseo_ui::names::{
-    SIDEBAR_ADD_PROJECT, SIDEBAR_HELP, SIDEBAR_MORE, SIDEBAR_SCHEDULES, SIDEBAR_USAGE_ICON,
+    SIDEBAR_ADD_PROJECT, SIDEBAR_FOOTER_OVERFLOW, SIDEBAR_HELP, SIDEBAR_MORE, SIDEBAR_SCHEDULES,
+    SIDEBAR_USAGE_ICON,
 };
-use paseo_ui::pointer::sizing;
+use paseo_ui::pointer::{Pointer, sizing};
 use paseo_ui::theme::{ActiveTheme, icon};
 
 use crate::names;
@@ -36,6 +40,23 @@ pub enum Wish {
     Archived,
     Schedules,
     AddProject,
+    Hosts,
+    Settings,
+}
+
+impl Wish {
+    /// The help is a menu of its own.
+    fn of(action: FooterAction) -> Option<Self> {
+        Some(match action {
+            FooterAction::AddProject => Wish::AddProject,
+            FooterAction::Usage => Wish::Usage,
+            FooterAction::Hosts => Wish::Hosts,
+            FooterAction::Schedules => Wish::Schedules,
+            FooterAction::Archived => Wish::Archived,
+            FooterAction::Settings => Wish::Settings,
+            FooterAction::Help => return None,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +100,8 @@ pub struct HostVersion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Spot {
     Footer,
+    /// With what finds no room in the footer.
+    FullFooter,
     Phone,
 }
 
@@ -89,6 +112,8 @@ pub struct HelpButton {
     hosts: Vec<HostVersion>,
     /// Whether the sidebar shows it already.
     has_usage: bool,
+    /// What finds no room in the footer.
+    rest: Vec<FooterAction>,
 }
 
 impl EventEmitter<Wish> for HelpButton {}
@@ -102,6 +127,16 @@ impl HelpButton {
                 .width(px(280.))
         });
         Self::new(Spot::Footer, menu, cx)
+    }
+
+    /// For a footer that has too little room for all of its buttons.
+    pub fn in_full_footer(cx: &mut Context<Self>) -> Self {
+        let menu = cx.new(|cx| {
+            Menu::new(names::REST_MENU, Opens::AboveAtEnd, cx)
+                .distance(px(8.))
+                .width(px(240.))
+        });
+        Self::new(Spot::FullFooter, menu, cx)
     }
 
     /// For the bar of a phone's sidebar, together with what else has no button there.
@@ -126,6 +161,7 @@ impl HelpButton {
             menu,
             hosts: Vec::new(),
             has_usage: true,
+            rest: Vec::new(),
         };
         button.fill(cx);
         button
@@ -139,6 +175,23 @@ impl HelpButton {
         }
     }
 
+    /// What finds no room in the footer now.
+    pub fn show_rest(&mut self, rest: &[FooterAction], cx: &mut Context<Self>) {
+        if self.rest != rest {
+            self.rest = rest.to_vec();
+            self.fill(cx);
+        }
+    }
+
+    /// As the sidebar wants it. It keeps the button.
+    pub fn rest_of_footer(own: &Entity<Self>) -> Rest {
+        let button = own.clone();
+        Rest {
+            button: own.clone().into(),
+            show: Rc::new(move |rest, cx| button.update(cx, |own, cx| own.show_rest(rest, cx))),
+        }
+    }
+
     /// The sheet has the usage only if the sidebar has not.
     pub fn show_usage(&mut self, has_usage: bool, cx: &mut Context<Self>) {
         if self.has_usage != has_usage {
@@ -149,18 +202,19 @@ impl HelpButton {
 
     fn fill(&self, cx: &mut Context<Self>) {
         let entries = match self.spot {
-            Spot::Footer => self.help(),
-            Spot::Phone => self.more(),
+            Spot::Footer => self.help(cx),
+            Spot::FullFooter => self.rest(cx),
+            Spot::Phone => self.more(cx),
         };
         self.menu.update(cx, |menu, cx| menu.show(entries, cx));
     }
 
-    fn help(&self) -> Vec<Entry<Choice>> {
+    fn help(&self, cx: &App) -> Vec<Entry<Choice>> {
         let item = |name, label: &'static str, icon, choice| {
             Item::new(name, label, choice).icon_of(icon, icon::SM)
         };
-        // The phone app knows no keyboard.
-        let shortcuts = (!cfg!(target_os = "ios")).then(|| {
+        // Where people use a finger, there is no keyboard for them.
+        let shortcuts = (!Pointer::of(cx).is_finger()).then(|| {
             let choice = Choice::Wish(Wish::Shortcuts);
             item(
                 names::SHORTCUTS,
@@ -220,7 +274,24 @@ impl HelpButton {
             .collect()
     }
 
-    fn more(&self) -> Vec<Entry<Choice>> {
+    fn rest(&self, cx: &App) -> Vec<Entry<Choice>> {
+        let item = |action: &FooterAction| {
+            let (name, label) = (action.name(), action.label());
+            let item = match Wish::of(*action) {
+                Some(wish) => Item::new(name, label, Choice::Wish(wish)),
+                None => Item::submenu(name, label, self.help(cx)),
+            };
+            let item = item.icon_of(action.icon(), icon::SM);
+            let item = match action.shortcut() {
+                Some(shortcut) => item.shortcut(shortcut),
+                None => item,
+            };
+            Entry::from(item)
+        };
+        self.rest.iter().map(item).collect()
+    }
+
+    fn more(&self, cx: &App) -> Vec<Entry<Choice>> {
         let item = |name, label: &'static str, icon, wish| {
             let item = Item::new(name, label, Choice::Wish(wish)).icon_of(icon, TOUCH_ICON);
             Entry::from(item)
@@ -229,7 +300,7 @@ impl HelpButton {
             let usage = item(SIDEBAR_USAGE_ICON, "Usage", Icon::CircleGauge, Wish::Usage);
             [usage, Entry::Separator]
         });
-        let help = Item::submenu(SIDEBAR_HELP, "Help and support", self.help());
+        let help = Item::submenu(SIDEBAR_HELP, "Help and support", self.help(cx));
         usage
             .into_iter()
             .flatten()
@@ -259,10 +330,13 @@ impl Render for HelpButton {
         let theme = cx.theme();
         let is_open = self.menu.read(cx).is_open();
         let button = match self.spot {
-            Spot::Footer => {
-                let (label, muted) = ("Help and support", theme.colors.foreground_muted);
-                let named = (SIDEBAR_HELP, label);
-                let icon = Icon::CircleQuestionMark;
+            Spot::Footer | Spot::FullFooter => {
+                let muted = theme.colors.foreground_muted;
+                let (name, label, icon) = match self.spot {
+                    Spot::FullFooter => (SIDEBAR_FOOTER_OVERFLOW, footer::MORE, Icon::ChevronUp),
+                    _ => (SIDEBAR_HELP, "Help and support", Icon::CircleQuestionMark),
+                };
+                let named = (name, label);
                 let sizing = sizing(window, cx);
                 let button = icon_button(named, icon, muted, Place::Footer, sizing, theme);
                 let button = button.highlighted(is_open, theme);

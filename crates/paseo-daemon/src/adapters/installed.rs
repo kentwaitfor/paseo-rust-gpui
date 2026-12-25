@@ -2,6 +2,7 @@
 //!
 //! The text is for people who look for a fault, so it has the form that Paseo's report has.
 
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -13,6 +14,8 @@ use super::program::{Launch, command};
 /// How long a program may take to print something short.
 const LIMIT: Duration = Duration::from_secs(5);
 const SEARCH_LIMIT: Duration = Duration::from_secs(3);
+/// A program that runs for so long has started.
+const START_LIMIT: Duration = Duration::from_secs(2);
 /// The longest output, in bytes.
 const MOST: usize = 1024 * 1024;
 const MOST_OF_SEARCH: usize = 32 * 1024;
@@ -147,6 +150,41 @@ pub async fn ask(launch: &Launch, arguments: &[&str]) -> Result<Printed, Failure
     let mut command = launch.command();
     command.args(arguments);
     run(command, &shown, LIMIT, MOST).await
+}
+
+/// Whether the program starts. A whole path only has to lead to something. Of a name, every program
+/// that a shell could find has a try.
+pub async fn is_there(launch: &Launch) -> bool {
+    if launch.program.contains('/') {
+        let path = Path::new(&launch.program);
+        // Paseo also runs it first, which clients wait for.
+        return starts(path).await || path.is_absolute() && path.exists();
+    }
+    let found: Vec<_> = launch.find_all().collect();
+    for program in found {
+        if starts(&program).await {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whatever the program answers, it runs. It does not if the system ends it.
+async fn starts(program: &Path) -> bool {
+    let mut command = command(program);
+    command
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    match tokio::time::timeout(START_LIMIT, child.wait()).await {
+        Ok(ended) => ended.is_ok_and(|status| status.code().is_some()),
+        Err(_) => true,
+    }
 }
 
 /// What the program prints as its version. Some put it on the wrong stream or give it colors.
@@ -328,6 +366,28 @@ mod tests {
              Command failed: {path} own --version\nno\nexit code: 3\nstderr: no\nstdout: out"
         ));
         assert!(!report.contains("hidden"));
+    }
+
+    #[tokio::test]
+    async fn a_program_is_there_if_it_starts() {
+        let folder = TestFolder::new();
+        let named =
+            |text: &str| Launch::new(&script(&folder, text).path(), None, Default::default());
+        assert!(is_there(&named("exit 3")).await);
+        assert!(starts(Path::new(&named("exit 3").path())).await);
+        assert!(!starts(Path::new(&named("kill -9 $$").path())).await);
+        // Paseo takes a whole path at its word.
+        assert!(is_there(&named("kill -9 $$")).await);
+        let missing = folder.0.join("nothing").display().to_string();
+        assert!(!is_there(&Launch::new(&missing, None, Default::default())).await);
+        assert!(
+            !is_there(&Launch::new(
+                "tool-that-nobody-has",
+                None,
+                Default::default()
+            ))
+            .await
+        );
     }
 
     #[tokio::test]

@@ -368,6 +368,11 @@ pub const SHOW_USAGE: Name = Name::new("sidebar-nav-toggle-usage");
 
 /// Not in Paseo.
 pub const APP_VERSION: Name = Name::new("settings-app-version");
+/// Not in Paseo.
+pub const SETUP_AGAIN: Name = Name::new("settings-setup-again");
+pub const RUN_PLUGINS_ROW: Name = Name::new("settings-plugin-execution-bypass-row");
+/// Not in Paseo.
+pub const RUN_PLUGINS: Name = Name::new("settings-plugin-execution-bypass-switch");
 pub const WHATS_NEW: Name = Name::new("settings-whats-new");
 pub const DIAGNOSTIC: Name = Name::new("app-diagnostic-row");
 /// Not in Paseo.

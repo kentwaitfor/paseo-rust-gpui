@@ -25,3 +25,5 @@ pub const TERMINAL_PROBLEM: Name = Name::new("terminal-stream-error");
 pub fn rename_terminal(id: &str) -> Name {
     Name::of("workspace-tab-rename-modal-terminal", id)
 }
+pub const PROFILE_SAVED: Name = Name::new("model-profile-created-toast");
+pub const PROFILE_UNDO: Name = Name::new("model-profile-created-undo");

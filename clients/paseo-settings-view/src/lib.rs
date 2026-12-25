@@ -11,6 +11,7 @@ mod chat;
 mod choices;
 mod confirm;
 mod daemon;
+mod general;
 mod heading;
 mod host;
 mod host_look;
@@ -39,6 +40,7 @@ mod tools;
 mod typed;
 
 pub use choices::Choices;
+pub use general::SetupAgain;
 pub use host::{Host, Reach, Updates};
 pub use hosts::{Known, Problem, Speed, Way};
 pub use page::{AppPage, HostPage, Page};

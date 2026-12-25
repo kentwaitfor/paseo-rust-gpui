@@ -48,7 +48,7 @@ pub async fn answer(daemon: &Daemon, request: DiagnosticsRequest, outbox: &Outbo
         section("Disk", disk),
         section("Agents", agents(daemon).await),
         section("Workspaces", workspaces(daemon).await),
-        section("Providers", providers(daemon)),
+        section("Providers", providers(daemon).await),
         section("Connections", connections(daemon)),
         section("Tools", tools.into()),
     ];
@@ -191,15 +191,19 @@ async fn workspaces(daemon: &Daemon) -> Entries {
     ]
 }
 
-fn providers(daemon: &Daemon) -> Entries {
-    let providers = daemon.agents.providers();
-    let off = providers.iter().filter(|(_, one)| one.about().disabled);
-    let off: Vec<_> = off.map(|(id, _)| id.as_str()).collect();
-    let names: Vec<_> = providers.keys().map(String::as_str).collect();
+async fn providers(daemon: &Daemon) -> Entries {
+    let catalogs = daemon.agents.catalogs();
+    let all = daemon.installations.present(catalogs, false).await;
+    let missing = all.iter().filter_map(|found| match &found.is_there {
+        Ok(true) => None,
+        Ok(false) => Some(found.provider.clone()),
+        Err(error) => Some(format!("{} ({error})", found.provider)),
+    });
+    let missing: Vec<_> = missing.collect();
     vec![
-        ("Total", providers.len().to_string()),
-        ("Names", listed(&names)),
-        ("Turned off", listed(&off)),
+        ("Total", all.len().to_string()),
+        ("Available", (all.len() - missing.len()).to_string()),
+        ("Unavailable", listed(&missing)),
     ]
 }
 

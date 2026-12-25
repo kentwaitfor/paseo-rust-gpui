@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FontWeight, ScrollHandle, Task, WeakEntity, Window,
-    div, px,
+    App, Context, Div, Entity, EventEmitter, FontWeight, KeystrokeEvent, ScrollHandle, Task,
+    WeakEntity, Window, div, px,
 };
 use paseo_hosts::{Direct, Look, Route, ServerId, address};
 use paseo_settings::host::HostSettings;
@@ -28,6 +28,7 @@ use crate::chat::Chat;
 use crate::choices::Choices;
 use crate::confirm::Confirm;
 use crate::daemon::DaemonPage;
+use crate::general::{General, SetupAgain};
 use crate::host::{Host, Reach};
 use crate::hosts::{Hosts, Known, Wish};
 use crate::list::{back, groups};
@@ -74,6 +75,7 @@ pub struct Leave;
 /// Fills the window, by [`Shell::show_in_front`].
 pub struct SettingsScreen {
     shell: WeakEntity<Shell>,
+    general: Entity<General>,
     appearance: Entity<Appearance>,
     sidebar: Entity<Sidebar>,
     chat: Entity<Chat>,
@@ -95,6 +97,7 @@ pub struct SettingsScreen {
 
 impl EventEmitter<Leave> for SettingsScreen {}
 impl EventEmitter<HostChange> for SettingsScreen {}
+impl EventEmitter<SetupAgain> for SettingsScreen {}
 
 impl SettingsScreen {
     pub fn new(
@@ -103,6 +106,9 @@ impl SettingsScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let general = cx.new(|_| General::new());
+        cx.subscribe(&general, |_, _, again: &SetupAgain, cx| cx.emit(*again))
+            .detach();
         let appearance = cx.new(|cx| Appearance::new(choices.clone(), window, cx));
         let sidebar = cx.new(|cx| Sidebar::new(choices.clone(), cx));
         let chat = cx.new(|cx| Chat::new(choices.clone(), window, cx));
@@ -114,8 +120,10 @@ impl SettingsScreen {
         let providers = cx.new(|_| ProvidersPage::new(shell));
         cx.observe(&providers, |_, _, cx| cx.notify()).detach();
         cx.observe(shell, |_, _, cx| cx.notify()).detach();
+        cx.observe_keystrokes(Self::hear_key).detach();
         Self {
             shell: shell.downgrade(),
+            general,
             appearance,
             sidebar,
             chat,
@@ -266,6 +274,12 @@ impl SettingsScreen {
         hosts.iter().find(|host| host.id == *id).cloned()
     }
 
+    /// Shows the page of a host that was just added.
+    pub fn show_host(&mut self, id: ServerId, cx: &mut Context<Self>) {
+        self.open(Page::App(AppPage::Hosts), cx);
+        self.open_host(Some(id), cx);
+    }
+
     fn open_host(&mut self, id: Option<ServerId>, cx: &mut Context<Self>) {
         self.hosts.update(cx, |hosts, cx| hosts.open(id, cx));
         self.page_at = ScrollHandle::new();
@@ -387,6 +401,19 @@ impl SettingsScreen {
         } else {
             self.shortcuts.update(cx, |page, cx| page.stop(cx));
             cx.emit(Leave);
+        }
+    }
+
+    /// Escape goes back to the workspace, unless something over the settings needs it. In a narrow
+    /// window the original leaves it alone.
+    fn hear_key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let is_escape = event.keystroke.key == "escape" && !event.keystroke.modifiers.modified();
+        let covers = self.shell.upgrade().is_some_and(|shell| {
+            let shell = shell.read(cx);
+            shell.has_front() && !shell.room(window).is_compact
+        });
+        if is_escape && event.action.is_none() && covers {
+            self.go_back(window, cx);
         }
     }
 
@@ -538,6 +565,7 @@ impl SettingsScreen {
     /// Most pages are still missing.
     fn content(&self, page: Page) -> Option<Div> {
         match page {
+            Page::App(AppPage::General) => Some(div().child(self.general.clone())),
             Page::App(AppPage::Appearance) => Some(div().child(self.appearance.clone())),
             Page::App(AppPage::Sidebar) => Some(div().child(self.sidebar.clone())),
             Page::App(AppPage::Chat) => Some(div().child(self.chat.clone())),
@@ -550,7 +578,7 @@ impl SettingsScreen {
             Page::Host(HostPage::Providers) => Some(div().child(self.providers.clone())),
             Page::Host(HostPage::Terminals) => Some(div().child(self.terminals.clone())),
             Page::Host(HostPage::Daemon) => Some(div().child(self.daemon.clone())),
-            Page::App(_) | Page::Host(_) => None,
+            Page::Host(_) => None,
         }
     }
 }
@@ -572,6 +600,9 @@ impl Render for SettingsScreen {
             return div().into_any_element();
         };
         let room = shell.read(cx).room(window);
+        let has_hosts = !self.hosts.read(cx).known().is_empty();
+        self.general
+            .update(cx, |page, _| page.fit(has_hosts, room.sizing));
         self.appearance.update(cx, |appearance, _| {
             appearance.fit(room.is_compact, room.sizing);
         });

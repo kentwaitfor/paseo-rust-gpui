@@ -4,6 +4,23 @@ use paseo_ui::names::Name;
 
 pub const ADD_HOST: Name = Name::new("add-host-modal");
 
+pub const WAYS: Name = Name::new("add-host-method-modal");
+pub const WAY_DIRECT: Name = Name::new("add-host-method-direct");
+pub const WAY_LINK: Name = Name::new("add-host-method-pair-link");
+
+pub const PAIR: Name = Name::new("pair-link-modal");
+pub const LINK: Name = Name::new("pair-link-input");
+/// Not in Paseo.
+pub const LINK_FAILURE: Name = Name::new("pair-link-error");
+pub const LINK_REFUSAL: Name = Name::new("pair-link-refusal");
+pub const LINK_REFUSAL_DESCRIPTION: Name = Name::new("pair-link-refusal-description");
+pub const LINK_REFUSAL_FROM_HOST: Name = Name::new("pair-link-refusal-host-message");
+pub const LINK_PASSWORD: Name = Name::new("pair-link-password-input");
+/// Not in Paseo.
+pub const LINK_PASSWORD_EYE: Name = Name::new("pair-link-password-visibility-toggle");
+pub const LINK_CANCEL: Name = Name::new("pair-link-cancel");
+pub const LINK_SUBMIT: Name = Name::new("pair-link-submit");
+
 pub const MODE: Name = Name::new("direct-mode");
 pub const MODE_FORM: Name = Name::new("direct-mode-form");
 pub const MODE_URI: Name = Name::new("direct-mode-uri");

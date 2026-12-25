@@ -107,8 +107,18 @@ impl Talk {
         self.background.follow(copy.clone());
         // From here on the agent is in the copy, whatever happens.
         *self.unread.lock().await = true;
+        let mut saved = saved;
         let cut = match self.look_back().await {
-            Ok(()) => Some(cut),
+            Ok(rows) => {
+                let gone = {
+                    let mut conversation = lock(&self.conversation);
+                    let gone = conversation.retain_questions(&rows);
+                    saved = conversation.saved();
+                    gone
+                };
+                self.publish(gone).await;
+                Some(cut)
+            }
             Err(error) => {
                 tracing::warn!(%error, "the rewound Codex conversation cannot be read");
                 None
