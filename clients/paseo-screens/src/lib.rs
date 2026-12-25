@@ -9,6 +9,11 @@ mod daemon;
 mod file;
 mod last;
 pub mod names;
+#[expect(
+    dead_code,
+    reason = "the screens draw one row of tabs until they use this"
+)]
+mod paned;
 mod screens;
 mod terminal;
 mod terminals;

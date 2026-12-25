@@ -43,9 +43,12 @@ for (let count = Number(values.stories); count > 0; count--) {
   let layout = layouts.createWorkspaceLayoutWithExplorerSidebar();
   let history;
   let nodes = 0;
+  let renamedTab = null;
+  /** Where each tab was when it closed last, as `captureTabSnapshot` keeps it. */
+  const closed = new Map();
   const createNodeId = (prefix) => `${prefix}_${++nodes}`;
-  const open = (layout, name, target, placement = layouts.FOCUSED_PANE_PLACEMENT) =>
-    layouts[name]({ layout, target, now: 0, placement, explorerSidebarPaneId, paneFocusHistory: history })?.layout ?? layout;
+  const open = (layout, name, target, placement = layouts.FOCUSED_PANE_PLACEMENT, insertionPosition) =>
+    layouts[name]({ layout, target, now: 0, placement, insertionPosition, explorerSidebarPaneId, paneFocusHistory: history })?.layout ?? layout;
   const closePane = (layout, paneId) => layouts.closePaneInLayout({ layout, paneId, explorerSidebarPaneId });
 
   /** What the user did, and the layout after it if that changed anything. */
@@ -54,7 +57,7 @@ for (let count = Number(values.stories); count > 0; count--) {
     const at = Math.floor(random() * panes.length);
     const paneId = panes[at].id;
     const all = panes.flatMap(own).map((tab) => tab.target);
-    const kind = pick(["go", "goIn", "terminals", "select", "close", "close", "split", "splitWith", "splitWith", "move", "move", "order", "focus", "closePane"]);
+    const kind = pick(["go", "goIn", "terminals", "select", "close", "close", "reopen", "replace", "split", "splitWith", "splitWith", "move", "move", "order", "focus", "closePane"]);
     const position = pick(["left", "right", "top", "bottom"]);
     switch (kind) {
       case "go": {
@@ -68,6 +71,15 @@ for (let count = Number(values.stories); count > 0; count--) {
       case "terminals": {
         const some = ids.filter(() => random() < 0.3);
         return [{ kind, ids: some }, some.reduce((layout, id) => open(layout, "openTabInLayoutBackground", terminal(id)), layout)];
+      }
+      case "reopen": {
+        const tab = pick([...closed.values()]);
+        if (!tab) return null;
+        const { target, paneId, afterTabId, atIndex } = tab;
+        // As `resolveReopenPlacement` does it.
+        const told = { kind, target };
+        if (!layouts.findPaneById(layout.root, paneId)) return [told, open(layout, "revealTargetInLayout", target)];
+        return [told, open(layout, "revealTargetInLayout", target, { mode: "pane", paneId }, { afterTabId, atIndex })];
       }
       case "split":
         return [{ kind, pane: at, position }, layouts.splitPaneEmptyInLayout({ layout, targetPaneId: paneId, position, createNodeId, maxTreeDepth: 5 })?.layout];
@@ -84,6 +96,21 @@ for (let count = Number(values.stories); count > 0; count--) {
     if (!target) return null;
     const input = { layout, tabId: tabId(target), explorerSidebarPaneId, paneFocusHistory: history };
     if (kind === "select") return [{ kind, target }, layouts.focusTabInLayout(input)];
+    if (kind === "replace") {
+      // An agent that starts from a draft takes over its tab. There are no drafts here, so this makes one.
+      const by = { kind: "agent", agentId: pick(ids) };
+      if (tabId(by) === tabId(target)) return null;
+      const drafted = structuredClone(layout);
+      layouts.collectAllTabs(drafted.root).find((tab) => tab.tabId === tabId(target)).target = { kind: "draft", draftId: "draft" };
+      const next = layouts.convertDraftToAgentInLayout({ ...input, layout: drafted, agentId: by.agentId });
+      if (!all.some((tab) => tabId(tab) === tabId(by))) renamedTab = { from: tabId(target), to: next.tabId };
+      return [{ kind, target, by }, next.layout];
+    }
+    if (kind === "close") {
+      const pane = layouts.findPaneContainingTab(layout.root, tabId(target));
+      const atIndex = pane.tabIds.indexOf(tabId(target));
+      closed.set(tabId(target), { target, paneId: pane.id, afterTabId: pane.tabIds[atIndex - 1], atIndex });
+    }
     if (kind === "close") return [{ kind, target }, layouts.closeTabInLayout(input)];
     if (kind === "move") return [{ kind, target, pane: at }, layouts.moveTabToPaneInLayout({ ...input, toPaneId: paneId })];
     return [{ kind, target, pane: at, position }, layouts.splitPaneInLayout({ ...input, targetPaneId: paneId, position, createNodeId, maxTreeDepth: 5 })?.layout];
@@ -92,12 +119,13 @@ for (let count = Number(values.stories); count > 0; count--) {
   const steps = [];
   for (let left = 4 + Math.floor(random() * 24); left > 0; left--) {
     const before = layout;
+    renamedTab = null;
     const result = step();
     if (!result) continue;
     const [told, next] = result;
     layout = next ?? layout;
     // As the store does it after each change.
-    history = syncPaneTabFocusHistory({ previousHistory: history, previousPanes: layouts.collectAllPanes(before.root), nextPanes: layouts.collectAllPanes(layout.root) });
+    history = syncPaneTabFocusHistory({ previousHistory: history, previousPanes: layouts.collectAllPanes(before.root), nextPanes: layouts.collectAllPanes(layout.root), renamedTab });
     steps.push({ ...told, seen: seen(layout) });
   }
   const written = layouts.stripEphemeralTabsFromLayout(layouts.normalizeLayout(layout));

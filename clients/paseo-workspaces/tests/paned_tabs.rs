@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use paseo_client::directory::Progress;
 use paseo_client::terminals::{List, Terminal};
-use paseo_workspaces::{HostId, Layouts, PaneId, Side, Subject, Tabs, WorkspaceKey};
+use paseo_workspaces::{HostId, Layouts, PaneId, Side, Subject, TabPlace, Tabs, WorkspaceKey};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -42,6 +42,15 @@ enum Done {
     },
     Close {
         target: Target,
+    },
+    /// The one of this subject that closed last.
+    Reopen {
+        target: Target,
+    },
+    /// The second one takes over the tab of the first one.
+    Replace {
+        target: Target,
+        by: Target,
     },
     Split {
         pane: usize,
@@ -155,14 +164,25 @@ fn terminals(ids: Vec<String>) -> List {
     }
 }
 
-fn run(done: Done, tabs: &mut Tabs) {
+type Closed = BTreeMap<Subject, TabPlace>;
+
+fn run(done: Done, tabs: &mut Tabs, closed: &mut Closed) {
     let panes: Vec<PaneId> = (tabs.paned().panes().open().into_iter().cloned()).collect();
     match done {
         Done::Go { target } => tabs.go_to(target.into()),
         Done::GoIn { target, pane } => tabs.go_to_in(&panes[pane], &target.into()),
         Done::Terminals { ids } => tabs.follow_terminals(&terminals(ids), &[]),
         Done::Select { target } => tabs.select(&target.into()),
-        Done::Close { target } => tabs.close(&[target.into()]),
+        Done::Close { target } => {
+            let subject = Subject::from(target);
+            closed.insert(subject.clone(), tabs.place_of(&subject).unwrap());
+            tabs.close(&[subject]);
+        }
+        Done::Reopen { target } => {
+            let subject = Subject::from(target);
+            tabs.put_back(&subject, &closed[&subject]);
+        }
+        Done::Replace { target, by } => tabs.replace(&target.into(), &by.into()),
         Done::Split { pane, position } => {
             tabs.split(&panes[pane], position.into());
         }
@@ -239,10 +259,10 @@ fn stories() -> impl Iterator<Item = (usize, Story)> {
 #[test]
 fn tabs_are_in_the_same_panes_as_in_the_original() {
     for (at, story) in stories() {
-        let mut tabs = Tabs::new(key());
+        let (mut tabs, mut closed) = (Tabs::new(key()), Closed::new());
         for (number, step) in story.steps.into_iter().enumerate() {
             let done = format!("{:?}", step.done);
-            run(step.done, &mut tabs);
+            run(step.done, &mut tabs, &mut closed);
             assert_eq!(seen(&tabs), step.seen, "story {at}, step {number}: {done}");
         }
     }
@@ -252,9 +272,9 @@ fn tabs_are_in_the_same_panes_as_in_the_original() {
 fn panes_are_kept_as_in_the_original() {
     for (at, story) in stories() {
         let mut layouts = Layouts::read(None);
-        let mut tabs = layouts.tabs(&key());
+        let (mut tabs, mut closed) = (layouts.tabs(&key()), Closed::new());
         for step in story.steps {
-            run(step.done, &mut tabs);
+            run(step.done, &mut tabs, &mut closed);
         }
         if layouts.keep(&tabs, 0) {
             let all: Value = serde_json::from_str(&layouts.text()).unwrap();

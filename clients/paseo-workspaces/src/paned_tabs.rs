@@ -66,6 +66,16 @@ impl Row {
     }
 }
 
+/// Where a tab is, so that it can come back there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabPlace {
+    pane: PaneId,
+    /// The one to its left.
+    after: Option<Subject>,
+    /// How many are to its left. This counts only without that one.
+    at: usize,
+}
+
 /// The panes of a workspace with their tabs. No tab is there twice.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PanedTabs {
@@ -169,6 +179,61 @@ impl PanedTabs {
             row.open.push(subject.clone());
             if row.selected.is_none() {
                 row.show(subject);
+            }
+        }
+    }
+
+    pub(crate) fn place_of(&self, subject: &Subject) -> Option<TabPlace> {
+        let pane = self.pane_of(subject)?;
+        let row = self.row(pane);
+        let at = row.iter().position(|open| open == subject)?;
+        Some(TabPlace {
+            pane: pane.clone(),
+            after: at.checked_sub(1).map(|before| row[before].clone()),
+            at,
+        })
+    }
+
+    /// Opens it where it was, and shows it. Without that pane, it comes last in the one with the
+    /// focus. If it is open in another pane, it moves to the end of that one.
+    pub(crate) fn put_back(&mut self, subject: &Subject, place: &TabPlace) {
+        let pane = &place.pane;
+        let is_there = self.panes.open().contains(&pane);
+        match self.pane_of(subject) {
+            Some(own) if is_there && own != pane => self.move_to(subject, pane),
+            Some(_) => {}
+            None if is_there => {
+                let open = &mut self.row_mut(pane).open;
+                let after = open
+                    .iter()
+                    .position(|open| Some(open) == place.after.as_ref());
+                let at = after.map_or(place.at, |after| after + 1);
+                open.insert(at.min(open.len()), subject.clone());
+            }
+            None => self.add(subject.clone()),
+        }
+        self.select(subject);
+    }
+
+    /// Another subject takes over a tab, which stays where it is. If that one is open already, the
+    /// tab closes and the user goes to the other one.
+    pub(crate) fn replace(&mut self, before: &Subject, after: &Subject) {
+        if before == after {
+            return;
+        }
+        let Some(pane) = self.pane_of(before).cloned() else {
+            return;
+        };
+        if self.pane_of(after).is_some() {
+            self.remove(before);
+            self.select(after);
+            return;
+        }
+        let row = self.row_mut(&pane);
+        let all = row.open.iter_mut().chain(&mut row.recent);
+        for subject in all.chain(&mut row.selected) {
+            if subject == before {
+                *subject = after.clone();
             }
         }
     }
@@ -278,6 +343,22 @@ impl Tabs {
             }
         }
         self.go_to(subject.clone());
+    }
+
+    /// Where it is now. `None` without a tab.
+    pub fn place_of(&self, subject: &Subject) -> Option<TabPlace> {
+        self.paned.place_of(subject)
+    }
+
+    /// Goes to a tab that was closed, where it was before.
+    pub fn put_back(&mut self, subject: &Subject, place: &TabPlace) {
+        self.paned.put_back(subject, place);
+        self.go_to(subject.clone());
+    }
+
+    /// Another subject takes over a tab, as an agent does when it starts from a draft.
+    pub fn replace(&mut self, before: &Subject, after: &Subject) {
+        self.paned.replace(before, after);
     }
 
     /// Puts an empty pane beside another one. `None` if there is no place for it.

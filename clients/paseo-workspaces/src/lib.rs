@@ -29,7 +29,7 @@ pub use drops::{DropPlace, Insertion};
 pub use key::{HostId, ProjectKey, WorkspaceKey};
 pub use layouts::Layouts;
 pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
-pub use paned_tabs::PanedTabs;
+pub use paned_tabs::{PanedTabs, TabPlace};
 pub use panes::{Direction, Group as PaneGroup, GroupId, Node, PaneId, Panes, Part, Side, moved};
 pub use project::{Host, Told};
 pub use state::State;
