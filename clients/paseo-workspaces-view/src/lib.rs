@@ -12,6 +12,7 @@ mod header;
 mod mark;
 mod meta;
 pub mod names;
+pub mod new_workspace;
 mod row;
 mod section;
 mod setup_panel;
