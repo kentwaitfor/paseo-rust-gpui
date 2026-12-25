@@ -113,6 +113,23 @@ pub fn within(pictures: &[Picture]) -> Pictures {
     Pictures::Within(pictures.collect())
 }
 
+impl Pictures {
+    /// Puts those that the daemon has at the end of the attachments. The rest go on their own.
+    pub(crate) fn join(
+        self,
+        attachments: &mut Vec<AgentAttachment>,
+    ) -> Option<Vec<SendAgentMessageRequestImagesItem>> {
+        match self {
+            Self::Kept(files) => {
+                let files = files.into_iter().map(Box::new);
+                attachments.extend(files.map(AgentAttachment::UploadedFile));
+                None
+            }
+            Self::Within(images) => Some(images).filter(|images| !images.is_empty()),
+        }
+    }
+}
+
 impl Draft {
     pub fn is_empty(&self) -> bool {
         self.text.trim().is_empty() && self.pictures.is_empty() && self.attachments.is_empty()
@@ -135,14 +152,7 @@ impl Draft {
             switch,
             ..
         } = self;
-        let images = match pictures {
-            Pictures::Kept(files) => {
-                let files = files.into_iter().map(Box::new);
-                attachments.extend(files.map(AgentAttachment::UploadedFile));
-                None
-            }
-            Pictures::Within(images) => Some(images).filter(|images| !images.is_empty()),
-        };
+        let images = pictures.join(&mut attachments);
         let attachments = Some(attachments);
         let Some(switch) = switch else {
             let behavior = match when {
@@ -301,7 +311,7 @@ fn outdated(why: &str) -> Failure {
     Failure::NotAsked(why.into())
 }
 
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for three in bytes.chunks(3) {

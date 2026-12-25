@@ -13,14 +13,21 @@ use flate2::read::{DeflateDecoder, DeflateEncoder};
 use futures_util::{Sink, SinkExt};
 use paseo_protocol::WSHelloMessageCapabilities;
 
+use super::pieces::Pieces;
+
 /// The largest message, in either direction.
 pub const LARGEST: usize = 100 * 1024 * 1024;
 /// The largest frame that goes out.
 const FRAME: usize = 512 * 1024;
+/// The same for a client behind a relay. Encrypted it is as large as what a relay takes, 32 MiB.
+const RELAY_FRAME: usize = 25_156_584;
 /// Smaller messages are not worth compressing.
 const WORTHWHILE: usize = 1024;
 /// More than this is compressed apart, so that it does not hold up others.
 const LONG_WORK: usize = 256 * 1024;
+
+/// Nearly as small as level 6, in less than half the time.
+const LEVEL: Compression = Compression::new(4);
 
 const CODEC: &str = "deflate-raw";
 
@@ -42,6 +49,7 @@ pub struct Malformed;
 pub struct Wire {
     chunks: bool,
     compressed: bool,
+    over_relay: bool,
 }
 
 impl Wire {
@@ -51,6 +59,14 @@ impl Wire {
         Self {
             chunks: chunks == Some(&serde_json::Value::Bool(true)),
             compressed: codecs.is_some_and(|codecs| codecs.iter().any(|codec| codec == CODEC)),
+            over_relay: false,
+        }
+    }
+
+    pub fn over_relay(self) -> Self {
+        Self {
+            over_relay: true,
+            ..self
         }
     }
 
@@ -64,19 +80,93 @@ impl Wire {
             Message::Binary(bytes) => (BINARY, bytes.clone()),
             _ => return out.send(message).await,
         };
+        let frame = if self.over_relay { RELAY_FRAME } else { FRAME };
         if self.compressed && bytes.len() >= WORTHWHILE {
             let small = apart(bytes.clone(), |bytes| compress(&bytes)).await;
             let small = small.map_err(axum::Error::new)?;
             if small.len() + HEADER < bytes.len() {
-                let largest = if self.chunks { FRAME } else { usize::MAX };
+                let largest = if self.chunks { frame } else { usize::MAX };
                 return chunks(out, &small, kind, COMPRESSED, largest).await;
             }
         }
-        if self.chunks && bytes.len() > FRAME {
-            return chunks(out, &bytes, kind, 0, FRAME).await;
+        if self.chunks && bytes.len() > frame {
+            return chunks(out, &bytes, kind, 0, frame).await;
         }
         out.send(message).await
     }
+
+    /// Sends a text that can be long, without a copy of all of it if the client takes chunks.
+    pub async fn send_page<S>(self, out: &mut S, page: Pieces) -> Result<(), axum::Error>
+    where
+        S: Sink<Message, Error = axum::Error> + Unpin,
+    {
+        if !self.chunks || page.len() <= FRAME {
+            let text = String::from_utf8(page.whole()).map_err(axum::Error::new)?;
+            return self.send(out, Message::Text(text.into())).await;
+        }
+        let page = if self.compressed {
+            let work = move || compress_page(page);
+            match tokio::task::spawn_blocking(work).await {
+                Ok(Ok(small)) => {
+                    for frame in small {
+                        out.send(Message::Binary(frame.into())).await?;
+                    }
+                    return Ok(());
+                }
+                Ok(Err(page)) => page,
+                Err(error) => return Err(axum::Error::new(error)),
+            }
+        } else {
+            page
+        };
+        for frame in frames(page.into_reader(), TEXT, 0) {
+            let frame = frame.map_err(axum::Error::new)?;
+            out.send(Message::Binary(frame.into())).await?;
+        }
+        Ok(())
+    }
+}
+
+/// The frames of a compressed page, or the page if it does not get smaller.
+fn compress_page(page: Pieces) -> Result<Vec<Vec<u8>>, Pieces> {
+    let small = DeflateEncoder::new(page.reader(), LEVEL);
+    let small: io::Result<Vec<_>> = frames(small, TEXT, COMPRESSED).collect();
+    match small {
+        Ok(small) => {
+            let sizes = small.iter().map(|frame| frame.len() - HEADER);
+            if sizes.sum::<usize>() + HEADER < page.len() {
+                return Ok(small);
+            }
+        }
+        Err(error) => tracing::error!(%error, "a page cannot be compressed"),
+    }
+    Err(page)
+}
+
+/// Bytes in frames of this form, each with its header. Each one is made when it is asked for.
+fn frames(mut bytes: impl Read, kind: u8, flags: u8) -> impl Iterator<Item = io::Result<Vec<u8>>> {
+    let mut read = move || {
+        let mut frame = Vec::with_capacity(FRAME);
+        frame.extend([MARK, VERSION, kind, flags]);
+        let most = (FRAME - HEADER) as u64;
+        let count = bytes.by_ref().take(most).read_to_end(&mut frame)?;
+        Ok((count > 0).then_some(frame))
+    };
+    // The last frame says that it is the last, so one is read ahead.
+    let mut next = read();
+    let mut place = START;
+    std::iter::from_fn(move || {
+        let mut frame = match std::mem::replace(&mut next, Ok(None)).transpose()? {
+            Ok(frame) => frame,
+            Err(error) => return Some(Err(error)),
+        };
+        next = read();
+        if matches!(next, Ok(None)) {
+            place |= END;
+        }
+        frame[HEADER - 1] |= std::mem::take(&mut place);
+        Some(Ok(frame))
+    })
 }
 
 async fn chunks<S>(
@@ -192,8 +282,7 @@ async fn apart(
 
 fn compress(bytes: &[u8]) -> io::Result<Vec<u8>> {
     let mut small = Vec::new();
-    // Level 4 is nearly as small as 6, in less than half the time.
-    DeflateEncoder::new(bytes, Compression::new(4)).read_to_end(&mut small)?;
+    DeflateEncoder::new(bytes, LEVEL).read_to_end(&mut small)?;
     Ok(small)
 }
 
@@ -219,10 +308,12 @@ mod tests {
     const ALL: Wire = Wire {
         chunks: true,
         compressed: true,
+        over_relay: false,
     };
     const CHUNKS: Wire = Wire {
         chunks: true,
         compressed: false,
+        over_relay: false,
     };
 
     async fn sent(wire: Wire, message: Message) -> Vec<Message> {
@@ -264,6 +355,31 @@ mod tests {
                     arrived.extend(incoming.take(frame).await.unwrap());
                 }
                 assert!(arrived == [message]);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_is_sent_like_any_other_text() {
+        let noisy: String = noise(2 * FRAME)
+            .iter()
+            .map(|&byte| char::from(byte))
+            .collect();
+        let edge = "a".repeat(2 * (FRAME - HEADER));
+        for wire in [Wire::default(), CHUNKS, ALL] {
+            for text in ["small", &"é".repeat(600_000), &noisy, &edge] {
+                let mut page = Pieces::default();
+                page.push(text);
+                let frames = Mutex::new(vec![]);
+                {
+                    let mut out = pin!(futures_util::sink::unfold((), async |(), frame| {
+                        frames.lock().unwrap().push(frame);
+                        Ok::<_, axum::Error>(())
+                    }));
+                    wire.send_page(&mut out, page).await.unwrap();
+                }
+                let expected = sent(wire, Message::Text(text.into())).await;
+                assert!(frames.into_inner().unwrap() == expected);
             }
         }
     }

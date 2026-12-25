@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use paseo_core::git::Lines;
 use paseo_core::workspaces::{Checkout, Managed, Workspace, WorkspaceKind};
 use tokio::time::Instant;
 
@@ -50,6 +51,7 @@ struct Seen {
     /// When the reading began. One that began earlier can end later, and has old news.
     turn: u64,
     state: git::Report,
+    lines: Option<Lines>,
 }
 
 impl Repositories {
@@ -65,30 +67,43 @@ impl Repositories {
 
     /// Reads the repository of these workspaces in one folder, and tells clients if it is not as
     /// before.
-    pub(super) async fn read(&self, folder: &str, workspaces: &[String]) -> Reading {
+    pub(super) async fn read(&self, folder: &str, workspaces: &[String], all: &Path) -> Reading {
         let turn = self.turns.fetch_add(1, Ordering::Relaxed);
-        let Ok(Some(state)) = git::report(folder).await else {
+        let Ok(Some(state)) = git::report(folder, all).await else {
             return Reading::Failed;
         };
+        let lines = git::changed_lines(folder, &state).await;
         {
             let mut seen = locked(&self.seen);
+            let is_same = |before: &Seen| before.state == state && before.lines == lines;
             let before = seen.get(folder);
-            if before.is_some_and(|before| before.turn > turn || before.state == state) {
+            if before.is_some_and(|before| before.turn > turn || is_same(before)) {
                 return Reading::Same;
             }
-            seen.insert(folder.to_owned(), Seen { turn, state });
+            seen.insert(folder.to_owned(), Seen { turn, state, lines });
         }
+        self.updates.publish(Update::Checkout(folder.to_owned()));
         for id in workspaces {
             self.updates.publish(Update::Workspace(id.clone()));
         }
         Reading::New
     }
 
-    pub(super) fn of(&self, workspace: &Workspace) -> Option<git::Report> {
+    /// The repository of a workspace, and how many lines were changed there.
+    pub(super) fn of(&self, workspace: &Workspace) -> (Option<git::Report>, Option<Lines>) {
         if workspace.kind == WorkspaceKind::Directory {
-            return None;
+            return (None, None);
         }
-        self.state(&workspace.cwd)
+        let seen = locked(&self.seen);
+        let seen = seen.get(&workspace.cwd);
+        let state = seen.map(|seen| seen.state.clone());
+        (state, seen.and_then(|seen| seen.lines))
+    }
+
+    /// There is no repository any more.
+    pub(super) fn forget(&self, folder: &str) {
+        locked(&self.seen).remove(folder);
+        self.updates.publish(Update::Checkout(folder.to_owned()));
     }
 
     fn state(&self, folder: &str) -> Option<git::Report> {
@@ -155,11 +170,18 @@ impl Directory {
 
     /// What Git says about a folder. One that Paseo made is only in a repository of its own, not
     /// in one around the data folder.
-    pub(super) async fn checkout(&self, path: &str) -> Checkout {
-        match self.has_repository(path) {
-            true => git::checkout(path).await,
-            false => Checkout::None,
+    pub(super) async fn checkout(&self, path: &str) -> Result<Checkout, git::UnreadNote> {
+        if !self.has_repository(path) {
+            return Ok(Checkout::None);
         }
+        let mut checkout = git::checkout(path, &self.worktrees).await?;
+        // What is in a folder that Paseo made for a workspace goes only with that folder.
+        if let Checkout::Git { ours, .. } = &mut checkout
+            && self.managed(path, &real_path(path)) != Managed::Outside
+        {
+            *ours = None;
+        }
+        Ok(checkout)
     }
 
     /// Reads the repository of a folder again, after something was done to it. Clients hear of what
@@ -178,14 +200,14 @@ impl Directory {
         drop(known);
         match there.is_empty() {
             true => Reading::Same,
-            false => self.repositories.read(path, &there).await,
+            false => self.repositories.read(path, &there, &self.worktrees).await,
         }
     }
 
     /// The state of the repository around a folder. `None` if there is none.
     pub async fn repository(&self, path: &str) -> Result<Option<git::Report>, git::Unreadable> {
         match self.has_repository(path) {
-            true => git::report(path).await,
+            true => git::report(path, &self.worktrees).await,
             false => Ok(None),
         }
     }
@@ -196,7 +218,7 @@ impl Directory {
     }
 
     /// Whether Git may look for a repository around a folder.
-    fn has_repository(&self, path: &str) -> bool {
+    pub(super) fn has_repository(&self, path: &str) -> bool {
         let mut within = Path::new(path)
             .ancestors()
             .take_while(|folder| !self.is_managed(folder));

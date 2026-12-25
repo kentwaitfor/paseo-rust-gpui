@@ -14,15 +14,18 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use uuid::Uuid;
 
 use super::lists::List;
+use super::pieces::Pieces;
 use super::provider_requests::{Form, Old};
 use super::server_info::session;
 use super::sessions::Session;
+use super::written::Written;
 use super::{Daemon, projectless, wire};
 use crate::updates::{Update, Updates};
 use crate::workspaces::Directory;
 
 mod agents;
 mod archives;
+mod checkouts;
 mod conversations;
 mod creations;
 mod host;
@@ -30,6 +33,7 @@ mod icons;
 mod labels;
 mod looks;
 mod notices;
+mod setups;
 mod terminals;
 mod workspaces;
 
@@ -47,8 +51,18 @@ const NOTICES: [Event; 2] = [
     Event::TerminalAttentionRequired,
 ];
 
+/// A message was over [`wire::LARGEST`] and did not go out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("Logical message too large")]
+pub struct TooLarge {
+    /// Its length as JavaScript counts it, or a part of it that is too long for Paseo already.
+    pub letters: usize,
+}
+
 pub enum Outgoing {
     Text(Waiting<String>),
+    /// A page of a conversation, which can be long.
+    Page(Waiting<Pieces>),
     /// What a terminal shows.
     Frame(Waiting<Vec<u8>>),
     Update(Arc<Update>),
@@ -65,10 +79,9 @@ pub struct Waiting<T> {
     all: Arc<AtomicUsize>,
 }
 
-impl<T: AsRef<[u8]> + Default> Waiting<T> {
+impl<T: Default> Waiting<T> {
     /// `None` if too much waits already.
-    fn new(what: T, all: &Arc<AtomicUsize>) -> Option<Self> {
-        let size = what.as_ref().len();
+    fn new(what: T, size: usize, all: &Arc<AtomicUsize>) -> Option<Self> {
         let one = Self {
             what,
             size,
@@ -114,6 +127,8 @@ struct Wanted {
     agents: Vec<WantedAgents>,
     timelines: Vec<(String, HashSet<String>)>,
     workspaces: Vec<workspaces::WantedWorkspaces>,
+    /// The workspaces that come back just now.
+    returning: HashSet<String>,
     queues: Vec<conversations::WantedQueue>,
     heads: Vec<archives::WantedHead>,
     events: Vec<(String, Vec<Event>)>,
@@ -123,6 +138,7 @@ struct Wanted {
     presence: Option<Presence>,
     /// Creations, by kind and by the key that the client gave them.
     creations: Vec<(String, CreationSnapshotKind, String)>,
+    setups: Vec<setups::WantedSetup>,
     /// Lists of clients, and whether they have programs too.
     clients: Vec<(String, bool)>,
     /// Copies of the labels, and the last change that each one has.
@@ -206,17 +222,53 @@ impl Outbox {
 
     /// Sends a message, unless the client has no right to hear it.
     pub async fn frame(&self, frame: DaemonFrame) {
-        let Some(frame) = self.fit(frame) else {
-            return;
+        // It is in the log. Paseo tells the client only about conversations.
+        let _ = self.offer(frame).await;
+    }
+
+    /// The same, for messages whose client has to learn that they are too large.
+    pub async fn offer(&self, frame: DaemonFrame) -> Result<(), TooLarge> {
+        let Some(text) = self.write(frame) else {
+            return Ok(());
         };
-        let text = match encode(&frame) {
-            Ok(text) if text.len() <= wire::LARGEST => text,
-            Ok(text) => return tracing::error!(size = text.len(), "a message is too large"),
-            Err(error) => return tracing::error!(%error, "a message does not fit the protocol"),
+        if text.len() > wire::LARGEST {
+            let letters = text.encode_utf16().count();
+            tracing::error!(letters, "a message is too large");
+            return Err(TooLarge { letters });
+        }
+        let size = text.len();
+        self.put(Waiting::new(text, size, &self.waiting).map(Outgoing::Text))
+            .await;
+        Ok(())
+    }
+
+    /// Sends a page of a conversation whose entries are written already.
+    pub async fn offer_page(&self, frame: DaemonFrame, entries: Written) -> Result<(), TooLarge> {
+        let Some(frame) = self.write(frame) else {
+            return Ok(());
         };
-        match Waiting::new(text, &self.waiting) {
-            Some(text) => {
-                let _ = self.queue.send(Outgoing::Text(text)).await;
+        let page = entries.within(&frame).inspect_err(|error| {
+            tracing::error!(letters = error.letters, "a message is too large");
+        })?;
+        let size = page.len();
+        self.put(Waiting::new(page, size, &self.waiting).map(Outgoing::Page))
+            .await;
+        Ok(())
+    }
+
+    /// The text of a message. `None` if there is nothing to send.
+    fn write(&self, frame: DaemonFrame) -> Option<String> {
+        let written = encode(&self.fit(frame)?);
+        written
+            .inspect_err(|error| tracing::error!(%error, "a message does not fit the protocol"))
+            .ok()
+    }
+
+    /// `None` stands for a message that is too much for a client that is far behind.
+    async fn put(&self, message: Option<Outgoing>) {
+        match message {
+            Some(message) => {
+                let _ = self.queue.send(message).await;
             }
             None => self.behind.notify_one(),
         }
@@ -269,6 +321,7 @@ impl Outbox {
             wanted.heads.len(),
             wanted.events.len(),
             wanted.creations.len(),
+            wanted.setups.len(),
             wanted.clients.len(),
             wanted.files.len(),
             wanted.terminals.len(),
@@ -317,6 +370,7 @@ impl Outbox {
         wanted.events.retain(|(id, _)| id != subscription);
         wanted.notifying.retain(|(id, _)| id != subscription);
         wanted.creations.retain(|(id, ..)| id != subscription);
+        wanted.setups.retain(|one| one.subscription != subscription);
         wanted.clients.retain(|(id, _)| id != subscription);
         wanted.timelines.retain(|(id, _)| id != subscription);
         wanted.files.retain(|(id, _)| id != subscription);
@@ -355,7 +409,16 @@ impl Outbox {
                 }
                 messages
             }
+            Update::Checkout(folder) => self.checkout(folder, daemon),
             Update::Workspace(id) => self.workspace(id, daemon).await,
+            Update::Returns(id) => {
+                self.wanted().returning.insert(id.clone());
+                vec![]
+            }
+            Update::Returned(id) => {
+                self.wanted().returning.remove(id);
+                vec![]
+            }
             Update::Project(id) => self.project(id, daemon).await,
             Update::ProjectRemoved {
                 project,
@@ -386,6 +449,7 @@ impl Outbox {
             Update::Retired(retired) => self.retired(retired, daemon).await,
             Update::Clients => self.client_list(daemon),
             Update::Creation(at) => self.creation(at),
+            Update::Setup(news) => self.setup(news),
             Update::Notice(notice) => match self.form.old {
                 Some(old) => self.old_notice(old, notice, daemon).await,
                 None => self.notice(notice, daemon),
@@ -423,10 +487,12 @@ impl Old {
             | Event::AgentPermissionResolved
             | Event::ProvidersSnapshotUpdate => !self.asks_for_events,
             Event::AgentProviderSubagentsUpdate => self.knows_subagents,
-            Event::ScriptStatusUpdate
-            | Event::ActivityLog
+            Event::ActivityLog
+            | Event::CheckoutStatusUpdate
+            | Event::ScriptStatusUpdate
             | Event::StatusDaemonConfigChanged
-            | Event::StatusServerInfo => true,
+            | Event::StatusServerInfo
+            | Event::WorkspaceSetupProgress => true,
             // The daemon has no other events yet that such clients get unasked.
             _ => false,
         }
@@ -486,7 +552,10 @@ mod tests {
     #[test]
     fn what_waits_is_counted_until_it_is_gone() {
         let all = Arc::default();
-        let half = || Waiting::new("a".repeat(wire::LARGEST / 2 + 1), &all);
+        let half = || {
+            let size = wire::LARGEST / 2 + 1;
+            Waiting::new("a".repeat(size), size, &all)
+        };
         let first = half();
         assert!(first.is_some() && half().is_none());
         drop(first);

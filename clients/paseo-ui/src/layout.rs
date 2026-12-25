@@ -14,8 +14,8 @@ const MIN_EXPLORER_WIDTH: f32 = 240.;
 const MIN_BESIDE_SIDEBAR: f32 = 400.;
 /// What the explorer leaves for the workspace.
 const MIN_WORKSPACE_WIDTH: f32 = 360.;
-/// A narrower main area gets the header of a phone.
-const COMPACT_CONTENT_WIDTH: f32 = 500.;
+/// A narrower main area gets the header of a phone, and its message box the controls of one.
+pub const COMPACT_CONTENT_WIDTH: f32 = 500.;
 const HEADER_TOP_PADDING: f32 = 8.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

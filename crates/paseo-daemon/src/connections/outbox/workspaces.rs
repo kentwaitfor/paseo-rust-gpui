@@ -79,8 +79,11 @@ impl Outbox {
     }
 
     pub(super) async fn workspace(&self, id: &str, daemon: &Daemon) -> Vec<DaemonFrame> {
-        if self.wanted().workspaces.is_empty() {
-            return vec![];
+        {
+            let wanted = self.wanted();
+            if wanted.workspaces.is_empty() || wanted.returning.contains(id) {
+                return vec![];
+            }
         }
         let Some(entry) = daemon.workspaces.find(id).await else {
             return vec![];
