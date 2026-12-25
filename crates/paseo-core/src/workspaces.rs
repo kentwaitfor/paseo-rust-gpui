@@ -7,6 +7,7 @@ pub mod naming;
 mod older;
 mod remote;
 pub mod watching;
+mod worktrees;
 
 use std::collections::HashSet;
 
@@ -15,6 +16,7 @@ use serde_json::{Map, Value};
 
 pub use older::Resident;
 pub use remote::project_key;
+pub use worktrees::NewWorktree;
 
 /// What Git says about a folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -243,12 +245,16 @@ pub struct Wishes {
 pub enum CreateError {
     #[error("Unknown project: {0}")]
     UnknownProject(String),
-    #[error("Project is archived: {0}")]
+    #[error("Archived project: {0}")]
     ArchivedProject(String),
     #[error("Caller workspace {0} not found")]
     NoParent(String),
     #[error("A workspace cannot be its own parent")]
     OwnParent,
+    #[error("Cannot create a worktree from a projectless managed workspace directory")]
+    FromManaged,
+    #[error("Cannot create a worktree from a projectless workspace without an explicit projectId")]
+    FromProjectless,
 }
 
 impl Workspaces {
@@ -401,16 +407,21 @@ impl Workspaces {
     ) -> Result<String, CreateError> {
         self.decide_background(&mut wishes)?;
         let project_id = match &wishes.project {
-            Some(id) => match self.project(id) {
-                None => return Err(CreateError::UnknownProject(id.clone())),
-                Some(project) if project.archived_at.is_some() => {
-                    return Err(CreateError::ArchivedProject(id.clone()));
-                }
-                Some(_) => Some(id.clone()),
-            },
+            Some(id) => Some(self.usable_project(id)?),
             None => self.project_at(folder, around),
         };
         Ok(self.add(folder, project_id, around, wishes))
+    }
+
+    /// Makes sure that a workspace can be in this project.
+    fn usable_project(&self, id: &str) -> Result<String, CreateError> {
+        match self.project(id) {
+            None => Err(CreateError::UnknownProject(id.into())),
+            Some(project) if project.archived_at.is_some() => {
+                Err(CreateError::ArchivedProject(id.into()))
+            }
+            Some(_) => Ok(id.into()),
+        }
     }
 
     /// The same, but in the project of the workspace that the folder has already.

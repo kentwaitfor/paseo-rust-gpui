@@ -8,6 +8,7 @@ use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self, Name, Named, STARTUP_SPLASH};
 use paseo_ui::pointer::Pointer;
+use paseo_ui::scroller;
 use paseo_ui::shell::{Screen, Shell, covered_end_of_list};
 use paseo_ui::theme::{ActiveTheme, Preference, Scheme, ThemeName, prefer};
 use paseo_ui::window_buttons::WindowButtons;
@@ -665,4 +666,44 @@ fn the_welcome_gives_way_and_does_not_come_back() {
     });
     assert_eq!(driver.find(&names::WELCOME), None);
     assert!(driver.find(&names::SIDEBAR).is_some());
+}
+
+/// As wide as its place, with something that scrolls sideways in its upper half.
+struct SidewaysBody;
+
+impl Render for SidewaysBody {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .child(scroller::sideways(div().w_full().h(px(300.))))
+    }
+}
+
+fn scrolling(phone_app: bool) -> Driver {
+    Driver::open(PHONE, Preference::Auto, |window, cx| {
+        let mut shell = Shell::new(window, cx);
+        shell.set_window_buttons(WindowButtons::Outside, cx);
+        shell.let_scrollers_keep_fingers(phone_app);
+        let body = cx.new(|_| SidewaysBody).into();
+        shell.show(Screen { header: None, body }, cx);
+        shell.start(cx);
+        shell
+    })
+}
+
+#[test]
+fn what_scrolls_sideways_keeps_its_fingers_in_the_app_for_phones() {
+    let (on_it, below_it) = (point(px(10.), px(200.)), point(px(10.), px(600.)));
+    let mut phone = scrolling(true);
+    phone.touch(on_it, &[(20., 0.); 10], SLOWLY);
+    phone.lift(false);
+    phone.wait(ARRIVED);
+    assert_eq!(sidebar_at(&mut phone), None);
+    // Each finger is asked anew.
+    phone.touch(below_it, &[(20., 0.); 10], SLOWLY);
+    assert_eq!(sidebar_at(&mut phone), Some(-210.));
+
+    let mut page = scrolling(false);
+    page.touch(on_it, &[(20., 0.); 10], SLOWLY);
+    assert_eq!(sidebar_at(&mut page), Some(-210.));
 }

@@ -81,6 +81,7 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         updates,
         screens: Screens::default(),
         downloads: crate::connections::Downloads::default(),
+        lanes: crate::connections::Lanes::default(),
         sessions: Sessions::new(Arc::default()),
         listen: String::new(),
         stopping: Stopping::new(),
@@ -424,7 +425,7 @@ async fn an_old_client_hears_when_an_agent_in_its_list_needs_the_user() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_goes_with_its_workspaces_after_a_warning() {
     let folder = TestFolder::new();
-    let daemon = daemon(&folder).await;
+    let daemon = Arc::new(daemon(&folder).await);
     agent(&daemon, &folder, "a").await;
     let entry = daemon.agents.get("a").await.unwrap();
     let workspace = entry.workspace_id.unwrap();

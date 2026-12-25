@@ -33,7 +33,7 @@ pub async fn worktrees(folder: &str) -> Result<Vec<Place>, Failure> {
     Ok(places.collect())
 }
 
-fn real(path: &str) -> String {
+pub(super) fn real(path: &str) -> String {
     let real = std::fs::canonicalize(path);
     real.map_or_else(|_| path.into(), |path| path.to_string_lossy().into_owned())
 }

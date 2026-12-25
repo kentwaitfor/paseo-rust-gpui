@@ -20,6 +20,7 @@ mod lists;
 mod managed;
 mod projects;
 mod repositories;
+mod worktrees;
 
 pub use filter::{Filter, Query};
 use labels::Labels;
@@ -27,6 +28,7 @@ pub use labels::{LabelNews, LabelsError};
 pub use managed::Cleared;
 pub use repositories::Reading;
 use repositories::Repositories;
+pub use worktrees::{Source, folder_name};
 
 pub struct Directory {
     known: Mutex<Workspaces>,
@@ -35,6 +37,8 @@ pub struct Directory {
     registry: Registry,
     /// The folder in which Paseo makes workspaces itself.
     managed: PathBuf,
+    /// The folder with the worktrees that Paseo makes.
+    worktrees: PathBuf,
     server_id: String,
     home: PathBuf,
     user_home: PathBuf,
@@ -53,6 +57,8 @@ pub struct Entry {
     pub active: bool,
     /// Since when it is being put away.
     pub archiving_at: Option<String>,
+    /// Since when it was archived, if this change brought it back. Its agents were not told yet.
+    pub back_since: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -67,8 +73,36 @@ pub enum OpenError {
     Create(#[from] CreateError),
     #[error("Cannot add a Paseo-managed workspace directory as a project")]
     Managed,
+    #[error("cwd or projectId is required for a worktree-backed workspace")]
+    NoSource,
+    #[error("Project not found: {0}")]
+    NoProject(String),
+    #[error(transparent)]
+    Worktree(Box<git::NotMade>),
+    #[error("{0}")]
+    NotUndone(String),
     #[error("Failed to save the workspace: {0}")]
     Save(#[from] io::Error),
+}
+
+impl From<git::NotMade> for OpenError {
+    fn from(error: git::NotMade) -> Self {
+        Self::Worktree(Box::new(error))
+    }
+}
+
+impl OpenError {
+    /// What clients tell the reasons apart by.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotFound(_) => "directory_not_found",
+            Self::NoSource => "source_required",
+            Self::Create(CreateError::UnknownProject(_)) => "unknown_project",
+            Self::Create(CreateError::ArchivedProject(_)) => "archived_project",
+            Self::Worktree(error) => error.code(),
+            _ => "unknown",
+        }
+    }
 }
 
 /// Makes a path absolute and takes out `.` and `..`. A `~` is a folder of that name here.
@@ -101,6 +135,7 @@ impl Directory {
             known: Mutex::new(known),
             labels: Mutex::new(Labels::new(labels)),
             managed: home.join("workspaces"),
+            worktrees: home.join("worktrees"),
             registry,
             server_id,
             home: home.to_owned(),

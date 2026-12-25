@@ -1,8 +1,9 @@
 // Records what Paseo's own reader makes of the samples and of random documents, for the tests of this crate.
 //
-//   node clients/paseo-content/compare/record.mjs --paseo CHECKOUT
+//   node clients/paseo-content/compare/record.mjs --paseo CHECKOUT [--packages FOLDER]
 //
-// `CHECKOUT` is a copy of Paseo's repository at 0.22.4.
+// `CHECKOUT` is a copy of Paseo's repository at 0.22.4 whose packages are installed, or `--packages` is a folder with
+// them.
 
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -10,9 +11,11 @@ import { parseArgs } from "node:util";
 
 import { findPrivateDetails } from "../../../scripts/private-details.mjs";
 import { originalReader } from "./original.mjs";
+import { originalPreparation } from "./preparation-original.mjs";
+import { randomOptions, randomText, STEPS } from "./preparation-random.mjs";
 import { randomDocument, randomNumbers } from "./random.mjs";
 
-const { values } = parseArgs({ options: { paseo: { type: "string" } } });
+const { values } = parseArgs({ options: { paseo: { type: "string" }, packages: { type: "string" } } });
 const read = await originalReader(values.paseo);
 const TESTS = path.resolve(import.meta.dirname, "../tests");
 
@@ -29,8 +32,19 @@ const documents = [
   "- before\n  <video src=a>\n  after",
   ...Array.from({ length: 400 }, () => randomDocument(random).toWellFormed()),
 ];
+// Pieces next to each other can look like somebody's address, which the check of this repository can't tell from one.
+const isPublic = (lines) => !findPrivateDetails(lines).length;
 const lines = documents
   .flatMap((text) => ["soft", "hard"].map((breaks) => JSON.stringify([breaks, text, read(text, breaks)])))
-  // Pieces next to each other can look like somebody's address, which the check of this repository can't tell from one.
-  .filter((line) => !findPrivateDetails(line).length);
+  .filter(isPublic);
 writeFileSync(path.join(TESTS, "original-markdown.json"), `[\n${lines.join(",\n")}\n]\n`);
+
+const prepare = await originalPreparation(values.paseo, values.packages);
+const cases = STEPS.flatMap((step) => {
+  const texts = Array.from({ length: 200 }, () => randomText(step, random));
+  // The results of a growing text are many.
+  const chosen = step === "stream" ? texts.filter((text) => text.length < 80) : [...texts, ...samples.map(sample)];
+  return chosen.map((text) => [step, randomOptions(step, random), text]);
+});
+const results = cases.map((one) => `${JSON.stringify(one)}\n${JSON.stringify(prepare(one))}`).filter(isPublic);
+writeFileSync(path.join(TESTS, "original-preparation.jsonl"), `${results.join("\n")}\n`);
