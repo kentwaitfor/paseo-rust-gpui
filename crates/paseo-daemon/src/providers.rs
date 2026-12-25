@@ -35,10 +35,11 @@ pub enum What {
     /// There is more to save about the conversation that is open already.
     Remembered(Saved),
     Item(Item),
-    /// The provider has these messages, all together under this name.
+    /// The provider has these messages, all together under this name and with this text.
     Named {
         messages: Vec<String>,
         name: String,
+        text: String,
     },
     /// What the turn used so far.
     Used(Usage),

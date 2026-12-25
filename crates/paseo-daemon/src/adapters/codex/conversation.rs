@@ -3,14 +3,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use paseo_core::agents::{Answer, Change, Outcome, Saved, Usage};
+use paseo_core::agents::{Answer, Change, Outcome, Prompt, Saved, Usage};
 use paseo_core::timeline::{Item, Task, ToolCall, ToolStatus};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::items;
 use super::requests::{Kind, Pending};
-use super::subagents::Subagents;
+use super::subagents::{Subagents, asked};
 use super::texts::{Texts, compaction};
 use crate::providers::{Event, What};
 
@@ -26,8 +26,18 @@ pub struct Conversation {
     over: Option<Turn>,
     usage: Option<Usage>,
     pending: Vec<Pending>,
+    /// What the turn was given and Codex did not name yet.
+    unnamed: Vec<Given>,
+    /// Codex's names for the user's messages, which it says twice.
+    named: HashSet<String>,
     warnings: HashSet<String>,
     subagents: Subagents,
+}
+
+struct Given {
+    messages: Vec<String>,
+    /// `None` for the message that began the turn, which can only be the first one.
+    text: Option<String>,
 }
 
 #[derive(Default)]
@@ -79,6 +89,8 @@ impl Conversation {
             over: None,
             usage: None,
             pending: vec![],
+            unnamed: vec![],
+            named: HashSet::new(),
             warnings: HashSet::new(),
         }
     }
@@ -101,11 +113,28 @@ impl Conversation {
     }
 
     /// The events of a new turn belong to `turn` from now on.
-    pub fn begin(&mut self, turn: &str) {
+    pub fn begin(&mut self, turn: &str, prompt: &Prompt) {
         self.turn = Some(Turn {
             id: turn.into(),
             ..Turn::default()
         });
+        self.unnamed = vec![Given {
+            messages: prompt.ids.clone(),
+            text: None,
+        }];
+    }
+
+    /// Codex is about to get another message for the turn.
+    pub fn add(&mut self, prompt: &Prompt, text: String) {
+        self.unnamed.push(Given {
+            messages: prompt.ids.clone(),
+            text: Some(text),
+        });
+    }
+
+    /// Codex did not take it.
+    pub fn not_added(&mut self, prompt: &Prompt) {
+        self.unnamed.retain(|given| given.messages != prompt.ids);
     }
 
     /// The turn did not start after all.
@@ -195,13 +224,17 @@ impl Conversation {
             let last = ended.then(|| over.item(&params["item"], false, &self.cwd));
             return events(&over.id, last.flatten().map(What::Item));
         }
+        let item = &params["item"];
         let Some(turn) = &mut self.turn else {
             return vec![];
         };
         if native.is_some() && native != turn.native.as_deref() {
             return vec![];
         }
-        let item = &params["item"];
+        if item["type"] == "userMessage" {
+            let id = turn.id.clone();
+            return events(&id, self.message(item));
+        }
         let mut out = vec![];
         match method {
             "item/agentMessage/delta" | "item/reasoning/summaryTextDelta" => {
@@ -211,10 +244,7 @@ impl Conversation {
             "item/started" | "item/completed" => {
                 let started = method == "item/started";
                 if started {
-                    // The user's message does not come from the model.
-                    if item["type"] != "userMessage" {
-                        turn.resumed(&mut out);
-                    }
+                    turn.resumed(&mut out);
                     turn.note_late(item);
                 }
                 out.extend(turn.item(item, started, &self.cwd).map(What::Item));
@@ -250,6 +280,46 @@ impl Conversation {
         }
         let turn = turn.id.clone();
         events(&turn, out)
+    }
+
+    /// The user's message, as Codex has it. One that the user did not send from here is news.
+    fn message(&mut self, item: &Value) -> Option<What> {
+        let Item::UserMessage {
+            text,
+            message_id: Some(name),
+            client_message_id: sent_as,
+            images,
+        } = asked(item)
+        else {
+            return None;
+        };
+        if !self.named.insert(name.clone()) {
+            return None;
+        }
+        let find = |fits: &dyn Fn(&Given) -> bool| self.unnamed.iter().position(fits);
+        let place = match &sent_as {
+            Some(id) => find(&|given| given.messages.contains(id)),
+            None => {
+                let has = |given: &Given, fits: &dyn Fn(&str) -> bool| {
+                    given.text.as_deref().is_none_or(fits)
+                };
+                let exactly = find(&|given| has(given, &|given| given == text));
+                exactly.or_else(|| find(&|given| has(given, &|given| given.trim() == text.trim())))
+            }
+        };
+        Some(match place {
+            Some(place) => What::Named {
+                messages: self.unnamed.remove(place).messages,
+                name,
+                text,
+            },
+            None => What::Item(Item::UserMessage {
+                text,
+                message_id: Some(name),
+                client_message_id: sent_as,
+                images,
+            }),
+        })
     }
 
     /// The turn that runs, or an empty name.
@@ -555,7 +625,7 @@ mod tests {
         };
         let mut conversation =
             Conversation::new("thread".into(), "/work".into(), Some(saved), false);
-        conversation.begin("t1");
+        conversation.begin("t1", &"Hi".into());
         let started = json!({ "threadId": "thread", "turn": { "id": "n1" } });
         let first = whats(conversation.notice("turn/started", &started));
         assert!(matches!(&first[..], [What::Saved(saved)] if saved.id == "thread"));
@@ -590,6 +660,48 @@ mod tests {
             "type": "commandExecution", "id": "c", "command": "/bin/zsh -lc ls", "cwd": "/work",
             "status": "inProgress", "processId": "77",
         } })
+    }
+
+    #[test]
+    fn a_message_gets_the_name_and_the_words_that_codex_has_for_it() {
+        let prompt = |id: &str| Prompt {
+            ids: vec![id.into()],
+            ..Prompt::from("Look")
+        };
+        let mut codex = conversation();
+        codex.begin("t1", &prompt("one"));
+        codex.identify("t1", "n1");
+        codex.add(&prompt("two"), "Look\n".into());
+        codex.add(&prompt("three"), "Look there".into());
+        codex.add(&prompt("four"), "Never mind".into());
+        codex.not_added(&prompt("four"));
+        let mut said = |id: &str, text: &str, sent_as: Option<&str>| {
+            let content = json!([{ "type": "text", "text": text }]);
+            let item = json!({
+                "type": "userMessage", "id": id, "content": content, "clientId": sent_as,
+            });
+            let first = say(&mut codex, "item/started", json!({ "item": item }));
+            let again = say(&mut codex, "item/completed", json!({ "item": item }));
+            assert_eq!(again, vec![]);
+            first
+        };
+        let named = |message: &str, name: &str, text: &str| {
+            vec![What::Named {
+                messages: vec![message.into()],
+                name: name.into(),
+                text: text.into(),
+            }]
+        };
+        // The first one always belongs to the message that began the turn.
+        assert_eq!(said("a", "Look!", None), named("one", "a", "Look!"));
+        let third = said("b", "Look there", Some("three"));
+        assert_eq!(third, named("three", "b", "Look there"));
+        assert_eq!(said("c", "Look", None), named("two", "c", "Look"));
+        let news = said("d", "Never mind", None);
+        let [What::Item(Item::UserMessage { message_id, .. })] = &news[..] else {
+            panic!("{news:?}");
+        };
+        assert_eq!(message_id.as_deref(), Some("d"));
     }
 
     #[test]
@@ -668,7 +780,7 @@ mod tests {
         assert_eq!(codex.notice("item/agentMessage/delta", &params), []);
 
         finish(&mut codex, json!({ "id": "n1", "status": "interrupted" }));
-        codex.begin("t2");
+        codex.begin("t2", &"Again".into());
         let late = json!({ "threadId": "thread", "turn": { "id": "n1" } });
         codex.notice("turn/started", &late);
         assert_eq!(codex.native_turn("t2"), None);
@@ -685,7 +797,7 @@ mod tests {
         let mut codex = conversation();
         say(&mut codex, "item/started", run());
         finish(&mut codex, json!({ "id": "n1", "status": "interrupted" }));
-        codex.begin("t2");
+        codex.begin("t2", &"Again".into());
         let mut item = run()["item"].take();
         item["status"] = "failed".into();
         let late = json!({ "threadId": "thread", "turnId": "n1", "item": item });
@@ -827,7 +939,7 @@ mod tests {
         later["threadId"] = "thread".into();
         assert_eq!(codex.request(json!(3), method, &later).1, Response::Refusal);
 
-        codex.begin("t2");
+        codex.begin("t2", &Prompt::default());
         let native = json!({ "threadId": "thread", "turn": { "id": "n2" } });
         codex.notice("turn/started", &native);
         finish(&mut codex, json!({ "id": "n2", "status": "interrupted" }));

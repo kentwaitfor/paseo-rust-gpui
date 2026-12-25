@@ -312,17 +312,13 @@ fn insert(sql: &Transaction, scope: i64, entry: &Entry) -> rusqlite::Result<()> 
             params![scope, identity],
         )?;
     }
-    let mut row = fields(entry);
-    let mut client_message = None;
-    if let Item::UserMessage {
-        text,
-        client_message_id,
-        ..
-    } = &entry.item
-    {
-        row.insert("providerPromptText".into(), json!(text));
-        client_message = client_message_id.as_ref();
-    }
+    let row = fields(entry);
+    let client_message = match &entry.item {
+        Item::UserMessage {
+            client_message_id, ..
+        } => client_message_id.as_ref(),
+        _ => None,
+    };
     sql.execute(
         "INSERT INTO timeline_rows (scope_id, seq_start, seq_end, retired_by, span_start, \
          identity, identity_live, turn_id, turn_trigger, item_type, client_message_id, row) \

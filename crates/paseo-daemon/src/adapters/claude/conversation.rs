@@ -924,22 +924,8 @@ impl Conversation {
             images: vec![],
         };
         let content = &message["message"]["content"];
-        if let Some(text) = content.as_str() {
-            let shown = !text.is_empty() && !is_noise(text);
-            let said = shown.then(|| said(text.into()));
-            return self.items(said.into_iter().collect());
-        }
         let blocks = || content.as_array().into_iter().flatten();
-        let texts = blocks().filter(|block| block["type"] == "text");
-        let texts = texts.filter_map(|block| block["text"].as_str());
-        let texts = texts.map(str::trim);
-        let texts: Vec<_> = texts
-            .filter(|text| !text.is_empty() && !is_noise(text))
-            .collect();
-        let mut items = vec![];
-        if !texts.is_empty() {
-            items.push(said(texts.join("\n\n")));
-        }
+        let mut items: Vec<_> = written_by_user(content).map(said).into_iter().collect();
         // Claude Code's own form of the result does not say which call it is for.
         let results = blocks()
             .filter(|block| block["type"] == "tool_result")
@@ -1055,6 +1041,21 @@ impl Conversation {
 }
 
 /// The facts about a conversation that Claude made shorter.
+/// What the user wrote in a message, without what Claude Code added.
+pub fn written_by_user(content: &Value) -> Option<String> {
+    if let Some(text) = content.as_str() {
+        return (!text.is_empty() && !is_noise(text)).then(|| text.into());
+    }
+    let blocks = content.as_array().into_iter().flatten();
+    let texts = blocks.filter(|block| block["type"] == "text");
+    let texts = texts.filter_map(|block| block["text"].as_str());
+    let texts = texts.map(str::trim);
+    let texts: Vec<_> = texts
+        .filter(|text| !text.is_empty() && !is_noise(text))
+        .collect();
+    (!texts.is_empty()).then(|| texts.join("\n\n"))
+}
+
 fn compaction(message: &Value) -> &Value {
     let names = ["compact_metadata", "compactMetadata", "compactionMetadata"];
     let mut facts = names.iter().map(|name| &message[*name]);

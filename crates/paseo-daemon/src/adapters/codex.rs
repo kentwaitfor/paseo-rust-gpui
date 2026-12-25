@@ -674,7 +674,7 @@ impl Talk {
         if let Some(form) = &prompt.form {
             params["outputSchema"] = form::strict(form)?;
         }
-        lock(&self.conversation).begin(turn);
+        lock(&self.conversation).begin(turn, prompt);
         let started = self.server.ask_within(TURN_LIMIT, "turn/start", params);
         let started = match started.await {
             Ok(started) => started,
@@ -804,16 +804,23 @@ impl Handle for Talk {
             let Some(native) = lock(&self.conversation).native_turn(turn) else {
                 return Ok(false);
             };
-            let params = json!({
+            let input = input(prompt);
+            lock(&self.conversation).add(prompt, subagents::words(&input));
+            let mut params = json!({
                 "threadId": self.thread,
                 "expectedTurnId": native,
-                "input": input(prompt),
+                "input": input,
             });
+            if let [.., id] = &prompt.ids[..] {
+                params["clientUserMessageId"] = id.as_str().into();
+            }
             let steered = self.server.ask_within(TURN_LIMIT, "turn/steer", params);
-            match steered.await {
-                Ok(_) => {}
-                Err(refusal) if not_taken(&refusal) => return Ok(false),
-                Err(error) => return Err(error.into()),
+            if let Err(refusal) = steered.await {
+                lock(&self.conversation).not_added(prompt);
+                if not_taken(&refusal) {
+                    return Ok(false);
+                }
+                return Err(refusal.into());
             }
             // The message counts as the answer to whatever the agent waits for.
             let waiting = lock(&self.conversation).waiting();

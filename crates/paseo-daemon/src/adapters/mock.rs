@@ -232,12 +232,18 @@ impl Handle for Conversation {
             let (copy, wait) = (out.clone(), delay(text));
             let (pace, pause) = (pace(&state.model), state.pause);
             let (said, messages) = (Arc::clone(&self.said), prompt.ids.clone());
+            let words = text.to_owned();
             let task = tokio::spawn(async move {
                 tokio::time::sleep(wait).await;
                 if script != Script::Silence {
                     let name = Uuid::new_v4().to_string();
                     lock(&said).push(name.clone());
-                    copy.send(What::Named { messages, name }).await;
+                    let named = What::Named {
+                        messages,
+                        name,
+                        text: words,
+                    };
+                    copy.send(named).await;
                 }
                 play(copy, script, pace, pause).await;
             });

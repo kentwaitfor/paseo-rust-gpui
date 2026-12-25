@@ -55,6 +55,9 @@ pub struct Entry {
     /// The provider's name for a message of the user that Paseo passed on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_message_id: Option<String>,
+    /// How the provider writes that message, which can hold more than the conversation shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_prompt_text: Option<String>,
 }
 
 /// The user went back to an earlier message, so the entries that began in the rows from
@@ -197,16 +200,40 @@ impl History {
         &self.retired
     }
 
-    /// Remembers what the provider calls a message that the user sent as `message`. Returns the
-    /// entry if it did not have this name yet.
-    pub fn name_message(&mut self, message: &str, name: &str) -> Option<&Entry> {
-        let entry = self.entries.iter_mut().find(|entry| {
+    /// Remembers what the provider calls a message that the user sent as `message`, and how it
+    /// writes it. A message that was sent without an id is the first one of its turn that has no
+    /// name yet. Returns the entry if something is new.
+    pub fn name_message(
+        &mut self,
+        message: &str,
+        turn: Option<&str>,
+        name: &str,
+        text: &str,
+    ) -> Option<&Entry> {
+        let known = self.entries.iter().rposition(|entry| {
             matches!(&entry.item, Item::UserMessage { client_message_id: Some(id), .. } if id == message)
-        })?;
-        if entry.provider_message_id.as_deref() == Some(name) {
+        });
+        let place = known.or_else(|| {
+            self.entries.iter().position(|entry| {
+                let without_id = matches!(
+                    &entry.item,
+                    Item::UserMessage {
+                        client_message_id: None,
+                        ..
+                    }
+                );
+                without_id
+                    && entry.provider_message_id.is_none()
+                    && turn.is_some()
+                    && entry.turn_id.as_deref() == turn
+            })
+        });
+        let entry = &mut self.entries[place?];
+        let (name, text) = (Some(name.to_owned()), Some(text.to_owned()));
+        if (&entry.provider_message_id, &entry.provider_prompt_text) == (&name, &text) {
             return None;
         }
-        entry.provider_message_id = Some(name.into());
+        (entry.provider_message_id, entry.provider_prompt_text) = (name, text);
         Some(entry)
     }
 
@@ -267,6 +294,10 @@ impl History {
                 entry.collapsed.push(how.into());
             }
         } else {
+            let prompt = match &item {
+                Item::UserMessage { text, .. } => Some(text.clone()),
+                _ => None,
+            };
             self.entries.push(Entry {
                 provider: provider.into(),
                 item,
@@ -281,6 +312,7 @@ impl History {
                 turn_id: turn.map(Into::into),
                 collapsed: vec![],
                 provider_message_id: None,
+                provider_prompt_text: prompt,
             });
         }
         Appended {
@@ -590,6 +622,39 @@ mod tests {
             history.append("mock", item, Some("t"), "now");
         }
         history
+    }
+
+    #[test]
+    fn the_provider_s_name_goes_to_the_message_that_it_got() {
+        let mut history = History::new("e".into());
+        let said = |id: Option<&str>| Item::UserMessage {
+            text: "Hi".into(),
+            message_id: id.map(Into::into),
+            client_message_id: id.map(Into::into),
+            images: vec![],
+        };
+        for id in [Some("a"), None, None] {
+            history.append("p", said(id), Some("t"), "now");
+        }
+        assert!(history.name_message("a", Some("t"), "A", "Hi!").is_some());
+        assert!(history.name_message("a", Some("t"), "A", "Hi!").is_none());
+        // Nobody knows the ids of the others, but they went in this order.
+        for (id, name) in [("b", "B"), ("c", "C")] {
+            assert!(history.name_message(id, Some("t"), name, "Hi").is_some());
+        }
+        assert!(history.name_message("d", Some("t"), "D", "Hi").is_none());
+        let names = history.entries().iter().map(|entry| {
+            let name = entry.provider_message_id.as_deref();
+            (
+                name.unwrap_or_default(),
+                entry.provider_prompt_text.as_deref(),
+            )
+        });
+        let names: Vec<_> = names.collect();
+        assert_eq!(
+            names,
+            [("A", Some("Hi!")), ("B", Some("Hi")), ("C", Some("Hi"))]
+        );
     }
 
     #[test]

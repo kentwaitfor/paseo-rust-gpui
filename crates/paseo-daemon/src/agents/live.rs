@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
-use paseo_core::agents::letters::{Sender, delivered};
+use paseo_core::agents::letters::{Sender, delivered, shown};
 use paseo_core::agents::mailbox::{Haste, Mail, Mailbox, Next, Now, Release, Way};
 use paseo_core::agents::news::{End, about_message};
 use paseo_core::agents::{
@@ -26,7 +26,7 @@ use uuid::Uuid;
 use super::subagents::Subagents;
 use super::{
     AgentError, Message, NotWaiting, Queued, When, check_enabled, check_folder, in_background,
-    is_command, now, now_after, together,
+    is_command, now, now_after, text_digest, together,
 };
 use crate::adapters::storage::{Listed, ReceiptState, Storage, WAITING_LIMIT, WaitingMessage};
 use crate::catalogs::Catalogs;
@@ -1246,8 +1246,13 @@ impl Live {
             }
             match what {
                 What::Item(item) => self.state.lock().await.group(item, turn),
-                What::Named { messages, name } => {
-                    self.state.lock().await.name_messages(&messages, &name);
+                What::Named {
+                    messages,
+                    name,
+                    text,
+                } => {
+                    let mut state = self.state.lock().await;
+                    state.name_messages(&messages, &turn, &name, &text);
                 }
                 What::Began => {
                     let mut state = self.state.lock().await;
@@ -1685,8 +1690,15 @@ impl State {
         self.publish_news(turn, at, news);
     }
 
-    /// Notes what the provider calls messages that it got as one.
-    fn name_messages(&mut self, messages: &[String], name: &str) {
+    /// Notes what the provider calls messages that it got as one, and what each of them says there.
+    fn name_messages(&mut self, messages: &[String], turn: &str, name: &str, text: &str) {
+        let turn = Some(turn).filter(|turn| !turn.is_empty());
+        let got = Item::UserMessage {
+            text: text.into(),
+            message_id: None,
+            client_message_id: messages.first().cloned(),
+            images: vec![],
+        };
         let agent = self.agent.id.clone();
         let storage = Arc::clone(&self.storage);
         let history = match self.history() {
@@ -1696,8 +1708,16 @@ impl State {
                 return;
             }
         };
-        for message in messages {
-            let Some(entry) = history.name_message(message, name) else {
+        for one in shown(got, text_digest) {
+            let Item::UserMessage {
+                text,
+                client_message_id: Some(message),
+                ..
+            } = one
+            else {
+                continue;
+            };
+            let Some(entry) = history.name_message(&message, turn, name, &text) else {
                 continue;
             };
             if let Err(error) = storage.conversations.update(&agent, entry) {

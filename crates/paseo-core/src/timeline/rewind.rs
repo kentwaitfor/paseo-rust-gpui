@@ -155,7 +155,7 @@ mod tests {
                 images: vec![],
             };
             history.append("p", message, Some(&id), "now");
-            assert!(history.name_message(&id, provider).is_some());
+            assert!(history.name_message(&id, None, provider, &id).is_some());
             let answer = Item::Reasoning { text: "…".into() };
             history.append("p", answer, Some(&id), "now");
         }
