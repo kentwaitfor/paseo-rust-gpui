@@ -11,10 +11,12 @@ mod message_box;
 mod meter;
 pub mod names;
 mod quiet;
+mod references;
 mod sizes;
 mod waiting;
 
 pub use attach::Wanted;
 pub use completion::{Commands, Offers};
 pub use message_box::{BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox};
+pub use references::{ReferenceEvent, References, Repository};
 pub use sizes::BESIDE_BOX;

@@ -113,6 +113,8 @@ pub struct Picker<T> {
     stays_open: bool,
     /// Nothing can be picked meanwhile.
     is_busy: bool,
+    /// The choices are still those of an earlier search.
+    is_searching: bool,
     /// Below the list.
     footer: Option<AnyView>,
     _sheet: [Subscription; 2],
@@ -143,6 +145,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             has_header: false,
             stays_open: false,
             is_busy: false,
+            is_searching: false,
             footer: None,
             name,
             title: title.into(),
@@ -215,6 +218,14 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         cx.notify();
     }
 
+    /// While somebody else searches, Return picks nothing by itself.
+    pub fn set_searching(&mut self, is_searching: bool, cx: &mut Context<Self>) {
+        if self.is_searching != is_searching {
+            self.is_searching = is_searching;
+            self.find(cx);
+        }
+    }
+
     pub fn set_nothing_found(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.nothing_found = text.into();
         cx.notify();
@@ -224,6 +235,11 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
     pub fn set_footer(&mut self, footer: Option<AnyView>, cx: &mut Context<Self>) {
         self.footer = footer;
         cx.notify();
+    }
+
+    /// Calls it something else.
+    pub fn set_title(&mut self, title: impl Into<SharedString>) {
+        self.title = title.into();
     }
 
     /// Adds or removes the search the next time it opens, for a list that can be short.
@@ -325,10 +341,11 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             .as_ref()
             .map_or(Finds::InOrder, |search| search.finds);
         self.shown = finds.among(&self.choices, text);
-        let is_ranked = finds == Finds::BestFirst && !text.trim().is_empty();
+        let is_ranked = finds != Finds::InOrder && !text.trim().is_empty();
         let chosen = self.shown.iter().position(|index| self.is_chosen(*index));
         let first = (!self.shown.is_empty()).then_some(0);
-        self.go(chosen.filter(|_| !is_ranked).or(first));
+        let active = chosen.filter(|_| !is_ranked).or(first);
+        self.go(active.filter(|_| !self.is_searching));
         cx.notify();
     }
 
@@ -397,13 +414,10 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         };
         // Paseo has two of them.
         let row = match self.search.as_ref()?.finds {
-            Finds::BestFirst => div().px_3().bg(theme.colors.surface1).child(search_field(
-                field,
-                glyph,
-                px(12.),
-                window,
-                cx,
-            )),
+            Finds::BestFirst | Finds::Elsewhere => div()
+                .px_3()
+                .bg(theme.colors.surface1)
+                .child(search_field(field, glyph, px(12.), window, cx)),
             Finds::InOrder => {
                 div()
                     .px_3()
@@ -470,12 +484,13 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         let index = self.shown[place];
         let choice = &self.choices[index];
         let is_chosen = self.is_chosen(index);
+        let is_marked = is_chosen || choice.is_checked;
         let is_active = self.active == Some(place);
         let row = div()
             .named(Name::of(self.name.as_str(), format!("option-{index}")))
             .role(Role::ListBoxOption)
             .aria_label(choice.label.clone())
-            .aria_selected(is_chosen)
+            .aria_selected(is_marked)
             .when(is_active, |row| row.aria_active_descendant())
             .flex_none()
             .cursor_pointer()
@@ -497,7 +512,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             }
         });
         row.when(self.is_busy, |row| row.opacity(0.55))
-            .children(content(choice, is_chosen, sizing, window, cx))
+            .children(content(choice, is_marked, sizing, window, cx))
     }
 
     fn draw_list(&self, in_sheet: bool, window: &Window, cx: &Context<Self>) -> impl IntoElement {
@@ -667,6 +682,8 @@ fn content<T>(
         .children(description);
     let (size, color) = if choice.has_quiet_icon {
         (icon::SM, colors.foreground_muted)
+    } else if choice.has_muted_icon {
+        (glyph, colors.foreground_muted)
     } else {
         (glyph, colors.foreground)
     };

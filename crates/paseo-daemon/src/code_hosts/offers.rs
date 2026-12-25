@@ -11,8 +11,8 @@ impl There {
     /// github.com itself, for whoever runs `gh` in a folder that has no code host.
     pub fn github(folder: &str) -> Self {
         Self {
-            kind: HostKind::GitHub,
             place: Place {
+                kind: HostKind::GitHub,
                 folder: folder.to_owned(),
                 host: None,
                 origin: None,

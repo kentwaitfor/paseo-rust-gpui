@@ -104,7 +104,8 @@ impl Shortcut {
         }
     }
 
-    pub(crate) fn badge(self, keyboard: Keyboard, line: Pixels, theme: &Theme) -> Div {
+    /// They look like this wherever they are written.
+    pub fn badge(self, keyboard: Keyboard, line: Pixels, theme: &Theme) -> Div {
         div()
             .px_1()
             .py(px(2.))

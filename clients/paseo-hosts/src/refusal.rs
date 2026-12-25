@@ -2,6 +2,9 @@
 
 use crate::javascript::trim;
 
+const PASSWORD: &str = "Password required";
+const UPDATE: &str = "Update required";
+
 /// Why a daemon does not take the app in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
@@ -9,6 +12,8 @@ pub struct Refusal {
     pub description: Option<&'static str>,
     /// The daemon's own words, and whose they are.
     pub from_host: Option<String>,
+    /// For the end of a row.
+    pub in_short: &'static str,
     /// Another password would help.
     pub wants_password: bool,
 }
@@ -18,43 +23,46 @@ impl Refusal {
     /// knows is told in the app's own words only.
     pub fn new(reason: &str, accepts: &[String], message: Option<&str>, host: &str) -> Self {
         let takes_password = accepts.iter().any(|way| way == "password");
-        let known = |title: &str, description, wants_password| Self {
+        let known = |title: &str, description, in_short, wants_password| Self {
             title: title.into(),
+            in_short,
             description: Some(description),
             from_host: None,
             wants_password,
         };
         let asks = "Enter this host's password to connect.";
         match reason {
-            "password_required" => return known("Password required", asks, true),
+            "password_required" => return known("Password required", asks, PASSWORD, true),
             "incorrect_password" => {
                 let description = "The saved password was rejected by this host.";
-                return known("Incorrect password", description, true);
+                return known("Incorrect password", description, PASSWORD, true);
             }
             "incompatible_protocol" => {
                 let description = "This host requires a newer version of Paseo.";
-                return known("Update Paseo to connect", description, false);
+                return known("Update Paseo to connect", description, UPDATE, false);
             }
             _ => {}
         }
         let from_host = message.map(|message| format!("Message from {host}: “{message}”"));
         let unless_told = |description| from_host.is_none().then_some(description);
-        let (title, description) = if takes_password {
-            ("Password required".into(), unless_told(asks))
+        let (title, description, in_short) = if takes_password {
+            ("Password required".into(), unless_told(asks), PASSWORD)
         } else if accepts.is_empty() {
             (
                 format!("Connection refused by {host}"),
                 unless_told("Check this host's settings and try again."),
+                "Refused",
             )
         } else {
             let description =
                 "This host requires a sign-in method this version of Paseo does not support.";
-            ("Update Paseo to connect".into(), Some(description))
+            ("Update Paseo to connect".into(), Some(description), UPDATE)
         };
         Self {
             title,
             description,
             from_host,
+            in_short,
             wants_password: takes_password,
         }
     }

@@ -12,6 +12,7 @@ pub mod drawing;
 pub mod drawn;
 pub mod engine;
 pub mod keyboard;
+pub mod links;
 pub mod modes;
 pub mod mouse;
 pub mod moving;

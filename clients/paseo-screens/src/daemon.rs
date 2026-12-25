@@ -21,6 +21,9 @@ use paseo_protocol::{
     TerminalStreamExitPayload, UploadedFileAttachment,
 };
 use paseo_terminal::session::Abilities;
+use paseo_workspaces::adding;
+
+use crate::adding::AddsProjects;
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Failure>>>>;
@@ -61,7 +64,7 @@ pub enum Withdrawn {
     Busy,
 }
 
-pub trait Daemon {
+pub trait Daemon: AddsProjects {
     /// The user looks at the chat with this agent, and at no other.
     fn view(&self, agent: Option<&str>);
     /// These have a tab. The chats of all others can go.
@@ -145,6 +148,8 @@ pub trait Daemon {
     fn read_file(&self, file: ReadFile) -> Answer<Read>;
     /// Tries again to load the messages that wait.
     fn retry_queue(&self, agent: &str);
+    /// Gives a file to the daemon, which tells where it keeps it.
+    fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>>;
 }
 
 /// Gets what comes later.
@@ -167,6 +172,8 @@ pub struct Told {
     /// still counts then.
     pub host: Option<String>,
     pub is_connected: bool,
+    /// What its machine is called.
+    pub name: Option<String>,
     /// Whether it says when a workspace was made and last used.
     pub has_times: bool,
     /// Whether it keeps messages until the agent is done with its turn.
@@ -180,5 +187,7 @@ pub struct Told {
     pub adds_loose_workspaces: bool,
     /// What it can do with terminals.
     pub terminals: Abilities,
+    /// What it can do for new projects.
+    pub projects: adding::Abilities,
     pub directory: directory::Shown,
 }
