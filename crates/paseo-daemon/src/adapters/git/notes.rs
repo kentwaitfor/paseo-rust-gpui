@@ -91,8 +91,13 @@ impl Noted {
 /// What the worktree around a folder is compared with, if Paseo wrote that down. `all` has the worktrees
 /// that Paseo made.
 pub(super) fn kept_base(folder: &str, all: &Path) -> Result<Option<String>, UnreadNote> {
+    Ok(kept(folder, all)?.map(|note| note.base().to_owned()))
+}
+
+/// What Paseo wrote down about the worktree around a folder.
+pub(super) fn kept(folder: &str, all: &Path) -> Result<Option<Note>, UnreadNote> {
     match noted(folder) {
-        Ok(noted) => Ok(noted.map(|noted| noted.note.base().to_owned())),
+        Ok(noted) => Ok(noted.map(|noted| noted.note)),
         Err(error) if is_placed(folder, all) => Err(error),
         // Nothing else says that Paseo made it.
         Err(_) => Ok(None),
