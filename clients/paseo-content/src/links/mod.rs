@@ -3,6 +3,7 @@
 mod address;
 mod file;
 mod find;
+mod picture;
 mod tooltip;
 
 pub use address::{Address, Place, SettingsPage};
@@ -10,4 +11,5 @@ pub use file::{
     Context, FileTarget, Lines, Link, classify, is_absolute, is_external, looks_like_file, parse,
 };
 pub use find::{Finder, https_only};
+pub use picture::{PicturePlace, picture_place};
 pub use tooltip::{Tooltip, Written};

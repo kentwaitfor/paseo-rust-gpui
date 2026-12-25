@@ -1,6 +1,8 @@
 // Shows Markdown in the chat of the original 0.22.4, without a window. Needs `npm ci` in parity.
 
+import { cpSync } from "node:fs";
 import { createRequire } from "node:module";
+import path from "node:path";
 
 import { originalDaemon } from "../../parity/src/daemon.ts";
 import { World } from "../../parity/src/world.ts";
@@ -25,6 +27,8 @@ export async function withChats(
   // point.
   const browser = await chromium.launch({ args: ["--disable-3d-apis", "--force-device-scale-factor=2"] });
   try {
+    // What the texts show.
+    cpSync(path.join(import.meta.dirname, "../paseo-ui/tests/pictures"), world.repo, { recursive: true });
     const client = await world.connect();
     await client.fetchAgents({ subscribe: {} });
     const { workspace } = await client.openProject(world.repo);

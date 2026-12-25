@@ -4015,6 +4015,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "icu_segmenter",
+ "image",
  "paseo-content",
  "paseo-highlight",
  "paseo-ui",
