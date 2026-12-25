@@ -56,6 +56,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-attachments/src` | Written in Rust after the parts of Paseo's app that decide what goes with a message and how it is named, with their texts |
 | `clients/paseo-attachments-view/src` | Written in Rust after the way Paseo's app shows what goes with a message, with its texts, sizes and test IDs |
 | `clients/paseo-composer/src` | Written in Rust after the parts of Paseo's app that decide what its message box does, with their texts |
+| `clients/paseo-composer/tests/original-new-agents.jsonl` | What Paseo's app chose for new agents in 80 random stories, recorded from its source |
 | `clients/paseo-composer-view/src` | Written in Rust after the message box of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-references/src` | Written in Rust after the parts of Paseo's app that find issues and pull requests to attach to a message |
 | `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the list of workspaces shows |
