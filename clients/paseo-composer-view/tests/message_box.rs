@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
@@ -14,11 +15,12 @@ use paseo_client::directory::Choice;
 use paseo_client::prompts::When;
 use paseo_composer::controls::{Chosen, Controls, Level, Mode, ModeSign, Shape, ToggleOption};
 use paseo_composer::models::{Models, Offer, Provider, Row as Model};
-use paseo_composer::{Queue, Situation, Waiting};
+use paseo_composer::{Context as Held, Queue, Situation, Waiting};
 use paseo_composer_view::{BoxEvent, Feed, MessageBox, Wanted, names};
 use paseo_protocol::ActiveTurnBehavior;
 use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
+use paseo_ui::metrics::{Metric, Tone};
 use paseo_ui::names::Name;
 use paseo_ui::picker::PICKER;
 use paseo_ui::pointer::Pointer;
@@ -763,4 +765,57 @@ fn a_picture_can_be_pasted() {
     };
     assert_eq!(picture.name.as_deref(), Some("image.png"));
     assert_eq!(&*picture.bytes, b"bytes");
+}
+
+fn session() -> Rc<[Metric]> {
+    let metric = |label: &'static str, value: &'static str| Metric {
+        label: label.into(),
+        value: value.into(),
+        tone: Tone::Plain,
+    };
+    Rc::from([metric("Turns", "3"), metric("Cost", "$1.20")])
+}
+
+fn used() -> Held {
+    let usage = json!({
+        "contextWindowUsedTokens": 12_400, "contextWindowMaxTokens": 200_000,
+        "totalCostUsd": 0.254,
+    });
+    Held::of(Some(&serde_json::from_value(usage).expect("a usage")))
+}
+
+#[test]
+fn the_meter_tells_more_if_the_provider_does() {
+    let feed = Feed {
+        context: used(),
+        ..feed()
+    };
+    let mut writer = Writer::at_desk(feed.clone());
+    writer.driver.hover(&names::METER);
+    let [_, _, width, height] = writer.at(&names::METER_DETAILS);
+    assert_eq!(width, 218.);
+
+    let mut writer = Writer::at_desk(Feed {
+        session: session(),
+        ..feed
+    });
+    writer.driver.hover(&names::METER);
+    let [_, _, width, more] = writer.at(&names::METER_DETAILS);
+    assert_eq!(width, 300.);
+    // Two lines and more space, but the session's cost is not told twice.
+    assert!(more > height, "{more} is not more than {height}");
+}
+
+#[test]
+fn a_phone_opens_the_details_of_the_meter_from_below() {
+    let mut writer = Writer::open(PHONE, Pointer::Finger, feed());
+    writer.driver.click(&names::METER);
+    for _ in 0..60 {
+        writer.driver.wait(Duration::from_millis(16));
+    }
+    let [left, top, width, height] = writer.at(&names::METER_DETAILS);
+    let whole = f32::from(PHONE.height);
+    assert_eq!((left, width), (0., f32::from(PHONE.width)));
+    assert_eq!(top + height, whole);
+    assert!(height < whole / 3.);
 }
