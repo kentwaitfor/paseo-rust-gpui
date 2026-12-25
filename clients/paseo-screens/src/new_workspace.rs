@@ -9,11 +9,14 @@ use paseo_attachments::Item;
 use paseo_chat_view::Sides;
 use paseo_client::checkouts::Git;
 use paseo_client::checkouts::branches::BranchDetail;
-use paseo_client::directory::Progress;
+use paseo_client::directory::{Agent, Placement, Progress};
 use paseo_client::references::{Found, Reference};
-use paseo_composer::{Isolation as Kept, LastUsed, new_draft};
+use paseo_composer::{For, Isolation as Kept, LastUsed, new_draft};
 use paseo_composer_view::MessageBox;
-use paseo_protocol::{CheckoutWorktree, CreationSnapshotWorkspace};
+use paseo_protocol::{
+    AgentAttachmentText, CheckoutWorktree, CreationSnapshotWorkspace,
+    ProjectCheckoutLitePayload as Checkout,
+};
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
 use paseo_ui::names::Named;
@@ -21,11 +24,11 @@ use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::Asked;
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
-use paseo_workspaces::ProjectKey;
 use paseo_workspaces::new_workspace::{
     Around, Base, Bases, Candidate, Candidates, Choice, Choosing, Isolation, Kind, Offer, Place,
     Setup, Wish, folder_name, usual_base,
 };
+use paseo_workspaces::{DraftSetup, ProjectKey};
 use paseo_workspaces_view::new_workspace::{
     BaseField, Daemon as Machine, Fields, FieldsEvent, FieldsView, Link, Way,
 };
@@ -41,9 +44,37 @@ const BELOW: Pixels = px(60.);
 /// The button for sessions of other programs has its place below the box.
 const IMPORT: Pixels = px(48.);
 
-pub(crate) struct Page {
+/// What tells a page from others.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Origin {
     /// The client's name for the workspace, and for its first agent.
     pub(crate) draft: String,
+    /// The agent goes on from another chat.
+    pub(crate) is_fork: bool,
+}
+
+impl Origin {
+    /// Under which name to keep what is written there.
+    pub(crate) fn whom(&self) -> For<'_> {
+        if self.is_fork {
+            For::Fork(&self.draft)
+        } else {
+            For::Workspace
+        }
+    }
+}
+
+/// The agent whose chat goes on in the new workspace.
+#[derive(Debug, Clone)]
+pub(crate) struct Forked {
+    pub(crate) setup: DraftSetup,
+    /// The folder of its project. `None` without a project.
+    pub(crate) source: Option<String>,
+}
+
+pub(crate) struct Page {
+    pub(crate) origin: Origin,
+    pub(crate) forked: Option<Forked>,
     /// Of the worktree, if there is a new one.
     pub(crate) folder_name: String,
     wish: Wish,
@@ -76,7 +107,7 @@ impl Page {
     }
 
     fn usual_base(&self) -> Option<Base> {
-        usual_base(self.git.as_ref()?.git.as_ref()?, false)
+        usual_base(self.git.as_ref()?.git.as_ref()?, self.forked.is_some())
     }
 }
 
@@ -116,6 +147,55 @@ impl Screens {
     pub(crate) fn new_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wish = self.workspace().map(|said| self.wish_beside(said));
         self.open_page(wish.unwrap_or_default(), window, cx);
+    }
+
+    /// The first agent goes on from the chat of another one, and gets to know what was `said`.
+    pub(crate) fn fork_to_workspace(
+        &mut self,
+        agent: &Agent,
+        said: AgentAttachmentText,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let origin = Origin {
+            draft: new_draft(Timestamp::now().as_duration().unsigned_abs()),
+            is_fork: true,
+        };
+        let forked = DraftSetup::of(agent).map(|setup| Forked {
+            setup,
+            source: source_of(agent),
+        });
+        self.uncover_page(window, cx);
+        let draft = origin.draft.clone();
+        self.show_new_page(origin, forked, self.wish_of(agent), window, cx);
+        if let Some(own) = self.new_agents.box_of(&draft).cloned() {
+            own.update(cx, |own, cx| own.add(vec![Item::Chat(said)], cx));
+        }
+    }
+
+    /// The new workspace is where the agent is.
+    fn wish_of(&self, agent: &Agent) -> Wish {
+        let project = match &agent.placement {
+            Placement::Nowhere => {
+                return Wish {
+                    project: None,
+                    no_project: self.told.adds_loose_workspaces,
+                };
+            }
+            Placement::Unsaid => None,
+            Placement::Project(project) => {
+                let id = Some(project.project_key.trim()).filter(|id| !id.is_empty());
+                let (host, source) = (self.told.host.as_deref(), source_of(agent));
+                let known = host.zip(id).zip(source);
+                known.map(|((host, id), source)| {
+                    Candidate::untold(host, id, &project.project_name, &source)
+                })
+            }
+        };
+        Wish {
+            project,
+            no_project: false,
+        }
     }
 
     /// By the keys, which let the user choose the project if the page is open.
@@ -204,18 +284,39 @@ impl Screens {
     }
 
     fn open_page(&mut self, wish: Wish, window: &mut Window, cx: &mut Context<Self>) {
+        self.uncover_page(window, cx);
+        let is_same = |page: &Page| !page.origin.is_fork && page.wish == wish;
+        if self.page.as_ref().is_some_and(is_same) {
+            return;
+        }
+        let origin = Origin {
+            draft: new_draft(Timestamp::now().as_duration().unsigned_abs()),
+            is_fork: false,
+        };
+        self.show_new_page(origin, None, wish, window, cx);
+    }
+
+    fn uncover_page(&self, window: &mut Window, cx: &mut Context<Self>) {
         // Without the shell there is nothing left to show it in.
         let _ = self.shell.update(cx, |shell, cx| {
             shell.uncover(cx);
             shell.leave_front(window, cx);
         });
-        if self.page.as_ref().is_some_and(|page| page.wish == wish) {
-            return;
-        }
+    }
+
+    fn show_new_page(
+        &mut self,
+        origin: Origin,
+        forked: Option<Forked>,
+        wish: Wish,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let clock = self.clock.clone();
         let fields = cx.new(|cx| FieldsView::new(nothing_to_show(), move |cx| clock(cx), cx));
         self.page = Some(Page {
-            draft: new_draft(Timestamp::now().as_duration().unsigned_abs()),
+            origin,
+            forked,
             folder_name: folder_name(uuid::Uuid::new_v4().as_u128()),
             choosing: Choosing::new(wish.clone()),
             wish,
@@ -458,7 +559,11 @@ impl Screens {
         window: &Window,
         cx: &Context<Self>,
     ) {
-        let (draft, folder, text) = (page.draft.clone(), folder.to_owned(), text.to_owned());
+        let (draft, folder, text) = (
+            page.origin.draft.clone(),
+            folder.to_owned(),
+            text.to_owned(),
+        );
         cx.spawn_in(window, async move |screens, cx| {
             // As in Paseo, the list only stays as it was if this fails.
             let said = answer.await.ok();
@@ -466,7 +571,7 @@ impl Screens {
             let _ = screens.update_in(cx, |screens, window, cx| {
                 let now = cx.background_executor().now();
                 let page = screens.page.as_mut();
-                if let Some(page) = page.filter(|page| page.draft == draft) {
+                if let Some(page) = page.filter(|page| page.origin.draft == draft) {
                     own(page).answered(&folder, &text, said, now);
                     screens.show(window, cx);
                 }
@@ -480,12 +585,15 @@ impl Screens {
             return;
         }
         let (screens, window) = (cx.weak_entity(), self.window);
-        let (draft, own) = (page.draft.clone(), folder.to_owned());
+        let (draft, own) = (page.origin.draft.clone(), folder.to_owned());
         let hear = move |git, cx: &mut App| {
             // There may be no window any more.
             let _ = window.update(cx, |_, window, cx| {
                 screens.update(cx, |screens, cx| {
-                    let page = screens.page.as_mut().filter(|page| page.draft == draft);
+                    let page = screens
+                        .page
+                        .as_mut()
+                        .filter(|page| page.origin.draft == draft);
                     let known = page.and_then(|page| page.git.as_mut());
                     if let Some(known) = known.filter(|known| known.folder == own) {
                         known.git = git;
@@ -582,7 +690,7 @@ impl Screens {
         if id(self.choice(&page)) != before {
             page.setup.forget_base();
             page.own_change = None;
-            if let Some(own) = self.new_agents.box_of(&page.draft).cloned() {
+            if let Some(own) = self.new_agents.box_of(&page.origin.draft).cloned() {
                 own.update(cx, |own, cx| own.remove_changes(cx));
             }
         }
@@ -597,7 +705,11 @@ impl Screens {
         let worktrees = page.worktrees.shown().map_or(&[][..], |all| all);
         let around = self.around(worktrees, &self.choice(&page));
         let is_another = page.setup.choose_base(base.clone(), around);
-        if let Some(own) = self.new_agents.box_of(&page.draft).filter(|_| is_another) {
+        if let Some(own) = self
+            .new_agents
+            .box_of(&page.origin.draft)
+            .filter(|_| is_another)
+        {
             let before = page.own_change.take();
             page.own_change = own.update(cx, |own, cx| attach_base(own, before, &base, cx));
         }
@@ -624,7 +736,7 @@ impl Screens {
     }
 
     pub(crate) fn draw_page(&self, page: &Page, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let Some(own) = self.new_agents.box_of(&page.draft).cloned() else {
+        let Some(own) = self.new_agents.box_of(&page.origin.draft).cloned() else {
             return div().into_any_element();
         };
         let whole = div().size_full().flex().flex_col();
@@ -661,9 +773,25 @@ impl Screens {
             )
         };
         let whole = whole.named(names::NEW_WORKSPACE);
-        self.with_drops(&page.draft, Some(own), whole, cx)
+        self.with_drops(&page.origin.draft, Some(own), whole, cx)
             .into_any_element()
     }
+}
+
+/// The folder of the project that this agent works in. `None` without a project.
+fn source_of(agent: &Agent) -> Option<String> {
+    let checked_out = match &agent.placement {
+        Placement::Nowhere => return None,
+        Placement::Unsaid => "",
+        Placement::Project(project) => match &project.checkout {
+            Checkout::Option(own) => &own.cwd,
+            Checkout::Option_(own) => &own.cwd,
+            Checkout::Option__(own) => &own.cwd,
+        },
+    };
+    let folders = [checked_out, &agent.said.cwd].map(str::trim);
+    let folder = folders.into_iter().find(|folder| !folder.is_empty());
+    folder.map(Into::into)
 }
 
 /// Puts the change request of the new base in place of the one `before`. Tells which one goes with

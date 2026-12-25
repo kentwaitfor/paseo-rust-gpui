@@ -43,7 +43,7 @@ use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
 use crate::new_agent::NewAgents;
-use crate::new_workspace::Page;
+use crate::new_workspace::{Origin, Page};
 use crate::profiles::Profiles;
 use crate::sending::Sending;
 use crate::subagents::Subagents;
@@ -74,8 +74,8 @@ pub struct Screens {
     pub(crate) awaited: Option<WorkspaceKey>,
     /// To make a new one. Then none is open.
     pub(crate) page: Option<Page>,
-    /// The new one that the daemon makes now, by the client's name for it.
-    pub(crate) ordered: Option<String>,
+    /// The new ones that the daemon makes now, and whose pages the user has not left for them.
+    pub(crate) ordered: Vec<Origin>,
     /// Of every workspace that was open since the app started.
     pub(crate) tabs: BTreeMap<WorkspaceKey, Tabs>,
     /// The tabs as they are kept for the next start.
@@ -189,7 +189,7 @@ impl Screens {
                 open_project: None,
                 awaited: None,
                 page: None,
-                ordered: None,
+                ordered: vec![],
                 tabs: BTreeMap::new(),
                 layouts,
                 chats: BTreeMap::new(),
@@ -580,7 +580,7 @@ impl Screens {
         self.chats.retain(|agent, _| open.contains(agent));
         self.boxes.keep(&open);
         let drafts = self.tabs.values().flat_map(Tabs::drafts);
-        let own = self.page.as_ref().map(|page| &page.draft);
+        let own = self.page.as_ref().map(|page| &page.origin.draft);
         self.new_agents.keep(&drafts.chain(own).cloned().collect());
         if let Some(draft) = self.shown_draft().map(ToOwned::to_owned) {
             self.show_new_agent(&draft, window, cx);
@@ -679,9 +679,7 @@ impl Screens {
             }
             ChatEvent::LoadEnd => self.daemon.return_to_end(agent),
             ChatEvent::Jump(place) => self.daemon.jump(agent, place.clone()),
-            ChatEvent::Fork { turn, boundary } => {
-                self.fork(agent, view, turn, boundary, window, cx);
-            }
+            ChatEvent::Fork(wish) => self.fork(agent, view, wish.clone(), window, cx),
             ChatEvent::Answer { request, response } => {
                 let answer = self.daemon.answer(agent, request, response.clone());
                 let (view, request) = (view.downgrade(), request.clone());
