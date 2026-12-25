@@ -28,6 +28,7 @@ use paseo_ui::lightbox::Lightbox;
 use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
+use paseo_ui::toast::Notice;
 use paseo_workspaces::new_workspace::Candidate;
 use paseo_workspaces::{
     Activities, Arrangement, ClosedTabs, Heading, Host, HostId, Layouts, List, Subject, Tabs,
@@ -120,6 +121,8 @@ pub struct Screens {
     viewed: Option<String>,
     folder: Option<String>,
     kept_open: BTreeSet<String>,
+    /// What the open chat waits for.
+    pub(crate) notice: Entity<Notice>,
     _subscriptions: [Subscription; 9],
 }
 
@@ -180,6 +183,7 @@ impl Screens {
                         }
                     }),
                 ],
+                notice: cx.new(Notice::new),
                 daemon,
                 clock,
                 shell: weak,
@@ -274,6 +278,7 @@ impl Screens {
         self.show_chats(window, cx);
         self.show_track(window, cx);
         self.clear_attention(window);
+        self.show_syncing(cx);
         cx.notify();
     }
 
@@ -382,6 +387,7 @@ impl Screens {
         self.show_subagent(window, cx);
         self.tell_daemon();
         self.clear_attention(window);
+        self.show_syncing(cx);
         cx.notify();
     }
 
@@ -861,8 +867,10 @@ impl Screens {
                         .flex_1()
                         .min_h_0()
                         .child(chat.clone())
-                        .child(self.subagents.view.clone()),
+                        .child(self.subagents.view.clone())
+                        .child(self.notice.clone()),
                 )
+                .children(self.draw_not_updated(&agent, window, cx))
                 .children(self.draw_box(&agent, window, cx));
             let own = self.boxes.of(&agent).cloned();
             return self.with_drops(&agent, own, whole, cx).into_any_element();
