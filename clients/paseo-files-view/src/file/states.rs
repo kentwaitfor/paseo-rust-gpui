@@ -5,6 +5,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, FontWeight, Role, SharedString, Stateful, Window, div, px,
 };
 use paseo_files::size_text;
+use paseo_ui::color::Color;
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
@@ -95,6 +96,75 @@ pub fn too_large(size: u64, window: &Window, cx: &App) -> AnyElement {
         .child(says(names::FILE_SIZE, size_text(size), window, theme))
         .into_any_element()
 }
+
+/// Says that the disk has something else. `answers` are for overwriting it and for reading it again. Without them the
+/// file is gone.
+pub fn conflict(answers: Option<[Option<Press>; 2]>, window: &Window, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let (title, about) = match &answers {
+        None => ("File deleted on disk", Some("The open copy is preserved.")),
+        Some([Some(_), _]) => (
+            "Changed on disk",
+            Some("The local buffer was preserved. Choose which version to keep."),
+        ),
+        Some([None, _]) => ("Changed on disk", None),
+    };
+    let sizes = theme.font_sizes;
+    let line = |text: &'static str, size, color: Color| {
+        div()
+            .text_size(size)
+            .line_height(line_height(size, window))
+            .text_color(color)
+            .child(text)
+    };
+    let buttons = answers.map(|answers| {
+        let names = [
+            (names::FILE_OVERWRITE, "Overwrite"),
+            (names::FILE_RELOAD, "Reload"),
+        ];
+        let buttons = names
+            .into_iter()
+            .zip(answers)
+            .filter_map(|(named, press)| Some(button(named, None, window, cx).on_click(press?)));
+        div().flex_none().ml_auto().flex().gap_2().children(buttons)
+    });
+    div()
+        .named(names::FILE_CONFLICT)
+        .role(Role::Alert)
+        .aria_label(title)
+        .flex_none()
+        .min_h(px(48.))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_3()
+        .px_3()
+        .py_2()
+        .border_b_1()
+        .border_color(WARNING)
+        .bg(theme.colors.surface1)
+        .child(
+            Icon::TriangleAlert
+                .draw(icon::SM, Sizing::Pointer)
+                .text_color(WARNING),
+        )
+        .child(
+            div()
+                .flex_1()
+                .flex_basis(px(180.))
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(line(title, sizes.base, WARNING).font_weight(FontWeight::MEDIUM))
+                .children(about.map(|about| line(about, sizes.sm, theme.colors.foreground_muted))),
+        )
+        .children(buttons)
+        .into_any_element()
+}
+
+/// The same amber in all themes.
+const WARNING: Color = Color::hex(0xf59e0b);
 
 fn button(
     (name, label): (Name, &'static str),

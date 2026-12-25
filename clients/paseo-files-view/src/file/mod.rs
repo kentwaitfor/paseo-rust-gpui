@@ -1,22 +1,28 @@
 //! What is in a file: its text, the page that it describes, or a picture.
 
+mod editing;
 mod page;
 mod states;
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, Pixels, SharedString, Stateful, Subscription,
-    Task, Window, div,
+    Task, Window, div, px,
 };
+use paseo_files::draft::{Conflict, News, Status};
 use paseo_files::{Content, Link, Page, Reader, Source as Presentation, Viewer, size_text};
+use paseo_ui::color::Color;
 use paseo_ui::content::{
     Choices, Cursor, Enlarged, Followed, Form, KnownPlace, Picture, Press as LinkPress, Source,
+    SourceEvent,
 };
 use paseo_ui::font::line_height;
 use paseo_ui::layout::Viewport;
+use paseo_ui::loader::spinner_of;
 use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::sizing;
 use paseo_ui::segments::{Segment, small_segments};
@@ -26,6 +32,8 @@ use paseo_ui::toolbar::{End, toolbar};
 use paseo_ui::zoom::Zoom;
 
 use crate::names;
+pub use editing::Disk;
+use editing::Editing;
 use page::Preview;
 
 /// Which file it is.
@@ -97,8 +105,8 @@ enum View {
 struct Text {
     whole: Arc<str>,
     lines: usize,
-    preview: Option<Preview>,
-    source: Option<(Entity<Source>, Subscription)>,
+    preview: Option<Box<Preview>>,
+    source: Option<(Entity<Source>, [Subscription; 2])>,
 }
 
 enum Body {
@@ -117,6 +125,9 @@ pub struct FileView {
     reader: Reader,
     link: Link,
     state: FileState,
+    /// Where it can be changed, if the owner allows that.
+    disk: Option<Rc<dyn Disk>>,
+    editing: Option<Editing>,
     body: Body,
     view: View,
     /// The line to go to as soon as there is a text.
@@ -137,6 +148,8 @@ impl FileView {
             reader,
             link: Link::Online,
             state: FileState::Loading,
+            disk: None,
+            editing: None,
             body: Body::Nothing,
             view: View::Preview,
             wanted_line: None,
@@ -153,6 +166,15 @@ impl FileView {
         self
     }
 
+    /// Lets a person change the file, where Paseo has an editor. The view reads and saves the text by itself then, also
+    /// when it is dropped, so the owner only [tells the news](Self::tell_news).
+    #[must_use]
+    pub fn editable(mut self, disk: Rc<dyn Disk>, cx: &mut Context<Self>) -> Self {
+        self.disk = Some(disk);
+        cx.on_release(Self::finish_editing).detach();
+        self
+    }
+
     pub fn location(&self) -> &Location {
         &self.location
     }
@@ -162,9 +184,11 @@ impl FileView {
         match self.viewer(content) {
             None => false,
             Some(Viewer::Picture) => true,
-            Some(Viewer::Page(_) | Viewer::Source) => {
-                self.reader.source(size) != Presentation::TooLarge
-            }
+            Some(Viewer::Page(_) | Viewer::Source) => match self.reader.source(size) {
+                Presentation::Editable => self.disk.is_none(),
+                Presentation::Colored | Presentation::Plain => true,
+                Presentation::TooLarge => false,
+            },
         }
     }
 
@@ -179,6 +203,14 @@ impl FileView {
     pub fn tell(&mut self, state: FileState, cx: &mut Context<Self>) {
         if self.state == state {
             return;
+        }
+        if self.draft().is_some_and(paseo_files::Draft::is_open) {
+            // What is open stays, also if the connection is lost.
+            match state {
+                FileState::Loading | FileState::Failed(_) => return,
+                FileState::Missing => return self.tell_news(News::Deleted, cx),
+                FileState::Found { .. } => {}
+            }
         }
         self.state = state;
         self.follow(cx);
@@ -232,6 +264,9 @@ impl FileView {
     }
 
     fn presentation(&self) -> Presentation {
+        if self.editing.is_some() {
+            return Presentation::Editable;
+        }
         let size = self.found().map_or(0, |(_, size)| size);
         self.reader.source(size)
     }
@@ -275,7 +310,29 @@ impl FileView {
         self.page().is_some() && self.view == View::Preview
     }
 
+    /// Whether the file opens in the editor.
+    fn can_edit(&self) -> bool {
+        let Some((Viewer::Page(_) | Viewer::Source, size)) = self.found() else {
+            return false;
+        };
+        self.disk.is_some() && self.reader.source(size) == Presentation::Editable
+    }
+
     fn follow(&mut self, cx: &mut Context<Self>) {
+        // Even if it is another kind of file now, what was typed is still here.
+        if self.is_modified() {
+            return;
+        }
+        if self.can_edit() {
+            if let (None, Some(disk)) = (&self.editing, self.disk.clone()) {
+                self.body = Body::Nothing;
+                self.start_editing(disk, cx);
+            }
+            return;
+        }
+        if self.editing.take().is_some() {
+            self.body = Body::Nothing;
+        }
         let FileState::Found { bytes, .. } = &self.state else {
             self.body = Body::Nothing;
             return;
@@ -348,6 +405,8 @@ impl FileView {
             return;
         };
         let whole = text.whole.clone();
+        // An editor has its own kind of line breaks.
+        let lines = self.editing.as_ref().map(|editing| editing.draft.lines());
         if let Some(page) = page.filter(|_| shows_preview) {
             let look = (self.choices.clone(), self.is_compact);
             match &mut text.preview {
@@ -355,7 +414,7 @@ impl FileView {
                 None => {
                     let known = self.known.clone();
                     let preview = Preview::new(page, &whole, &self.location, look, known, cx);
-                    text.preview = Some(preview);
+                    text.preview = Some(Box::new(preview));
                 }
             }
             self.ask_for_pictures(cx);
@@ -364,15 +423,26 @@ impl FileView {
         let (source, _) = text.source.get_or_insert_with(|| {
             let choices = choices.clone();
             let label = "File content";
-            let source = cx.new(|cx| Source::new(names::EDITOR, label, "", form, choices, cx));
+            let source = cx.new(|cx| {
+                let source = Source::new(names::EDITOR, label, "", form, choices, cx);
+                if lines.is_some() {
+                    source.editable()
+                } else {
+                    source
+                }
+            });
             let changes = cx.observe(&source, |_, _, cx| cx.notify());
-            (source, changes)
+            let events = cx.subscribe(&source, |file, _, event, cx| match event {
+                SourceEvent::Edited => file.typed(cx),
+                SourceEvent::Saves => file.change(paseo_files::Draft::save, cx),
+            });
+            (source, [changes, events])
         });
         let line = self.wanted_line.take();
         let path = &self.location.path;
         source.update(cx, |source, cx| {
             source.set_look(form, choices, cx);
-            if source.set_text(&whole, cx) && is_colored {
+            if source.set_text(lines.as_deref().unwrap_or(&whole), cx) && is_colored {
                 source.color_as(path, cx);
             }
             if let Some(line) = line {
@@ -421,6 +491,7 @@ impl FileView {
         let about = |name, label: String, text: String| whisper(name, label, text, window, theme);
         let size = about(names::FILE_SIZE, format!("File size {size}"), size);
         let lead = div().flex_1().min_w_0().flex().items_center().gap_2();
+        let status = self.status().map(|status| self.saving(status, window, cx));
         let cursor = self.cursor(cx).map(|Cursor { line, column }| {
             let label = format!("Line {line}, column {column}");
             about(
@@ -457,8 +528,70 @@ impl FileView {
                     .child(about(names::FILE_LINES, lines.clone(), lines)),
             )
             // The original has an empty place there, with a gap on each side.
-            .child(div().flex_none().children(cursor))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(status.flatten())
+                    .children(cursor),
+            )
             .children(views)
+    }
+
+    /// What the bar says about saving.
+    fn saving(&self, status: &Status, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let says = |text: &'static str, color: Color| {
+            whisper(names::FILE_STATUS, text, text, window, theme).text_color(color)
+        };
+        Some(match status {
+            Status::Dirty => div()
+                .named(names::FILE_STATUS)
+                .role(gpui::Role::Label)
+                .aria_label("Unsaved changes")
+                .size(px(6.))
+                .rounded_full()
+                .bg(theme.colors.foreground_extra_muted)
+                .into_any_element(),
+            Status::Saving => {
+                let muted = theme.colors.foreground_muted;
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(spinner_of(names::FILE_SAVING, px(14.), muted))
+                    .child(says("Saving...", muted))
+                    .into_any_element()
+            }
+            Status::Unsaved(_) => says("Save failed", FAILED).into_any_element(),
+            Status::Loading | Status::Unread(_) | Status::Clean | Status::Conflict(_) => {
+                return None;
+            }
+        })
+    }
+
+    /// Lets the person choose between their text and the one on the disk.
+    fn conflict(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Some(Status::Conflict(conflict)) = self.status() else {
+            return None;
+        };
+        let overwrites = self.is_modified();
+        let answers: Option<[Option<states::Press>; 2]> =
+            (*conflict == Conflict::Changed).then(|| {
+                let overwrite = cx.listener(|file: &mut Self, _: &gpui::ClickEvent, _, cx| {
+                    file.change(paseo_files::Draft::overwrite, cx);
+                });
+                let reload = cx.listener(|file: &mut Self, _: &gpui::ClickEvent, window, cx| {
+                    file.reload(window, cx);
+                });
+                [
+                    overwrites.then(|| Box::new(overwrite) as states::Press),
+                    Some(Box::new(reload)),
+                ]
+            });
+        Some(states::conflict(answers, window, cx))
     }
 
     fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -466,9 +599,7 @@ impl FileView {
             return states::problem(paseo_files::DISCONNECTED, None, window, cx);
         }
         let retry = || -> Option<states::Press> {
-            Some(Box::new(
-                cx.listener(|_, _, _, cx| cx.emit(FileEvent::Retry)),
-            ))
+            Some(Box::new(cx.listener(|file, _, _, cx| file.retry(cx))))
         };
         let (content, size, bytes) = match &self.state {
             FileState::Loading => return states::loading(window, cx),
@@ -484,6 +615,14 @@ impl FileView {
                 bytes,
             } => (*content, *size, bytes),
         };
+        match self.status() {
+            Some(Status::Loading) => return states::loading(window, cx),
+            Some(Status::Unread(problem)) => {
+                return states::problem(problem, retry(), window, cx);
+            }
+            Some(_) if let Body::Text(text) = &self.body => return self.text(text, window, cx),
+            _ => {}
+        }
         if self.viewer(content).is_none() {
             let download = cx.listener(|_, _, _, cx| cx.emit(FileEvent::Download));
             return states::no_view(size, Box::new(download), window, cx);
@@ -500,22 +639,7 @@ impl FileView {
                 let retry = is_edited.then(retry).flatten();
                 states::problem(problem, retry, window, cx)
             }
-            (Bytes::Read(_), Body::Text(text)) => {
-                let shown = match (&text.preview, &text.source) {
-                    (Some(preview), _) if self.shows_preview() => {
-                        preview.draw(&self.forgotten(), self.is_compact, window, cx)
-                    }
-                    (_, Some((source, _))) => source.clone().into_any_element(),
-                    (_, None) => div().into_any_element(),
-                };
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .child(self.bar(text, window, cx))
-                    .child(div().flex_1().min_h_0().w_full().child(shown))
-                    .into_any_element()
-            }
+            (Bytes::Read(_), Body::Text(text)) => self.text(text, window, cx),
             (
                 Bytes::Read(_),
                 Body::Picture {
@@ -530,6 +654,29 @@ impl FileView {
         }
     }
 }
+
+impl FileView {
+    fn text(&self, text: &Text, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let shown = match (&text.preview, &text.source) {
+            (Some(preview), _) if self.shows_preview() => {
+                preview.draw(&self.forgotten(), self.is_compact, window, cx)
+            }
+            (_, Some((source, _))) => source.clone().into_any_element(),
+            (_, None) => div().into_any_element(),
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.bar(text, window, cx))
+            .children(self.conflict(window, cx))
+            .child(div().flex_1().min_h_0().w_full().child(shown))
+            .into_any_element()
+    }
+}
+
+/// The same red in all themes.
+const FAILED: Color = Color::hex(0xfca5a5);
 
 impl Text {
     fn new(whole: Arc<str>) -> Self {

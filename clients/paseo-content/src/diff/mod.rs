@@ -4,7 +4,7 @@
 //! All lengths are in points. A page can be so long that they need the precision of `f64`.
 
 mod anchor;
-mod clusters;
+pub(crate) mod clusters;
 mod counts;
 pub(crate) mod document;
 pub(crate) mod fragments;

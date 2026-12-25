@@ -1,0 +1,583 @@
+//! Writes in files as a person would, without a window, on a disk that is far away.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::prelude::*;
+use gpui::{App, ClipboardItem, Context, Entity, Modifiers, Task, Window, point, px, size};
+use paseo_files::draft::{Contents, News, NotRead, NotWritten, Over, Version, Write};
+use paseo_files::{Content, Reader};
+use paseo_files_view::{Bytes, Disk, FileState, FileView, Location, names};
+use paseo_ui::content::Choices;
+use paseo_ui::driver::Driver;
+use paseo_ui::names::Name;
+use paseo_ui::question;
+use paseo_ui::shell::{FocusNext, FocusPrevious};
+use paseo_ui::theme::Preference;
+
+const PATH: &str = "a.rs";
+
+struct Far {
+    file: Option<Vec<u8>>,
+    version: u32,
+    /// How long a question and its answer take together.
+    takes: Duration,
+    is_broken: bool,
+    /// How often it was asked to write.
+    writes: usize,
+}
+
+struct FarDisk(Rc<RefCell<Far>>);
+
+impl Far {
+    fn version(&self) -> Version {
+        Version {
+            modified_at: self.version.to_string(),
+            revision: None,
+        }
+    }
+
+    fn put(&mut self, text: &str) {
+        self.file = Some(text.as_bytes().to_vec());
+        self.version += 1;
+    }
+
+    fn text(&self) -> &str {
+        str::from_utf8(self.file.as_deref().expect("a file")).unwrap()
+    }
+}
+
+/// Does something halfway between a question and its answer.
+fn far<T: 'static>(
+    far: &Rc<RefCell<Far>>,
+    cx: &App,
+    work: impl FnOnce(&mut Far) -> T + 'static,
+) -> Task<T> {
+    let (far, half) = (far.clone(), far.borrow().takes / 2);
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(half).await;
+        let result = work(&mut far.borrow_mut());
+        cx.background_executor().timer(half).await;
+        result
+    })
+}
+
+impl Disk for FarDisk {
+    fn read(&self, cx: &mut App) -> Task<Result<Contents, NotRead>> {
+        far(&self.0, cx, |far| {
+            if far.is_broken {
+                return Err(NotRead::Failed("No connection".into()));
+            }
+            Ok(Contents {
+                bytes: far.file.clone().ok_or(NotRead::Missing)?.into(),
+                version: far.version(),
+            })
+        })
+    }
+
+    fn write(&self, write: Write, cx: &mut App) -> Task<Result<Version, NotWritten>> {
+        self.0.borrow_mut().writes += 1;
+        far(&self.0, cx, move |far| {
+            if far.is_broken {
+                return Err(NotWritten::Failed("No connection".into()));
+            }
+            if far.file.is_none() {
+                return Err(NotWritten::Deleted);
+            }
+            if let Over::Version(version) = &write.over
+                && *version != far.version()
+            {
+                return Err(NotWritten::Changed);
+            }
+            far.put(&write.text);
+            Ok(far.version())
+        })
+    }
+}
+
+struct Tab {
+    file: Option<Entity<FileView>>,
+}
+
+impl Render for Tab {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // As the window of the app does.
+        gpui::div()
+            .size_full()
+            .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
+            .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
+            .child(gpui::div().id("before").tab_index(0).size(px(1.)))
+            .children(self.file.clone())
+    }
+}
+
+struct Person {
+    driver: Driver,
+    tab: Entity<Tab>,
+    far: Rc<RefCell<Far>>,
+}
+
+const MOMENT: Duration = Duration::from_millis(20);
+const PAUSE: Duration = Duration::from_millis(900);
+
+impl Person {
+    fn opens(path: &str, text: &str) -> Self {
+        let far = Rc::new(RefCell::new(Far {
+            file: Some(text.as_bytes().to_vec()),
+            version: 1,
+            takes: Duration::ZERO,
+            is_broken: false,
+            writes: 0,
+        }));
+        let made = Rc::new(RefCell::new(None));
+        let (out, disk) = (made.clone(), Rc::new(FarDisk(far.clone())));
+        let location = Location {
+            path: path.into(),
+            workspace: Some("/w".into()),
+        };
+        let choices = Choices {
+            ui: "Liberation Sans".into(),
+            mono: "Liberation Mono".into(),
+            syntax: paseo_highlight::Theme::One,
+        };
+        let driver = Driver::open(size(px(1000.), px(700.)), Preference::Auto, |_, cx| {
+            out.replace(Some(cx.entity()));
+            let file = cx.new(|cx| {
+                let mut file =
+                    FileView::new(location, choices, Reader::Computer).editable(disk, cx);
+                assert!(!file.needs_bytes(Content::Text, 10));
+                let found = FileState::Found {
+                    content: Content::Text,
+                    size: 10,
+                    bytes: Bytes::Loading,
+                };
+                file.tell(found, cx);
+                file
+            });
+            Tab { file: Some(file) }
+        });
+        let tab = made.take().expect("it was made");
+        let mut person = Self { driver, tab, far };
+        person.driver.wait(MOMENT);
+        person
+    }
+
+    /// Clicks into the text and goes to its end.
+    fn writes(text: &str) -> Self {
+        let mut person = Self::opens(PATH, text);
+        person.click(&names::EDITOR);
+        person.presses("ctrl-end");
+        person
+    }
+
+    fn click(&mut self, name: &Name) {
+        self.driver.click(name);
+        self.driver.wait(MOMENT);
+    }
+
+    /// The keys as Linux has them. A Mac has Command in the place of Control.
+    fn presses(&mut self, keys: &str) {
+        let main = if cfg!(target_os = "macos") {
+            "cmd-"
+        } else {
+            "ctrl-"
+        };
+        self.driver.press(&keys.replace("ctrl-", main));
+        self.driver.wait(MOMENT);
+    }
+
+    fn types(&mut self, text: &str) {
+        self.driver.type_text(text);
+        self.driver.wait(MOMENT);
+    }
+
+    fn file<R>(&mut self, change: impl FnOnce(&mut FileView, &mut Context<FileView>) -> R) -> R {
+        let tab = self.tab.clone();
+        let made = self.driver.update(|_, cx| {
+            let file = tab.read(cx).file.clone().expect("it is open");
+            file.update(cx, change)
+        });
+        self.driver.wait(MOMENT);
+        made
+    }
+
+    fn closes(&mut self) {
+        let tab = self.tab.clone();
+        self.driver.update(|_, cx| {
+            tab.update(cx, |tab, cx| {
+                tab.file = None;
+                cx.notify();
+            });
+        });
+        self.driver.wait(MOMENT);
+    }
+
+    /// Somebody else writes it, and the daemon tells.
+    fn others(&mut self, text: Option<&str>) {
+        let news = {
+            let mut far = self.far.borrow_mut();
+            match text {
+                Some(text) => {
+                    far.put(text);
+                    News::Changed(far.version())
+                }
+                None => {
+                    far.file = None;
+                    News::Deleted
+                }
+            }
+        };
+        self.file(|file, cx| file.tell_news(news, cx));
+    }
+
+    fn disk(&self) -> String {
+        self.far.borrow().text().to_owned()
+    }
+
+    /// The whole text in the editor.
+    fn text(&mut self) -> String {
+        self.driver.press("secondary-a secondary-c");
+        let copied = |cx: &mut App| cx.read_from_clipboard()?.text();
+        self.driver.update(|_, cx| copied(cx)).unwrap_or_default()
+    }
+
+    fn label(&mut self, name: &Name) -> Option<String> {
+        self.driver.heard(name)?.label
+    }
+
+    fn cursor(&mut self) -> String {
+        let label = self.label(&names::FILE_CURSOR).expect("the cursor");
+        let numbers = label.replace("Line ", "").replace(" column ", "");
+        numbers.replace(',', ":")
+    }
+
+    fn sees(&mut self, name: &Name) -> bool {
+        self.driver.find(name).is_some()
+    }
+}
+
+#[test]
+fn it_is_saved_after_a_pause() {
+    let mut person = Person::writes("one\n");
+    assert_eq!(person.cursor(), "2:1");
+    person.types("two");
+    assert_eq!(
+        person.label(&names::FILE_STATUS).as_deref(),
+        Some("Unsaved changes")
+    );
+    assert_eq!(person.disk(), "one\n");
+    assert!(person.file(|file, _| file.is_modified()));
+    person.driver.wait(PAUSE);
+    assert_eq!(person.disk(), "one\ntwo");
+    assert!(!person.sees(&names::FILE_STATUS));
+    assert!(!person.file(|file, _| file.is_modified()));
+    person.types("!");
+    person.presses("secondary-s");
+    assert_eq!(person.disk(), "one\ntwo!");
+}
+
+#[test]
+fn closing_saves_what_was_just_typed() {
+    let mut person = Person::writes("one ");
+    person.types("two");
+    person.closes();
+    assert_eq!(person.disk(), "one two");
+}
+
+#[test]
+fn closing_while_it_is_saved_saves_the_rest() {
+    let mut person = Person::writes("");
+    person.far.borrow_mut().takes = Duration::from_secs(4);
+    person.types("one");
+    person.presses("secondary-s");
+    assert!(person.sees(&names::FILE_SAVING));
+    person.types(" two");
+    person.closes();
+    person.driver.wait(Duration::from_secs(10));
+    assert_eq!(person.disk(), "one two");
+    assert_eq!(person.far.borrow().writes, 2);
+}
+
+#[test]
+fn closing_does_not_write_over_others() {
+    let mut person = Person::writes("");
+    person.far.borrow_mut().takes = Duration::from_secs(4);
+    person.types("one");
+    person.presses("secondary-s");
+    person.types(" two");
+    person.far.borrow_mut().put("other");
+    person.closes();
+    person.driver.wait(Duration::from_secs(10));
+    assert_eq!(person.disk(), "other");
+}
+
+#[test]
+fn a_slow_connection_gets_everything_in_the_end() {
+    let mut person = Person::writes("");
+    person.far.borrow_mut().takes = Duration::from_secs(3);
+    let mut all = String::new();
+    for part in ["one ", "two ", "three ", "four ", "five "] {
+        person.types(part);
+        all.push_str(part);
+        person.driver.wait(PAUSE);
+        assert_eq!(person.text(), all);
+        person.presses("right");
+    }
+    person.driver.wait(Duration::from_secs(10));
+    assert_eq!(person.disk(), all);
+    assert!(!person.sees(&names::FILE_CONFLICT));
+}
+
+#[test]
+fn a_broken_connection_leaves_the_text() {
+    let mut person = Person::writes("");
+    person.far.borrow_mut().is_broken = true;
+    person.types("one");
+    person.driver.wait(PAUSE);
+    assert_eq!(
+        person.label(&names::FILE_STATUS).as_deref(),
+        Some("Save failed")
+    );
+    // The owner looks for the file meanwhile, and finds nothing.
+    person.file(|file, cx| file.tell(FileState::Failed("No connection".into()), cx));
+    person.file(|file, cx| file.tell(FileState::Loading, cx));
+    person.types(" two");
+    person.far.borrow_mut().is_broken = false;
+    person.driver.wait(PAUSE);
+    assert_eq!(person.disk(), "one two");
+    assert!(!person.sees(&names::FILE_STATUS));
+}
+
+#[test]
+fn a_file_that_can_not_be_read_is_tried_again() {
+    let mut person = Person::opens(PATH, "one");
+    person.far.borrow_mut().is_broken = true;
+    person.file(|file, cx| {
+        file.discard();
+        file.tell(FileState::Loading, cx);
+        let found = FileState::Found {
+            content: Content::Text,
+            size: 3,
+            bytes: Bytes::Loading,
+        };
+        file.tell(found, cx);
+    });
+    assert_eq!(
+        person.label(&names::FILE_MESSAGE).as_deref(),
+        Some("No connection")
+    );
+    person.far.borrow_mut().is_broken = false;
+    person.click(&names::FILE_RETRY);
+    assert!(person.sees(&names::EDITOR));
+}
+
+#[test]
+fn the_person_chooses_between_two_texts() {
+    let mut person = Person::writes("one");
+    person.types(" mine");
+    person.others(Some("other"));
+    assert_eq!(
+        person.label(&names::FILE_CONFLICT).as_deref(),
+        Some("Changed on disk")
+    );
+    person.driver.wait(PAUSE);
+    assert_eq!(person.disk(), "other");
+    person.click(&names::FILE_RELOAD);
+    person.driver.click(&question::NO);
+    person.driver.wait(MOMENT);
+    person.click(&names::EDITOR);
+    assert_eq!(person.text(), "one mine");
+    person.click(&names::FILE_OVERWRITE);
+    assert_eq!(person.disk(), "one mine");
+    assert!(!person.sees(&names::FILE_CONFLICT));
+
+    person.click(&names::EDITOR);
+    person.types("!");
+    person.others(Some("other again"));
+    person.click(&names::FILE_RELOAD);
+    person.driver.click(&question::YES);
+    person.driver.wait(MOMENT);
+    person.click(&names::EDITOR);
+    assert_eq!(person.text(), "other again");
+    assert!(!person.sees(&names::FILE_CONFLICT));
+}
+
+#[test]
+fn a_text_that_nobody_changed_follows_the_disk() {
+    let mut person = Person::writes("one\ntwo");
+    person.others(Some("other"));
+    assert_eq!(person.cursor(), "1:6");
+    assert_eq!(person.text(), "other");
+    person.others(None);
+    assert_eq!(
+        person.label(&names::FILE_CONFLICT).as_deref(),
+        Some("File deleted on disk")
+    );
+    assert!(!person.sees(&names::FILE_RELOAD));
+    assert_eq!(person.text(), "other");
+}
+
+#[test]
+fn nothing_is_saved_while_the_tab_asks() {
+    let mut person = Person::writes("one");
+    person.types(" two");
+    person.file(FileView::hold);
+    person.driver.wait(PAUSE);
+    assert_eq!(person.disk(), "one");
+    person.file(FileView::let_go);
+    assert_eq!(person.disk(), "one two");
+    person.types(" three");
+    person.file(FileView::hold);
+    person.driver.wait(PAUSE);
+    person.file(|file, _| file.discard());
+    person.closes();
+    person.driver.wait(PAUSE);
+    assert_eq!(person.disk(), "one two");
+}
+
+#[test]
+fn lines_end_as_they_did() {
+    let mut person = Person::writes("\u{feff}one\r\ntwo");
+    person.presses("enter");
+    person.types("three");
+    person.presses("secondary-s");
+    assert_eq!(person.disk(), "\u{feff}one\r\ntwo\r\nthree");
+}
+
+#[test]
+fn the_keys_move_the_caret_and_change_the_text() {
+    let mut person = Person::writes("fn main() {\n    one();\n    two\n}\n");
+    person.presses("up up up end");
+    assert_eq!(person.cursor(), "2:11");
+    person.presses("up");
+    assert_eq!(person.cursor(), "1:11");
+    person.presses("ctrl-end up up home");
+    assert_eq!(person.cursor(), "3:5");
+    person.presses("home");
+    assert_eq!(person.cursor(), "3:1");
+    // It remembers where it was while it goes through a shorter line.
+    person.presses("end down up");
+    assert_eq!(person.cursor(), "3:8");
+    person.types("();");
+    person.presses("enter");
+    person.types("x");
+    person.presses("tab shift-tab backspace");
+    person.types("three();");
+    assert_eq!(
+        person.text(),
+        "fn main() {\n    one();\n    two();\n    three();\n}\n"
+    );
+    person.presses("ctrl-end up up alt-up");
+    person.driver.wait(PAUSE);
+    person.presses("ctrl-shift-k");
+    assert_eq!(person.text(), "fn main() {\n    one();\n    two();\n}\n");
+    person.presses("ctrl-z ctrl-z");
+    person.presses("ctrl-shift-z");
+    assert_eq!(
+        person.text(),
+        "fn main() {\n    one();\n    three();\n    two();\n}\n"
+    );
+}
+
+#[test]
+fn tab_leaves_the_editor_only_after_escape() {
+    let mut person = Person::writes("one");
+    person.presses("tab");
+    assert_eq!(person.text(), "  one");
+    assert!(person.driver.has_focus(&names::EDITOR));
+    person.presses("escape escape shift-tab");
+    assert!(!person.driver.has_focus(&names::EDITOR));
+    assert!(person.file(|file, _| file.is_modified()));
+    person.click(&names::EDITOR);
+    assert_eq!(person.text(), "  one");
+}
+
+#[test]
+fn a_line_is_copied_and_cut_without_being_selected() {
+    let mut person = Person::writes("one\ntwo\nthree");
+    person.presses("up ctrl-c ctrl-v");
+    assert_eq!(person.text(), "one\ntwo\ntwo\nthree");
+    person.presses("ctrl-home ctrl-x");
+    assert_eq!(person.text(), "two\ntwo\nthree");
+    let other = ClipboardItem::new_string("a\r\nb".into());
+    person.driver.update(|_, cx| cx.write_to_clipboard(other));
+    person.presses("ctrl-home ctrl-v");
+    assert_eq!(person.text(), "a\nbtwo\ntwo\nthree");
+}
+
+#[test]
+fn the_caret_is_followed_and_wrapped_rows_are_rows() {
+    let mut person = Person::opens("a.md", "");
+    person.click(&names::FILE_SOURCE);
+    person.click(&names::EDITOR);
+    // Liberation Mono at 12 points is about 7.2 wide, so this needs several rows.
+    person.types(&"word ".repeat(100));
+    let cursor = person.cursor();
+    person.presses("up");
+    assert_ne!(person.cursor(), cursor);
+    assert!(person.cursor().starts_with("1:"));
+    person.presses("down");
+    assert_eq!(person.cursor(), cursor);
+    person.presses("up home");
+    let start = person.cursor();
+    person.presses("end home");
+    assert_eq!(person.cursor(), start);
+    person.presses("home");
+    assert_eq!(person.cursor(), "1:1");
+    person.presses("ctrl-end");
+    for _ in 0..60 {
+        person.presses("enter");
+    }
+    assert_eq!(person.cursor(), "61:1");
+    // Going up by a page and down again comes back.
+    person.presses("pageup pagedown");
+    assert_eq!(person.cursor(), "61:1");
+}
+
+#[test]
+fn the_mouse_puts_the_caret_and_selects() {
+    let mut person = Person::writes("one two\nthree");
+    let place = person.driver.find(&names::EDITOR).expect("the editor");
+    let at = |x: f32, line: f32| place.origin + point(px(27. + x), px(16. + 17.4 * line + 8.));
+    person.driver.click_at(at(7.2 * 4., 0.));
+    person.driver.wait(MOMENT);
+    assert_eq!(person.cursor(), "1:5");
+    person.driver.update(|window, cx| {
+        let shift = Modifiers::shift();
+        let position = at(7.2 * 2., 1.);
+        for event in [
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position,
+                modifiers: shift,
+                click_count: 1,
+                first_mouse: false,
+            }),
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: gpui::MouseButton::Left,
+                position,
+                modifiers: shift,
+                click_count: 1,
+            }),
+        ] {
+            window.dispatch_event(event, cx);
+        }
+    });
+    person.types("-");
+    assert_eq!(person.text(), "one -ree");
+}
+
+#[test]
+fn the_preview_shows_what_was_typed() {
+    let mut person = Person::opens("a.md", "");
+    person.click(&names::FILE_SOURCE);
+    person.click(&names::EDITOR);
+    person.types("# Title");
+    person.click(&names::FILE_PREVIEW);
+    assert!(person.sees(&names::MARKDOWN) && !person.sees(&names::FILE_CURSOR));
+    person.click(&names::FILE_SOURCE);
+    person.click(&names::EDITOR);
+    person.presses("ctrl-z");
+    assert_eq!(person.text(), "", "what was typed can still be undone");
+}

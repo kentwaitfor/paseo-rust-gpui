@@ -4,20 +4,48 @@
 //!   cargo run -p paseo-files-view --example file-pictures -- <folder> [part of a name]
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 use std::{env, fs};
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, Subscription, Window, div, point, px, size};
+use gpui::{App, Context, Entity, Subscription, Task, Window, div, point, px, size};
 use paseo_content::links::{PicturePlace, picture_place};
+use paseo_files::draft::{Contents, NotRead, NotWritten, Version, Write};
 use paseo_files::{Content, Reader};
-use paseo_files_view::{Bytes, FileEvent, FileState, FileView, Location};
+use paseo_files_view::{Bytes, Disk, FileEvent, FileState, FileView, Location};
 use paseo_ui::content::{Choices, Picture};
 use paseo_ui::driver::{Step, picture_after};
 use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
 
 const WORKSPACE: &str = "/w";
+const VERSION: Version = Version {
+    modified_at: String::new(),
+    revision: None,
+};
+
+/// Keeps nothing, and somebody else has always written `conflict.rs` meanwhile.
+struct Stand {
+    bytes: Arc<[u8]>,
+    was_changed: bool,
+}
+
+impl Disk for Stand {
+    fn read(&self, _: &mut App) -> Task<Result<Contents, NotRead>> {
+        Task::ready(Ok(Contents {
+            bytes: self.bytes.clone(),
+            version: VERSION,
+        }))
+    }
+
+    fn write(&self, _: Write, _: &mut App) -> Task<Result<Version, NotWritten>> {
+        Task::ready(match self.was_changed {
+            true => Err(NotWritten::Changed),
+            false => Ok(VERSION),
+        })
+    }
+}
 
 struct Page {
     file: Entity<FileView>,
@@ -41,7 +69,17 @@ impl Page {
             mono: "Liberation Mono".into(),
             syntax: paseo_highlight::Theme::One,
         };
-        let file = cx.new(|_| FileView::new(location, choices, Reader::Computer));
+        let disk = Rc::new(Stand {
+            bytes: bytes.clone(),
+            was_changed: name == "conflict.rs",
+        });
+        let file = cx.new(|cx| {
+            let file = FileView::new(location, choices, Reader::Computer);
+            match content {
+                Content::Text => file.editable(disk, cx),
+                _ => file,
+            }
+        });
         let subscription = cx.subscribe(&file, move |page, _, event: &FileEvent, cx| {
             if let FileEvent::Wanted(source) = event {
                 page.show_picture(&folder, source, cx);
@@ -49,7 +87,12 @@ impl Page {
         });
         let state = FileState::Found {
             content,
-            size: bytes.len() as u64,
+            // As it is in the end.
+            size: match name {
+                "conflict.rs" => 10,
+                "edit.rs" => 81,
+                _ => bytes.len() as u64,
+            },
             bytes: Bytes::Read(bytes),
         };
         file.update(cx, |file, cx| file.tell(state, cx));
@@ -94,6 +137,8 @@ fn cases() -> Vec<(&'static str, &'static str, Vec<Step>)> {
     let at = |x, y| point(px(x), px(y));
     let pause = Step::Wait(Duration::from_millis(300));
     let source = Step::Click(at(838., 89.), 1);
+    let text = Step::Click(at(600., 436.), 1);
+    let blink = Step::Wait(Duration::from_millis(100));
     // The middle of the picture, and the button that makes it larger.
     let hover = Step::MoveTo(at(600., 436.));
     let larger = Step::Click(at(817., 95.), 1);
@@ -114,6 +159,41 @@ fn cases() -> Vec<(&'static str, &'static str, Vec<Step>)> {
             "photo-near",
             "photo.jpg",
             vec![hover, pause, larger, pause, larger],
+        ),
+        // The caret blinks, and is seen again after so long.
+        (
+            "end",
+            "long.rs",
+            vec![text, Step::Press("ctrl-end"), blink, blink, blink, blink],
+        ),
+        (
+            "edit",
+            "edit.rs",
+            vec![
+                text,
+                Step::Press("ctrl-home"),
+                Step::Write("// Typed."),
+                Step::Press("enter"),
+                Step::Write("use a::b;"),
+                Step::Press("enter down shift-down shift-right"),
+                blink,
+                blink,
+                blink,
+                blink,
+            ],
+        ),
+        (
+            "conflict",
+            "conflict.rs",
+            vec![
+                text,
+                Step::Press("ctrl-home"),
+                Step::Write("// Typed."),
+                blink,
+                blink,
+                blink,
+                blink,
+            ],
         ),
         ("phone-source", "long.rs", vec![]),
         ("phone-markdown", "notes.md", vec![]),
@@ -140,7 +220,8 @@ fn main() {
                 Step::Wait(Duration::from_secs(1)),
             ];
             steps.extend(own);
-            steps.push(Step::Wait(Duration::from_secs(1)));
+            // In small parts, because one that starts another only does so at the end of a part.
+            steps.extend([Step::Wait(Duration::from_millis(100)); 10]);
             let picture = format!("file-{case}-{theme:?}-port.png").to_lowercase();
             let repo = folder.join("repo");
             picture_after(

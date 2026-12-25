@@ -492,18 +492,11 @@ pub fn picture_after<V: Render + 'static>(
             gpui::AppContext::new(cx, |cx| view(window, cx))
         })
         .expect("a window that is never shown");
+    // Only a window in front is told about its focus.
+    app.update_window(window.into(), |_, window, _| window.activate_window())
+        .expect("the window is still there");
     app.run_until_parked();
     for step in steps {
-        if let Step::Press(keys) = step {
-            for key in keys.split_whitespace() {
-                let key = Keystroke::parse(key).expect("a key");
-                app.update_window(window.into(), |_, window, cx| {
-                    window.dispatch_keystroke(key, cx);
-                })
-                .expect("the window is open");
-                app.run_until_parked();
-            }
-        }
         for event in step.events() {
             app.update_window(window.into(), |_, window, cx| {
                 window.dispatch_event(event, cx)
@@ -524,6 +517,17 @@ pub fn picture_after<V: Render + 'static>(
                         window.dispatch_keystroke(key, cx);
                     };
                     app.update_window(window.into(), write)
+                        .expect("the window is still there");
+                    app.run_until_parked();
+                }
+            }
+            Step::Press(keys) => {
+                for key in keys.split(' ') {
+                    let key = Keystroke::parse(key).expect("a key");
+                    let press = |_, window: &mut Window, cx: &mut App| {
+                        window.dispatch_keystroke(key, cx);
+                    };
+                    app.update_window(window.into(), press)
                         .expect("the window is still there");
                     app.run_until_parked();
                 }
