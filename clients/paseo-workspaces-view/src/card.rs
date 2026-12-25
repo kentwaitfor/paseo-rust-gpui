@@ -109,6 +109,13 @@ impl ListView {
         cx.notify();
     }
 
+    /// Something opened that it would lie over.
+    pub(crate) fn drop_card(&mut self, cx: &mut Context<Self>) {
+        if self.cards.open.take().is_some() {
+            cx.notify();
+        }
+    }
+
     pub(crate) fn leave_card(&mut self, cx: &mut Context<Self>) {
         let Some(card) = self.cards.open.take() else {
             return;
