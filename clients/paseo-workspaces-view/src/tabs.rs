@@ -26,7 +26,7 @@ use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shortcut::Shortcut;
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
-use paseo_workspaces::{Closing, Subject, Tab, closable, row_scrolls, tab_widths};
+use paseo_workspaces::{Closing, Subject, Tab, can_close, row_scrolls, tab_widths};
 
 use crate::ago::ago;
 use crate::mark::{self, Backdrop};
@@ -185,7 +185,7 @@ impl TabsView {
         };
         let row = self.tabs.iter().map(|tab| &tab.subject);
         let close = |name: &str, label: &'static str, icon: Icon, closing: Closing| {
-            let can_be_done = closable(&closing.of(row.clone(), subject)).is_some();
+            let can_be_done = can_close(&closing.of(row.clone(), subject));
             let event = TabsEvent::Close(closing, subject.clone());
             Entry::from(item(name, label, icon, event).disabled(!can_be_done))
         };
@@ -351,7 +351,7 @@ impl TabsView {
             let (menu, close) = (tab.subject.clone(), tab.subject.clone());
             let left = tab.subject.clone();
             let button = button.on_click(Self::on_press(TabsEvent::Select(menu.clone()), cx));
-            let can_close = closable(&[&tab.subject]).is_some();
+            let can_close = can_close(&[&tab.subject]);
             let cross = can_close.then(|| self.draw_cross(tab, group.clone(), cx));
             div()
                 .named(Name::of(group.as_ref(), "frame"))
