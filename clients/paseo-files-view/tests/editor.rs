@@ -978,3 +978,117 @@ fn a_dialog_goes_when_another_place_is_clicked() {
     person.types("kx");
     assert_eq!(person.saved(), "one\nwo\n");
 }
+
+#[test]
+fn code_goes_sideways_and_words_wrap() {
+    let line = "word ".repeat(100);
+    for (path, column) in [("a.ts", "1:1"), ("notes.md", "1:")] {
+        let mut person = Person::opens(path, &line);
+        if path == "notes.md" {
+            person.click(&names::FILE_SOURCE);
+        }
+        person.click(&names::EDITOR);
+        person.presses("ctrl-end up");
+        let cursor = person.cursor();
+        assert_eq!(cursor == "1:1", column == "1:1", "{path}: {cursor}");
+    }
+}
+
+#[test]
+fn a_page_follows_the_disk_in_its_preview() {
+    let mut person = Person::opens("a.md", "# One");
+    person.others(Some("# Two\n\nmore"));
+    assert!(person.sees(&names::MARKDOWN));
+    person.others(None);
+    assert!(person.sees(&names::FILE_CONFLICT));
+    person.others(Some("# Three"));
+    assert!(!person.sees(&names::FILE_CONFLICT));
+    person.click(&names::FILE_SOURCE);
+    person.click(&names::EDITOR);
+    assert_eq!(person.text(), "# Three");
+}
+
+#[test]
+fn the_text_is_searched_without_a_connection() {
+    let mut person = Person::writes("disk");
+    person.far.borrow_mut().is_broken = true;
+    person.presses("ctrl-a");
+    person.types("needle needle");
+    person.presses("ctrl-home ctrl-f");
+    person.types("needle");
+    assert_eq!(person.found(), "1 of 2");
+    assert_eq!(person.disk(), "disk");
+}
+
+#[test]
+fn several_lines_are_not_looked_for() {
+    let mut person = Person::writes("one\ntwo\none");
+    person.presses("ctrl-a ctrl-f");
+    let field = person.driver.heard(&find_field()).unwrap().value;
+    assert_eq!(field.as_deref().unwrap_or_default(), "");
+    person.types("one");
+    assert_eq!(person.found(), "1 of 2");
+}
+
+#[test]
+fn what_is_replaced_is_what_the_bar_shows() {
+    let mut person = Person::writes("one two one");
+    person.presses("ctrl-home ctrl-f");
+    person.types("one");
+    person.presses("ctrl-a");
+    person.types("two");
+    let [more, replacement, all] =
+        [Names::more, Names::replacement, Names::replace_all].map(|name| name(&names::FILE_FIND));
+    person.click(&more);
+    person.click(&replacement);
+    person.types("2");
+    // The key for the bar goes back to its first field, and selects what is in it.
+    person.presses("ctrl-f");
+    assert!(person.driver.has_focus(&find_field()));
+    person.types("one");
+    assert_eq!(person.found(), "2 of 2");
+    person.click(&all);
+    person.click(&names::EDITOR);
+    assert_eq!(person.text(), "2 two 2");
+}
+
+#[test]
+fn closing_the_bar_goes_back_to_the_text() {
+    let mut person = Person::writes("one");
+    for width in [1000., 390.] {
+        person.driver.resize(size(px(width), px(700.)));
+        person.driver.wait(MOMENT);
+        person.click(&names::EDITOR);
+        person.presses("ctrl-f");
+        assert!(person.sees(&names::FILE_FIND), "{width}");
+        person.click(&Names::close(&names::FILE_FIND));
+        assert!(!person.sees(&names::FILE_FIND), "{width}");
+        assert!(person.driver.has_focus(&names::EDITOR), "{width}");
+    }
+}
+
+#[test]
+fn going_to_a_line_leaves_the_bar() {
+    let mut person = Person::writes(&"needle\n".repeat(11));
+    person.presses("ctrl-home ctrl-f");
+    person.types("needle");
+    assert_eq!(person.found(), "1 of 11");
+    person.click(&names::EDITOR);
+    person.presses("ctrl-alt-g");
+    person.types("7");
+    person.presses("enter");
+    assert_eq!(person.cursor(), "7:1");
+    assert_eq!(person.found(), "11 matches");
+}
+
+/// Until it is read again it can't be told from a folder that took its place.
+#[test]
+fn a_text_stays_while_its_file_is_away() {
+    let mut person = Person::writes("mine");
+    person.others(None);
+    assert!(person.sees(&names::FILE_CONFLICT));
+    assert_eq!(person.text(), "mine");
+    person.others(Some("theirs"));
+    assert!(!person.sees(&names::FILE_CONFLICT));
+    assert_eq!(person.text(), "theirs");
+}

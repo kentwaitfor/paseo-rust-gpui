@@ -7,6 +7,7 @@ use gpui::{Context, Entity, Subscription, Window};
 use paseo_files::{Answer, Change, Entry, Folders, Found, Link, Preferences, Request, parent};
 use paseo_files_view::{Files, FilesEvent};
 use paseo_ui::file_menu::Offers;
+use paseo_ui::shell::FocusNext;
 
 pub struct Daemon {
     pub files: Entity<Files>,
@@ -18,6 +19,9 @@ pub struct Daemon {
     pub is_slow: bool,
     waiting: Vec<(Request, String)>,
     pub fails: Option<String>,
+    /// Why it changes nothing.
+    #[allow(dead_code, reason = "the pictures use the rest")]
+    pub refuses: Option<String>,
     /// What it did not answer by itself.
     pub heard: Vec<FilesEvent>,
     _subscription: Subscription,
@@ -40,6 +44,7 @@ impl Daemon {
             is_slow: false,
             waiting: vec![],
             fails: None,
+            refuses: None,
             heard: vec![],
         }
     }
@@ -83,6 +88,13 @@ impl Daemon {
                         files.listed(request, &Answer::Outdated, window, cx);
                     });
                 }
+            }
+            FilesEvent::Change(change) if self.refuses.is_some() => {
+                let problem = self.refuses.clone();
+                files.update(cx, |files, cx| {
+                    files.changed(change, Err(problem), window, cx);
+                });
+                self.heard.push(event.clone());
             }
             FilesEvent::Change(change) => {
                 let place = self.make(change);
@@ -177,6 +189,10 @@ impl Daemon {
 
 impl Render for Daemon {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        self.files.clone()
+        // As the window of the app does.
+        gpui::div()
+            .size_full()
+            .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
+            .child(self.files.clone())
     }
 }

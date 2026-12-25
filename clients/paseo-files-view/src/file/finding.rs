@@ -2,12 +2,13 @@
 
 use gpui::prelude::*;
 use gpui::{Bounds, Context, Entity, KeyDownEvent, Pixels, Subscription, Window, div, px};
+use paseo_files::Reader;
 use paseo_ui::content::{Chosen, Covered, Source};
 use paseo_ui::find_bar::{FindBar, FindEvent, is_find};
 use paseo_ui::overlay;
 use paseo_ui::shortcut::Keyboard;
 
-use super::{Body, FileView, Presentation, Text};
+use super::{Body, FileView, Text};
 use crate::names;
 
 /// Between the bar and the edges of the page.
@@ -34,7 +35,15 @@ impl FileView {
         };
         if self.finding.is_none() {
             source.update(cx, Source::open_finding);
-            let bar = cx.new(|cx| FindBar::new(names::FILE_FIND, window, cx).replacing(window, cx));
+            let can_replace = self.editing.is_some();
+            let bar = cx.new(|cx| {
+                let bar = FindBar::new(names::FILE_FIND, window, cx);
+                if can_replace {
+                    bar.replacing(window, cx)
+                } else {
+                    bar
+                }
+            });
             let query = source.read(cx).query();
             let (text, replacement) = (query.search().to_owned(), query.replacement().to_owned());
             let found = source.read(cx).found();
@@ -55,7 +64,7 @@ impl FileView {
         true
     }
 
-    /// Only the editor has it.
+    /// The source that is seen, if its text can be searched. In the original, that is so in a browser.
     pub(super) fn searchable(&self) -> Option<Entity<Source>> {
         let Body::Text(Text {
             source: Some((source, _)),
@@ -64,7 +73,7 @@ impl FileView {
         else {
             return None;
         };
-        let is_seen = self.presentation() == Presentation::Editable && !self.shows_preview();
+        let is_seen = self.reader == Reader::Computer && !self.shows_preview();
         is_seen.then(|| source.clone())
     }
 
