@@ -43,6 +43,7 @@ enum Painter {
     Sidebar,
     Tabs,
     Switcher,
+    /// A list that opens over the chat.
     Panel,
 }
 
@@ -65,21 +66,21 @@ impl Backdrop {
         }
     }
 
-    pub(crate) fn of_choice(item: SharedString, is_active: bool) -> Self {
-        Self {
-            item,
-            is_selected: is_active,
-            of: Painter::Switcher,
-            is_lit: false,
-        }
-    }
-
     /// In a list that opens over the chat.
     pub(crate) fn of_panel(item: SharedString) -> Self {
         Self {
             item,
             is_selected: false,
             of: Painter::Panel,
+            is_lit: false,
+        }
+    }
+
+    pub(crate) fn of_choice(item: SharedString, is_active: bool) -> Self {
+        Self {
+            item,
+            is_selected: is_active,
+            of: Painter::Switcher,
             is_lit: false,
         }
     }

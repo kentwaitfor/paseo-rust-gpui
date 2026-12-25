@@ -467,7 +467,12 @@ fn a_size_is_kept_when_its_field_is_left() {
 fn the_width_and_the_colors_of_code_are_kept() {
     let (mut driver, app) = started([1200., 1500.]);
     driver.click(&names::app_page(AppPage::Appearance));
+    let width = |driver: &mut Driver| driver.update(|_, cx| cx.theme().content_width);
+    assert_eq!(width(&mut driver), px(820.));
     driver.click(&names::content_width("wide"));
+    assert_eq!(width(&mut driver), px(1200.));
+    driver.click(&names::theme(ThemeChoice::Midnight.as_str()));
+    assert_eq!(width(&mut driver), px(1200.));
     driver.click(&names::select("syntax"));
     driver.click(&names::answer("nord"));
     let settings = driver.update(|_, cx| app.choices.read(cx).settings().clone());

@@ -24,12 +24,11 @@ pub(crate) fn header(
     window: &Window,
     cx: &App,
 ) -> Div {
-    let close = (names::SHEET_CLOSE, close);
     let words = Heading {
         title,
         ..Heading::default()
     };
-    heading(words, back, close, sizing, window, cx)
+    heading(words, back, (names::SHEET_CLOSE, close), sizing, window, cx)
 }
 
 /// What a header says.

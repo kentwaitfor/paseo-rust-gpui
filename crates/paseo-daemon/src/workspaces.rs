@@ -256,13 +256,13 @@ mod tests {
         assert_eq!(directory.goes_with(&one, &both[..1]).await, None);
         assert!(directory.goes_with(&one, &both).await.is_some());
         directory
-            .archive(&second.workspace_id, "2026-01-01T00:00:00.000Z")
+            .archive(&second.workspace_id, "2026-01-01T00:00:00.000Z", None)
             .await
             .unwrap();
 
         assert_eq!(directory.clear_away(&one, true).await, None, "still in use");
         directory
-            .archive(&one.workspace_id, "2026-01-01T00:00:00.000Z")
+            .archive(&one.workspace_id, "2026-01-01T00:00:00.000Z", None)
             .await
             .unwrap();
         let file = Path::new(&one.cwd).join("file");

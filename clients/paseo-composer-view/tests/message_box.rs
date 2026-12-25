@@ -36,6 +36,8 @@ use serde_json::json;
 mod creating;
 #[path = "message_box/large.rs"]
 mod large;
+#[path = "message_box/writing.rs"]
+mod writing;
 
 const WIDE: Size<Pixels> = size(px(1440.), px(900.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));

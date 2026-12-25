@@ -25,6 +25,7 @@ mod reveal;
 mod rewind;
 mod row;
 mod scroll;
+mod sender;
 mod shimmer;
 mod stats;
 mod tasks;
@@ -35,7 +36,7 @@ mod when;
 mod work;
 
 pub use fork::{ForkWish, Forks, Target, TurnEnd};
-pub use known::{Known, Provider};
+pub use known::{Colleague, Known, Provider};
 pub use rewind::rewinds;
 pub use row::Sides;
 pub use stats::reported;

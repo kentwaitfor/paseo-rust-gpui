@@ -151,6 +151,24 @@ fn the_keyboard_opens_it() {
 }
 
 #[test]
+fn the_keys_open_it_again_after_escape() {
+    let mut driver = open(DESKTOP, Pointer::Mouse);
+    tab(&mut driver);
+    for key in ["enter", "space", "down"] {
+        driver.press("escape");
+        settle(&mut driver);
+        assert!(!is_there(&mut driver, &FIRST_CARD));
+        driver.press(key);
+        settle(&mut driver);
+        assert!(is_there(&mut driver, &FIRST_CARD), "{key}");
+    }
+    // In a window of another size it may not fit.
+    driver.resize(size(px(1000.), px(700.)));
+    settle(&mut driver);
+    assert!(!is_there(&mut driver, &FIRST_CARD));
+}
+
+#[test]
 fn it_does_not_follow_what_scrolls_away() {
     let mut page = None;
     let mut driver = Driver::open(DESKTOP, Preference::Auto, |_, cx| {
