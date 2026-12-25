@@ -1168,6 +1168,18 @@ impl Daemons {
         self.tell_settings(cx);
     }
 
+    /// Whoever added a host in the settings goes on with its page.
+    fn show_in_settings(&self, id: LinkId, cx: &mut Context<Self>) {
+        let shell = self.shell.upgrade();
+        let is_open = shell.is_some_and(|shell| shell.read(cx).has_front());
+        let link = self.links.get(&id).filter(|_| is_open);
+        if let Some(host) = link.and_then(|link| self.hosts.at(&link.connection)) {
+            let host = host.server_id().clone();
+            self.settings
+                .update(cx, |settings, cx| settings.show_host(host, cx));
+        }
+    }
+
     /// The setup is for the first known host.
     fn set_up(&mut self, id: LinkId, cx: &mut Context<Self>) {
         let Some(link) = self.links.get(&id) else {
@@ -1233,6 +1245,7 @@ impl Daemons {
                     daemons.set_up(id, cx);
                     let _ = form.update(cx, |form, cx| form.succeed(cx));
                     daemons.show(id, window, cx);
+                    daemons.show_in_settings(id, cx);
                 }
                 Err(failure) => {
                     client.close();
