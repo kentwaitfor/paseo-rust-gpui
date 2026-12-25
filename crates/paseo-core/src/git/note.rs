@@ -277,6 +277,27 @@ impl Note {
         self
     }
 
+    /// The name of the branch, if it can get a better one from the first agent.
+    pub fn placeholder(&self) -> Option<&str> {
+        match self.newer.first_agent_branch_auto_name.as_ref()? {
+            AutoName::Pending {
+                placeholder_branch_name: name,
+            } => Some(&name.0),
+            AutoName::Attempted { .. } => None,
+        }
+    }
+
+    /// The note once somebody looks for a better name, because that happens only once. `None` if that was so
+    /// before.
+    pub fn attempted(mut self, at: &str) -> Option<Self> {
+        let placeholder = Text(self.placeholder()?.to_owned());
+        self.newer.first_agent_branch_auto_name = Some(AutoName::Attempted {
+            placeholder_branch_name: placeholder,
+            attempted_at: Text(at.to_owned()),
+        });
+        Some(self)
+    }
+
     /// Whose files these are, if the user does not trust them.
     pub fn untrusted_source(&self) -> Option<&Source> {
         self.more.untrusted_source.as_ref()
@@ -331,6 +352,8 @@ impl std::fmt::Display for Note {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -429,5 +452,20 @@ mod tests {
                 r#"{"headRef":"a","headRepositoryOwner":"Some-One","localBranchName":"b"}"#;
             assert_eq!(note(other).renamed(before, "b"), Some(note(expected)));
         }
+    }
+
+    #[test]
+    fn a_better_name_is_looked_for_only_once() {
+        assert_eq!(Note::new("a", "main", false).placeholder(), None);
+        let note = Note::new("a", "main", true);
+        assert_eq!(note.placeholder(), Some("a"));
+        let note = note.attempted("now").unwrap();
+        assert_eq!(note.placeholder(), None);
+        let expected = json!({
+            "status": "attempted", "placeholderBranchName": "a", "attemptedAt": "now",
+        });
+        let written: Value = serde_json::from_str(&note.to_string()).unwrap();
+        assert_eq!(written["firstAgentBranchAutoName"], expected);
+        assert_eq!(note.attempted("later"), None);
     }
 }
