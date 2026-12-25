@@ -22,6 +22,7 @@ use paseo_workspaces::{Abilities as WorkspaceAbilities, adding, importing};
 use crate::adding::AddsProjects;
 use crate::archiving::ArchivesWorkspaces;
 use crate::importing::ImportsSessions;
+use crate::labels::LabelsWorkspaces;
 use crate::removing::RemovesProjects;
 use crate::workspaces::ChangesWorkspaces;
 
@@ -73,7 +74,12 @@ pub enum History {
 }
 
 pub trait Daemon:
-    AddsProjects + ArchivesWorkspaces + ChangesWorkspaces + ImportsSessions + RemovesProjects
+    AddsProjects
+    + ArchivesWorkspaces
+    + ChangesWorkspaces
+    + ImportsSessions
+    + LabelsWorkspaces
+    + RemovesProjects
 {
     /// The user looks at the chat with this agent, and at no other. What its provider started comes
     /// to [`Screens::follow_subagents`](crate::Screens::follow_subagents) from now on.
@@ -208,5 +214,7 @@ pub struct Told {
     /// And with the sessions of its providers.
     pub sessions: importing::Abilities,
     pub workspaces: WorkspaceAbilities,
+    /// Whether its workspaces can have labels.
+    pub has_labels: bool,
     pub directory: directory::Shown,
 }

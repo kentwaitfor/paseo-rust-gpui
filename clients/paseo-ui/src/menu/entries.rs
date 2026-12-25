@@ -1,6 +1,6 @@
 //! What a menu holds.
 
-use gpui::{Pixels, SharedString};
+use gpui::{AnyView, Pixels, SharedString};
 
 use crate::color::Color;
 use crate::icon::Icon;
@@ -20,6 +20,11 @@ pub enum Entry<A> {
     Separator,
     /// Something to read, with a value at the end of its line if there is one.
     Hint(SharedString, Option<SharedString>),
+    /// Why something did not work.
+    Problem(Name, SharedString),
+    /// Something of its own, such as a field to write in. It has the keyboard first, so tell the
+    /// menu what it does not need: see [`Menu::hear_from_content`](super::Menu::hear_from_content).
+    Content(AnyView),
 }
 
 impl<A> From<Item<A>> for Entry<A> {
@@ -64,6 +69,7 @@ pub(super) enum Front {
     /// Muted, if it has no color.
     Icon(Icon, Pixels, Option<Color>),
     Swatch(Option<Color>),
+    Dot(Color),
 }
 
 /// Whether an item is chosen, for one that can be.
@@ -137,6 +143,13 @@ impl<A> Item<A> {
     #[must_use]
     pub const fn icon(self, icon: Icon) -> Self {
         self.icon_of(icon, icon::MD)
+    }
+
+    /// A dot of this color in place of an icon, for what is known by its color.
+    #[must_use]
+    pub const fn colored(mut self, color: Color) -> Self {
+        self.front = Some(Front::Dot(color));
+        self
     }
 
     /// Paseo draws some of them smaller than others.

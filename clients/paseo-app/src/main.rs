@@ -4,6 +4,7 @@ mod adding;
 mod daemon;
 mod hosts;
 mod importing;
+mod labels;
 mod project_config;
 mod settings;
 mod storage;

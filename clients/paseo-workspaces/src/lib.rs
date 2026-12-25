@@ -15,6 +15,7 @@ mod collation;
 mod elsewhere;
 pub mod importing;
 mod key;
+mod labels;
 mod layouts;
 mod list;
 mod project;
@@ -36,6 +37,10 @@ pub use change::{ChangeRequest, ChangeState, CheckKind, Checks};
 pub use closing::{Closing, Loss, Question, can_close};
 pub use elsewhere::Elsewhere;
 pub use key::{HostId, ProjectHome, ProjectKey, WorkspaceKey};
+pub use labels::{
+    Access, Assignment, Catalog, Choice, Choosing, Label, LabelColor, LabelKey, LabelName,
+    NewLabel, Outcome,
+};
 pub use layouts::Layouts;
 pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
 pub use project::{Host, Placed, Told, placed};

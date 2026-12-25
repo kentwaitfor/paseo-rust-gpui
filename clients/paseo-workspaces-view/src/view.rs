@@ -5,8 +5,9 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, Context, Div, Entity, EventEmitter, MouseDownEvent, Pixels, Point,
-    ScrollHandle, Subscription, Task, Window, div, linear_color_stop, linear_gradient, point, px,
+    AnyElement, AnyView, App, Context, Div, Entity, EventEmitter, Keystroke, MouseDownEvent,
+    Pixels, Point, ScrollHandle, Subscription, Task, Window, div, linear_color_stop,
+    linear_gradient, point, px,
 };
 use jiff::Zoned;
 use paseo_client::chat::Time;
@@ -16,22 +17,23 @@ use paseo_ui::floating::Side;
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
-use paseo_ui::menu::{Menu, MenuEvent};
+use paseo_ui::menu::{Menu, MenuEvent, OpenedSubmenu};
 use paseo_ui::names::{Named, SIDEBAR_DISPLAY, SIDEBAR_WORKSPACES};
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::covered_end_of_list;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast;
 use paseo_workspaces::{
-    Action, Body, Empty, Fold, Group, GroupKey, List, More, Pinned, ProjectHome, ProjectKey, Row,
-    Rows, Workspace, WorkspaceKey,
+    Action, Assignment, Body, Catalog, Empty, Fold, Group, GroupKey, List, More, Outcome, Pinned,
+    ProjectHome, ProjectKey, Row, Rows, Workspace, WorkspaceKey,
 };
 
 use crate::ago::{ago, until};
 use crate::card::Cards;
 use crate::empty::{ADD_PROJECT, CLEAR_FILTERS, IMPORT_SESSION, Offer, loading};
 use crate::group;
-use crate::menu::{self, Kebab, ProjectAction};
+use crate::labels::{self, FormEvent, Labelling};
+use crate::menu::{self, Kebab, MenuAction, ProjectAction};
 use crate::names;
 use crate::renaming::{Settled, TitleField};
 use crate::row::{self, Extras, Heard, Presses};
@@ -50,6 +52,8 @@ pub enum ListEvent {
     Act(WorkspaceKey, Action),
     /// The user wrote this title in its row. Tell [`ListView::renamed`] what came of it.
     Rename(WorkspaceKey, String),
+    /// Gives it a label or takes one away. Tell [`ListView::labelled`] what came of it.
+    Label(WorkspaceKey, Assignment),
     /// Opens or closes a part of the list.
     Fold(Fold),
     /// "Show more" or "Show less".
@@ -79,7 +83,11 @@ pub struct ListView {
     /// The row that the mouse is over.
     hovered: Option<WorkspaceKey>,
     pub(crate) cards: Cards,
-    menu: Entity<Menu<Action>>,
+    menu: Entity<Menu<MenuAction>>,
+    /// The labels that there are.
+    catalog: Catalog,
+    /// What the menu knows of them. `None` before the first time.
+    labelling: Option<Labelling>,
     /// For a message over the end of the list.
     room: AnyView,
     /// Whose menu it is, or was last.
@@ -87,6 +95,7 @@ pub struct ListView {
     /// The rows with a field in place of their title.
     pub(crate) fields: BTreeMap<WorkspaceKey, (Entity<TitleField>, Subscription)>,
     _menu: Subscription,
+    _submenu: Subscription,
     project_menu: Entity<Menu<ProjectAction>>,
     /// Whose menu that is, or was last.
     project: Option<ProjectKey>,
@@ -136,7 +145,10 @@ impl ListView {
             project_menu,
             project: None,
             _menu: cx.subscribe_in(&menu, window, Self::hear_menu),
+            _submenu: cx.subscribe_in(&menu, window, Self::open_labels),
             menu,
+            catalog: Catalog::default(),
+            labelling: None,
             room: toast::room_in_sidebar(cx),
             hovered: None,
             cards: Cards::default(),
@@ -162,6 +174,65 @@ impl ListView {
             self.fill_project_menu(cx);
             cx.notify();
         }
+    }
+
+    /// The labels that workspaces can have now.
+    pub fn show_labels(&mut self, catalog: &Catalog, cx: &mut Context<Self>) {
+        if self.catalog != *catalog {
+            self.catalog = catalog.clone();
+            if let Some(labelling) = &self.labelling {
+                labelling.follow(&self.catalog, cx);
+            }
+            self.fill_menu(cx);
+        }
+    }
+
+    /// The daemon has answered [`ListEvent::Label`].
+    pub fn labelled(
+        &mut self,
+        key: &WorkspaceKey,
+        own: &Assignment,
+        outcome: Outcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let labelling = self.labelling.as_mut();
+        let Some(labelling) = labelling.filter(|labelling| labelling.workspace == *key) else {
+            return;
+        };
+        let is_made = labelling.settle(own, outcome, cx);
+        self.fill_menu(cx);
+        if is_made {
+            self.menu.update(cx, |menu, cx| menu.go_back(window, cx));
+        }
+    }
+
+    fn label(&self, assignment: Option<Assignment>, cx: &mut Context<Self>) {
+        self.fill_menu(cx);
+        if let Some((labelling, own)) = self.labelling.as_ref().zip(assignment) {
+            cx.emit(ListEvent::Label(labelling.workspace.clone(), own));
+        }
+    }
+
+    fn submit_label(&self, cx: &mut Context<Self>) {
+        let labelling = self.labelling.as_ref();
+        let own = labelling.and_then(|labelling| labelling.submit(cx));
+        self.label(own, cx);
+    }
+
+    /// Begins anew with what the menu knows of labels.
+    fn start_labelling(&mut self, key: &WorkspaceKey, window: &mut Window, cx: &mut Context<Self>) {
+        let menu = self.menu.downgrade();
+        let on_key = move |key: &Keystroke, window: &mut Window, cx: &mut App| {
+            let heard = menu.update(cx, |menu, cx| menu.hear_from_content(key, window, cx));
+            heard.unwrap_or(false)
+        };
+        let hear = |view: &mut Self, event: &FormEvent, cx: &mut Context<Self>| match event {
+            FormEvent::Changed => view.fill_menu(cx),
+            FormEvent::Submit => view.submit_label(cx),
+        };
+        let labelling = Labelling::new(key.clone(), &self.catalog, on_key, hear, window, cx);
+        self.labelling = Some(labelling);
     }
 
     /// What the list knows of a workspace, if its row is to see.
@@ -219,16 +290,25 @@ impl ListView {
 
     fn hear_menu(
         &mut self,
-        _: &Entity<Menu<Action>>,
-        event: &MenuEvent<Action>,
+        _: &Entity<Menu<MenuAction>>,
+        event: &MenuEvent<MenuAction>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         cx.notify();
-        let (MenuEvent::Chosen(action), Some(about)) = (event, &self.about) else {
+        let Some(key) = self.about.as_ref().map(|about| about.key.clone()) else {
             return;
         };
-        let key = about.key.clone();
+        let action = match event {
+            MenuEvent::Chosen(MenuAction::Act(action)) => action,
+            MenuEvent::Chosen(MenuAction::Label(choice)) => {
+                let labelling = self.labelling.as_mut();
+                let own = labelling.and_then(|labelling| labelling.toggle(choice));
+                return self.label(own, cx);
+            }
+            MenuEvent::Chosen(MenuAction::CreateLabel) => return self.submit_label(cx),
+            MenuEvent::Opened | MenuEvent::Closed => return,
+        };
         let is_wide = window.viewport_size().width >= WIDE_ENOUGH_TO_RENAME;
         // Paseo's phone app never does it in the row.
         if *action == Action::Rename && is_wide && !cfg!(target_os = "ios") {
@@ -238,12 +318,33 @@ impl ListView {
         }
     }
 
+    /// Both menus for labels are as new each time that they open.
+    fn open_labels(
+        &mut self,
+        _: &Entity<Menu<MenuAction>>,
+        OpenedSubmenu(name): &OpenedSubmenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(labelling) = &mut self.labelling {
+            if labels::opens_form(name) {
+                labelling.start_form(window, cx);
+            } else {
+                labelling.forget_problem();
+            }
+            self.fill_menu(cx);
+        }
+    }
+
     fn fill_menu(&self, cx: &mut Context<Self>) {
         let own = self
             .about
             .as_ref()
             .and_then(|about| self.workspace(&about.key));
-        let entries = own.map(|own| menu::entries(own, self.selected.as_ref() == Some(&own.key)));
+        let entries = own.map(|own| {
+            let is_open = self.selected.as_ref() == Some(&own.key);
+            menu::entries(own, is_open, self.labelling.as_ref(), &self.catalog, cx)
+        });
         if let Some(entries) = entries {
             self.menu.update(cx, |menu, cx| menu.show(entries, cx));
         }
@@ -265,6 +366,7 @@ impl ListView {
             key: key.clone(),
             is_at_mouse: at.is_some(),
         });
+        self.start_labelling(key, window, cx);
         self.fill_menu(cx);
         let name = match at {
             Some(_) => names::context_menu(key),

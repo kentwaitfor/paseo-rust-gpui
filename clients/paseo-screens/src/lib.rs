@@ -12,6 +12,7 @@ mod closing;
 mod daemon;
 mod files;
 mod importing;
+mod labels;
 mod last;
 pub mod names;
 mod provider_subagent;
@@ -29,6 +30,7 @@ pub use daemon::{
     Answer, Daemon, Delivery, FromTerminal, Hear, History, Switched, Told, Waited, Withdrawn,
 };
 pub use importing::{Imported, ImportsSessions};
+pub use labels::LabelsWorkspaces;
 pub use last::last_host;
 pub use paseo_attachments::There;
 pub use paseo_composer::{Available, Setup};

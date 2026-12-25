@@ -12,6 +12,7 @@ use paseo_ui::theme::{ActiveTheme, Theme, icon};
 use paseo_ui::tight::tight;
 use paseo_workspaces::{ChangeRequest, ChangeState, Checks, Elsewhere, Service, Workspace};
 
+use crate::labels::chips;
 use crate::mark;
 use crate::names;
 use crate::sizes::{LINE, Sizes, TITLE_LINE};
@@ -22,7 +23,7 @@ pub(crate) fn meta(own: &Workspace, open_change: Press, sizes: Sizes, cx: &App) 
     let change = own.change.as_ref();
     let checks = change.and_then(|change| change.checks);
     let service = shown_service(own, sizes);
-    if change.is_none() && service.is_none() {
+    if change.is_none() && service.is_none() && own.labels.is_empty() {
         return None;
     }
     let line = div()
@@ -34,7 +35,11 @@ pub(crate) fn meta(own: &Workspace, open_change: Press, sizes: Sizes, cx: &App) 
         .line_height(LINE)
         .children(change.map(|change| self::change(change, open_change, sizes, theme)))
         .children(checks.map(|checks| self::checks(checks, true, sizes, theme)))
-        .children(service.map(|service| self::service(service, sizes, theme)));
+        .children(service.map(|service| self::service(service, sizes, theme)))
+        .children((!own.labels.is_empty()).then(|| {
+            let is_first = change.is_none() && service.is_none();
+            chips(&own.labels, is_first, theme)
+        }));
     Some(line)
 }
 

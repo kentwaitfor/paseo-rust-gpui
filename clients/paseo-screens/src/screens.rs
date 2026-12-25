@@ -42,6 +42,7 @@ use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
 use crate::importing::Sessions;
+use crate::labels::Labels;
 use crate::removing::Removals;
 use crate::subagents::Subagents;
 use crate::terminal::TerminalPane;
@@ -94,6 +95,7 @@ pub struct Screens {
     pub(crate) pinning: BTreeSet<WorkspaceKey>,
     pub(crate) archives: Archives,
     pub(crate) removals: Removals,
+    pub(crate) workspace_labels: Labels,
     window: AnyWindowHandle,
     pub(crate) list: Entity<ListView>,
     header: Entity<HeaderView>,
@@ -180,6 +182,7 @@ impl Screens {
                 pinning: BTreeSet::new(),
                 archives: Archives::default(),
                 removals: Removals::new(),
+                workspace_labels: Labels::default(),
                 list,
                 header: cx.new(|_| HeaderView::new(switcher.clone())),
                 row,
@@ -267,6 +270,7 @@ impl Screens {
         self.activities.follow(directory.agents.iter(), &id);
         let has_told = directory.workspaces_progress == Progress::Ready
             || directory.workspaces.iter().next().is_some();
+        let labels = self.catalog();
         let archiving = self.archives.slow();
         let removing = self.removals.iter();
         let removing = removing.filter(|(home, is_working)| **is_working && home.host == id);
@@ -284,6 +288,7 @@ impl Screens {
             adds_workspaces: self.told.adds_workspaces,
             adds_loose_workspaces: self.told.adds_loose_workspaces,
             can: self.told.workspaces,
+            labels: &labels,
         };
         list(&[host], &mut self.arrangement, self.selected.as_ref())
     }
@@ -323,9 +328,11 @@ impl Screens {
         self.follow_terminals();
         self.keep_tabs(cx);
         let list = self.list();
-        let selected = self.selected.clone();
-        self.list
-            .update(cx, |view, cx| view.show(list, selected, cx));
+        let (selected, labels) = (self.selected.clone(), self.catalog());
+        self.list.update(cx, |view, cx| {
+            view.show_labels(&labels, cx);
+            view.show(list, selected, cx);
+        });
 
         let heading = self.selected.as_ref().filter(|_| self.is_here());
         let heading = heading.and_then(|key| self.told.directory.workspaces.get(&key.id));
@@ -617,6 +624,7 @@ impl Screens {
             ListEvent::RemoveProject(project, name) => {
                 self.remove_project(project, name, |_, _, _| {}, window, cx);
             }
+            ListEvent::Label(key, own) => self.label(key, own, window, cx),
             ListEvent::Rename(key, title) => self.rename(key, title.clone(), cx),
             ListEvent::ImportSession => self.ask_for_session(None, window, cx),
             // These have no screens yet.

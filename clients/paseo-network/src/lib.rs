@@ -9,6 +9,7 @@ mod client;
 mod creation;
 mod files;
 mod folders;
+mod labels;
 mod network;
 mod projects;
 mod prompts;
@@ -37,6 +38,7 @@ pub use client::{
 };
 pub use files::{FileNews, OpenFile, WritesHeld};
 pub use folders::WorkspaceFolders;
+pub use labels::{LookAgain, WorkspaceLabels};
 pub use prompts::{Delivered, Missed, Queue, Shows, Undelivered};
 pub use providers::Providers;
 pub use shelf::{Kept, Shelf, StoreError};

@@ -16,6 +16,7 @@ use crate::activity::Activities;
 use crate::arrangement::Sort;
 use crate::collation::{by_name, by_text};
 use crate::key::{HostId, ProjectHome, ProjectKey};
+use crate::labels::Catalog;
 use crate::workspace::Workspace;
 
 /// The projects and workspaces of a daemon.
@@ -51,6 +52,8 @@ pub struct Host<'a> {
     /// Whether it can make a workspace that belongs to no project.
     pub adds_loose_workspaces: bool,
     pub can: Abilities,
+    /// The labels that its workspaces can have.
+    pub labels: &'a Catalog,
     /// The user wants to archive these, and the daemon takes its time to look at them.
     pub archiving: &'a BTreeSet<String>,
     /// By the ids of the projects that it is about to remove.

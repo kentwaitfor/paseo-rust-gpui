@@ -11,6 +11,7 @@ mod empty;
 mod group;
 mod header;
 mod importing;
+mod labels;
 mod mark;
 mod menu;
 mod meta;

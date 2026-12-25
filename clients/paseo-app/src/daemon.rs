@@ -29,7 +29,7 @@ use paseo_hosts::{
 use paseo_hosts_view::names::ADD_HOST;
 use paseo_hosts_view::{AddHost, Connect};
 use paseo_network::{
-    Archiving, Client, Delivered, Event, NewTerminal, News, Queue, Shows, Status, Viewer,
+    Archiving, Client, Delivered, Event, LookAgain, NewTerminal, News, Queue, Shows, Status, Viewer,
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
@@ -110,9 +110,9 @@ fn introduction(storage: &dyn Storage, password: Option<&Password>) -> Introduct
 pub(crate) struct Connected {
     pub(crate) client: Client,
     viewer: Viewer,
-    cx: AsyncWindowContext,
+    pub(crate) cx: AsyncWindowContext,
     /// They come right after this.
-    screens: OnceCell<WeakEntity<Screens>>,
+    pub(crate) screens: OnceCell<WeakEntity<Screens>>,
     waiting: RefCell<Option<Waiting>>,
     /// Follows the providers for the agent whose chat is to see.
     providers: RefCell<Option<Task<()>>>,
@@ -120,6 +120,7 @@ pub(crate) struct Connected {
     subagent: RefCell<Option<SubagentKey>>,
     /// And those for the sheet for importing a session.
     importable: RefCell<Option<Task<()>>>,
+    pub(crate) looks_again: LookAgain,
 }
 
 /// The prompts that wait for the agent whose chat is to see.
@@ -609,6 +610,7 @@ fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
             tells_losses: can("workspaceArchiveWarnings"),
             removes_projects: can("projectRemove"),
         },
+        has_labels: can("workspaceLabels"),
         directory,
     }
 }
@@ -621,7 +623,8 @@ fn show_screens(
     is_near: bool,
     window: &mut Window,
     cx: &mut App,
-) -> [Task<()>; 4] {
+) -> [Task<()>; 5] {
+    let labels = client.workspace_labels();
     let connected = Rc::new(Connected {
         client: client.clone(),
         viewer: client.viewer(),
@@ -631,6 +634,7 @@ fn show_screens(
         providers: RefCell::default(),
         subagent: RefCell::default(),
         importable: RefCell::default(),
+        looks_again: labels.looks_again(),
     });
     let daemon = Rc::new(Shared(connected.clone()));
     let screens = shell.update(cx, |shell, cx| {
@@ -681,7 +685,8 @@ fn show_screens(
             let _ = screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
         }
     });
-    [directories, states, subagents, chats]
+    let labels = connected.follow_labels(labels);
+    [directories, states, subagents, chats, labels]
 }
 
 /// A daemon that the app is connected to, or tries to reach.
@@ -716,7 +721,7 @@ pub(crate) struct Daemons {
     last: Option<ServerId>,
     links: BTreeMap<LinkId, Link>,
     next: LinkId,
-    shown: Option<(LinkId, [Task<()>; 4])>,
+    shown: Option<(LinkId, [Task<()>; 5])>,
     /// Whose projects the settings show, and what follows them.
     projects: Option<(LinkId, Task<()>)>,
 }
