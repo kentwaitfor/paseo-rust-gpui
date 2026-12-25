@@ -3,8 +3,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use paseo_client::chat::{Content, Position, Row};
-use paseo_client::creation::Boundary;
+use paseo_client::chat::Row;
 use paseo_protocol::AgentMetric;
 
 use crate::item::Item;
@@ -53,32 +52,6 @@ pub struct Footer {
     pub metrics: Vec<AgentMetric>,
     /// All replies of the turn, for copying.
     pub replies: Vec<Arc<Row>>,
-    end: End,
-}
-
-/// Where a turn ends in what the daemon has of the chat.
-#[derive(Debug, Clone, PartialEq)]
-struct End {
-    row: Option<Position>,
-    /// The provider's ID of the last reply.
-    message: Option<String>,
-    /// What comes after the turn.
-    next: Option<Position>,
-}
-
-impl Footer {
-    /// Up to where a fork goes that starts here. Newer daemons take the number of a row, which
-    /// `takes_rows` tells. `None` if nothing tells the end of this turn from what came later.
-    pub fn boundary(&self, takes_rows: bool) -> Option<Boundary> {
-        let End { row, message, next } = &self.end;
-        let Some(row) = row.as_ref().filter(|_| takes_rows) else {
-            return message.clone().map(Boundary::Message);
-        };
-        // A row can change while the next turn goes on. Then its number is one of that turn.
-        let is_crossed = |next: &Position| next.epoch != row.epoch || row.seq >= next.start;
-        let is_crossed = next.as_ref().is_some_and(is_crossed);
-        (!is_crossed).then(|| Boundary::Row(row.clone()))
-    }
 }
 
 pub(crate) struct Lanes {
@@ -110,7 +83,7 @@ pub(crate) fn lay_out(lanes: Lanes, is_active: bool) -> (Vec<Placed>, Option<Foo
             indent: lanes.indent(index),
             is_close_to_footer: item.reply().is_some()
                 && (footer.is_some() || ends_with_footer && below.is_none()),
-            footer: footer.map(|source| lanes.footer(source, below)),
+            footer: footer.map(|source| lanes.footer(source)),
             is_first_prompt: item.is_prompt() && !above.is_some_and(Item::is_prompt),
             is_last_prompt: item.is_prompt() && !below.is_some_and(Item::is_prompt),
             is_last_step: item.is_step() && !goes_on,
@@ -119,7 +92,7 @@ pub(crate) fn lay_out(lanes: Lanes, is_active: bool) -> (Vec<Placed>, Option<Foo
         }
     });
     let placed = placed.collect();
-    (placed, last.map(|source| lanes.footer(source, None)))
+    (placed, last.map(|source| lanes.footer(source)))
 }
 
 impl Lanes {
@@ -141,23 +114,13 @@ impl Lanes {
         fallback
     }
 
-    fn footer(&self, source: usize, next: Option<&Item>) -> Footer {
+    fn footer(&self, source: usize) -> Footer {
         let item = &self.items[source];
         Footer {
             id: item.id().into(),
             timing: self.timings[source],
             metrics: item.metrics().to_vec(),
             replies: self.replies(source),
-            end: End {
-                row: item.position().cloned(),
-                message: match item.reply().map(|row| &row.content) {
-                    Some(Content::Reply(reply)) => {
-                        reply.message_id.clone().filter(|id| !id.is_empty())
-                    }
-                    _ => None,
-                },
-                next: next.and_then(Item::position).cloned(),
-            },
         }
     }
 

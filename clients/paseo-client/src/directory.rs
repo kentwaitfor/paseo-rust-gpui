@@ -72,7 +72,7 @@ pub struct Shown {
     pub agents_progress: Progress,
     pub workspaces_progress: Progress,
     /// What the user chose for the agents, before they say so themselves.
-    pub chosen: Chosen,
+    pub wanted: Chosen,
 }
 
 /// Keeps the directory of one daemon up to date over its connection, for as long as it is wanted.
@@ -194,7 +194,7 @@ impl Directory {
     pub fn take_changed(&mut self) -> bool {
         let has_changed = std::mem::take(&mut self.has_changed);
         if has_changed && self.choices.follow(&self.shown.agents) {
-            self.shown.chosen = self.choices.chosen();
+            self.shown.wanted = self.choices.wanted();
         }
         has_changed
     }
@@ -215,21 +215,21 @@ impl Directory {
     }
 
     fn show_choices(&mut self) {
-        self.shown.chosen = self.choices.chosen();
+        self.shown.wanted = self.choices.wanted();
         self.has_changed = true;
     }
 
-    /// When [`Self::tick`] is due, on the steady clock.
+    /// When [`Self::tick`] has something to do.
     pub fn wake_at(&self) -> Option<Duration> {
-        let all = [self.choices.wake_at(), self.archiving.wake_at()];
-        all.into_iter().flatten().min()
+        let both = [self.choices.wake_at(), self.archiving_wake_at()];
+        both.into_iter().flatten().min()
     }
 
     pub fn tick(&mut self, now: Moment, connection: &mut Connection) {
+        self.archiving_tick(now, connection);
         if self.choices.tick(now) {
             self.show_choices();
         }
-        self.tick_archiving(now, connection);
     }
 
     /// Whether an agent or its workspace is archived, as far as that is known.

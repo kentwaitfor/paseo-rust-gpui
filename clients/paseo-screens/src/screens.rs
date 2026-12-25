@@ -29,18 +29,15 @@ use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::{
-    Activities, Arrangement, ClosedTabs, Heading, Host, HostId, Layouts, List, Subject, Tabs,
-    WorkspaceKey, list,
+    Activities, Arrangement, Heading, Host, HostId, List, Subject, Tabs, WorkspaceKey, list,
 };
 use paseo_workspaces_view::{
     HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
 };
 
-use crate::archiving::Undo;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
-use crate::new_agent::NewAgents;
 use crate::terminal::TerminalPane;
 use crate::terminals::{Making, copy_id};
 use crate::web::Web;
@@ -61,22 +58,8 @@ pub struct Screens {
     pub(crate) selected: Option<WorkspaceKey>,
     /// Of every workspace that was open since the app started.
     pub(crate) tabs: BTreeMap<WorkspaceKey, Tabs>,
-    /// The tabs as they are kept for the next start.
-    layouts: Layouts,
     /// By the agents. Each one stays where the user scrolled it, as long as it has a tab.
     pub(crate) chats: BTreeMap<String, Entity<ChatView>>,
-    /// The pictures in all of them.
-    pub(crate) album: Entity<Album>,
-    /// One of them, over everything.
-    lightbox: Entity<Lightbox>,
-    /// The tab that the large picture is in.
-    enlarged_in: Option<Subject>,
-    pub(crate) boxes: Boxes,
-    pub(crate) new_agents: NewAgents,
-    /// By the folders. They stay for when the user comes back to one.
-    pub(crate) providers: BTreeMap<String, Catalog>,
-    /// What they are called, by the same folders.
-    pub(crate) labels: BTreeMap<String, Arc<HashMap<String, Provider>>>,
     /// The terminals of each workspace that was open, as they were when it was last.
     pub(crate) lists: BTreeMap<WorkspaceKey, terminals::List>,
     /// Keeps the list of the open one up to date.
@@ -87,9 +70,17 @@ pub struct Screens {
     pub(crate) making: BTreeMap<WorkspaceKey, Making>,
     /// The tabs whose question is open.
     pub(crate) closing: BTreeSet<Subject>,
-    pub(crate) closed: ClosedTabs,
-    /// What the button of the last message about archived agents brings back.
-    pub(crate) undo: Option<Undo>,
+    /// The pictures in all of them.
+    pub(crate) album: Entity<Album>,
+    /// One of them, over everything.
+    lightbox: Entity<Lightbox>,
+    /// The agent in whose chat the large picture is.
+    enlarged_in: Option<String>,
+    pub(crate) boxes: Boxes,
+    /// By the folders. They stay for when the user comes back to one.
+    pub(crate) providers: BTreeMap<String, Catalog>,
+    /// What they are called, by the same folders.
+    pub(crate) labels: BTreeMap<String, Arc<HashMap<String, Provider>>>,
     attention: Attention,
     window: AnyWindowHandle,
     list: Entity<ListView>,
@@ -118,15 +109,14 @@ impl Screens {
         let top = Shell::top_of_list(cx);
         let weak = cx.weak_entity();
         let selected = last::read(&*storage(cx));
-        let layouts = Layouts::read(storage(cx).read(Layouts::NAME).as_deref());
         let screens = cx.new(|cx| {
             let nothing = nothing();
             let time = clock.clone();
             let list = cx.new(|_| ListView::new(top, nothing, move |cx| time(cx)));
             let time = clock.clone();
             let row = cx.new(|cx| TabsView::new(move |cx| time(cx), cx));
-            Self::hear_keys(window, cx);
             let switcher = cx.new(SwitcherView::new);
+            Self::hear_keys(window, cx);
             let files = daemon.clone();
             let fetch = move |file: There| -> Fetched {
                 let wanted = ReadFile::named(&file.path, file.folder.as_deref());
@@ -156,23 +146,19 @@ impl Screens {
                 arrangement: Arrangement::default(),
                 selected: None,
                 tabs: BTreeMap::new(),
-                layouts,
                 chats: BTreeMap::new(),
-                album: cx.new(|_| Album::new(Rc::new(fetch), Rc::new(load))),
-                lightbox: cx.new(|cx| Lightbox::new(cx)),
-                enlarged_in: None,
-                boxes: Boxes::new(&*storage(cx)),
-                new_agents: NewAgents::new(&*storage(cx)),
-                providers: BTreeMap::new(),
-                labels: BTreeMap::new(),
                 lists: BTreeMap::new(),
                 listed: None,
                 terminals: BTreeMap::new(),
                 making: BTreeMap::new(),
                 closing: BTreeSet::new(),
-                closed: ClosedTabs::default(),
-                undo: None,
                 window: window.window_handle(),
+                album: cx.new(|_| Album::new(Rc::new(fetch), Rc::new(load))),
+                lightbox: cx.new(|cx| Lightbox::new(cx)),
+                enlarged_in: None,
+                boxes: Boxes::new(&*storage(cx)),
+                providers: BTreeMap::new(),
+                labels: BTreeMap::new(),
                 attention: Attention::default(),
                 list,
                 header: cx.new(|_| HeaderView::new(switcher.clone())),
@@ -277,11 +263,11 @@ impl Screens {
 
     fn select(&mut self, key: WorkspaceKey) {
         let tabs = self.tabs.entry(key.clone());
-        tabs.or_insert_with(|| self.layouts.tabs(&key));
+        tabs.or_insert_with(|| Tabs::new(key.clone()));
         self.selected = Some(key);
     }
 
-    pub(crate) fn open_tabs(&mut self) -> Option<&mut Tabs> {
+    fn open_tabs(&mut self) -> Option<&mut Tabs> {
         self.tabs.get_mut(self.selected.as_ref()?)
     }
 
@@ -293,7 +279,7 @@ impl Screens {
     pub(crate) fn shown_agent(&self) -> Option<String> {
         match self.shown_tab()? {
             Subject::Agent(id) => Some(id.clone()),
-            Subject::Terminal(_) | Subject::Draft(_) => None,
+            Subject::Terminal(_) => None,
         }
     }
 
@@ -303,7 +289,6 @@ impl Screens {
         self.list_terminals(cx);
         self.follow_agents();
         self.follow_terminals();
-        self.keep_tabs(cx);
         let list = self.list();
         let selected = self.selected.clone();
         self.list
@@ -321,11 +306,7 @@ impl Screens {
         });
         let tabs = tabs.unwrap_or_default();
         self.switcher.update(cx, |view, cx| view.show(&tabs, cx));
-        let can_reopen = (self.selected.as_ref()).is_some_and(|key| self.closed.has_any(key));
-        self.row.update(cx, |view, cx| {
-            view.show(tabs, cx);
-            view.can_reopen(can_reopen, cx);
-        });
+        self.row.update(cx, |view, cx| view.show(tabs, cx));
 
         self.show_chats(window, cx);
         self.show_terminals(window, cx);
@@ -341,17 +322,6 @@ impl Screens {
             if Some(&*key.host.0) == self.told.host.as_deref() {
                 tabs.follow(directory.agents.iter(), is_complete);
             }
-        }
-    }
-
-    fn keep_tabs(&mut self, cx: &App) {
-        let now = (self.clock)(cx).timestamp().as_millisecond();
-        let mut has_news = false;
-        for tabs in self.tabs.values() {
-            has_news |= self.layouts.keep(tabs, now);
-        }
-        if has_news {
-            storage(cx).write(Layouts::NAME, &self.layouts.text());
         }
     }
 
@@ -453,7 +423,6 @@ impl Screens {
                 folder,
                 agents: agents.collect(),
             }),
-            forks_by_row: self.told.forks_by_row,
             rewinds: agent.map_or_else(Rc::default, |agent| rewinds(&agent.said.capabilities)),
             open,
         }
@@ -468,12 +437,12 @@ impl Screens {
     ) {
         self.lightbox
             .update(cx, |lightbox, cx| lightbox.open(picture, window, cx));
-        self.enlarged_in = self.shown_tab().cloned();
+        self.enlarged_in = self.shown_agent();
     }
 
     /// A large picture goes with its chat.
     fn close_picture_of_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.enlarged_in.is_some() && self.enlarged_in.as_ref() != self.shown_tab() {
+        if self.enlarged_in.is_some() && self.enlarged_in != self.shown_agent() {
             self.enlarged_in = None;
             self.lightbox
                 .update(cx, |lightbox, cx| lightbox.close(window, cx));
@@ -487,11 +456,6 @@ impl Screens {
         let open = self.open_agents();
         self.chats.retain(|agent, _| open.contains(agent));
         self.boxes.keep(&open);
-        let drafts = self.tabs.values().flat_map(Tabs::drafts);
-        self.new_agents.keep(&drafts.cloned().collect());
-        if let Some(draft) = self.shown_draft().map(ToOwned::to_owned) {
-            self.show_new_agent(&draft, window, cx);
-        }
         let Some(agent) = self.shown_agent() else {
             return;
         };
@@ -503,43 +467,20 @@ impl Screens {
             return;
         };
         self.show_box(&agent, &chat, window, cx);
-        if let Some(view) = self.chats.get(&agent).cloned() {
-            let feed = self.feed(&agent, chat);
+        let feed = self.feed(&agent, chat);
+        if let Some(view) = self.chats.get(&agent) {
             view.update(cx, |view, cx| view.show(feed, cx));
             return;
         }
-        let (view, events) = self.make_chat(&agent, chat, window, cx);
-        events.detach();
-        self.chats.insert(agent, view);
-    }
-
-    pub(crate) fn make_chat(
-        &self,
-        agent: &str,
-        chat: Arc<OpenChat>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> (Entity<ChatView>, Subscription) {
-        let feed = self.feed(agent, chat);
         let clock = self.clock.clone();
         let album = self.album.clone();
         let view = cx.new(|cx| ChatView::new(feed, album, move |cx| clock(cx), cx));
-        let events = self.hear_from(&view, agent, window, cx);
-        (view, events)
-    }
-
-    /// Does what the user wants in this chat, for this agent.
-    pub(crate) fn hear_from(
-        &self,
-        view: &Entity<ChatView>,
-        agent: &str,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Subscription {
-        let own = agent.to_owned();
-        cx.subscribe_in(view, window, move |screens, view, event, window, cx| {
+        let own = agent.clone();
+        cx.subscribe_in(&view, window, move |screens, view, event, window, cx| {
             screens.hear_chat(&own, view, event, window, cx);
         })
+        .detach();
+        self.chats.insert(agent, view);
     }
 
     fn hear_chat(
@@ -564,9 +505,6 @@ impl Screens {
                 mode,
                 prompt,
             } => self.rewind(agent, message, *mode, prompt, window, cx),
-            ChatEvent::Fork { turn, boundary } => {
-                self.fork(agent, view, turn, boundary, window, cx);
-            }
             ChatEvent::Answer { request, response } => {
                 let answer = self.daemon.answer(agent, request, response.clone());
                 let (view, request) = (view.downgrade(), request.clone());
@@ -592,10 +530,7 @@ impl Screens {
             self.viewed = viewed;
         }
         let agent = self.viewed.as_deref().and_then(|id| self.agent(id));
-        let folder = match self.shown_draft() {
-            Some(draft) => self.folder_of_new(draft),
-            None => agent.map(|agent| agent.said.cwd.clone()),
-        };
+        let folder = agent.map(|agent| agent.said.cwd.clone());
         if self.folder != folder {
             self.daemon.follow_providers(folder.as_deref());
             self.folder = folder;
@@ -662,21 +597,20 @@ impl Screens {
                 }
                 self.show(window, cx);
             }
-            TabsEvent::New(NewTab::Agent) => self.new_agent(window, cx),
             TabsEvent::New(NewTab::Terminal) => self.new_terminal(window, cx),
-            TabsEvent::Reopen => self.reopen_last(window, cx),
             TabsEvent::Close(closing, tab) => self.close_tabs(*closing, tab, window, cx),
             TabsEvent::CopyId(tab) => copy_id(tab, cx),
             TabsEvent::Rename(Subject::Terminal(id)) => self.rename_terminal(id, window, cx),
-            // The first is still to come, and the other has no name to change.
-            TabsEvent::Rename(Subject::Agent(_) | Subject::Draft(_)) => {}
+            // It is still to come.
+            TabsEvent::Rename(Subject::Agent(_)) => {}
         }
     }
 
     /// Opens a workspace, and on a phone goes from the list to it.
     fn go_to(&mut self, key: WorkspaceKey, window: &Window, cx: &mut Context<Self>) {
         last::write(&*storage(cx), &key);
-        self.open_workspace(key, cx);
+        self.select(key);
+        self.show_in_shell(Some(self.header.clone().into()), cx);
         let size = window.viewport_size();
         if Viewport::new(size.width.into(), size.height.into()).is_compact() {
             // Without the shell there is nothing left to show it in.
@@ -684,11 +618,6 @@ impl Screens {
                 .shell
                 .update(cx, |shell, cx| shell.toggle_sidebar(window, cx));
         }
-    }
-
-    pub(crate) fn open_workspace(&mut self, key: WorkspaceKey, cx: &mut Context<Self>) {
-        self.select(key);
-        self.show_in_shell(Some(self.header.clone().into()), cx);
     }
 
     fn show_in_shell(&self, header: Option<AnyView>, cx: &mut Context<Self>) {
@@ -714,9 +643,6 @@ impl Screens {
             let pane = self.terminals.get(id).cloned();
             return pane.map_or_else(|| div().into_any_element(), IntoElement::into_any_element);
         }
-        if let Some(draft) = self.shown_draft() {
-            return self.draw_new_agent(draft, window, cx);
-        }
         let Some(agent) = self.shown_agent() else {
             // A workspace without tabs has nothing to show yet.
             let is_known = self.is_here()
@@ -735,8 +661,7 @@ impl Screens {
                 .flex_col()
                 .child(div().flex_1().min_h_0().child(chat.clone()))
                 .children(self.draw_box(&agent, window));
-            let own = self.boxes.of(&agent).cloned();
-            return self.with_drops(&agent, own, whole, cx).into_any_element();
+            return self.with_drops(&agent, whole, cx).into_any_element();
         }
         match self.loaded.get(&agent).map(|chat| &chat.status) {
             Some(Status::Failed(why)) => {

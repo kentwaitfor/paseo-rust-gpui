@@ -48,11 +48,7 @@ impl Listing {
         }
         if let Some((selection, _)) = &self.selection {
             selection.update(cx, |selection, cx| {
-                let mut changed = selection.leaves_at_edges(self.place);
-                changed.retain(|line| !self.rows.is_same_line(&rows, *line));
-                if !changed.is_empty() {
-                    selection.leave(self.place, &changed, cx);
-                }
+                selection.move_edges(self.place, |edge| self.rows.edge_in(&rows, edge), cx);
             });
         }
         self.rows = Rc::new(rows);

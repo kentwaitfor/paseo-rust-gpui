@@ -8,11 +8,13 @@ mod address;
 mod direct;
 mod javascript;
 mod offer;
+mod refusal;
 mod registry;
 
 pub use address::{Endpoint, NotATcpUri};
 pub use direct::{DirectConnection, DirectForm, DirectUri, Edit, Mode, Prompt, Target};
 pub use offer::{NotAnOffer, Offer, is_pairing_link};
+pub use refusal::{Refusal, describe_failure};
 pub use registry::{
     Direct, Host, NotARegistry, REGISTRY, Reached, Registry, ServerId, UNREADABLE_REGISTRY,
 };
@@ -26,6 +28,11 @@ impl Password {
     pub fn new(text: impl Into<String>) -> Option<Self> {
         let text = text.into();
         (!text.is_empty()).then_some(Self(text))
+    }
+
+    /// Paseo leaves out the space around a password that goes with a direct connection.
+    pub fn trimmed(&self) -> Option<Self> {
+        Self::new(javascript::trim(&self.0))
     }
 
     pub fn reveal(&self) -> &str {

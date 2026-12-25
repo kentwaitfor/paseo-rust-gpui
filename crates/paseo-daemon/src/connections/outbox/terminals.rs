@@ -207,7 +207,9 @@ impl Outbox {
         if wanted.shown.streams.iter().all(|one| one.slot != slot) {
             return;
         }
-        let Some(frame) = Waiting::new(frame.write(slot), &self.waiting) else {
+        let frame = frame.write(slot);
+        let size = frame.len();
+        let Some(frame) = Waiting::new(frame, size, &self.waiting) else {
             return self.behind.notify_one();
         };
         let sent = self.queue.try_send(Outgoing::Frame(frame));

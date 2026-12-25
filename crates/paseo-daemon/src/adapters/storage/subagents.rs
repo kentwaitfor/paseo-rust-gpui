@@ -8,7 +8,8 @@ use paseo_core::timeline::{History, Item};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde_json::json;
 
-use super::{Database, conversations};
+use super::Database;
+use super::conversations::{self, Conversation, Rows, Saved};
 
 pub struct Subagents {
     database: Arc<Database>,
@@ -70,7 +71,12 @@ impl Subagents {
     }
 
     /// What a helper said and did. `provider` is for old rows that do not name theirs.
-    pub fn load(&self, agent: &str, id: &str, provider: &str) -> rusqlite::Result<Option<History>> {
+    pub fn load(
+        &self,
+        agent: &str,
+        id: &str,
+        provider: &str,
+    ) -> rusqlite::Result<Option<Conversation>> {
         self.database.read(|sql| {
             sql.query_row(
                 "SELECT id, epoch, next_seq FROM timeline_scopes \
@@ -79,9 +85,17 @@ impl Subagents {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?
-            .map(|scope| conversations::history(sql, scope, provider))
+            .map(|scope| {
+                let shelf = |id| Saved::new(&self.database, Some(id), provider);
+                conversations::history(sql, scope, shelf)
+            })
             .transpose()
         })
+    }
+
+    /// What a new helper says, of which nothing is saved yet.
+    pub fn begin(&self, provider: &str, epoch: String) -> Conversation {
+        History::on(Saved::new(&self.database, None, provider), epoch)
     }
 
     /// Adds rows to what a helper said and saves them, all or none. `false` if it was retired.
@@ -89,23 +103,26 @@ impl Subagents {
         &self,
         agent: &str,
         id: &str,
-        history: &mut History,
+        history: &mut Conversation,
         provider: &str,
         rows: Vec<(Item, String)>,
     ) -> rusqlite::Result<bool> {
-        self.database.write(|sql| {
+        let rows = Rows::added_to(history, provider, rows)?;
+        let scope = self.database.write(|sql| {
             let scope = match find(sql, agent, id)? {
-                Some((_, child)) if child.retired => return Ok(false),
+                Some((_, child)) if child.retired => return Ok(None),
                 Some((scope, _)) => scope,
                 None => conversations::create(sql, agent, Some(id), &history.epoch)?,
             };
-            for (item, at) in rows {
-                let item = item.limited();
-                let added = history.append(provider, item.clone(), None, &at);
-                conversations::add(sql, scope, &added, &item)?;
-            }
-            Ok(true)
-        })
+            rows.save(sql, scope)?;
+            Ok(Some(scope))
+        })?;
+        if scope.is_none() {
+            return Ok(false);
+        }
+        history.shelf_mut().scope = scope;
+        rows.are_saved(history);
+        Ok(true)
     }
 
     /// Deletes a helper and all that it said. `false` if it was retired.
@@ -188,7 +205,7 @@ mod tests {
         let folder = TestFolder::new();
         let store = open(&folder);
         // It can speak before it is described.
-        let mut history = History::new("e".into());
+        let mut history = store.begin("p", "e".into());
         for text in ["one ", "two"] {
             let rows = vec![said(text)];
             assert!(store.add("a", "c", &mut history, "p", rows).unwrap());
@@ -208,10 +225,12 @@ mod tests {
         let store = open(&folder);
         let about = store.children("a").unwrap().remove(0).about.unwrap();
         assert_eq!(about, archived.all[0]);
-        assert_eq!(store.load("a", "c", "p").unwrap(), Some(history));
+        let loaded = store.load("a", "c", "p").unwrap().unwrap();
+        assert_eq!(loaded.entries().unwrap(), history.entries().unwrap());
+        assert_eq!((&*loaded.epoch, loaded.next_seq()), ("e", 3));
         assert!(store.remove("a", "c").unwrap());
         assert_eq!(store.children("a").unwrap(), []);
-        assert_eq!(store.load("a", "c", "p").unwrap(), None);
+        assert!(store.load("a", "c", "p").unwrap().is_none());
         assert_eq!(store.children("b").unwrap().len(), 1);
     }
 
@@ -225,7 +244,7 @@ mod tests {
             .write(|sql| sql.execute("UPDATE timeline_scopes SET child_retired = 1", []))
             .unwrap();
         assert_eq!(describe(&store, "a", "c", Status::Completed), None);
-        let mut history = History::new("e".into());
+        let mut history = store.begin("p", "e".into());
         let late = vec![said("late")];
         assert!(!store.add("a", "c", &mut history, "p", late).unwrap());
         assert!(!store.remove("a", "c").unwrap());

@@ -14,7 +14,7 @@ use crate::names;
 use crate::screens::Screens;
 use crate::terminal::default_colors;
 
-actions!(workspace, [NewAgent, NewTerminal, CloseTab, ReopenTab]);
+actions!(workspace, [NewTerminal, CloseTab]);
 
 /// Of the title of a terminal.
 const MOST_LETTERS: usize = 200;
@@ -25,26 +25,16 @@ pub fn init(cx: &mut App) {
     let new = |keys| KeyBinding::new(keys, NewTerminal, None);
     cx.bind_keys(["ctrl-shift-`", "ctrl-~"].map(new));
     let is_mac = *cx.global::<Keyboard>() == Keyboard::Mac;
-    let agent = if is_mac {
-        "cmd-shift-a"
-    } else {
-        "ctrl-shift-a"
-    };
     // A browser keeps the usual keys for its own tabs.
-    let (close, reopen) = match (cfg!(target_family = "wasm"), is_mac) {
-        (true, _) => ("alt-shift-w", "alt-shift-t"),
-        (false, true) => ("cmd-w", "cmd-shift-t"),
-        (false, false) => ("ctrl-w", "ctrl-shift-t"),
+    let close = match (cfg!(target_family = "wasm"), is_mac) {
+        (true, _) => "alt-shift-w",
+        (false, true) => "cmd-w",
+        (false, false) => "ctrl-w",
     };
-    cx.bind_keys([
-        KeyBinding::new(close, CloseTab, None),
-        KeyBinding::new(reopen, ReopenTab, None),
-        KeyBinding::new(agent, NewAgent, None),
-        // The program in a terminal needs these.
-        KeyBinding::new("ctrl-w", NoAction, Some("Terminal")),
-        KeyBinding::new("ctrl-shift-a", NoAction, Some("Terminal")),
-        KeyBinding::new("ctrl-shift-t", NoAction, Some("Terminal")),
-    ]);
+    cx.bind_keys([KeyBinding::new(close, CloseTab, None)]);
+    // The program in a terminal needs these.
+    let for_program = |keys| KeyBinding::new(keys, NoAction, Some("Terminal"));
+    cx.bind_keys(["ctrl-b", "ctrl-w", "tab", "shift-tab"].map(for_program));
 }
 
 /// A terminal that the user wants in a workspace.
@@ -73,10 +63,8 @@ impl Screens {
                 });
             });
         }
-        hear::<NewAgent>(Self::new_agent, window, cx);
         hear::<NewTerminal>(Self::new_terminal, window, cx);
         hear::<CloseTab>(Self::close_shown, window, cx);
-        hear::<ReopenTab>(Self::reopen_last, window, cx);
     }
 
     /// Where terminals of the open workspace start, if the daemon said so.
@@ -187,8 +175,6 @@ pub(crate) fn copy_id(subject: &Subject, cx: &mut App) {
     let (id, what) = match subject {
         Subject::Agent(id) => (id, "Agent ID"),
         Subject::Terminal(id) => (id, "Terminal ID"),
-        // It has none that means anything to the user.
-        Subject::Draft(_) => return,
     };
     cx.write_to_clipboard(ClipboardItem::new_string(id.clone()));
     toast::show(Toast::copied(Some(what)), cx);

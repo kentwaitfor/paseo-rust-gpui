@@ -4,16 +4,15 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use gpui::{App, Task};
-use paseo_client::creation::{Boundary, NewAgent};
-use paseo_client::directory::{ArchiveWish, Choice, Notice};
+use paseo_client::directory::{Choice, Notice};
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::upload::File;
 use paseo_client::{Failure, directory, terminals};
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentAttachment, AgentAttachmentText, AgentPermissionResponse,
-    AgentRewindMode, QueuedProviderSwitch, SessionInboundMessage, SubscribeTerminalRequest,
+    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentRewindMode,
+    QueuedProviderSwitch, SessionInboundMessage, SubscribeTerminalRequest,
     SubscribeTerminalResponsePayload, TerminalDefaultColors, TerminalStreamExitPayload,
     UploadedFileAttachment,
 };
@@ -58,14 +57,6 @@ pub enum Withdrawn {
     Busy,
 }
 
-/// Whether the provider still has the chat of an agent as the daemon knows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum History {
-    Same,
-    /// The daemon loaded the agent again, and left its chat as it was.
-    Diverged,
-}
-
 pub trait Daemon {
     /// The user looks at the chat with this agent, and at no other.
     fn view(&self, agent: Option<&str>);
@@ -76,48 +67,6 @@ pub trait Daemon {
     fn retry(&self, agent: &str);
     /// The user has seen that the agent is done or has failed.
     fn clear_attention(&self, agent: &str);
-    /// Starts an agent with its first prompt, and tells its ID.
-    fn start_agent(&self, new: NewAgent) -> Answer<String>;
-    /// Gets what a new agent has to know to go on from a chat.
-    fn fork_context(&self, agent: &str, boundary: Boundary) -> Answer<AgentAttachmentText>;
-    fn send(
-        &self,
-        agent: &str,
-        draft: Draft,
-        when: When,
-    ) -> Pin<Box<dyn Future<Output = Delivery>>>;
-    /// Stops the agent's turn.
-    fn stop(&self, agent: &str) -> Answer<()>;
-    /// Answers what the agent asked the user.
-    fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()>;
-    /// Lets the agent go back to before a message. The chat follows when the daemon tells it.
-    fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()>;
-    /// Archives an agent, or makes it active again. It shows in the directory at once, and is as
-    /// before if the daemon says no. It goes on if the answer is dropped.
-    fn archive(&self, wish: ArchiveWish) -> Answer<History>;
-    /// The same for several agents, with as few requests as possible.
-    fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<History>>;
-    /// Takes back a message that waits. If `at_once`, it is gone from the list before the daemon
-    /// agrees.
-    fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn>;
-    /// Sends a message that waits before its turn comes. False if there was nothing to send.
-    fn send_now(&self, agent: &str, message: &str, if_working: ActiveTurnBehavior) -> Answer<bool>;
-    /// Chooses something for an agent, such as another model. The provider can have something to say
-    /// about it.
-    fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>>;
-    /// Tells [`Screens::follow_providers`](crate::Screens::follow_providers) from now on which
-    /// providers there are for agents in this folder, and in no other.
-    fn follow_providers(&self, folder: Option<&str>);
-    /// Looks again whether a provider works for agents in this folder.
-    fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()>;
-    /// Asks which options an agent would have.
-    fn options(&self, setup: Setup) -> Answer<Available>;
-    /// Keeps files on its machine, so that they can go with a message.
-    fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>>;
-    /// Gets a file from its machine.
-    fn read_file(&self, file: ReadFile) -> Answer<Read>;
-    /// Tries again to load the messages that wait.
-    fn retry_queue(&self, agent: &str);
     /// Tells which terminals a workspace has, now and after each change, until the task is dropped.
     fn list_terminals(
         &self,
@@ -147,6 +96,39 @@ pub trait Daemon {
     ) -> Task<()>;
     /// Something for a terminal. It keeps its place among these and what [`Self::attach`] asks.
     fn tell_terminal(&self, message: SessionInboundMessage);
+    fn send(
+        &self,
+        agent: &str,
+        draft: Draft,
+        when: When,
+    ) -> Pin<Box<dyn Future<Output = Delivery>>>;
+    /// Stops the agent's turn.
+    fn stop(&self, agent: &str) -> Answer<()>;
+    /// Answers what the agent asked the user.
+    fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()>;
+    /// Lets the agent go back to before a message. The chat follows when the daemon tells it.
+    fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()>;
+    /// Takes back a message that waits. If `at_once`, it is gone from the list before the daemon
+    /// agrees.
+    fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn>;
+    /// Sends a message that waits before its turn comes. False if there was nothing to send.
+    fn send_now(&self, agent: &str, message: &str, if_working: ActiveTurnBehavior) -> Answer<bool>;
+    /// Chooses something for an agent, such as another model. The provider can have something to say
+    /// about it.
+    fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>>;
+    /// Tells [`Screens::follow_providers`](crate::Screens::follow_providers) from now on which
+    /// providers there are for agents in this folder, and in no other.
+    fn follow_providers(&self, folder: Option<&str>);
+    /// Looks again whether a provider works for agents in this folder.
+    fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()>;
+    /// Asks which options an agent would have.
+    fn options(&self, setup: Setup) -> Answer<Available>;
+    /// Keeps files on its machine, so that they can go with a message.
+    fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>>;
+    /// Gets a file from its machine.
+    fn read_file(&self, file: ReadFile) -> Answer<Read>;
+    /// Tries again to load the messages that wait.
+    fn retry_queue(&self, agent: &str);
 }
 
 /// Gets what comes later.
@@ -175,8 +157,6 @@ pub struct Told {
     pub has_queue: bool,
     /// Whether an agent can go on with another provider.
     pub switches_providers: bool,
-    /// Whether it forks a chat after any row, and not only after a reply with an ID.
-    pub forks_by_row: bool,
     /// Whether it can add a workspace to a project without Git, and to none.
     pub adds_workspaces: bool,
     pub adds_loose_workspaces: bool,

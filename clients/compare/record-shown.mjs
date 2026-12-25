@@ -19,7 +19,6 @@ const app = await buildApp(source, `
   export { createStreamPresentation } from "@/agent-stream/presentation";
   export { layoutStream } from "@/agent-stream/layout";
   export { createStreamStrategy } from "@/agent-stream/strategy";
-  export { resolveAssistantTurnForkBoundary } from "@/agent-stream/turn-boundary";
   export { deriveStreamTurnTiming } from "@/timeline/turn-time";
   export { useOverviewSummaryLabel } from "@/tool-calls/detail-level/overview/label";
 `, {
@@ -130,13 +129,7 @@ function chat(seed) {
       strategy, isTurnActive: runs, history: shown.tail, liveHead: shown.head, timingByItemId: timing.byItemId,
     });
     const { nestedItemIds, liveTurn } = shown.turns;
-    /** Up to where a fork goes, for a daemon that takes rows and for an older one. */
-    const forks = ({ items, startIndex }, nextTurnCursor) => [true, false].map((supportsTimelineCursor) => {
-      const at = app.resolveAssistantTurnForkBoundary({ items, startIndex, supportsTimelineCursor, nextTurnCursor });
-      return at?.boundaryCursor ? [at.boundaryCursor.epoch, at.boundaryCursor.seq] : at?.boundaryMessageId ?? null;
-    });
-    const footer = (host, next) => host && {
-      forks: forks(host, next),
+    const footer = (host) => host && {
       id: host.itemId, ended: host.timing?.completedAt.getTime(), took: host.timing?.durationMs, metrics: host.turnMetrics,
       copies: host.items[host.startIndex].kind === "assistant_message"
         ? strategy.collectAssistantResponseContent(host.items, host.startIndex) : undefined,
@@ -151,7 +144,7 @@ function chat(seed) {
         ...(!group && { text, sender, isStreaming, name, detail }), isOpen: item.expanded,
         calls: group?.run.calls.map(({ id }) => id), isRunning: group?.isLoading, host: item.hostId,
         sentence: work && app.useOverviewSummaryLabel(work), hasThoughts: work && work.thoughtCount,
-        gap: at.gapBelow, footer: footer(at.completedFooter, at.belowItem?.timelineCursor), isClose: at.assistantSpacing === "compactBottom",
+        gap: at.gapBelow, footer: footer(at.completedFooter), isClose: at.assistantSpacing === "compactBottom",
         isFirst: at.isFirstInUserGroup, isLast: at.isLastInUserGroup, isLastStep: at.isLastInToolSequence,
         isLive: at.phase === "streaming",
         indent: isNested ? (at.belowItem && nestedItemIds.has(at.belowItem.id) ? "nested" : "lastNested")

@@ -97,7 +97,7 @@ impl Directory {
         path: String,
         change: impl FnOnce(&mut Workspaces, &Folder, &Surroundings) -> Result<String, OpenError>,
     ) -> Result<Entry, OpenError> {
-        let checkout = self.checkout(&path).await;
+        let checkout = self.checkout(&path).await?;
         let real = real_path(&path);
         let mut known = self.known.lock().await;
         let mut next = known.clone();
@@ -135,6 +135,7 @@ impl Directory {
         // The answer has only what is saved, like Paseo's. Lists and updates have the rest.
         Ok(Entry {
             git: None,
+            lines: None,
             back_since,
             ..entry
         })
@@ -207,6 +208,7 @@ impl Directory {
         let mut next = known.clone();
         if next.archive(id, at, head) {
             self.save(&mut known, next)?;
+            self.setups.forget(id);
             drop(known);
             self.publish(Update::Workspace(id.into()));
         }
@@ -273,6 +275,9 @@ impl Directory {
         next.remove_project(id);
         let was_known = next != *known;
         self.save(&mut known, next)?;
+        for id in &workspaces {
+            self.setups.forget(id);
+        }
         drop(known);
         if was_known {
             self.publish(Update::Project(id.into()));
@@ -311,7 +316,7 @@ impl Directory {
             let folder = Folder {
                 path: &one.cwd,
                 real_path: real,
-                checkout: &git::checkout(&one.cwd).await,
+                checkout: &git::checkout(&one.cwd, &self.worktrees).await?,
                 managed: Managed::Outside,
             };
             next.place(&folder, since, until, &self.around());

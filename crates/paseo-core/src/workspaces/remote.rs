@@ -1,11 +1,7 @@
 //! Names for the same repository on different machines.
 
-use percent_encoding::percent_decode_str;
-use url::Url;
-
 use super::{Checkout, Folder, last_part};
-
-const GITHUB: [&str; 2] = ["github.com", "ssh.github.com"];
+use crate::remotes::{Address, is_github};
 
 /// A key from the address of `origin`, or from the host and path if there is none.
 /// `real_path` is the project's folder with every link followed.
@@ -44,7 +40,7 @@ pub(super) fn project_name(folder: &Folder) -> String {
     else {
         return own();
     };
-    let Some(place) = place(remote).filter(|_| folder.real_path == root) else {
+    let Some(place) = Address::read(remote).filter(|_| folder.real_path == root) else {
         return own();
     };
     let mut parts: Vec<_> = place
@@ -59,63 +55,16 @@ pub(super) fn project_name(folder: &Folder) -> String {
 
 /// `remote:host/path` for an address Git can clone from.
 fn remote_key(address: &str) -> Option<String> {
-    let Place { host, port, path } = place(address)?;
-    let path = if GITHUB.contains(&host.as_str()) {
+    let Address {
+        host, port, path, ..
+    } = Address::read(address)?;
+    let path = if is_github(&host) {
         path.to_lowercase()
     } else {
         path
     };
     let port = port.map(|port| format!(":{port}")).unwrap_or_default();
     Some(format!("remote:{host}{port}/{path}"))
-}
-
-struct Place {
-    host: String,
-    port: Option<u16>,
-    path: String,
-}
-
-fn place(address: &str) -> Option<Place> {
-    let address = address.trim();
-    let (host, port, path) = if address.contains("://") {
-        let url = Url::parse(address).ok()?;
-        if !matches!(url.scheme(), "https" | "http" | "ssh") {
-            return None;
-        }
-        let port = url
-            .port()
-            .filter(|port| (url.scheme(), *port) != ("ssh", 22));
-        let path = percent_decode_str(url.path())
-            .decode_utf8()
-            .ok()?
-            .into_owned();
-        (url.host_str()?.to_owned(), port, path)
-    } else {
-        // The short form, such as `git@github.com:owner/name.git`.
-        let (user, rest) = address.split_once('@')?;
-        let (host, path) = rest.split_once(':')?;
-        if user.is_empty() {
-            return None;
-        }
-        (host.to_owned(), None, path.to_owned())
-    };
-    let host = host.trim().trim_end_matches('.').to_lowercase();
-    let path = path.trim().trim_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path);
-    if path.is_empty() || !(host.starts_with('[') || is_host(&host)) {
-        return None;
-    }
-    let path = path.into();
-    Some(Place { host, port, path })
-}
-
-fn is_host(host: &str) -> bool {
-    let edge = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
-    host.starts_with(edge)
-        && host.ends_with(edge)
-        && host
-            .chars()
-            .all(|c| edge(c) || matches!(c, '.' | '_' | '-'))
 }
 
 #[cfg(test)]
@@ -157,6 +106,7 @@ mod tests {
             branch: None,
             remote: remote.map(Into::into),
             main_root: main_root.map(Into::into),
+            ours: None,
         };
         let key = |path, checkout| project_key(path, &checkout, "srv");
         let github = Some("git@github.com:o/n");

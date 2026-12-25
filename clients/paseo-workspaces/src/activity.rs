@@ -91,8 +91,20 @@ fn attention(agent: &Agent) -> Option<Time> {
 
 /// The workspace that an agent works in, unless it is archived.
 pub(crate) fn workspace_of(agent: &Agent) -> Option<&str> {
-    let id = agent.said.workspace_id.as_deref();
-    id.filter(|id| !is_archived(agent) && !id.is_empty())
+    let said = &agent.said;
+    let is_archived = said.archived_at.iter().flatten().next().is_some();
+    said.workspace_id
+        .as_deref()
+        .filter(|id| !is_archived && !id.is_empty())
+}
+
+/// The agent of the same daemon that started this one.
+pub(crate) fn parent_of<'a>(agent: &'a Agent, host: &HostId) -> Option<&'a str> {
+    let label = |name: &str| {
+        let label = agent.said.labels.as_ref()?.get(name)?.trim();
+        (!label.is_empty()).then_some(label)
+    };
+    label(PARENT).filter(|_| label(PARENT_HOST).is_none_or(|own| own == host.0))
 }
 
 /// The workspace that an agent counts for. One that another agent started there does not count.
@@ -102,92 +114,10 @@ pub(crate) fn counts_for<'a>(
     host: &HostId,
 ) -> Option<&'a str> {
     let workspace = workspace_of(agent).filter(|_| agent.said.background != Some(true))?;
-    let is_first =
-        parent_of(agent, host).is_none_or(|parent| work_apart(agent, agents.get(parent).copied()));
+    let is_first = parent_of(agent, host).is_none_or(|parent| {
+        let parent = agents.get(parent);
+        let elsewhere = parent.and_then(|parent| parent.said.workspace_id.as_deref());
+        elsewhere.is_some_and(|other| !other.trim().is_empty() && other.trim() != workspace.trim())
+    });
     is_first.then_some(workspace)
-}
-
-/// The agent of the same daemon that started this one.
-fn parent_of<'a>(agent: &'a Agent, host: &HostId) -> Option<&'a str> {
-    let label = |name: &str| {
-        let label = agent.said.labels.as_ref()?.get(name)?.trim();
-        (!label.is_empty()).then_some(label)
-    };
-    label(PARENT).filter(|_| label(PARENT_HOST).is_none_or(|own| own == host.0))
-}
-
-/// Whether they are known to be in different workspaces.
-fn work_apart(agent: &Agent, parent: Option<&Agent>) -> bool {
-    let workspace = |agent: &'_ Agent| {
-        let id = agent.said.workspace_id.as_deref().unwrap_or_default();
-        id.trim().to_owned()
-    };
-    let (own, other) = (workspace(agent), parent.map(workspace).unwrap_or_default());
-    !own.is_empty() && !other.is_empty() && own != other
-}
-
-fn is_archived(agent: &Agent) -> bool {
-    agent.said.archived_at.iter().flatten().next().is_some()
-}
-
-/// Whether an agent is archived when its tab closes. Of one that another agent started only the tab
-/// goes, as long as it can still be found with that one.
-pub fn archives_with_tab<'a>(
-    agent: &Agent,
-    host: &HostId,
-    get: impl Fn(&str) -> Option<&'a Agent>,
-) -> bool {
-    let Some(parent) = parent_of(agent, host).filter(|_| !is_archived(agent)) else {
-        return !is_archived(agent);
-    };
-    let parent = get(parent);
-    parent.is_none_or(is_archived) || work_apart(agent, parent)
-}
-
-#[cfg(test)]
-mod tests {
-    use paseo_client::directory::{Placement, Turn};
-    use serde_json::json;
-
-    use super::*;
-
-    fn agent(workspace: &str, parent: Option<&str>, is_archived: bool) -> Agent {
-        let time = "2026-01-01T00:00:00.000Z";
-        let labels = parent.map(|parent| json!({ PARENT: parent }));
-        let said = json!({
-            "id": "a", "provider": "mock", "cwd": "/", "workspaceId": workspace, "model": null,
-            "createdAt": time, "updatedAt": time, "lastUserMessageAt": null, "status": "idle",
-            "capabilities": {
-                "supportsStreaming": true, "supportsSessionPersistence": true,
-                "supportsDynamicModes": true, "supportsMcpServers": true,
-                "supportsReasoningStream": true, "supportsToolInvocations": true,
-            },
-            "currentModeId": null, "availableModes": [], "pendingPermissions": [],
-            "persistence": null, "title": null, "labels": labels.unwrap_or(json!({})),
-            "archivedAt": is_archived.then_some(time),
-        });
-        Agent {
-            said: serde_json::from_value(said).unwrap(),
-            placement: Placement::Unsaid,
-            turn: Turn::default(),
-            stopping: None,
-        }
-    }
-
-    #[test]
-    fn an_agent_goes_with_its_tab_unless_it_can_be_found_elsewhere() {
-        let host = HostId("host".into());
-        let goes = |agent: &Agent, parent: Option<&Agent>| {
-            archives_with_tab(agent, &host, |id| parent.filter(|_| id == "p"))
-        };
-        assert!(goes(&agent("here", None, false), None));
-        assert!(!goes(&agent("here", None, true), None), "it is already");
-        let (here, there) = (agent("here", None, false), agent("there", None, false));
-        let helper = agent("here", Some("p"), false);
-        assert!(!goes(&helper, Some(&here)));
-        assert!(goes(&helper, Some(&there)));
-        assert!(goes(&helper, None));
-        assert!(goes(&helper, Some(&agent("here", None, true))));
-        assert!(!goes(&agent("", Some("p"), false), Some(&here)));
-    }
 }

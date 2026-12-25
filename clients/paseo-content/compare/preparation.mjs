@@ -5,8 +5,9 @@
 //     [--random 5000] [--seed 1] [--show 5] [--cut 12000] [FILE...]
 //
 // `CHECKOUT` is a copy of Paseo's repository at 0.22.4 whose packages are installed, or `--packages` is a folder with
-// them. A few odd spellings of `file:` addresses are known to differ, because Rust's library reads them otherwise than
-// a browser does.
+// them. A few are known to differ: odd spellings of `file:` addresses, because Rust's library reads them otherwise than
+// a browser does, and one page of changes in a few hundred. There the port remembers more of what it measured in a file
+// that was closed, and does not take half a character for a place in a text.
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
