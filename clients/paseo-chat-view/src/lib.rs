@@ -17,7 +17,6 @@ mod opened;
 mod question_form;
 mod row;
 mod scroll;
-mod scrollbar;
 mod shimmer;
 mod tasks;
 mod text;

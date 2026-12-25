@@ -1,6 +1,7 @@
 //! What tells this daemon from others: its lasting id in `server-id`, and its keys for connections
 //! through a relay in `daemon-keypair.json`.
 
+use std::fmt;
 use std::io;
 use std::path::Path;
 
@@ -35,13 +36,27 @@ pub fn server_id(home: &Path, chosen: Option<&str>) -> io::Result<String> {
     Ok(id)
 }
 
+/// The half of the daemon's keys that clients may know, in base64.
+#[derive(Clone)]
+pub struct PublicKey(pub String);
+
+/// Without the key, because whoever knows it can pair, as with a link.
+impl fmt::Debug for PublicKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PublicKey").finish_non_exhaustive()
+    }
+}
+
 /// Makes the keys if there are none. Like Paseo, it also replaces keys that cannot be read, and
 /// then clients have to pair again.
-pub fn key_pair(home: &Path) -> io::Result<()> {
+pub fn key_pair(home: &Path) -> io::Result<PublicKey> {
     let path = home.join("daemon-keypair.json");
     if let Some(text) = files::read_optional(&path)? {
         match check_keys(&text) {
-            Ok(()) => return files::private_file(&path),
+            Ok(public) => {
+                files::private_file(&path)?;
+                return Ok(public);
+            }
             Err(error) => tracing::warn!(%error, "the daemon's keys are broken and are replaced"),
         }
     }
@@ -52,10 +67,11 @@ pub fn key_pair(home: &Path) -> io::Result<()> {
         secret_key_b64: BASE64_STANDARD.encode(secret.to_bytes()),
     };
     let text = format!("{}\n", serde_json::to_string_pretty(&keys)?);
-    files::write_private(&path, &text)
+    files::write_private(&path, &text)?;
+    Ok(PublicKey(keys.public_key_b64))
 }
 
-fn check_keys(text: &str) -> anyhow::Result<()> {
+fn check_keys(text: &str) -> anyhow::Result<PublicKey> {
     let saved: SavedKeys = serde_json::from_str(text)?;
     for key in [&saved.public_key_b64, &saved.secret_key_b64] {
         ensure!(
@@ -64,7 +80,7 @@ fn check_keys(text: &str) -> anyhow::Result<()> {
         );
     }
     ensure!(saved.v == 2, "the version is unknown");
-    Ok(())
+    Ok(PublicKey(saved.public_key_b64))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -95,7 +111,8 @@ mod tests {
     fn keys_stay_the_same_and_only_broken_ones_are_replaced() {
         let folder = files::TestFolder::new();
         let path = folder.0.join("daemon-keypair.json");
-        key_pair(&folder.0).unwrap();
+        let public = key_pair(&folder.0).unwrap();
+        assert_eq!(format!("{public:?}"), "PublicKey { .. }");
         let first = std::fs::read_to_string(&path).unwrap();
         key_pair(&folder.0).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), first);

@@ -33,6 +33,7 @@ pub struct Shortcut {
     mac: &'static str,
     other: &'static str,
     is_alone: bool,
+    has_shift: bool,
 }
 
 impl Shortcut {
@@ -41,6 +42,7 @@ impl Shortcut {
             mac,
             other,
             is_alone: false,
+            has_shift: false,
         }
     }
 
@@ -56,11 +58,23 @@ impl Shortcut {
         }
     }
 
+    pub const fn shifted(self) -> Self {
+        Self {
+            has_shift: true,
+            ..self
+        }
+    }
+
     pub fn written(self, keyboard: Keyboard) -> SharedString {
+        let (shift, command, key) = match keyboard {
+            Keyboard::Mac => ("⇧", "⌘", self.mac),
+            Keyboard::Other => ("Shift+", "Ctrl+", self.other),
+        };
+        let shift = if self.has_shift { shift } else { "" };
+        let command = if self.is_alone { "" } else { command };
         match keyboard {
-            _ if self.is_alone => self.mac.into(),
-            Keyboard::Mac => format!("⌘{}", self.mac).into(),
-            Keyboard::Other => format!("Ctrl+{}", self.other).into(),
+            Keyboard::Mac => format!("{shift}{command}{key}").into(),
+            Keyboard::Other => format!("{command}{shift}{key}").into(),
         }
     }
 
@@ -87,5 +101,11 @@ mod tests {
         assert_eq!(search.written(Keyboard::Mac), "⌘K");
         assert_eq!(search.written(Keyboard::Other), "Ctrl+K");
         assert_eq!(Shortcut::alone("Esc").written(Keyboard::Mac), "Esc");
+        let mode = Shortcut::alone("Tab").shifted();
+        assert_eq!(mode.written(Keyboard::Mac), "⇧Tab");
+        assert_eq!(mode.written(Keyboard::Other), "Shift+Tab");
+        let level = Shortcut::same("/").shifted();
+        assert_eq!(level.written(Keyboard::Mac), "⇧⌘/");
+        assert_eq!(level.written(Keyboard::Other), "Ctrl+Shift+/");
     }
 }

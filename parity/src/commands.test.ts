@@ -9,6 +9,7 @@ import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { WebSocket } from "ws";
+import { withoutProviders } from "./programs.ts";
 
 const PASEO = path.join(import.meta.dirname, "..", "node_modules", ".bin", "paseo");
 let root: string;
@@ -24,7 +25,7 @@ interface Outcome {
 
 const environment = () => ({
   // Only the system's own programs and Node, so that the daemon finds no agent program to ask.
-  PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`,
+  PATH: withoutProviders(`${path.dirname(process.execPath)}:/usr/bin:/bin`),
   HOME: root,
   TMPDIR: os.tmpdir(),
   SHELL: "/bin/sh",
