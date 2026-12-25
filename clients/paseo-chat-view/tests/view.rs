@@ -36,6 +36,7 @@ struct Chat {
     asked: Rc<Cell<usize>>,
     /// That it wanted to show.
     files: Rc<RefCell<Vec<String>>>,
+    ends: Rc<Cell<usize>>,
 }
 
 impl Chat {
@@ -46,16 +47,22 @@ impl Chat {
     fn open_as(size: Size<Pixels>, feed: Feed, made: fn(ChatView) -> ChatView) -> Self {
         let asked = Rc::new(Cell::new(0));
         let files = Rc::<RefCell<Vec<String>>>::default();
+        let ends = Rc::new(Cell::new(0));
         let mut entity = None;
         let mut driver = Driver::open(size, Preference::Auto, |_, cx| {
             let view = made(ChatView::new(feed, album(cx), |_| at(100_000), cx));
             let (asked, wanted) = (asked.clone(), files.clone());
+            let ends = ends.clone();
             cx.subscribe_self(move |_, event, _| match event {
                 ChatEvent::LoadOlder => asked.set(asked.get() + 1),
+                ChatEvent::LoadEnd => ends.set(ends.get() + 1),
                 ChatEvent::OpenFile(path) => wanted.borrow_mut().push(path.clone()),
                 ChatEvent::OpenPage(url) => wanted.borrow_mut().push(url.clone()),
                 ChatEvent::Enlarge(_) => wanted.borrow_mut().push("a picture".into()),
-                ChatEvent::Answer { .. } => {}
+                ChatEvent::Answer { .. }
+                | ChatEvent::Search { .. }
+                | ChatEvent::ListPrompts(_)
+                | ChatEvent::Jump(_) => {}
                 ChatEvent::Rewind { message, mode, .. } => {
                     wanted.borrow_mut().push(format!("{mode:?} {message}"));
                 }
@@ -72,6 +79,7 @@ impl Chat {
             view,
             asked,
             files,
+            ends,
         }
     }
 
@@ -158,6 +166,29 @@ fn it_opens_at_the_end_and_stays_there() {
     chat.show(feed(turns(1..10)));
     assert_eq!(end(&mut chat, 9), first);
     assert!(!chat.has(&names::TO_END));
+}
+
+#[test]
+fn the_newest_messages_are_loaded_before_it_goes_to_the_end() {
+    let behind = change(&feed(turns(1..9)), |open| open.has_newer = true);
+    let mut chat = Chat::open(DESKTOP, behind.clone());
+    chat.scroll(400.);
+    let before = chat.place(&question(6));
+    chat.driver.click(&names::TO_END);
+    chat.settle();
+    assert_eq!(chat.ends.get(), 1);
+    assert_eq!(chat.place(&question(6)), before, "it waits");
+
+    chat.show(change(&behind, |open| {
+        open.newest = Load::Failed(Failure::TimedOut("Too late".into()));
+        open.ended_returns = 1;
+    }));
+    assert_eq!(chat.place(&question(6)), before);
+    chat.driver.click(&names::TO_END);
+    assert_eq!(chat.ends.get(), 2);
+    let whole = feed(turns(1..12));
+    chat.show(change(&whole, |open| open.ended_returns = 2));
+    assert!(chat.place(&answer(11)).bottom() < px(700.));
 }
 
 #[test]
@@ -375,6 +406,77 @@ fn copying_puts_the_text_on_the_clipboard() {
         copied.and_then(|item| item.text()).as_deref(),
         Some("Question 1")
     );
+}
+
+/// Selects with the mouse, and copies that.
+fn select(chat: &mut Chat, from: Point<Pixels>, to: Point<Pixels>, click_count: usize) -> String {
+    let button = MouseButton::Left;
+    let events = [
+        PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position: from,
+            click_count,
+            ..MouseDownEvent::default()
+        }),
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: to,
+            pressed_button: Some(button),
+            ..MouseMoveEvent::default()
+        }),
+        PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position: to,
+            click_count,
+            ..MouseUpEvent::default()
+        }),
+    ];
+    for event in events {
+        chat.driver.update(|window, cx| {
+            window.dispatch_event(event, cx);
+        });
+    }
+    chat.driver.press("secondary-c");
+    let copied = chat.driver.update(|_, cx| cx.read_from_clipboard());
+    copied.and_then(|item| item.text()).unwrap_or_default()
+}
+
+#[test]
+fn a_selection_goes_from_a_prompt_into_a_reply() {
+    let rows = [
+        prompt(2, 1, "One  two\n\n  three"),
+        reply(3, 1, "Some *slanted* text"),
+        prompt(4, 2, "More"),
+    ];
+    let mut chat = Chat::open(DESKTOP, feed(rows.into()));
+    // The bubble has 16 around its text, and a line takes 21.
+    let first = chat.place(&question(1));
+    let line = |row: Bounds<Pixels>, at: f32| point(row.left(), row.top() + px(16. + 21. * at));
+    let (start, last) = (line(first, 0.5), line(first, 2.5));
+    assert_eq!(select(&mut chat, start, start, 3), "One  two\n");
+    assert_eq!(select(&mut chat, last, last, 3), "  three");
+    let answer = chat.place(&answer(1));
+    let end = point(answer.right(), answer.center().y);
+    assert_eq!(
+        select(&mut chat, start, end, 1),
+        "One  two\n\n  three\nSome slanted text"
+    );
+    assert_eq!(select(&mut chat, end, end, 3), "Some _slanted_ text");
+    let more = line(chat.place(&question(2)), 0.5);
+    let after = point(answer.right(), more.y);
+    assert_eq!(
+        select(&mut chat, end, after, 3),
+        "Some slanted text\n\nMore"
+    );
+}
+
+#[test]
+fn what_an_agent_thought_can_be_copied() {
+    let mut chat = Chat::open(DESKTOP, running([thought(19, 9, "Let me think.")]));
+    let own = row_name(names::call, 19);
+    chat.driver.click(&names::toggle(&own));
+    chat.settle();
+    let place = chat.place(&names::details(&own)).center();
+    assert_eq!(select(&mut chat, place, place, 3), "Let me think.");
 }
 
 #[test]
@@ -680,8 +782,8 @@ fn a_selection_goes_across_replies() {
     chat.driver.press("secondary-c");
     let copied = chat.driver.update(|_, cx| cx.read_from_clipboard());
     let copied = copied.and_then(|item| item.text()).unwrap_or_default();
-    assert!(copied.starts_with("First **one**."), "{copied:?}");
-    assert!(copied.ends_with("Second one."), "{copied:?}");
+    // Only the letters, because a browser does so for more than one message.
+    assert_eq!(copied, "First one.\n\nGo on\nSecond one.");
 }
 
 #[test]

@@ -274,6 +274,12 @@ impl SettingsScreen {
         hosts.iter().find(|host| host.id == *id).cloned()
     }
 
+    /// Shows the page of a host that was just added.
+    pub fn show_host(&mut self, id: ServerId, cx: &mut Context<Self>) {
+        self.open(Page::App(AppPage::Hosts), cx);
+        self.open_host(Some(id), cx);
+    }
+
     fn open_host(&mut self, id: Option<ServerId>, cx: &mut Context<Self>) {
         self.hosts.update(cx, |hosts, cx| hosts.open(id, cx));
         self.page_at = ScrollHandle::new();

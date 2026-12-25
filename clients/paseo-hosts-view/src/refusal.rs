@@ -11,8 +11,22 @@ use paseo_ui::theme::{ActiveTheme, icon, radius};
 
 use crate::names;
 
+/// The whole, the description, and the words of the host.
+pub(crate) type Parts = [Name; 3];
+pub(crate) const DIRECT: Parts = [
+    names::REFUSAL,
+    names::REFUSAL_DESCRIPTION,
+    names::REFUSAL_FROM_HOST,
+];
+pub(crate) const LINK: Parts = [
+    names::LINK_REFUSAL,
+    names::LINK_REFUSAL_DESCRIPTION,
+    names::LINK_REFUSAL_FROM_HOST,
+];
+
 pub(crate) fn draw_refusal(
     refusal: &Refusal,
+    [whole, own_words, words_of_host]: Parts,
     sizing: Sizing,
     window: &Window,
     cx: &App,
@@ -29,10 +43,9 @@ pub(crate) fn draw_refusal(
             .line_clamp(3)
             .child(text)
     };
-    let description = (refusal.description)
-        .map(|description| line(names::REFUSAL_DESCRIPTION, description.into()));
-    let from_host = (refusal.from_host.clone())
-        .map(|from_host| line(names::REFUSAL_FROM_HOST, from_host.into()));
+    let description = (refusal.description).map(|description| line(own_words, description.into()));
+    let from_host =
+        (refusal.from_host.clone()).map(|from_host| line(words_of_host, from_host.into()));
     let title = div()
         .flex()
         .items_center()
@@ -49,7 +62,7 @@ pub(crate) fn draw_refusal(
                 .child(refusal.title.clone()),
         );
     div()
-        .named(names::REFUSAL)
+        .named(whole)
         .role(Role::Alert)
         .px_4()
         .py_3()

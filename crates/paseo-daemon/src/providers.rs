@@ -119,8 +119,18 @@ pub struct Opening {
     pub title: Option<String>,
     /// An earlier conversation to go on with.
     pub resume: Option<Session>,
+    /// What the user has not answered yet, although the program that asked has ended.
+    pub waiting: Vec<Unanswered>,
     /// Nobody goes back to this conversation, so the provider does not have to save it.
     pub passing: bool,
+}
+
+/// A request that waits for the user.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unanswered {
+    pub request: Request,
+    /// The turn that its row belongs to.
+    pub turn: Option<String>,
 }
 
 /// Which earlier conversations a list is for.
@@ -261,6 +271,11 @@ pub trait Provider: Send + Sync {
     /// The vendor's program on this machine, if it is known. Another one can offer something else.
     fn program(&self) -> Option<PathBuf> {
         None
+    }
+
+    /// Whether the vendor's program is on this machine and starts. Asking runs it for a moment.
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async { Ok(true) })
     }
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>>;
@@ -431,12 +446,13 @@ pub trait Handle: Send + Sync {
     /// Stops the turn. [`What::Ended`] follows. A turn that is already over is not an error.
     fn interrupt<'a>(&'a self, turn: &'a str) -> BoxFuture<'a, Result<(), ProviderError>>;
 
-    /// Passes on the user's answer. [`What::Answered`] follows.
+    /// Passes on the user's answer. [`What::Answered`] follows. If the agent needs a new turn for
+    /// what the user allowed, this returns what to begin it with.
     fn answer<'a>(
         &'a self,
         request: &'a str,
         answer: &'a Answer,
-    ) -> BoxFuture<'a, Result<(), ProviderError>>;
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>>;
 
     /// Changes the conversation. Options have their final values, and `null` takes one away. After
     /// an error everything is as before.
@@ -482,6 +498,11 @@ pub trait Handle: Send + Sync {
     /// Stops one thing that goes on in the background, and waits until it is over.
     fn stop_work<'a>(&'a self, _id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
         Box::pin(async { Err(ProviderError("Background work cannot be stopped".into())) })
+    }
+
+    /// The requests that wait for the user although no turn runs, as after a restart.
+    fn waiting(&self) -> Vec<Request> {
+        vec![]
     }
 
     /// Whether nothing goes on in the provider's program that ends with it. An error if nobody

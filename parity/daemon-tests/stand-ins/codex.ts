@@ -1,11 +1,12 @@
 // Stands in for the `codex` program. It speaks the part of `codex app-server` that the daemons use:
 // JSON-RPC over stdin and stdout, one message a line. It has no model and uses no network.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, type ChildProcessByStdio, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
 import { commandIn, replyTo } from "./replies.ts";
 
 type Fields = Record<string, unknown>;
@@ -18,6 +19,9 @@ const VERSION = existsSync(OTHER_VERSION) ? readFileSync(OTHER_VERSION, "utf8") 
 const HAS_ROLLBACK = Number(VERSION.split(".")[1]) < 156;
 /** The skills that a test gives the program. See support/codex-stand-in.ts. */
 const SKILLS = path.join(HOME, "stand-in-skills.json");
+const MODES = path.join(HOME, "stand-in-modes.json");
+/** With this file, a message can join a turn that runs. */
+const STEERS = path.join(HOME, "stand-in-steers");
 const LOG = path.join(HOME, "stand-in.jsonl");
 const HAS_GOALS = process.argv.join(" ").includes("--enable goals");
 const INVALID_REQUEST = -32600;
@@ -129,7 +133,7 @@ const answers: Record<string, (params: Fields) => Fields> = {
   initialize: () => ({ userAgent: `codex_cli_rs/${VERSION}` }),
   "model/list": () => ({ data: MODELS, nextCursor: null }),
   "config/read": () => ({ config: {} }),
-  "collaborationMode/list": () => ({ data: [] }),
+  "collaborationMode/list": () => ({ data: existsSync(MODES) ? JSON.parse(readFileSync(MODES, "utf8")) : [] }),
   "skills/list": () => ({ data: existsSync(SKILLS) ? [{ skills: JSON.parse(readFileSync(SKILLS, "utf8")) }] : [] }),
   "thread/loaded/list": () => ({ data: [...threads.keys()] }),
   "thread/start": (params) => {
@@ -164,7 +168,7 @@ const answers: Record<string, (params: Fields) => Fields> = {
     const shownTurns = turns.map((turn, index) => ({
       id: turn,
       status: "completed",
-      items: [userMessage(turn, prompts[index] ?? "")],
+      items: [userMessage(turn, prompts[index] ?? ""), ...questions(turn, prompts[index] ?? "")],
     }));
     return { thread: { id, turns: params.includeTurns ? shownTurns : [] } };
   },
@@ -212,7 +216,7 @@ const answers: Record<string, (params: Fields) => Fields> = {
     return { cleared: true };
   },
   "thread/backgroundTerminals/list": () => ({
-    data: [...processes.keys()].map((processId) => ({ processId })),
+    data: [...processes].map(([processId, child]) => ({ processId, command: child.spawnargs.at(-1) })),
     nextCursor: null,
   }),
   "thread/backgroundTerminals/terminate": (params) => {
@@ -235,6 +239,14 @@ const answers: Record<string, (params: Fields) => Fields> = {
     save(thread);
     setImmediate(() => void play(thread, turn, prompt, earlier));
     return { turn: shown(turn, "inProgress") };
+  },
+  "turn/steer": (params) => {
+    if (!existsSync(STEERS)) throw new RpcError(METHOD_NOT_FOUND, "The stand-in does not know turn/steer");
+    const { id, turn } = loaded(params);
+    if (!turn) throw new RpcError(INVALID_REQUEST, "no active turn to steer");
+    const item = { ...userMessage(randomUUID(), promptOf(params)), clientId: params.clientUserMessageId ?? null };
+    setImmediate(() => notify("item/completed", { threadId: id, turnId: turn.id, item }));
+    return { turnId: turn.id };
   },
   "turn/interrupt": (params) => {
     const { turn } = loaded(params);
@@ -262,6 +274,30 @@ function userMessage(turn: string, text: string): Fields {
   return { type: "userMessage", id: `user_${turn}`, content: [{ type: "text", text }] };
 }
 
+/** What the model wants to know without waiting for it. Each line "ASK Which? | this | that" is one question. */
+function questions(turn: string, prompt: string): Fields[] {
+  const asked = [...prompt.matchAll(/^ASK (.+)$/gm)].map(([, line]) => {
+    const [title, ...options] = (line ?? "").split(" | ");
+    return { title, options };
+  });
+  const item = { type: "agentMessage", id: `ask_${turn}`, text: "", delivery: "async", questions: asked };
+  return asked.length > 0 ? [item] : [];
+}
+
+/**
+ * What the user's own checks say about a message. Each line "HOOK blocked | feedback: Why" is one of them. Those at
+ * the beginning refuse the message, unless a line says "TAKEN".
+ */
+function runHooks(about: Fields, prompt: string): void {
+  for (const [, status, rest] of prompt.matchAll(/^HOOK (\w+)(?: \| (.+))?$/gm)) {
+    const entries = (rest?.split(" | ") ?? []).map((entry) => {
+      const [kind, text] = entry.split(": ");
+      return { kind, text };
+    });
+    notify("hook/completed", { ...about, run: { eventName: "userPromptSubmit", status, entries } });
+  }
+}
+
 function promptOf(params: Fields): string {
   const input = params.input as Array<{ type: string; text?: string }>;
   return input.map((part) => (part.type === "text" ? (part.text ?? "") : "")).join("");
@@ -274,17 +310,38 @@ function shown(turn: Turn, status: string): Fields {
 async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[]): Promise<void> {
   const about = { threadId: thread.id, turnId: turn.id };
   notify("turn/started", { threadId: thread.id, turn: shown(turn, "inProgress") });
+  const refused = prompt.startsWith("HOOK ");
+  if (refused) runHooks(about, prompt);
+  if (refused && !prompt.includes("\nTAKEN")) {
+    thread.turn = null;
+    notify("turn/completed", { threadId: thread.id, turn: shown(turn, "completed") });
+    return;
+  }
   const item = userMessage(turn.id, prompt);
   notify("item/started", { ...about, item });
   notify("item/completed", { ...about, item });
+  if (!refused) runHooks(about, prompt);
+  for (const question of questions(turn.id, prompt)) {
+    notify("item/started", { ...about, item: question });
+    notify("item/completed", { ...about, item: question });
+  }
   const command = commandIn(prompt);
   let outcome: "done" | "stopped" = "done";
   if (prompt === "Emit a turn failure.") return fail(thread, turn);
   if (prompt.includes("HOLD_CHILD")) outcome = await turn.stopped;
   else if (prompt === "SAY_WHAT_THE_TEST_SAYS") return sayWhatTheTestSays(thread, turn);
+  else if (prompt.startsWith(LEAVE)) startCommand(thread, prompt.slice(LEAVE.length));
   else if (command) outcome = await runCommand(thread, turn, command);
   else if (prompt.startsWith("SCREENSHOT ")) showScreenshot(about, Number(prompt.slice("SCREENSHOT ".length)));
   else if (prompt === "Emit a provider child") showChild(about);
+  const steps = /^PLAN (.+)$/m.exec(prompt)?.[1]?.split(" | ");
+  if (steps) notify("turn/plan/updated", { ...about, plan: steps.map((step) => ({ step, status: "pending" })) });
+  const plan = /^PROPOSE (.+)/s.exec(prompt)?.[1];
+  if (plan) {
+    const proposed = { type: "plan", id: `plan_${turn.id}`, text: plan };
+    notify("item/started", { ...about, item: { ...proposed, text: "" } });
+    notify("item/completed", { ...about, item: proposed });
+  }
   const warning = /^WARN (.+)$/m.exec(prompt)?.[1];
   if (warning) notify("warning", { threadId: thread.id, message: warning });
   if (outcome === "done" && !prompt.endsWith("without replying")) say(about, replyTo(prompt, earlier));
@@ -353,6 +410,21 @@ async function sayWhatTheTestSays(thread: Thread, turn: Turn): Promise<void> {
   notify("turn/completed", { threadId: thread.id, turn: shown(turn, "interrupted") });
 }
 
+/** Starts a command that goes on after the turn. The daemon only hears of it when it asks what runs. */
+const LEAVE = "Leave running: ";
+
+function startCommand(thread: Thread, command: string): [string, ChildProcessByStdio<null, Readable, Readable>] {
+  const child = spawn("/bin/sh", ["-c", command], {
+    cwd: thread.cwd,
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const processId = String(child.pid);
+  processes.set(processId, child);
+  child.on("close", () => processes.delete(processId));
+  return [processId, child];
+}
+
 /** Asks first if the command writes a file, unless the daemon said never to ask. */
 async function runCommand(thread: Thread, turn: Turn, command: string): Promise<"done" | "stopped"> {
   const about = { threadId: thread.id, turnId: turn.id };
@@ -385,23 +457,14 @@ async function runCommand(thread: Thread, turn: Turn, command: string): Promise<
     }
   }
 
-  const child = spawn("/bin/sh", ["-c", command], {
-    cwd: thread.cwd,
-    detached: true,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  const processId = String(child.pid);
-  processes.set(processId, child);
+  const [processId, child] = startCommand(thread, command);
   const running = { ...item, processId };
   notify("item/started", { ...about, item: running });
   let output = "";
   child.stdout.on("data", (data) => (output += data));
   child.stderr.on("data", (data) => (output += data));
   const ended = new Promise<number>((resolve) => {
-    child.on("close", (code) => {
-      processes.delete(processId);
-      resolve(code ?? -1);
-    });
+    child.on("close", (code) => resolve(code ?? -1));
   });
   const code = await Promise.race([ended, turn.stopped]);
   if (code === "stopped") {

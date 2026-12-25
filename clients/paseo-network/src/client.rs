@@ -400,6 +400,12 @@ impl Client {
         self.with_chats(move |chats, around| chats.jump(around, &agent, to));
     }
 
+    /// Asks for the newest rows, which take the place of the pages in between.
+    pub fn return_to_end(&self, agent: &str) {
+        let agent = agent.to_owned();
+        self.with_chats(move |chats, around| chats.return_to_end(around, &agent));
+    }
+
     /// Shows a prompt before the daemon has it. This sends nothing.
     pub(crate) fn show_prompt(&self, agent: &str, id: &str, draft: Draft) {
         let (agent, id) = (agent.to_owned(), id.to_owned());
