@@ -5,6 +5,7 @@
 
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use paseo_client::chat::{Content, Picture};
@@ -12,7 +13,7 @@ use paseo_client::chats::{self, Activity, OpenChat};
 use paseo_client::checkouts::branches::NotSwitched;
 use paseo_client::checkouts::{Action, ActionKind, CheckoutStatus, Fetched, Progress as Done};
 use paseo_client::connection::State;
-use paseo_client::directory::{self, Intent, Placement, Progress};
+use paseo_client::directory::{self, ArchiveWish, Intent, Placement, Progress, Wanted, WishNews};
 use paseo_client::hello::{ClientId, Introduction, Password};
 use paseo_client::prompts::Draft;
 use paseo_client::synced::{Shown, Status, WorkspaceArchive};
@@ -449,6 +450,81 @@ async fn the_directory_follows_the_daemon() {
     hidden.agreed();
 
     drop((client, writer));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn agents_are_archived_and_brought_back() {
+    let daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-agents-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let client = daemon.client("reader", None);
+    let mut directory = client.directory();
+    client.connect().await.unwrap();
+    let workspace = open_project(&client, &folder).await;
+    for _ in 0..2 {
+        create_agent(&client, &workspace, "echo", &folder).await;
+    }
+    looks(&mut directory, |shown| shown.agents.iter().count() == 2).await;
+    let agents: Vec<_> = (directory.shown().agents.iter())
+        .map(|agent| agent.said.id.clone())
+        .collect();
+    let is_archived = |shown: &directory::Shown, id: &str| {
+        let agent = shown.agents.get(id);
+        agent.is_none_or(|agent| agent.said.archived_at.iter().flatten().next().is_some())
+    };
+    let wish = |id: &String, wanted| ArchiveWish::new(id, wanted);
+
+    // It shows long before the daemon hears of it.
+    let first = &agents[0];
+    let was = directory.shown().agents.get(first).cloned().map(Arc::new);
+    let archiving = client.archive(wish(first, Wanted::Archived));
+    looks(&mut directory, |shown| {
+        is_archived(shown, first) && shown.archiving.get(first) == Some(&Wanted::Archived)
+    })
+    .await;
+    archiving.settled().await.unwrap();
+    let shown = directory.shown();
+    assert!(is_archived(&shown, first) && shown.archiving.is_empty());
+
+    let back = ArchiveWish {
+        was,
+        ..wish(first, Wanted::Active)
+    };
+    client.archive(back).settled().await.unwrap();
+    looks(&mut directory, |shown| {
+        agents.iter().all(|id| !is_archived(shown, id))
+    })
+    .await;
+
+    // A change of mind at once never gets to the daemon.
+    let first_word = client.archive(wish(first, Wanted::Archived));
+    let last_word = client.archive(wish(first, Wanted::Active));
+    first_word.settled().await.unwrap();
+    last_word.settled().await.unwrap();
+    assert!(!is_archived(&directory.shown(), first));
+
+    let all = agents.iter().map(|id| wish(id, Wanted::Archived));
+    for archiving in client.archive_all(all) {
+        archiving.settled().await.unwrap();
+    }
+    looks(&mut directory, |shown| {
+        agents.iter().all(|id| is_archived(shown, id))
+    })
+    .await;
+
+    let mut unknown = client.archive(wish(&"nobody".into(), Wanted::Active));
+    let refused = unknown.next().await;
+    assert!(
+        matches!(refused, Some(WishNews::Refused(Failure::Refused { .. }))),
+        "{refused:?}"
+    );
+    assert_eq!(unknown.next().await, None);
+
+    drop((client, directory));
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
 }
