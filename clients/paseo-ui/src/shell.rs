@@ -47,6 +47,8 @@ actions!(
         ToggleExplorer,
         ToggleSidebars,
         AddProject,
+        ArchiveWorkspace,
+        UndoArchive,
         ToggleSettings,
         FocusNext,
         FocusPrevious
@@ -66,9 +68,9 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
     question::init(cx);
     toast::init(cx);
     content::init(keyboard, cx);
-    let [sidebar, explorer, both, settings] = match keyboard {
-        Keyboard::Mac => ["cmd-b", "cmd-e", "cmd-.", "cmd-,"],
-        Keyboard::Other => ["ctrl-b", "ctrl-e", "ctrl-.", "ctrl-,"],
+    let [sidebar, explorer, both, undo, settings] = match keyboard {
+        Keyboard::Mac => ["cmd-b", "cmd-e", "cmd-.", "cmd-z", "cmd-,"],
+        Keyboard::Other => ["ctrl-b", "ctrl-e", "ctrl-.", "ctrl-z", "ctrl-,"],
     };
     cx.bind_keys([
         KeyBinding::new(sidebar, ToggleSidebar, None),
@@ -80,6 +82,14 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
             Keyboard::Other => KeyBinding::new("ctrl-o", AddProject, Some("!Terminal")),
         },
         KeyBinding::new(both, ToggleSidebars, None),
+        match keyboard {
+            Keyboard::Mac => KeyBinding::new("cmd-shift-backspace", ArchiveWorkspace, None),
+            Keyboard::Other => {
+                KeyBinding::new("ctrl-shift-backspace", ArchiveWorkspace, Some("!Terminal"))
+            }
+        },
+        // Text has its own.
+        KeyBinding::new(undo, UndoArchive, Some("!Terminal && !TextField")),
     ]);
     cx.bind_keys([
         KeyBinding::new(settings, ToggleSettings, None),
@@ -167,6 +177,10 @@ pub enum Asked {
     /// To type where a daemon is.
     DirectConnection,
     AddProject,
+    /// The one that is open.
+    ArchiveWorkspace,
+    /// The last one, as long as that is offered.
+    UndoArchive,
     OpenSettings,
     /// By the key, which also leaves them.
     ToggleSettings,
@@ -1155,6 +1169,8 @@ impl Render for Shell {
             shell.toggle_sidebars(window, cx);
         }))
         .on_action(cx.listener(|_, _: &AddProject, _, cx| cx.emit(Asked::AddProject)))
+        .on_action(cx.listener(|_, _: &ArchiveWorkspace, _, cx| cx.emit(Asked::ArchiveWorkspace)))
+        .on_action(cx.listener(|_, _: &UndoArchive, _, cx| cx.emit(Asked::UndoArchive)))
         .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
         .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
         .on_action(cx.listener(|_, _: &ToggleSettings, _, cx| cx.emit(Asked::ToggleSettings)))

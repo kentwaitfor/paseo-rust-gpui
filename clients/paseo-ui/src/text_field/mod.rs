@@ -648,6 +648,8 @@ impl Render for TextField {
             .aria_value(self.shown.clone())
             .aria_placeholder(self.placeholder.clone())
             .track_focus(&self.focus)
+            // Some shortcuts of the app belong to the text here.
+            .key_context("TextField")
             .w_full()
             .cursor(CursorStyle::IBeam)
             .on_key_down(move |event, window, cx| {

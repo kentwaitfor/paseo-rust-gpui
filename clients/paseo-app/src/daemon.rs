@@ -566,6 +566,7 @@ fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
         workspaces: paseo_workspaces::Abilities {
             pins: can("workspacePinning"),
             marks_unread: can("workspaceMarkUnread"),
+            archives: can("workspaceArchiveWarnings") && can("workspaceArchiveUndo"),
         },
         directory,
     }
@@ -690,7 +691,11 @@ pub(crate) fn connect(
                 daemons.ask_where(window, cx);
             }),
             // The screens or the settings hear it.
-            Asked::AddProject | Asked::OpenSettings | Asked::ToggleSettings => {}
+            Asked::AddProject
+            | Asked::ArchiveWorkspace
+            | Asked::UndoArchive
+            | Asked::OpenSettings
+            | Asked::ToggleSettings => {}
         })
         .detach();
 }

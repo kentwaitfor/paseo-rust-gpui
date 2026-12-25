@@ -49,6 +49,8 @@ pub struct Host<'a> {
     /// Whether it can make a workspace that belongs to no project.
     pub adds_loose_workspaces: bool,
     pub can: Abilities,
+    /// The user wants to archive these, and the daemon takes its time to look at them.
+    pub archiving: &'a BTreeSet<String>,
 }
 
 #[derive(Debug, Clone)]

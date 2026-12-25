@@ -40,7 +40,8 @@ pub(crate) fn follow(
                     let settings = settings.clone().into();
                     shell.update(cx, |shell, cx| shell.show_in_front(settings, window, cx));
                 }
-                Asked::DirectConnection | Asked::AddProject => {}
+                // Others hear it.
+                _ => {}
             }
         })
         .detach();

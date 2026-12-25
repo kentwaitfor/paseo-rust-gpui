@@ -32,6 +32,7 @@ use paseo_workspaces_view::{
 };
 
 use crate::adding::Projects;
+use crate::archiving::Archives;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
@@ -79,6 +80,7 @@ pub struct Screens {
     pub(crate) projects: Projects,
     /// The daemon was asked to pin these, or not to.
     pub(crate) pinning: BTreeSet<WorkspaceKey>,
+    pub(crate) archives: Archives,
     window: AnyWindowHandle,
     pub(crate) list: Entity<ListView>,
     header: Entity<HeaderView>,
@@ -149,6 +151,7 @@ impl Screens {
                 attention: Attention::default(),
                 projects: Projects::default(),
                 pinning: BTreeSet::new(),
+                archives: Archives::default(),
                 list,
                 header: cx.new(|_| HeaderView::new(switcher.clone())),
                 row,
@@ -235,8 +238,10 @@ impl Screens {
         self.activities.follow(directory.agents.iter(), &id);
         let has_told = directory.workspaces_progress == Progress::Ready
             || directory.workspaces.iter().next().is_some();
+        let archiving = self.archives.slow();
         let host = Host {
             id: &id,
+            archiving: &archiving,
             told: has_told.then(|| (&directory.workspaces).into()),
             activities: &self.activities,
             is_connected: self.told.is_connected,
@@ -314,7 +319,10 @@ impl Screens {
         let directory = &self.told.directory;
         let is_complete = directory.agents_progress == Progress::Ready;
         for (key, tabs) in &mut self.tabs {
-            if Some(&*key.host.0) == self.told.host.as_deref() {
+            // The tabs of one that the user archives stay as they are, for when it comes back.
+            let is_listed = directory.workspaces.get(&key.id).is_some();
+            let is_kept = self.archives.keeps(key, is_listed);
+            if Some(&*key.host.0) == self.told.host.as_deref() && !is_kept {
                 tabs.follow(directory.agents.iter(), is_complete);
             }
         }

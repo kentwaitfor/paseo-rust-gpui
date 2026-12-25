@@ -152,7 +152,7 @@ impl Workspace {
             heartbeats: said.heartbeat_count.unwrap_or_default(),
             change: change(said),
             service: Service::of(said.scripts.as_deref().unwrap_or_default()),
-            is_archiving: flat(&said.archiving_at).is_some(),
+            is_archiving: flat(&said.archiving_at).is_some() || host.archiving.contains(&said.id),
             can: host.can,
             is_background: said.background == Some(true),
             created: time(said.created_at.as_deref()),

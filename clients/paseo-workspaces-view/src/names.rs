@@ -116,6 +116,11 @@ pub fn kebab(key: &WorkspaceKey) -> Name {
     Name::of("sidebar-workspace-kebab", key)
 }
 
+/// Archives with one press.
+pub fn archive_button(key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-archive-button", key)
+}
+
 /// `what` is one of the things to do, as Paseo calls it.
 pub fn menu_item(what: &str, key: &WorkspaceKey) -> Name {
     Name::of("sidebar-workspace-menu", format_args!("{what}-{key}"))

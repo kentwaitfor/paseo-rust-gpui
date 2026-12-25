@@ -2,7 +2,6 @@
 
 use paseo_client::subagents::{Shown, Subagent};
 use paseo_ui::question::{NO, YES};
-use paseo_ui::toast::TOAST;
 
 use super::*;
 
@@ -57,10 +56,6 @@ impl App {
     fn press_in_row(&mut self, kind: &str, id: &str) {
         self.driver.hover(&of(list::SUBAGENT, id));
         self.driver.click(&of(kind, id));
-    }
-
-    fn message(&mut self) -> Option<String> {
-        self.driver.heard(&TOAST)?.label
     }
 }
 

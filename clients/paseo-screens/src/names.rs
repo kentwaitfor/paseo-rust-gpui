@@ -22,6 +22,10 @@ pub const TERMINAL_SELECT_ALL: Name = Name::new("terminal-menu-select-all");
 /// Not in Paseo either.
 pub const TERMINAL_PROBLEM: Name = Name::new("terminal-stream-error");
 
+/// Tells that a workspace is archived, with a button to take that back.
+pub const ARCHIVED: Name = Name::new("workspace-archived-toast");
+pub const UNDO_ARCHIVE: Name = Name::new("workspace-archived-toast-undo");
+
 pub fn rename_terminal(id: &str) -> Name {
     Name::of("workspace-tab-rename-modal-terminal", id)
 }

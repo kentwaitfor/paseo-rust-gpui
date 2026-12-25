@@ -1,6 +1,7 @@
 //! The made-up workspaces that the original showed when it was measured, and an app around the list.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -78,6 +79,7 @@ pub struct App {
     view: Entity<ListView>,
     /// What the user wanted.
     pub events: Vec<ListEvent>,
+    pub archiving: std::collections::BTreeSet<String>,
 }
 
 impl App {
@@ -104,7 +106,9 @@ impl App {
             can: Abilities {
                 pins: true,
                 marks_unread: true,
+                archives: true,
             },
+            archiving: &self.archiving,
         };
         list(&[host], &mut self.arrangement, self.selected.as_ref())
     }
@@ -186,6 +190,7 @@ pub fn shell(
                 measured,
                 arrangement,
                 selected: None,
+                archiving: BTreeSet::new(),
                 is_empty: look.is_empty,
                 view,
                 events: vec![],

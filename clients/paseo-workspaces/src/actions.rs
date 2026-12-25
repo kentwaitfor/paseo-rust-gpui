@@ -8,6 +8,8 @@ use crate::workspace::Workspace;
 pub struct Abilities {
     pub pins: bool,
     pub marks_unread: bool,
+    /// It tells before what would be lost, and can take it back.
+    pub archives: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -19,9 +21,14 @@ pub enum Action {
     MarkUnread,
     Pin,
     Unpin,
+    Archive,
 }
 
 impl Workspace {
+    pub fn can_archive(&self) -> bool {
+        self.can.archives && !self.is_archiving
+    }
+
     /// In the order of the menu.
     pub fn actions(&self) -> Vec<Action> {
         let is_news = matches!(self.state, State::Attention | State::Failed);
@@ -36,6 +43,7 @@ impl Workspace {
             is_news.then_some(Action::MarkRead),
             (self.can.marks_unread && self.state == State::Done).then_some(Action::MarkUnread),
             self.can.pins.then_some(pin),
+            self.can_archive().then_some(Action::Archive),
         ]
         .into_iter()
         .flatten()

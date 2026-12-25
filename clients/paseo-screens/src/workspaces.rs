@@ -43,6 +43,7 @@ impl Screens {
                 Self::say_if_refused(done, cx);
             }
             Action::MarkUnread => self.mark_unread(key, window, cx),
+            Action::Archive => self.archive(key, window, cx),
         }
     }
 
