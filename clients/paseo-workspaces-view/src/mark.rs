@@ -3,14 +3,16 @@
 use std::f32::consts::TAU;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Pixels, SharedString, Stateful, StyleRefinement, Svg, div, px, svg};
+use gpui::{
+    AnyElement, Div, FontWeight, Pixels, SharedString, Stateful, StyleRefinement, Svg, div, px, svg,
+};
 use paseo_ui::color::Color;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::loader::RunningRing;
 use paseo_ui::names::Named;
 use paseo_ui::project_tile::{initial_of_last, project_tile};
-use paseo_ui::theme::Theme;
+use paseo_ui::theme::{Theme, icon};
 use paseo_workspaces::{Kind, ProjectKey, State, Workspace};
 
 use crate::names;
@@ -293,6 +295,15 @@ const fn kind(kind: Kind) -> Icon {
         Kind::LocalCheckout => Icon::Monitor,
         Kind::Worktree => Icon::FolderGit2,
     }
+}
+
+/// The picture of a project in a list or a field.
+pub(crate) fn picture(key: &ProjectKey, name: &str) -> Div {
+    let letter = initial_of_last(name).unwrap_or_else(|| "?".into());
+    project_tile(&key.0, Some(letter), icon::MD)
+        .text_size(px(10.))
+        .line_height(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
 }
 
 /// The picture of a project, with how it is in the corner.
