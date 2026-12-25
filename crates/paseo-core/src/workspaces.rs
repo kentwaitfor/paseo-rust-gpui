@@ -216,8 +216,6 @@ pub struct Workspaces {
 pub struct Surroundings<'a> {
     pub server_id: &'a str,
     pub now: &'a str,
-    /// Follows the links in a saved path. Returns the path itself if it is gone.
-    pub real_path: &'a dyn Fn(&str) -> String,
     /// Eight random bytes as hex.
     pub random_id: &'a dyn Fn() -> String,
 }
@@ -325,8 +323,16 @@ impl Workspaces {
     /// Opens a folder: finds its workspace, brings an archived one back, or makes a new one.
     /// Returns the workspace's id.
     pub fn open(&mut self, folder: &Folder, around: &Surroundings) -> String {
-        let project_id = self.project_for(folder, around);
-        if let Some(index) = self.workspace_at(folder, around) {
+        if let Some(index) = self.workspace_at(folder) {
+            // It keeps its project, which can be a folder above it.
+            if let Some(project) = self.workspaces[index].project_id.as_ref()
+                && let Some(project) = self
+                    .projects
+                    .iter()
+                    .position(|one| one.project_id == *project)
+            {
+                self.follow_project(project, folder, around);
+            }
             let workspace = &mut self.workspaces[index];
             workspace.follow(folder.checkout, around.now);
             if workspace.archived_at.take().is_some() {
@@ -334,6 +340,7 @@ impl Workspaces {
             }
             return workspace.workspace_id.clone();
         }
+        let project_id = self.project_at(folder, around);
         self.add(folder, project_id, around, Wishes::default())
     }
 
@@ -381,9 +388,21 @@ impl Workspaces {
                 }
                 Some(_) => Some(id.clone()),
             },
-            None => self.project_for(folder, around),
+            None => self.project_at(folder, around),
         };
         Ok(self.add(folder, project_id, around, wishes))
+    }
+
+    /// The same, but in the project of the workspace that the folder has already.
+    pub fn create_beside(
+        &mut self,
+        folder: &Folder,
+        around: &Surroundings,
+        mut wishes: Wishes,
+    ) -> Result<String, CreateError> {
+        let known = self.workspace_at(folder);
+        wishes.project = known.and_then(|index| self.workspaces[index].project_id.clone());
+        self.create(folder, around, wishes)
     }
 
     /// A workspace that an agent asks for is hidden if the agent's own is, without another choice.
@@ -456,12 +475,13 @@ impl Workspaces {
     }
 
     /// The oldest workspace at a folder, an active one before an archived one. An archived one
-    /// does not count if its project is archived too.
-    fn workspace_at(&self, folder: &Folder, around: &Surroundings) -> Option<usize> {
+    /// does not count if its project is archived too. A link to a folder is another folder, as in
+    /// Paseo.
+    fn workspace_at(&self, folder: &Folder) -> Option<usize> {
         let mut here: Vec<_> = (0..self.workspaces.len())
             .filter(|&index| {
                 let workspace = &self.workspaces[index];
-                !workspace.background && same_place(&workspace.cwd, folder, around)
+                !workspace.background && workspace.cwd == folder.path
             })
             .collect();
         here.sort_by_key(|&index| {
@@ -480,24 +500,17 @@ impl Workspaces {
         usable.then_some(first)
     }
 
-    fn project_for(&mut self, folder: &Folder, around: &Surroundings) -> Option<String> {
-        // A workspace that is already there keeps its project, which can be a folder above it.
-        let at = match self.workspace_at(folder, around) {
-            Some(index) => {
-                let id = self.workspaces[index].project_id.clone()?;
-                let mut projects = self.projects.iter();
-                projects.position(|project| project.project_id == id)
-            }
-            None if folder.managed != Managed::Outside => return None,
-            None => self
-                .projects
-                .iter()
-                .enumerate()
-                .filter(|(_, project)| project.archived_at.is_none())
-                .filter(|(_, project)| same_place(&project.root_path, folder, around))
-                .min_by_key(|(_, project)| (&project.created_at, &project.project_id))
-                .map(|(index, _)| index),
-        };
+    /// The oldest active project of exactly this folder, or a new one. A folder that belongs to
+    /// Paseo has none.
+    fn project_at(&mut self, folder: &Folder, around: &Surroundings) -> Option<String> {
+        if folder.managed != Managed::Outside {
+            return None;
+        }
+        let projects = self.projects.iter().enumerate();
+        let at = projects
+            .filter(|(_, one)| one.archived_at.is_none() && one.root_path == folder.path)
+            .min_by_key(|(_, one)| (&one.created_at, &one.project_id))
+            .map(|(index, _)| index);
         let kind = match folder.checkout {
             Checkout::None => ProjectKind::NonGit,
             Checkout::Git { .. } => ProjectKind::Git,
@@ -531,7 +544,7 @@ impl Workspaces {
             Checkout::Git { .. } => ProjectKind::Git,
         };
         let key = project_key(folder.real_path, folder.checkout, around.server_id);
-        let here = same_place(&self.projects[index].root_path, folder, around);
+        let here = self.projects[index].root_path == folder.path;
         let project = &mut self.projects[index];
         // What Git says here is only about the project if the project is here.
         if here && (project.kind != kind || project.project_key.as_ref() != Some(&key)) {
@@ -540,10 +553,6 @@ impl Workspaces {
             project.updated_at = around.now.into();
         }
     }
-}
-
-fn same_place(path: &str, folder: &Folder, around: &Surroundings) -> bool {
-    path == folder.path || (around.real_path)(path) == folder.real_path
 }
 
 fn last_part(path: &str) -> String {
@@ -581,7 +590,6 @@ mod tests {
             &Surroundings {
                 server_id: "srv",
                 now: &format!("2026-01-01T00:{minute:02}:00.000Z"),
-                real_path: &|path| path.replace("/link", "/code/repo"),
                 random_id: &|| format!("{:016x}", next.replace(next.get() + 1)),
             },
         );
@@ -594,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn opening_a_folder_twice_gives_the_same_workspace_also_through_a_link() {
+    fn opening_a_folder_twice_gives_the_same_workspace() {
         let mut known = Workspaces::default();
         let first = open(&mut known, "/code/repo", &git("main"), 1);
         assert_eq!(
@@ -606,8 +614,65 @@ mod tests {
             known.projects[0].project_key.as_deref(),
             Some("host:srv:/code/repo")
         );
-        assert_eq!(open(&mut known, "/link", &git("main"), 2), first);
+        assert_eq!(open(&mut known, "/code/repo", &git("main"), 2), first);
         assert_eq!((known.projects.len(), known.workspaces.len()), (1, 1));
+    }
+
+    #[test]
+    fn a_link_to_a_folder_has_a_workspace_and_a_project_of_its_own() {
+        for [one, other] in [["/code/repo", "/link"], ["/link", "/code/repo"]] {
+            let mut known = Workspaces::default();
+            let first = open(&mut known, one, &git("main"), 1);
+            let second = open(&mut known, other, &git("main"), 2);
+            assert_eq!((&*first.cwd, &*second.cwd), (one, other));
+            assert_ne!(first.workspace_id, second.workspace_id);
+            assert_ne!(first.project_id, second.project_id);
+            // The key tells that it is the same repository.
+            let [first_key, second_key] = [0, 1].map(|n| known.projects[n].project_key.clone());
+            assert_eq!(first_key.as_deref(), Some("host:srv:/code/repo"));
+            assert_eq!(first_key, second_key);
+            assert_eq!(open(&mut known, one, &git("main"), 3), first);
+            assert_eq!(open(&mut known, other, &git("main"), 4), second);
+            assert_eq!((known.projects.len(), known.workspaces.len()), (2, 2));
+        }
+    }
+
+    #[test]
+    fn a_new_workspace_gets_the_project_of_exactly_its_folder() {
+        let mut known = Workspaces::default();
+        let top = open(&mut known, "/code/repo", &git("main"), 1);
+        let folder = Folder {
+            path: "/code/repo/sub",
+            real_path: "/code/repo/sub",
+            checkout: &git("main"),
+            managed: Managed::Outside,
+        };
+        let next = Cell::new(0);
+        let around = Surroundings {
+            server_id: "srv",
+            now: "2026-01-01T00:02:00.000Z",
+            random_id: &|| next.replace(next.get() + 1).to_string(),
+        };
+        let wishes = || Wishes {
+            project: top.project_id.clone(),
+            ..Wishes::default()
+        };
+        let below = known.create(&folder, &around, wishes()).unwrap();
+        let project = |known: &Workspaces, id: &str| {
+            let mut all = known.workspaces.iter();
+            all.find(|one| one.workspace_id == id)
+                .unwrap()
+                .project_id
+                .clone()
+        };
+        let beside = known.create_beside(&folder, &around, Wishes::default());
+        assert_eq!(project(&known, &beside.unwrap()), top.project_id);
+        assert_eq!(known.open(&folder, &around), below);
+        assert_eq!(known.projects.len(), 1);
+
+        let new = known.create(&folder, &around, Wishes::default()).unwrap();
+        assert_ne!(project(&known, &new), top.project_id);
+        assert_eq!(known.projects[1].root_path, folder.path);
     }
 
     #[test]
@@ -623,7 +688,6 @@ mod tests {
         let around = Surroundings {
             server_id: "srv",
             now: "2026-01-01T00:02:00.000Z",
-            real_path: &str::to_owned,
             random_id: &|| "new".into(),
         };
         let wishes = |project: Option<&str>| Wishes {
@@ -722,7 +786,6 @@ mod tests {
                 managed: Managed::Outside,
             };
             let around = Surroundings {
-                real_path: &|path| path.into(),
                 server_id: "srv",
                 now: "2026-01-01T00:03:00.000Z",
                 random_id: &|| "x".into(),

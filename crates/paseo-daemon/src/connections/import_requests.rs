@@ -231,7 +231,7 @@ async fn make(
                 title,
                 ..Wishes::default()
             };
-            workspaces.create(&cwd, wishes).await?
+            workspaces.create_beside(&cwd, wishes).await?
         } else {
             workspaces.open_titled(&cwd, title).await?
         };

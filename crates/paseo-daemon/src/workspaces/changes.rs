@@ -50,7 +50,15 @@ impl Directory {
         .await
     }
 
-    /// The same for a new agent, also if the folder is missing. The agent cannot start there then,
+    /// The same, but in the project of the workspace that the folder has already.
+    pub async fn create_beside(&self, asked: &str, wishes: Wishes) -> Result<Entry, OpenError> {
+        self.change(asked, |known, folder, around| {
+            Ok(known.create_beside(folder, around, wishes)?)
+        })
+        .await
+    }
+
+    /// Like [`Self::create`] for a new agent, also if the folder is missing. The agent cannot start there then,
     /// but its workspace stays, as in Paseo.
     pub async fn create_for_agent(&self, asked: &str, wishes: Wishes) -> Result<Entry, OpenError> {
         let path = self.absolute(asked);
@@ -273,7 +281,6 @@ impl Directory {
         Surroundings {
             server_id: &self.server_id,
             now: "",
-            real_path: &real_path,
             random_id: &|| format!("{:016x}", rand::random::<u64>()),
         }
     }
