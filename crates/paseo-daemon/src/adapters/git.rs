@@ -12,6 +12,7 @@ mod committed;
 pub mod diffs;
 mod discarding;
 mod files;
+mod looks;
 mod making;
 mod merging;
 mod report;
