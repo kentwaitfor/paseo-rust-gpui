@@ -5,7 +5,7 @@ mod sample;
 
 use std::time::Duration;
 
-use gpui::Entity;
+use gpui::{Entity, PlatformInput, ScrollDelta, ScrollEvent, point, px, size};
 use paseo_protocol::{WorkspaceLabelColor, WorkspaceLabelDefinition};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{Name, SIDEBAR_DISPLAY};
@@ -194,4 +194,55 @@ fn after_escape_the_button_says_what_it_is() {
     own.wait();
     assert!(!own.has(&names::DISPLAY));
     assert!(!own.has(&tooltip));
+}
+
+#[test]
+fn a_label_that_nobody_has_leaves_only_the_way_back() {
+    let mut own = Display::open();
+    own.app(|app, cx| {
+        let label = WorkspaceLabelDefinition {
+            name: "Later".into(),
+            color: WorkspaceLabelColor::Red,
+        };
+        app.labels = Catalog::new(&[label], Access::Online { has_failed: false });
+        app.show(cx);
+    });
+    own.click(&names::DISPLAY_LABELS);
+    own.click(&names::label_filter("Later"));
+    assert!(own.has(&names::CLEAR_FILTERS));
+    assert!(own.has(&names::DISPLAY), "the menu stays");
+    assert!(own.has(&SIDEBAR_DISPLAY));
+}
+
+#[test]
+fn many_projects_scroll_in_a_menu_that_stays_in_the_window() {
+    let mut own = Display::open();
+    own.app(|app, cx| app.fill(30, cx));
+    let last = names::project_choice(&project("many-29"));
+    for height in [720., 540.] {
+        own.driver.press("escape");
+        own.wait();
+        own.driver.resize(size(px(1280.), px(height)));
+        own.open_menu();
+        own.click(&names::DISPLAY_PROJECTS);
+        let first = own.driver.find(&names::ALL_PROJECTS).expect("the menu");
+        assert!(first.top() >= px(0.));
+        let position = first.center() + point(px(0.), px(200.));
+        own.driver.move_mouse(position);
+        let is_in = |own: &mut Display| {
+            let place = own.driver.find(&last);
+            place.is_some_and(|place| place.bottom() <= px(height))
+        };
+        assert!(!is_in(&mut own), "{height}");
+        let event = PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+            ..ScrollEvent::default()
+        });
+        own.driver.update(|window, cx| {
+            window.dispatch_event(event, cx);
+        });
+        own.wait();
+        assert!(is_in(&mut own), "{height}");
+    }
 }

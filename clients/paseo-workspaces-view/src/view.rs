@@ -659,6 +659,14 @@ impl ListView {
                 let key = own.key.clone();
                 move |view, is_on: &bool, window, cx| view.hover(&key, *is_on, window, cx)
             })),
+            focus: Box::new(cx.listener({
+                let (key, has_cards) = (own.key.clone(), !look.sizes.shows_all());
+                move |view, is_on: &bool, window, cx| {
+                    if has_cards {
+                        view.focus_card(&key, *is_on, window, cx);
+                    }
+                }
+            })),
             right: Box::new(cx.listener({
                 let key = own.key.clone();
                 move |view, event: &MouseDownEvent, window, cx| {

@@ -442,6 +442,78 @@ fn a_title_is_written_in_its_row() {
     assert!(driver.find(&field).is_some(), "it waits for the daemon");
 }
 
+/// The daemon says what somebody else did to the title, and what became of ours.
+#[test]
+fn a_title_from_elsewhere_does_not_end_the_writing_of_another() {
+    let (mut driver, app) = started(&look("projects"));
+    let key = workspace("w10");
+    let (title, field) = (names::title(&key), names::rename_field(&key));
+    let entitle = |driver: &mut Driver, text: &str| {
+        driver.update(|_, cx| app.update(cx, |app, cx| app.entitle("w10", text, cx)));
+        driver.wait(FRAME);
+    };
+    let accept = |driver: &mut Driver, text: &str| {
+        driver.update(|_, cx| {
+            let view = app.read(cx).view.clone();
+            view.update(cx, |view, cx| {
+                view.renamed(&key, Some(Some(text.into())), cx);
+            });
+        });
+        driver.wait(FRAME);
+    };
+    let renamed = |driver: &mut Driver| {
+        let mut all = events(driver, &app);
+        all.retain(|event| matches!(event, ListEvent::Rename(..)));
+        all
+    };
+
+    // Nothing was written, so the title of the other one stays.
+    begin_to_rename(&mut driver, &key);
+    entitle(&mut driver, "elsewhere");
+    assert!(driver.has_focus(&field));
+    driver.click(&names::LIST);
+    driver.wait(FRAME);
+    assert!(driver.find(&title).is_some());
+    assert_eq!(renamed(&mut driver), []);
+
+    // The same title as that of the other one: nothing more comes.
+    begin_to_rename(&mut driver, &key);
+    entitle(&mut driver, "same");
+    driver.type_text("same");
+    driver.press("enter");
+    driver.wait(FRAME);
+    if driver.find(&field).is_some() {
+        accept(&mut driver, "same");
+    }
+    assert!(driver.find(&title).is_some());
+
+    // Another title arrives before the answer, and ours after it.
+    renamed(&mut driver);
+    begin_to_rename(&mut driver, &key);
+    driver.type_text("ours");
+    driver.press("enter");
+    assert_eq!(
+        renamed(&mut driver),
+        [ListEvent::Rename(key.clone(), "ours".into())]
+    );
+    entitle(&mut driver, "theirs");
+    accept(&mut driver, "ours");
+    assert!(driver.find(&field).is_some(), "ours is still to come");
+    entitle(&mut driver, "ours");
+    assert!(driver.find(&title).is_some());
+
+    // A later one takes the place of ours.
+    begin_to_rename(&mut driver, &key);
+    driver.type_text("lost");
+    driver.press("enter");
+    accept(&mut driver, "lost");
+    assert!(driver.find(&field).is_some());
+    entitle(&mut driver, "later");
+    assert!(driver.find(&title).is_some());
+    begin_to_rename(&mut driver, &key);
+    assert!(driver.has_focus(&field));
+}
+
 #[test]
 fn a_card_beside_a_row_tells_more() {
     let (mut driver, app) = started(&look("card"));

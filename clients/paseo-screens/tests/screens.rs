@@ -1839,5 +1839,7 @@ fn the_user_reads_why_a_project_stays() {
     assert!(app.removed().is_empty());
 }
 
+#[path = "screens/sidebar.rs"]
+mod sidebar;
 #[path = "screens/sidebar_order.rs"]
 mod sidebar_order;

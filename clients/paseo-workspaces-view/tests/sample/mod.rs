@@ -152,6 +152,32 @@ impl App {
         self.show(cx);
     }
 
+    /// Copies of a project, each with a workspace, until there are so many.
+    pub fn fill(&mut self, count: usize, cx: &mut Context<Self>) {
+        let told = &mut self.measured;
+        for number in told.projects.len()..count {
+            let id = format!("many-{number}");
+            let mut project = told.projects[0].clone();
+            project.project_id.clone_from(&id);
+            project.project_display_name.clone_from(&id);
+            let mut own = told.workspaces[0].clone();
+            (own.id, own.project_id) = (id.clone(), Some(id));
+            own.pinned_at = None;
+            told.projects.push(project);
+            told.workspaces.push(own);
+        }
+        self.show(cx);
+    }
+
+    /// The daemon tells that somebody gave a workspace this title.
+    pub fn entitle(&mut self, id: &str, title: &str, cx: &mut Context<Self>) {
+        let mut all = self.measured.workspaces.iter_mut();
+        let own = all.find(|own| own.id == id).expect(id);
+        own.name = title.into();
+        own.title = Some(Some(title.into()));
+        self.show(cx);
+    }
+
     /// The daemon tells that a workspace has these labels.
     pub fn label(&mut self, id: &str, names: &[&str], cx: &mut Context<Self>) {
         let mut all = self.measured.workspaces.iter_mut();

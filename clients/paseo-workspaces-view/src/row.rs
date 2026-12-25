@@ -33,6 +33,8 @@ pub(crate) struct Presses {
     pub(crate) open_change: Press,
     /// The mouse came to the row, or left it.
     pub(crate) hover: Heard<bool>,
+    /// The keyboard did.
+    pub(crate) focus: Heard<bool>,
     pub(crate) right: Heard<MouseDownEvent>,
 }
 
@@ -176,7 +178,9 @@ pub(crate) fn row(
                         .children(details.map(|line| line.opacity(dim))),
                 ),
         );
+    let focus = presses.focus;
     Control::new(name, element, Ring::Around(radius::LG))
+        .on_keyboard(move |is_on, window, cx| focus(&is_on, window, cx))
 }
 
 /// All that a screen reader says of it.

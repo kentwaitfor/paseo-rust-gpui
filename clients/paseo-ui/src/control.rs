@@ -1,6 +1,7 @@
 //! What a mouse and a keyboard have in common for everything that can be pressed: a tooltip while
 //! it is pointed at, and a ring while the keyboard is on it.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
@@ -18,6 +19,9 @@ use crate::theme::{ActiveTheme, Theme, radius};
 
 /// What a press does.
 pub type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// Hears whether the keyboard is on it.
+type Focused = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// How long the mouse rests on most buttons before their tooltip comes.
 pub const DELAY: Duration = Duration::from_millis(300);
@@ -208,6 +212,7 @@ struct State {
     /// It was pressed since the mouse came. Then its tooltip has done its work.
     was_pressed: bool,
     stage: Entity<Stage>,
+    heard: Option<Focused>,
     _focused: [Subscription; 2],
 }
 
@@ -224,12 +229,17 @@ impl State {
                         if state.has_keyboard && has_tooltip {
                             state.stage.update(cx, Stage::show);
                         }
+                        if state.has_keyboard {
+                            state.tell(window, cx);
+                        }
                         cx.notify();
                     });
                 }),
                 cx.on_blur(&focus, window, |_, window, cx| {
-                    cx.defer_in(window, |state, _, cx| {
-                        state.has_keyboard = false;
+                    cx.defer_in(window, |state, window, cx| {
+                        if std::mem::take(&mut state.has_keyboard) {
+                            state.tell(window, cx);
+                        }
                         state.stage.update(cx, Stage::leave);
                         cx.notify();
                     });
@@ -239,6 +249,13 @@ impl State {
             has_keyboard: false,
             was_pressed: false,
             stage,
+            heard: None,
+        }
+    }
+
+    fn tell(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(heard) = &self.heard {
+            heard(self.has_keyboard, window, cx);
         }
     }
 
@@ -273,6 +290,7 @@ pub struct Control {
     hint: Option<Hint>,
     is_disabled: bool,
     takes_focus: bool,
+    focused: Option<Focused>,
 }
 
 impl Control {
@@ -284,6 +302,7 @@ impl Control {
             hint: None,
             is_disabled: false,
             takes_focus: false,
+            focused: None,
         }
     }
 
@@ -292,6 +311,13 @@ impl Control {
     #[must_use]
     pub const fn takes_focus(mut self) -> Self {
         self.takes_focus = true;
+        self
+    }
+
+    /// Hears when the keyboard comes to it and when it goes on. The mouse does not count.
+    #[must_use]
+    pub fn on_keyboard(mut self, heard: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.focused = Some(Rc::new(heard));
         self
     }
 
@@ -364,12 +390,14 @@ impl RenderOnce for Control {
             hint,
             is_disabled,
             takes_focus,
+            focused,
         } = self;
         // A finger does not rest over anything.
         let hint = hint.filter(|_| !Pointer::of(cx).is_finger());
         let id = Name::of(name.as_str(), "control").shared();
         let state =
             window.use_keyed_state(id, cx, |window, cx| State::new(hint.is_some(), window, cx));
+        state.update(cx, |state, _| state.heard = focused);
         let State {
             focus,
             has_keyboard,
