@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use paseo_screen::{Palette, Size};
 use paseo_terminals::{
-    Attention, CannotStart, Environment, Exit, Host, Id, News, Reported, Request, Start, Starter,
-    Working,
+    Attention, CannotStart, Environment, Exit, Host, Id, News, Opened, Reported, Request, Start,
+    Starter, Working,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::timeout;
@@ -63,8 +63,13 @@ impl Terminals {
 
     async fn open(request: Request) -> (Self, Id) {
         let terminals = Self::new();
-        let (opened, _) = terminals.host.open(request).await.unwrap();
+        let opened = terminals.start(request).await.unwrap();
         (terminals, opened.id)
+    }
+
+    async fn start(&self, request: Request) -> Result<Opened, CannotStart> {
+        let started = self.host.start(request).await?;
+        Ok(self.host.announce(started).0)
     }
 
     async fn next<T>(&mut self, wanted: impl Fn(News) -> Option<T>) -> T {
@@ -271,7 +276,7 @@ async fn a_program_that_fails_at_once_still_had_a_terminal() {
         command: Some(("false".into(), vec![])),
         ..request("a")
     };
-    let (opened, _) = terminals.host.open(failing).await.unwrap();
+    let opened = terminals.start(failing).await.unwrap();
     assert!(
         matches!(terminals.news.recv().await, Some(News::Opened { terminal, .. }) if terminal == opened)
     );
@@ -293,7 +298,7 @@ async fn a_missing_program_gets_no_terminal() {
             ..request("a")
         };
         request.environment.insert("PATH".into(), path.into());
-        let error = terminals.host.open(request).await.unwrap_err();
+        let error = terminals.start(request).await.unwrap_err();
         assert!(matches!(error, CannotStart::NotFound(_)));
         assert_eq!(error.to_string(), format!("{program}: command not found"));
     }
@@ -349,7 +354,7 @@ async fn terminals_are_numbered_by_folder() {
             cwd: cwd.into(),
             ..request(id)
         };
-        terminals.host.open(request).await.unwrap().0.name
+        terminals.start(request).await.unwrap().name
     };
     assert_eq!(name("a", "/tmp").await, "Terminal 1");
     assert_eq!(name("b", "/tmp").await, "Terminal 2");
@@ -360,7 +365,7 @@ async fn terminals_are_numbered_by_folder() {
         name: Some("Mine".into()),
         ..request("e")
     };
-    assert_eq!(terminals.host.open(named).await.unwrap().0.name, "Mine");
+    assert_eq!(terminals.start(named).await.unwrap().name, "Mine");
 }
 
 #[tokio::test]
@@ -407,13 +412,8 @@ async fn a_program_hears_the_signals_that_the_daemon_ignores() {
         .into(),
     };
     let mut terminals = Terminals::started_by(starter);
-    let id = terminals
-        .host
-        .open(running("a", "echo ready; sleep 60"))
-        .await
-        .unwrap()
-        .0
-        .id;
+    let running = running("a", "echo ready; sleep 60");
+    let id = terminals.start(running).await.unwrap().id;
     terminals.shows(&id, "ready").await;
     terminals.host.end(&id, LONG, LONG).await;
     assert_eq!(terminals.exit().await.signal, Some(1));

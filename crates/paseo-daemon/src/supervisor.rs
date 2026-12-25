@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use rustix::process::{Pid, Signal, kill_process_group};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::signal::unix::{Signal as Incoming, SignalKind, signal};
@@ -19,7 +19,8 @@ use tokio::time::{Instant, sleep_until, timeout};
 use crate::adapters::lock_file::{Endpoints, LockFile};
 use crate::adapters::log_file::LogFile;
 use crate::adapters::{files, machine};
-use crate::lifecycle::{Notice, STOP};
+use crate::lifecycle::{Notice, TerminalFate};
+use crate::terminal_worker::{GRACE as GRACE_OF_TERMINALS, reap};
 
 /// The first argument of the worker.
 pub const WORKER: &str = "worker";
@@ -38,8 +39,15 @@ enum Next {
 /// What the worker was asked to end for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Asked {
-    Restart,
-    Stop,
+    Restart(TerminalFate),
+    Stop(TerminalFate),
+}
+
+impl Asked {
+    fn terminals(self) -> TerminalFate {
+        let (Self::Restart(terminals) | Self::Stop(terminals)) = self;
+        terminals
+    }
 }
 
 /// Runs until the daemon ends, with `options` for every worker, and returns the exit code.
@@ -54,12 +62,34 @@ pub async fn run(home: &Path, desktop: bool, options: &[String]) -> anyhow::Resu
     let log = Log::new(home);
     let program = std::env::current_exe().context("cannot find this program")?;
     loop {
-        log.say("Starting the worker");
-        let worker = Worker::start(&program, options, &log)?;
-        match worker.watch(&lock, &log, &mut signals).await {
-            Next::Again => log.say("Starting a new worker"),
-            Next::Exit(code) => return Ok(code),
+        log.say("Spawning worker");
+        let worker = match Worker::start(&program, options, &log) {
+            Ok(worker) => worker,
+            Err(error) => {
+                end_terminals(home, &log, "supervisor_exit").await;
+                return Err(error);
+            }
+        };
+        let (next, terminals) = worker.watch(&lock, &log, &mut signals).await;
+        // The next daemon must not find terminals that somebody wanted to end.
+        if terminals == TerminalFate::End {
+            let when = match next {
+                Next::Again => "before_respawn",
+                Next::Exit(_) => "supervisor_exit",
+            };
+            end_terminals(home, &log, when).await;
         }
+        if let Next::Exit(code) = next {
+            return Ok(code);
+        }
+    }
+}
+
+/// Ends what the worker could not end.
+async fn end_terminals(home: &Path, log: &Log, when: &str) {
+    match reap(home, GRACE_OF_TERMINALS, None).await {
+        Ok(()) => log.note("Terminal cleanup finished", when),
+        Err(error) => log.say(&format!("Terminal cleanup not confirmed ({when}): {error}")),
     }
 }
 
@@ -116,7 +146,12 @@ impl Worker {
         })
     }
 
-    async fn watch(mut self, lock: &LockFile, log: &Log, signals: &mut Signals) -> Next {
+    async fn watch(
+        mut self,
+        lock: &LockFile,
+        log: &Log,
+        signals: &mut Signals,
+    ) -> (Next, TerminalFate) {
         let mut ready = false;
         let mut asked = None;
         let mut failed = false;
@@ -136,38 +171,37 @@ impl Worker {
                             Err(error) => {
                                 log.say(&format!("Cannot say where the daemon listens: {error}"));
                                 failed = true;
-                                Asked::Stop
+                                Asked::Stop(TerminalFate::End)
                             }
                         }
                     }
-                    Notice::Restart => Asked::Restart,
-                    Notice::Stop => Asked::Stop,
+                    Notice::Restart { terminals } => Asked::Restart(terminals),
+                    Notice::Stop { terminals } => Asked::Stop(terminals),
                 },
-                () = signals.any() => Asked::Stop,
+                () = signals.any() => Asked::Stop(TerminalFate::End),
                 status = self.child.wait() => break status,
                 _ = refresh.tick() => match tokio::task::block_in_place(|| lock.refresh()) {
                     Ok(()) => continue,
                     Err(error) => {
                         log.say(&format!("The data folder is no longer ours: {error}"));
-                        Asked::Stop
+                        // They belong to the daemon that has it now.
+                        Asked::Stop(TerminalFate::Stay)
                     }
                 },
                 () = until(deadline) => {
-                    log.say("The worker did not end in time");
+                    log.say("Worker did not exit after graceful shutdown request; forcing process tree kill");
                     deadline = None;
                     self.kill();
                     continue;
                 }
             };
-            if asked == Some(Asked::Stop) || asked == Some(ask) {
-                continue;
+            match (asked, ask) {
+                (Some(Asked::Stop(_)), _) | (Some(_), Asked::Restart(_)) => continue,
+                (_, Asked::Restart(_)) => log.say("Stopping the worker for a restart"),
+                (_, Asked::Stop(_)) => log.say("Stopping"),
             }
-            log.say(match ask {
-                Asked::Restart => "Stopping the worker for a restart",
-                Asked::Stop => "Stopping",
-            });
             if asked.is_none() {
-                self.ask_to_stop().await;
+                self.ask_to_stop(ask.terminals()).await;
                 deadline = Some(Instant::now() + GRACE);
             }
             asked = Some(ask);
@@ -182,13 +216,23 @@ impl Worker {
         let status = status.ok();
         let shown = status.map_or("unknown".into(), |status| status.to_string());
         log.say(&format!("The worker ended ({shown})"));
-        after(asked, ready, failed, status)
+        let next = after(asked, ready, failed, status);
+        let terminals = match (asked, next) {
+            // After a crash the next worker takes them over.
+            (None, Next::Again) => TerminalFate::Stay,
+            (None, Next::Exit(_)) => TerminalFate::End,
+            _ if failed => TerminalFate::End,
+            (Some(asked), _) => asked.terminals(),
+        };
+        (next, terminals)
     }
 
-    async fn ask_to_stop(&mut self) {
+    async fn ask_to_stop(&mut self, terminals: TerminalFate) {
         if let Some(input) = &mut self.input {
             // If the worker cannot be reached, it is stopped by force later.
-            let _ = input.write_all(format!("{STOP}\n").as_bytes()).await;
+            let _ = input
+                .write_all(format!("{}\n", terminals.stop()).as_bytes())
+                .await;
         }
     }
 
@@ -209,8 +253,8 @@ fn after(asked: Option<Asked>, ready: bool, failed: bool, status: Option<ExitSta
     let ended_by = status.and_then(|status| status.signal());
     match asked {
         _ if failed => Next::Exit(1),
-        Some(Asked::Stop) => Next::Exit(0),
-        Some(Asked::Restart) => Next::Again,
+        Some(Asked::Stop(_)) => Next::Exit(0),
+        Some(Asked::Restart(_)) => Next::Again,
         // Trying again would fail in the same way.
         None if !ready => Next::Exit(1),
         None if code == Some(0) => Next::Exit(0),
@@ -263,6 +307,12 @@ impl Log {
         self.write(&log_line("info", message));
     }
 
+    fn note(&self, message: &str, when: &str) {
+        let mut fields = log_fields("info", message);
+        fields["when"] = when.into();
+        self.write(format!("{fields}\n").as_bytes());
+    }
+
     fn write(&self, lines: &[u8]) {
         // The program that started the daemon can close its end. The file still has everything.
         let _ = std::io::stderr().write_all(lines);
@@ -272,14 +322,17 @@ impl Log {
 }
 
 fn log_line(level: &str, message: &str) -> Vec<u8> {
-    let line = json!({
+    format!("{}\n", log_fields(level, message)).into_bytes()
+}
+
+fn log_fields(level: &str, message: &str) -> Value {
+    json!({
         "level": level,
         "time": format!("{:.3}", jiff::Timestamp::now()),
         "pid": std::process::id(),
         "name": "supervisor",
         "msg": message,
-    });
-    format!("{line}\n").into_bytes()
+    })
 }
 
 #[cfg(test)]
@@ -292,15 +345,17 @@ mod tests {
     fn only_a_crash_or_a_request_brings_a_new_worker() {
         let code = |code: i32| Some(ExitStatus::from_raw(code << 8));
         let killed = |signal: i32| Some(ExitStatus::from_raw(signal));
+        let restart = Asked::Restart(TerminalFate::Stay);
+        let stop = Asked::Stop(TerminalFate::End);
         let cases = [
             (None, true, false, code(3), Next::Again),
             (None, true, false, killed(9), Next::Again),
             (None, true, false, killed(15), Next::Exit(1)),
             (None, true, false, code(0), Next::Exit(0)),
             (None, false, false, code(1), Next::Exit(1)),
-            (Some(Asked::Restart), true, false, killed(9), Next::Again),
-            (Some(Asked::Stop), true, false, killed(9), Next::Exit(0)),
-            (Some(Asked::Stop), true, true, code(0), Next::Exit(1)),
+            (Some(restart), true, false, killed(9), Next::Again),
+            (Some(stop), true, false, killed(9), Next::Exit(0)),
+            (Some(stop), true, true, code(0), Next::Exit(1)),
         ];
         for (asked, ready, failed, status, next) in cases {
             assert_eq!(

@@ -11,6 +11,7 @@ use paseo_protocol::{
 use paseo_terminals::{Activity, Attention, Working};
 
 use crate::connections::Daemon;
+use crate::connections::agent_requests::ListError;
 use crate::connections::outbox::{Outbox, TerminalFilter, WantedTerminals};
 use crate::terminals::Shown;
 
@@ -18,13 +19,16 @@ pub async fn answer(
     daemon: &Daemon,
     request: SubscribeTerminalsRequest,
     outbox: &Outbox,
-) -> SessionOutboundMessage {
+) -> Result<SessionOutboundMessage, ListError> {
+    if let Some(newer) = daemon.terminals.newer() {
+        return Err(newer.clone().into());
+    }
     let filter = TerminalFilter {
         cwd: request.cwd,
         workspace: request.workspace_id,
     };
     let wanted = outbox.follow_terminals(filter);
-    terminals_changed(daemon, wanted, request.request_id, outbox).await
+    Ok(terminals_changed(daemon, wanted, request.request_id, outbox).await)
 }
 
 /// The list as it is now. `request_id` is only for the first one.

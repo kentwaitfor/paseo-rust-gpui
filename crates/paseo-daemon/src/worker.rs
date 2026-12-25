@@ -7,11 +7,9 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use axum::Extension;
 use axum::serve::{ListenerExt, TapIo};
-use paseo_terminals::Starter;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::signal::unix::{SignalKind, signal};
 
-use crate::STARTER;
 use crate::adapters::catalog_file::CatalogFile;
 use crate::adapters::equipped::{self, Door};
 use crate::adapters::lock_file::Endpoints;
@@ -27,9 +25,10 @@ use crate::connections::{
 };
 use crate::icons::Icons;
 use crate::installations::Installations;
-use crate::lifecycle::{Notice, Stopping, begun};
+use crate::lifecycle::{Notice, Stopping, TerminalFate, begun};
 use crate::older_agents;
 use crate::passwords::Passwords;
+use crate::terminal_worker;
 use crate::terminals::{self, Terminals};
 use crate::updates::Updates;
 use crate::workspaces::Directory;
@@ -108,21 +107,26 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         tokio::task::block_in_place(|| OwnerSocket::bind(&config.home, runtime.as_deref()))
             .context("cannot open the owner socket")?;
     let notice = owner_socket::Notice::write(&config.home, &socket, &server_id)?;
-    let starter = Starter {
-        program: std::env::current_exe().context("cannot find this program")?,
-        arguments: vec![STARTER.into()],
-    };
     let cli = std::env::var("PASEO_CLI").ok();
     let start = terminals::start(cli.as_deref());
     let reports = Some(format!("{near}{}", terminal_reports::PATH));
+    let launch = terminal_worker::launch(config.home.clone());
+    let terminals = Terminals::load(
+        config.home.clone(),
+        launch,
+        start,
+        reports,
+        Arc::clone(&updates),
+    );
     let daemon = Arc::new(Daemon {
+        terminals: terminals.await,
         agents,
         followers,
         icons: Icons::new(&config.home),
         installations: Installations::default(),
+        home: config.home.clone(),
         creations: Creations::new(config.home.join("creations"), Arc::clone(&updates)),
         lists: Lists::default(),
-        terminals: Terminals::new(starter, start, reports, Arc::clone(&updates)),
         sessions: Sessions::new(Arc::clone(&updates)),
         updates,
         screens: Screens::default(),
@@ -188,7 +192,18 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         if daemon.settings.resume_prompt().is_some() {
             daemon.agents.note_interrupted().await;
         }
-        tokio::join!(daemon.agents.close(), daemon.terminals.close());
+        let terminals = async {
+            match stopping.terminals() {
+                TerminalFate::Stay => daemon.terminals.leave().await,
+                // The supervisor tries again.
+                TerminalFate::End => {
+                    if let Err(error) = daemon.terminals.close().await {
+                        tracing::error!("{error}");
+                    }
+                }
+            }
+        };
+        tokio::join!(daemon.agents.close(), terminals);
     };
     let ended = tokio::time::timeout(LIMIT, end).await;
     drop((notice, socket));
@@ -216,7 +231,7 @@ fn stop_on_signals(stopping: Stopping) -> anyhow::Result<()> {
             _ = terminate.recv() => {}
             _ = interrupt.recv() => {}
         }
-        stopping.begin();
+        stopping.begin(TerminalFate::End);
     });
     Ok(())
 }

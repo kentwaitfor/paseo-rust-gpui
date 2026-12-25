@@ -193,7 +193,7 @@ pub async fn answer(
         List::Creation(request) => creation::answer(daemon, *request, outbox).await,
         List::Labels(request) => labels::answer(daemon, *request, outbox).await,
         List::Clients(request) => clients::answer(daemon, *request, outbox),
-        List::Terminals(request) => terminals::answer(daemon, *request, outbox).await,
+        List::Terminals(request) => terminals::answer(daemon, *request, outbox).await?,
         List::LeaveTerminals(request) => {
             outbox.leave_terminals(&TerminalFilter {
                 cwd: request.cwd,
