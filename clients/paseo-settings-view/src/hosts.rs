@@ -251,6 +251,7 @@ impl Hosts {
             icon: Some(leading.into_any_element()),
             summary: host.summary(),
             summary_icon: None,
+            spoken: None,
         };
         div().child(detail_row(
             names::known_host(host.id.as_str()),

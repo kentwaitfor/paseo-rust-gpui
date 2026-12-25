@@ -12,22 +12,31 @@ use crate::layout::Sizing;
 use crate::names;
 use crate::theme::ActiveTheme;
 
-/// The title, with the button that closes the sheet. There can be more below it.
+/// The title, with the button that closes the sheet, and the one that goes `back` to what was in it
+/// before. There can be more below it.
 pub(crate) fn header(
     title: SharedString,
+    back: Option<Press>,
     close: Press,
     sizing: Sizing,
     window: &Window,
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
-    // Its icon is where the content ends, so the button goes beyond that.
+    // Their icons are where the content begins and ends, so the buttons go beyond that.
     let hang = -(Place::Sheet.size(sizing) - Place::Sheet.glyph(sizing)) / 2.;
     let named = (names::SHEET_CLOSE, "Close");
     let muted = theme.colors.foreground_muted;
     let close = icon_button(named, Icon::X, muted, Place::Sheet, sizing, theme)
         .tooltip(Tooltip::new("Close", Side::Bottom))
         .on_click(close);
+    let back = back.map(|back| {
+        let named = (names::SHEET_BACK, "Back");
+        let button = icon_button(named, Icon::ArrowLeft, muted, Place::Sheet, sizing, theme);
+        let button = button.tooltip(Tooltip::new("Back", Side::Bottom));
+        let button = button.on_click(back);
+        div().flex_none().my(hang).ml(hang).child(button)
+    });
     let title = div()
         .flex_1()
         .min_w_0()
@@ -43,6 +52,7 @@ pub(crate) fn header(
         .flex()
         .items_center()
         .gap_2()
+        .children(back)
         .child(title)
         .child(div().flex_none().my(hang).mr(hang).child(close));
     div()

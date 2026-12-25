@@ -401,7 +401,15 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
                 leave(window, cx);
             },
         );
-        header(self.title.clone(), close, sizing(window, cx), window, cx).children(search)
+        header(
+            self.title.clone(),
+            None,
+            close,
+            sizing(window, cx),
+            window,
+            cx,
+        )
+        .children(search)
     }
 
     fn draw_choice(&self, place: usize, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
