@@ -253,7 +253,7 @@ impl Known<String> for App {
         hosts.collect()
     }
 
-    fn latest_workspaces(&self, host: &String) -> Option<Latest<LatestWorkspace<String>>> {
+    fn latest_workspaces(&self, host: &String) -> Option<Rc<Latest<LatestWorkspace<String>>>> {
         let told = self.world.workspaces.get(host)?;
         let own = told.rows.iter().map(|id| {
             let workspace = self.workspace(id);
@@ -267,19 +267,22 @@ impl Known<String> for App {
                 workspace,
                 background,
             });
-        Some(Latest {
+        Some(Rc::new(Latest {
             rows: rows.collect(),
             is_all: told.is_all,
-        })
+        }))
     }
 
-    fn latest_agents(&self, place: &Place<String>) -> Option<Latest<Rc<ArchivedAgent<String>>>> {
+    fn latest_agents(
+        &self,
+        place: &Place<String>,
+    ) -> Option<Rc<Latest<Rc<ArchivedAgent<String>>>>> {
         let key = format!("{}:{}", place.host, place.workspace);
         let told = self.world.agents.get(&key)?;
-        Some(Latest {
+        Some(Rc::new(Latest {
             rows: told.rows.iter().map(|id| self.agent(id)).collect(),
             is_all: told.is_all,
-        })
+        }))
     }
 
     fn has_workspace(&self, place: &Place<String>) -> bool {

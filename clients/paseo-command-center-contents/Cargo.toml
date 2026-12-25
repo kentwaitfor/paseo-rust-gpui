@@ -1,0 +1,22 @@
+[package]
+name = "paseo-command-center-contents"
+description = "What the hosts put into the command center of the clients"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+paseo-archive = { path = "../paseo-archive" }
+paseo-client = { path = "../paseo-client" }
+paseo-command-center = { path = "../paseo-command-center" }
+paseo-command-center-entries = { path = "../paseo-command-center-entries" }
+paseo-command-center-view = { path = "../paseo-command-center-view" }
+paseo-protocol = { path = "../../crates/paseo-protocol" }
+paseo-text-match = { path = "../paseo-text-match" }
+paseo-workspaces = { path = "../paseo-workspaces" }
+paseo-workspaces-view = { path = "../paseo-workspaces-view" }
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

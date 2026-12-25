@@ -4115,6 +4115,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-command-center-contents"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-archive",
+ "paseo-client",
+ "paseo-command-center",
+ "paseo-command-center-entries",
+ "paseo-command-center-view",
+ "paseo-protocol",
+ "paseo-text-match",
+ "paseo-workspaces",
+ "paseo-workspaces-view",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-command-center-entries"
 version = "0.22.4-alpha.1"
 dependencies = [

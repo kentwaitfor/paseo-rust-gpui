@@ -27,14 +27,14 @@ pub fn fits<H>(search: &paseo_text_match::Search, agent: &ArchivedAgent<H>) -> b
 /// What fits best comes first. The others keep their order.
 pub fn rank<H>(
     search: &paseo_text_match::Search,
-    agents: Vec<Rc<ArchivedAgent<H>>>,
+    agents: &[Rc<ArchivedAgent<H>>],
 ) -> Vec<Rc<ArchivedAgent<H>>> {
     if search.is_empty() {
-        return agents;
+        return agents.to_vec();
     }
-    let found = agents.into_iter();
+    let found = agents.iter();
     let mut found: Vec<_> = found
-        .filter_map(|agent| Some((score(search, &agent)?, agent)))
+        .filter_map(|agent| Some((score(search, agent)?, agent.clone())))
         .collect();
     found.sort_by_key(|(score, _)| *score);
     found.into_iter().map(|(_, agent)| agent).collect()

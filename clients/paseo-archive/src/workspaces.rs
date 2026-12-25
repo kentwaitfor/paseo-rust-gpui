@@ -155,10 +155,12 @@ impl<H: Ord> Preview<H> {
     pub fn new(known: &impl Known<H>, with_background: bool) -> Self {
         let hosts = known.hosts().into_iter();
         let hosts = hosts.filter(|host| host.tells_workspaces());
-        let latest = hosts.filter_map(|host| known.latest_workspaces(&host.id));
-        let rows = latest.flat_map(|latest| latest.rows);
-        let rows = rows.filter(|row| with_background || !row.background);
-        let mut taken: Vec<_> = rows.map(|row| row.workspace).collect();
+        let mut taken = vec![];
+        for latest in hosts.filter_map(|host| known.latest_workspaces(&host.id)) {
+            let rows = latest.rows.iter();
+            let rows = rows.filter(|row| with_background || !row.background);
+            taken.extend(rows.map(|row| row.workspace.clone()));
+        }
         taken.sort_by(|a, b| latest_first(a, b));
         Self(taken)
     }

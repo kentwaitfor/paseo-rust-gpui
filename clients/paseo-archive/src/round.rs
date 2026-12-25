@@ -130,7 +130,7 @@ impl<H: Clone + Ord> Start<H> {
         let told = latest.as_ref().map_or(0, |latest| latest.rows.len());
         let has_latest = latest.is_some();
         let has_all = latest.as_ref().is_some_and(|latest| latest.is_all);
-        let now = latest.map(|latest| archived(agents::rank(typed, latest.rows), known));
+        let now = latest.map(|latest| archived(agents::rank(typed, &latest.rows), known));
         let pages = |limit| {
             At::Agents(Pages {
                 query: AgentQuery {
@@ -212,9 +212,9 @@ impl<H: Clone + Ord> Start<H> {
             {
                 older.push_back((host.id, before));
             }
-            let rows = latest.rows.into_iter();
+            let rows = latest.rows.iter();
             let rows = rows.filter(|row| with_background || !row.background);
-            told.extend(rows.map(|row| row.workspace));
+            told.extend(rows.map(|row| row.workspace.clone()));
         }
         wants.extend(history);
         let found = workspaces::rank(typed, told, !is_typed, known);
