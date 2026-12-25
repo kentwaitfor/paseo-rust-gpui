@@ -139,7 +139,8 @@ pub struct FileView {
     finding: Option<Finding>,
     /// The editor asked for the bar to find a text.
     wants_find: bool,
-    going: Option<Going>,
+    /// The one that was opened last is the first.
+    going: Vec<Going>,
     asks_for_line: bool,
 }
 
@@ -162,7 +163,7 @@ impl FileView {
             is_compact: false,
             finding: None,
             wants_find: false,
-            going: None,
+            going: Vec::new(),
             asks_for_line: false,
         }
     }
@@ -483,7 +484,7 @@ impl FileView {
         self.view = view;
         // The original starts another editor each time.
         self.stop_finding(cx);
-        self.going = None;
+        self.going.clear();
         self.fill(cx);
         cx.notify();
     }
@@ -689,7 +690,7 @@ impl FileView {
                     .child(shown)
                     .children(self.find_bar(cx)),
             )
-            .children(self.line_dialog(window, cx))
+            .children(self.line_dialogs(window, cx))
             .into_any_element()
     }
 }

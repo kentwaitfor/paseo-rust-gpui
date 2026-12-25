@@ -149,6 +149,16 @@ const cases: Record<string, [string, ((page: any) => Promise<void>)?]> = {
       await page.keyboard.press("Control+Alt+g");
     },
   ],
+  "go-to-line-twice": [
+    "long.rs",
+    async (page) => {
+      const text = seen(page, "file-source-editor").locator(".cm-content");
+      for (const y of [25, 60]) {
+        await text.click({ position: { x: 100, y } });
+        await page.keyboard.press("Control+Alt+g");
+      }
+    },
+  ],
   replace: [
     "long.rs",
     async (page) => {

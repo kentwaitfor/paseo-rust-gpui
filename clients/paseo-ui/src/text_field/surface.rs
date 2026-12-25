@@ -208,8 +208,11 @@ impl Element for Surface {
         let mask = ContentMask { bounds: place };
         window.with_content_mask(Some(mask), |window| {
             let color = cx.theme().colors.terminal.selection_background;
-            for part in drawn.selected.drain(..) {
-                window.paint_quad(fill(part, color));
+            // As in browsers, it stays selected without the focus, but does not look so.
+            if focus.is_focused(window) {
+                for part in drawn.selected.drain(..) {
+                    window.paint_quad(fill(part, color));
+                }
             }
             if let Some(rows) = &drawn.placeholder {
                 paint(rows, place.origin, place, look, window, cx);
