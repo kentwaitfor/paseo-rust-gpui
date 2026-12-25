@@ -21,6 +21,7 @@ use paseo_client::files::folders::Found;
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, When};
+use paseo_client::references::{Found as Reference, readable};
 use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals;
 use paseo_client::upload::File;
@@ -310,10 +311,14 @@ impl Daemon for Shared {
     fn send(
         &self,
         agent: &str,
-        draft: Draft,
+        mut draft: Draft,
         when: When,
     ) -> Pin<Box<dyn Future<Output = Delivery>>> {
         let (client, agent) = (self.client.clone(), agent.to_owned());
+        let server = client.status().server;
+        let attachments = draft.attachments.into_iter();
+        let attachments = attachments.map(|one| readable(one, server.as_deref()));
+        draft.attachments = attachments.collect();
         let wanted = draft.switch.as_ref().map(|switch| switch.provider.clone());
         Box::pin(async move {
             let sent = match when {
@@ -488,6 +493,45 @@ impl Daemon for Shared {
         const MOST: u32 = 50;
         let (folders, text) = (self.client.folders(folder), text.to_owned());
         Box::pin(async move { folders.search(&text, MOST).await })
+    }
+
+    fn follow_remote(
+        &self,
+        folder: &str,
+        mut hear: Hear<Option<String>>,
+        cx: &mut App,
+    ) -> Task<()> {
+        let mut status = self.client.checkout(folder).status();
+        cx.spawn(async move |cx| {
+            let mut next = Some(status.shown());
+            while let Some(shown) = next {
+                if let Some(status) = shown.value {
+                    let git = status.git.as_ref();
+                    let remote = git.and_then(|git| git.remote_url.clone());
+                    cx.update(|cx| hear(remote, cx));
+                }
+                next = status.changed().await;
+            }
+        })
+    }
+
+    fn follow_forge(&self, folder: &str, mut hear: Hear<Option<String>>, cx: &mut App) -> Task<()> {
+        let mut pull = self.client.checkout(folder).pull_request();
+        cx.spawn(async move |cx| {
+            let mut next = Some(pull.shown());
+            while let Some(shown) = next {
+                if let Some(pull) = shown.value {
+                    cx.update(|cx| hear(pull.forge.clone(), cx));
+                }
+                next = pull.changed().await;
+            }
+        })
+    }
+
+    fn search_references(&self, folder: &str, text: &str) -> Answer<Vec<Reference>> {
+        let client = self.client.clone();
+        let (folder, text) = (folder.to_owned(), text.to_owned());
+        Box::pin(async move { client.search_references(&folder, &text).await })
     }
 
     fn read_file(&self, file: ReadFile) -> Answer<Read> {
