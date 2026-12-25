@@ -10,7 +10,7 @@ published program runs there. Only `paseo daemon start` is replaced, because it 
 
 ## Run
 
-Node 22.18 or later is needed. `parity` has the original daemon and its client, so install both folders.
+Node 22.19 or later is needed. `parity` has the original daemon and its client, so install both folders.
 
 ```sh
 (cd .. && npm ci)

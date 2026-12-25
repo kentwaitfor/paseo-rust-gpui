@@ -4,9 +4,9 @@
   "type": "module",
   "description": "Runs Paseo's own relay on this machine, for tests. It has no account and reaches nobody.",
   "engines": {
-    "node": ">=22.18"
+    "node": ">=22.19"
   },
   "devDependencies": {
-    "wrangler": "4.90.0"
+    "wrangler": "4.177.0"
   }
 }
