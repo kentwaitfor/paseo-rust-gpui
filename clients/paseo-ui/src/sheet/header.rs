@@ -56,6 +56,8 @@ impl Action {
 /// What a sheet can have besides its title.
 #[derive(Default)]
 pub(super) struct Beside {
+    /// Goes one step back inside the sheet.
+    pub back: Option<Press>,
     pub icon: Option<Icon>,
     pub subtitle: Option<AnyElement>,
     pub action: Option<Action>,
@@ -128,6 +130,7 @@ pub(super) fn header_with(
         .tooltip(Tooltip::new("Close", Side::Bottom))
         .on_click(close);
     let Beside {
+        back,
         icon,
         subtitle,
         action,
@@ -156,6 +159,13 @@ pub(super) fn header_with(
         .gap_2()
         .children(action.map(|action| action.draw(sizing, cx)))
         .child(close);
+    let back = back.map(|back| {
+        let named = (names::SHEET_BACK, "Back");
+        let button = icon_button(named, Icon::ArrowLeft, muted, Place::Sheet, sizing, theme)
+            .tooltip(Tooltip::new("Back", Side::Bottom))
+            .on_click(back);
+        div().flex_none().my(hang).ml(hang).child(button)
+    });
     let row = div()
         .min_h(px(64.))
         .px_6()
@@ -163,6 +173,7 @@ pub(super) fn header_with(
         .flex()
         .items_center()
         .gap_2()
+        .children(back)
         .children(icon.map(|icon| icon.draw(icon::MD, sizing).text_color(muted)))
         .child(title)
         .child(buttons);

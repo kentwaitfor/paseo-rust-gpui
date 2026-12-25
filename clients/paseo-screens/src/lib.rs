@@ -11,6 +11,7 @@ mod daemon;
 mod importing;
 mod labels;
 mod last;
+mod managing;
 pub mod names;
 mod near;
 mod removing;

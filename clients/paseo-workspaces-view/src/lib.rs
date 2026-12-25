@@ -27,5 +27,6 @@ pub use adding::{AddProject, AddProjectEvent, Asks};
 pub use display::Display;
 pub use header::HeaderView;
 pub use importing::{ImportSession, ImportSessionEvent};
+pub use labels::{ManageLabels, ManageLabelsEvent};
 pub use tabs::{TabsEvent, TabsView};
 pub use view::{ListEvent, ListView};

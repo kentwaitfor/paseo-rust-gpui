@@ -2,6 +2,7 @@
 
 mod chips;
 mod choosing;
+mod managing;
 mod new;
 mod swatches;
 
@@ -11,6 +12,7 @@ use paseo_workspaces::LabelColor;
 
 pub(crate) use self::chips::chips;
 pub(crate) use self::choosing::{Labelling, entry, opens_form};
+pub use self::managing::{ManageLabels, ManageLabelsEvent};
 pub(crate) use self::new::FormEvent;
 
 /// The colors for a dark theme are there in Paseo's light one too, except in its phone app. A style

@@ -51,6 +51,11 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
         None
     }
 
+    /// One step back inside the sheet, for a button before the title.
+    fn back(&self, _: &Context<Self>) -> Option<Press> {
+        None
+    }
+
     /// A button beside the one that closes the sheet.
     fn action(&self, _: &Context<Self>) -> Option<Action> {
         None
@@ -280,14 +285,12 @@ impl<F: Filling> Form<F> {
         let (title, has_footer) = (filling.title(), filling.has_footer());
         let is_filled = F::HEIGHT.is_some() || shape == Shape::Dialog && filling.is_long();
         let search = filling.search();
-        let (subtitle, action) = self.filling.update(cx, |filling, cx| {
-            (filling.subtitle(sizing, window, cx), filling.action(cx))
-        });
-        let beside = Beside {
-            subtitle,
-            action,
+        let beside = self.filling.update(cx, |filling, cx| Beside {
+            back: filling.back(cx),
+            subtitle: filling.subtitle(sizing, window, cx),
+            action: filling.action(cx),
             ..Beside::default()
-        };
+        });
         let header = header_with(beside, title, Self::press_close(cx), sizing, window, cx)
             .children(search.map(|field| search_row(field, window, cx)));
         let (body, footer) = self.filling.update(cx, |filling, cx| {

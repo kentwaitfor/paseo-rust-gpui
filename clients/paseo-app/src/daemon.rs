@@ -534,7 +534,10 @@ pub(crate) fn connect(
                 daemons.ask_where(window, cx);
             }),
             // The screens hear it.
-            Asked::AddProject | Asked::ArchiveWorkspace | Asked::UndoArchive => {}
+            Asked::AddProject
+            | Asked::ArchiveWorkspace
+            | Asked::UndoArchive
+            | Asked::DisplayPreferences => {}
         })
         .detach();
 }

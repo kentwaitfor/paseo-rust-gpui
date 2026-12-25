@@ -4,10 +4,11 @@
 
 use crate::chat::text::is_space;
 use paseo_protocol::{
-    WorkspaceLabelAssignmentSetRequest, WorkspaceLabelDefinition, WorkspaceLabelListRequest,
+    WorkspaceLabelAssignmentSetRequest, WorkspaceLabelColor, WorkspaceLabelDefinition,
+    WorkspaceLabelDeleteInspectRequest, WorkspaceLabelDeleteRequest, WorkspaceLabelListRequest,
     WorkspaceLabelListRequestSubscribe, WorkspaceLabelListRequestSync,
     WorkspaceLabelListResponsePayload, WorkspaceLabelListResponsePayloadSyncMode as Mode,
-    WorkspaceLabelUpdatePayload,
+    WorkspaceLabelUpdatePayload, WorkspaceLabelUpdateRequest,
 };
 
 /// What is the same for all ways to write one name: "Needs  review" and "needs review".
@@ -56,6 +57,39 @@ pub fn assign(
         workspace_id: workspace.into(),
         label,
         assigned: is_assigned,
+    }
+}
+
+/// Gives a label another name or another color, for all workspaces that have it.
+pub fn update(
+    name: &str,
+    new_name: Option<String>,
+    color: Option<WorkspaceLabelColor>,
+) -> WorkspaceLabelUpdateRequest {
+    WorkspaceLabelUpdateRequest {
+        r#type: Default::default(),
+        request_id: String::new(),
+        name: name.into(),
+        new_name,
+        color,
+    }
+}
+
+/// Takes a label from all workspaces, and forgets it.
+pub fn delete(name: &str) -> WorkspaceLabelDeleteRequest {
+    WorkspaceLabelDeleteRequest {
+        r#type: Default::default(),
+        request_id: String::new(),
+        name: name.into(),
+    }
+}
+
+/// Asks how many workspaces have a label, and changes nothing.
+pub fn inspect_delete(name: &str) -> WorkspaceLabelDeleteInspectRequest {
+    WorkspaceLabelDeleteInspectRequest {
+        r#type: Default::default(),
+        request_id: String::new(),
+        name: name.into(),
     }
 }
 

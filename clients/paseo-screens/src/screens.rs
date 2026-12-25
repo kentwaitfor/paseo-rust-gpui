@@ -37,6 +37,7 @@ use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
 use crate::importing::Sessions;
 use crate::labels::Labels;
+use crate::managing;
 use crate::removing::Removals;
 use crate::selecting::Selecting;
 use crate::sidebar_view;
@@ -81,6 +82,7 @@ pub struct Screens {
     pub(crate) archives: Archives,
     pub(crate) removals: Removals,
     pub(crate) labels: Labels,
+    pub(crate) managing: managing::Open,
     pub(crate) selecting: Option<Selecting>,
     pub(crate) window: AnyWindowHandle,
     pub(crate) list: Entity<ListView>,
@@ -147,6 +149,7 @@ impl Screens {
                 archives: Archives::default(),
                 removals: Removals::new(),
                 labels: Labels::default(),
+                managing: managing::Open::default(),
                 selecting: None,
                 list,
                 header: cx.new(|_| HeaderView::default()),
@@ -290,6 +293,7 @@ impl Screens {
         let list = self.list();
         let (selected, labels) = (self.selected.clone(), self.catalog());
         self.follow_selection(cx);
+        self.follow_managing(cx);
         let display = Display::new(&self.arrangement, &self.shown);
         let selection = self.selecting.as_ref().map(Selecting::selection);
         self.list.update(cx, |view, cx| {
@@ -564,8 +568,9 @@ impl Screens {
                 sidebar_view::write(&*storage(cx), &self.arrangement, &self.arranged);
             }
             ListEvent::Show(choice) => self.shown.apply(*choice),
-            // These have no screens yet.
-            ListEvent::NewWorkspace(_) | ListEvent::ManageLabels => return,
+            ListEvent::ManageLabels => self.manage_labels(window, cx),
+            // It has no screen yet.
+            ListEvent::NewWorkspace(_) => return,
         }
         self.show(window, cx);
     }

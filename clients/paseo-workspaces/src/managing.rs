@@ -92,6 +92,13 @@ impl Managing {
         }
     }
 
+    /// The user is done with all of it. What the daemon works on goes on.
+    pub fn close(&mut self) {
+        if !self.is_busy {
+            *self = Self::default();
+        }
+    }
+
     /// What there is to save. `None` without a name, or if nothing is different.
     pub fn change(&self, catalog: &Catalog) -> Option<LabelChange> {
         let (draft, label) = (self.draft.as_ref()?, self.edited(catalog)?);

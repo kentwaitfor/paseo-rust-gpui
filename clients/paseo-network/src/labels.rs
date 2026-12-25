@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use paseo_client::Failure;
 use paseo_client::labels::{self, Labels};
-use paseo_protocol::{SessionOutboundMessage, WorkspaceLabelDefinition, WorkspaceLabelListRequest};
+use paseo_protocol::{
+    SessionOutboundMessage, WorkspaceLabelColor, WorkspaceLabelDefinition,
+    WorkspaceLabelListRequest,
+};
 use tokio::sync::Notify;
 
 use crate::client::{Client, Event, Subscription};
@@ -96,5 +99,31 @@ impl Client {
     ) -> Result<(), Failure> {
         let asked = labels::assign(workspace, label, is_assigned);
         self.ask(asked).await.map(drop)
+    }
+
+    /// Gives a label another name or another color, for all workspaces that have it.
+    pub async fn update_label(
+        &self,
+        name: &str,
+        new_name: Option<String>,
+        color: Option<WorkspaceLabelColor>,
+    ) -> Result<(), Failure> {
+        let asked = labels::update(name, new_name, color);
+        self.ask(asked).await.map(drop)
+    }
+
+    /// Takes a label from all workspaces, and forgets it.
+    pub async fn delete_label(&self, name: &str) -> Result<(), Failure> {
+        self.ask(labels::delete(name)).await.map(drop)
+    }
+
+    /// How many workspaces have a label.
+    pub async fn count_labelled(&self, name: &str) -> Result<u64, Failure> {
+        let answer = self.ask(labels::inspect_delete(name)).await?;
+        Ok(answer
+            .payload
+            .affected_workspace_count
+            .try_into()
+            .unwrap_or(0))
     }
 }

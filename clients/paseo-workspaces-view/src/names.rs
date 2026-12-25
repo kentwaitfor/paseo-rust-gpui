@@ -332,6 +332,25 @@ pub const DISPLAY_LABELS: Name = Name::new("sidebar-display-label-filter");
 pub const UNLABELLED: Name = Name::new("sidebar-label-filter-option-unlabelled");
 pub const CLEAR_LABELS: Name = Name::new("sidebar-label-filter-clear");
 pub const MANAGE_LABELS: Name = Name::new("sidebar-label-manage");
+/// The sheet "Manage labels".
+pub const MANAGER: Name = Name::new("workspace-label-manager");
+pub const MANAGER_SEARCH: Name = Name::new("workspace-label-manager-search");
+pub const MANAGER_NAME: Name = Name::new("workspace-label-manager-name");
+/// The frame of the field. Not in Paseo.
+pub const MANAGER_NAME_FIELD: Name = Name::new("workspace-label-manager-name-field");
+pub const MANAGER_COLORS: Name = Name::new("workspace-label-manager-colors");
+pub const MANAGER_DELETE: Name = Name::new("workspace-label-manager-delete");
+pub const MANAGER_SAVE: Name = Name::new("workspace-label-manager-save");
+pub const MANAGER_PROBLEM: Name = Name::new("workspace-label-manager-error");
+
+pub fn managed_label(name: &LabelName) -> Name {
+    Name::of("workspace-label-manager-label", name.as_str())
+}
+
+pub fn edit_label(name: &LabelName) -> Name {
+    Name::of("workspace-label-manager-edit", name.as_str())
+}
+
 pub const DISPLAY_BACKGROUND: Name = Name::new("sidebar-display-background");
 /// In the row of a workspace.
 pub const BRANCH: Name = Name::new("sidebar-workspace-branch");

@@ -19,6 +19,8 @@ pub enum Look {
     Main,
     /// Everything else.
     Second,
+    /// Only a line around it.
+    Outline,
     /// Its text alone.
     Bare,
 }
@@ -82,6 +84,7 @@ impl TextButton {
         let (back, front) = match look {
             Look::Main => (theme.colors.accent, theme.colors.accent_foreground),
             Look::Second => (theme.colors.surface3, theme.colors.foreground),
+            Look::Outline => (Color::TRANSPARENT, theme.colors.foreground),
             Look::Bare => (Color::TRANSPARENT, theme.colors.foreground_muted),
         };
         let hovered = (look == Look::Bare && !is_disabled).then_some(theme.colors.foreground);
@@ -91,6 +94,10 @@ impl TextButton {
             true => (back.alpha(PALE), front.over(theme.colors.surface0, PALE)),
             false => (back, front),
         };
+        let line = (look == Look::Outline).then(|| match is_disabled {
+            true => theme.colors.border_accent.alpha(PALE),
+            false => theme.colors.border_accent,
+        });
         let size = theme.font_sizes.base;
         let button = div()
             .named(name.clone())
@@ -107,6 +114,7 @@ impl TextButton {
             .gap_2()
             .rounded(radius::FULL)
             .bg(back)
+            .when_some(line, |button, line| button.border_1().border_color(line))
             .text_size(size)
             .line_height(lines(window).0)
             .font_weight(FontWeight::MEDIUM)
