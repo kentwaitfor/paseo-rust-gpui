@@ -128,7 +128,7 @@ pub struct Question {
 /// here yet.
 pub fn can_close(tabs: &[&Subject]) -> bool {
     let can_close = |tab: &&Subject| match tab {
-        Subject::Terminal(_) => true,
+        Subject::Terminal(_) | Subject::Subagent(_) => true,
         Subject::Agent(_) => false,
     };
     !tabs.is_empty() && tabs.iter().all(can_close)
@@ -146,6 +146,7 @@ mod tests {
             assert!(can_close(&tabs));
             let id = |tab: &&Subject| match tab {
                 Subject::Terminal(id) | Subject::Agent(id) => id.clone(),
+                Subject::Subagent(key) => key.id.clone(),
             };
             tabs.iter().map(id).collect::<String>()
         };

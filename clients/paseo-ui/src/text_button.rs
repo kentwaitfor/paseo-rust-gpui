@@ -34,7 +34,8 @@ const SPINNER: Pixels = px(20.);
 pub struct TextButton {
     name: Name,
     label: SharedString,
-    icon: Option<Icon>,
+    /// Without a size of its own, it has the one of the look.
+    icon: Option<(Icon, Option<Pixels>)>,
     look: Look,
     color: Option<Color>,
     is_disabled: bool,
@@ -66,7 +67,13 @@ impl TextButton {
 
     #[must_use]
     pub const fn icon(mut self, icon: Icon) -> Self {
-        self.icon = Some(icon);
+        self.icon = Some((icon, None));
+        self
+    }
+
+    #[must_use]
+    pub const fn icon_of(mut self, icon: Icon, size: Pixels) -> Self {
+        self.icon = Some((icon, Some(size)));
         self
     }
 
@@ -159,10 +166,13 @@ impl TextButton {
             })
             .map(|button| match (is_running, icon) {
                 (true, icon) => {
-                    let size = icon.map_or(SPINNER, |_| glyph);
+                    let size = icon.map_or(SPINNER, |(_, size)| size.unwrap_or(glyph));
                     button.child(spinner_of(Name::of(name.as_str(), "spinner"), size, front))
                 }
-                (false, Some(icon)) => button.child(icon.draw(glyph, sizing).text_color(front)),
+                (false, Some((icon, size))) => {
+                    let icon = icon.draw(size.unwrap_or(glyph), sizing);
+                    button.child(icon.text_color(front))
+                }
                 (false, None) => button,
             })
             .children(shows_label.then_some(label));

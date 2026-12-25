@@ -1,5 +1,179 @@
 [
   {
+    "name": "create_workspace",
+    "title": "Create workspace",
+    "description": "Create a workspace using an existing local checkout, a new Paseo-managed worktree, or a standalone Paseo-managed directory without a project.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "isolation": {
+          "type": "string",
+          "enum": [
+            "local",
+            "worktree",
+            "managed"
+          ]
+        },
+        "path": {
+          "description": "Local directory or source checkout. Defaults to your current workspace. Local isolation adopts an existing directory and never creates one. Forbidden for managed isolation.",
+          "type": "string"
+        },
+        "projectId": {
+          "description": "Existing project id to own the workspace. Forbidden for managed isolation.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "background": {
+          "description": "Hide the workspace from the UI. Inherits your visibility when omitted. Omit unless the user asks for a specific value.",
+          "type": "boolean"
+        },
+        "mode": {
+          "description": "Worktree creation mode. Defaults to branch-off.",
+          "type": "string",
+          "enum": [
+            "branch-off",
+            "checkout-branch",
+            "checkout-pr"
+          ]
+        },
+        "worktreeSlug": {
+          "type": "string",
+          "minLength": 1
+        },
+        "branchName": {
+          "description": "New branch name for branch-off mode.",
+          "type": "string",
+          "minLength": 1
+        },
+        "baseBranch": {
+          "description": "Base ref for branch-off mode. Defaults to the repository default branch. A bare branch name resolves remote-first (origin/<name>); pass refs/heads/<name> to branch from local commits.",
+          "type": "string",
+          "minLength": 1
+        },
+        "branch": {
+          "description": "Existing branch for checkout-branch mode.",
+          "type": "string",
+          "minLength": 1
+        },
+        "prNumber": {
+          "description": "Pull request or change request number for checkout-pr mode.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "forge": {
+          "description": "Forge for checkout-pr mode. Defaults to the source checkout.",
+          "type": "string",
+          "minLength": 1
+        },
+        "metadata": {
+          "description": "Optional structured metadata to attach to the workspace (top-level JSON keys; null values are omitted). Common keys include issues (array of issue URLs or refs) and body/summary/notes; any JSON-serializable custom keys are allowed.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "serverId": {
+          "description": "Destination server ID from list_hosts; omit for this host.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "isolation"
+      ]
+    }
+  },
+  {
+    "name": "list_workspaces",
+    "title": "List workspaces",
+    "description": "List active workspaces as compact summaries. Supports search query, projectId, and cwd filtering, bounded by limit (default 20, max 100).",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "query": {
+          "description": "Search query ranked across workspace name, title, branch, project, directory path, workspaceId, labels, and metadata.",
+          "type": "string"
+        },
+        "projectId": {
+          "description": "Filter to an exact project ID.",
+          "type": "string",
+          "minLength": 1
+        },
+        "cwd": {
+          "description": "Filter to exact or descendant directory path (expands leading ~).",
+          "type": "string",
+          "minLength": 1
+        },
+        "includeBackground": {
+          "default": false,
+          "description": "Include background workspaces (defaults to false).",
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 20,
+          "description": "Maximum number of workspaces to return (default 20, max 100).",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 100
+        },
+        "serverId": {
+          "description": "Destination server ID from list_hosts; omit for this host.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  {
+    "name": "inspect_workspace",
+    "title": "Inspect workspace",
+    "description": "Inspect a single active workspace in full detail, including metadata, branches, labels, status, and timestamps. Omit workspaceId on the local host to inspect your current workspace.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "workspaceId": {
+          "description": "Workspace ID to inspect. Omit on the local host to inspect your current workspace.",
+          "type": "string",
+          "minLength": 1
+        },
+        "serverId": {
+          "description": "Destination server ID from list_hosts; omit for this host.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  {
+    "name": "archive_workspace",
+    "title": "Archive workspace",
+    "description": "Archive a workspace. If archiving would delete or interrupt something, the call fails and lists the warnings without changing anything. Report them to the user. Pass force: true only when the user agreed or the work is known to be disposable.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "workspaceId"
+      ]
+    }
+  },
+  {
     "name": "create_agent",
     "title": "Create agent",
     "description": "Create an agent. Agent-scoped creation defaults to your workspace, attaches it as your subagent, and creates a durable subscription so you hear when it settles (idle with no active work or PR watches), errors, needs input, or closes while active. Pass detached=true to create an independent agent with no parent link or archive cascade (defaults subscribe to false). Top-level creation without workspaceId creates a new local workspace. Requires provider/model (for example codex/gpt-5.4) and an initial prompt. For a different provider, set settings.modeId from inspect_provider; omission is accepted for targets with no modes and for unattended execution supported by the target. Do not guess; call list_providers and list_models first if uncertain.",
@@ -400,6 +574,71 @@
     }
   },
   {
+    "name": "rename_workspace",
+    "title": "Rename workspace",
+    "description": "Rename a workspace by setting its user-visible title. Omit workspaceId to rename your current workspace.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "workspaceId": {
+          "description": "Workspace id to rename. Omit to rename your current workspace.",
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "description": "New user-visible workspace title."
+        }
+      },
+      "required": [
+        "title"
+      ]
+    }
+  },
+  {
+    "name": "update_workspace",
+    "title": "Update workspace",
+    "description": "Update a workspace's title and/or structured metadata. Omit workspaceId to update your current workspace. Metadata is a top-level patch where keys replace their values and null removes a key. Common keys include issues (array of issue URLs or refs) and body/summary/notes; any JSON-serializable custom keys are allowed.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "workspaceId": {
+          "description": "Workspace id to update. Omit to update your current workspace.",
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "description": "New user-visible workspace title. Pass null to clear and revert to the derived name.",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "metadata": {
+          "description": "Structured metadata patch (top-level keys replace; null removes a key). Common keys include issues (array of issue URLs or refs) and body/summary/notes; any JSON-serializable custom keys are allowed.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "serverId": {
+          "description": "Destination server ID from list_hosts; omit for this host.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  {
     "name": "list_workspace_scripts",
     "title": "List workspace scripts",
     "description": "List configured workspace scripts and their lifecycle, service port, active tunnel, health, and terminal ID.",
@@ -599,6 +838,16 @@
       "required": [
         "provider"
       ]
+    }
+  },
+  {
+    "name": "list_profiles",
+    "title": "List agent profiles",
+    "description": "List agent profiles: named provider/model/mode bundles a human configured for specific kinds of work. Read each profile's `notes` to pick the one that fits the task you're delegating, then map it into create_agent (there is no `profile` parameter): `provider` and `model` combined as `provider/model` go to `provider`, `modeId` to `settings.modeId`, `thinkingOptionId` to `settings.thinkingOptionId`, `systemPrompt` to `settings.systemPrompt`, and `options` to `settings.features`. Returns an empty list if none are configured. When host usage reporting is enabled, usage is keyed by report ID and matching profiles reference it in usageReportIds. Factor usage, exhaustion, reset times and staleness into profile choice alongside notes.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {}
     }
   },
   {

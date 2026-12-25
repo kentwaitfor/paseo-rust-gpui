@@ -100,7 +100,7 @@ async fn put(
         tracing::warn!(id, "there is no such workspace to archive");
         return Ok(Archived::default());
     }
-    match put_away(daemon, &id, force, Warn::of(outbox), &outbox.session).await {
+    match put_away(daemon, &id, force, Warn::of(outbox), &outbox.session.id).await {
         Ended::Away(Put::Away {
             agents, cleared, ..
         }) => Ok(Archived { agents, cleared }),
@@ -159,7 +159,7 @@ async fn all_there(
         let cancel = Cancel::default();
         for workspace in &leaving {
             let id = &workspace.workspace_id;
-            match put_record_away(daemon, id, &at, &outbox.session, &cancel).await {
+            match put_record_away(daemon, id, &at, &outbox.session.id, &cancel).await {
                 Ok(archived) => {
                     agents.extend(archived.into_iter().flatten());
                     away.push(workspace);

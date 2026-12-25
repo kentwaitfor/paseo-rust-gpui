@@ -12,13 +12,17 @@ mod daemon;
 mod files;
 mod last;
 pub mod names;
+mod provider_subagent;
 mod screens;
+mod subagents;
 mod terminal;
 mod terminals;
 mod waiting;
 
 pub use adding::{Added, AddsProjects, Matches};
-pub use daemon::{Answer, Daemon, Delivery, FromTerminal, Hear, Switched, Told, Waited, Withdrawn};
+pub use daemon::{
+    Answer, Daemon, Delivery, FromTerminal, Hear, History, Switched, Told, Waited, Withdrawn,
+};
 pub use last::last_host;
 pub use paseo_attachments::There;
 pub use paseo_composer::{Available, Setup};

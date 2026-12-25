@@ -11,7 +11,7 @@ use crate::state::State;
 use crate::tabs::own_title;
 
 /// Whose subagents are meant.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Parent {
     Agent(String),
     /// A subagent of a provider, which only starts others of its kind.
@@ -19,6 +19,23 @@ pub enum Parent {
         agent: String,
         id: String,
     },
+}
+
+impl Parent {
+    /// The agent itself, or the one that the subagent belongs to.
+    pub fn agent(&self) -> &str {
+        match self {
+            Self::Agent(agent) | Self::Subagent { agent, .. } => agent,
+        }
+    }
+
+    /// The ID of the subagent, if it is one.
+    pub fn subagent(&self) -> Option<&str> {
+        match self {
+            Self::Agent(_) => None,
+            Self::Subagent { id, .. } => Some(id),
+        }
+    }
 }
 
 /// With the ID from the daemon.
@@ -105,7 +122,7 @@ impl Row {
         }
     }
 
-    fn of_provider(subagent: &Subagent) -> Self {
+    pub(crate) fn of_provider(subagent: &Subagent) -> Self {
         let said = &subagent.said;
         // The title only says what kind it is, which others of its list share.
         let task = said.description.as_deref().and_then(own_title);
@@ -134,6 +151,11 @@ impl Row {
     pub fn is_elsewhere(&self, workspace: &str) -> bool {
         self.workspace.as_ref().is_some_and(|own| own != workspace)
     }
+}
+
+/// The agent of the same daemon that started this one.
+pub fn starter_of<'a>(agent: &'a Agent, host: &HostId) -> Option<&'a str> {
+    parent_of(agent, host)
 }
 
 /// An agent that failed goes on to show it here, also after somebody saw it.
@@ -246,7 +268,8 @@ pub fn before_detaching(agent: Option<&Agent>) -> Doubt {
     }
 }
 
-fn name_of(agent: Option<&Agent>) -> Option<String> {
+/// `None` until it has a name of its own.
+pub fn name_of(agent: Option<&Agent>) -> Option<String> {
     own_title(agent?.said.title.as_deref()?)
 }
 

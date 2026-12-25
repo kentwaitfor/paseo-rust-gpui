@@ -45,10 +45,30 @@ impl Shaped {
         }
         let system = window.text_system();
         let runs = [self.run.clone()];
-        let (text, runs) = system
+        let whole = self.line.text.clone();
+        let (text, _) = system
             .line_wrapper(self.run.font.clone(), self.font_size)
-            .truncate_line(self.line.text.clone(), width, "…", &runs, TruncateFrom::End);
-        self.line = system.shape_line(text, self.font_size, &runs, None);
+            .truncate_line(whole.clone(), width, "…", &runs, TruncateFrom::End);
+        let shape = |start: &str| {
+            let text = format!("{start}…");
+            let run = TextRun {
+                len: text.len(),
+                ..self.run.clone()
+            };
+            system.shape_line(text.into(), self.font_size, &[run], None)
+        };
+        // GPUI adds up the letters one by one, and beside each other they can be narrower.
+        let mut end = text.trim_end_matches('…').len();
+        let mut line = shape(&whole[..end]);
+        while let Some(letter) = whole[end..].chars().next() {
+            end += letter.len_utf8();
+            let longer = shape(&whole[..end]);
+            if longer.width > width {
+                break;
+            }
+            line = longer;
+        }
+        self.line = line;
     }
 }
 

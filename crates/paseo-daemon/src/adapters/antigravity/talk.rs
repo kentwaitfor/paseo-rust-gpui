@@ -629,6 +629,11 @@ impl Handle for Talk {
         })
     }
 
+    fn can_stop(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        let is_busy = self.look(Conversation::is_busy);
+        Box::pin(async move { Ok(!is_busy) })
+    }
+
     fn is_over(&self) -> bool {
         lock(&self.over).is_some() || self.server.has_ended()
     }
