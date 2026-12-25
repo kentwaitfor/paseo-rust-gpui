@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Entity, Window, div};
-use paseo_chat_view::{ChatEvent, ChatView, Feed};
+use paseo_chat_view::{ChatEvent, ChatView, Feed, Forks};
 use paseo_client::chats::{Activity, OpenChat};
 use paseo_client::subagents::SubagentKey;
 use paseo_protocol::{
@@ -87,6 +87,7 @@ impl Screens {
                 | ChatEvent::Answer { .. }
                 | ChatEvent::LoadEnd
                 | ChatEvent::Rewind { .. }
+                | ChatEvent::Fork { .. }
                 | ChatEvent::Search { .. }
                 | ChatEvent::ListPrompts(_)
                 | ChatEvent::Jump(_) => {}
@@ -117,6 +118,7 @@ impl Screens {
             approvals: Vec::new(),
             known: self.known(folder.or_else(starter)),
             has_outline: false,
+            forks: Forks::Nowhere,
             rewinds: Rc::default(),
         }
     }

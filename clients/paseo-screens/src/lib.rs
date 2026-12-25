@@ -9,6 +9,7 @@ mod boxes;
 mod closing;
 mod daemon;
 mod files;
+mod fork;
 mod last;
 pub mod names;
 mod new_agent;

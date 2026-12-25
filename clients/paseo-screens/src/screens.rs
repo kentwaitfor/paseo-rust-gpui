@@ -13,7 +13,7 @@ use jiff::Zoned;
 use paseo_attachments::There;
 use paseo_attachments_view::{Album, Fetched};
 use paseo_chat::approval;
-use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, Provider, rewinds};
+use paseo_chat_view::{ChatEvent, ChatView, Feed, Forks, Known, Provider, rewinds};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
 use paseo_client::directory::{Agent, Progress};
 use paseo_client::files::{Read, ReadFile};
@@ -455,6 +455,11 @@ impl Screens {
             approvals: asked.iter().filter_map(approval).collect(),
             known: self.known(agent.map(|agent| agent.said.cwd.clone())),
             has_outline: self.has_outline(),
+            forks: if self.told.forks_by_row {
+                Forks::AfterRows
+            } else {
+                Forks::AfterReplies
+            },
             rewinds: agent.map_or_else(Rc::default, |agent| rewinds(&agent.said.capabilities)),
             open,
         }
@@ -615,6 +620,9 @@ impl Screens {
             }
             ChatEvent::LoadEnd => self.daemon.return_to_end(agent),
             ChatEvent::Jump(place) => self.daemon.jump(agent, place.clone()),
+            ChatEvent::Fork { turn, boundary } => {
+                self.fork(agent, view, turn, boundary, window, cx);
+            }
             ChatEvent::Answer { request, response } => {
                 let answer = self.daemon.answer(agent, request, response.clone());
                 let (view, request) = (view.downgrade(), request.clone());
@@ -641,7 +649,7 @@ impl Screens {
         }
         let agent = self.viewed.as_deref().and_then(|id| self.agent(id));
         let folder = match self.shown_draft() {
-            Some(_) => self.place().map(|place| place.folder),
+            Some(draft) => self.folder_of_new(draft),
             None => agent.map(|agent| agent.said.cwd.clone()),
         };
         if self.folder != folder {
@@ -723,8 +731,7 @@ impl Screens {
     /// Opens a workspace, and on a phone goes from the list to it.
     pub(crate) fn go_to(&mut self, key: WorkspaceKey, window: &Window, cx: &mut Context<Self>) {
         last::write(&*storage(cx), &key);
-        self.select(key);
-        self.show_in_shell(Some(self.header.clone().into()), cx);
+        self.open_workspace(key, cx);
         let size = window.viewport_size();
         if Viewport::new(size.width.into(), size.height.into()).is_compact() {
             // Without the shell there is nothing left to show it in.
@@ -732,6 +739,11 @@ impl Screens {
                 .shell
                 .update(cx, |shell, cx| shell.toggle_sidebar(window, cx));
         }
+    }
+
+    pub(crate) fn open_workspace(&mut self, key: WorkspaceKey, cx: &mut Context<Self>) {
+        self.select(key);
+        self.show_in_shell(Some(self.header.clone().into()), cx);
     }
 
     fn show_in_shell(&self, header: Option<AnyView>, cx: &mut Context<Self>) {

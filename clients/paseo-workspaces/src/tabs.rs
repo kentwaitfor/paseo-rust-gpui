@@ -12,6 +12,7 @@ use paseo_client::terminals;
 use paseo_protocol::WorkspaceScriptPayload;
 
 use crate::activity::{Agents, counts_for, workspace_of};
+use crate::draft_setup::DraftSetup;
 use crate::key::WorkspaceKey;
 use crate::state::State;
 use crate::subagents::Row;
@@ -39,6 +40,8 @@ pub struct Tabs {
     asked: BTreeSet<String>,
     /// What the new agents get that the daemon is starting, by the client's names for them.
     starting: BTreeMap<String, String>,
+    /// What new agents start with, by the same names. Most start with what the user chose last.
+    setups: BTreeMap<String, DraftSetup>,
 }
 
 /// What a tab shows.
@@ -67,6 +70,7 @@ impl Tabs {
             recent: Vec::new(),
             asked: BTreeSet::new(),
             starting: BTreeMap::new(),
+            setups: BTreeMap::new(),
         }
     }
 
@@ -76,6 +80,7 @@ impl Tabs {
         open: Vec<Subject>,
         selected: Option<Subject>,
         asked: BTreeSet<String>,
+        setups: BTreeMap<String, DraftSetup>,
     ) -> Self {
         Self {
             workspace,
@@ -84,6 +89,7 @@ impl Tabs {
             selected,
             asked,
             starting: BTreeMap::new(),
+            setups,
         }
     }
 
@@ -146,6 +152,19 @@ impl Tabs {
         self.show(Some(subject));
     }
 
+    /// Opens a tab for a new agent that starts with this.
+    pub fn go_to_new(&mut self, draft: &str, setup: Option<DraftSetup>) {
+        if let Some(setup) = setup {
+            self.setups.insert(draft.into(), setup);
+        }
+        self.go_to(Subject::Draft(draft.into()));
+    }
+
+    /// What this new agent starts with, if its tab came from another agent.
+    pub fn setup(&self, draft: &str) -> Option<&DraftSetup> {
+        self.setups.get(draft)
+    }
+
     /// The user is done with these.
     pub fn close(&mut self, subjects: &[Subject]) {
         self.close_unless(|subject| !subjects.contains(subject));
@@ -164,6 +183,7 @@ impl Tabs {
     /// The agent is there, and takes over the tab where the user wrote its first prompt.
     pub fn started(&mut self, draft: &str, agent: &str) {
         self.starting.remove(draft);
+        self.setups.remove(draft);
         let (draft, agent) = (Subject::Draft(draft.into()), Subject::Agent(agent.into()));
         if !self.open.contains(&draft) {
             return;
@@ -338,6 +358,7 @@ impl Tabs {
         self.recent.retain(|recent| recent != subject);
         if let Subject::Draft(id) = subject {
             self.starting.remove(id);
+            self.setups.remove(id);
         }
         if self.selected.as_ref() == Some(subject) {
             let next = self.open.get(at).or(self.open.last());

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use paseo_client::subagents::SubagentKey;
 use serde_json::{Map, Value, json};
 
+use crate::draft_setup::DraftSetup;
 use crate::key::WorkspaceKey;
 use crate::tabs::{Subject, Tabs};
 
@@ -83,9 +84,11 @@ impl Layouts {
                 open.push(subject);
             }
         }
+        let setups = panes.iter().flat_map(|pane| items(&pane["tabs"]));
+        let setups = setups.filter_map(setup).collect();
         let asked = items(self.of(PINNED, &id));
         let asked: BTreeSet<_> = asked.iter().filter_map(text_of).collect();
-        let tabs = Tabs::kept(workspace.clone(), open, selected, asked);
+        let tabs = Tabs::kept(workspace.clone(), open, selected, asked, setups);
         self.known.insert(workspace.clone(), tabs.clone());
         tabs
     }
@@ -114,7 +117,7 @@ impl Layouts {
                 .find(|tab| self::subject(tab).as_ref() == Some(subject));
             // It may have been under another name in another pane.
             let mut tab = own.map_or_else(
-                || json!({ "target": target(subject), "createdAt": now }),
+                || json!({ "target": target(subject, tabs), "createdAt": now }),
                 |tab| (*tab).clone(),
             );
             tab["tabId"] = tab_id(subject).into();
@@ -230,11 +233,22 @@ fn subject(tab: &Value) -> Option<Subject> {
     }
 }
 
-fn target(subject: &Subject) -> Value {
+/// What the agent of a kept draft starts with, by the draft's name.
+fn setup(tab: &Value) -> Option<(String, DraftSetup)> {
+    let Subject::Draft(id) = subject(tab)? else {
+        return None;
+    };
+    Some((id, DraftSetup::read(&tab["target"]["setup"])?))
+}
+
+fn target(subject: &Subject, tabs: &Tabs) -> Value {
     match subject {
         Subject::Agent(id) => json!({ "kind": "agent", "agentId": id }),
         Subject::Terminal(id) => json!({ "kind": "terminal", "terminalId": id }),
-        Subject::Draft(id) => json!({ "kind": "draft", "draftId": id }),
+        Subject::Draft(id) => match tabs.setup(id) {
+            Some(setup) => json!({ "kind": "draft", "draftId": id, "setup": setup.write() }),
+            None => json!({ "kind": "draft", "draftId": id }),
+        },
         Subject::Subagent(SubagentKey { agent, id }) => {
             json!({ "kind": "provider_subagent", "parentAgentId": agent, "subagentId": id })
         }

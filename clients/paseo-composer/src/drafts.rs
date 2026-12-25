@@ -104,6 +104,8 @@ fn write(item: &Item) -> Option<Value> {
     match item {
         // Only its bytes would help, and there is no place for them yet.
         Item::Picture(_) => None,
+        // As in Paseo, it is gone after a restart.
+        Item::Chat(_) => None,
         Item::File(file) => Some(json!({ "kind": "file", "attachment": file })),
         Item::Returned(attachment) => {
             Some(json!({ "kind": "agent_attachment", "attachment": attachment }))

@@ -44,7 +44,13 @@ const explorerSidebarPaneId = layouts.EXPLORER_SIDEBAR_PANE_ID;
 const ids = ["a", "b", "c", "d", "e"];
 const agent = (id) => ({ kind: "agent", agentId: id });
 const terminal = (id) => ({ kind: "terminal", terminalId: id });
-const draft = (id) => ({ kind: "draft", draftId: `draft_${id}` });
+// Some come from another agent, whose setup they take over.
+const setups = {
+  c: { provider: "mock", cwd: "/there", modeId: null, model: "small", thinkingOptionId: null, providerOptions: {} },
+  d: { provider: " mock ", cwd: "/there ", modeId: "ask", model: " ", thinkingOptionId: "high", providerOptions: { fast: true }, systemPrompt: " Be kind. " },
+  e: { provider: "mock", cwd: " ", modeId: null, model: null, thinkingOptionId: null, providerOptions: {} },
+};
+const draft = (id) => ({ kind: "draft", draftId: `draft_${id}`, ...(setups[id] && { setup: setups[id] }) });
 const plain = (target) => (target.kind === "agent" ? `agent_${target.agentId}` : target.kind === "terminal" ? `terminal_${target.terminalId}` : target.draftId);
 const allTabs = (layout) => layouts.collectAllTabs(layout.root);
 const tabId = (layout, target) => allTabs(layout).find((tab) => plain(tab.target) === plain(target))?.tabId ?? plain(target);
