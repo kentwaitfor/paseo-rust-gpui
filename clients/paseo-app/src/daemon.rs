@@ -19,6 +19,7 @@ use paseo_client::directory::{self, Choice, Notice};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, Switch, When};
 use paseo_client::terminals;
+use paseo_client::upload::File;
 use paseo_hosts::{
     Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
 };
@@ -34,6 +35,7 @@ use paseo_screens::{
     Answer, Available, Daemon, Delivery, FromTerminal, Hear, Screens, Setup, Switched, Told,
     Withdrawn,
 };
+use paseo_settings_view::{Host, Machine, Reach, SettingsScreen};
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
@@ -393,6 +395,14 @@ impl Daemon for Shared {
         cx.spawn(async move |_| client.rename_terminal(&id, &title).await.map_err(why))
     }
 
+    fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>> {
+        let client = self.client.clone();
+        cx.spawn(async move |_| {
+            let file = client.send_file(file).await.map_err(why)?;
+            Ok(file.path)
+        })
+    }
+
     fn close_terminal(&self, id: &str) {
         let (client, id) = (self.client.clone(), id.to_owned());
         self.do_and_say("A terminal was not closed", async move {
@@ -556,6 +566,7 @@ const PATIENCE: Duration = Duration::from_secs(6);
 /// the user adds takes its place.
 pub(crate) struct Daemons {
     shell: WeakEntity<Shell>,
+    settings: Entity<SettingsScreen>,
     storage: Rc<dyn Storage>,
     hosts: Hosts,
     links: BTreeMap<LinkId, Link>,
@@ -566,17 +577,19 @@ pub(crate) struct Daemons {
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.
 pub(crate) fn connect(
     shell: &Entity<Shell>,
+    settings: Entity<SettingsScreen>,
     storage: &Rc<dyn Storage>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let daemons = cx.new(|cx| Daemons::new(shell, storage, window, cx));
+    let daemons = cx.new(|cx| Daemons::new(shell, settings, storage, window, cx));
     // The shell keeps them.
     window
         .subscribe(shell, cx, move |_, asked, window, cx| match asked {
             Asked::DirectConnection => daemons.update(cx, |daemons, cx| {
                 daemons.ask_where(window, cx);
             }),
+            Asked::OpenSettings | Asked::ToggleSettings => {}
         })
         .detach();
 }
@@ -584,6 +597,7 @@ pub(crate) fn connect(
 impl Daemons {
     fn new(
         shell: &Entity<Shell>,
+        settings: Entity<SettingsScreen>,
         storage: &Rc<dyn Storage>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -599,6 +613,7 @@ impl Daemons {
         .detach();
         let mut daemons = Self {
             shell: shell.downgrade(),
+            settings,
             hosts: Hosts::open(storage.clone()),
             storage: storage.clone(),
             links: BTreeMap::new(),
@@ -618,6 +633,7 @@ impl Daemons {
                 client.came_to_front();
             }
         }
+        daemons.tell_settings(cx);
         daemons
     }
 
@@ -679,6 +695,19 @@ impl Daemons {
             }
             State::Idle | State::Connecting { .. } | State::Closed => {}
         }
+        self.tell_settings(cx);
+    }
+
+    /// Tells the settings about the daemon that the screens show, or about the first known one.
+    fn tell_settings(&self, cx: &mut Context<Self>) {
+        let shown = self.shown.as_ref().and_then(|(id, _)| self.links.get(id));
+        let mut known = shown.into_iter().chain(self.links.values());
+        let host = known.find_map(|link| {
+            let label = self.hosts.label(&link.connection)?;
+            Some(host(label, &link.client))
+        });
+        self.settings
+            .update(cx, |settings, cx| settings.set_host(host, cx));
     }
 
     /// Keeps where the daemon is for the next start.
@@ -707,6 +736,7 @@ impl Daemons {
         };
         self.shown = Some((id, show_screens(&shell, &link.client, window, cx)));
         shell.update(cx, |shell, cx| shell.start(cx));
+        self.tell_settings(cx);
     }
 
     /// Opens the form for a direct connection.
@@ -783,6 +813,22 @@ impl Daemons {
             });
         })
         .detach();
+    }
+}
+
+fn host(label: &str, client: &Client) -> Host {
+    let status = client.status();
+    let server = status.server.as_ref();
+    let machine = server.and_then(|server| server.all.get("machineKind")?.as_str());
+    Host {
+        label: label.to_owned().into(),
+        machine: machine.map(Machine::named).unwrap_or_default(),
+        reach: match status.state {
+            State::Connected => Reach::Online,
+            State::Idle | State::Connecting { .. } => Reach::Connecting,
+            State::Disconnected { .. } | State::Closed => Reach::Offline,
+        },
+        has_mcp_server: server.is_some_and(|server| server.can("mcpServer")),
     }
 }
 
