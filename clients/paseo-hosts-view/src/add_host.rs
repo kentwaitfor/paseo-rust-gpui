@@ -5,7 +5,7 @@ use gpui::{
     AnyElement, Context, EventEmitter, Focusable, Pixels, SharedString, Subscription, Window,
     canvas, div,
 };
-use paseo_hosts::{DirectConnection, Edit, Mode, Target};
+use paseo_hosts::{DirectConnection, Edit, Mode, Refusal, Target};
 use paseo_ui::control::Tooltip;
 use paseo_ui::floating::Side;
 use paseo_ui::font::lines;
@@ -21,6 +21,12 @@ use paseo_ui::theme::ActiveTheme;
 
 use crate::fields::{Drawn, Fields, Presses, Which, draw_form, draw_uri};
 use crate::names;
+use crate::refusal::draw_refusal;
+
+enum Failure {
+    Said(SharedString),
+    Refused(Refusal),
+}
 
 /// The user wants to reach this. The form waits until it is told how that went.
 pub struct Connect(pub Target);
@@ -29,7 +35,7 @@ pub struct AddHost {
     input: DirectConnection,
     fields: Fields,
     is_connecting: bool,
-    failure: Option<SharedString>,
+    failure: Option<Failure>,
     /// The other way is as high as the form, so that the buttons stay where they are.
     form_height: Option<Pixels>,
     /// A field had the focus when the mouse or a finger last came down.
@@ -68,14 +74,18 @@ impl AddHost {
 
     /// Says what went wrong, and lets the user try again.
     pub fn fail(&mut self, what: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.failure = Some(what.into());
+        self.failure = Some(Failure::Said(what.into()));
         self.set_connecting(false, cx);
     }
 
-    /// The daemon wants a password, or another one.
-    pub fn ask_for_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The daemon is there, and does not take the app in. An address has no field for a password, so
+    /// one comes if that would help.
+    pub fn refuse(&mut self, refusal: Refusal, window: &mut Window, cx: &mut Context<Self>) {
         self.set_connecting(false, cx);
-        self.change(DirectConnection::ask_for_password, window, cx);
+        if refusal.wants_password {
+            self.change(DirectConnection::ask_for_password, window, cx);
+        }
+        self.failure = Some(Failure::Refused(refusal));
     }
 
     fn set_connecting(&mut self, is_connecting: bool, cx: &mut Context<Self>) {
@@ -202,18 +212,20 @@ impl AddHost {
             .then(|| Tooltip::new("Pairing links only work as a URI", Side::Bottom));
         let form = Segment {
             name: names::MODE_FORM,
-            label: "Form",
-            icon: Icon::Form,
+            label: "Form".into(),
+            icon: Some(Icon::Form),
             is_selected: mode == Mode::Form,
             why_not,
+            is_disabled: false,
             on_choose: choose(Mode::Form),
         };
         let uri = Segment {
             name: names::MODE_URI,
-            label: "URI",
-            icon: Icon::Chain,
+            label: "URI".into(),
+            icon: Some(Icon::Chain),
             is_selected: mode == Mode::Uri,
             why_not: None,
+            is_disabled: false,
             on_choose: choose(Mode::Uri),
         };
         segments(names::MODE, [form, uri], sizing, window, cx)
@@ -286,14 +298,17 @@ impl Filling for AddHost {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme();
-        let size = theme.font_sizes.base;
-        let failure = self.failure.clone().map(|failure| {
-            div()
+        let failure = self.failure.as_ref().map(|failure| match failure {
+            Failure::Said(what) => div()
                 .named(names::FAILURE)
-                .text_size(size)
+                .text_size(theme.font_sizes.base)
                 .line_height(lines(window).0)
                 .text_color(theme.colors.destructive)
-                .child(failure)
+                .child(what.clone())
+                .into_any_element(),
+            Failure::Refused(refusal) => {
+                draw_refusal(refusal, sizing, window, cx).into_any_element()
+            }
         });
         div()
             .flex()

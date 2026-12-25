@@ -121,11 +121,21 @@ impl<T: PartialEq> Slot<T> {
 
     pub fn unwatch(&mut self) {
         self.watchers = self.watchers.saturating_sub(1);
-        if self.watchers == 0
-            && let Some(attempt) = &mut self.attempt
-        {
+        if self.watchers == 0 {
+            self.give_up();
+        }
+    }
+
+    /// One more failure is the last.
+    pub fn give_up(&mut self) {
+        if let Some(attempt) = &mut self.attempt {
             attempt.gives_up = true;
         }
+    }
+
+    /// Nothing is left of it, and nobody waits for it.
+    pub fn is_unknown(&self) -> bool {
+        self.watchers == 0 && self.is_idle() && self.shown == Fetched::default()
     }
 
     /// Takes one that the daemon sent by itself. An answer that is on its way still replaces it.

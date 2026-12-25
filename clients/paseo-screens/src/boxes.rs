@@ -21,14 +21,13 @@ use paseo_composer::{
     Context as Held, Drafts, For, Names, SendBehavior, Situation, Switching, describe, in_chat,
     present, provider_label, sent,
 };
-use paseo_composer_view::{BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox};
+use paseo_composer_view::{BESIDE_BOX, BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox};
 use paseo_protocol::{ActiveTurnBehavior, ProviderSnapshotEntry, QueuedProviderSwitch};
 use paseo_ui::layout::Viewport;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::{Storage, storage};
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::{Subject, WorkspaceKey};
 
 use crate::attach::FAILED_TO_PASTE;
 use crate::daemon::{Answer, Delivery, Switched, Waited, Withdrawn};
@@ -51,8 +50,8 @@ pub(crate) struct Boxes {
     switching: BTreeMap<String, Switching>,
     /// The messages that wait for the agent whose chat is to see.
     queue: Option<(String, Shown<AgentQueue>)>,
-    /// The tab whose box got the caret when the user came to it.
-    greeted: Option<Subject>,
+    /// The agent whose box got the caret when its chat came.
+    greeted: Option<String>,
 }
 
 impl Boxes {
@@ -204,7 +203,7 @@ impl Screens {
         if let Some(staged) = self.switching(id).and_then(|own| own.staged(agent)) {
             return Some(Controls::staged(staged, providers));
         }
-        let agent = self.told.directory.chosen.of(agent);
+        let agent = self.told.directory.wanted.of(agent);
         let can_switch = self.told.switches_providers;
         Some(Controls::of(&agent, providers, can_switch))
     }
@@ -227,7 +226,6 @@ impl Screens {
         Feed {
             controls: self.controls(id),
             is_connected: self.told.is_connected,
-            is_locked: false,
             is_stopping: agent.is_some_and(|agent| agent.stopping.is_some()),
             situation: Situation {
                 // There are no settings yet.
@@ -238,7 +236,7 @@ impl Screens {
                 has_queue: self.told.has_queue,
                 switches: self.has_staged(id),
             },
-            context: Some(Held::of(usage)),
+            context: Held::of(usage),
             session: agent
                 .and_then(|agent| agent.said.session_metrics.as_deref())
                 .map_or_else(Rc::default, reported),
@@ -263,69 +261,32 @@ impl Screens {
             own.update(cx, |own, cx| own.show(feed, cx));
             own.clone()
         } else {
-            let host = self.told.host.clone().unwrap_or_default();
-            let own = self.make_box(&host, For::Agent(agent), feed, window, cx);
+            let host = self.told.host.as_deref().unwrap_or_default();
+            let draft = self.boxes.drafts.of(host, For::Agent(agent));
+            let album = self.album.clone();
+            let own = cx.new(|cx| MessageBox::new(agent, feed, draft, album, window, cx));
             let id = agent.to_owned();
             cx.subscribe_in(&own, window, move |screens, _, event, window, cx| {
                 screens.hear_box(&id, event, window, cx);
             })
             .detach();
+            cx.subscribe_in(&own, window, |screens, _, Enlarge(picture), window, cx| {
+                screens.enlarge(picture.clone(), window, cx);
+            })
+            .detach();
             self.boxes.all.insert(agent.to_owned(), own.clone());
             own
         };
-        self.greet(Subject::Agent(agent.into()), &own, window, cx);
-    }
-
-    /// With what the user had written there before.
-    pub(crate) fn make_box(
-        &self,
-        host: &str,
-        whom: For<'_>,
-        feed: Feed,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<MessageBox> {
-        let (For::Agent(id) | For::New(id)) = whom;
-        let draft = self.boxes.drafts.of(host, whom);
-        let album = self.album.clone();
-        let own = cx.new(|cx| MessageBox::new(id, feed, draft, album, window, cx));
-        cx.subscribe_in(&own, window, |screens, _, Enlarge(picture), window, cx| {
-            screens.enlarge(picture.clone(), window, cx);
-        })
-        .detach();
-        own
-    }
-
-    /// Gives the box the caret when the user comes to its tab, where there is a keyboard.
-    pub(crate) fn greet(
-        &mut self,
-        tab: Subject,
-        own: &Entity<MessageBox>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.boxes.greeted.as_ref() == Some(&tab) {
-            return;
-        }
-        self.boxes.greeted = Some(tab);
-        if !is_compact(window) && !Pointer::of(cx).is_finger() {
-            own.update(cx, |own, cx| own.focus(window, cx));
-        }
-    }
-
-    pub(crate) fn greet_again(&mut self, tab: &Subject) {
-        if self.boxes.greeted.as_ref() == Some(tab) {
-            self.boxes.greeted = None;
+        if self.boxes.greeted.as_deref() != Some(agent) {
+            self.boxes.greeted = Some(agent.to_owned());
+            if !is_compact(window) && !Pointer::of(cx).is_finger() {
+                own.update(cx, |own, cx| own.focus(window, cx));
+            }
         }
     }
 
     fn shown_box(&self) -> Option<Entity<MessageBox>> {
-        let own = match self.shown_tab()? {
-            Subject::Agent(id) => self.boxes.all.get(id),
-            Subject::Draft(id) => self.new_agents.box_of(id),
-            Subject::Terminal(_) => None,
-        };
-        own.cloned()
+        self.boxes.all.get(&self.shown_agent()?).cloned()
     }
 
     /// The keys that work wherever the caret is, unless something there needs them.
@@ -365,12 +326,7 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         match event {
-            BoxEvent::Changed => {
-                let own = self.boxes.all.get(agent).cloned();
-                if let (Some(own), Some(host)) = (own, self.told.host.clone()) {
-                    self.keep_draft(&host, For::Agent(agent), &own, cx);
-                }
-            }
+            BoxEvent::Changed => self.keep_draft(agent, cx),
             BoxEvent::Attach(wanted) => {
                 if let Some(own) = self.boxes.all.get(agent).cloned() {
                     Self::choose_attachments(own, *wanted, window, cx);
@@ -496,7 +452,7 @@ impl Screens {
             return;
         };
         let providers = self.providers.get(&said.cwd).map(|all| &**all);
-        let wanted = self.told.directory.chosen.of(said);
+        let wanted = self.told.directory.wanted.of(said);
         let own = self.boxes.switching.entry(agent.to_owned()).or_default();
         if let Some(choice) = own.pick(&wanted, providers, provider, model) {
             self.choose(agent, choice, window, cx);
@@ -613,40 +569,15 @@ impl Screens {
         }
     }
 
-    pub(crate) fn keep_draft(
-        &mut self,
-        host: &str,
-        whom: For<'_>,
-        own: &Entity<MessageBox>,
-        cx: &mut Context<Self>,
-    ) {
+    fn keep_draft(&mut self, agent: &str, cx: &mut Context<Self>) {
+        let (Some(own), Some(host)) = (self.boxes.all.get(agent), &self.told.host) else {
+            return;
+        };
         let now = Timestamp::now().as_duration().unsigned_abs();
         let own = own.read(cx);
-        let (text, items) = (own.text(cx), own.items());
-        self.boxes.drafts.edit(host, whom, text, items, now);
-        self.write_drafts(cx);
-    }
-
-    /// Whether there is something that was written before and not sent.
-    pub(crate) fn has_kept(&self, host: &str, whom: For<'_>) -> bool {
-        let (text, items) = self.boxes.drafts.of(host, whom);
-        !text.is_empty() || !items.is_empty()
-    }
-
-    /// Nobody needs what was written for this new agent any more.
-    pub(crate) fn forget_draft(
-        &mut self,
-        workspace: &WorkspaceKey,
-        draft: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let (host, whom) = (&workspace.host.0, For::New(draft));
-        // Without anything in it, there is no time to keep either.
-        self.boxes.drafts.edit(host, whom, "", &[], Duration::ZERO);
-        self.write_drafts(cx);
-    }
-
-    fn write_drafts(&mut self, cx: &mut Context<Self>) {
+        self.boxes
+            .drafts
+            .edit(host, For::Agent(agent), own.text(cx), own.items(), now);
         self.boxes._save = Some(cx.spawn(async move |screens, cx| {
             cx.background_executor().timer(REST).await;
             let _ = screens.update(cx, |screens, cx| {
@@ -657,27 +588,23 @@ impl Screens {
 
     /// The box, at its place below the chat.
     pub(crate) fn draw_box(&self, agent: &str, window: &Window) -> Option<impl IntoElement> {
-        let own = self.boxes.all.get(agent)?;
-        Some(dock(own.clone(), window))
+        let own = self.boxes.all.get(agent)?.clone();
+        let insets = window.insets();
+        let below = if insets.ime.bottom > px(0.) {
+            insets.ime.bottom + SPACE
+        } else {
+            insets.safe_area.bottom.max(SPACE)
+        };
+        let dock = div()
+            .w_full()
+            .min_h_0()
+            .px(BESIDE_BOX)
+            .pb(below)
+            .flex()
+            .justify_center()
+            .child(div().w_full().min_h_0().max_w(WIDEST).flex().child(own));
+        Some(dock)
     }
-}
-
-/// The box at the bottom, with its space around it.
-pub(crate) fn dock(own: Entity<MessageBox>, window: &Window) -> impl IntoElement + use<> {
-    let insets = window.insets();
-    let below = if insets.ime.bottom > px(0.) {
-        insets.ime.bottom + SPACE
-    } else {
-        insets.safe_area.bottom.max(SPACE)
-    };
-    div()
-        .w_full()
-        .min_h_0()
-        .px(SPACE)
-        .pb(below)
-        .flex()
-        .justify_center()
-        .child(div().w_full().min_h_0().max_w(WIDEST).flex().child(own))
 }
 
 fn toast_of(notice: Notice) -> Toast {

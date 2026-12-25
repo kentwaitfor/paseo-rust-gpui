@@ -7,23 +7,22 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, BoxShadow, Context, Div,
-    Entity, EventEmitter, FocusHandle, Focusable, FollowMode, KeyDownEvent, ListAlignment,
-    ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role,
-    ScrollEvent, SharedString, Stateful, Subscription, Task, Window, canvas, container_query, div,
-    list, point, px,
+    Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, Context, Entity,
+    EventEmitter, FocusHandle, Focusable, FollowMode, KeyDownEvent, ListAlignment, ListOffset,
+    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role,
+    ScrollEvent, SharedString, Subscription, Task, Window, canvas, container_query, div, list,
+    point, px,
 };
 use jiff::Zoned;
 use paseo_attachments::Entry;
 use paseo_attachments_view::Album;
 use paseo_chat::find::Run;
 use paseo_chat::{
-    Approval, Around, Asks, Display, Footer, Item, LiveTurn, Older, Placed, Reach, Seen, Shown,
-    Status, show,
+    Approval, Around, Asks, Display, Item, LiveTurn, Older, Placed, Reach, Seen, Shown, Status,
+    show,
 };
 use paseo_client::chat::{Content, Place, Prompt as Written, Time};
 use paseo_client::chats::{Activity, Load, OpenChat};
-use paseo_client::creation::Boundary;
 use paseo_client::directory::OpenTurn;
 use paseo_client::time::Moment;
 use paseo_content::links::{self, Address, Link};
@@ -35,6 +34,7 @@ use paseo_ui::icon::Icon;
 use paseo_ui::layout::{Sizing, Viewport};
 use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::Named;
+use paseo_ui::scrollbar::{Bar, track};
 use paseo_ui::theme::{ActiveTheme, radius};
 
 use crate::approval::{Card, Move, Progress};
@@ -42,13 +42,11 @@ use crate::attached::{self, Attached};
 use crate::edits::edits;
 use crate::find::Search;
 use crate::footer::{self, Clock};
-use crate::fork::{Fork, TurnEnd};
 use crate::known::Known;
 use crate::message::{self, Prompt};
 use crate::opened::{Fold, Opened};
 use crate::question_form::QuestionForm;
 use crate::rewind::Rewind;
-use crate::scrollbar::{Bar, track};
 use crate::texts::{Shelf, Texts, TextsEvent};
 use crate::when::when;
 use crate::work::{Wish, Work};
@@ -78,8 +76,6 @@ pub struct Feed {
     pub known: Arc<Known>,
     /// How the agent can go back to an earlier message, see [`rewinds`](crate::rewinds).
     pub rewinds: Rc<[AgentRewindMode]>,
-    /// Whether the daemon forks a chat after any row, and not only after a reply with an ID.
-    pub forks_by_row: bool,
 }
 
 /// What the user wants.
@@ -105,8 +101,6 @@ pub enum ChatEvent {
         /// What the user wrote there.
         prompt: Box<Written>,
     },
-    /// Another agent goes on from here. Tell that it is over with [`ChatView::forked`].
-    Fork { turn: TurnEnd, boundary: Boundary },
     /// The daemon has to look for a text in all of the chat. Tell the answer with [`ChatView::found`].
     Search {
         run: Run,
@@ -121,7 +115,6 @@ pub enum ChatEvent {
 pub struct ChatView {
     pub(crate) feed: Feed,
     pub(crate) rewind: Rewind,
-    pub(crate) fork: Fork,
     pub(crate) search: Search,
     display: Display,
     pub(crate) opened: Opened,
@@ -227,7 +220,6 @@ impl ChatView {
             older: Older::new(feed.open.is_synced || has_rows),
             feed,
             rewind: Rewind::new(cx),
-            fork: Fork::new(cx),
             search: Search::new(),
             display: Display::default(),
             opened: Opened::default(),
@@ -826,7 +818,8 @@ impl ChatView {
         };
         let content = self.draw_item(placed, growth, view, window, cx);
         let footer = placed.footer.as_ref();
-        let footer = footer.map(|footer| self.draw_footer(footer, view, cx).into_any_element());
+        let footer = footer
+            .map(|footer| footer::completed(footer, &(self.clock)(cx), cx).into_any_element());
         row::place(content, placed, footer, is_compact, cx)
     }
 
@@ -902,11 +895,6 @@ impl ChatView {
             // Plugins draw their own rows.
             Content::Prompt(_) | Content::Plugin(_) => div().into_any_element(),
         }
-    }
-
-    fn draw_footer(&self, footer: &Footer, view: &Entity<Self>, cx: &App) -> Stateful<Div> {
-        let fork = self.fork_button(TurnEnd::Row(footer.id.clone()), view, cx);
-        footer::completed(footer, fork, &(self.clock)(cx), cx)
     }
 
     fn draw_start(&self, view: &Entity<Self>, cx: &App) -> AnyElement {
@@ -994,14 +982,13 @@ impl ChatView {
     ) -> AnyElement {
         let footer = if self.feed.activity.is_working {
             Some(footer::working(
-                self.fork_button(TurnEnd::Running, view, cx),
                 self.shown.running_since,
                 self.clock.clone(),
                 cx,
             ))
         } else {
             let footer = self.shown.footer.as_ref();
-            footer.map(|footer| self.draw_footer(footer, view, cx))
+            footer.map(|footer| footer::completed(footer, &(self.clock)(cx), cx))
         };
         let footer = footer.map(|footer| row::place_plain(footer.into_any_element(), is_compact));
         // The footer has some of the space below it already.
@@ -1120,13 +1107,7 @@ impl ChatView {
             .items_center()
             .justify_center()
             .bg(theme.colors.surface2)
-            .shadow(vec![BoxShadow {
-                color: shadow.color.into(),
-                offset: point(px(0.), shadow.drop),
-                blur_radius: shadow.blur,
-                spread_radius: px(0.),
-                inset: false,
-            }])
+            .shadow(vec![shadow.cast()])
             .child(
                 Icon::ChevronDown
                     .draw(px(24.), Sizing::Pointer)
@@ -1248,7 +1229,6 @@ impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.make_forms(window, cx);
         self.arrange_texts(cx);
-        self.follow_fork(window, cx);
         let size = window.viewport_size();
         let is_compact = Viewport::new(size.width.into(), size.height.into()).is_compact();
         let theme = cx.theme();

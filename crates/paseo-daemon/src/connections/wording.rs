@@ -1,11 +1,11 @@
 //! Lets a small model write a commit message or the text of a pull request.
 
 use paseo_core::asking::ask_again;
-use paseo_core::git::wording::{self, Changes, Style};
+use paseo_core::git::wording::{self, Changes, PullRequestText, Style};
 
 use super::Daemon;
 use super::naming::{helpers_in, instructions, looks_at_one_in, own_instructions};
-use crate::adapters::git::diffs::{From, Sides, To, Unread, whole};
+use crate::adapters::git::diffs::{self, From, Sides, To, Unread, whole};
 use crate::agents::Question;
 
 /// A message for a commit of everything that changed. `looks_at` is the agent on the user's screen.
@@ -21,8 +21,31 @@ pub async fn message(daemon: &Daemon, cwd: &str, looks_at: Option<&str>) -> Resu
         to: To::Folder,
         are_spaces_ignored: false,
     };
-    let written = kind.write(daemon, cwd, looks_at, &since_last).await?;
+    let written = kind.write(daemon, cwd, looks_at, Some(&since_last)).await?;
     Ok(written.unwrap_or_else(|| wording::USUAL_MESSAGE.into()))
+}
+
+/// The text of a pull request for everything that was committed since `base`, or else since the main branch.
+pub async fn pull_request(
+    daemon: &Daemon,
+    cwd: &str,
+    looks_at: Option<&str>,
+    base: Option<&str>,
+) -> Result<PullRequestText, Unread> {
+    let kind = Kind {
+        title: "PR generator",
+        style: "pullRequest",
+        ask: wording::ask_for_pull_request,
+        read: wording::read_pull_request,
+    };
+    let all = daemon.workspaces.all_worktrees();
+    let since_base = diffs::base(cwd, base, all).await?.map(|base| Sides {
+        from: From::Split(base),
+        to: To::Commit("HEAD".into()),
+        are_spaces_ignored: false,
+    });
+    let written = kind.write(daemon, cwd, looks_at, since_base.as_ref());
+    Ok(written.await?.unwrap_or_else(PullRequestText::usual))
 }
 
 struct Kind<T> {
@@ -39,9 +62,12 @@ impl<T> Kind<T> {
         daemon: &Daemon,
         cwd: &str,
         looks_at: Option<&str>,
-        sides: &Sides,
+        sides: Option<&Sides>,
     ) -> Result<Option<T>, Unread> {
-        let changes = whole(cwd, sides).await?;
+        let changes = match sides {
+            Some(sides) => whole(cwd, sides).await?,
+            None => Changes::default(),
+        };
         let [own] = own_instructions(daemon, cwd, [self.style]).await;
         let style = Style {
             own,

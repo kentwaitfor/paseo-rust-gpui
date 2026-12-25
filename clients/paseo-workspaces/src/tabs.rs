@@ -1,10 +1,8 @@
-//! The tabs of an open workspace, one for each of its agents and terminals, and for the agents that
-//! the user is about to start.
+//! The tabs of an open workspace, one for each of its agents and terminals.
 //!
 //! The original also has tabs for files and more, and can put several beside each other.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::collections::BTreeSet;
 
 use paseo_client::chat::Time;
 use paseo_client::directory::{Agent, Progress};
@@ -12,8 +10,6 @@ use paseo_client::terminals;
 use paseo_protocol::WorkspaceScriptPayload;
 
 use crate::activity::{Agents, counts_for, workspace_of};
-use crate::closed::{ClosedTab, Place};
-use crate::draft_setup::DraftSetup;
 use crate::key::WorkspaceKey;
 use crate::state::State;
 
@@ -22,8 +18,6 @@ use crate::state::State;
 pub enum Subject {
     Agent(String),
     Terminal(String),
-    /// An agent that is not there yet, with the client's own name for it.
-    Draft(String),
 }
 
 /// What has a tab, from left to right, and which of them is to see.
@@ -36,13 +30,6 @@ pub struct Tabs {
     recent: Vec<Subject>,
     /// The agents that the user asked for. They stay until the daemon knows better.
     asked: BTreeSet<String>,
-    /// The agents that are about to be archived. They get no tab, although the daemon does not say it
-    /// yet.
-    leaving: BTreeSet<String>,
-    /// What the new agents get that the daemon is starting, by the client's names for them.
-    starting: BTreeMap<String, String>,
-    /// What new agents start with, by the same names. Most start with what the user chose last.
-    setups: BTreeMap<String, DraftSetup>,
 }
 
 /// What a tab shows.
@@ -68,40 +55,7 @@ impl Tabs {
             selected: None,
             recent: Vec::new(),
             asked: BTreeSet::new(),
-            leaving: BTreeSet::new(),
-            starting: BTreeMap::new(),
-            setups: BTreeMap::new(),
         }
-    }
-
-    /// As they were when the app ran last.
-    pub(crate) fn kept(
-        workspace: WorkspaceKey,
-        open: Vec<Subject>,
-        selected: Option<Subject>,
-        asked: BTreeSet<String>,
-        setups: BTreeMap<String, DraftSetup>,
-    ) -> Self {
-        Self {
-            workspace,
-            open,
-            recent: selected.iter().cloned().collect(),
-            selected,
-            asked,
-            leaving: BTreeSet::new(),
-            starting: BTreeMap::new(),
-            setups,
-        }
-    }
-
-    /// Whether there is no difference that lasts until the next start.
-    pub(crate) fn is_kept_as(&self, other: &Self) -> bool {
-        (&self.open, &self.selected, &self.asked) == (&other.open, &other.selected, &other.asked)
-    }
-
-    /// The agents that the user asked for.
-    pub(crate) fn asked(&self) -> impl Iterator<Item = &String> {
-        self.asked.iter()
     }
 
     pub fn workspace(&self) -> &WorkspaceKey {
@@ -120,15 +74,7 @@ impl Tabs {
     pub fn agents(&self) -> impl Iterator<Item = &String> {
         self.open.iter().filter_map(|open| match open {
             Subject::Agent(id) => Some(id),
-            Subject::Terminal(_) | Subject::Draft(_) => None,
-        })
-    }
-
-    /// The agents that are not there yet.
-    pub fn drafts(&self) -> impl Iterator<Item = &String> {
-        self.open.iter().filter_map(|open| match open {
-            Subject::Draft(id) => Some(id),
-            Subject::Agent(_) | Subject::Terminal(_) => None,
+            Subject::Terminal(_) => None,
         })
     }
 
@@ -148,23 +94,9 @@ impl Tabs {
     pub fn go_to(&mut self, subject: Subject) {
         if let Subject::Agent(id) = &subject {
             self.asked.insert(id.clone());
-            self.leaving.remove(id);
         }
         self.add(subject.clone());
         self.show(Some(subject));
-    }
-
-    /// Opens a tab for a new agent that starts with this.
-    pub fn go_to_new(&mut self, draft: &str, setup: Option<DraftSetup>) {
-        if let Some(setup) = setup {
-            self.setups.insert(draft.into(), setup);
-        }
-        self.go_to(Subject::Draft(draft.into()));
-    }
-
-    /// What this new agent starts with, if its tab came from another agent.
-    pub fn setup(&self, draft: &str) -> Option<&DraftSetup> {
-        self.setups.get(draft)
     }
 
     /// The user is done with these.
@@ -172,88 +104,9 @@ impl Tabs {
         self.close_unless(|subject| !subjects.contains(subject));
     }
 
-    /// The tab of an agent as it is now, for [`Self::reopen`]. `is_archived` says whether the agent is
-    /// archived when it closes.
-    pub fn closed(&self, id: &str, was: Option<&Agent>, is_archived: bool) -> ClosedTab {
-        let own = Subject::Agent(id.into());
-        let at = self.open.iter().position(|open| *open == own);
-        let at = at.unwrap_or_default();
-        ClosedTab {
-            agent: id.into(),
-            is_archived,
-            was: was.cloned().map(Arc::new),
-            place: Place {
-                at,
-                after: (at > 0).then(|| self.open[at - 1].clone()),
-            },
-        }
-    }
-
-    /// Goes to it, where it was before. It stays even if the agent is still archived.
-    pub fn reopen(&mut self, tab: &ClosedTab) {
-        let own = Subject::Agent(tab.agent.clone());
-        if !self.open.contains(&own) {
-            let after = self
-                .open
-                .iter()
-                .position(|open| Some(open) == tab.place.after.as_ref());
-            let at = after.map_or(tab.place.at, |after| after + 1);
-            self.open.insert(at.min(self.open.len()), own.clone());
-        }
-        self.go_to(own);
-    }
-
-    /// This agent is about to be archived. Until the daemon says so, it gets no tab by itself.
-    pub fn leave(&mut self, agent: &str) {
-        self.leaving.insert(agent.into());
-    }
-
-    pub fn is_leaving(&self, agent: &str) -> bool {
-        self.leaving.contains(agent)
-    }
-
-    /// It was not archived.
-    pub fn stays(&mut self, agent: &str) {
-        self.leaving.remove(agent);
-    }
-
-    /// The daemon starts this agent now, with this prompt.
-    pub fn start(&mut self, draft: &str, prompt: &str) {
-        self.starting.insert(draft.into(), prompt.trim().into());
-    }
-
-    /// The agent did not start, so the user can try again.
-    pub fn did_not_start(&mut self, draft: &str) {
-        self.starting.remove(draft);
-    }
-
-    /// The agent is there, and takes over the tab where the user wrote its first prompt.
-    pub fn started(&mut self, draft: &str, agent: &str) {
-        self.starting.remove(draft);
-        self.setups.remove(draft);
-        let (draft, agent) = (Subject::Draft(draft.into()), Subject::Agent(agent.into()));
-        if !self.open.contains(&draft) {
-            return;
-        }
-        // The user may have opened it from elsewhere.
-        self.open.retain(|open| *open != agent);
-        self.recent.retain(|recent| *recent != agent);
-        let was_selected = self.selected.as_ref() == Some(&agent);
-        let all = self.open.iter_mut().chain(&mut self.recent);
-        for subject in all.chain(&mut self.selected).filter(|own| **own == draft) {
-            *subject = agent.clone();
-        }
-        if was_selected {
-            self.show(Some(agent.clone()));
-        }
-        if let Subject::Agent(id) = agent {
-            self.asked.insert(id);
-        }
-    }
-
     /// Takes over which agents there are. `is_complete` is false while more are to come. An agent
     /// that another one started in the same workspace gets no tab by itself, but keeps the one it
-    /// has. While one of the user's own starts, no other gets a tab, because it can be that one.
+    /// has.
     pub fn follow<'a>(&mut self, agents: impl Iterator<Item = &'a Agent>, is_complete: bool) {
         let agents: Agents<'_> = agents.map(|agent| (&*agent.said.id, agent)).collect();
         let workspace = self.workspace.id.clone();
@@ -270,21 +123,13 @@ impl Tabs {
             let asked = self.asked.clone();
             self.close_unless(|subject| match subject {
                 Subject::Agent(id) => is_here(id) || asked.contains(id),
-                Subject::Terminal(_) | Subject::Draft(_) => true,
+                Subject::Terminal(_) => true,
             });
-        }
-        self.leaving.retain(|id| match agents.get(&**id) {
-            Some(_) => is_here(id),
-            None => !is_complete,
-        });
-        if !self.starting.is_empty() {
-            return;
         }
         let mut news: Vec<_> = agents
             .values()
             .filter(|agent| {
                 counts_for(agent, &agents, &self.workspace.host) == Some(&*self.workspace.id)
-                    && !self.leaving.contains(&agent.said.id)
             })
             .collect();
         news.sort_by_key(|agent| (Time::parse(&agent.said.created_at), &agent.said.id));
@@ -298,7 +143,7 @@ impl Tabs {
     pub fn follow_terminals(&mut self, list: &terminals::List, scripts: &[WorkspaceScriptPayload]) {
         if list.progress == Progress::Ready {
             self.close_unless(|subject| match subject {
-                Subject::Agent(_) | Subject::Draft(_) => true,
+                Subject::Agent(_) => true,
                 Subject::Terminal(id) => list.get(id).is_some(),
             });
         }
@@ -347,17 +192,6 @@ impl Tabs {
                         subject,
                     }
                 }
-                Subject::Draft(id) => {
-                    let prompt = self.starting.get(id);
-                    let named = prompt.filter(|prompt| !prompt.is_empty());
-                    Tab {
-                        title: Some(named.map_or("New Agent", |prompt| prompt).into()),
-                        state: prompt.map(|_| State::Running),
-                        last_activity: None,
-                        is_selected,
-                        subject,
-                    }
-                }
             }
         };
         self.open.iter().map(tab).collect()
@@ -389,10 +223,6 @@ impl Tabs {
         };
         self.open.remove(at);
         self.recent.retain(|recent| recent != subject);
-        if let Subject::Draft(id) = subject {
-            self.starting.remove(id);
-            self.setups.remove(id);
-        }
         if self.selected.as_ref() == Some(subject) {
             let next = self.open.get(at).or(self.open.last());
             self.show(next.cloned());
@@ -418,7 +248,7 @@ fn workspace_id(agent: &Agent) -> Option<&str> {
 }
 
 /// The original starts agents with a name that says nothing.
-fn own_title(title: &str) -> Option<String> {
+pub(crate) fn own_title(title: &str) -> Option<String> {
     let title = title.trim();
     let says_nothing = title.is_empty() || title.to_lowercase() == "new agent";
     (!says_nothing).then(|| title.into())
@@ -462,34 +292,11 @@ pub fn tab_widths(room: f32, titles: &[f32]) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
-    use paseo_client::directory::{Placement, Turn};
     use serde_json::{Value, json};
 
     use super::*;
     use crate::key::HostId;
-
-    fn agent(id: &str, workspace: &str, minute: u32, more: &Value) -> Agent {
-        let time = format!("2026-01-01T00:{minute:02}:00.000Z");
-        let mut said = json!({
-            "id": id, "provider": "mock", "cwd": "/", "workspaceId": workspace, "model": null,
-            "createdAt": time, "updatedAt": time, "lastUserMessageAt": null, "status": "idle",
-            "capabilities": {
-                "supportsStreaming": true, "supportsSessionPersistence": true,
-                "supportsDynamicModes": true, "supportsMcpServers": true,
-                "supportsReasoningStream": true, "supportsToolInvocations": true,
-            },
-            "currentModeId": null, "availableModes": [], "pendingPermissions": [],
-            "persistence": null, "title": null, "labels": {},
-        });
-        let more = more.as_object().unwrap().clone();
-        said.as_object_mut().unwrap().extend(more);
-        Agent {
-            said: serde_json::from_value(said).unwrap(),
-            placement: Placement::Unsaid,
-            turn: Turn::default(),
-            stopping: None,
-        }
-    }
+    use crate::testing::agent;
 
     fn own(ids: &[&str]) -> Vec<Subject> {
         let agent = |id: &&str| Subject::Agent((*id).into());
@@ -588,60 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_tab_comes_back_to_its_place() {
-        let mut tabs = tabs();
-        let none = json!({});
-        let all = ["a", "b", "c", "d"].map(|id| agent(id, "here", 1, &none));
-        let archived = json!({ "archivedAt": "2026-01-01T00:02:00.000Z" });
-        let gone = ["a", "b", "c", "d"].map(|id| {
-            let is_gone = id == "b" || id == "c";
-            agent(id, "here", 1, if is_gone { &archived } else { &none })
-        });
-        tabs.follow(all.iter(), true);
-        let closed = ["b", "c"].map(|id| tabs.closed(id, None, true));
-        tabs.close(&[of("b"), of("c")]);
-        tabs.leave("b");
-        tabs.leave("c");
-        // The daemon does not know it yet.
-        tabs.follow(all.iter(), true);
-        assert_eq!(tabs.open(), own(&["a", "d"]));
-        tabs.follow(gone.iter(), true);
-        assert!(!tabs.is_leaving("b"));
-
-        for tab in &closed {
-            tabs.reopen(tab);
-        }
-        assert_eq!(tabs.open(), own(&["a", "b", "c", "d"]));
-        assert_eq!(tabs.selected(), Some(&of("c")));
-        // They are archived a little longer.
-        tabs.follow(gone.iter(), true);
-        assert_eq!(tabs.open().len(), 4);
-        tabs.close(&[of("a"), of("b"), of("c")]);
-        tabs.reopen(&closed[1]);
-        assert_eq!(
-            tabs.open(),
-            own(&["d", "c"]),
-            "without its neighbor, by its number"
-        );
-        tabs.reopen(&closed[1]);
-        assert_eq!(tabs.open().len(), 2);
-    }
-
-    #[test]
-    fn an_agent_that_was_not_archived_gets_a_tab_again() {
-        let mut tabs = tabs();
-        let none = json!({});
-        let all = ["a", "b"].map(|id| agent(id, "here", 1, &none));
-        tabs.follow(all.iter(), true);
-        tabs.close(&[of("a")]);
-        tabs.leave("a");
-        tabs.follow(all.iter(), true);
-        tabs.stays("a");
-        tabs.follow(all.iter(), true);
-        assert_eq!(tabs.open(), own(&["b", "a"]));
-    }
-
-    #[test]
     fn a_link_opens_an_agent_that_is_not_known_yet() {
         let mut tabs = tabs();
         tabs.go_to(of("asked"));
@@ -685,54 +438,6 @@ mod tests {
         assert_eq!(tabs.open().len(), 2);
         tabs.follow_terminals(&list(Progress::Ready, &[]), &[]);
         assert_eq!((tabs.open().len(), tabs.selected()), (0, None));
-    }
-
-    #[test]
-    fn a_draft_becomes_its_agent_in_the_same_place() {
-        let mut tabs = tabs();
-        let none = json!({});
-        let agents = ["a", "b"].map(|id| agent(id, "here", 1, &none));
-        let draft = Subject::Draft("d".into());
-        tabs.follow(agents[..1].iter(), true);
-        tabs.go_to(draft.clone());
-        tabs.go_to(Subject::Terminal("t".into()));
-        tabs.select(&draft);
-        tabs.follow(agents[..1].iter(), true);
-        let shown = |tabs: &Tabs| {
-            let tab = tabs.shown(|_| None, &none_yet()).swap_remove(1);
-            (tab.title.unwrap_or_default(), tab.state)
-        };
-        assert_eq!(shown(&tabs), ("New Agent".into(), None));
-
-        tabs.start("d", " Say hello ");
-        assert_eq!(shown(&tabs), ("Say hello".into(), Some(State::Running)));
-        // It would get a tab of its own beside the one that it is about to have.
-        tabs.follow(agents.iter(), true);
-        assert_eq!(tabs.open().len(), 3);
-        tabs.did_not_start("d");
-        assert_eq!(shown(&tabs), ("New Agent".into(), None));
-
-        tabs.start("d", "");
-        assert_eq!(shown(&tabs), ("New Agent".into(), Some(State::Running)));
-        tabs.started("d", "b");
-        tabs.follow(agents.iter(), true);
-        let terminal = Subject::Terminal("t".into());
-        assert_eq!(tabs.open(), [of("a"), of("b"), terminal.clone()]);
-        assert_eq!(tabs.selected(), Some(&of("b")));
-        assert_eq!(tabs.alive(), [of("b"), terminal, of("a")]);
-    }
-
-    #[test]
-    fn the_agent_of_a_closed_draft_gets_a_tab_as_any_other() {
-        let mut tabs = tabs();
-        let draft = Subject::Draft("d".into());
-        tabs.go_to(draft.clone());
-        tabs.start("d", "Go");
-        tabs.close(&[draft]);
-        tabs.started("d", "a");
-        assert!(tabs.open().is_empty());
-        tabs.follow([agent("a", "here", 1, &json!({}))].iter(), true);
-        assert_eq!(tabs.open(), own(&["a"]));
     }
 
     #[test]

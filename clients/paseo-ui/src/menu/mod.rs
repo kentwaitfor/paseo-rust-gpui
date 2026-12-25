@@ -32,12 +32,13 @@ use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::loader::spinner_of;
 use crate::names::{Name, Named};
-use crate::pointer::Pointer;
+use crate::pointer::{Pointer, sizing};
 pub use crate::popup::Opens;
 use crate::popup::{IS_NATIVE, Opening, backdrop, frame, is_compact};
 use crate::sheet::{Gone, Leave, Panel, Stops, panel};
 use crate::shortcut::Keyboard;
 use crate::theme::{ActiveTheme, icon, radius};
+use crate::tight::tight;
 
 pub const BACK: Name = Name::new("menu-sheet-back");
 
@@ -148,6 +149,11 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     pub fn sheet_on_phones(mut self, title: Option<SharedString>) -> Self {
         self.title = Some(title);
         self
+    }
+
+    /// For a menu that is about another row each time it opens.
+    pub fn rename(&mut self, name: Name) {
+        self.name = name;
     }
 
     /// What is in it. It can be called while it is open.
@@ -327,7 +333,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             .menu(depth, &self.entries)
             .is_some_and(|(_, entries)| {
                 entries.iter().any(|entry| {
-                    matches!(entry, Entry::Item(Item { name: other, does: Does::Open { on_hover: true, .. }, .. }) if other == name)
+                    matches!(entry, Entry::Item(item) if item.name == *name && matches!(item.does, Does::Open { on_hover: true, .. }))
                 })
             });
         if !opens_on_hover {
@@ -448,11 +454,12 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             ),
             Status::Idle => item.icon.map(|(drawing, size)| {
                 let drawing = drawing.draw(size, sizing);
-                let color = if item.has_bright_icon {
+                let usual = if item.has_bright_icon {
                     colors.foreground
                 } else {
                     colors.foreground_muted
                 };
+                let color = item.icon_color.unwrap_or(usual);
                 drawing.text_color(color).into_any_element()
             }),
         };
@@ -471,11 +478,11 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             .min_w_0()
             .child(
                 div()
-                    .truncate()
+                    .flex()
                     .text_size(theme.font_sizes.base)
                     .line_height(LINE)
                     .text_color(color)
-                    .child(label.clone()),
+                    .child(tight(label.clone()).shortens()),
             )
             .children(description.map(|description| {
                 div()
@@ -816,14 +823,6 @@ impl Step {
             (Self::On, Some(place)) => (place + 1) % count,
             (Self::Back, Some(place)) => (place + count - 1) % count,
         })
-    }
-}
-
-fn sizing(window: &Window, cx: &App) -> Sizing {
-    if is_compact(window) || Pointer::of(cx).is_finger() {
-        Sizing::Touch
-    } else {
-        Sizing::Pointer
     }
 }
 

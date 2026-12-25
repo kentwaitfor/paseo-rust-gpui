@@ -143,7 +143,9 @@ impl Rename {
 }
 
 impl Filling for Rename {
-    const HAS_FOOTER: bool = false;
+    fn has_footer(&self) -> bool {
+        false
+    }
 
     fn title(&self) -> SharedString {
         self.title.clone()
