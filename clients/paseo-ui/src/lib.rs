@@ -20,6 +20,7 @@ pub mod picker;
 pub mod pointer;
 pub mod popover;
 mod popup;
+pub mod scrollbar;
 pub mod scroller;
 pub mod sheet;
 pub mod shell;
@@ -32,6 +33,7 @@ pub mod storage;
 mod swipe;
 pub mod text_field;
 pub mod theme;
+pub mod toast;
 mod welcome;
 pub mod window_buttons;
 

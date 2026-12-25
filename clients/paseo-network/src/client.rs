@@ -13,6 +13,7 @@ use paseo_client::chats::{self, Around, Chats};
 use paseo_client::checkouts::{self, Checkouts};
 use paseo_client::connection::{Effect, MeasurementId, QuestionId, SocketId, SubscriptionId};
 use paseo_client::directory::{self, Directory, Intent, IntentId, StopId};
+use paseo_client::files::{self, Folder, Read, ReadFile};
 use paseo_client::hello::{Introduction, ServerInfo};
 use paseo_client::prompts::{Draft, check_size};
 use paseo_client::synced::{Collection, Lists, Overlay, OverlayId, Resource, Shown, WatchId};
@@ -22,7 +23,7 @@ use paseo_client::upload::File;
 use paseo_client::{Ask, Connection, Failure, Question, Settings, State};
 use paseo_protocol::{
     AgentSnapshotPayload, FileUploadRequest, FileUploadResponsePayload, SessionInboundMessage,
-    SessionOutboundMessage, UploadedFileAttachment,
+    SessionOutboundMessage, SubscribeTerminalResponsePayload, UploadedFileAttachment,
 };
 use tokio::sync::mpsc::{
     UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel,
@@ -85,6 +86,7 @@ pub(crate) enum Order {
     Close,
     Ask(Question, Answered),
     Upload(File, Answered),
+    ReadFile(ReadFile, oneshot::Sender<Result<Read, Failure>>),
     Tell(
         Box<SessionInboundMessage>,
         oneshot::Sender<Result<(), Failure>>,
@@ -109,6 +111,7 @@ type Ticket = uuid::Uuid;
 pub(crate) enum Heard {
     Snapshot(Arc<SessionOutboundMessage>),
     Update(Arc<SessionOutboundMessage>),
+    Bytes(Arc<[u8]>),
     Refused(Failure),
 }
 
@@ -375,6 +378,17 @@ impl Client {
         }
     }
 
+    /// Reads a file of a workspace.
+    pub async fn read_file(&self, wanted: ReadFile) -> Result<Read, Failure> {
+        self.order(|read| Order::ReadFile(wanted, read)).await
+    }
+
+    /// What is in a folder of a workspace.
+    pub async fn list_folder(&self, workspace: &str, path: &str) -> Result<Folder, Failure> {
+        let answer = self.ask(files::list(workspace, path)).await?;
+        files::listed(&answer.payload)
+    }
+
     fn with_directory(&self, act: impl FnOnce(&mut Directory) + Send + 'static) {
         let act: DirectoryWork = Box::new(move |directory, _, _| act(directory));
         let _ = self.orders.send(Order::WithDirectory(act));
@@ -418,7 +432,7 @@ pub struct Reply<A> {
 }
 
 impl<A: Ask> Reply<A> {
-    fn new(message: Arc<SessionOutboundMessage>) -> Self {
+    pub(crate) fn new(message: Arc<SessionOutboundMessage>) -> Self {
         debug_assert!(A::answer(&message).is_some());
         Self {
             message,
@@ -454,6 +468,8 @@ pub enum Event<A> {
     /// The state from which the updates go on. It comes again after each lost connection.
     Snapshot(Reply<A>),
     Update(Arc<SessionOutboundMessage>),
+    /// Bytes for a terminal, in their place among the messages.
+    Bytes(Arc<[u8]>),
 }
 
 impl<A: Ask> Subscription<A> {
@@ -463,6 +479,7 @@ impl<A: Ask> Subscription<A> {
         Some(match self.heard.recv().await? {
             Heard::Snapshot(message) => Ok(Event::Snapshot(Reply::new(message))),
             Heard::Update(message) => Ok(Event::Update(message)),
+            Heard::Bytes(bytes) => Ok(Event::Bytes(bytes)),
             Heard::Refused(failure) => Err(failure),
         })
     }
@@ -723,9 +740,12 @@ struct Driver<N: Network> {
     status: watch::Sender<Status>,
     connecting: Vec<oneshot::Sender<Result<(), Failure>>>,
     asked: HashMap<QuestionId, Answered>,
+    reading: HashMap<QuestionId, oneshot::Sender<Result<Read, Failure>>>,
     measuring: HashMap<MeasurementId, oneshot::Sender<Result<Duration, Failure>>>,
     tickets: HashMap<Ticket, SubscriptionId>,
     subscribed: HashMap<SubscriptionId, UnboundedSender<Heard>>,
+    /// The numbers under which the daemon sends terminals over this connection.
+    slots: HashMap<i64, SubscriptionId>,
     followers: Vec<UnboundedSender<News>>,
     /// Where the directory and the chats are kept, if they are.
     kept: Option<Kept>,
@@ -769,9 +789,11 @@ impl<N: Network> Driver<N> {
             status,
             connecting: vec![],
             asked: HashMap::new(),
+            reading: HashMap::new(),
             measuring: HashMap::new(),
             tickets: HashMap::new(),
             subscribed: HashMap::new(),
+            slots: HashMap::new(),
             followers: vec![],
             kept,
             answers,
@@ -873,6 +895,10 @@ impl<N: Network> Driver<N> {
             Order::Ask(question, answered) => {
                 let id = self.connection.ask(now, question);
                 self.asked.insert(id, answered);
+            }
+            Order::ReadFile(wanted, read) => {
+                let id = self.connection.read_file(now, wanted);
+                self.reading.insert(id, read);
             }
             Order::Upload(file, answered) => {
                 let id = self.connection.upload(now, &file);
@@ -994,10 +1020,19 @@ impl<N: Network> Driver<N> {
                     }
                 }
                 Effect::Message(message) => self.spread(&News::Message(message)),
-                Effect::Bytes(bytes) => self.spread(&News::Bytes(bytes.into())),
+                Effect::Bytes(bytes) => {
+                    let bytes: Arc<[u8]> = bytes.into();
+                    self.tell_terminal(&bytes);
+                    self.spread(&News::Bytes(bytes));
+                }
                 Effect::Answer(id, answer) => {
                     if let Some(answered) = self.asked.remove(&id) {
                         let _ = answered.send(answer);
+                    }
+                }
+                Effect::File(id, file) => {
+                    if let Some(read) = self.reading.remove(&id) {
+                        let _ = read.send(file);
                     }
                 }
                 Effect::Measured(id, took) => {
@@ -1005,15 +1040,20 @@ impl<N: Network> Driver<N> {
                         let _ = done.send(took);
                     }
                 }
-                Effect::Snapshot(id, message) => self.tell_subscriber(id, Heard::Snapshot(message)),
+                Effect::Snapshot(id, message) => {
+                    if let Some(slot) = slot(&message) {
+                        self.slots.insert(slot, id);
+                    }
+                    self.tell_subscriber(id, Heard::Snapshot(message));
+                }
                 Effect::Update(id, message) => self.tell_subscriber(id, Heard::Update(message)),
                 Effect::Refused(id, failure) => {
                     self.tell_subscriber(id, Heard::Refused(failure));
                     self.subscribed.remove(&id);
                     self.tickets.retain(|_, one| *one != id);
                 }
-                // Only the lists, the directory and the chats care, and they heard it above.
-                Effect::Interrupted => {}
+                // The lists, the directory and the chats heard it above.
+                Effect::Interrupted => self.slots.clear(),
                 Effect::Unreadable(what) => self.spread(&News::Unreadable(what)),
             }
         }
@@ -1090,9 +1130,30 @@ impl<N: Network> Driver<N> {
             .retain(|follower| follower.send(news.clone()).is_ok());
     }
 
+    /// A frame begins with its kind and the number of the terminal. One about something else says
+    /// nothing to who follows the terminal.
+    fn tell_terminal(&self, frame: &Arc<[u8]>) {
+        if let Some(slot) = frame.get(1)
+            && let Some(id) = self.slots.get(&i64::from(*slot))
+        {
+            self.tell_subscriber(*id, Heard::Bytes(frame.clone()));
+        }
+    }
+
     fn tell_subscriber(&self, id: SubscriptionId, heard: Heard) {
         if let Some(subscriber) = self.subscribed.get(&id) {
             let _ = subscriber.send(heard);
         }
+    }
+}
+
+/// The number that the daemon gave a terminal, if this is about one.
+fn slot(message: &SessionOutboundMessage) -> Option<i64> {
+    match message {
+        SessionOutboundMessage::SubscribeTerminalResponse(answer) => match &answer.payload {
+            SubscribeTerminalResponsePayload::Option(granted) => Some(granted.slot),
+            SubscribeTerminalResponsePayload::Option_(_) => None,
+        },
+        _ => None,
     }
 }

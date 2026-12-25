@@ -88,6 +88,7 @@ use crate::adapters::agent_hooks::AgentHooks;
 use crate::agent_keys::AgentKeys;
 use crate::agents::Agents;
 use crate::catalogs::Known;
+use crate::code_hosts::CodeHosts;
 use crate::config::Settings;
 use crate::followers::Followers;
 use crate::icons::Icons;
@@ -103,6 +104,7 @@ pub use config_requests::follow_projects;
 pub use creations::Creations;
 use creations::Makers;
 pub use downloads::Downloads;
+pub use requests::follow_code_hosts;
 
 /// The turns of workspaces that are put away or brought back.
 pub type Lanes = lanes::Lanes<workspace_requests::Put>;
@@ -148,6 +150,7 @@ pub struct Daemon {
     pub followers: Followers,
     pub icons: Icons,
     pub installations: Installations,
+    pub code_hosts: CodeHosts,
     pub creations: Creations,
     pub diffs: Arc<LiveDiffs>,
     pub lists: Lists,
